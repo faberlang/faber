@@ -1,6 +1,7 @@
 //! Behaviour tests for runtime dispatch paths without an end-to-end source compiler.
 
 use super::*;
+use crate::value::Text;
 use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirProgram, MirRuntimeCall, MirType,
@@ -70,6 +71,65 @@ fn eval_collection(op: MirCollectionOp, values: Vec<Value>) -> Result<Value, Run
     )
 }
 
+#[test]
+fn text_slice_preserves_character_offsets_and_clamped_windows() {
+    let slice = |text: &str, start: i64, end: i64| {
+        eval_collection(
+            MirCollectionOp::Slice,
+            vec![
+                Value::Str(text.to_owned().into()),
+                Value::Int(start),
+                Value::Int(end),
+            ],
+        )
+        .expect("text slice")
+    };
+
+    assert_eq!(slice("abcdef", 1, 4), Value::Str("bcd".into()));
+    assert_eq!(slice("abcdef", 2, 99), Value::Str("cdef".into()));
+    assert_eq!(slice("abcdef", 99, 100), Value::Str(String::new().into()));
+    assert_eq!(slice("abcdef", 4, 2), Value::Str(String::new().into()));
+
+    let unicode = "aé犬🧭z";
+    assert_eq!(slice(unicode, 1, 4), Value::Str("é犬🧭".into()));
+    assert_eq!(slice(unicode, 2, 3), Value::Str("犬".into()));
+    assert_eq!(slice(unicode, 3, 99), Value::Str("🧭z".into()));
+    assert_eq!(slice(unicode, 99, 100), Value::Str(String::new().into()));
+    assert_eq!(slice(unicode, 4, 2), Value::Str(String::new().into()));
+    assert_eq!(slice(unicode, 2, 2), Value::Str(String::new().into()));
+    assert_eq!(slice("", 0, 99), Value::Str(String::new().into()));
+
+    let decomposed = "e\u{301}x";
+    assert_eq!(slice(decomposed, 0, 1), Value::Str("e".into()));
+    assert_eq!(slice(decomposed, 1, 2), Value::Str("\u{301}".into()));
+    assert_eq!(slice(decomposed, 0, 2), Value::Str("e\u{301}".into()));
+
+    let long_ascii = "a".repeat(1_048_576);
+    assert_eq!(
+        slice(&long_ascii, 1_048_572, 1_048_580),
+        Value::Str("aaaa".into())
+    );
+}
+
+#[test]
+fn text_length_counts_ascii_bytes_and_unicode_scalars() {
+    let length = |text: &str| {
+        eval_collection(
+            MirCollectionOp::Length,
+            vec![Value::Str(text.to_owned().into())],
+        )
+        .expect("text length")
+    };
+
+    assert_eq!(length(""), Value::Int(0));
+    assert_eq!(length("abcdef"), Value::Int(6));
+    assert_eq!(length(&"a".repeat(1_048_576)), Value::Int(1_048_576));
+
+    // Scalars, not bytes or grapheme clusters.
+    assert_eq!(length("aé犬🧭z"), Value::Int(5));
+    assert_eq!(length("e\u{301}x"), Value::Int(3));
+}
+
 fn set(values: &[i64]) -> Value {
     Value::Set(Rc::new(RefCell::new(
         values
@@ -94,6 +154,21 @@ fn set_members(value: Value) -> Vec<i64> {
         .collect::<Vec<_>>();
     values.sort_unstable();
     values
+}
+
+#[test]
+fn concatenated_text_retains_correct_ascii_and_scalar_metadata() {
+    let ascii = Text::new("ab".to_owned());
+    let mixed = Text::new("e\u{301}犬".to_owned());
+    let joined = ascii.concat(&mixed);
+
+    assert_eq!(joined.as_str(), "abe\u{301}犬");
+    assert_eq!(joined.scalar_len(), 5);
+    assert!(!joined.is_ascii());
+
+    let ascii_joined = Text::new("a".to_owned()).concat(&Text::new("b".to_owned()));
+    assert_eq!(ascii_joined.scalar_len(), 2);
+    assert!(ascii_joined.is_ascii());
 }
 
 #[test]
@@ -145,8 +220,8 @@ fn strings(value: Value) -> Vec<String> {
         .borrow()
         .iter()
         .map(|value| match value {
-            Value::Str(text) => text.clone(),
-            Value::Match(found) => found.text.clone(),
+            Value::Str(text) => text.to_string(),
+            Value::Match(found) => found.text.clone().into(),
             _ => panic!("runtime regex operation returned an unexpected list element"),
         })
         .collect()
@@ -195,6 +270,37 @@ fn regex_runtime_operations_keep_matches_splits_and_replacements_literal() {
         .unwrap(),
         Value::Str("éA-B".into())
     );
+}
+
+#[test]
+#[ignore = "manual size-scaling benchmark; run with --ignored --nocapture"]
+fn ascii_length_and_slice_size_scaling_benchmark() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for size in [1 << 10, 1 << 14, 1 << 18, 1 << 20] {
+        let text = Text::new("a".repeat(size));
+        let started = Instant::now();
+        let mut checksum = 0_usize;
+        for index in 0..size {
+            checksum = checksum.wrapping_add(black_box(text.scalar_len()));
+            checksum = checksum.wrapping_add(
+                black_box(crate::text_slice::slice_text_by_characters(
+                    &text,
+                    index,
+                    index + 1,
+                ))
+                .len(),
+            );
+        }
+        let elapsed = started.elapsed();
+        assert_eq!(checksum, size.wrapping_mul(size).wrapping_add(size));
+        println!(
+            "ascii length+slice: chars={size} calls={} elapsed_us={}",
+            size * 2,
+            elapsed.as_micros()
+        );
+    }
 }
 
 #[test]

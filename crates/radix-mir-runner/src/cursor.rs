@@ -1,21 +1,20 @@
-//! Suspended generator cursors (D6.6: cursors are lazy by definition).
+//! Lazy generator resumption and conversation-backed cursors for MIR execution.
 //!
-//! A `fiunt`/`fient` call builds a generator frame that is not on the runner
-//! stack. Each pull pushes that frame back, runs it until its next `cede` (the
-//! run loop parks the frame after the yielding statement) or until it
-//! returns, and pops it again. The frame is the whole generator state: `cede`
-//! only runs in the generator's own frame, and nested calls finish inside one
-//! pull, so no other frame outlives a suspension.
+//! `runtime.rs` constructs a cursor from a generator frame or a conversation. A generator frame
+//! stays outside the runner stack between pulls: resumption runs nested calls to completion and
+//! parks the generator just after its next yield. Its slots and instruction position are its
+//! suspended state. Dropping the last cursor handle abandons that state without running it again.
+//! Conversation cursors delegate inbound content and terminal handling to `sermo.rs` instead.
 //!
-//! A stepped `itera ex` walk reads the cursor lazily (`length` demands one
-//! more item, the index reads it); every other read materializes the cursor
-//! into a `lista<T>` by pulling until the generator returns. Dropping the
-//! cursor abandons the generator — an early `rumpe` leaves it unreferenced.
-//!
-//! A `tuus.cursor()` view reuses the same stepped walk over a conversation
-//! (A4/U9): each pull takes the next content frame from the sermo, which in
-//! turn resumes a cursor handler only when its queue is empty, so a `fiunt`
-//! handler produces while the caller consumes.
+//! A stepped walk probes length to pull at most one unread item, then indexes that current item;
+//! it is not random access. Eager collection pulls the remaining source without replaying the
+//! stepped cache. Language-level alternate exits are saved for the consumer's one-shot settlement
+//! in `Runner::invoke_call`; runtime errors retire a generator and propagate as `RunnerError`.
+//! Resumption executes MIR against this runner's program, validation context, limits, and host,
+//! so it can perform any effects of that program. This module does not itself open files or
+//! launch processes. Runtime failures are returned to the interpreter, not rendered here.
+//! Frame-stack execution and parking live in `lib.rs`; in particular, parking preserves the
+//! generator's eligibility scopes rather than inheriting permission from a later resumer.
 
 use super::{Frame, Host, Runner, RunnerError, Value};
 use crate::sermo::SermoValue;
@@ -25,32 +24,56 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-/// Shared handle to one suspended generator (`Value::Cursor`).
+/// Shared, single-threaded handle to a lazy generator or conversation content source.
+///
+/// Cloning shares consumption state rather than creating another traversal. Equality tests that
+/// shared identity, not yielded values. A generator's parked frame must be resumed only in a
+/// runner with the same program, type table, and validation metadata; the handle does not carry
+/// those tables. Dropping the last handle releases the frame and its slots without further pulls.
+/// All mutation is internal through `RefCell`; this is not a thread-transfer handle.
+///
+/// # Panics
+///
+/// Internal state borrows panic on conflicting re-entry. Pulling normally releases the borrow
+/// before execution, so a recursive pull sees no parked generator rather than borrowing its frame
+/// twice. A conversation's own borrow and terminal rules are owned by `sermo.rs`.
 #[derive(Clone)]
 pub struct GeneratorCursor(Rc<RefCell<CursorState>>);
 
+/// Source state plus the one-item cache used only by stepped length/index access.
+///
+/// Constructors select either `frame` or `sermo`. Exhaustion clears a generator frame, while a
+/// conversation retains its handle and relies on the conversation terminal state for exhaustion.
+/// `read <= pulled`; probing length does not advance while `pulled > read`.
 struct CursorState {
-    /// Parked generator frame; `None` once the generator returned or failed.
+    /// Parked generator frame; temporarily `None` while running, permanently `None` after a
+    /// return, alternate exit, or runtime failure. Also `None` for conversation cursors.
     frame: Option<Frame>,
     /// Conversation this cursor reads content frames from instead of a
     /// generator (`tuus.cursor()`), with the `scrinium` shape to wrap them in.
     sermo: Option<SermoSource>,
-    /// The item most recently pulled, not yet necessarily read.
+    /// Most recent stepped item, cloned by index reads; `None` before any successful step.
+    /// Direct pulls and eager collection do not update or clear this cache.
     current: Option<Value>,
-    /// Items pulled so far (the walk's `length`).
+    /// Successful stepped pulls so far (the walk's reported length), not all source pulls.
     pulled: usize,
-    /// Items read so far through the walk's index projection.
+    /// Stepped count acknowledged by an index read; equal to `pulled` once the cache is read.
     read: usize,
-    /// Error raised through the cursor's `⇥` channel, handed out once.
+    /// Alternate-exit payload saved by `cursor_pull`; `None` before a raise or after settlement.
     raised: Option<Value>,
 }
 
+/// Conversation input and the schema used to wrap each content item as a frame value.
 struct SermoSource {
+    /// Shared inbound queue and producer state, consumed through `sermo_frame_next`.
     sermo: Rc<RefCell<SermoValue>>,
+    /// Frame struct definition in the consuming runner's validation context.
     frame: DefId,
 }
 
-/// One resumption of a generator frame.
+/// Outcome of running a generator to its next suspension or terminal exit.
+///
+/// Runtime interpreter failures use `Result::Err`, not `Raise`; the latter is a program value.
 pub(crate) enum GeneratorStep {
     /// The generator parked at a `cede` with this item.
     Yield(Value),
@@ -61,6 +84,11 @@ pub(crate) enum GeneratorStep {
 }
 
 impl GeneratorCursor {
+    /// Park an unstarted generator frame with an empty stepped cache and no terminal error.
+    ///
+    /// The caller must mark the frame as a generator and initialize its parameters before passing
+    /// ownership here. Construction does not execute the frame or reset its eligibility state;
+    /// `runtime.rs` and `sermo.rs` clear inherited permission when creating generator frames.
     pub(crate) fn new(frame: Frame) -> Self {
         Self(Rc::new(RefCell::new(CursorState {
             frame: Some(frame),
@@ -72,7 +100,10 @@ impl GeneratorCursor {
         })))
     }
 
-    /// Lazy content-frame cursor over a conversation's inbound direction.
+    /// Create a lazy view over the conversation's inbound content frames.
+    ///
+    /// `frame` names the wrapping struct schema in the runner's context. Clones of this cursor
+    /// and other views over `sermo` consume the same inbound stream; construction pulls nothing.
     pub(crate) fn sermo(sermo: Rc<RefCell<SermoValue>>, frame: DefId) -> Self {
         Self(Rc::new(RefCell::new(CursorState {
             frame: None,
@@ -84,20 +115,36 @@ impl GeneratorCursor {
         })))
     }
 
-    /// Whether the generator can still be resumed.
+    /// Whether a generator frame is currently parked and can be resumed.
+    ///
+    /// Conversation cursors return `false` even while their inbound stream remains live. A frame
+    /// temporarily removed for execution is also not reported as live.
     pub(crate) fn is_live(&self) -> bool {
         self.0.borrow().frame.is_some()
     }
 
-    /// The error raised through the cursor's `⇥` channel, handed out once.
-    // WHY: the consumer (the cursor error path) lands separately; the unit
-    // test pins the hand-out-once contract until then.
+    /// Take the alternate-exit payload saved when a pull ended the generator with `Raise`.
+    ///
+    /// Returns `None` before any raise and after the first take. Stepped-walk settlement calls
+    /// this through `Runner::invoke_call`; interpreter errors use the ordinary error result.
     #[allow(dead_code)]
     pub(crate) fn take_raised(&self) -> Option<Value> {
         self.0.borrow_mut().raised.take()
     }
 
-    /// Stepped index read: only the item most recently pulled is readable.
+    /// Clone the current stepped item and acknowledge it as read.
+    ///
+    /// `index` is zero-based and must be exactly one less than the successful stepped-pull count.
+    /// Repeated reads of that same item are allowed; reads never resume the source. Cloning a
+    /// cached container can share its interior, so this is not a deep snapshot of the item.
+    ///
+    /// # Errors
+    /// Returns an internal error for any index other than the most recent step, or for a missing
+    /// cache. The acknowledgement is updated before checking whether the cache is populated.
+    ///
+    /// # Panics
+    /// With overflow checks enabled, `usize::MAX` overflows the `index + 1` check. Callers must
+    /// provide a representable stepped index, not an arbitrary sentinel.
     pub(crate) fn index(&self, index: usize, span: Span) -> Result<Value, RunnerError> {
         let mut state = self.0.borrow_mut();
         if index + 1 != state.pulled {
@@ -115,6 +162,7 @@ impl GeneratorCursor {
 }
 
 impl fmt::Debug for GeneratorCursor {
+    /// Inspect parked-frame presence and stepped progress without resuming either source.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let state = self.0.borrow();
         formatter
@@ -126,16 +174,27 @@ impl fmt::Debug for GeneratorCursor {
 }
 
 impl PartialEq for GeneratorCursor {
-    /// Identity: two handles are equal only when they share one generator.
+    /// Identity: two handles are equal only when they share one cursor state, for either source.
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
 impl<H: Host + ?Sized> Runner<'_, H> {
-    /// Stepped `length`: pull the next item unless one is pulled and unread,
-    /// then report the items pulled so far. The walk's `index < length`
-    /// check therefore fails exactly when the generator has returned.
+    /// Probe a stepped walk, pulling only if its previous item has been read.
+    ///
+    /// Returns the cumulative successful stepped-pull count, including an unread cached item.
+    /// Exhaustion or an alternate exit leaves the count unchanged, so a sequential loop's next
+    /// `index < length` check fails. An alternate-exit payload remains for `take_raised`.
+    ///
+    /// # Errors
+    /// Propagates interpreter or conversation errors from the pull. Resumption can execute host
+    /// effects; repeated probes of an unread item perform no further source work.
+    ///
+    /// # Panics
+    ///
+    /// The successful-pull counter is not checked for overflow; walks must have representable
+    /// stepped lengths. Conflicting cursor borrows panic as described on `GeneratorCursor`.
     pub(crate) fn cursor_step_length(
         &mut self,
         cursor: &GeneratorCursor,
@@ -153,7 +212,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(cursor.0.borrow().pulled)
     }
 
-    /// Materialize the rest of the cursor: pull until the generator returns.
+    /// Collect subsequent source items until exhaustion or an alternate exit.
+    ///
+    /// Returns an empty vector for an exhausted source. A previously stepped item is not replayed,
+    /// even when unread, and collection does not update the stepped counters. A generator's
+    /// alternate-exit value is saved on the cursor, not returned as `Err` or appended as an item.
+    ///
+    /// # Errors
+    /// Propagates runtime or conversation failures and discards the partial vector. Pulling may
+    /// execute arbitrary program effects and is not bounded by a collection-specific item limit.
     pub(crate) fn cursor_collect(
         &mut self,
         cursor: &GeneratorCursor,
@@ -166,15 +233,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(items)
     }
 
-    /// Next item: the generator's next `cede` (`Some(item)`), or `None` once
-    /// it returns. A conversation cursor yields the next content frame. A
-    /// runtime failure inside the generator retires it and propagates to the
-    /// consumer.
+    /// Pull directly from the source, bypassing the stepped cache and its counters.
+    ///
+    /// `Some` contains one yield or wrapped conversation content frame. `None` means a generator
+    /// returned/raised or a conversation ended. A generator raise is saved for one-shot settlement;
+    /// runtime failures retire the generator and propagate through `Err`. Conversation terminals
+    /// are interpreted by `sermo_frame_next`, not copied into the cursor's `raised` slot.
     fn cursor_pull(
         &mut self,
         cursor: &GeneratorCursor,
         span: Span,
     ) -> Result<Option<Value>, RunnerError> {
+        // Release the cursor borrow before driving a conversation, whose producer can re-enter
+        // the runner. Only the shared conversation handle and frame schema cross that call.
         let source = cursor
             .0
             .borrow()
@@ -194,14 +265,27 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Resume the generator until its next `cede` or until it returns or
-    /// raises. A runtime failure inside the generator retires it and
-    /// propagates to the caller.
+    /// Resume a parked generator until its next yield, return, or alternate exit.
+    ///
+    /// The caller must have no pending runtime error, alternate-exit payload, or yielded item in
+    /// the runner's channels; this operation does not save and restore those channels. Only the
+    /// generator's frame may remain above the saved runner depth at suspension; nested calls must
+    /// finish before yielding. A yielded frame is parked with its slots intact. Normal
+    /// returns discard the function's return value; alternate exits return `GeneratorStep::Raise`
+    /// directly rather than saving `raised` (that is `cursor_pull`'s responsibility).
+    /// A cursor without a parked generator, including a conversation cursor, returns `Return`.
+    ///
+    /// # Errors
+    /// On interpreter failure, unwinds frames above the saved depth and leaves no resumable frame.
+    /// Missing frame/yield state at suspension is an internal error. Uses the runner's existing
+    /// execution limits, host, statistics, and return/yield channels.
     pub(crate) fn generator_resume(
         &mut self,
         cursor: &GeneratorCursor,
         span: Span,
     ) -> Result<GeneratorStep, RunnerError> {
+        // Do not keep a RefCell borrow across interpreter execution or leave the running frame
+        // available for another pull through a cloned cursor handle.
         let Some(frame) = cursor.0.borrow_mut().frame.take() else {
             return Ok(GeneratorStep::Return);
         };
@@ -215,9 +299,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return Err(error);
         }
         if self.frames.len() > depth {
-            // WHY: the run loop stopped with the generator parked after a
-            // yielding statement — the frame goes back into the cursor. Park,
-            // do not tear down: its slots are the generator's live state.
+            // The run loop already advanced the instruction position past the yield. Parking
+            // must preserve the slots and scope state, unlike normal frame teardown.
             let frame = self
                 .park_frame()
                 .ok_or_else(|| RunnerError::internal(span, "suspended generator frame missing"))?;

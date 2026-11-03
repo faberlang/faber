@@ -9,14 +9,14 @@
     "clif": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the `norma:websocket` refused-connection case is never lowered. The clif lane carries no `websocket:*` port for this family yet; re-measure this row when that port lands."
+      "diagnostic_contains": "leaf_unsupported_on_target",
+      "reason": "The clif target declares only the fs, stdio, process and clock leaves, so its leaf gate refuses this proof's first http route (`http:stop`) by name before any code is generated; the http leaf has no port in the `runtime/clif` conversation runtime. Re-measure this row when a http leaf port lands."
     },
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "direct failable Go call requires",
-      "reason": "The Go emitter reaches a failable call in a position that is neither a failable function body nor a fac/cape handler (the carried `norma:http/server.fab` listener loop), so it fails closed at compile time; hoisting that call shape is a separate emitter unit."
+      "diagnostic_contains": "go_bare_conversio_in_failable_context",
+      "reason": "The Go emitter refuses a bare scalar conversio in a failable expression context in carried norma:http/server (`go_bare_conversio_in_failable_context`); statement-position propagation is not implemented."
     },
     "ts": {
       "outcome": "known-fail",
@@ -33,8 +33,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `websocket/websocket-refused` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the http leaf is not supported on the python target (route `http:stop`)",
+      "reason": "The python target has no port of the http leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

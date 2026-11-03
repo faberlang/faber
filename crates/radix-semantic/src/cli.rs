@@ -1,24 +1,29 @@
-//! Target-independent CLI surface analysis.
+//! Normalize CLI annotations from parsed syntax into a target-independent command surface.
 //!
-//! Faber source can declare command-line programs with annotations such as
-//! `@ cli`, `@ imperium`, `@ optio`, and `@ operandus`. This module turns those
-//! annotations into a normalized CLI IR that later compiler phases and codegen
-//! can consume without re-reading syntax details from the AST.
+//! Inputs are one `Program` and its matching `Interner`, before ordinary HIR/type analysis.
+//! Outputs are owned route/flag/default data, source-interner symbols for bindings, and structured
+//! `CliValidation` errors. This module does not resolve imports, typecheck or evaluate defaults,
+//! parse argv, or generate parser glue. `lower/mod.rs` uses these facts to synthesize argument
+//! record types; `radix-module/src/driver/mod.rs` admits the surface before semantic analysis.
 //!
-//! The analyzer is deliberately target-independent. It validates the language
-//! contract for command paths, option names, operand ordering, global surface
-//! placement, mounted command modules, and supported CLI-facing types, but it
-//! does not decide how Rust, TypeScript, or another backend should parse argv.
+//! Root analysis selects the first top-level `@ cli` incipit and diagnoses further entries.
+//! Without one it returns early with no program, so it does not discover standalone commands.
+//! Mounted analysis instead collects top-level `@ imperium` functions, rejects root CLI entries
+//! and nested mounts, and prefixes routes after validating their authored form. Package assembly in
+//! `radix-program/src/import_graph.rs` supplies imported module paths, inherits root globals, and
+//! checks the combined routes; loading imported source is not part of this file's work.
 //!
-//! INVARIANTS
-//! ==========
-//! - A root CLI program has at most one `@ cli` incipit entry point.
-//! - Command modules mounted into another CLI may expose `@ imperium` commands
-//!   but must not declare their own root `@ cli` entry point.
-//! - Global options and operands use `ubique` and are owned by the root entry
-//!   point, not by individual commands.
-//! - Validation errors are semantic diagnostics; analysis still returns the
-//!   best normalized shape it can construct for tooling and inspection.
+//! Errors accumulate alongside best-effort data: invalid names and fallback types can remain in
+//! the result, while malformed braced declarations may be omitted. A present program or a
+//! non-`NotCli` mode is not an admission token; consumers must check errors before lowering or
+//! emission. Flag uniqueness and rest ordering are checked within each surface; route/alias
+//! uniqueness and global/local binding checks span surfaces. None of these checks establishes
+//! default compatibility or target conversion support.
+//!
+//! Global surfaces belong to the root; operand order within each surface is retained for rest
+//! checks. Spans remain byte ranges in the parsed source body. No files are read, no tools run, and
+//! no diagnostics are printed. Symbols require their originating interner or explicit re-interning
+//! from the owned names; even an in-range handle from another interner can denote unrelated text.
 
 use crate::{SemanticError, SemanticErrorKind};
 use handroll::{FxHashMap, FxHashSet};
@@ -30,6 +35,8 @@ use radix_syntax::{
     braced_imperium_nomen_strict, braced_operandus_view_strict, braced_optio_view_strict,
 };
 
+// Issue names are machine-readable facts consumed by the semantic catalog and locale templates.
+// Keep them separate from prose so diagnostic matching does not depend on the selected language.
 const ISSUE_ALIAS_COLLIDES_WITH_PATH: &str = "alias_collides_with_path";
 const ISSUE_CLI_ON_NON_INCIPIT: &str = "cli_on_non_incipit";
 const ISSUE_COMMAND_GLOBAL_SURFACE: &str = "command_global_surface";
@@ -64,93 +71,115 @@ const ISSUE_UNSUPPORTED_LIST_ELEMENT_TYPE: &str = "unsupported_list_element_type
 const ISSUE_UNSUPPORTED_TYPE: &str = "unsupported_type";
 const ISSUE_UNSUPPORTED_TYPE_SHAPE: &str = "unsupported_type_shape";
 
+/// Structural CLI role found by an analysis entry point, independent of validation success.
+///
+/// Root analysis needs a root CLI annotation to discover commands; mounted analysis can report
+/// `Subcommand` without a root. Inspect `CliAnalysis::errors` before treating any mode as valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CliMode {
-    /// Program contains no CLI entry point or mounted command surface.
+    /// No root was found by root analysis, or no commands were collected by mounted analysis.
+    /// This does not prove that the source contains no CLI-related annotations.
     NotCli,
 
-    /// One `@ cli` incipit owns the complete option and operand surface.
+    /// A selected root has no collected commands and owns its local/global option and operand data.
     SingleCommand,
 
-    /// Root entry point dispatches to one or more `@ imperium` commands.
+    /// One or more commands were collected, either under a root or from a mounted module.
     Subcommand,
 }
 
 /// Result of extracting a CLI surface from one parsed program.
 ///
-/// The analyzer separates structural mode from the optional normalized program
-/// because mounted modules may be non-CLI files, and invalid CLI files still
-/// need diagnostics even when a partial IR exists.
+/// Mode and program presence describe discovery, not success. A partial program can accompany
+/// errors, and an absent program can also have errors. The analyzers borrow syntax and return
+/// owned metadata, but the retained symbols still require the originating interner.
 #[derive(Debug, Clone)]
 pub struct CliAnalysis {
     /// Classification of the parsed source as a CLI surface.
     pub mode: CliMode,
 
-    /// Normalized CLI contract, present when a root or mounted command surface
-    /// was found.
+    /// Best-effort surface: `Some` for a selected root or at least one mounted command.
+    /// `None` means neither was found by the chosen analysis entry point, not necessarily success.
     pub program: Option<CliProgram>,
 
-    /// Semantic validation errors found while reading CLI annotations.
+    /// Accumulated `CliValidation` diagnostics; empty means these structural checks found no error.
+    /// This does not include ordinary name resolution, typechecking, or target-specific checks.
+    /// Order follows discovery and validation passes, not source-span sorting. One declaration
+    /// can produce several diagnostics; the vector is not deduplicated.
     pub errors: Vec<SemanticError>,
 }
 
 /// Normalized command-line program contract consumed by codegen and tooling.
 ///
-/// This type intentionally models the CLI surface, not the implementation body.
-/// Bindings point back to Faber argument records and command functions so later
-/// phases can generate parser glue without depending on annotation syntax.
+/// Models the CLI surface rather than implementation bodies. It carries binding spellings and
+/// symbols for later argument-record lowering and parser-glue generation without rereading syntax.
+/// Analyzers preserve annotation/declaration order within each vector; empty vectors mean no
+/// declarations in that category. Relative interleaving of options and operands is not retained.
+/// Invalid analysis can retain duplicates or fallback values, so this public data model is not
+/// itself proof of a validated CLI.
+///
+/// After combining independently parsed modules, symbol fields can refer to different source
+/// interners. Before lowering with one interner, re-intern the owned binding/function names;
+/// the module driver's `retarget_cli_program_symbols` performs that step for supplied contracts.
 #[derive(Debug, Clone)]
 pub struct CliProgram {
-    /// User-facing command name from the root `@ cli` annotation.
+    /// User-facing root annotation name; empty for a mounted-only surface.
     pub name: String,
 
-    /// Binding name used by the root `incipit argumenta <ident>` declaration.
+    /// Root `argumenta` binding spelling; empty for mounts or when missing after a diagnostic.
     pub entry_args: String,
 
-    /// Whether this surface is a single command or subcommand dispatcher.
+    /// Discovered role, matching the enclosing analysis; mounts with commands use `Subcommand`.
     pub mode: CliMode,
 
-    /// Optional version metadata declared with `@ versio`.
+    /// First single-string `@ versio` metadata value, or `None` if absent/unrecognized or mounted.
     pub version: Option<String>,
 
-    /// Optional long description declared with `@ descriptio`.
+    /// First single-string root `@ descriptio` value, or `None` if absent/unrecognized or mounted.
     pub description: Option<String>,
 
-    /// Options available to every command through `ubique`.
+    /// Root options marked `ubique`; mounted-only surfaces leave this empty.
     pub global_options: Vec<CliOption>,
 
-    /// Operands available to every command through `ubique`.
+    /// Root operands marked `ubique`, in annotation order; mounted-only surfaces leave this empty.
     pub global_operands: Vec<CliOperand>,
 
-    /// Single-command local options declared on the root entry point.
+    /// Local root options; nonempty data is retained with an error in subcommand mode.
     pub options: Vec<CliOption>,
 
-    /// Single-command local operands declared on the root entry point.
+    /// Local root operands in annotation order; retained with an error in subcommand mode.
     pub operands: Vec<CliOperand>,
 
-    /// Subcommands declared by `@ imperium` functions.
+    /// Collected top-level `@ imperium` functions in statement order; empty in single-command mode.
     pub commands: Vec<CliCommand>,
 
-    /// Root exit expression reduced to the forms codegen currently supports.
+    /// Root exit shape, or `None` when no exit expression was authored (also always `None` on
+    /// mounts). `Some(Unsupported)` preserves an expression this analyzer cannot represent,
+    /// without emitting an error for it.
     pub exit: Option<CliExit>,
 }
 
 /// Exit-code expression captured from a CLI `incipit`.
 ///
-/// The variants preserve enough structure for codegen to emit stable exit
-/// handling while refusing to invent meaning for arbitrary expressions.
+/// Captures only the syntactic forms recognized here, not a resolved or typechecked expression.
+/// Parentheses are stripped. Consumers decide whether a captured form is supported on a target.
+/// No unary operators are evaluated: a negative integer expression is `Unsupported`, not `Fixed`.
 #[derive(Debug, Clone)]
 pub enum CliExit {
-    /// Literal numeric exit status.
+    /// Nonnegative integer literal that fits `i64`; this analyzer does not check OS exit-code
+    /// range.
     Fixed(i64),
 
-    /// Exit status comes from a local binding.
+    /// Identifier spelling; existence, scope, and value type are not checked here.
     Binding(String),
 
-    /// Exit status comes from a field on a local binding.
+    /// One member access whose `object` is an identifier spelling and `field` is the member
+    /// spelling.
+    /// Nested member chains and non-identifier receivers become `Unsupported`.
     Field { object: String, field: String },
 
-    /// Expression was present but cannot be lowered as a CLI exit contract.
+    /// An expression exists but has no captured shape, including integer literals above `i64::MAX`.
+    /// This sentinel is not diagnosed here; target admission must decide whether to refuse it.
     Unsupported,
 }
 
@@ -158,161 +187,212 @@ pub enum CliExit {
 ///
 /// A command path is already split into routing segments. Mounted modules may
 /// prefix the path and aliases after local validation, which is why this type
-/// carries both source-local function identity and user-facing route metadata.
+/// carries both source-local function identity and user-facing route metadata. Alias uniqueness
+/// is checked across all collected commands and against full joined paths, not only among
+/// commands sharing a parent route. Neither a route nor a function spelling is a resolved `DefId`.
 #[derive(Debug, Clone)]
 pub struct CliCommand {
-    /// Slash-separated route segments, stored normalized for collision checks.
+    /// Route segments split on `/` with empty segments removed; mounts prepend their prefix.
+    /// Valid authored paths are nonempty and have no leading, trailing, or doubled slash;
+    /// invalid paths can still leave partial segments here alongside a diagnostic.
     pub path: Vec<String>,
 
-    /// Module path when this command came from an imported command module.
+    /// Imported module identity supplied by package assembly, or `None` for a local command.
+    /// Both analyzers here initially leave this `None`, including mounted-module analysis.
     pub module_path: Option<Vec<String>>,
 
     /// Faber function name that implements the command.
     pub function: String,
 
-    /// Interned function symbol for later semantic/codegen lookup.
+    /// Function symbol in the parsed program's interner, not a resolved `DefId`.
     pub function_symbol: radix_lexer::Symbol,
 
-    /// Optional `argumenta <ident>` binding used by the command function.
+    /// First `argumenta` modifier's binding spelling, or `None` if no such modifier was found.
+    /// This analyzer does not require the modifier on every command.
     pub args_binding: Option<String>,
 
-    /// Alternate route names declared with `@ alias`.
+    /// All single-string `@ alias` values in annotation order. Valid authored aliases have no `/`;
+    /// mounted analysis later prefixes them into slash-separated routes.
     pub aliases: Vec<String>,
 
-    /// Optional user-facing command description.
+    /// First single-string `@ descriptio` value, or `None` if none was recognized.
     pub description: Option<String>,
 
     /// Options local to this command.
     pub options: Vec<CliOption>,
 
-    /// Positional operands local to this command.
+    /// Local positional operands in annotation order; at most one final rest operand on valid
+    /// input.
     pub operands: Vec<CliOperand>,
 
-    /// Source span used for command-level diagnostics.
+    /// Source statement's half-open byte range in the parsed source body, used for command-level
+    /// diagnostics. Prefixing or package composition does not relocate it to the importing file.
     pub span: Span,
 }
 
-/// Normalized option declared with `@ optio`.
+/// Option metadata from `@ optio`, with no evaluation of default expressions.
+///
+/// Valid surfaces provide at least one flag spelling and unique bindings/flag names within that
+/// surface. Short and long spellings have separate uniqueness maps. Global/local collision
+/// checks compare binding names only, not short or long flag spellings across those surfaces.
+/// The analyzer retains invalid values with diagnostics; these fields are not guarded by
+/// constructors. An omitted type defaults to `Textus`, not to a boolean flag.
 #[derive(Debug, Clone)]
 pub struct CliOption {
     /// Faber binding name that receives the parsed value.
     pub binding: String,
 
-    /// Interned binding symbol for semantic/codegen lookup.
+    /// Binding symbol in the parsed program's interner; keep that interner with this metadata.
     pub binding_symbol: radix_lexer::Symbol,
 
-    /// CLI-supported value type after syntax normalization.
+    /// CLI-supported value type after syntax normalization, without source nullability.
+    /// Lowering makes a value-taking option optional when `default` is absent; this syntax-level
+    /// tag alone therefore does not determine the argument record's final field type.
     pub ty: CliType,
 
-    /// Single-character short flag without leading `-`.
+    /// Short spelling without `-`, or `None` if omitted. Validation requires one Unicode scalar
+    /// other than `-`; it does not impose an ASCII or alphabetic restriction.
     pub short: Option<String>,
 
-    /// Long flag without leading `--`.
+    /// Long spelling without `--`, or `None` if omitted. Valid spellings are nonempty, do not
+    /// start with `-`, and contain no whitespace. Invalid spellings remain here after errors.
     pub long: Option<String>,
 
-    /// Optional user-facing help text.
+    /// Optional user-facing help text; `None` means omitted, while `Some("")` is retained as empty.
     pub description: Option<String>,
 
     /// Whether the option is global through `ubique`.
     pub global: bool,
 
-    /// Default value declared in source or synthesized for boolean flags.
+    /// Explicit default, otherwise `Bool(false)` for `Bivalens`, otherwise `None`.
+    /// Defaults are captured but not checked for compatibility with `ty`.
     pub default: Option<CliDefault>,
 
-    /// True when the option is a boolean flag rather than value-taking option.
+    /// True exactly when the normalized `ty` is `Bivalens` in analyzer-produced data, rather than
+    /// a value-taking option. An explicit default of another payload kind does not change this.
     pub flag: bool,
 
-    /// Source span used for option diagnostics.
+    /// Annotation's half-open byte range in the parsed source body, used for option diagnostics.
     pub span: Span,
 }
 
-/// Normalized positional operand declared with `@ operandus`.
+/// Positional metadata from `@ operandus`, preserving annotation order in its owning surface.
+///
+/// A valid surface has at most one rest operand and it must be final. This analyzer does not
+/// enforce a relationship between `rest` and `ty`, or typecheck captured defaults. Rest ordering
+/// is checked separately in each surface, not across a concatenation of global and local operands.
 #[derive(Debug, Clone)]
 pub struct CliOperand {
     /// Faber binding name that receives the parsed value.
     pub binding: String,
 
-    /// Interned binding symbol for semantic/codegen lookup.
+    /// Binding symbol in the parsed program's interner; keep that interner with this metadata.
     pub binding_symbol: radix_lexer::Symbol,
 
     /// CLI-supported value type after syntax normalization.
     pub ty: CliType,
 
-    /// Whether this operand captures the remaining positional arguments.
+    /// Whether this operand captures the remaining positional arguments. During argument-record
+    /// lowering, this requests an array unless the tag is already `ListaTextus` or `ListaNumerus`.
     pub rest: bool,
 
-    /// Optional user-facing help text.
+    /// Optional user-facing help text; an explicitly empty string is preserved.
     pub description: Option<String>,
 
     /// Whether the operand is global through `ubique`.
     pub global: bool,
 
-    /// Default value declared in source.
+    /// Captured explicit default, or `None` if absent; no implicit operand default is synthesized.
     pub default: Option<CliDefault>,
 
-    /// Source span used for operand diagnostics.
+    /// Annotation's half-open byte range in the parsed source body, used for operand diagnostics.
     pub span: Span,
 }
 
-/// Faber types currently accepted at the CLI boundary.
+/// Syntax-level value families recognized for CLI argument records.
 ///
-/// The CLI type set is narrower than the language type system because argv
-/// parsing needs an explicit, predictable conversion contract. Unsupported
-/// types are reported during analysis instead of being guessed in codegen.
+/// These are not semantic `TypeId`s: recognition matches supported named spellings without
+/// alias resolution. Unsupported names/shapes emit diagnostics and recover with `Textus` or
+/// `ListaTextus`. Outer mode markers are rejected; list element recognition inspects its named
+/// kind, but not the element's own mode or nullability. Nullability is not represented in this
+/// enum. Backend conversion support still requires target admission; recognizing a type here is
+/// not a parser implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliType {
-    /// `textus`
+    /// Text value (`textus`), also the recovery/default option type.
     Textus,
 
-    /// `numerus`
+    /// Integer value (`numerus`).
     Numerus,
 
-    /// `fractus`
+    /// Floating-point value (`fractus`).
     Fractus,
 
-    /// `bivalens`
+    /// Boolean value (`bivalens`); options of this type are marked as flags.
     Bivalens,
 
-    /// `octeti`
+    /// Raw byte list, recognized from `lista<b8>` rather than a scalar type name.
     Octeti,
 
-    /// `ignotum`
+    /// Unknown/dynamic spelling (`ignotum`), retained as a distinct conversion tag. The semantic
+    /// lowerer's argument-record construction currently maps this tag to text, not dynamic data.
     Ignotum,
 
-    /// `lista<textus>`
+    /// Text list (`lista<textus>`), also the recovery type for unsupported list elements.
     ListaTextus,
 
-    /// `lista<numerus>`
+    /// Integer list (`lista<numerus>`).
     ListaNumerus,
 }
 
 /// Default value captured from CLI annotation syntax.
 ///
-/// Literal defaults keep typed shape. Non-literal expressions are preserved as
-/// debug text so inspection surfaces can explain what was seen while validation
-/// and codegen decide whether the form is supported.
+/// Recognized literals keep their payload type without compatibility checking against the CLI
+/// field type. Other syntax becomes debug text, not executable source or a resolved expression;
+/// consumers must not treat that fallback as an evaluated default. Unlike exit-shape capture,
+/// this conversion does not unwrap parentheses or evaluate unary operators, so even a
+/// parenthesized literal or a negative numeric expression takes the `Expr` path.
 #[derive(Debug, Clone)]
 pub enum CliDefault {
-    /// String literal default.
+    /// String literal payload as stored in the source interner, without decoding it here.
     Text(String),
 
-    /// Integer literal default.
+    /// Nonnegative integer literal magnitude that fits `i64`; negative expressions use `Expr`.
     Integer(i64),
 
-    /// Floating-point literal default.
+    /// Floating-point literal value; any preserved `FloatText` spelling is discarded here.
     Float(f64),
 
     /// Boolean literal default.
     Bool(bool),
 
-    /// `nihil` default.
+    /// Null literal default, without checking whether the destination type permits null.
     Nil,
 
-    /// Non-literal expression captured for diagnostics/inspection.
+    /// Debug representation of unrecognized syntax or an integer literal outside the `i64` range.
+    /// It is not a stable serialization of a source expression and cannot be evaluated from here.
     Expr(String),
 }
 
-/// Analyze a parsed root program for a CLI surface.
+/// Extract and validate the CLI annotations owned by the first top-level root entry.
+///
+/// `interner` must own every symbol in `program`. No HIR, resolver, or type table is required.
+/// Duplicate roots are diagnosed while the first is retained. Without a root, returns `NotCli`
+/// and no program after scanning root annotations; commands and orphan surfaces are not collected.
+/// With a root, validates its surfaces and top-level commands, retaining best-effort data.
+/// It does not traverse nested declarations or bodies looking for further CLI annotations.
+///
+/// # Diagnostics
+///
+/// Validation failures are returned in `CliAnalysis::errors`, not as `Result::Err`; inspect them
+/// even when `program` is present. Malformed braced metadata contributes structured decoder
+/// facts rather than a partially decoded declaration. This function performs no I/O or mutation
+/// of the syntax/interner.
+///
+/// # Panics
+///
+/// Panics if a symbol inspected in `program` is out of bounds in `interner`. An in-range symbol
+/// from a different interner is not detected and can silently produce incorrect metadata.
 #[must_use]
 pub fn analyze(program: &Program, interner: &Interner) -> CliAnalysis {
     let mut builder = CliBuilder {
@@ -324,9 +404,27 @@ pub fn analyze(program: &Program, interner: &Interner) -> CliAnalysis {
 
 /// Analyze an imported command module and prefix its exposed routes.
 ///
-/// Mounted modules are only allowed to contribute subcommands. They cannot
-/// declare a root `@ cli` entry point or nested command mounts because the root
-/// package owns dispatch topology.
+/// `program` must use `interner`'s symbols. `mount_prefix` is a caller-supplied sequence of route
+/// segments: it is copied verbatim, not validated here; an empty prefix leaves routes unmounted.
+/// Validating prefix spelling and collisions with other modules belongs to package assembly.
+///
+/// Mounted files may contribute commands but not a root entry or nested `imperia` mounts. Local
+/// paths, aliases, and surfaces are checked once before prefixing. The returned program has empty
+/// root name/argument metadata and no module paths; the package layer adds import identities.
+/// No commands yields `NotCli` and no program, possibly still with errors. Root-global collision
+/// checks cannot run here because the importing root's surface is not an input; package assembly
+/// performs them after attaching its globals.
+///
+/// # Diagnostics
+///
+/// Errors accumulate in `CliAnalysis::errors` alongside partial data; prefixing still occurs on
+/// commands retained after a diagnostic. Neither input is mutated, no imports are loaded, and no
+/// I/O occurs.
+///
+/// # Panics
+///
+/// Panics if a symbol inspected in `program` is out of bounds in `interner`. An in-range foreign
+/// symbol is not detected; it is still a violation of the program/interner pairing requirement.
 #[must_use]
 pub fn analyze_mounted_module(
     program: &Program,
@@ -340,11 +438,13 @@ pub fn analyze_mounted_module(
     builder.analyze_mounted_module(program, mount_prefix)
 }
 
+/// Per-call syntax reader and diagnostic accumulator; never a resolver or a shared cache.
 struct CliBuilder<'a> {
     interner: &'a Interner,
     errors: Vec<SemanticError>,
 }
 
+/// Assembly state kept together so recovered root data is moved into one coherent program.
 struct RootCliProgramInput<'a> {
     entry_stmt: &'a Stmt,
     entry: &'a IncipitStmt,
@@ -357,6 +457,7 @@ struct RootCliProgramInput<'a> {
 }
 
 impl CliBuilder<'_> {
+    /// Select a root first; files without one must use the separate mounted-module entry point.
     fn analyze(&mut self, program: &Program) -> CliAnalysis {
         let cli_stmt = self.find_cli_stmt(program);
         let Some((entry_stmt, entry, cli_name)) = cli_stmt else {
@@ -392,6 +493,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Validate authored commands before adding caller-owned routing context.
     fn analyze_mounted_module(
         &mut self,
         program: &Program,
@@ -403,15 +505,16 @@ impl CliBuilder<'_> {
         self.reject_nested_module_mounts(program);
 
         let mut commands = self.collect_commands(program);
-        // WHY: validate once, as authored. Prefixing preserves every path and
-        // alias collision, and the authored-alias `/` check only holds before
-        // the mount prefix is added; a second pass reports each error twice.
+        // Validate once, as authored. For valid routes, a common prefix preserves local path
+        // and alias collisions. The authored-alias slash check only holds before mounting;
+        // revalidating the prefixed data would reject valid mounts and repeat earlier errors.
         self.validate_commands(&commands, &CliSurface::default());
         prefix_mounted_commands(&mut commands, mount_prefix);
 
         self.mounted_analysis(commands)
     }
 
+    /// Preserve a missing root binding as an empty sentinel so other CLI checks can continue.
     fn entry_args(&mut self, entry: &IncipitStmt, span: Span) -> String {
         if let Some(args) = &entry.args {
             self.ident(args)
@@ -421,6 +524,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Separate `ubique` data from root-local data before mode-specific placement checks.
     fn collect_entry_surfaces(&mut self, annotations: &[Annotation]) -> (CliSurface, CliSurface) {
         let mut globals = CliSurface::default();
         let mut single = CliSurface::default();
@@ -433,6 +537,7 @@ impl CliBuilder<'_> {
         (globals, single)
     }
 
+    /// Infer dispatch mode from commands and reject executable root bodies in dispatch mode.
     fn root_mode(
         &mut self,
         commands: &[CliCommand],
@@ -453,6 +558,7 @@ impl CliBuilder<'_> {
         CliMode::Subcommand
     }
 
+    /// Check global and local surfaces separately, then enforce cross-surface binding ownership.
     fn validate_root_analysis(
         &mut self,
         mode: CliMode,
@@ -473,6 +579,7 @@ impl CliBuilder<'_> {
         self.validate_commands(commands, globals);
     }
 
+    /// Move recovered root state into metadata without discarding declarations that had errors.
     fn root_cli_program(&self, input: RootCliProgramInput<'_>) -> CliProgram {
         let RootCliProgramInput {
             entry_stmt,
@@ -499,6 +606,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Represent a command contribution without inventing a root name, entry binding, or exit.
     fn mounted_analysis(&mut self, commands: Vec<CliCommand>) -> CliAnalysis {
         let mode = if commands.is_empty() {
             CliMode::NotCli
@@ -530,6 +638,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Scan top-level root annotations, diagnosing malformed/misplaced/duplicate roots and keeping
+    /// the first.
     fn find_cli_stmt<'a>(
         &mut self,
         program: &'a Program,
@@ -559,6 +669,8 @@ impl CliBuilder<'_> {
                     continue;
                 };
                 if found.is_some() {
+                    // Keep one deterministic owner for root surfaces even after a duplicate;
+                    // continuing the scan still reports additional misplaced or malformed roots.
                     self.error(annotation.span, ISSUE_DUPLICATE_CLI_ENTRY);
                 } else {
                     found = Some((stmt, entry, cli_name));
@@ -568,6 +680,8 @@ impl CliBuilder<'_> {
         found
     }
 
+    /// Collect top-level command functions in source order, retaining invalid command metadata for
+    /// inspection.
     fn collect_commands(&mut self, program: &Program) -> Vec<CliCommand> {
         let mut commands = Vec::new();
         for stmt in &program.statements {
@@ -614,6 +728,7 @@ impl CliBuilder<'_> {
         commands
     }
 
+    /// Diagnose option/operand annotations on statements that own neither a root nor a command.
     fn reject_cli_surface_without_owner(&mut self, stmt: &Stmt) {
         for annotation in &stmt.annotations {
             match &annotation.kind {
@@ -642,6 +757,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Refuse top-level `imperia` mounts here because the importing root owns the dispatch
+    /// topology.
     fn reject_nested_module_mounts(&mut self, program: &Program) {
         for stmt in &program.statements {
             for annotation in &stmt.annotations {
@@ -654,6 +771,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Preserve annotation order within option and operand buckets across both syntax forms.
     fn collect_surface(
         &mut self,
         annotations: &[Annotation],
@@ -666,6 +784,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Normalize sugared or braced annotations through the same placement and recovery policy.
     fn collect_surface_annotation(
         &mut self,
         annotation: &Annotation,
@@ -689,6 +808,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Try strict option decoding first; malformed options must not silently become absent
+    /// operands.
     fn collect_braced_surface(
         &mut self,
         braced: &radix_syntax::BracedAnnotation,
@@ -709,6 +830,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Decode a braced operand only after the annotation was not recognized as an option.
     fn collect_braced_operandus_surface(
         &mut self,
         braced: &radix_syntax::BracedAnnotation,
@@ -727,6 +849,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Keep misplaced globals in a separate bucket so they cannot masquerade as command-local
+    /// options.
     fn push_option(
         &mut self,
         option: CliOption,
@@ -747,6 +871,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Keep misplaced global operands available for placement diagnostics without adding them to
+    /// local order.
     fn push_operand(
         &mut self,
         operand: CliOperand,
@@ -767,6 +893,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Build the same flag/default contract as sugar after strict braced-field decoding.
     fn option_from_braced(
         &mut self,
         view: &radix_syntax::BracedOptioView<'_>,
@@ -788,6 +915,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Preserve explicit braced operand types/defaults without synthesizing a boolean default.
     fn operand_from_braced(
         &mut self,
         view: &radix_syntax::BracedOperandusView<'_>,
@@ -805,6 +933,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Normalize sugared options using the same omitted-type and boolean-default policy as braced
+    /// options.
     fn option(&mut self, optio: &OptioAnnotation, span: Span) -> CliOption {
         let ty = self.optional_cli_type(optio.ty.as_ref(), span);
         let default = self.option_default(optio.default.as_deref(), &ty);
@@ -822,6 +952,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Capture sugared operand metadata without evaluating defaults or inferring a rest operand
+    /// type.
     fn operand(&mut self, operandus: &OperandusAnnotation, span: Span) -> CliOperand {
         CliOperand {
             binding: self.ident(&operandus.binding),
@@ -835,16 +967,19 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Use text for omitted option types; explicit unsupported syntax still produces diagnostics.
     fn optional_cli_type(&mut self, ty: Option<&TypeExpr>, span: Span) -> CliType {
         ty.map_or(CliType::Textus, |ty| self.cli_type(ty, span))
     }
 
+    /// Prefer authored defaults over the implicit false value for boolean options.
     fn option_default(&self, explicit: Option<&Expr>, ty: &CliType) -> Option<CliDefault> {
         explicit
             .map(|expr| self.default(expr))
             .or_else(|| Self::implicit_option_default(ty))
     }
 
+    /// Give an absent boolean flag a value without inventing defaults for value-taking options.
     fn implicit_option_default(ty: &CliType) -> Option<CliDefault> {
         if *ty == CliType::Bivalens {
             Some(CliDefault::Bool(false))
@@ -853,6 +988,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Recognize named scalar/list syntax, rejecting outer mode markers and recovering
+    /// unsupported shapes as text. List-element qualifiers are not checked by this guard.
     fn cli_type(&mut self, ty: &TypeExpr, span: Span) -> CliType {
         if ty.mode.is_some() {
             self.error(span, ISSUE_UNSUPPORTED_TYPE_SHAPE);
@@ -891,6 +1028,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Match scalar spellings directly; aliases and arbitrary named types are not resolved at this
+    /// boundary.
     fn named_cli_type(&mut self, name: radix_lexer::Symbol, span: Span) -> CliType {
         match self.interner.resolve(name) {
             "textus" => CliType::Textus,
@@ -905,14 +1044,17 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Keep only supported named element families, with a text-list fallback after a diagnostic.
+    /// This examines the element's kind and generic arguments, not its mode or nullable flag;
+    /// it is not a recursive call to the full CLI type-shape validator.
     fn list_cli_type(&mut self, element: &TypeExpr, span: Span) -> CliType {
         match &element.kind {
             TypeExprKind::Named(inner, inner_params) if inner_params.is_empty() => {
                 match self.interner.resolve(inner.name) {
                     "textus" => CliType::ListaTextus,
                     "numerus" => CliType::ListaNumerus,
-                    // `lista<b8>` is the raw byte operand (the retired
-                    // `octeti`/`bytes` word named the same type).
+                    // Keep raw-byte recognition on the element spelling so it shares list
+                    // syntax while remaining a distinct CLI conversion family.
                     "b8" => CliType::Octeti,
                     other => {
                         self.error_with(
@@ -931,6 +1073,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Preserve literal payloads; keep other syntax as unevaluated debug text, not source code.
     fn default(&self, expr: &Expr) -> CliDefault {
         match &expr.kind {
             ExprKind::Literal(Literal::String(sym)) => CliDefault::Text(self.resolve(*sym)),
@@ -955,6 +1098,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Capture a small syntactic exit contract without evaluating expressions or resolving
+    /// identifiers.
     fn exit(&self, expr: &Expr) -> CliExit {
         match &expr.kind {
             ExprKind::Literal(Literal::Int(value)) => match i64::try_from(*value) {
@@ -968,6 +1113,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Limit captured member exits to a single identifier receiver rather than guessing nested
+    /// access semantics.
     fn member_exit(&self, member: &MemberExpr) -> CliExit {
         let ExprKind::Ident(object) = &member.object.kind else {
             return CliExit::Unsupported;
@@ -978,6 +1125,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Share one binding namespace across options and operands, while flag namespaces remain
+    /// independent.
     fn validate_surface(&mut self, label: &str, options: &[CliOption], operands: &[CliOperand]) {
         let mut bindings = FxHashMap::default();
         let mut shorts = FxHashMap::default();
@@ -1000,6 +1149,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Require at least one flag and delegate spelling/uniqueness checks without discarding
+    /// invalid data.
     fn validate_option_surface(
         &mut self,
         label: &str,
@@ -1023,6 +1174,8 @@ impl CliBuilder<'_> {
         self.validate_option_long(label, option, longs);
     }
 
+    /// Check Unicode-scalar width and spelling independently of duplicate detection, so both
+    /// errors survive.
     fn validate_option_short(
         &mut self,
         label: &str,
@@ -1051,6 +1204,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Reject empty, prefixed, or whitespace-bearing names while still detecting exact-name
+    /// duplicates.
     fn validate_option_long(
         &mut self,
         label: &str,
@@ -1076,6 +1231,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Use authored operand order to diagnose multiple rests, nonfinal rests, and operands after a
+    /// rest.
     fn validate_operand_surface(
         &mut self,
         label: &str,
@@ -1104,6 +1261,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Detect exact binding-name reuse across the current surface, regardless of declaration kind.
     fn validate_binding(
         &mut self,
         label: &str,
@@ -1120,16 +1278,20 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Build the complete path set before checking aliases so forward path collisions are visible.
     fn validate_commands(&mut self, commands: &[CliCommand], globals: &CliSurface) {
         let paths = self.command_paths(commands);
         let mut aliases = FxHashSet::default();
-        // BO-D-9: build the global binding set once; reuse per command.
+        // Global bindings are invariant across commands; sharing the set avoids repeated scans
+        // while keeping command-local binding checks separate from global-name collisions.
         let global_bindings = Self::global_bindings(globals);
         for command in commands {
             self.validate_command(command, &global_bindings, &paths, &mut aliases);
         }
     }
 
+    /// Collect canonical joined paths and report duplicate routes without depending on command
+    /// order.
     fn command_paths(&mut self, commands: &[CliCommand]) -> FxHashSet<String> {
         let mut paths = FxHashSet::default();
         for command in commands {
@@ -1141,6 +1303,7 @@ impl CliBuilder<'_> {
         paths
     }
 
+    /// Keep per-command flag/binding validation separate from root-global binding collisions.
     fn validate_command(
         &mut self,
         command: &CliCommand,
@@ -1155,6 +1318,7 @@ impl CliBuilder<'_> {
         self.validate_global_operand_collisions(&label, &command.operands, global_bindings);
     }
 
+    /// Use a shared alias set so alternate names are unique across the collected commands.
     fn validate_command_aliases(
         &mut self,
         command: &CliCommand,
@@ -1166,6 +1330,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Validate authored aliases before mounting; slash-bearing aliases are invalid only in this
+    /// local form.
     fn validate_command_alias(
         &mut self,
         command: &CliCommand,
@@ -1196,6 +1362,8 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Compare local bindings with the root-global namespace; this does not compare flag
+    /// spellings.
     fn validate_global_surface_collisions(
         &mut self,
         label: &str,
@@ -1208,6 +1376,8 @@ impl CliBuilder<'_> {
         self.validate_global_operand_collisions(label, local_operands, &global_bindings);
     }
 
+    /// Borrow a shared namespace from both global options and operands for cross-surface collision
+    /// checks.
     fn global_bindings(globals: &CliSurface) -> FxHashSet<&str> {
         globals
             .options
@@ -1222,6 +1392,7 @@ impl CliBuilder<'_> {
             .collect()
     }
 
+    /// Prevent a local option from overwriting any global argument-record binding.
     fn validate_global_option_collisions(
         &mut self,
         label: &str,
@@ -1242,6 +1413,7 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Prevent a local operand from overwriting any global argument-record binding.
     fn validate_global_operand_collisions(
         &mut self,
         label: &str,
@@ -1262,12 +1434,17 @@ impl CliBuilder<'_> {
         }
     }
 
+    /// Require command functions to receive CLI data through modifiers rather than ordinary
+    /// parameters.
     fn validate_command_signature(&mut self, func: &FuncDecl, span: Span) {
         if !func.params.is_empty() {
             self.error(span, ISSUE_COMMAND_PARAMS_UNSUPPORTED);
         }
     }
 
+    /// Select the first valid command annotation, preserving preceding strict braced-decoding
+    /// failures as diagnostics. Once a name is found, later annotations are not inspected here;
+    /// this is selection, not a duplicate-command-annotation check.
     fn imperium_annotation(&mut self, annotations: &[Annotation]) -> Option<radix_lexer::Symbol> {
         annotations
             .iter()
@@ -1287,6 +1464,8 @@ impl CliBuilder<'_> {
             })
     }
 
+    /// Retain split segments for inspection even when raw slash placement makes the authored route
+    /// invalid.
     fn command_path(&mut self, name: radix_lexer::Symbol, span: Span) -> Vec<String> {
         let raw = self.resolve(name);
         let parts = path_segments(&raw);
@@ -1296,18 +1475,25 @@ impl CliBuilder<'_> {
         parts
     }
 
+    /// Resolve a syntax identifier through the originating interner, not through semantic name
+    /// lookup.
     fn ident(&self, ident: &Ident) -> String {
         self.resolve(ident.name)
     }
 
+    /// Own resolved spellings so normalized data does not borrow the interner, while symbols still
+    /// refer to it.
     fn resolve(&self, symbol: radix_lexer::Symbol) -> String {
         self.interner.resolve(symbol).to_owned()
     }
 
+    /// Attach a named issue even when no additional diagnostic facts are needed.
     fn error(&mut self, span: Span, issue: &'static str) {
         self.error_with(span, issue, []);
     }
 
+    /// Centralize CLI diagnostic category and issue facts; prose selection belongs to later
+    /// rendering.
     fn error_with<const N: usize>(
         &mut self,
         span: Span,
@@ -1322,6 +1508,7 @@ impl CliBuilder<'_> {
         self.errors.push(err);
     }
 
+    /// Preserve strict annotation-decoder field/expectation facts in the CLI diagnostic channel.
     fn malformed_annotation(&mut self, error: BracedAnnotationError) {
         self.error_with(
             error.span,
@@ -1335,6 +1522,7 @@ impl CliBuilder<'_> {
     }
 }
 
+/// Add routing context after validation; function symbols and module paths remain unchanged.
 fn prefix_mounted_commands(commands: &mut [CliCommand], mount_prefix: &[String]) {
     for command in commands {
         let local_path = std::mem::take(&mut command.path);
@@ -1347,6 +1535,9 @@ fn prefix_mounted_commands(commands: &mut [CliCommand], mount_prefix: &[String])
     }
 }
 
+/// Join a caller-owned prefix with alias segments using the same separator as canonical command
+/// paths. Empty alias segments are removed even with an empty prefix; an invalid authored alias
+/// remains accompanied by the diagnostic recorded before this normalization.
 fn prefix_mounted_alias(mount_prefix: &[String], alias: &str) -> String {
     mount_prefix
         .iter()
@@ -1356,10 +1547,13 @@ fn prefix_mounted_alias(mount_prefix: &[String], alias: &str) -> String {
         .join("/")
 }
 
+/// Produce a human-facing diagnostic label from the recovered route without using it as identity.
 fn command_label(command: &CliCommand) -> String {
     format!("command '{}'", command.path.join("/"))
 }
 
+/// Split routing syntax while dropping empty pieces; callers must diagnose forbidden raw slash
+/// placement.
 fn path_segments(path: &str) -> Vec<String> {
     path.split('/')
         .filter(|part| !part.is_empty())
@@ -1367,18 +1561,22 @@ fn path_segments(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Distinguish root ownership from command-local placement when routing `ubique` declarations.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SurfacePlacement {
     TopLevel,
     Command,
 }
 
+/// Ordered option/operand buckets awaiting independent uniqueness and rest-position validation.
 #[derive(Default)]
 struct CliSurface {
     options: Vec<CliOption>,
     operands: Vec<CliOperand>,
 }
 
+/// Recognize root ownership for orphan checks without repeating strict malformed-annotation
+/// diagnostics.
 fn has_cli_annotation(annotations: &[Annotation], interner: &Interner) -> bool {
     annotations.iter().any(|annotation| match &annotation.kind {
         AnnotationKind::Cli(_) => true,
@@ -1387,6 +1585,7 @@ fn has_cli_annotation(annotations: &[Annotation], interner: &Interner) -> bool {
     })
 }
 
+/// Borrow the first CLI argument modifier; absence is retained rather than diagnosed for commands.
 fn command_argument_binding(modifiers: &[radix_syntax::FuncModifier]) -> Option<&Ident> {
     modifiers.iter().find_map(|modifier| match modifier {
         radix_syntax::FuncModifier::Argumenta(ident) => Some(ident),
@@ -1394,16 +1593,22 @@ fn command_argument_binding(modifiers: &[radix_syntax::FuncModifier]) -> Option<
     })
 }
 
+/// Accept only a genuinely empty block as a dispatcher body; other body forms remain executable
+/// surface.
 fn incipit_body_is_empty(body: &radix_syntax::IfBody) -> bool {
     matches!(body, radix_syntax::IfBody::Block(block) if block.statements.is_empty())
 }
 
+/// Choose the first recognized single-string metadata value without validating duplicates.
 fn string_metadata(annotations: &[Annotation], interner: &Interner, name: &str) -> Option<String> {
     string_metadata_all(annotations, interner, name)
         .into_iter()
         .next()
 }
 
+/// Collect only statement annotations with one string token; malformed or other forms are silently
+/// ignored. This is deliberately narrower than the strict CLI-family decoders: these optional
+/// display strings do not establish a declaration's owner or argument binding.
 fn string_metadata_all(annotations: &[Annotation], interner: &Interner, name: &str) -> Vec<String> {
     annotations
         .iter()

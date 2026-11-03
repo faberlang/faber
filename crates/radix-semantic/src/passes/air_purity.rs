@@ -1,9 +1,25 @@
-//! AIR-lane purity and subset policy.
+//! Post-typecheck admission of concrete AIR-lane functions to the pure subset.
 //!
-//! This pass is the fail-closed gate before `@ radix lane "air"` functions can
-//! enter AIR representation. It runs after HIR lowering and typecheck, consuming
-//! semantic lane metadata keyed by `DefId`; it does not inspect source
-//! annotations, re-resolve names, or rebuild type facts.
+//! `check` first delegates higher-order callback rewriting to `air_closure_lift`, then checks
+//! top-level, non-generic functions selected by the `DefId`-keyed `RadixLaneMetadata`. HIR,
+//! the type table, and the interner must come from the same analysis, with valid handles and
+//! acyclic type/index references. On selected MIR-backed routes `air_specialize` precedes
+//! `air_unroll` and this gate. The semantic coordinator skips this gate after earlier errors;
+//! symbolic templates are excluded from the subset walk.
+//!
+//! This module owns effect/subset refusals, lexical recovery-region checks, and integer range
+//! and unbounded-type checks. Typechecking owns call signatures and type consistency;
+//! `air_tensor_intrinsics` owns the shared method-name set. Success is not a general HIR
+//! validity, termination, or differentiability proof: missing optional type facts and existing
+//! `Error` nodes are not rejected here, and calls are not followed into their definitions.
+//!
+//! Failures accumulate structured `SemanticError` values rather than stopping at the first
+//! violation. Callback lifting may append functions, update lanes, intern names, or leave
+//! recovery nodes even on failure; the subsequent checker is read-only. No resolver or
+//! presentation rows are created here. There is no file or process I/O. The coordinator in
+//! `crate::analyze_with_cli` retains these diagnostics before access/region analysis and later
+//! HIR consumption; for Faber re-emission it checks disposable clones instead of retaining
+//! the rewrite. This module does not construct the AIR representation.
 
 use super::air_tensor_intrinsics::is_allowed_tensor_intrinsic;
 use super::typecheck::integer_range::const_int_value;
@@ -17,12 +33,31 @@ use radix_lexer::{Interner, Span, Symbol};
 use radix_types::numeric_range as range;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
-/// Check every `@ radix lane "air"` function against the accepted v1 pure subset.
+/// Lift eligible callbacks and check concrete AIR-lane functions against the pure subset.
+///
+/// Supply typechecked HIR after any applicable AIR specialization and unrolling, with its
+/// matching lane metadata, type table, and interner. Only top-level AIR functions without
+/// generic parameters receive the subset walk; callback lifting can also inspect AIR templates.
+/// Non-AIR items do not receive the subset walk, and the module entry is not an AIR function.
+/// `Ok(())` means neither lifting nor this walk reported a violation, not that every HIR node
+/// or missing type was validated.
+///
+/// The call mutates `hir`, `lanes`, and `interner` through callback lifting, including on error.
+/// It does not roll back accepted lifts or rejected callbacks replaced by recovery nodes.
+/// Callers must retain the returned diagnostics and must not emit error-bearing analysis.
 ///
 /// # Errors
 ///
-/// Returns [`SemanticError`]s for `@ radix lane "air"` functions that violate
-/// the accepted v1 pure subset.
+/// Returns all callback-lifting errors followed by the checker's `AirPurityViolation` errors.
+/// Checker diagnostics carry `issue` and `lane = air`, with method names or refusal details
+/// where relevant. Mutation, unsupported effects/control flow, non-AIR calls, invalid recovery
+/// shapes, and unsupported integer ranges/types are refused. No source files or tools are used.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or resolved symbol is out of bounds in its supplied arena.
+/// Type/index references must be acyclic. Callback lifting also assumes available synthetic
+/// definition and HIR node identities; exhaustion is not converted into a semantic diagnostic.
 pub fn check(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
@@ -51,33 +86,40 @@ pub fn check(
     }
 }
 
+/// Read-only subset walk after callback lifting; diagnostics are accumulated in traversal order.
 struct AirPurityChecker<'a> {
+    /// Explicit lane rows, including any functions just introduced by callback lifting.
     lanes: &'a RadixLaneMetadata,
+    /// The module's canonical method spellings; source-locale aliases are not matched here.
     interner: &'a Interner,
+    /// Read-only semantic types; this walk does not resolve inference or populate missing types.
     types: &'a TypeTable,
+    /// Subset refusals only; lifting errors are prepended by `check` after this walk finishes.
     errors: Vec<SemanticError>,
-    /// ATH-2 (AIR Tier 0.5): nearest enclosing handler scope, if any. A
-    /// `Throw` whose nearest region is `Try` is caught in-region (the v1
-    /// throw source); in `Catch` it is a rethrow (Tier 2, declined); with no
-    /// region it keeps the unhandled `iace` decline.
+    /// Nearest enclosing handler determines whether a throw is caught locally (`Try`),
+    /// refused as a rethrow (`Catch`), or refused as unhandled (empty stack).
+    /// Push/pop pairs keep nested handlers independent of the surrounding region.
     handler_regions: Vec<HandlerRegion>,
-    /// Spans already reported as `air_unbounded_integer` (one report per site).
+    /// Spans already reported for either unbounded-type issue; contained sites are suppressed.
     unbounded_sites: Vec<Span>,
 }
 
-/// Ruling 39(c): an `inf` type anywhere in an AIR-lane function.
+/// Unsupported heap-backed integer representation, including the wrappers visited below.
 const ISSUE_AIR_UNBOUNDED_INTEGER: &str = "air_unbounded_integer";
-/// A list with no upper size (`list<T, size 1…∞>`): reverse AD unrolls every
-/// slot up to the maximum, so the lane needs a finite constant one.
+/// Open-ended ranged list: AIR admission requires a finite maximum size.
 const ISSUE_AIR_UNBOUNDED_LIST_SIZE: &str = "air_unbounded_list_size";
 
+/// Lexical throw policy; this is not a control-flow or exception-reachability analysis.
 #[derive(Clone, Copy)]
 enum HandlerRegion {
+    /// Throws are resolved by the enclosing local handler or capture boundary.
     Try,
+    /// Throws leave recovery and therefore remain outside the accepted subset.
     Catch,
 }
 
 impl AirPurityChecker<'_> {
+    /// Select functions by semantic lane identity, excluding symbolic generic templates.
     fn check_program(&mut self, hir: &HirModule) {
         for item in &hir.items {
             if self.lanes.lane_for(item.def_id) != Some(RadixLane::Air) {
@@ -97,6 +139,10 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Check callable posture and selected interface types before walking the required body.
+    /// Missing bodies are diagnosed once; default values are refused rather than evaluated.
+    /// Unbounded-type checks cover parameter and normal return types, not `err_ty`; they do
+    /// not replace typechecking or recursively expand nominal aggregate definitions.
     fn check_air_function(&mut self, function: &HirFunction, def_id: DefId, span: Span) {
         if function.is_async {
             self.reject(span, "async_function");
@@ -104,13 +150,9 @@ impl AirPurityChecker<'_> {
         if function.is_generator {
             self.reject(span, "generator_function");
         }
-        // S3-A2 (council B3; goal.md "explicit device intent, e.g. @ nucleum"):
-        // a DIFFERENTIABLE device function (`@ nucleum`/`@ nucleum fragment` +
-        // `@ radix backward`) is admitted to the AIR lane — its AIR form
-        // generates the backward companion while its kernel form is the device
-        // forward. The purity gate still rejects plain kernels/fragments
-        // without a backward annotation, and never admits placement/lifecycle
-        // into generated AIR (the purity ledger is untouched).
+        // A backward-annotated device function needs AIR for its generated derivative,
+        // while the device representation still supplies the forward implementation.
+        // Plain kernels/fragments have no such AIR role and remain outside this subset.
         if (function.is_kernel || function.nucleum_fragment)
             && self.lanes.backward_for(def_id).is_none()
         {
@@ -135,11 +177,11 @@ impl AirPurityChecker<'_> {
         self.check_block(body);
     }
 
+    /// Walk statements and the optional tail under the current lexical handler policy.
     fn check_block(&mut self, block: &HirBlock) {
-        // ATH-2: a `fac` body carries its breakable marker unconditionally,
-        // but inside a handler try-region an escape is already independently
-        // declined (`loop_control` rejects every `rumpe`/`perge` statement),
-        // so the inert marker must not block a locally-resolved handler.
+        // `fac` bodies carry a breakable marker even when no escape occurs. In a try
+        // region each actual break/continue is already refused by `check_stmt`, so an
+        // inert marker need not exclude an otherwise locally resolved handler.
         if block.breakable.is_some()
             && !matches!(self.handler_regions.last(), Some(HandlerRegion::Try))
         {
@@ -153,8 +195,8 @@ impl AirPurityChecker<'_> {
         }
     }
 
-    /// Check a handler body as the try region (ATH-2) and return its normal
-    /// exit type for the recovery-arity check.
+    /// Check with local throws enabled, then derive the normal-exit type for recovery checking.
+    /// The previous region is restored before the recovery arm is visited.
     fn check_handler_region(&mut self, body: &HirBlock) -> Option<TypeId> {
         self.handler_regions.push(HandlerRegion::Try);
         self.check_block(body);
@@ -162,15 +204,16 @@ impl AirPurityChecker<'_> {
         self.normal_exit_type(body)
     }
 
+    /// Permit value/control exits but refuse discarded ordinary expressions and mutable effects.
     fn check_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local, stmt.span),
             HirStatementKind::Redde(Some(expr)) => self.check_expr(expr),
             HirStatementKind::Redde(None) => {}
             HirStatementKind::Expr(expr) => {
-                // ATH-2: a `Throw` statement inside a handler scope is
-                // control flow (it exits the region), not a discarded value;
-                // outside any handler it keeps the ordinary statement rule.
+                // A region throw transfers control rather than discarding a value. Keep
+                // its statement admissible so `check_expr` can classify the throw using
+                // the nearest region; an unhandled throw retains the ordinary rule.
                 let is_region_throw = matches!(expr.kind, HirExpressionKind::Throw(_))
                     && !self.handler_regions.is_empty();
                 if !is_control_expr_statement(expr) && !is_region_throw {
@@ -194,6 +237,7 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Require an immutable, eagerly initialized binding rather than a runtime-provided slot.
     fn check_local(&mut self, local: &HirLocal, span: Span) {
         if local.mutable {
             self.reject(span, "mutable_varia");
@@ -208,6 +252,8 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Classify each HIR form explicitly, retaining nested diagnostics after a refusal.
+    /// Recovery `Error` nodes are inert here: earlier diagnostics remain the caller's concern.
     fn check_expr(&mut self, expr: &HirExpression) {
         self.check_unbounded_type(expr.ty, expr.span);
         match &expr.kind {
@@ -265,9 +311,8 @@ impl AirPurityChecker<'_> {
                 call,
                 selected_arguments,
             } => {
-                // `∇` is not part of the AIR-lane surface until tensor-glyphs
-                // 2B routes it through the backward-companion seam. Fail closed
-                // here so no gradient can pass admission silently.
+                // Gradient requests have no admitted representation in this gate. Refuse
+                // them explicitly rather than inferring support from the inner AIR call.
                 self.reject(expr.span, "gradient_expression_unsupported");
                 self.check_expr(call);
                 for selector in selected_arguments {
@@ -294,11 +339,9 @@ impl AirPurityChecker<'_> {
                 then_catch,
                 else_block,
             } => {
-                // ATH-2: a per-arm `cape` riding `Si.then_catch` admits when
-                // the arm is locally resolved — the catch arm's value type
-                // must match the whole `si` expression's type, throws from the
-                // then arm are the in-region throw source, and a throw from
-                // the catch arm itself declines as a rethrow.
+                // A per-arm catch resolves only the then region. The condition and else
+                // arm keep the surrounding throw policy; recovery must match the normal
+                // value type found in the then region, not a guessed branch result.
                 self.check_expr(cond);
                 if let Some(catch) = then_catch {
                     let outer = self.check_handler_region(then_block);
@@ -363,11 +406,10 @@ impl AirPurityChecker<'_> {
                 identity,
                 ..
             } => {
-                // The first reduction admits over a statically bounded source
-                // (forward execution; reverse AD is fail-closed, see the vjp.rs
-                // forward-only note). Every other reduction stays outside the
-                // v1 subset. The body is still traversed so impure predicates
-                // keep their own decline causes.
+                // Only first-match reduction has a bounded-source admission path here.
+                // Other reductions still walk their children so nested effects retain
+                // their own refusal causes. Admission here does not promise a reverse
+                // differentiation rule for the accepted reduction.
                 if *op != radix_hir::HirReductionOp::First {
                     self.reject(expr.span, "reducta_expression_unsupported");
                 } else if !super::air_unroll::first_source_is_bounded(source, self.types) {
@@ -458,9 +500,8 @@ impl AirPurityChecker<'_> {
                 self.check_expr(message);
             }
             HirExpressionKind::Throw(value) => {
-                // ATH-2: a caught `iace` inside an admitted handler region is
-                // the v1 throw source; a rethrow from the catch arm declines
-                // into Tier 2; anything else keeps the unhandled `iace` keep-out.
+                // Only the nearest region matters: an inner recovery must not send a
+                // rethrow back into its own try region merely because an outer try exists.
                 match self.handler_regions.last() {
                     Some(HandlerRegion::Try) => {}
                     Some(HandlerRegion::Catch) => self.reject(expr.span, "rethrow_in_recovery"),
@@ -469,30 +510,26 @@ impl AirPurityChecker<'_> {
                 self.check_expr(value);
             }
             HirExpressionKind::Handled { body, catch } => {
-                // ATH-2: a locally-resolved handler admits as union/branch
-                // dataflow. The body is the try region (its `iace`s are the
-                // in-region throw source), and the recovery arm must resolve
-                // to the whole expression's type. Keep-out forms inside the
-                // body (loops, effects) still decline under their own causes.
+                // A local handler is admitted as value/branch dataflow, not an escaping
+                // exception effect. Its children still undergo the ordinary subset checks.
                 let outer = self.check_handler_region(body);
                 self.check_recovery(catch, outer);
             }
-            // UT: the capture boundary locally resolves the body's alternate
-            // exits into a value union — the same ATH-2 admission shape as a
-            // local handler, with no recovery arm (the value is the recovery).
+            // Capture resolves alternate exits into a union value, so there is no
+            // separate recovery block whose normal-exit type needs comparing.
             HirExpressionKind::Trap(body) => {
                 self.check_handler_region(body);
             }
-            // D17.7: the call default is a trap whose recovery arm is the
-            // default value, evaluated outside the handler region.
+            // The default executes after the capture region has ended and must retain
+            // the surrounding throw policy, rather than catching its own failure.
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.check_handler_region(body);
                 self.check_expr(default);
             }
             HirExpressionKind::Clausura(params, _, _, body) => {
-                // ARC-4 rewrites higher-order capture-free combines before this
-                // walker. A closure that remains here is outside that callback
-                // surface (or was rejected with a capture-specific diagnostic).
+                // Callback lifting has already replaced eligible capture-free combines.
+                // Any literal remaining here is outside that callback position or was
+                // not eligible, so general closure support must not be inferred.
                 self.reject(expr.span, "closure");
                 for param in params {
                     if let Some(default) = &param.default {
@@ -525,15 +562,10 @@ impl AirPurityChecker<'_> {
                 implicit,
                 ..
             } => {
-                // ATH-3 (AIR Tier 0.5): an inline `⊥` default resolves the
-                // conversion failure inside its own expression — self-resolved
-                // union dataflow, admitted like a locally-resolved handler. A
-                // bare conversion (`recovery: None`) is a boundary throw and
-                // keeps the `runtime_conversion` decline everywhere in v1 —
-                // including inside admitted handler regions — with a cause
-                // distinct from every handler cause.
-                // Ruling 25: an implicit store conversion is a runtime check
-                // AIR has no node for; the range rule failed to prove it fits.
+                // An inline default resolves conversion failure locally. Without one,
+                // conversion needs an escaping runtime check even within a try region.
+                // An implicit store gets a distinct cause because range analysis failed
+                // to prove that the destination can hold the value without such a check.
                 if recovery.is_none() {
                     let issue = if implicit.is_some() {
                         "air_store_not_proven"
@@ -547,9 +579,8 @@ impl AirPurityChecker<'_> {
                     self.check_expr(operand);
                 }
                 if let Some(recovery) = recovery {
-                    // The inline recovery arm is the catch side of the
-                    // self-resolved region: a throw from it is a rethrow
-                    // (Tier 2 keep-out).
+                    // A failure while producing the fallback escapes this conversion's
+                    // recovery; classify it as a rethrow rather than a local throw.
                     self.handler_regions.push(HandlerRegion::Catch);
                     self.check_expr(recovery);
                     self.handler_regions.pop();
@@ -576,6 +607,10 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Require a direct AIR-lane definition; argument typing/arity belongs to typechecking.
+    /// Lane membership is sufficient here: no body lookup, specialization-completeness check,
+    /// or recursion analysis occurs. A refused indirect callee is not recursively inspected,
+    /// but its arguments are, so this helper is not a general callee-expression visitor.
     fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
         if !matches!(&callee.kind, HirExpressionKind::Path(def_id) if self.lanes.lane_for(*def_id) == Some(RadixLane::Air))
         {
@@ -584,6 +619,8 @@ impl AirPurityChecker<'_> {
         self.check_call_args(args);
     }
 
+    /// Combine shared name admission with a semantic tensor receiver and callback policy.
+    /// A name in the shared set alone is not evidence that this receiver supports the method.
     fn check_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -604,10 +641,12 @@ impl AirPurityChecker<'_> {
         self.check_call_args(args);
     }
 
-    /// Higher-order AIR methods may receive a named AIR function as their
-    /// combine/mapper. Keep the callback as a `DefId` path so the existing AIR
-    /// call graph can discover its companion; closure literals are still
-    /// rejected by `check_expr` with the stable `closure` issue.
+    /// Check lane membership when the first higher-order operand is a direct definition path.
+    ///
+    /// Named AIR functions keep the `DefId` edge needed to discover a companion. Missing
+    /// operands are left to typechecking's arity rules; non-path operands receive only the
+    /// ordinary expression checks afterward. In particular, a remaining closure literal is
+    /// rejected by `check_expr` with `closure`, not by this path-only helper.
     fn check_higher_order_combine(&mut self, args: &[HirCallArg]) {
         let Some(combine) = args.first() else {
             return;
@@ -619,6 +658,7 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Refuse named/spread arguments even when the callee or receiver was already rejected.
     fn check_call_args(&mut self, args: &[HirCallArg]) {
         for arg in args {
             if arg.name.is_some() {
@@ -631,6 +671,7 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Inspect computed/spread keys as well as values, since either may hide an effect.
     fn check_object_field(&mut self, field: &HirObjectField) {
         match &field.key {
             HirObjectKey::Ident(_) | HirObjectKey::String(_) => {}
@@ -641,15 +682,11 @@ impl AirPurityChecker<'_> {
         }
     }
 
-    /// Check a locally-resolved handler's recovery arm (ATH-2).
+    /// Compare recovery's normal value type with the protected region's, then forbid rethrows.
     ///
-    /// The recovery arm's value type is compared against the region's
-    /// normal-exit value type: on the AIR lane, `redde` is reinterpreted as
-    /// the block's value (existing `If`/arm lowering), so a recovery that
-    /// exits without a value of the region's type declines with a named
-    /// cause. A region whose only exit is the throw constrains nothing (the
-    /// recovery arm owns every exit), and a rethrowing catch declines under
-    /// its own cause instead.
+    /// `outer_ty = None` imposes no value-type comparison. A direct throw statement in the
+    /// recovery body also suppresses this comparison, but the catch walk still rejects it.
+    /// Equality here is `TypeId` equality, not assignability; typechecking owns branch typing.
     fn check_recovery(&mut self, cape: &HirCape, outer_ty: Option<TypeId>) {
         if !block_has_unconditional_throw(&cape.body)
             && let Some(outer) = outer_ty
@@ -662,10 +699,10 @@ impl AirPurityChecker<'_> {
         self.handler_regions.pop();
     }
 
-    /// Value-level type of a block's normal exit: the last `redde` value's
-    /// type (AIR-lane value reinterpretation) or the trailing expression's
-    /// construct-exit type. `None` when the block never completes normally
-    /// (an unconditional `iace`) or produces no value at all.
+    /// Approximate a region's normal value using its tail, overridden by each `redde` value.
+    /// A direct throw expression statement returns `None` immediately; absent values or types
+    /// also produce `None`. This is a syntactic summary, not reachability analysis, and does
+    /// not stop scanning at a return or model nested throws on all paths.
     fn normal_exit_type(&self, block: &HirBlock) -> Option<TypeId> {
         let mut ty = block
             .expr
@@ -685,10 +722,10 @@ impl AirPurityChecker<'_> {
         ty
     }
 
-    /// Value type a control construct produces on its non-throwing exits. A
-    /// throwing arm has no normal exit and constrains nothing; a construct
-    /// whose every exit throws produces no value, so the recovery arm owns
-    /// every exit and no outer type applies.
+    /// Find the first available normal type through blocks and conditional/match arms.
+    /// A throw contributes `None`; ordinary expressions contribute their optional `ty`.
+    /// This does not unify arms or include per-arm catches: branch consistency is expected
+    /// from typechecking, and only a type representative is needed for recovery comparison.
     fn construct_exit_type(&self, expr: &HirExpression) -> Option<TypeId> {
         match &expr.kind {
             HirExpressionKind::Throw(_) => None,
@@ -710,9 +747,9 @@ impl AirPurityChecker<'_> {
         }
     }
 
-    /// Ruling 25: an integer `+ - * / % ⇐` whose exact result, computed from
-    /// the operands' declared ranges (constants by value), may leave the
-    /// single 64-bit range [-2^63, 2^64 - 1]. AIR has no trap for it.
+    /// Whether a covered integer operation may exceed the combined i64/u64 value envelope.
+    /// Missing operand ranges or an uncovered operator yield `false`, not a proof of safety;
+    /// typechecking and the separate unbounded-type checks handle other cases.
     fn integer_op_unproven(&self, op: HirBinOp, lhs: &HirExpression, rhs: &HirExpression) -> bool {
         let (Some(a), Some(b)) = (self.operand_range(lhs), self.operand_range(rhs)) else {
             return false;
@@ -720,12 +757,12 @@ impl AirPurityChecker<'_> {
         binary_range(op, a, b).is_some_and(|result| !range::fits_container(result))
     }
 
-    /// The range the operand is known to lie in: a constant's exact value;
-    /// for an integer `+ - * / % ⇐` the exact result range of its operands'
-    /// ranges (ruling 12: intermediates are exact, never rounded up to a
-    /// width), met with the declared plain or `saturating` integer type;
-    /// `None` for non-integers. Every fact is sound on all paths: constants,
-    /// declared types, and exact arithmetic over those.
+    /// Constant singleton or supported declared integer-width range, refined by binary arithmetic.
+    /// Named bindings are not followed to their initializers, and no branch facts are consulted.
+    /// Derived intervals require a declared range and are intersected with it when nonempty;
+    /// if disjoint, the derived interval is retained so an out-of-envelope intermediate stays
+    /// visible. `None` means no supported integer range was obtained. These are interval bounds,
+    /// not necessarily exact value sets; arithmetic saturates at the helper's i128 limits.
     fn operand_range(&self, expr: &HirExpression) -> Option<range::IntRange> {
         if let Some(value) = const_int_value(expr) {
             return Some((value, value));
@@ -748,6 +785,9 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Recover ranges for default, sized, or saturating integers after access/alias peeling.
+    /// Missing types and other representations, including `RangedInt`, have no range here.
+    /// The default `Numerus` contributes its full i64 range, not its initializer's value.
     fn declared_range(&self, expr: &HirExpression) -> Option<range::IntRange> {
         let mut ty = self.types.peel_access_marker(expr.ty?).1;
         while let Type::Alias(_, inner) = self.types.get(ty) {
@@ -763,9 +803,9 @@ impl AirPurityChecker<'_> {
         }
     }
 
-    /// Ruling 39(c): AIR has no representation for a heap integer, so an
-    /// `inf` value (or a container of one) never enters the AIR lane. One
-    /// diagnostic per site, however many nested nodes share it.
+    /// Refuse unsupported heap integers or open-ended list sizes, preferring the integer issue.
+    /// `None` is skipped. Once a span is reported, contained spans do not emit another
+    /// unbounded-type diagnostic, even if the nested issue would have a different cause.
     fn check_unbounded_type(&mut self, ty: Option<TypeId>, span: Span) {
         let Some(ty) = ty else { return };
         // A nested node inside an already-reported site (a local's own
@@ -788,6 +828,9 @@ impl AirPurityChecker<'_> {
         self.reject(span, issue);
     }
 
+    /// Find open-ended ranged arrays through aliases, options, and array wrappers.
+    /// Other aggregate kinds are not traversed; ordinary `Array` alone is not an open-ended
+    /// size diagnosis here. This is intentionally not a general type-graph visitor.
     fn mentions_unbounded_list(&self, ty: TypeId) -> bool {
         let ty = self.types.peel_access_marker(ty).1;
         match self.types.get(ty) {
@@ -802,6 +845,8 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Find unbounded integer widths through aliases, options, and ordinary arrays only.
+    /// Other containers and nominal aggregate definitions are not recursively inspected.
     fn mentions_unbounded(&self, ty: TypeId) -> bool {
         let ty = self.types.peel_access_marker(ty).1;
         match self.types.get(ty) {
@@ -813,6 +858,7 @@ impl AirPurityChecker<'_> {
         }
     }
 
+    /// Append a stable issue/lane diagnostic without interrupting the enclosing walk.
     fn reject(&mut self, span: Span, issue: &'static str) {
         self.errors.push(
             SemanticError::structured(SemanticErrorKind::AirPurityViolation, span)
@@ -821,6 +867,7 @@ impl AirPurityChecker<'_> {
         );
     }
 
+    /// Add one named detail to the same structured refusal surface used by `reject`.
     fn reject_with_arg(
         &mut self,
         span: Span,
@@ -836,6 +883,9 @@ impl AirPurityChecker<'_> {
         );
     }
 
+    /// Require a present tensor type; aliases/access markers are normalized by the type helper.
+    /// Missing types return `false`, unlike the optional unbounded-type check. Static dimensions,
+    /// element types, and intrinsic-specific shape constraints are not checked here.
     fn is_typed_tensor_receiver(&self, receiver: &HirExpression) -> bool {
         receiver
             .ty
@@ -843,6 +893,7 @@ impl AirPurityChecker<'_> {
     }
 }
 
+/// Detect only direct throw expression statements, without descending into nested constructs.
 fn block_has_unconditional_throw(block: &HirBlock) -> bool {
     block.statements.iter().any(|stmt| {
         matches!(
@@ -852,6 +903,8 @@ fn block_has_unconditional_throw(block: &HirBlock) -> bool {
     })
 }
 
+/// Control/value-region forms permitted in statement position without discarding a scalar.
+/// Their contents still need the ordinary expression walk; membership is not admission.
 fn is_control_expr_statement(expr: &HirExpression) -> bool {
     matches!(
         expr.kind,
@@ -864,7 +917,9 @@ fn is_control_expr_statement(expr: &HirExpression) -> bool {
     )
 }
 
-/// Exact result range of the integer operators the range rule covers.
+/// Interval result for the covered integer operators; `None` means the operator is not covered.
+/// This list is narrower than typechecking's arithmetic support. Division/remainder use helper
+/// estimates rather than divisor validation; negative shift counts are not rejected here either.
 fn binary_range(op: HirBinOp, a: range::IntRange, b: range::IntRange) -> Option<range::IntRange> {
     Some(match op {
         HirBinOp::Add => range::add(a, b),

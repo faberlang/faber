@@ -6,6 +6,7 @@
 
 use crate::{PassConfig, SemanticError, SemanticErrorKind, Type};
 use radix_target::Target;
+use radix_types::Primitive;
 
 fn latin_pack() -> crate::locale::LocalePack {
     crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
@@ -232,6 +233,70 @@ incipit {
     assert!(
         result.is_ok(),
         "companion call with correct tensor args + vacuum residual should fully typecheck; errors: {errors:?}"
+    );
+}
+
+/// A mixed tensor and scalar primal: the companion call forwards the scalar
+/// parameter between the tensor param and the residual bundle, and fully
+/// typechecks with zero errors.
+#[test]
+fn mixed_primal_companion_call_forwards_scalar_and_typechecks() {
+    let source = r#"
+@ radix lane "air"
+@ radix backward "scaled_backward"
+functio scaled(tf32[4] x, f32 k) → tf32[4] {
+    redde x * k
+}
+
+functio nil() → vacuum {
+    tacet
+}
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[4] x ← flat ↦ tf32[4]
+    sit tf32[4] up ← flat ↦ tf32[4]
+    sit _ grads ← scaled_backward(x, 2.0, nil(), up)
+}
+"#;
+    let result = analyze_result(source);
+    let errors = &result.diagnostics;
+    assert!(
+        result.is_ok(),
+        "mixed-primal companion call (tensor, scalar, residual, upstream) should fully typecheck; errors: {errors:?}"
+    );
+}
+
+/// Dropping the scalar parameter from a mixed-primal companion call is an
+/// arity error: the companion forwards every primal parameter, tensor or not.
+#[test]
+fn mixed_primal_companion_call_without_scalar_param_rejects() {
+    let source = r#"
+@ radix lane "air"
+@ radix backward "scaled_backward"
+functio scaled(tf32[4] x, f32 k) → tf32[4] {
+    redde x * k
+}
+
+functio nil() → vacuum {
+    tacet
+}
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[4] x ← flat ↦ tf32[4]
+    sit tf32[4] up ← flat ↦ tf32[4]
+    sit _ grads ← scaled_backward(x, nil(), up)
+}
+"#;
+    let errors = analyze_errors(source);
+    assert!(
+        has_issue(
+            &errors,
+            SemanticErrorKind::ArityMismatch,
+            "wrong_number_of_arguments"
+        ),
+        "a companion call that drops the scalar primal param must reject by arity; errors: {errors:?}"
     );
 }
 
@@ -505,7 +570,12 @@ functio f(numerus a) → numerus {
 }
 
 #[test]
-fn single_tensor_param_companion_has_three_params() {
+fn single_tensor_param_mixed_primal_companion_forwards_all_params() {
+    // ONE_TENSOR_PRIMAL has a tensor and a scalar param. The generated
+    // companion forwards every primal parameter (tensor and non-tensor
+    // alike), so the signature has 4 params — x, n, residual, upstream —
+    // while the result tuple still carries one gradient slot per
+    // tensor-typed param only.
     let result = analyze_result(ONE_TENSOR_PRIMAL);
 
     let companion_def_id = result
@@ -527,9 +597,31 @@ fn single_tensor_param_companion_has_three_params() {
 
     assert_eq!(
         sig.params.len(),
-        3,
-        "one-tensor primal: companion should have 3 params (1 tensor + residual + upstream), got {}",
+        4,
+        "mixed primal: companion should have 4 params (tensor, scalar, residual, upstream), got {}",
         sig.params.len()
+    );
+
+    // Leading params are the primal's params in declaration order.
+    let scalar_is_second = matches!(
+        result.types.get(sig.params[1].ty),
+        Type::Primitive(Primitive::Numerus)
+    );
+    assert!(
+        scalar_is_second,
+        "the scalar primal param must be forwarded as the second companion param, got {:?}",
+        result.types.get(sig.params[1].ty)
+    );
+
+    // The result tuple carries one gradient slot (the tensor param only).
+    let ret_ty = result.types.get(sig.ret);
+    let Type::Tuple(elements) = ret_ty else {
+        panic!("expected tuple return, got {ret_ty:?}");
+    };
+    assert_eq!(
+        elements.len(),
+        1,
+        "the scalar param takes no gradient slot; got {elements:?}"
     );
 }
 

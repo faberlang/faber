@@ -4,7 +4,7 @@
       "outcome": "known-fail",
       "phase": "build",
       "diagnostic_contains": "clif-subset",
-      "reason": "The clif package emitter declines this case: the MIR capability classifier reports the `clif-subset` issue before any code is generated, so the process leaf (`processus`) is never lowered and the object is never linked. The clif lane carries no `processus:*` leaf port yet; re-measure this row when that port lands."
+      "reason": "The clif package builder declines this case during lowering: the process leaf is declared for clif and served through the shared conversation runtime, but the wrapper reads its open-data reply through a text-keyed index on a `valor` place (norma:value `map_lookup`), and the clif lowering has no native read for an open-data map element, so the shape is refused by name (`clif-subset`, shape `index of a non-list`). Re-measure this row when open-data map indexing lowers on clif."
     },
     "c": {
       "outcome": "known-fail",
@@ -27,8 +27,8 @@
     "python": {
       "outcome": "known-fail",
       "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `process/process-status` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "diagnostic_contains": "the process leaf is not supported on the python target (route `processus:captura`)",
+      "reason": "The python target has no port of the process leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

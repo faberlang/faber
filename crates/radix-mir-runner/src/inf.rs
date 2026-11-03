@@ -1,26 +1,26 @@
-//! The unbounded integer `inf` in the runner (inf-delivery-spec rulings 36-38, 40, 42, 44-46).
+//! Exact unbounded-integer arithmetic and carrier normalization for the MIR runner.
 //!
-//! `inf` values are exact, so every operation here is total except the three
-//! ruled failures — a zero divisor, a negative shift count / exponent, and
-//! resource exhaustion (ruling 45).
+//! `exact_int` selects these operations from MIR numeric widths; conversion code in
+//! `conversio/inf.rs` and `conversio/scalar.rs` handles text, bytes and explicit conversions.
+//! This module receives owned or borrowed `Magnus` integers, not MIR arenas. Results normalized
+//! by `from_magnus` use [`Value::Int`] when they fit `i64`, then [`Value::UInt`] when they fit
+//! `u64`, and otherwise [`Value::Magnus`]. That preference is not a rule for all runner integers:
+//! width-specific wrapping/saturating helpers below retain their word carriers instead.
+//! `from_magnus` normalizes representation but does not enforce a size limit.
 //!
-//! **Canonical carrier.** A value of `inf` type is held in the smallest runner
-//! carrier that can represent it: `Int` when it fits `i64`, `UInt` when it fits
-//! `u64`, and [`Value::Magnus`] only beyond `[i64::MIN, u64::MAX]`
-//! ([`from_magnus`]). So an `inf` operand may arrive as any of the three
-//! ([`to_magnus`] reads them all), a widening from a bounded integer is the
-//! identity on the value, and equality, ordering, hashing and display never
-//! see two spellings of one integer.
+//! Addition and subtraction check result size after computing it; multiplication and left shift
+//! use bounded `Magnus` operations, with a separate schoolbook-work check for multiplication.
+//! Other helpers do not all check these ceilings. The text-conversion path and MIR `inf`
+//! constants (literal evaluation and switch-case comparison) use the separate digit ceiling
+//! exported here. These are runner resource policies, not numeric-width limits
+//! or a guarantee that every allocation failure becomes a diagnostic.
 //!
-//! **Resource contract (ruling 45).** The language has no upper bound; the
-//! runner enforces two implementation ceilings and fails fast with
-//! `runner_inf_size_exhausted` naming the operation instead of thrashing or
-//! aborting on allocation:
-//! - [`RUNNER_INF_BIT_CEILING`]: the bit length of any single `inf` value;
-//! - [`RUNNER_INF_MUL_WORK_CEILING`]: the schoolbook multiply work (limb
-//!   products) of one `*`. `Magnus` multiplies in O(n·m), so without this a
-//!   runaway `potentia` (repeated squaring) would spend hours below the bit
-//!   ceiling; it is a runner limit like the step budget, not a language rule.
+//! Fallible helpers return [`RunnerError`] at the supplied source span for invalid operations,
+//! zero divisors, negative shift counts or detected resource exhaustion. They do not report
+//! diagnostics directly, perform I/O or mutate interpreter frames. Comparison and conversion
+//! helpers below preserve exact integer information until a float result is explicitly requested.
+//! A `Value::Int` can also hold a scaled decimal elsewhere in the interpreter; callers must use
+//! semantic type information before treating any such carrier as an ordinary integer here.
 
 use crate::RunnerError;
 use crate::exact_int::int_value;
@@ -32,27 +32,37 @@ use radix_types::NumericWidth;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-/// Bit length above which a single `inf` value is refused (ruling 45: 2^31
-/// bits = 256 MiB). Not a language constant.
+/// Maximum magnitude bit length accepted by the size-checked arithmetic paths.
+///
+/// Equality with this ceiling is allowed. `2^31` bits occupy 256 MiB of magnitude storage before
+/// allocation overhead and intermediate values; this is not a bound on total process memory.
+/// Helpers such as `from_magnus` do not apply this check. Refusals use
+/// [`RUNNER_ISSUE_INF_SIZE_EXHAUSTED`], not a bounded-integer overflow issue.
 pub const RUNNER_INF_BIT_CEILING: u64 = 1 << 31;
 
-/// Limb products above which one `inf` multiplication is refused (see the
-/// module docs). 2^27 is a few seconds of schoolbook work in a debug build;
-/// it still admits a product of two 2^18-bit (8192-limb) values.
+/// Maximum product of operand limb counts accepted by `binop` multiplication.
+///
+/// Each limb is 32 magnitude bits. The check uses saturating multiplication and refuses work
+/// strictly above this value before invoking `Magnus::mul_within`, even if the result would fit
+/// the bit ceiling. This is an operation-count policy, not a measured execution-time guarantee.
 pub const RUNNER_INF_MUL_WORK_CEILING: u64 = 1 << 27;
 
-/// Longest decimal integer token (digits, sign excluded) the runner reads into
-/// an `inf` from text (ruling 45 on the parse path). Decimal parsing is
-/// O(n^2): nine digits per limb multiply over a growing magnitude. The ceiling
-/// is the largest power of two whose parse work stays within
-/// [`RUNNER_INF_MUL_WORK_CEILING`] (a runner limit like the step budget, not a
-/// language rule); it is far below [`RUNNER_INF_BIT_CEILING`] because the bit
-/// ceiling alone would admit a token that parses for hours.
+/// Maximum sign-stripped token byte length accepted by the text-to-`inf` conversion path.
+///
+/// That path removes one leading sign and checks this limit before parsing, for every supported
+/// radix. For valid ASCII decimal input, bytes equal digits. Decimal parsing repeatedly multiplies
+/// a growing magnitude, so the bit ceiling alone would permit excessive quadratic work. The
+/// compile-time assertion below checks a decimal-work estimate against
+/// [`RUNNER_INF_MUL_WORK_CEILING`]; it does not time the parser.
 pub const RUNNER_INF_PARSE_DIGIT_CEILING: usize = 1 << 17;
 
-/// Schoolbook limb operations of parsing `digits` decimal digits: one multiply
-/// per nine-digit chunk over a magnitude that grows to `digits * log2(10) / 32`
-/// limbs (halved for the average length; rounded up, with `log2(10) < 3.33`).
+/// Estimate decimal parsing work for the compile-time digit-ceiling assertion.
+///
+/// There is one multiply per nine-digit chunk; the magnitude grows toward
+/// `digits * log2(10) / 32` limbs. Half the final length approximates average work, with 3.33
+/// bounding `log2(10)`. This is an estimate of limb work for decimal chunk parsing, not a bound
+/// covering every parser implementation or radix. Only the small configured ceiling is passed
+/// here; arbitrary `u64` inputs could overflow the unchecked products.
 const fn parse_work(digits: u64) -> u64 {
     let chunks = digits.div_ceil(9);
     let limbs = (digits * 333).div_ceil(100 * 32);
@@ -62,13 +72,20 @@ const fn parse_work(digits: u64) -> u64 {
 const _: () =
     assert!(parse_work(RUNNER_INF_PARSE_DIGIT_CEILING as u64) <= RUNNER_INF_MUL_WORK_CEILING);
 
-/// Stable identity of a runner `inf` resource fault (ruling 45).
+/// Stable `RunnerError::issue` used for detected integer size, work and parse-length exhaustion.
+///
+/// Such errors carry an `operation` argument identifying the refused work. Domain errors such
+/// as division by zero use the ordinary arithmetic error path instead.
 pub const RUNNER_ISSUE_INF_SIZE_EXHAUSTED: &str = "runner_inf_size_exhausted";
 
+// Keep arithmetic domain failures separate from resource exhaustion: callers use the latter's
+// structured issue to refuse work rather than treating it as an ordinary conversion failure.
 const DIVISION: &str = "numerus division failed";
 const NEGATIVE_SHIFT: &str = "negative shift count";
 
-/// The resource fault of ruling 45, naming the operation that hit a ceiling.
+/// Construct a bit-size/addressability fault with the caller's span and operation argument.
+///
+/// This only constructs an error; it neither emits a diagnostic nor attempts allocation recovery.
 pub(crate) fn exhausted(span: Span, operation: &str) -> RunnerError {
     let mut error = RunnerError::internal_with_issue(
         span,
@@ -84,8 +101,9 @@ pub(crate) fn exhausted(span: Span, operation: &str) -> RunnerError {
     error
 }
 
-/// The resource fault of ruling 45 for a multiplication whose schoolbook work
-/// alone passes [`RUNNER_INF_MUL_WORK_CEILING`] (same identity, distinct text).
+/// Construct a multiplication-work fault, preserving the size-fault issue identity.
+///
+/// Distinct text explains why a product can be refused even below the bit ceiling.
 fn exhausted_work(span: Span) -> RunnerError {
     let mut error = RunnerError::internal_with_issue(
         span,
@@ -101,7 +119,10 @@ fn exhausted_work(span: Span) -> RunnerError {
     error
 }
 
-/// The exact value of any integer carrier.
+/// Copy any integer carrier into an owned exact integer; return `None` for every other value.
+///
+/// A large carrier's magnitude is cloned, not shared. No type-table lookup or resource check is
+/// performed, so the caller decides whether a decimal or other carrier is semantically an integer.
 pub(crate) fn to_magnus(value: &Value) -> Option<Magnus> {
     match value {
         Value::Int(v) => Some(Magnus::from_i64(*v)),
@@ -111,7 +132,11 @@ pub(crate) fn to_magnus(value: &Value) -> Option<Magnus> {
     }
 }
 
-/// The canonical carrier of an exact `inf` value.
+/// Consume an exact integer and choose its canonical runner carrier, signed before unsigned.
+///
+/// Values outside both 64-bit ranges are wrapped in `Rc`. Zero and positive values through
+/// `i64::MAX` therefore use the signed carrier, regardless of an input's previous representation.
+/// This does not check a resource ceiling; a size-limited producer must check before calling it.
 pub(crate) fn from_magnus(value: Magnus) -> Value {
     if let Some(v) = value.to_i64() {
         return Value::Int(v);
@@ -122,7 +147,10 @@ pub(crate) fn from_magnus(value: Magnus) -> Value {
     Value::Magnus(Rc::new(value))
 }
 
-/// Map a `Magnus` failure onto the runner's trap for that class.
+/// Translate arithmetic domain errors and resource failures without losing their source span.
+///
+/// Only ceiling/addressability failures receive the resource issue and `operation` argument;
+/// the remaining `Magnus` errors become ordinary runner errors with class-specific text.
 fn arithmetic_error(error: MagnusError, span: Span, operation: &str) -> RunnerError {
     match error {
         MagnusError::DivisionByZero => RunnerError::internal(span, DIVISION),
@@ -137,12 +165,26 @@ fn arithmetic_error(error: MagnusError, span: Span, operation: &str) -> RunnerEr
     }
 }
 
+/// Magnitude storage length in 32-bit limbs, excluding any sign-extension limb.
 fn limbs(value: &Magnus) -> u64 {
     value.bit_len().div_ceil(32)
 }
 
-/// One exact `inf` binary operation: `+ - * / % ∧ ∨ ⊻ ⇐ ⇒`. Floor division and
-/// remainder, unmasked shifts, infinite two's complement (ruling 36).
+/// Evaluate one integer arithmetic, bitwise or shift operator and normalize the result.
+///
+/// Division floors, remainder follows that division, shifts are not masked, and bitwise operations
+/// use infinite two's complement. Comparison and logical MIR operators are not handled here.
+/// A right count beyond `u64` is replaced by `u64::MAX`, saturating to zero or negative one for
+/// addressable inputs. Inputs are not revalidated against the bit ceiling.
+///
+/// # Errors
+///
+/// Returns an ordinary runner error for an unsupported operator, zero divisor or negative shift
+/// count. Addition/subtraction result size, multiplication work/result size, and nonzero left-shift
+/// size/addressability failures return the resource issue. Addition/subtraction allocate the exact
+/// result before checking its length; multiplication and left shift use preallocation guards.
+/// Bitwise operations have no ceiling check. Allocation failure is not translated into a
+/// `RunnerError` by this wrapper.
 pub(crate) fn binop(
     op: MirBinOp,
     a: &Magnus,
@@ -187,10 +229,15 @@ pub(crate) fn binop(
     }
 }
 
+/// Shift a magnitude left after `binop` has rejected negative counts.
+///
+/// Zero stays zero for arbitrarily large nonnegative counts; a nonzero operand must have a count
+/// representable in `u64` and a result fitting the bit ceiling, or a resource error is returned.
 fn shift_left(a: &Magnus, count: &Magnus, span: Span) -> Result<Value, RunnerError> {
     if a.is_zero() {
         return Ok(Value::Int(0));
     }
+    // A huge count need not be materialized: every nonzero result would exceed the bit ceiling.
     let Some(count) = count.to_u64() else {
         return Err(exhausted(span, "shift"));
     };
@@ -199,21 +246,24 @@ fn shift_left(a: &Magnus, count: &Magnus, span: Span) -> Result<Value, RunnerErr
         .map_err(|error| arithmetic_error(error, span, "shift"))
 }
 
-/// Exact unary `-`.
+/// Return exact unary negation in canonical form, without a ceiling check.
+/// The magnitude bit length is unchanged, but normalization may select a different carrier.
 pub(crate) fn neg(value: &Magnus) -> Value {
     from_magnus(-value)
 }
 
-/// Exact `¬x`, that is `-x - 1`.
+/// Return infinite-two's-complement `¬x`, or `-x - 1`, without a ceiling check.
+/// Unlike negation, this can increase magnitude bit length; it remains exact rather than wrapping
+/// to a declared word width.
 pub(crate) fn bit_not(value: &Magnus) -> Value {
     from_magnus(value.bit_not())
 }
 
-/// Integer-family `≈` (inf-ap): the exact form of the relative `1e-9`
-/// tolerance, `10^9 · |a − b| ≤ max(|a|, |b|)`, in integers. It is the one
-/// rule for every integer carrier pair — bounded, `u64` and `inf` alike — so
-/// `i32 ≈ i64`, `i32 ≈ inf` and `inf ≈ inf` agree. `None` when either value
-/// is not an integer carrier.
+/// Compare integer carriers with exact relative tolerance `10^9 * |a - b| <= max(|a|, |b|)`.
+///
+/// Returns `None` if either value is not an integer carrier; callers can then select another
+/// numeric comparison. Bounded and unbounded pairs use the same rule. The `Magnus` fallback
+/// allocates exact intermediates without applying the arithmetic resource ceilings.
 pub(crate) fn fuzzy_equal(a: &Value, b: &Value) -> Option<bool> {
     const SCALE: i128 = 1_000_000_000;
     if let (Some(x), Some(y)) = (int_value(a), int_value(b)) {
@@ -225,9 +275,11 @@ pub(crate) fn fuzzy_equal(a: &Value, b: &Value) -> Option<bool> {
     Some(scaled <= x.abs().max(y.abs()))
 }
 
-/// Exact three-way comparison of an `inf` with a float (ruling 37): the
-/// integer is never rounded to the float's width; `±∞` order above and below
-/// every integer; `None` for NaN.
+/// Compare an integer exactly against an `f64`, without rounding the integer to floating point.
+///
+/// Positive/negative infinity sort above/below every integer. `None` denotes an unordered NaN
+/// (or a failed `Magnus::from_f64` conversion of the truncated finite operand). No ceiling check
+/// is applied to the temporary integer.
 pub(crate) fn cmp_magnus_float(integer: &Magnus, float: f64) -> Option<Ordering> {
     if float.is_nan() {
         return None;
@@ -238,6 +290,7 @@ pub(crate) fn cmp_magnus_float(integer: &Magnus, float: f64) -> Option<Ordering>
     if float == f64::NEG_INFINITY {
         return Some(Ordering::Greater);
     }
+    // Compare the integral part exactly, then use the fractional sign only to break equality.
     let whole = Magnus::from_f64(float.trunc()).ok()?;
     Some(match integer.cmp(&whole) {
         Ordering::Equal => {
@@ -254,16 +307,19 @@ pub(crate) fn cmp_magnus_float(integer: &Magnus, float: f64) -> Option<Ordering>
     })
 }
 
-/// Exact three-way comparison of an `inf` with a decimal `scaled / scale`
-/// (`scale` a positive power of ten): `integer * scale` against `scaled`.
+/// Compare an integer with the decimal rational `scaled / scale` using an exact product.
+///
+/// The caller supplies a positive scale, normally a power of ten from the decimal width; that
+/// precondition is not checked here. The product is not checked against the resource ceilings.
 pub(crate) fn cmp_magnus_scaled(integer: &Magnus, scaled: i128, scale: i128) -> Ordering {
     (integer * Magnus::from_i128(scale)).cmp(&Magnus::from_i128(scaled))
 }
 
-/// `f64` of an `inf`, rounded to odd at 53 bits: a correctly rounded
-/// narrower float (`f32`) can then be taken from it without the double
-/// rounding that nearest-even at both steps would cause. Beyond `f64` range
-/// it is `±∞`.
+/// Keep 53 leading magnitude bits, rounding to odd when any lower bits are discarded.
+///
+/// A subsequent nearest-even `f32` conversion then avoids the double rounding of two
+/// nearest-even conversions. Values of at most 53 bits are exact; magnitudes longer than
+/// 1024 bits become signed infinity. This intermediate is not a nearest-even `f64` result.
 fn to_f64_round_to_odd(value: &Magnus) -> f64 {
     let len = value.bit_len();
     if len <= 53 {
@@ -278,6 +334,7 @@ fn to_f64_round_to_odd(value: &Magnus) -> f64 {
     let top = magnitude.shr(drop);
     let sticky = top.shl(drop).map_or(true, |rebuilt| rebuilt != magnitude);
     let mut mantissa = top.to_u64().unwrap_or(0);
+    // Retain evidence of all discarded bits so a later f32 tie is resolved in the right direction.
     if sticky {
         mantissa |= 1;
     }
@@ -288,13 +345,13 @@ fn to_f64_round_to_odd(value: &Magnus) -> f64 {
     sign * scaled
 }
 
-/// `↦ f16/bf16/f32/f64` (ruling 40): round to nearest-even, and a magnitude
-/// beyond the float's finite range yields `±∞` (the IEEE default policy).
+/// Produce the runner's `f64` carrier for an integer-to-float conversion.
 ///
-/// The runner carries every float as `f64`; `f32` and `bf16` round through
-/// `f32` exactly like the runner's other float-width arithmetic
-/// (`round_float`), and `f16` saturates to `±∞` at 65520 (the round-to-nearest
-/// boundary above 65504) and is exact below it.
+/// `F32` and `BF16` both round through `f32`, using a round-to-odd intermediate to avoid double
+/// rounding. `F16` only applies the overflow boundary at magnitude 65520 and otherwise returns
+/// the exact integer as `f64`; this helper does not quantize finite results to `f16` or `bf16`
+/// precision. Other widths, including `F64`, use `Magnus::to_f64` (nearest-even, overflowing to
+/// signed infinity). Callers are responsible for selecting a floating width.
 pub(crate) fn to_float(value: &Magnus, width: NumericWidth) -> f64 {
     match width {
         NumericWidth::F32 | NumericWidth::BF16 => {
@@ -316,8 +373,12 @@ pub(crate) fn to_float(value: &Magnus, width: NumericWidth) -> f64 {
     }
 }
 
-/// `↦ wrapping<W>`: reduce modulo 2^W into the representatives of `W`
-/// (ruling 24); total.
+/// Reduce modulo the bounded integer width's power of two, reinterpreting its sign bit if signed.
+///
+/// The result uses `UInt` at `U64` and `Int` at smaller word widths, not `from_magnus`'s signed
+/// preference. Widths without an `integer_range` return an unchanged, canonically carried copy
+/// rather than an error. No magnitude ceiling is checked. Current bounded widths are at most
+/// 64 bits, so their inclusive range size and sign reinterpretation fit the `i128` intermediates.
 pub(crate) fn wrap_to_width(value: &Magnus, width: NumericWidth) -> Value {
     let Some((lo, hi)) = width.integer_range() else {
         return from_magnus(value.clone());
@@ -343,7 +404,11 @@ pub(crate) fn wrap_to_width(value: &Magnus, width: NumericWidth) -> Value {
     crate::value::modular_word_result(reduced, width)
 }
 
-/// `↦ saturating<W>`: clamp to `W`'s range (ruling 24); total.
+/// Clamp to a bounded integer width and return its saturating-word carrier.
+///
+/// A magnitude outside `i128` clamps by sign without narrowing first. Bounded outputs use `UInt`
+/// at `U64` and `Int` at smaller word widths. Widths without an `integer_range` return an
+/// unchanged, canonically carried copy. No magnitude ceiling is checked.
 pub(crate) fn clamp_to_width(value: &Magnus, width: NumericWidth) -> Value {
     let Some((lo, hi)) = width.integer_range() else {
         return from_magnus(value.clone());

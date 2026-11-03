@@ -1,0 +1,32 @@
++++
+locale = "en"
++++
+# Both an immediate error and a propagated one must publish the updated state.
+import from "./state" state
+
+main {
+    mut state.State direct ← state.State { steps = 0, charge = 1.0 }
+    do {
+        state.advance(true, mut direct)
+    }
+    catch err {
+        print err
+        print direct.steps
+        print direct.charge
+    }
+
+    mut state.State propagated ← state.State { steps = 0, charge = 1.0 }
+    do {
+        state.forward(true, mut propagated)
+    }
+    catch err {
+        print err
+        print propagated.steps
+        print propagated.charge
+    }
+
+    mut state.State success ← state.State { steps = 0, charge = 1.0 }
+    state.forward(false, mut success)
+    print success.steps
+    print success.charge
+}

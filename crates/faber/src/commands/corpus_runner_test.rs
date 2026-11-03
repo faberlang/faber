@@ -1,6 +1,6 @@
 use super::{
-    Case, ChildError, Expected, Outcome, TargetExpectation, collect_drains, run_bounded, run_case,
-    runner_lower_args, runner_run_args,
+    Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
+    run_bounded, run_case, runner_lower_args, runner_run_args,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -22,6 +22,7 @@ fn case(args: &[&str]) -> Case {
             outcome: Outcome::Pass,
             phase: None,
             failure_kind: None,
+            observed_exit: None,
             args: None,
             diagnostic_contains: None,
             reason: None,
@@ -70,15 +71,20 @@ fn run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
     let pidfile = dir.path().join("pid");
     let mut command = Command::new("sh");
     command
-        .args(["-c", "sleep 30 & echo $! > \"$1\"; exit 0", "sh"])
+        .args([
+            "-c",
+            "echo partial; sleep 30 & echo $! > \"$1\"; exit 0",
+            "sh",
+        ])
         .arg(&pidfile);
     let started = Instant::now();
     let result = run_bounded(&mut command, Stdio::null(), Duration::from_secs(1));
     let elapsed = started.elapsed();
-    let Err(ChildError::Timeout(limit)) = result else {
-        panic!("a descendant holding the pipe must hit the deadline, not return output");
+    let Err(ChildError::Timeout(limit, Some(output))) = result else {
+        panic!("a descendant holding the pipe must hit the deadline and retain output");
     };
     assert_eq!(limit, Duration::from_secs(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("partial"));
     assert!(
         elapsed < Duration::from_secs(10),
         "run_bounded took {elapsed:?}"
@@ -186,13 +192,21 @@ fn collect_drains_returns_buffered_results_even_when_the_deadline_has_passed() {
     // A parent scheduled late (a saturated machine) must still collect drain results
     // that were already sent; the deadline bounds the wait, not the delivery.
     let (sender, receiver) = std::sync::mpsc::channel();
-    sender.send((0, b"out".to_vec())).expect("send stdout");
-    sender.send((1, b"err".to_vec())).expect("send stderr");
+    sender
+        .send(DrainMessage::Data(0, b"out".to_vec()))
+        .expect("send stdout");
+    sender.send(DrainMessage::Closed(0)).expect("close stdout");
+    sender
+        .send(DrainMessage::Data(1, b"err".to_vec()))
+        .expect("send stderr");
+    sender.send(DrainMessage::Closed(1)).expect("close stderr");
     drop(sender);
     let mut parts = [None, None];
+    let mut closed = [false, false];
     let passed = collect_drains(
         &receiver,
         &mut parts,
+        &mut closed,
         Instant::now() - Duration::from_secs(1),
     );
     assert!(passed);

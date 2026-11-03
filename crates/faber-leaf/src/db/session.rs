@@ -1,4 +1,4 @@
-//! Persistent SQLite owner and DB1 query decoding.
+//! Persistent SQLite owner and query decoding.
 
 mod ledger;
 mod prepared;
@@ -15,7 +15,6 @@ use crate::value::Arg;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, Rows, Statement, params_from_iter};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 pub(super) enum QueryAction {
@@ -56,22 +55,19 @@ pub(super) fn next_request(
     }
 }
 
-#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn run_session(
     handle: i64,
-    state: Arc<SessionState>,
-    connection: Connection,
-    path: String,
-    commands: Receiver<SessionCommand>,
+    state: &SessionState,
+    mut connection: Connection,
+    path: &str,
+    commands: &Receiver<SessionCommand>,
 ) {
     state.set_owner(std::thread::current().id());
-    let mut connection = connection;
     user_sql::install(&connection);
     let mut ledger = prepared::TokenLedger::default();
     let mut closed_by_request = false;
     loop {
-        let Some(action) =
-            prepared::idle_loop(&mut connection, &path, &commands, &state, &mut ledger)
+        let Some(action) = prepared::idle_loop(&mut connection, path, commands, state, &mut ledger)
         else {
             break;
         };
@@ -80,9 +76,9 @@ pub(crate) fn run_session(
             prepared::IdleAction::EnterTransaction(begin) => {
                 if !prepared::transaction_loop(
                     &mut connection,
-                    &path,
-                    &commands,
-                    &state,
+                    path,
+                    commands,
+                    state,
                     begin,
                     &mut ledger,
                 ) {
@@ -107,7 +103,7 @@ pub(crate) fn run_session(
     // Requests accepted behind the last processed command still own their
     // reply callbacks; each is answered exactly once before the receiver
     // drops them.
-    super::registry::drain_unanswered(&commands, &state);
+    super::registry::drain_unanswered(commands, state);
 }
 
 #[cfg(test)]
@@ -195,19 +191,19 @@ pub(super) fn open_query(
             return QueryAction::Idle;
         }
     };
-    run_query(path, statement, values, columns, reply, commands, state)
+    run_query(path, statement, &values, columns, reply, commands, state)
 }
 
-#[allow(clippy::needless_pass_by_value)]
 fn run_query(
     path: &str,
     mut statement: Statement<'_>,
-    values: Vec<Value>,
+    values: &[Value],
     columns: Vec<String>,
     reply: ReplyCallback,
     commands: &Receiver<SessionCommand>,
     state: &SessionState,
 ) -> QueryAction {
+    let published_columns = columns;
     let mut rows =
         match user_sql::with_user_scope(|| statement.query(params_from_iter(values.iter()))) {
             Ok(rows) => rows,
@@ -220,7 +216,7 @@ fn run_query(
                 return QueryAction::Idle;
             }
         };
-    reply(Ok(query_metadata_reply(columns)));
+    reply(Ok(query_metadata_reply(&published_columns)));
     let mut ordinal = 0_i64;
     loop {
         let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
@@ -234,7 +230,7 @@ fn run_query(
                     reply(Err(error));
                     continue;
                 }
-                match next_query_row(&mut rows, &mut ordinal, path) {
+                match next_query_row(&mut rows, &mut ordinal, &published_columns, path) {
                     Ok(Some(row)) => reply(Ok(next_reply(false, row))),
                     Ok(None) => {
                         drop(rows);
@@ -275,6 +271,7 @@ fn run_query(
 fn next_query_row(
     rows: &mut Rows<'_>,
     ordinal: &mut i64,
+    published_columns: &[String],
     path: &str,
 ) -> Result<Option<Reply>, LeafError> {
     let Some(row) = user_sql::next(rows)
@@ -282,6 +279,27 @@ fn next_query_row(
     else {
         return Ok(None);
     };
+    let observed_columns = row
+        .as_ref()
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if observed_columns != published_columns {
+        let mut fault = DbFault::admission(
+            ROUTE_NEXT,
+            Some(*ordinal),
+            None,
+            &format!(
+                "{} columns matching published metadata",
+                published_columns.len()
+            ),
+            &format!("{} columns: {observed_columns:?}", observed_columns.len()),
+            format!("query row shape changed after metadata was published for {path}"),
+        );
+        fault.source = Some(path.to_owned());
+        return Err(fault_error(fault));
+    }
     let reply = row_reply(row, *ordinal, path)?;
     *ordinal += 1;
     Ok(Some(reply))
@@ -334,7 +352,7 @@ fn column_metadata(statement: &Statement<'_>, path: &str) -> Result<Vec<String>,
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     for name in &names {
-        if !seen.insert(name.clone()) {
+        if !seen.insert(name.as_str()) {
             let mut fault = DbFault::admission(
                 ROUTE_QUERY,
                 None,
@@ -350,16 +368,16 @@ fn column_metadata(statement: &Statement<'_>, path: &str) -> Result<Vec<String>,
     Ok(names)
 }
 
-fn query_metadata_reply(columns: Vec<String>) -> Reply {
+fn query_metadata_reply(columns: &[String]) -> Reply {
     Reply::Map(vec![(
         "columns".to_owned(),
         Reply::List(
             columns
-                .into_iter()
+                .iter()
                 .enumerate()
                 .map(|(index, name)| {
                     Reply::Map(vec![
-                        ("name".to_owned(), Reply::Str(name)),
+                        ("name".to_owned(), Reply::Str(name.clone())),
                         (
                             "ordinal".to_owned(),
                             Reply::Int(i64::try_from(index).unwrap_or(i64::MAX)),
@@ -377,8 +395,9 @@ pub(super) fn next_reply(done: bool, row: Reply) -> Reply {
     ])
 }
 fn row_reply(row: &rusqlite::Row<'_>, ordinal: i64, path: &str) -> Result<Reply, LeafError> {
-    let mut cells = Vec::with_capacity(row.as_ref().column_count());
-    for index in 0..row.as_ref().column_count() {
+    let column_count = row.as_ref().column_count();
+    let mut cells = Vec::with_capacity(column_count);
+    for index in 0..column_count {
         let name = row.as_ref().column_name(index).unwrap_or("<unknown>");
         let value = row.get_ref(index).map_err(|error| {
             fault_error(DbFault::sqlite(ROUTE_NEXT, Some(path.to_owned()), &error))

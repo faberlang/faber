@@ -1,36 +1,29 @@
-//! Build-time evaluation of `praefixum { … }` constants (DECISIONS D8.4–D8.6).
+//! Build-time evaluation and installation of `praefixum` constant initializers.
 //!
-//! Semantic analysis has already proved each body pure, acyclic and
-//! standalone (`passes::praefixum`). Here, in dependency order, each body
-//! becomes the body of a synthetic zero-argument function that returns the
-//! declared type; the module is lowered to MIR with only that function and the
-//! functions it reaches, and the MIR runner evaluates it under a fixed step
-//! budget. The value is rebuilt as a HIR literal of the declared type and
-//! replaces the initializer, so every backend sees an ordinary constant.
-//! Constants that read a `praefixum` constant fold afterwards
-//! (`statica::fold` runs again).
+//! The semantic `praefixum` pass owns purity, standalone-body checks, and dependency ordering.
+//! This phase consumes that analyzed HIR with its matching type arena, interner, and side tables.
+//! Sites include module constants, struct field defaults, and constants nested in executable
+//! bodies.
+//! In dependency order, `praefixum_run` lowers each site's reachable code to validated MIR and runs
+//! it; `praefixum_literal` reconstructs the result as typed HIR for ordinary backend consumption.
 //!
-//! The sites are module constants, genus field defaults, and block-level
-//! constants inside function bodies (`PraefixumSiteKind::Local`). A local
-//! site is found by its definition id wherever it sits, and keeps no authored
-//! copy: Faber re-emission never evaluates, so it prints the body itself.
+//! Successful installation removes presentation and resolved-use records owned by the discarded
+//! body. Only module constants retain an authored-body copy. Source-preserving target routes in
+//! `qualify` skip evaluation, so local bodies need no authored copy for Faber re-emission.
+//! After all sites succeed, static folding runs again to update constants that read their values.
 //!
-//! FAILURES
-//! ========
-//! Every failure is a build error on the static (SEM064):
-//! - `mori` or a propagated `⇥`: `praefixum_failed`, carrying the message;
-//! - the step budget: `praefixum_step_limit`;
-//! - no `redde` value: `praefixum_no_result`;
-//! - a value with no literal form on every backend (closure, handle, float
-//!   infinity, generic genus): `praefixum_result_not_literal`;
-//! - a construct the runner cannot lower: `praefixum_unsupported`;
-//! - a body that reaches an import (`ns.f()`, `ns.K`, directly or through a
-//!   local helper): `praefixum_import_unavailable`, unless the session defers
-//!   such modules to the package layer (`Config::defer_imported_praefixum`),
-//!   in which case no site of the module evaluates here.
+//! Import-reaching sites cannot execute locally. Deferral leaves the entire module untouched for
+//! package linking; otherwise those sites fail while independent sites may still evaluate. The
+//! public deferred entry point asks the package layer for imported effects and linked execution.
+//! Without the `runner` feature, local evaluation is a no-op; downstream emission must reject
+//! unevaluated bodies rather than treating them as literals.
 //!
-//! Faber re-emission (`format`, `convert`) keeps the authored body and never
-//! evaluates.
+//! Evaluation and reconstruction failures become `SEM064` diagnostics at site spans. Updates are
+//! not transactional: successful replacements can remain after another site fails, and that unit
+//! must not reach code generation. An invalid dependency order is assumed already diagnosed by
+//! semantic analysis and returns success without further work. This module does not directly read
+//! files or launch processes; callbacks own their effects. The fixed local execution budget and
+//! host effects are described in `praefixum_run`.
 
 use crate::diagnostics::Diagnostic;
 use crate::driver::AnalyzedModule;
@@ -48,10 +41,13 @@ pub(crate) fn evaluate(
     Ok(())
 }
 
+/// Local evaluation coordinator; semantic analysis owns admission and site ordering.
 #[cfg(feature = "runner")]
 pub(crate) use evaluation::evaluate;
+/// Package-facing evaluator with explicit import-effect and linked-run callbacks.
 #[cfg(feature = "runner")]
 pub use evaluation::evaluate_deferred;
+/// Shared bounded MIR execution adapter for local and package-linked evaluation.
 #[cfg(feature = "runner")]
 pub use run::run_linked_function;
 
@@ -70,13 +66,17 @@ mod evaluation {
     use radix_lexer::{Span, Symbol};
     use radix_mir_runner::Value;
 
-    /// Step budget for one `praefixum` body. One step is one MIR basic-block
-    /// visit; a real initializer stays far below it, an endless loop reaches
-    /// it in well under a second.
+    /// Maximum MIR basic-block visits per initializer, including nested calls.
+    ///
+    /// This limits block visits, not per-block cost, elapsed time, or allocation. Completion on
+    /// the final permitted visit succeeds; attempting another visit exhausts the budget.
     pub(crate) const PRAEFIXUM_STEP_BUDGET: u64 = 10_000_000;
 
-    /// Evaluate every `praefixum` static in `unit`, replacing each
-    /// initializer with its literal value.
+    /// Evaluate the analyzed module's sites in dependency order and install typed literals.
+    ///
+    /// The caller supplies a coherent, successfully analyzed module and its diagnostic source
+    /// context (`name` and peeled `body`). No sites is a successful no-op. Cycles are assumed
+    /// already diagnosed upstream. Successful sites remain installed even if another fails.
     ///
     /// # Errors
     ///
@@ -120,7 +120,7 @@ mod evaluation {
         finish(unit, name, body, errors)
     }
 
-    /// The deferred counterpart of [`evaluate`]: the package layer evaluates
+    /// The deferred counterpart of local evaluation: the package layer evaluates
     /// the sites of a module that analysis left unevaluated because they
     /// reach an import.
     ///
@@ -134,9 +134,15 @@ mod evaluation {
     /// value is installed by the literal builder the local path uses. After
     /// the last site `statica::fold` runs.
     ///
-    /// The scratch clone is the one deep copy of an analyzed module in this
-    /// path: the runner takes the module by value and the real unit must keep
-    /// its HIR.
+    /// The scratch is a deep copy: the callback takes it by value while the real unit keeps
+    /// its HIR. The callback must return values compatible with the original module's types
+    /// and symbols; imported identities must be mapped back by the package layer. The caller
+    /// must already have completed semantic admission, including cycle detection. `name` and
+    /// peeled `body` supply diagnostic context; loaded modules may pass an empty body.
+    ///
+    /// Successful replacements are not rolled back on error. Callback effects are not
+    /// sandboxed, and callback panics propagate. The module's existing diagnostics are not
+    /// consumed or included in the returned evaluation diagnostics.
     ///
     /// # Errors
     ///
@@ -162,6 +168,8 @@ mod evaluation {
         finish(unit, name, body, errors)
     }
 
+    /// Check imported effects before cloning or running so forbidden code never executes.
+    /// The scratch contains prior successful replacements from dependency-order evaluation.
     fn evaluate_deferred_site(
         unit: &mut AnalyzedModule,
         site: &PraefixumSite,
@@ -195,8 +203,8 @@ mod evaluation {
         install_value(unit, site.def_id, site.span, &value)
     }
 
-    /// Refold the constants that read an evaluated site, then map every error
-    /// to a diagnostic.
+    /// Refold dependent constants only if all evaluations succeeded, then convert errors.
+    /// Refolding error-bearing, partially replaced HIR would obscure the original failures.
     fn finish(
         unit: &mut AnalyzedModule,
         name: &str,
@@ -242,12 +250,17 @@ mod evaluation {
         }
     }
 
+    /// Construct the shared semantic error category with a machine-readable evaluation issue.
     pub(crate) fn invalid(issue: &'static str, span: Span) -> SemanticError {
         SemanticError::structured(SemanticErrorKind::PraefixumInvalid, span).with_arg("issue", issue)
     }
 
     /// Run `f` on the initializer slot of a site: a top-level constant, a
     /// genus field default, or a block-level constant anywhere in a body.
+    ///
+    /// `def_id` belongs to this module. Returns `None` if no matching initializer exists,
+    /// including a matched field with no default; otherwise returns the callback's result.
+    /// Definition uniqueness ensures the `FnOnce` callback runs at most once.
     pub(crate) fn with_initializer_mut<R>(
         unit: &mut AnalyzedModule,
         def_id: DefId,
@@ -275,8 +288,11 @@ mod evaluation {
 
     /// Finds a block-level constant by definition id.
     struct LocalFinder<F, R> {
+        /// Module-local binding identity sought by the visitor.
         def_id: DefId,
+        /// Taken when invoked, preventing a second call during recursive traversal.
         f: Option<F>,
+        /// Callback result; `None` means no initializer was visited.
         out: Option<R>,
     }
 
@@ -294,12 +310,16 @@ mod evaluation {
     /// `install_value` replaces the initializer, every node of the authored body
     /// leaves the live HIR.
     struct DeadNodes {
+        /// Expression and statement identities removed from executable HIR.
         hirs: handroll::FxHashSet<HirId>,
+        /// Bindings introduced within the removed subtree, not definitions it merely reads.
         defs: handroll::FxHashSet<DefId>,
+        /// Structural end anchors no longer owned by any live block.
         block_ends: handroll::FxHashSet<HirSourceAnchorId>,
     }
 
     impl DeadNodes {
+        /// Snapshot invalidated identities before pruning their companion side tables.
         fn of(body: &HirExpression) -> DeadNodes {
             let mut dead = DeadNodes {
                 hirs: handroll::FxHashSet::default(),
@@ -331,13 +351,18 @@ mod evaluation {
         }
     }
 
+    /// Run against the temporary evaluation view, then install only a successful result.
     fn evaluate_site(unit: &mut AnalyzedModule, def_id: DefId, span: Span) -> Result<(), SemanticError> {
         let value = super::run::run_site(unit, def_id, span)?;
         install_value(unit, def_id, span, &value)
     }
 
-    /// Replace the initializer of the site `def_id` with the literal of
-    /// `value`, keeping the authored body for Faber re-emission.
+    /// Reconstruct `value` at the initializer's analyzed type, then replace that initializer.
+    ///
+    /// Missing type, unsupported value shape, or missing site returns a semantic error. Literal
+    /// construction can intern symbols/types even when reconstruction fails, but replacement
+    /// waits until the whole literal exists. On success, dead presentation and local-use facts
+    /// are pruned; a module constant's `statica` metadata alone retains the authored body.
     fn install_value(unit: &mut AnalyzedModule, def_id: DefId, span: Span, value: &Value) -> Result<(), SemanticError> {
         let literal = {
             let declared = with_initializer_mut(unit, def_id, |init| init.ty)

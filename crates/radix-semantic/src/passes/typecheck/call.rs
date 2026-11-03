@@ -1,87 +1,119 @@
-//! Function, constructor, and method call typing.
+//! Call dispatch, argument compatibility, and copy/sink statement typing on resolved HIR.
 //!
-//! Calls are where expression inference meets the callable shapes collected
-//! earlier in semantic analysis. This file accepts already-resolved HIR callees,
-//! validates argument arity and parameter compatibility, builds provisional
-//! function types for inference variables, and enforces the local rule that
-//! failable calls need an active local handler.
+//! `expr.rs` delegates calls here with an optional expected result type. Definition IDs, symbols,
+//! and type IDs must belong to the checker's resolver, interner, and type table. Declaration and
+//! import metadata must already be collected: function/method signatures, variant fields and
+//! parents, generic parameters, availability gates, and contract conformances drive dispatch.
+//! Receiver expressions normally need checking here; a synthesized `Vacua` constructor receiver
+//! may instead carry its claimed type from lowering. Foreign or out-of-range arena IDs violate
+//! the entry contract and can panic in table lookup.
 //!
-//! INVARIANTS
-//! ==========
-//! - Known function signatures drive expected-type checking of each argument.
-//! - Infer-typed callees are unified with a synthesized function signature from
-//!   the actual arguments, allowing call sites to constrain unknown values.
-//!   Each argument expression is typechecked exactly once on inferred paths.
-//! - `ignotum` callees and receivers keep checking their arguments but return
-//!   `ignotum` instead of manufacturing hard errors from an intentional escape.
-//! - Backend method translation and stdlib target names are not decided here;
-//!   this pass only establishes the semantic result type and diagnostics.
+//! These routines return table-local result types, annotate checked child expressions, constrain
+//! inference variables, and append structured diagnostics. A returned type can still contain
+//! inference holes or accompany errors; the diagnostic stream, not the result alone, determines
+//! acceptance. Inferred callees acquire provisional function signatures; `ignotum` calls retain
+//! that escape type after checking arguments, but reject explicit type arguments. Known signatures
+//! check the paired arguments against parameter store contexts, access modes, and optional markers.
+//! Rejected paths often check children for recovery, but do not guarantee a fully typed subtree.
+//!
+//! Call checking also records generic/shape and tensor-edge facts through the checker and its
+//! type table. Registered error-channel conversions leave `pending_conversion` for `expr.rs` to
+//! attach to the HIR call. Method symbols may be rewritten to canonical names for later consumers.
+//! No files are read or written, no tools are launched, and no program calls execute here.
+//!
+//! `generic.rs` owns call-site instantiation and result inference, `lookup.rs` and `access.rs` own
+//! member lookup/projection, `store.rs` owns store coercions, and `intrinsics.rs` owns the ordinary
+//! receiver catalog. Conversation checks cooperate with `sermo_route.rs`. Finalization in
+//! `finalize.rs` resolves inferred types before later semantic analyses and HIR/MIR consumers;
+//! this module neither certifies backend support nor replaces access/borrow analysis.
 
 use super::member_privacy::MemberAccess;
 use super::store::{StoreSite, argument_site};
 #[allow(clippy::wildcard_imports)]
-// parent module provides shared imports for typechecking
+// The checker context and shared semantic types are owned by the parent module.
 use super::*;
 use crate::format_faber_type;
 use radix_hir::{HirCallArg, HirStoreKind};
 
+/// Direction carried by a registered `meus<T>` or `tuus<T>` receiver.
+///
+/// Kept separate from the payload so the same type argument can drive different method surfaces.
 enum DirectionalViewKind {
+    /// Send view; a second applied argument may mark it closed to handler sends.
     Meus,
+    /// Receive view; frame-producing methods wrap the payload in `scrinium`.
     Tuus,
 }
 
+/// An ASCII literal cannot serve as a template callee.
 const ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION: &str = "ascii_literal_template_application";
+/// A checked argument cannot be stored in its declared parameter slot.
 const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
+/// A mutable scalar argument must match the borrowed cell's declared type exactly.
 const ISSUE_MUT_ARGUMENT_TYPE_MISMATCH: &str = "mut_argument_type_mismatch";
-/// K5 (gpu-reset rule 15): a function over one number called on a tensor.
+/// A numeric collection was passed to a scalar user function without supported lifting.
 pub(crate) const ISSUE_TENSOR_FUNCTION_NOT_LIFTED: &str = "tensor_function_not_lifted";
+/// An inferred callee cannot be unified with the provisional function type built from its use.
 const ISSUE_CALLEE_NOT_CALLABLE: &str = "callee_not_callable";
-/// A call whose callee is a module binding. A named import binds the module
-/// (a namespace), never a first-class value, so calling it lowers to a
-/// package-provider fetch no backend executes: the runner refuses with
-/// PKG001, the Rust build misses the symbol, the Go build redeclares it.
-/// Refuse here so check and the backends agree; members are reached through
-/// the binding or imported selectively (`const f`).
+/// A module binding is a namespace, not a first-class callable value.
+///
+/// Reject it before the `ignotum` recovery path; members must be reached through qualified
+/// lookup or selective imports instead of treating the namespace itself as a function.
 const ISSUE_NAMESPACE_NOT_CALLABLE: &str = "namespace_not_callable";
-/// R1: the two sides of `⇇` differ in element type or shape.
+/// The two sides of `⇇` differ in element type or shape.
 pub(crate) const ISSUE_COPY_INTO_TYPE_MISMATCH: &str = "copy_into_type_mismatch";
-/// R2: the left side of `⇇` is not tensor storage (scalar, list, matrix, ...).
+/// The left side of `⇇` is not tensor storage.
 pub(crate) const ISSUE_COPY_INTO_TARGET_NOT_TENSOR: &str = "copy_into_target_not_tensor";
-/// R4/R5: a `⇇` statement has no result, so it is not a value to store.
+/// A `⇇` statement has no result to store as a value.
 pub(crate) const ISSUE_COPY_INTO_VALUE_USED: &str = "copy_into_value_used";
-/// Sinking rule 8: the left side of `⇜` does not conform to `Sink<T>`.
+/// The left side of `⇜` supplies neither a supported sink carrier nor a sinking contract.
 pub(crate) const ISSUE_SINK_INTO_RECEIVER_NOT_SINK: &str = "sink_into_receiver_not_sink";
-/// Sinking rule 3: the item is not exactly the sink's `T`.
+/// The item is not mutually assignable with the sink's item type.
 pub(crate) const ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH: &str = "sink_into_item_type_mismatch";
-/// Sinking rule 6: `⇜` into a sink reached through a `let` (const) name is a
-/// mutation of what that name reaches; it carries the same identity as the
-/// mutating-intrinsic gate.
+/// Mutating a sink through a read-only binding uses the ordinary mutating-receiver diagnostic.
 const ISSUE_MUTATING_RECEIVER_THROUGH_CONST: &str = "mutating_receiver_through_const";
-/// Sinking rule 5: a `⇜` statement has no result, so it is not a value to store.
+/// A `⇜` statement has no result to store as a value.
 pub(crate) const ISSUE_SINK_INTO_VALUE_USED: &str = "sink_into_value_used";
-/// R7: the callable-sink form `sink ⇇ payload` is retired.
-// FABER-2-SUNSET: delete with the retired-word diagnostics.
+/// The old callable-target form of `⇇` is rejected rather than interpreted as a sink operation.
 pub(crate) const ISSUE_TRANSFER_SINK_RETIRED: &str = "transfer_sink_retired";
+/// Directional view methods use the receiver's payload and accept no method type arguments.
 pub(super) const ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS: &str =
     "directional_view_method_type_args";
+/// An `ignotum` callee has no declared generic parameters to bind explicitly.
 const ISSUE_DYNAMIC_CALLEE_TYPE_ARGS: &str = "dynamic_callee_type_args";
+/// A method on an `ignotum` receiver cannot bind explicit type arguments.
 const ISSUE_DYNAMIC_RECEIVER_METHOD_TYPE_ARGS: &str = "dynamic_receiver_method_type_args";
+/// A propagated error cannot be assigned to the enclosing function's error channel.
 const ISSUE_FAILABLE_CALL_ENCLOSING_ERROR_TYPE_MISMATCH: &str =
     "failable_call_enclosing_error_type_mismatch";
+/// No usable registered conversion connects the call's error type to the function's channel.
 pub(crate) const ISSUE_FAILABLE_CALL_CONVERSION_ABSENT: &str = "failable_call_conversion_absent";
+/// A call's error type is incompatible with its local handler's expected type.
 const ISSUE_FAILABLE_CALL_HANDLER_ERROR_TYPE_MISMATCH: &str =
     "failable_call_handler_error_type_mismatch";
+/// A synchronous failable call has neither an error sink nor the direct-main exemption.
 pub(super) const ISSUE_FAILABLE_CALL_REQUIRES_HANDLER: &str = "failable_call_requires_handler";
+/// A GPU builtin read is only legal in a device function.
 const ISSUE_GPU_BUILTIN_DEVICE_FUNCTION_REQUIRED: &str = "gpu_builtin_device_function_required";
+/// GPU builtin reads have no generic parameters.
 const ISSUE_GPU_BUILTIN_TYPE_ARGS: &str = "gpu_builtin_type_args";
+/// An inferred callable shape cannot bind explicit type arguments without a declaration.
 const ISSUE_INFERRED_CALLEE_TYPE_ARGS: &str = "inferred_callee_type_args";
+/// An unresolved concrete method cannot bind explicit type arguments.
 const ISSUE_METHOD_CALL_TYPE_ARGS: &str = "method_call_type_args";
+/// A byte-buffer literal cannot serve as a template callee.
 const ISSUE_OCTETI_LITERAL_TEMPLATE_APPLICATION: &str = "octeti_literal_template_application";
+/// Literal template applications do not accept explicit type arguments.
 const ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS: &str = "template_application_type_args";
+/// At least one union constituent lacks the requested declared method.
 const ISSUE_UNION_MEMBER_NOT_COMMON: &str = "union_member_not_common";
+/// An annotation's union has no declared member name common to all constituents.
 const ISSUE_UNION_NO_COMMON_MEMBERS: &str = "union_no_common_members";
+/// Every union constituent declares the method, but their callable signatures disagree.
 const ISSUE_UNION_MEMBER_DIFFERS: &str = "union_member_differs";
+/// A shared method name hides incompatible signatures in a union annotation.
 const ISSUE_UNION_METHOD_SIGNATURE_SHADOWED: &str = "union_method_signature_shadowed";
+/// Explicit type arguments were supplied for a non-generic enum variant constructor.
 const ISSUE_VARIANT_CONSTRUCTOR_TYPE_ARGS: &str = "variant_constructor_type_args";
 
 /// The argument of an `axis` parameter was written without the `axis` word.
@@ -90,7 +122,11 @@ pub(crate) const ISSUE_AXIS_MARKER_REQUIRED: &str = "axis_marker_required";
 pub(crate) const ISSUE_AXIS_MARKER_UNEXPECTED: &str = "axis_marker_unexpected";
 
 impl TypeChecker<'_> {
-    /// Reject explicit type arguments on callee shapes that cannot carry generics.
+    /// Reject explicit type arguments when no declaration can supply generic parameter bindings.
+    ///
+    /// Returns `true` after appending the supplied issue and checking all argument expressions for
+    /// recovery. An empty type-argument list returns `false` without checking the value arguments;
+    /// the caller must then select the ordinary call path.
     fn reject_explicit_type_args_on_dynamic_callee(
         &mut self,
         explicit_type_args: &[TypeId],
@@ -106,10 +142,11 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Typecheck infer- or ignotum-shaped callees that lack a known signature.
+    /// Handle a resolved inference variable or `ignotum` callee without a known signature.
     ///
-    /// Returns `Some(result)` when the resolved callee type is handled here;
-    /// `None` means the caller should continue with ordinary non-callable recovery.
+    /// Inference variables are constrained by a synthesized function type; `ignotum` preserves its
+    /// escape type after visiting arguments. Both reject explicit type arguments with an error
+    /// result. `None` means neither shape matched and leaves arguments for the caller to handle.
     fn check_dynamic_callee_call(
         &mut self,
         resolved: TypeId,
@@ -148,7 +185,11 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Visit every call argument expression for diagnostics without expected context.
+    /// Check every argument without a parameter expectation, retaining child diagnostics.
+    ///
+    /// Used when dispatch cannot provide a trustworthy signature. Also rejects unresolved shifted
+    /// tensor-edge expressions at the argument boundary. This mutates argument HIR and checker
+    /// facts but does not validate names, spread syntax, access markers, or argument count.
     pub fn typecheck_call_arg_exprs(&mut self, args: &mut [HirCallArg]) {
         for arg in args {
             self.check_expr(&mut arg.expr);
@@ -165,7 +206,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Typechecks each call argument exactly once without callee expected context.
+    /// Synthesize one owned, required parameter per argument, preserving source order.
+    ///
+    /// This inference-only path visits each expression once without a parameter expectation. It
+    /// does not interpret written argument names, spreads, or access markers as declaration facts.
     fn typecheck_call_args_once(&mut self, args: &mut [HirCallArg]) -> Vec<ParamType> {
         args.iter_mut()
             .map(|arg| ParamType {
@@ -191,6 +235,7 @@ impl TypeChecker<'_> {
             })
     }
 
+    /// Resolve a diagnostic method name, or use `"method"` when no interner is installed.
     fn method_display_name(&self, name: Symbol) -> String {
         self.interner.map_or_else(
             || "method".to_owned(),
@@ -198,7 +243,9 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Field-name spelling for union member attribution diagnostics (U1R).
+    /// Resolve a diagnostic member name, or use `"member"` when no interner is installed.
+    ///
+    /// `name` must belong to the checker's interner when one is present.
     pub(crate) fn member_display_name(&self, name: Symbol) -> String {
         self.interner.map_or_else(
             || "member".to_owned(),
@@ -206,9 +253,11 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Reports SEM017 when a method's availability is `nondum` for this target.
+    /// Report target-specific `nondum` availability from interface method metadata.
     ///
-    /// Returns `true` when a nondum diagnostic was emitted.
+    /// A matching gate checks all value arguments for recovery, appends an unavailable-method
+    /// diagnostic with the optional reason, and returns `true`. No applicable gate returns `false`
+    /// without visiting arguments. The caller supplies the diagnostic span and interner-local name.
     fn report_nondum_method_call(
         &mut self,
         name: Symbol,
@@ -231,12 +280,12 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Reports SEM017 `nondum_function_for_target` for a use of a free
-    /// function whose `@ nondum` gates cover this target.
+    /// Append an unavailable-declaration diagnostic when the supplied gates cover this target.
     ///
-    /// A gate without a target covers every target. `name` is the spelling the
-    /// source used (`parse`, or `toml.parse` through a namespace). Returns
-    /// `true` when the diagnostic was emitted.
+    /// A gate with no target covers all targets. `name` is caller-supplied diagnostic text,
+    /// possibly qualified with its namespace or owner. Returns `true` exactly when a diagnostic was
+    /// appended; `false` leaves the stream unchanged. Does not check call arguments or alter the
+    /// declaration.
     pub(super) fn report_unavailable_function(
         &mut self,
         gates: &[crate::file_interface::InterfaceUnavailable],
@@ -259,10 +308,11 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Reports SEM017 `nondum_function_for_target` for a call of a `genus`
-    /// method marked `@ nondum` on this target. `receiver_ty` is the type the
-    /// method is called on; the diagnostic names the method as `Owner.method`.
-    /// Returns `true` when the diagnostic was emitted.
+    /// Report target unavailability for a declared struct method as `Owner.method`.
+    ///
+    /// `receiver_ty` and `name` belong to the checker. Returns `true` when the owner's collected
+    /// gates append a diagnostic through `report_unavailable_function`; missing struct identity,
+    /// absent gates, or an available target returns `false`. Does not visit call arguments.
     pub(super) fn report_unavailable_method(
         &mut self,
         receiver_ty: TypeId,
@@ -286,7 +336,10 @@ impl TypeChecker<'_> {
         self.report_unavailable_function(&gates, qualified, span)
     }
 
-    /// `namespace.member` spelling for diagnostics about an imported function.
+    /// Join namespace and member diagnostic spellings with a dot.
+    ///
+    /// Both symbols belong to the checker's interner; without one each component is `"method"`.
+    /// This formats text only and does not perform namespace lookup.
     pub(super) fn qualified_function_name(&self, namespace: Symbol, member: Symbol) -> String {
         format!(
             "{}.{}",
@@ -295,8 +348,12 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Reports SEM017 for a use of the local function or selective-import
-    /// binding `def_id` when it is marked `@ nondum` for this target.
+    /// Report target unavailability for a local function or selective-import binding.
+    ///
+    /// `def_id` is resolved in the current resolver. Checker-collected function gates take
+    /// precedence over resolver binding gates. Returns `true` exactly when a diagnostic is
+    /// appended; an ungated, available, or unrecognized binding returns `false`. Arguments are not
+    /// visited.
     pub(super) fn report_unavailable_path(
         &mut self,
         def_id: DefId,
@@ -320,11 +377,12 @@ impl TypeChecker<'_> {
         self.report_unavailable_function(&gates, name, span)
     }
 
-    /// Builds a provisional function signature from actual arguments.
+    /// Build a provisional function signature from actual arguments for callee inference.
     ///
-    /// This is an inference device, not a declaration model. Each argument is
-    /// checked once, then the callee's inference variable can be unified with a
-    /// callable type that reflects the use site.
+    /// Visits expressions once, using their synthesized types as owned, required parameters in
+    /// argument order. The result has a fresh return inference variable, no declared generics or
+    /// error channel, and neither async nor generator posture. It is a use-site constraint, not a
+    /// source declaration; child diagnostics remain in the checker.
     pub fn build_call_signature(&mut self, args: &mut [HirCallArg]) -> FuncSig {
         let params = self.typecheck_call_args_once(args);
         FuncSig {
@@ -337,10 +395,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Inferred-callee path: check arguments once, unify callee, return result type.
+    /// Constrain an inferred callee from its arguments without a second argument traversal.
     ///
-    /// Known-signature calls still use [`Self::check_call_args`]; this helper
-    /// avoids re-traversing argument expressions after synthesizing a signature.
+    /// The caller supplies an inference-shaped `callee_ty`. Known signatures instead use
+    /// `check_call_args`. A unification failure appends a not-callable diagnostic, but the returned
+    /// ID is still the provisional signature's return hole, not a success indicator.
     fn check_inferred_call(
         &mut self,
         callee_ty: TypeId,
@@ -353,20 +412,27 @@ impl TypeChecker<'_> {
         sig.ret
     }
 
-    /// Returns a callable signature only for resolved function-shaped types.
+    /// Clone a function signature after resolving the supplied type's inference substitution.
+    ///
+    /// The ID must belong to the checker's type table. `None` means the resolved outer type is not
+    /// `Type::Func`; this probe does not peel arbitrary wrappers, instantiate generics, or emit
+    /// diagnostics. The clone's type IDs still refer to the same table.
     pub fn signature_from_type(&self, ty: TypeId) -> Option<FuncSig> {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Func(sig) => Some(sig.clone()),
             _ => None,
         }
     }
-    /// Checks a call when the callee type is already known by another access
-    /// form, such as optional chaining or non-null call chaining.
+    /// Check a call whose callee type was obtained by an access operation elsewhere.
     ///
-    /// Error recovery mirrors direct calls: known functions validate arguments,
-    /// inference variables become provisional functions, `ignotum` preserves the
-    /// escape hatch while still visiting arguments, and non-callables emit one
-    /// diagnostic before returning the shared error type.
+    /// `access.rs` uses this for optional and non-null call segments. The caller owns any nullable
+    /// result wrapping. Known signatures instantiate generics and enforce argument markers without
+    /// an expected result type; inference variables acquire provisional function types; `ignotum`
+    /// returns `ignotum` unless explicit type arguments are supplied. Other types visit arguments,
+    /// append a not-callable diagnostic, and return the shared error type.
+    ///
+    /// All IDs must belong to the checker. Diagnostics accumulate even when a non-error type is
+    /// returned; this routine does not annotate a separate call expression.
     pub fn check_call_from_type(
         &mut self,
         callee_ty: TypeId,
@@ -396,12 +462,16 @@ impl TypeChecker<'_> {
         self.not_callable("callee_not_callable", span);
         self.error_type
     }
-    /// Accepts a single spread-array argument when it can satisfy every required
-    /// non-optional parameter in a fixed signature.
+    /// Probe the compatibility path that supplies all fixed parameters from one spread array.
     ///
-    /// The helper is intentionally conservative: optional parameters disable
-    /// this compatibility mode because a single array cannot describe which
-    /// trailing arguments were omitted.
+    /// The caller decides whether this single argument is eligible for the probe. A non-spread
+    /// argument returns `false` untouched. Otherwise the expression is checked without an expected
+    /// type; only a resolved `Array` and a signature with no optional parameters select this path.
+    /// Each parameter then receives the array's element type, without a static length check.
+    ///
+    /// `true` means the path was selected, even if element compatibility emitted diagnostics.
+    /// `false` discards diagnostics from this probe so ordinary checking can report them once; it
+    /// does not roll back expression annotations, inference substitutions, or other checker facts.
     pub fn check_spread_array_compat(&mut self, sig: &FuncSig, arg: &mut HirCallArg) -> bool {
         if !arg.spread {
             return false;
@@ -412,9 +482,8 @@ impl TypeChecker<'_> {
         let inner = match self.types.get(resolved) {
             Type::Array(inner) if !sig.params.iter().any(|param| param.optional) => *inner,
             _ => {
-                // WHY: declining the compat mode sends the argument back
-                // through the per-parameter loop, which checks it again;
-                // drop this pass's diagnostics so each one is reported once.
+                // Ordinary parameter checking will revisit a declined spread probe. Keep its
+                // diagnostics single without pretending that inference/HIR changes are rolled back.
                 self.errors.truncate(errors_before);
                 return false;
             }
@@ -424,12 +493,15 @@ impl TypeChecker<'_> {
         }
         true
     }
-    /// Validates argument count and parameter types for a known signature.
+    /// Validate arity and paired argument types against an already prepared signature.
     ///
-    /// Each ordinary argument is checked with its parameter type as expected
-    /// context, which lets aggregates, closures, and empty literals adopt the
-    /// shape required by the callee before the final mismatch diagnostic is
-    /// considered.
+    /// Each argument that has a parameter is checked in that parameter's store context, allowing
+    /// aggregates, closures, and empty literals to adopt its expected shape. The spread-array path
+    /// may satisfy the whole signature. Diagnostics accumulate and no success value is returned.
+    ///
+    /// The caller must instantiate generic parameters first. This wrapper does not enforce written
+    /// access or axis markers, nor diagnose user-function lifting specially. Excess arguments cause
+    /// an arity diagnostic but are not visited by the paired-argument loop.
     pub fn check_call_args(
         &mut self,
         sig: &FuncSig,
@@ -439,13 +511,18 @@ impl TypeChecker<'_> {
         self.check_call_args_lifting(sig, args, span, false, false, None);
     }
 
-    /// [`Self::check_call_args`] for a call that may be a lifting attempt.
+    /// Check arguments with optional marker checks and a scalar-function lifting diagnostic.
     ///
-    /// `user_function` is true for a call to a user-defined or library
-    /// function (never an intrinsic row): passing a tensor where the function
-    /// takes one number is then the K5 diagnostic (gpu-reset rule 15), not a
-    /// bare argument mismatch. Returns whether a lifting attempt was
-    /// diagnosed, so the caller can stop the result-type cascade.
+    /// The signature must already have call-site parameter types. `user_function` selects the
+    /// special refusal for a numeric tensor/vector/matrix passed to a scalar numeric slot; `true`
+    /// is returned only when that refusal replaces a mismatch, not for other argument errors.
+    /// `markers` enables access-marker agreement. `axis = None` disables axis checks; a supplied
+    /// slice gives declaration flags by parameter position, with missing entries treated as false.
+    ///
+    /// `generic.rs` supplies pre-instantiation types through `current_call_declared_params` so
+    /// generic `copy` payloads are checked for duplicability at the concrete argument. Positions
+    /// are installed temporarily in `current_shape_argument` for shape obligations and restored on
+    /// every loop exit. Like `check_call_args`, this checks only arguments paired with parameters.
     pub(super) fn check_call_args_lifting(
         &mut self,
         sig: &FuncSig,
@@ -468,7 +545,9 @@ impl TypeChecker<'_> {
         }
 
         for (argument, (arg, param)) in args.iter_mut().zip(sig.params.iter()).enumerate() {
-            let previous_shape_argument = self.current_shape_argument.replace(argument as u32);
+            let previous_shape_argument = self
+                .current_shape_argument
+                .replace(crate::ordinal_u32(argument));
             let site = argument_site(arg.name).optional_slot(param.sponte);
             let errors_before = self.errors.len();
             if markers {
@@ -546,9 +625,10 @@ impl TypeChecker<'_> {
         lifted
     }
 
-    /// Call-site marker agreement (callmark trial): a parameter declared
-    /// `mut`, `own` or `copy` requires the same marker on the argument; a
-    /// read-only parameter takes no marker except the optional explicit `ref`.
+    /// Require written argument access markers to agree with the parameter's access marker.
+    ///
+    /// `mut`, `own`, and `copy` require an exact echo; a read-only slot allows an optional `ref`.
+    /// Spread arguments bypass the check. This reports marker errors, not type or place legality.
     fn check_call_marker(&mut self, arg: &HirCallArg, param: &ParamType) {
         use radix_hir::HirArgMarker as Written;
         use radix_types::AccessMarker as Declared;
@@ -592,10 +672,11 @@ impl TypeChecker<'_> {
         );
     }
 
-    /// `axis` echo rule: a parameter declared `axis int a` is
-    /// called `axis <expr>`, and `axis <expr>` is refused for a plain
-    /// parameter. Inside the function the parameter is an ordinary int, so
-    /// passing it on writes the word again.
+    /// Require a written `axis` marker exactly when the parameter is declared as an axis.
+    ///
+    /// `declared` comes from declaration or imported-interface metadata, not the parameter's
+    /// integer type: forwarding an axis parameter must repeat the marker. Spread arguments bypass
+    /// this check. A mismatch appends a mode diagnostic; matching markers have no side effects.
     pub(super) fn check_axis_marker(&mut self, arg: &HirCallArg, declared: bool) {
         if arg.spread {
             return;
@@ -646,9 +727,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether passing `arg_ty` for a `param_ty` slot is an attempt to lift a
-    /// scalar function over a tensor (gpu-reset rule 15): the parameter is one
-    /// number and the argument is a tensor, vector or matrix of numbers.
+    /// Recognize a numeric tensor/vector/matrix in a scalar numeric parameter slot.
+    ///
+    /// The argument's access marker and nominal aliases are peeled before checking its element
+    /// family. This is a diagnostic classifier only; it neither constructs a lifted call nor checks
+    /// that shapes or widths would support one.
     fn is_lifting_attempt(&self, arg_ty: TypeId, param_ty: TypeId) -> bool {
         if !self.is_numeric(param_ty) {
             return false;
@@ -683,13 +766,16 @@ impl TypeChecker<'_> {
         self.invalid_operand_types(ISSUE_TENSOR_FUNCTION_NOT_LIFTED, span);
     }
 
-    /// Typecheck a Path receiver as an imported namespace function, if it is one.
+    /// Check an imported namespace function before treating its receiver as a value.
     ///
-    /// The HIR Path `DefId` is the nearest value binding. A local parameter can
-    /// therefore own the Path while the member is still a namespace export
-    /// (`shape.numel` with parameter `shape`). Lookup is by the Path's source
-    /// spelling so the callee signature — including its error channel — is the
-    /// imported function, not a method on the local value.
+    /// The HIR path identifies the nearest value binding, so a local parameter may shadow the
+    /// import while its spelling still identifies a namespace export. Lookup uses that spelling
+    /// and the canonical member name, preserving the imported signature and error channel.
+    ///
+    /// Returns `None` if the receiver is not a path or no exported signature is found. Otherwise
+    /// returns the checked result, including the error type on target-unavailable calls. Imported
+    /// tensor-edge requirements are cached in checker state; exported axis flags accompany the
+    /// signature because the consumer has no local function declaration for those flags.
     fn check_namespace_function_call_from_path(
         &mut self,
         receiver: &HirExpression,
@@ -725,9 +811,8 @@ impl TypeChecker<'_> {
             self.tensor_edge_policy_imported_requirements
                 .insert(*def_id, requirements.clone());
         }
-        // An imported function has no consumer-local declaration `DefId` for
-        // `axis_params`, so the echo rule reads the interface's exported
-        // parameter flags here (polish A-202).
+        // The consumer has no local declaration carrying this function's axis flags, so the
+        // exported interface must provide them alongside the signature.
         let imported_axis = self
             .resolver
             .namespace_file_axis_params_canonical(namespace, name)
@@ -746,11 +831,11 @@ impl TypeChecker<'_> {
         Some(ret)
     }
 
-    /// Namespace spelling for a Path `DefId`.
+    /// Recover the spelling used for namespace lookup from a path's definition ID.
     ///
-    /// Import modules live in the resolver symbol table. A local parameter that
-    /// shadows the import uses a HIR-local `DefId` (`1_000_000+`) and is recovered
-    /// from [`TypeChecker::binding_names`].
+    /// Resolver symbols take precedence; HIR-local shadowing bindings fall back to `binding_names`.
+    /// `None` means neither table records a spelling. This does not itself prove that the name
+    /// identifies an imported namespace.
     fn path_namespace_name(&self, def_id: radix_hir::DefId) -> Option<radix_lexer::Symbol> {
         self.resolver
             .get_symbol(def_id)
@@ -758,11 +843,11 @@ impl TypeChecker<'_> {
             .or_else(|| self.binding_names.get(&def_id).copied())
     }
 
-    /// Active-locale surface spelling for a canonical intrinsic name.
+    /// Project a canonical intrinsic spelling into the active locale for ordinary dispatch.
     ///
-    /// Rewrites `name` to the interned surface symbol when the active pack has
-    /// one, so the ordinary intrinsic checker performs its locale mapping while
-    /// every backend still receives the canonical Latin name.
+    /// Returns the pack's surface spelling, or the canonical input when no pack is installed.
+    /// Rewrites `name` only if that spelling already exists in the interner; does not intern it.
+    /// The ordinary intrinsic checker is responsible for canonicalizing the accepted call again.
     fn intrinsic_surface_name(&self, canonical: &str, name: &mut Symbol) -> String {
         let surface = self
             .locale_pack
@@ -775,17 +860,13 @@ impl TypeChecker<'_> {
         surface.to_owned()
     }
 
-    /// The float width a method call's expected type hands down to an unsized
-    /// float literal receiver (`(8.0).cbrt()` stored into an `f32` slot).
+    /// Pass a sized non-decimal float expectation down to an unsized literal receiver chain.
     ///
-    /// A float literal has no width until it is stored, and a `SameAsReceiver`
-    /// float method returns its receiver's own type, so the store's width
-    /// applies to the literal exactly as it does to the operands of
-    /// `2.0 * 3.0`: one rule for every such method, resolved through the
-    /// registry. A method chain over a literal (`(8.0).cbrt().abs()`) passes
-    /// the width down to its own receiver the same way. A bare `f64` slot, a
-    /// policy cell, a decimal or a missing expectation leave the receiver to
-    /// default as before.
+    /// A `SameAsReceiver` float method returns the receiver's type, so a store's width must reach
+    /// the literal before method dispatch rather than only constrain the result afterwards.
+    /// Recursive same-receiver methods carry that context down a chain such as
+    /// `(8.0).cbrt().abs()`. Returns `None` for a missing expectation, a resolved outer type other
+    /// than `SizedNumeric(Fractus, width)`, a decimal width, or a non-literal receiver chain.
     fn float_literal_receiver_expected(
         &mut self,
         receiver: &HirExpression,
@@ -813,13 +894,24 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks method-call syntax after the receiver has been synthesized.
+    /// Dispatch method syntax, synthesizing its receiver and checking the selected call shape.
     ///
-    /// Declared/interface methods are preferred. The array branch preserves a
-    /// small built-in collection-method surface until stdlib-backed method
-    /// metadata covers all call shapes. Unknown interface and concrete nominal
-    /// members are hard diagnostics; only the explicit `ignotum` escape keeps
-    /// unknown receiver methods permissive.
+    /// Namespace exports are tried before value receivers. A lowered `Vacua` receiver may supply
+    /// its claimed constructor type; other receivers are checked here, with a float-literal width
+    /// expectation when applicable. Imported and locale-dependent names may rewrite `name` in HIR.
+    ///
+    /// Special conversation/tensor methods precede optional-receiver refusal and declared lookup.
+    /// Declared or bound methods precede function-valued fields; union methods require an agreeing
+    /// signature on every constituent. Compiler-owned receiver families have a closed intrinsic
+    /// surface. Higher-order tensor methods may instead leave a fresh result hole for AIR analysis.
+    /// Only `ignotum` keeps unknown receiver methods permissive, without explicit type arguments.
+    ///
+    /// `expected = None` supplies no result constraint. All IDs and symbols must match the checker;
+    /// metadata and error-sink context must already be installed. Child HIR, inference and call
+    /// facts, diagnostics, and possibly `pending_conversion` are updated. A non-error result can
+    /// still accompany visibility, argument, or channel diagnostics. `expr.rs` records the
+    /// enclosing call's type and conversion; this routine returns a type rather than certifying
+    /// acceptance.
     pub fn check_method_call(
         &mut self,
         receiver: &mut HirExpression,
@@ -837,11 +929,8 @@ impl TypeChecker<'_> {
         ) {
             return ret;
         }
-        // Constructor seed (size-type Z2): the synthesized `create` call on a
-        // vacua receiver carries the claimed tensor type pre-lowered on the
-        // receiver. Typing adopts it instead of re-checking the vacua
-        // literal, whose expected-context route would constrain `_`
-        // annotation holes to rank 0.
+        // Lowering seeds synthesized `crea` calls with the claimed tensor receiver type.
+        // Rechecking the empty literal would instead constrain annotation shape holes to rank 0.
         let receiver_ty = if matches!(receiver.kind, HirExpressionKind::Vacua)
             && let Some(claimed) = receiver.ty
         {
@@ -871,8 +960,8 @@ impl TypeChecker<'_> {
         let method_name = self.method_display_name(*name);
         let method_name = if let Some(canonical) = method_name.strip_prefix("__faber_glyph_round:")
         {
-            // Rounding glyphs lift per element over tensors in principle; the
-            // build is deferred, so a tensor-shaped operand is a named error.
+            // Tensor-shaped rounding is not implemented on this path; reject it explicitly
+            // instead of dispatching the scalar rounding intrinsic on a collection.
             let resolved = self.resolve_inferred_type(receiver_ty);
             let (_, payload) = self.types.peel_access_marker(resolved);
             if matches!(
@@ -983,8 +1072,7 @@ impl TypeChecker<'_> {
             self.undefined_member("optional_receiver_requires_chain", receiver.span);
             return self.error_type;
         }
-        // D1.1: a bounded type parameter receiver reaches its bound
-        // contracts' methods.
+        // Bound contracts expose a generic receiver's methods even without a concrete struct.
         if let Some(ret) = self.check_bound_method_call(receiver_ty, *name, args, receiver.span) {
             return ret;
         }
@@ -1002,9 +1090,8 @@ impl TypeChecker<'_> {
                     return self.error_type;
                 }
             }
-            // Contract methods have no stable `DefId` to key `axis_params`,
-            // so their exported/declared `axis` flags ride the method info
-            // (polish A-202).
+            // Interface methods carry axis flags in their method metadata rather than the
+            // concrete method-definition map used by struct calls.
             let interface_method_axis = self
                 .lookup_interface_method_info(receiver_ty, *name)
                 .map(|method| method.axis.clone());
@@ -1052,10 +1139,8 @@ impl TypeChecker<'_> {
             );
         }
 
-        // U1R common-member rule: a `∪` receiver calls a method only when
-        // every constituent declares it with one agreeing signature — a real
-        // signature, not the permissive sink this path used to fall through
-        // to. A miss names the constituents that lack the method.
+        // A union method needs one declared contract valid for every alternative. A missing
+        // declaration and a conflicting signature are different errors, with different attribution.
         if let Some(members) = self.union_members_of(receiver_ty) {
             if let Some(sig) = self.union_common_method_signature(&members, *name) {
                 self.check_method_visibility(receiver_ty, *name, receiver.span);
@@ -1080,8 +1165,7 @@ impl TypeChecker<'_> {
             self.typecheck_call_arg_exprs(args);
             let lacking = self.union_lacking_constituents(&members, *name);
             if lacking.is_empty() {
-                // D9.2: every member declares the method, but the
-                // signatures differ — name each member's signature.
+                // No declaration is missing, so show the contracts that prevent a common call.
                 let detail = self.union_method_signature_detail(&members, *name);
                 self.undefined_member_with_args(
                     ISSUE_UNION_MEMBER_DIFFERS,
@@ -1106,17 +1190,15 @@ impl TypeChecker<'_> {
 
         let resolved_receiver_ty = self.resolve_inferred_type(receiver_ty);
         let (_, intrinsic_ty) = self.types.peel_access_marker(resolved_receiver_ty);
-        // S0-G2: applied aliases are value-transparent for intrinsic-method
-        // dispatch — the receiver's builtin carrier owns the closed
-        // tensor/vector/matrix method surface, including its unknown-method
-        // rejection posture.
+        // Intrinsic dispatch belongs to the builtin value carrier, not its alias wrapper;
+        // aliases must not bypass a carrier's closed-method rejection policy.
         let receiver_carrier = self.value_carrier_type(intrinsic_ty);
         let resolved_receiver = self.types.get(receiver_carrier);
         let receiver_is_atomic = matches!(resolved_receiver, Type::Atomic(_));
         let tensor_higher_order_method = matches!(resolved_receiver, Type::Tensor(_, _))
             && super::super::air_closure_lift::is_higher_order_method(&method_name);
-        // N7e D3 (interim): a method of the bare float's registry surface on a
-        // float cell is not built yet. Other names keep the unknown-method miss.
+        // Bare-float math on a policy cell is unsupported, rather than an unknown spelling.
+        // Unrelated names still follow the ordinary unknown-method diagnostic.
         if let Type::PolicyFloat(_, width) = *resolved_receiver
             && self.is_float_registry_method(width, &method_name)
         {
@@ -1159,9 +1241,8 @@ impl TypeChecker<'_> {
                 self.undefined_member("unknown_method", receiver.span);
                 return self.error_type;
             }
-            // ARC-3 higher-order Tensor methods are consumed by the AIR passes;
-            // their callback/result typing belongs to that lane rather than the
-            // neutral receiver registry. Preserve the pre-AIR inference path.
+            // Higher-order tensor callback/result typing belongs to the later AIR analyses,
+            // not the ordinary receiver registry. Leave a result hole for that analysis.
             return self.fresh_infer();
         }
 
@@ -1252,6 +1333,15 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
+    /// Type a catalogued conversation view constructor without executing stream operations.
+    ///
+    /// `None` declines non-conversation receivers, unknown catalog names, and non-view return
+    /// kinds. Recognized views take no value arguments. Typed conversations constrain or infer the
+    /// payload through `check_typed_sermo_view`; bare conversations bind catalog generics and build
+    /// a registered directional view type. Arity and registration refusals return
+    /// `Some(error_type)`; payload instantiation may leave diagnostics alongside a constructed
+    /// view. A catalog entry lacking its expected generic descriptor returns the error sentinel
+    /// without a new diagnostic.
     fn check_sermo_stream_view_method(
         &mut self,
         receiver_ty: TypeId,
@@ -1325,6 +1415,16 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Check the fixed method surface on a recognized send or receive view.
+    ///
+    /// `None` declines non-view receivers or unknown method names; recognized views reject all
+    /// explicit method type arguments before name dispatch. Send `sink` checks a move parameter
+    /// against the payload, while a closed send view refuses it. Receive operations return a
+    /// payload, framed optional result, or framed cursor; completion methods return registered
+    /// status, falling back to `ignotum` if status is unavailable. Missing frame registration
+    /// returns `Some(error_type)` with a diagnostic. Zero-argument methods reject supplied
+    /// arguments the same way; `sink` uses ordinary signature recovery and may retain `vacuum` with
+    /// errors.
     fn check_directional_view_method(
         &mut self,
         receiver_ty: TypeId,
@@ -1428,10 +1528,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Rejects arguments on a zero-argument directional view method.
+    /// Reject supplied value arguments on a zero-argument directional view method.
     ///
-    /// Returns `true` after reporting `method_accepts_no_arguments`; the caller
-    /// then yields the shared error type without typing the view.
+    /// An empty slice returns `false` without work. Otherwise checks the expressions for recovery,
+    /// reports `method_accepts_no_arguments`, and returns `true` so the caller returns the error
+    /// type.
     fn reject_view_method_args(
         &mut self,
         args: &mut [HirCallArg],
@@ -1446,6 +1547,12 @@ impl TypeChecker<'_> {
         true
     }
 
+    /// Recognize an applied registered directional view and extract its payload type.
+    ///
+    /// Resolves outer inference only, then requires an applied struct base, one or two arguments,
+    /// and a type argument first. The optional second argument permits the closed-send marker but
+    /// is not validated here. `None` declines other representations or missing view registration;
+    /// no diagnostics or type-table mutations occur.
     fn directional_view_payload(
         &self,
         receiver_ty: TypeId,
@@ -1473,14 +1580,13 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Rewrite a pack spelling of a sermo view method (`s.recv<T>()` under
-    /// en) to its canonical Latin symbol (`tuus`) so lint, MIR lowering and
-    /// every backend keep matching canonical names. The view methods share
-    /// the directional view type rows (DECISIONS D6.16).
+    /// Rewrite a conversation view method's locale spelling to its canonical Latin symbol.
     ///
-    /// Returns `true` when the method is the canonical Latin spelling under a
-    /// non-`la` pack that declares its own surface for the view: a wrong-locale
-    /// miss the caller reports as `unknown_method`.
+    /// View constructors share the pack's directional-view type spellings. A recognized spelling
+    /// rewrites `name` only if its canonical symbol is already interned. Returns `true` for a
+    /// canonical Latin name rejected by a non-Latin pack with a different surface spelling; the
+    /// caller reports `unknown_method`. Missing pack/interner, non-conversation receivers, and
+    /// unrelated names return `false` without a wrong-locale diagnostic.
     fn canonicalize_sermo_view_method(&self, receiver_ty: TypeId, name: &mut Symbol) -> bool {
         let (Some(pack), Some(interner)) = (self.locale_pack, self.interner) else {
             return false;
@@ -1507,12 +1613,12 @@ impl TypeChecker<'_> {
             && pack.type_surface(crate::locale::TypeBindingKind::Frame(view)) != view.latin()
     }
 
-    /// Rewrite a pack spelling of a directional view method (`t.get()` under
-    /// en) to its canonical Latin symbol (`accipe`). `sink` is not a projected
-    /// row and passes through unchanged.
+    /// Rewrite a directional view method's locale spelling to an interned canonical symbol.
     ///
-    /// Returns `true` for the canonical Latin spelling under a non-`la` pack
-    /// (a wrong-locale miss), mirroring [`Self::canonicalize_sermo_view_method`].
+    /// Missing pack/interner, Latin packs, and non-view receivers return `false`. Otherwise a
+    /// mapped surface spelling is accepted and rewritten when its symbol exists. An unmapped
+    /// spelling returns `true` when it names a canonical catalog entry for this view, letting the
+    /// caller report a wrong-locale miss. `sink` is not a projected catalog row and passes through.
     fn canonicalize_directional_view_method(&self, receiver_ty: TypeId, name: &mut Symbol) -> bool {
         let (Some(pack), Some(interner)) = (self.locale_pack, self.interner) else {
             return false;
@@ -1539,9 +1645,13 @@ impl TypeChecker<'_> {
             .any(|entry| entry.view == view && entry.faber_name == spelling)
     }
 
-    /// `s.tuus<T>()` / `s.meus<T>()` on `sermo<O, R>` (D6.11): the payload is
-    /// checked against, or inferred from, `R` / `O`. The `meus` view toward a
-    /// Faber handler is closed for sending. `None` for a bare conversation.
+    /// Build a directional view whose payload comes from a typed conversation's opener or reply.
+    ///
+    /// For `sermo<O, R>`, send uses `O` and receive uses `R`. The helper in `sermo_route.rs` checks
+    /// an explicit payload or infers an omitted one; send views are marked closed to further
+    /// handler sends. `None` declines non-view return kinds, bare conversations, or a type-argument
+    /// list the payload helper does not handle. `Some(error_type)` preserves a payload mismatch or
+    /// reports missing directional-view registration.
     fn check_typed_sermo_view(
         &mut self,
         receiver_ty: TypeId,
@@ -1582,10 +1692,18 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// Whether the resolver's conversation definition recognizes this bare or typed receiver.
     fn is_sermo_receiver(&self, receiver_ty: TypeId) -> bool {
         self.sermo_shape(receiver_ty).is_some()
     }
 
+    /// Check an intrinsic method against supplied, receiver-derived parameter and return types.
+    ///
+    /// Builds a synchronous, non-generator signature with no generics or error channel and
+    /// delegates to `check_rigid_method_call`. Shape terms remain rigid enclosing-body terms rather
+    /// than callee parameters to infer. All type IDs must belong to the checker; parameter modes
+    /// and optionality are retained, but written access/axis markers are not enforced by this path.
+    /// Returns the resolved result type or recovery type while appending argument diagnostics.
     pub fn check_known_method_args(
         &mut self,
         args: &mut [HirCallArg],
@@ -1604,11 +1722,23 @@ impl TypeChecker<'_> {
         self.check_rigid_method_call(&sig, args, span)
     }
 
-    /// Checks direct call syntax, including enum variant construction.
+    /// Check direct call syntax, including variant constructors and optional-chain methods.
     ///
-    /// Variant calls are constructors whose result is the parent enum type.
-    /// Ordinary calls then follow the same signature/inference/`ignotum`
-    /// recovery contract as calls from precomputed callee types.
+    /// The callee is resolved HIR, but need not already be typed. `expected` constrains known call
+    /// results or supplies same-base constructor witnesses; `None` leaves those constraints absent.
+    /// Path calls use declaration identities for generic and tensor-edge facts. GPU builtin reads
+    /// have separate arity/device checks. Variant calls substitute parent enum witnesses into field
+    /// types and return the bare or applied parent enum; named fields are matched by name.
+    ///
+    /// Optional-chain method calls wrap the result unless it is already optional. Other callee
+    /// expressions synthesize a type, then use known-function or inferred/`ignotum` dispatch.
+    /// Literal template restrictions and direct namespace calls are rejected before that escape
+    /// path.
+    ///
+    /// All IDs belong to the checker. Diagnostics accumulate, child HIR and inference/call facts
+    /// may change, and registered error-channel conversions may set `pending_conversion` for the
+    /// caller. A returned non-error type is not proof of success. The final concrete non-callable
+    /// fallback reports the callee error without traversing its argument expressions.
     pub fn check_call(
         &mut self,
         callee: &mut HirExpression,
@@ -1727,7 +1857,8 @@ impl TypeChecker<'_> {
                 {
                     return sig.ret;
                 }
-                // WHY: registration always attaches a Func signature; this fallback keeps checking alive if lookup fails.
+                // Builtin registration attaches a function signature. Retain a scalar fallback
+                // for recovery if that metadata cannot be recovered, rather than stopping checking.
                 return self
                     .types
                     .sized_numeric(Primitive::Numerus, NumericWidth::U32);
@@ -1781,12 +1912,8 @@ impl TypeChecker<'_> {
                 if args.len() != fields.len() {
                     self.wrong_arity("wrong_number_of_arguments", callee.span);
                 }
-                // U-D1: generic union construction instantiates type params.
-                // Field payloads are checked against the declared field types
-                // with the union's params substituted by the construction's
-                // witnesses (explicit type args, the enclosing applied expected
-                // type, or fresh inference variables) — never the raw
-                // `Type::Param`. The result is the applied union type.
+                // Payloads must see this construction's witnesses, not the enum declaration's
+                // raw type parameters. The same witnesses form the resulting applied enum.
                 let witnesses =
                     self.constructor_witnesses(parent, explicit_type_args, expected, callee.span);
                 let mut vars = FxHashMap::default();
@@ -1867,11 +1994,7 @@ impl TypeChecker<'_> {
             // it as `ignotum` only so qualified lookup keeps progressing).
             // Without this refusal the ignotum call hatch admits the call and
             // lowering emits the package-provider fetch the backends refuse.
-            if self
-                .resolver
-                .get_symbol(*def_id)
-                .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Module)
-            {
+            if self.is_namespace_binding(*def_id) {
                 self.typecheck_call_arg_exprs(args);
                 self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, callee.span);
                 return self.error_type;
@@ -1902,6 +2025,10 @@ impl TypeChecker<'_> {
         self.error_type
     }
 
+    /// Report an unavailable error-channel conversion with source and destination spellings.
+    ///
+    /// If the resolver knows a named helper outside the visible conversion scope, include its name
+    /// as a suggestion when an interner is available. Does not register or select a conversion.
     fn conversion_absent_diagnostic(
         &mut self,
         source_ty: TypeId,
@@ -1915,8 +2042,8 @@ impl TypeChecker<'_> {
                 self.format_union_constituent_type(destination_ty),
             ),
         ];
-        // CTR-04: names are the ambiguity escape — when the pair names a
-        // helper enrolled in a non-visible scope, suggest it explicitly.
+        // An explicit helper name can make an otherwise invisible conversion callable without
+        // changing which implicit conversion rows are in scope.
         if let Some(name) = self
             .resolver
             .conversion_name_suggestion(source_ty, destination_ty)
@@ -1930,6 +2057,11 @@ impl TypeChecker<'_> {
         self.invalid_operand_types_with_args(ISSUE_FAILABLE_CALL_CONVERSION_ABSENT, span, &args);
     }
 
+    /// Format a table-local constituent type for diagnostics using resolver definition names.
+    ///
+    /// Without an interner, uses the type's debug form. With one, unknown definition names fall
+    /// back to `Def` plus the numeric ID. Does not resolve inference substitutions on the caller's
+    /// behalf, and the returned text is not a serialized type identity.
     pub(crate) fn format_union_constituent_type(&self, ty: TypeId) -> String {
         let Some(interner) = self.interner else {
             return format!("{:?}", self.types.get(ty));
@@ -1942,13 +2074,11 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// One agreeing signature for a method every union constituent declares
-    /// (U1R common-member rule).
+    /// Return the first constituent's signature only if every constituent exposes an agreeing one.
     ///
-    /// Same-name methods with incompatible signatures across constituents
-    /// are simply not common members — the computation falls out, no extra
-    /// rule. Heritage-merged views are consulted through the ordinary
-    /// per-constituent `lookup_method_signature`.
+    /// Uses ordinary declared-method lookup, including collected inherited views. Empty member
+    /// lists, missing methods, and disagreement all return `None` without diagnostics. Signatures
+    /// are compared as returned by lookup, without applying receiver-specific generic witnesses.
     fn union_common_method_signature(&self, members: &[TypeId], name: Symbol) -> Option<FuncSig> {
         let mut common: Option<FuncSig> = None;
         for member in members {
@@ -1965,12 +2095,12 @@ impl TypeChecker<'_> {
         common
     }
 
-    /// Whether two declared signatures expose one callable contract (U1R).
+    /// Compare the callable portions used to decide whether union methods agree.
     ///
-    /// Compared constituent-to-constituent for the common-member rule:
-    /// parameter count, modes, optionality, parameter/return/error-channel
-    /// types, and the async/generator markers. Type arguments are compared
-    /// alias-transparently through `TypeTable::equals`.
+    /// Checks parameter count, modes, optionality, parameter/result/error types, and
+    /// async/generator posture. Type comparisons resolve inference and use alias-transparent
+    /// equality. Generic parameter descriptors and the parameter `sponte` flag are not separately
+    /// compared. This is a read-only comparison, not an attempt to unify differing signatures.
     fn func_sigs_agree(&self, lhs: &FuncSig, rhs: &FuncSig) -> bool {
         if lhs.params.len() != rhs.params.len()
             || lhs.is_async != rhs.is_async
@@ -1995,8 +2125,10 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Per-member signature listing for `union_member_differs` (D9.2):
-    /// "`() → fractus` in Circulus, `() → numerus` in Quadratum".
+    /// Join available per-constituent signatures for a `union_member_differs` diagnostic.
+    ///
+    /// Retains input member order and omits constituents without a declared method. An empty input
+    /// or no matching methods produces an empty string, not a diagnostic.
     fn union_method_signature_detail(&self, members: &[TypeId], name: Symbol) -> String {
         members
             .iter()
@@ -2012,7 +2144,11 @@ impl TypeChecker<'_> {
             .join(", ")
     }
 
-    /// Faber-surface spelling of a method signature for diagnostics.
+    /// Format parameter, return, and optional error-channel types for diagnostic attribution.
+    ///
+    /// Type IDs must belong to the checker. The text includes `⇥` only when `sig.err` is present;
+    /// it omits generic descriptors, access modes, optionality flags, and async/generator posture.
+    /// This is a compact description, not a round-trippable function declaration.
     pub(super) fn format_func_sig(&self, sig: &FuncSig) -> String {
         let params = sig
             .params
@@ -2031,8 +2167,10 @@ impl TypeChecker<'_> {
         text
     }
 
-    /// Display names of the union constituents that do not declare `name`
-    /// (U1R attribution for the common-member miss).
+    /// List diagnostic names of constituents lacking the requested declared method.
+    ///
+    /// Preserves input order; an empty result means every member has a method with this name, not
+    /// that their signatures agree. Does not emit a diagnostic.
     fn union_lacking_constituents(&self, members: &[TypeId], name: Symbol) -> Vec<String> {
         members
             .iter()
@@ -2042,18 +2180,17 @@ impl TypeChecker<'_> {
             .collect()
     }
 
-    /// Union-of-nominal guardrail warnings at a written `∪` annotation
-    /// (U1R guardrails 3, 4).
+    /// Warn about absent common names or conflicting method signatures in a union annotation.
     ///
-    /// Guardrails 3 and 4 compute over the declared member views and stay
-    /// confined to unions with two or more nominal members — a mixed or
-    /// primitive union has no honest declared-member view. The former
-    /// guardrail 1 (WARN024, "narrow to recover per-member access") retired
-    /// with D9.2: overlap access is plain and access outside it is an error.
+    /// The caller supplies a table-local authored annotation type and the diagnostic span. Aliased
+    /// or optional enum annotations recognized by `annotation_names_enum` are exempt: variants are
+    /// refinement views, not a written union of independently stored alternatives.
     ///
-    /// A declared enum is not a written `∪`: its variants are views for
-    /// refinement, not store-only constituents, so an annotation that names
-    /// an enum (bare or as `E ∪ none`) never draws these warnings.
+    /// Warnings require at least two nominal constituents, but common-name and signature checks
+    /// use the full member list, including any non-nominal members. An empty name intersection
+    /// emits `UnionNoCommonMembers` and returns; otherwise shared method names with disagreeing
+    /// signatures each emit `UnionMethodSignatureShadowed`. Warnings append to the diagnostic
+    /// stream without rejecting the annotation. Computing member views may intern types.
     pub fn warn_union_annotation_guardrails(
         &mut self,
         annotation_ty: TypeId,
@@ -2078,7 +2215,7 @@ impl TypeChecker<'_> {
             .map(|member| self.display_union_constituent(*member))
             .collect::<Vec<_>>()
             .join(" ∪ ");
-        // Guardrail 3: an all-nominal union sharing no members is store-only.
+        // A union with no common declared names cannot expose a shared member surface.
         if self.union_common_member_names(&members).is_empty() {
             self.push_warning(
                 WarningKind::UnionNoCommonMembers,
@@ -2088,8 +2225,8 @@ impl TypeChecker<'_> {
             );
             return;
         }
-        // Guardrail 4: same-name methods with incompatible signatures drop
-        // out of the common set silently — name the collision.
+        // Name intersection alone hides incompatible method contracts; warn about those
+        // collisions separately from the empty-intersection case.
         for name in self.union_shared_method_names(&members) {
             let signatures: Vec<Option<FuncSig>> = members
                 .iter()
@@ -2118,7 +2255,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Push one structured warning into the diagnostics stream.
+    /// Append a structured warning with an issue identity and copied named arguments.
+    ///
+    /// `kind` selects warning severity/category, and `span` locates the source construct. The
+    /// caller supplies the issue string and diagnostic argument names; no deduplication, rendering,
+    /// or validation of those names occurs here. No HIR or type information is changed.
     pub(crate) fn push_warning(
         &mut self,
         kind: WarningKind,
@@ -2134,8 +2275,10 @@ impl TypeChecker<'_> {
         self.errors.push(error);
     }
 
-    /// Whether an annotation, through aliases and a `∪ none` wrapper, names a
-    /// declared enum.
+    /// Recognize an enum annotation through at most eight inspected alias/option layers.
+    ///
+    /// Resolves inference after each peel. Other wrappers, a missing enum within that bound, and
+    /// non-enum shapes return `false`; the bound prevents an unbounded wrapper traversal.
     fn annotation_names_enum(&mut self, ty: TypeId) -> bool {
         let mut current = self.resolve_inferred_type(ty);
         for _ in 0..8 {
@@ -2150,14 +2293,18 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Whether a union constituent is a nominal user type (U1R guardrails).
+    /// Whether ordinary receiver lookup recognizes a struct, interface, or enum constituent.
     fn constituent_is_nominal(&self, member: TypeId) -> bool {
         self.struct_def_from_type(member).is_some()
             || self.interface_def_from_type(member).is_some()
             || self.enum_def_from_type(member).is_some()
     }
 
-    /// Declared member names of one union constituent (fields ∪ methods).
+    /// Collect declared field and method names visible in one constituent's stored member view.
+    ///
+    /// Structs contribute fields and methods, interfaces contribute methods, and enums contribute
+    /// resolver-recorded common fields. Unrecognized carriers contribute nothing. Ordering follows
+    /// the underlying tables and duplicate names may occur; consumers build sets or count hits.
     fn constituent_member_names(&self, member: TypeId) -> Vec<Symbol> {
         let mut names: Vec<Symbol> = Vec::new();
         if let Some(struct_def) = self.struct_def_from_type(member) {
@@ -2184,7 +2331,10 @@ impl TypeChecker<'_> {
         names
     }
 
-    /// Member names every constituent of the union declares (U1R guardrail 3).
+    /// Intersect declared member-name sets across every supplied constituent.
+    ///
+    /// Empty input yields no names. The result is unordered and deduplicated; a shared name does
+    /// not establish agreeing field types or method signatures.
     fn union_common_member_names(&self, members: &[TypeId]) -> Vec<Symbol> {
         let mut sets: Vec<handroll::FxHashSet<Symbol>> = members
             .iter()
@@ -2199,8 +2349,10 @@ impl TypeChecker<'_> {
             .collect()
     }
 
-    /// Method names two or more constituents of the union declare (U1R
-    /// guardrail 4 candidates).
+    /// Collect unordered method names seen on at least two constituent member-name entries.
+    ///
+    /// Each candidate must also pass declared-method lookup. This is only a warning candidate set;
+    /// `func_sigs_agree` decides signature conflicts. Empty input yields an empty vector.
     fn union_shared_method_names(&self, members: &[TypeId]) -> Vec<Symbol> {
         let mut count: handroll::FxHashMap<Symbol, usize> = handroll::FxHashMap::default();
         for member in members {
@@ -2217,15 +2369,20 @@ impl TypeChecker<'_> {
             .collect()
     }
 
-    /// Enforces alternate-exit handling for functions that can produce errors.
+    /// Check whether a synchronous call's alternate exit has a valid propagation context.
     ///
-    /// The function signature carries the contract: a failable call propagates
-    /// to the nearest alternate-exit sink, matching how bare `↦` conversio
-    /// (`convert.rs`) and `iace` throws (`expr.rs`) already behave. A local
-    /// `fac`/`cape` sink or a function-level `⇥` declaration both accept the
-    /// call after unifying the thrown error type with the sink's expectation.
-    /// Neither sink in scope — a bare expression with no propagation context —
-    /// is the only case rejected here.
+    /// Signatures without an error channel, and async signatures, return `false` immediately.
+    /// Other calls increment `failable_calls_checked`. A local handler checks assignment into its
+    /// expected error type; a trap sink accumulates through its inference hole. A function sink
+    /// accepts assignable errors or selects a directly registered conversion for the ordered
+    /// source/destination pair, checking that conversion's own error channel when present.
+    /// A selected conversion sets `pending_conversion` for `expr.rs` to attach to the call.
+    ///
+    /// Returns `true` only when no sink exists and the direct-main exemption does not apply, after
+    /// appending the requires-handler diagnostic. `false` does not mean error-free: sink mismatch,
+    /// missing conversion, or conversion-channel diagnostics also return `false` to preserve the
+    /// call's normal result type and avoid cascades. IDs and active sink state belong to this
+    /// checker; no failure is executed or caught during this analysis.
     pub fn reject_failable_call(&mut self, sig: &FuncSig, span: radix_lexer::Span) -> bool {
         let Some(err_ty) = sig.err else {
             return false;
@@ -2245,10 +2402,8 @@ impl TypeChecker<'_> {
                 );
                 return false;
             }
-            // UT — the third legal answer: the `capta` capture boundary. The
-            // trap hole accepts every failable call's error type by
-            // accumulation through the existing U-02 arms; no new inference,
-            // no channel-specific typing.
+            // A capture boundary accumulates error alternatives in its trap hole rather than
+            // requiring each call to match an independently declared function channel.
             Some(ErrorSink::Trap(var)) => {
                 let hole = self.trap_sink_type(var);
                 self.unify_assign_issue(
@@ -2263,10 +2418,8 @@ impl TypeChecker<'_> {
                 let source_ty = self.resolve_inferred_type(err_ty);
                 let destination_ty = self.resolve_inferred_type(func_err_ty);
                 if !self.types.is_assignable(source_ty, destination_ty) {
-                    // CTR-02: registered rows are the authority for their
-                    // ordered pair (direct lookup only). A row whose
-                    // conversion function declares `⇥ E` composes that
-                    // declared channel through the destination channel.
+                    // Error propagation uses a directly registered ordered conversion pair,
+                    // not a search for chains. A failable conversion must also fit this sink.
                     if let Some(row) = self.resolver.conversion_row_for(source_ty, destination_ty)
                         && let Some(fn_id) = row.fn_def_id
                     {
@@ -2292,9 +2445,8 @@ impl TypeChecker<'_> {
             _ => {}
         }
 
-        // D17.8: an unhandled failure directly in `main {}` panics — every
-        // backend lowers the call as an implicit abort (fi6c). Helpers,
-        // closures and praefixum clear the main frame and stay errors.
+        // Direct main-frame calls may use implicit panic handling. This is an admission check,
+        // not an execution step; nested bodies manage their own main-frame/sink context.
         if self.in_main_frame {
             return false;
         }
@@ -2302,21 +2454,21 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Checks the `⇇` copy-into statement: `target ⇇ value` copies every value
-    /// of `value` into the existing storage of `target`.
+    /// Type `target ⇇ value`, a tensor copy into existing storage, as a statement.
     ///
-    /// The type rules live here; the access rules (writable storage, no
-    /// alias, view target) live in definite assignment and borrow analysis.
+    /// Field targets use lvalue checking for field visibility/modifiers; other targets synthesize
+    /// as reads. A known target must be tensor storage, not a callable or
+    /// scalar/list/vector/matrix. The value is checked as an assignment store, carrier unification
+    /// checks compatibility, and a separate tensor-element check requires mutual assignability
+    /// rather than numeric widening. An inference-shaped target instead takes its type from the
+    /// value without the concrete tensor check on that path. Error or `ignotum` targets still visit
+    /// the value and return the error type.
     ///
-    /// - R1: element type and shape match exactly. Shapes compare in the
-    ///   declared-symbol space (`index_equals`), so a generic
-    ///   `tensor<f32, [d, T]>` meets the transpose of `[T, d]` without any
-    ///   runtime witness.
-    /// - R2: the target is a tensor; scalars, lists, matrices and vectors are
-    ///   rejected (a value type is already written by `←`).
-    /// - R7: a callable target is the retired sink form.
-    ///
-    /// The statement result is `vacuum`.
+    /// Returns `vacuum` on the normal path or the shared error type on early refusal. Diagnostics
+    /// such as constant assignment or element mismatch can still accompany `vacuum`; acceptance
+    /// must consult the diagnostic stream. The caller supplies coherent resolved HIR and span.
+    /// This mutates type/child-expression facts, not program storage. Remaining writable-place,
+    /// alias, and view restrictions belong to definite-assignment and borrow analyses.
     pub fn check_copy_into(
         &mut self,
         target: &mut HirExpression,
@@ -2345,7 +2497,7 @@ impl TypeChecker<'_> {
         }
 
         if self.signature_from_type(resolved).is_some() {
-            // FABER-2-SUNSET: delete with the retired-word diagnostics.
+            // Diagnose the obsolete callable-target spelling rather than accepting it as a copy.
             self.check_expr(value);
             self.not_callable(ISSUE_TRANSFER_SINK_RETIRED, span);
             return self.error_type;
@@ -2394,35 +2546,28 @@ impl TypeChecker<'_> {
         vacuum
     }
 
-    /// `sink ⇜ item` — the sink-into statement.
+    /// Type `sink ⇜ item` using a directional send view or a recognized sinking contract.
     ///
-    /// - Rule 8: the left operand must conform to the sinking contract
-    ///   (`Sink<T>`), recognized by the contract role, never by the name.
-    ///   Lists, bounded lists and sets sink their elements; tensors, vectors
-    ///   and matrices are not sinks (`⇇` stays their write).
-    /// - Rule 3: the item is exactly the contract's `T`. The item type is the
-    ///   contract argument, never the receiver's own type
-    ///   (`class Box implements Sink<string>` sinks strings), and there is no
-    ///   implicit conversion, so `console.out ⇜ "§"(n)`, never
-    ///   `console.out ⇜ n`.
-    /// - Rule 6: `const` is deep — a sink reached through a `let` name is
-    ///   refused, as a mutating method call there is.
-    /// - Rule 7: `⇜` into a collection an enclosing loop iterates is the same
-    ///   shape-change error `append` reports there.
-    /// - A channel's send view (`s.meus<T>()`, en `send<T>`) implements
-    ///   `Sink<T>`, so `⇜` works on any send view. A recv view does not.
+    /// Ordinary sinks obtain their item type from the registered contract role or a built-in
+    /// array/set element, not the receiver's own type. The item synthesizes without an expected
+    /// store type and must be mutually assignable with that item type; no conversion is inserted.
+    /// Send views use their payload directly, but closed handler-send views are refused. Receive
+    /// views do not take the send-view path.
     ///
-    /// The statement result is `vacuum`; rule 5 (no use as a value) is
-    /// enforced where the surrounding expression asks for one.
+    /// An enclosing-loop shape-change diagnostic is checked before receiver typing. On the ordinary
+    /// contract path, a direct read-only path binding also gets a mutating-receiver diagnostic;
+    /// that check is not reached by the send-view early return. All IDs must match the checker.
+    /// Returns the error type for an unusable receiver or item mismatch, and otherwise `vacuum`,
+    /// which can still accompany loop or mutability diagnostics. Both operands receive analysis,
+    /// not execution. Surrounding value contexts call `reject_copy_into_value` separately.
     pub fn check_sink_into(
         &mut self,
         sink: &mut HirExpression,
         item: &mut HirExpression,
         span: radix_lexer::Span,
     ) -> TypeId {
-        // Rule 7 runs before the receiver resolution so the tighter error wins
-        // (the same identity a shape-changing method call reports). The normal
-        // checks still run, so the receiver and item are typed.
+        // Report the loop's shape-change violation before receiver errors obscure its cause.
+        // Continue checking both operands to retain their independent diagnostics.
         if let HirExpressionKind::Path(def_id) = &TypeChecker::method_receiver_place(sink).kind
             && self.loop_iterated.contains(def_id)
         {
@@ -2448,8 +2593,8 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
-        // The send view is a sink: `m ⇜ "ping"` on `s.meus<T>()`. A `tuus`
-        // (recv) view is not, so it falls through to rule 8.
+        // Send views carry the item payload directly, without an ordinary conformance row.
+        // Receive views deliberately fall through to the ordinary sink-contract probe.
         if let Some((DirectionalViewKind::Meus, payload_ty)) =
             self.directional_view_payload(resolved)
         {
@@ -2474,8 +2619,7 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
 
-        // Rule 6: `const` is deep, so a sink reached through a `let` name is
-        // refused exactly as a mutating method call on that name is.
+        // A direct read-only binding must not gain mutation rights merely by using sink syntax.
         if let HirExpressionKind::Path(def_id) = &sink.kind
             && !self.path_binding_is_mutable(sink)
         {
@@ -2494,8 +2638,11 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Rules 3 and 6: the item is exactly `expected`, up to aliases. Returns
-    /// the item type, or `None` after reporting the mismatch.
+    /// Check the item's synthesized type by mutual assignability with the sink payload.
+    ///
+    /// No expected-type store coercion is requested. Returns the resolved item type on agreement;
+    /// `None` means checking already produced the error type or a payload mismatch was appended.
+    /// This does not check receiver mutability or perform a runtime send.
     fn check_sink_into_item(
         &mut self,
         item: &mut HirExpression,
@@ -2519,7 +2666,9 @@ impl TypeChecker<'_> {
         Some(item_ty)
     }
 
-    /// The source name of a value binding, for diagnostic arguments.
+    /// Format a binding for diagnostics, preferring HIR-local names over resolver symbols.
+    ///
+    /// Falls back to `"value"` if no name can be resolved or no interner is available.
     fn binding_display_name(&self, def_id: DefId) -> String {
         self.binding_names
             .get(&def_id)
@@ -2529,13 +2678,14 @@ impl TypeChecker<'_> {
             .to_owned()
     }
 
-    /// Rule 8: the item type `resolved` accepts as a `Sink<T>`, if it is one.
+    /// Extract the single item type accepted by a supported ordinary sink representation.
     ///
-    /// A class conformance (`implements Sink<string>`) or a generic parameter
-    /// bound (`<T implements Sink<T>>`) names the item in its contract
-    /// argument. A conformance whose argument is the receiver itself is not a
-    /// sink shape: sinking has no `Self` position. Built-in collection sinks
-    /// use their element type directly and do not depend on a declared role.
+    /// Peels the access marker from the resolved receiver. Struct conformances and
+    /// generic-parameter bounds must name the registered sinking contract and supply exactly one
+    /// type argument. Arrays, bounded/ranged arrays, and sets supply their element directly without
+    /// a contract row. Other shapes, missing contract registration, and missing or malformed
+    /// conformances yield `None`. This probe does not search for a method named `sink` or insert a
+    /// conversion.
     fn sink_contract_item(&self, resolved: TypeId) -> Option<TypeId> {
         let item_of = |args: &[TypeId]| match args {
             [arg] => Some(self.resolve_inferred_type(*arg)),
@@ -2567,9 +2717,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// R1 asks for the same element type, not a widening one. Tensor element
-    /// types are invariant in assignment, and this check reads the two element
-    /// types directly so a copy never depends on that relation.
+    /// Reject element widening after copy-into carrier compatibility has been checked.
+    ///
+    /// Resolves inference and peels access markers on both operands. If both resulting outer shapes
+    /// are tensors, their resolved elements must assign to each other; a mismatch appends the
+    /// copy-into type diagnostic. Other outer shapes are left unchanged. This does not check shape
+    /// relations or return a success flag.
     fn require_exact_tensor_element(
         &mut self,
         value_ty: TypeId,
@@ -2600,9 +2753,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// R4/R5: report a `⇇` or `⇜` statement used as a value (`x ← a ⇇ b`,
-    /// `sit t ← a ⇇ b`, `sit v ← s ⇜ x`). The statement has no result to store
-    /// or chain.
+    /// Report a copy-into or sink-into statement used where a value is required.
+    ///
+    /// Only inspects the supplied outer HIR kind; it does not recurse or typecheck operands.
+    /// Returns `true` after appending the corresponding value-used diagnostic, or `false` for other
+    /// kinds. The caller must invoke it at value-requiring boundaries because these statement
+    /// expressions otherwise have the `vacuum` type.
     pub fn reject_copy_into_value(&mut self, value: &HirExpression) -> bool {
         let issue = match &value.kind {
             HirExpressionKind::CopyInto { .. } => ISSUE_COPY_INTO_VALUE_USED,
@@ -2613,19 +2769,27 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Whether a nominal def declares generic type parameters.
+    /// Whether collected metadata records a nonempty type-parameter list for this definition.
+    ///
+    /// `def_id` is in the checker's definition namespace. Missing metadata and an explicitly empty
+    /// list both return `false`; this does not inspect a type application or emit diagnostics.
     pub fn nominal_is_generic(&self, def_id: DefId) -> bool {
         self.type_params_by_def
             .get(&def_id)
             .is_some_and(|params| !params.is_empty())
     }
 
-    /// Resolve the applied witness arguments for a generic nominal construction.
+    /// Choose ordered type witnesses for a nominal construction from collected parameter metadata.
     ///
-    /// Priority: explicit type arguments > the enclosing expected applied type
-    /// of the same base > fresh inference variables per parameter. Explicit
-    /// arity mismatches are reported and the list is truncated/padded so field
-    /// checking can still proceed with the available witnesses.
+    /// Priority is a nonempty explicit list, then a same-base expected applied type of matching
+    /// arity, then fresh inference variables per parameter. `expected = None` supplies no
+    /// contextual witnesses. Returns one table-local ID per recorded parameter; no recorded
+    /// parameters means an empty vector, even if explicit arguments were supplied, so callers
+    /// handle that rejection.
+    ///
+    /// Explicit arity mismatches append a diagnostic and truncate/pad to the declared count so
+    /// field checking can continue. Padding allocates fresh inference variables. This chooses
+    /// witnesses only; it does not check constructor fields, bounds, or generic defaults.
     pub fn constructor_witnesses(
         &mut self,
         def_id: DefId,
@@ -2664,7 +2828,13 @@ impl TypeChecker<'_> {
         (0..arity).map(|_| self.fresh_infer()).collect()
     }
 
-    /// When `ty` resolves to `Type::Applied(<def_id>, args)`, return the args.
+    /// Extract type witnesses from a same-definition struct or enum application.
+    ///
+    /// `ty = None`, a non-applied resolved type, a different nominal base, or any size argument
+    /// returns `None`. Otherwise returns copied type IDs in application order, including
+    /// `Some(empty)` for an empty argument list. Outer and base inference substitutions are
+    /// resolved, but arbitrary alias/access wrappers are not peeled and argument IDs are not
+    /// individually resolved. This read-only probe does not check the declaration's expected arity.
     pub fn applied_args_for_def(&self, ty: Option<TypeId>, def_id: DefId) -> Option<Vec<TypeId>> {
         let ty = ty?;
         let resolved = self.resolve_inferred_type(ty);

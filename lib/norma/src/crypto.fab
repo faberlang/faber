@@ -17,6 +17,14 @@ locale = "en"
 # - Hash: sha256, sha384, sha512
 # - HMAC: hmac-sha256, hmac-sha384, hmac-sha512
 
+import from "norma:value" value
+import from "norma:fault" fault
+
+@ conversion
+fn io_fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
 # =========================================================================
 # HASHING
 # =========================================================================
@@ -33,6 +41,13 @@ fn digest(string alg, list<b8> data) → list<b8> ⇥ string {
     if alg ≡ "sha384" then return sha384(data)
     if alg ≡ "sha512" then return sha512(data)
     throw "norma:crypto.digest: algorithm must be sha256, sha384, or sha512"
+}
+
+# Whole-file SHA-256 uses the streaming solum leaf, so its memory use does not
+# grow with file size. I/O failures cross as structured IoFault values.
+@ public
+fn digest_file(string path) → string ⇥ fault.IoFault {
+    return call 'solum:digere' (path) ↦ string
 }
 
 # -------------------------------------------------------------------------

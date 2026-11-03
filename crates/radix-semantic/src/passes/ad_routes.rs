@@ -1,22 +1,22 @@
-//! `@ ad '<route>'` handler legality and per-file route collection.
+//! Per-file `@ ad '<route>'` handler validation and portable route exports.
 //!
-//! A Faber function serves a route by carrying `@ ad '<route>'` (en
-//! `@ call '<route>'`). This pass owns the per-file rules of the delivery spec
-//! (§2.2 legality, §2.3 handler arity) and turns the analyzed handlers into
-//! portable [`RouteExport`] facts for the file interface. The program-wide
-//! table and cross-module duplicate detection belong to `radix-program`.
+//! `check` reads parsed top-level statements and their function/class/interface annotations,
+//! accumulating placement, handler-shape, route-spelling, reservation, and duplicate diagnostics.
+//! It does not recursively search statement bodies. Within the inspected declarations, accepted
+//! handlers have a body, no generic parameters, at most one opener parameter, and neither kernel
+//! nor external posture. Visibility is not a restriction: the route, rather than a normal item
+//! export, exposes the handler. The semantic coordinator calls validation independently of the
+//! lint switch; it is not merely an advisory annotation check.
 //!
-//! RULES
-//! =====
-//! - Legal only on a top-level, non-generic `functio` with a body; methods,
-//!   `@ nucleum` kernels, `@ externa` and bodyless declarations are rejected.
-//! - Exactly one `@ ad` per function.
-//! - Zero or one parameter (the opener).
-//! - Route shape: non-empty ASCII `prefix:name` or `prefix/name`, no
-//!   whitespace. The `runtime:` prefix and every builtin route are reserved.
-//! - A route served twice in one file is a duplicate definition.
-//! - Shadowing a host route is legal (tier 1 wins over tier 3), and a handler
-//!   needs no export: the route is its public surface.
+//! `route_exports` separately reads analyzed HIR plus its matching type table, interner, resolver,
+//! and optional library identity. Callers must first establish legality and successful analysis;
+//! collection snapshots opener/reply types into a route-keyed, sorted map for file interfaces.
+//! Package-wide duplicates and host-route precedence belong to `radix-program`, not this pass.
+//!
+//! Validation returns all errors found within its traversal, even after earlier semantic errors.
+//! Snapshot failure returns no partial map; collection does not repeat the AST checks. Neither
+//! operation mutates its input, performs I/O, or resolves a route against a live host. Annotation
+//! lowering in `lower::annotation` supplies the HIR route facts consumed by export collection.
 
 use crate::file_interface::{
     FileInterfaceResult, InterfaceLibraryIdentity, RouteExport, RouteHandlerKind,
@@ -31,15 +31,23 @@ use radix_syntax::{
 use radix_types::{Primitive, Type};
 use std::collections::BTreeMap;
 
-/// Routes answered in-process by the language runtime (tier 2). A Faber
-/// handler may not claim them. Mirror of the runtime `is_builtin_route` and
-/// the faber plan-time `is_builtin_ad_route`.
+/// Exact builtin route names that user handlers may not claim, even outside `runtime`.
+///
+/// These are in-process runtime services, not a list of host-provided routes. Runtime dispatch
+/// and product route planning carry corresponding reservation checks.
 pub const BUILTIN_AD_ROUTES: &[&str] = &["runtime:echo", "processus:exi"];
 
-/// Route prefix reserved for the language runtime.
+/// Case-sensitive prefix reserved with either a `:` or `/` separator.
+///
+/// Reservation applies to every name under this prefix, not just `BUILTIN_AD_ROUTES`.
 pub const RESERVED_AD_ROUTE_PREFIX: &str = "runtime";
 
-/// Whether `route` has the exact-route shape `prefix:name` / `prefix/name`.
+/// Test route spelling without checking reservations or handler legality.
+///
+/// The first `:` or `/` must have nonempty text on both sides. Every character must be printable
+/// non-whitespace ASCII other than either quote character. Additional separators are accepted
+/// as part of the suffix; case is preserved and no normalization is performed. This is not URI
+/// parsing: it accepts either separator form and does not decode escapes or identify a provider.
 #[must_use]
 pub fn ad_route_shape_is_valid(route: &str) -> bool {
     let Some(split) = route.find([':', '/']) else {
@@ -53,7 +61,10 @@ pub fn ad_route_shape_is_valid(route: &str) -> bool {
             .all(|c| c.is_ascii_graphic() && c != '\'' && c != '"')
 }
 
-/// Whether `route` is reserved for the runtime (its prefix or a builtin).
+/// Test exact builtin names and the runtime prefix, independently of route-shape validity.
+///
+/// Comparisons are case-sensitive. Even a bare `runtime` or an empty suffix under that prefix
+/// returns `true`; callers needing a well-formed route must also use `ad_route_shape_is_valid`.
 #[must_use]
 pub fn ad_route_is_reserved(route: &str) -> bool {
     BUILTIN_AD_ROUTES.contains(&route)
@@ -63,10 +74,12 @@ pub fn ad_route_is_reserved(route: &str) -> bool {
             .is_some_and(|prefix| prefix == RESERVED_AD_ROUTE_PREFIX)
 }
 
+/// Construct a placement/shape diagnostic with a stable issue key rather than localized prose.
 fn invalid(span: Span, issue: &'static str) -> SemanticError {
     SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span).with_arg("issue", issue)
 }
 
+/// Preserve annotation order and spans while selecting parsed route symbols.
 fn ad_annotations(annotations: &[Annotation]) -> impl Iterator<Item = (&Annotation, Symbol)> {
     annotations
         .iter()
@@ -76,6 +89,7 @@ fn ad_annotations(annotations: &[Annotation]) -> impl Iterator<Item = (&Annotati
         })
 }
 
+/// Recognize the canonical annotation family in either named annotation representation.
 fn annotation_named(annotation: &Annotation, interner: &Interner, family: &str) -> bool {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) => interner.resolve(stmt.name.name) == family,
@@ -84,11 +98,26 @@ fn annotation_named(annotation: &Annotation, interner: &Interner, family: &str) 
     }
 }
 
-/// Validate every `@ ad` placement and handler shape in one parsed file.
+/// Validate route handlers on the top-level statements of one parsed file.
+///
+/// `interner` must own the program's symbols. Class members and interface methods are inspected
+/// for misplaced annotations, but nested statement bodies are not traversed. `Ok(())` means no
+/// violations were found in that traversal; it is not a typecheck or a portable-signature proof.
+/// The program is unchanged, and the temporary duplicate-route map is discarded.
 ///
 /// # Errors
 ///
-/// Returns every legality violation; the file keeps no partial route set.
+/// Returns accumulated `AnnotationInvalid` errors for placement, multiplicity, generic/kernel/
+/// external/bodyless posture, arity, malformed spelling, or reservation, and `DefinitionDuplicate`
+/// errors for repeated valid, unreserved routes. Diagnostics carry stable `issue` arguments.
+/// Handler-shape errors can coexist with duplicate errors. Among first routes on top-level
+/// functions, only malformed or reserved spellings are excluded from duplicate tracking.
+/// An empty program succeeds.
+///
+/// # Panics
+///
+/// Panics if a symbol accessed during validation is out of bounds in `interner`. Symbols from
+/// another interner that happen to be in range are not detected.
 pub fn check(program: &Program, interner: &Interner) -> Result<(), Vec<SemanticError>> {
     let mut errors = Vec::new();
     // route → first handler name, for the in-file duplicate rule.
@@ -103,6 +132,7 @@ pub fn check(program: &Program, interner: &Interner) -> Result<(), Vec<SemanticE
     }
 }
 
+/// Inspect only the declaration and member annotation locations represented by this statement.
 fn check_stmt(
     stmt: &Stmt,
     interner: &Interner,
@@ -130,12 +160,17 @@ fn check_stmt(
     }
 }
 
+/// Report each route annotation at a location that cannot declare a top-level handler.
 fn reject_misplaced(annotations: &[Annotation], errors: &mut Vec<SemanticError>) {
     for (annotation, _) in ad_annotations(annotations) {
         errors.push(invalid(annotation.span, "ad_handler_not_top_level_functio"));
     }
 }
 
+/// Merge statement/function annotation locations, then validate the first declared route.
+///
+/// Extra route annotations each receive a multiplicity error; only the first route participates
+/// in spelling and duplicate checks. Other handler errors do not stop route uniqueness tracking.
 fn check_handler(
     stmt: &Stmt,
     func: &FuncDecl,
@@ -143,6 +178,8 @@ fn check_handler(
     served: &mut BTreeMap<String, String>,
     errors: &mut Vec<SemanticError>,
 ) {
+    // Both AST annotation locations are inspected because parsers/callers can populate either;
+    // their merged order also determines which route owns the primary diagnostic span.
     let all = || stmt.annotations.iter().chain(func.annotations.iter());
     let ads: Vec<(&Annotation, Symbol)> = ad_annotations(&stmt.annotations)
         .chain(ad_annotations(&func.annotations))
@@ -171,6 +208,8 @@ fn check_handler(
         );
     }
 
+    // A route with no usable identity cannot participate in the duplicate table; other
+    // handler-shape errors above still allow this first route to reserve its in-file name.
     let route = interner.resolve(route_sym);
     if !ad_route_shape_is_valid(route) {
         errors.push(invalid(span, "ad_route_shape").with_arg("route", route));
@@ -194,16 +233,30 @@ fn check_handler(
     served.insert(route.to_owned(), handler);
 }
 
-/// Collect the routes served by an analyzed module's handlers.
+/// Snapshot routes served by the top-level functions of an analyzed module.
 ///
-/// Reads the `ad` annotation that lowering recorded on each top-level
-/// function item; [`check`] already rejected every illegal placement, so a
-/// function carrying one is a valid handler.
+/// `hir`, `types`, `interner`, and `resolver` must come from the same successful analysis. The
+/// caller must establish handler legality, including uniqueness, with `check`; this collector
+/// does not revalidate it. Without that precondition, only the first route annotation and opener
+/// are read, and a later function with the same route replaces the earlier map entry.
+///
+/// Returns an owned map sorted by exact route spelling, including private handlers. An empty
+/// map means no top-level function had a route annotation. `opener: None` means no parameter;
+/// `reply: None` means no return type or a directly stored `vacuum` return. Async/generator flags
+/// select the handler kind, while presence of an error type sets `failable` without snapshotting
+/// that error type. `identity` supplies the snapshotting module's nominal-identity fallback;
+/// `None` leaves only identities recoverable from the resolver. Inputs are not mutated.
 ///
 /// # Errors
 ///
-/// Returns [`crate::file_interface::FileInterfaceError`] when an opener or
-/// reply type cannot be snapshotted portably.
+/// Returns `crate::file_interface::FileInterfaceError` if an opener or reply type cannot be
+/// represented portably. No partial route map is returned. The error channel's type is not
+/// snapshotted, so `failable` alone does not establish its portable representation.
+///
+/// # Panics
+///
+/// Panics if an accessed type or symbol ID is out of bounds in its matching arena. Recursive
+/// type snapshotting also assumes terminating type/index structures.
 pub fn route_exports(
     hir: &HirModule,
     types: &TypeTable,
@@ -230,6 +283,8 @@ pub fn route_exports(
             .first()
             .map(|param| snapshot(param.ty))
             .transpose()?;
+        // Reply absence is based on the declared HIR slot, not inferred body output. Only a
+        // directly stored vacuum is elided here; alias handling belongs to the snapshot helper.
         let reply = func
             .ret_ty
             .filter(|ty| !matches!(types.get(*ty), Type::Primitive(Primitive::Vacuum)))

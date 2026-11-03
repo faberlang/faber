@@ -13,14 +13,26 @@
 //!   (D5.7: the library sweep landed, so the migration warning is now an
 //!   error).
 
-use crate::test_support::{analyze_source, assert_rejects_with_issue};
+use crate::test_support::{analyze_source, analyze_source_for_target, assert_rejects_with_issue};
 use radix_hir::{
     HirConst, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirStatic, HirUnOp,
 };
+use radix_target::Target;
 
 /// Analyze `source`, assert success, and return the named static's HIR const.
 fn static_const(source: &str, name: &str) -> (HirConst, radix_lexer::Interner) {
-    let fixture = analyze_source(source);
+    static_const_for_target(source, name, Target::HirRust)
+}
+
+/// The named static's HIR const as analyzed for `target`. Float-tree proofs
+/// use the neutral target, where the whole-module float fold never runs, so
+/// statica alone must produce the value.
+fn static_const_for_target(
+    source: &str,
+    name: &str,
+    target: Target,
+) -> (HirConst, radix_lexer::Interner) {
+    let fixture = analyze_source_for_target(source, target);
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
     let konst = hir
@@ -45,6 +57,18 @@ fn int_value(expr: &HirExpression) -> i128 {
             other => panic!("expected negated int literal, got {other:?}"),
         },
         other => panic!("expected folded int literal, got {other:?}"),
+    }
+}
+
+/// The `f64` a folded float initializer materializes as one literal.
+fn float_value(expr: &HirExpression) -> f64 {
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Float(v)) => *v,
+        HirExpressionKind::Unary(HirUnOp::Neg, inner) => match &inner.kind {
+            HirExpressionKind::Literal(HirLiteral::Float(v)) => -*v,
+            other => panic!("expected negated float literal, got {other:?}"),
+        },
+        other => panic!("expected folded float literal, got {other:?}"),
     }
 }
 
@@ -165,6 +189,76 @@ fn fractus_arithmetic_folds() {
         matches!(konst.value.kind, HirExpressionKind::Literal(HirLiteral::Float(v)) if (v - 3.0).abs() < f64::EPSILON),
         "got {:?}",
         konst.value.kind
+    );
+}
+
+// F9 ruling 31: a literal-only float initializer is one exact rational,
+// rounded once at the slot's width. These run on the neutral target so the
+// whole-module float fold never runs first.
+#[test]
+fn literal_only_float_tree_rounds_once() {
+    let (konst, _) = static_const_for_target("fixum fractus F = 0.1 + 0.2\n", "F", Target::HirFhir);
+    let value = float_value(&konst.value);
+    assert_eq!(value.to_bits(), 0.3_f64.to_bits());
+    assert_ne!(value.to_bits(), (0.1_f64 + 0.2_f64).to_bits());
+    // The authored tree survives for re-emission.
+    assert!(
+        matches!(
+            konst.statica.as_ref().and_then(|s| s.authored.as_deref()),
+            Some(HirExpression {
+                kind: HirExpressionKind::Binary(..),
+                ..
+            })
+        ),
+        "authored initializer should stay a binary tree"
+    );
+}
+
+#[test]
+fn an_f32_slot_rounds_once_from_the_exact_value() {
+    let (konst, _) = static_const_for_target("fixum f32 F = 0.1 + 0.2\n", "F", Target::HirFhir);
+    assert_eq!(
+        float_value(&konst.value).to_bits(),
+        f64::from(0.3_f32).to_bits()
+    );
+    // Just above an f32 midpoint: rounding once from the exact spelling
+    // reaches the upper neighbor; through f64 first it ties to even and
+    // lands on 1.0.
+    let (konst, _) = static_const_for_target(
+        "fixum f32 F = 1.00000005960464477539062501 + 0.0\n",
+        "F",
+        Target::HirFhir,
+    );
+    assert_eq!(
+        float_value(&konst.value).to_bits(),
+        f64::from(1.0_f32 + f32::EPSILON).to_bits()
+    );
+}
+
+#[test]
+fn a_nested_literal_tree_rounds_once() {
+    // IEEE rounds 0.1 + 0.2 up before adding 0.4; the exact 7/10 is `0.7`.
+    let (konst, _) =
+        static_const_for_target("fixum fractus F = 0.1 + 0.2 + 0.4\n", "F", Target::HirFhir);
+    assert_eq!(float_value(&konst.value).to_bits(), 0.7_f64.to_bits());
+    assert_ne!(
+        float_value(&konst.value).to_bits(),
+        (0.1_f64 + 0.2_f64 + 0.4_f64).to_bits()
+    );
+}
+
+#[test]
+fn float_constant_references_stay_ieee_per_operation() {
+    // A typed operand is not a literal: the operation runs in IEEE, exactly
+    // as it would at run time.
+    let (konst, _) = static_const_for_target(
+        "fixum fractus A = 0.1\nfixum fractus B = A + 0.2\n",
+        "B",
+        Target::HirFhir,
+    );
+    assert_eq!(
+        float_value(&konst.value).to_bits(),
+        (0.1_f64 + 0.2_f64).to_bits()
     );
 }
 
@@ -338,6 +432,7 @@ fn consts_interface(
             is_async: false,
             is_generator: false,
             tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
             device: None,
         }),
     });

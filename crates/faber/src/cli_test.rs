@@ -1269,6 +1269,148 @@ fn test_and_verify_install_the_embedded_library_fallback() {
 }
 
 #[test]
+fn build_installs_the_embedded_library_fallback_on_its_single_file_lanes() {
+    // `faber build` routes a lone `.fab` file through the package loader for
+    // the package targets but through the standalone single-file path for
+    // `go`, `ts`, `python`, `c` and `llvm-text` (package/cmd.rs
+    // `use_package_compiler`); those lanes refuse `norma:*` imports with
+    // PKG001 `unknown_library_module` on a released or relocated binary
+    // unless dispatch installs the embedded home. A manifest-named target
+    // routes the same way as an explicit `--target`.
+    for target in ["go", "ts", "python", "c", "llvm-text"] {
+        let cli = Cli::try_parse_from(["faber", "build", "--target", target, "main.fab"])
+            .unwrap_or_else(|err| panic!("parse build --target {target}: {err}"));
+        let command = cli.command.expect("build subcommand");
+        assert!(
+            command.installs_embedded_library_fallback(),
+            "build --target {target} on a lone file must install the embedded library fallback"
+        );
+    }
+
+    let manifest_dir = tempfile::tempdir().expect("temp");
+    std::fs::create_dir_all(manifest_dir.path().join("src")).expect("package src");
+    std::fs::write(
+        manifest_dir.path().join("faber.toml"),
+        "[package]\nname = \"lane\"\n\n[build]\ntarget = \"go\"\n",
+    )
+    .expect("manifest");
+    let entry = manifest_dir.path().join("src/main.fab");
+    std::fs::write(&entry, "main {\n}\n").expect("entry");
+    let cli = Cli::try_parse_from(["faber", "build", entry.to_str().expect("utf-8 path")])
+        .expect("parse build with manifest target");
+    assert!(
+        cli.command
+            .expect("build subcommand")
+            .installs_embedded_library_fallback(),
+        "a manifest naming a single-file-lane target routes the same as --target"
+    );
+}
+
+#[test]
+fn build_package_lanes_do_not_install_the_embedded_library_fallback() {
+    // Package-routed builds resolve imports through the package loader,
+    // which falls back to the embedded home itself; pre-installing it as the
+    // configured setting would only materialize the embedded runtime for a
+    // lane that does not need it.
+    for argv in [
+        vec!["faber", "build", "--target", "rust", "main.fab"],
+        vec!["faber", "build", "--package", "--target", "go", "main.fab"],
+    ] {
+        let cli = Cli::try_parse_from(argv.clone())
+            .unwrap_or_else(|err| panic!("parse {}: {err}", argv.join(" ")));
+        let command = cli.command.expect("build subcommand");
+        assert!(
+            !command.installs_embedded_library_fallback(),
+            "{command:?} is package-routed and must not install the fallback"
+        );
+    }
+
+    let package_dir = tempfile::tempdir().expect("temp");
+    std::fs::create_dir_all(package_dir.path().join("src")).expect("package src");
+    std::fs::write(package_dir.path().join("src/main.fab"), "main {\n}\n").expect("entry");
+    let dir_arg = package_dir.path().to_str().expect("utf-8 path");
+    let cli = Cli::try_parse_from(["faber", "build", dir_arg]).expect("parse build <dir>");
+    assert!(
+        !cli.command
+            .expect("build subcommand")
+            .installs_embedded_library_fallback(),
+        "a directory input is package-routed"
+    );
+}
+
+#[test]
+fn check_air_installs_the_embedded_library_fallback() {
+    // `faber check --air` keeps a plain file in the single-file pipeline
+    // (the advisory AIR report is single-file only); that lane resolves
+    // imports through the standalone module resolver and needs the embedded
+    // home on a released binary. Plain `check` routes `.fab` inputs through
+    // the package loader and needs no pre-installed home.
+    let cli =
+        Cli::try_parse_from(["faber", "check", "--air", "main.fab"]).expect("parse check --air");
+    assert!(
+        cli.command
+            .expect("check subcommand")
+            .installs_embedded_library_fallback(),
+        "check --air stays on the single-file pipeline"
+    );
+    let cli = Cli::try_parse_from(["faber", "check", "main.fab"]).expect("parse check");
+    assert!(
+        !cli.command
+            .expect("check subcommand")
+            .installs_embedded_library_fallback(),
+        "plain check routes a .fab input through the package loader"
+    );
+}
+
+#[test]
+fn convert_installs_embedded_library_fallback_and_probes_input() {
+    let cli = Cli::try_parse_from(["faber", "convert", "--to", "la", "src/main.fab"])
+        .expect("parse convert with input");
+    let command = cli.command.expect("convert subcommand");
+    let (flag, probe) = command.library_home_inputs();
+    assert_eq!(flag, None, "convert has no explicit library-home flag");
+    assert_eq!(
+        probe.as_deref(),
+        Some(std::path::Path::new("src/main.fab")),
+        "convert must probe its input for the manifest library home"
+    );
+    assert!(
+        command.installs_embedded_library_fallback(),
+        "convert must install the embedded library fallback"
+    );
+
+    let cli = Cli::try_parse_from(["faber", "convert", "--to", "la", "--stdin"])
+        .expect("parse convert stdin");
+    assert!(
+        cli.command
+            .expect("convert stdin subcommand")
+            .installs_embedded_library_fallback(),
+        "stdin conversion also resolves Norma imports"
+    );
+}
+
+#[test]
+fn verify_probes_its_input_for_the_manifest_library_home() {
+    // `verify` is a gated single-file command; its input path must reach the
+    // manifest walk, or a package's `[paths] library_home` is ignored for it.
+    let cli = Cli::try_parse_from(["faber", "verify", "src/main.fab"]).expect("parse verify");
+    let (flag, probe) = cli
+        .command
+        .expect("verify subcommand")
+        .library_home_inputs();
+    assert_eq!(
+        flag.as_deref(),
+        None,
+        "verify carries no --library-home flag"
+    );
+    assert_eq!(
+        probe.as_deref(),
+        Some(std::path::Path::new("src/main.fab")),
+        "verify must probe its input for the manifest walk"
+    );
+}
+
+#[test]
 fn provenance_reporting_commands_never_install_the_embedded_fallback() {
     // `doctor` and `check-library` report the resolved library home's
     // provenance themselves; a pre-installed home would misreport the
@@ -1535,11 +1677,11 @@ fn check_air_json_machine_rows_are_versioned_and_complete() {
     );
 }
 
-/// ALA-3 pin: `--json` without `--air` is rejected at parse time.
+/// Machine rows require a selected advisory report.
 #[test]
-fn cli_rejects_check_json_without_air() {
-    let error =
-        Cli::try_parse_from(["faber", "check", "--json"]).expect_err("--json requires --air");
+fn cli_rejects_check_json_without_a_report() {
+    let error = Cli::try_parse_from(["faber", "check", "--json"])
+        .expect_err("--json requires an advisory report");
     let rendered = error.to_string();
     assert!(
         rendered.contains("--air"),
@@ -1634,4 +1776,72 @@ fn format_help_documents_width() {
     assert!(words.contains("--width <N>"), "{help}");
     assert!(words.contains("[format] width"), "{help}");
     assert!(words.contains("with neither set nothing wraps"), "{help}");
+}
+
+#[test]
+fn device_mode_cli_defaults_and_accepts_both_compilation_modes() {
+    for command in ["check", "build", "run"] {
+        for (flag, expected) in [
+            (None, crate::cli::DeviceMode::Explicit),
+            (
+                Some("--device-mode=explicit"),
+                crate::cli::DeviceMode::Explicit,
+            ),
+            (
+                Some("--device-mode=eligible"),
+                crate::cli::DeviceMode::Eligible,
+            ),
+        ] {
+            let mut argv = vec!["faber", command, "main.fab"];
+            argv.extend(flag);
+            let cli = Cli::try_parse_from(argv).expect("compilation mode parses");
+            let actual = match cli.command.expect("command") {
+                crate::cli::Command::Check(args) => args.device_mode,
+                crate::cli::Command::Build(args) => args.device_mode,
+                crate::cli::Command::Run(args) => args.device_mode,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(actual, expected, "{command} {flag:?}");
+            assert_eq!(
+                actual.to_compiler() == radix::module::driver::DeviceMode::Eligible,
+                expected == crate::cli::DeviceMode::Eligible
+            );
+        }
+        let error = Cli::try_parse_from(["faber", command, "main.fab", "--device-mode=auto"])
+            .expect_err("backend selection is not compilation policy");
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+}
+
+#[test]
+fn device_eligibility_json_cli_accepts_device_and_preserves_air_exclusion() {
+    let cli = Cli::try_parse_from(["faber", "check", "main.fab", "--device=cpu", "--json"])
+        .expect("device report JSON parses");
+    let Some(crate::cli::Command::Check(args)) = cli.command else {
+        panic!("check");
+    };
+    assert!(args.json);
+    assert!(args.device.is_some());
+    let error = Cli::try_parse_from([
+        "faber",
+        "check",
+        "main.fab",
+        "--device=cpu",
+        "--air",
+        "--json",
+    ])
+    .expect_err("one advisory report per invocation");
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn device_eligibility_compiled_image_runner_rejects_compilation_mode_override() {
+    let error = Cli::try_parse_from([
+        "faber",
+        "__fmir-run",
+        "program.fmir",
+        "--device-mode=eligible",
+    ])
+    .expect_err("a compiled image keeps its embedded admission policy");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
 }

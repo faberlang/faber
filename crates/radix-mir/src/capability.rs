@@ -1,4 +1,4 @@
-//! Target-capability validation vocabulary for MIR-backed emitters.
+//! Reserved module for MIR target-capability APIs; currently contains no items.
 //!
 //! TARGET: shared lowerability seam for all MIR text/binary targets
 //! (llvm-text, wasm-text, metal-text, and future GPU targets).
@@ -8,7 +8,7 @@
 //! producing opaque flat strings (`"MIR-to-LLVM unsupported: try_call"`) with no
 //! category and no pre-emission decision. Stage 2 of the MIR LLVM campaign
 //! introduces this target-neutral vocabulary so emitters receive a classified
-//! [`Lowerability`] verdict *before* they start printing, and so later stages
+//! `Lowerability` verdict *before* they start printing, and so later stages
 //! (layout, ABI, failable CFG) plug facts into a shared classification rather
 //! than re-deriving it per backend.
 //!
@@ -20,7 +20,7 @@
 //! target has not implemented).
 //!
 //! RECIPROCITY: Wasm and other MIR targets adopt the vocabulary by importing
-//! [`CapabilityGap`] and producing a [`Lowerability`] verdict from their own
+//! `CapabilityGap` and producing a `Lowerability` verdict from their own
 //! classifier. Each target owns its classifier (which shapes it rejects and into
 //! which category); the vocabulary is shared. See
 //! `docs/archived/mir-llvm/goals/02-target-capability-validation.md`.

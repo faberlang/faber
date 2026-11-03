@@ -62,6 +62,34 @@ fn at_behind_a_two_sided_guard_is_proven() {
 }
 
 #[test]
+fn at_through_a_value_preserving_integer_conversion_is_proven() {
+    accepted(&int_fn(
+        "lista<numerus> xs, u8 i",
+        "    si i ≺ xs.longitudo() {\n        sit u16 converted ← i ↦ u16\n        n ← xs.apud(converted)\n    }",
+    ));
+}
+
+#[test]
+fn a_defaulted_conversion_does_not_retain_the_source_length_bound() {
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    si i ≥ 0 et i ≺ xs.longitudo() {\n        sit u8 converted ← i ↦ u8 ⊥ 0\n        n ← xs.apud(converted)\n    }",
+    ));
+}
+
+#[test]
+fn wrapping_and_saturating_conversions_do_not_retain_source_bounds() {
+    for target in ["modulus<u8>", "saturatus<u8>"] {
+        rejected(&int_fn(
+            "lista<numerus> xs, numerus i",
+            &format!(
+                "    si i ≥ 0 et i ≺ xs.longitudo() {{\n        n ← xs.apud(i ↦ {target})\n    }}"
+            ),
+        ));
+    }
+}
+
+#[test]
 fn at_without_a_fact_keeps_the_handler() {
     rejected(&int_fn(
         "lista<numerus> xs, numerus i",

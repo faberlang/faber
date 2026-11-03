@@ -1,20 +1,30 @@
-//! Generic unification over type-level index terms.
+//! Structural equality and broadcast unification for type-level index terms.
 //!
-//! Strict [`IndexUnifier::unify`] requires equal ranks and pairwise-compatible
-//! dimensions. [`IndexUnifier::unify_broadcast`] implements the tensor
-//! size-1-stretch rule (NumPy-style trailing alignment with left padding by
-//! literal `1`). Inference metavariables bind through a checker-local
-//! substitution map, parallel to `typecheck/infer.rs`.
+//! `IndexInferState` in `index_infer` lends this engine a mutable `TypeTable`
+//! and a checker-local substitution map. IDs, variables, and parameter symbols
+//! must belong to that arena and its interner; the supplied map and term graph
+//! must be acyclic. Successful operations return a representative index ID and
+//! retain bindings, path compression, and any newly interned terms. Returned
+//! representatives need not have substituted children throughout; recursive
+//! canonicalization and hole rejection belong to `index_infer`.
 //!
-//! WHY: Broadcasting is shape unification, not a separate runtime policy. The
-//! engine is index-kind-agnostic; tensor deployment consumes it in later stages.
+//! Strict unification matches tuple ranks and dimensions without stretching.
+//! Broadcast unification aligns tuple shapes at the trailing edge, pads missing
+//! leading axes with one, and permits size-one axes to stretch. Arithmetic support
+//! is limited to matching structured offsets/divisors and the inverse equations
+//! implemented below; this is not a general symbolic solver or runtime guard.
+//!
+//! Mismatches, invalid arithmetic, and occurs-check failures return
+//! `IndexUnifyError`. Failure is not transactional: earlier child bindings and
+//! allocations remain. This module emits no diagnostics and performs no I/O;
+//! typechecking owns constraint provenance and reports the errors.
 
 use super::TypeTable;
 use super::index::{IndexExpr, IndexId, IndexVar};
 use handroll::FxHashMap;
 use radix_types::{add_index_constant, divide_index_exact};
 
-/// Result of an index unification attempt.
+/// Reason an index unification attempt failed, without diagnostic text or a span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexUnifyError {
     /// Shapes or dimensions are incompatible under the requested policy.
@@ -23,15 +33,30 @@ pub enum IndexUnifyError {
     Occurs,
 }
 
-/// Checker-local index unifier over a shared [`TypeTable`] index arena.
+/// Mutably borrowed index arena and substitutions for one checker.
+///
+/// Supplied IDs must be arena-local and existing substitutions must be acyclic.
+/// Operations can allocate index terms and mutate bindings on both success and
+/// failure; dropping this value does not undo either effect. The occurs-check
+/// cache is private to this borrow, not shared across independent unifiers.
+/// Resolution only follows root bindings. Neither unification mode promises
+/// algebraic normalization: distinct stored terms with equal concrete values
+/// may still mismatch unless one of the supported structural rules applies.
 pub struct IndexUnifier<'a> {
+    /// Arena for interpreting inputs and interning reconstructed representatives.
     types: &'a mut TypeTable,
+    /// Authoritative bindings, lent by the checker and retained after this borrow.
     substitutions: &'a mut FxHashMap<IndexVar, IndexId>,
-    /// BO-S-6: memo for `occurs_in` by `(IndexVar, resolved IndexId)`.
+    /// Memoized occurs checks by variable and resolved node; binding a new
+    /// variable invalidates the cache because reachability may have changed.
     occurs_cache: FxHashMap<(IndexVar, IndexId), bool>,
 }
 
 impl<'a> IndexUnifier<'a> {
+    /// Borrow an arena and existing substitutions without validating them.
+    ///
+    /// An empty map starts fresh inference. A nonempty map must reference this
+    /// arena and contain no cycles; allocation of the occurs cache is local.
     pub fn new(
         types: &'a mut TypeTable,
         substitutions: &'a mut FxHashMap<IndexVar, IndexId>,
@@ -43,20 +68,25 @@ impl<'a> IndexUnifier<'a> {
         }
     }
 
-    /// Established index inference substitutions (read-only).
+    /// Borrow current bindings, including any partial work from failed calls.
+    /// Values may be chains or compound terms containing other holes, not fully
+    /// canonicalized witnesses; use `resolve` to chase a root binding.
     #[must_use]
     pub fn substitutions(&self) -> &FxHashMap<IndexVar, IndexId> {
         self.substitutions
     }
 
-    /// Resolve an index through the substitution map.
+    /// Chase root inference bindings and path-compress the visited chain.
     ///
-    /// BO-S-2: path-compress intermediate `IndexVar` substitutions after finding
-    /// the representative (amortized O(α(n)) subsequent reads).
+    /// Non-hole roots and unbound holes return unchanged; compound children are
+    /// not traversed. A bounded chase prevents an endless root walk on malformed
+    /// cyclic maps, but does not diagnose them or make them valid input for
+    /// recursive operations. Callers must still maintain acyclic substitutions.
     ///
     /// # Panics
     ///
-    /// Panics when the type table's index count does not fit `u32`.
+    /// Panics when the index count does not fit `u32`, or a traversed ID is
+    /// outside the borrowed arena.
     pub fn resolve(&mut self, id: IndexId) -> IndexId {
         let mut current = id;
         let mut path: Vec<IndexVar> = Vec::new();
@@ -88,16 +118,31 @@ impl<'a> IndexUnifier<'a> {
         representative
     }
 
-    /// Strict structural unification (equal rank; no size-1 stretch).
+    /// Unify two terms strictly and return an arena-local representative.
+    ///
+    /// Tuple ranks must match; dimensions unify pairwise without stretching.
+    /// Parameters compare by symbol and runtime extents by origin identity, not
+    /// by a promise that their dynamic values might be equal. `Unspecified`
+    /// matches itself or binds a hole, but is not a wildcard in strict matching.
+    /// Supported arithmetic equations may bind holes through checked inverses.
+    /// Equal IDs are accepted only after checking stored arithmetic validity.
+    /// That check does not substitute compound children first; arithmetic made
+    /// invalid by a nested binding can be detected later during finalization.
     ///
     /// # Errors
     ///
     /// Returns [`IndexUnifyError::Mismatch`] when shapes or dimensions are
     /// incompatible, or [`IndexUnifyError::Occurs`] when binding would create
-    /// a cyclic substitution.
+    /// a cyclic substitution. Invalid arithmetic is classified as `Mismatch`.
+    /// Earlier child bindings and allocations are retained on error.
+    ///
+    /// # Panics
+    /// Has the arena-ID and index-count requirements of `resolve` recursively.
     pub fn unify(&mut self, a: IndexId, b: IndexId) -> Result<IndexId, IndexUnifyError> {
         let a = self.resolve(a);
         let b = self.resolve(b);
+        // Identity alone must not admit an invalid arithmetic term: the same
+        // malformed node can appear on both sides of a constraint.
         if contains_invalid_arithmetic(a, self.types) || contains_invalid_arithmetic(b, self.types)
         {
             return Err(IndexUnifyError::Mismatch);
@@ -180,16 +225,30 @@ impl<'a> IndexUnifier<'a> {
         }
     }
 
-    /// Broadcast unification: trailing alignment, left-pad with literal `1`, stretch size-1 dims.
+    /// Unify tuple shapes by trailing alignment and size-one stretching.
+    ///
+    /// Missing leading axes are literal one; an empty tuple has rank zero.
+    /// Returns the resulting shape in the borrowed arena. A whole-shape
+    /// `Unspecified` accepts the other term, while root holes bind normally.
+    /// Stretching applies inside tuple axes, not to unequal standalone literals
+    /// or a tuple/literal pair. Other terms fall back to strict unification.
+    /// A stored literal one is the stretching case; arithmetic that merely
+    /// evaluates to one is not normalized into that case here.
     ///
     /// # Errors
     ///
     /// Returns [`IndexUnifyError::Mismatch`] when shapes or dimensions are
     /// incompatible under the broadcast rule, or [`IndexUnifyError::Occurs`]
-    /// when binding would create a cyclic substitution.
+    /// when binding would create a cyclic substitution. Invalid arithmetic is
+    /// `Mismatch`; earlier bindings and allocations are not rolled back.
+    ///
+    /// # Panics
+    /// Has the arena-ID and index-count requirements of `resolve` recursively.
     pub fn unify_broadcast(&mut self, a: IndexId, b: IndexId) -> Result<IndexId, IndexUnifyError> {
         let a = self.resolve(a);
         let b = self.resolve(b);
+        // Identity alone must not admit an invalid arithmetic term: the same
+        // malformed node can appear on both sides of a constraint.
         if contains_invalid_arithmetic(a, self.types) || contains_invalid_arithmetic(b, self.types)
         {
             return Err(IndexUnifyError::Mismatch);
@@ -228,6 +287,8 @@ impl<'a> IndexUnifier<'a> {
         }
     }
 
+    /// Address a trailing-aligned axis, synthesizing leading ones as needed.
+    /// Internal callers provide `pos < rank` and `rank >= dims.len()`.
     fn padded_dim(&mut self, dims: &[IndexId], rank: usize, pos: usize) -> IndexId {
         let pad = rank.saturating_sub(dims.len());
         if pos < pad {
@@ -237,6 +298,9 @@ impl<'a> IndexUnifier<'a> {
         }
     }
 
+    /// Axis-level stretching prefers binding a hole over discarding it beside
+    /// a one; equal symbolic or runtime terms otherwise use strict matching.
+    /// The enclosing shape call has already rejected invalid stored arithmetic.
     fn unify_dim_broadcast(&mut self, a: IndexId, b: IndexId) -> Result<IndexId, IndexUnifyError> {
         let a = self.resolve(a);
         let b = self.resolve(b);
@@ -258,10 +322,13 @@ impl<'a> IndexUnifier<'a> {
         }
     }
 
+    /// Allocate the neutral extent used to pad absent leading axes.
     fn literal_one(&mut self) -> IndexId {
         self.types.intern_index(IndexExpr::Literal(1))
     }
 
+    /// Reconcile an existing binding rather than overwriting it. A new binding
+    /// must pass the recursive occurs check before it can invalidate the cache.
     fn bind(&mut self, var: IndexVar, target: IndexId) -> Result<IndexId, IndexUnifyError> {
         let target = self.resolve(target);
         if let Some(existing) = self.substitutions.get(&var).copied() {
@@ -271,15 +338,18 @@ impl<'a> IndexUnifier<'a> {
         if self.occurs_in(var, target) {
             return Err(IndexUnifyError::Occurs);
         }
+        // Compression changes only paths, not reachability, so cached occurs
+        // results survive resolve(). A new binding can change reachability.
         self.occurs_cache.clear();
         self.substitutions.insert(var, target);
         Ok(target)
     }
 
     /// Solve `base + offset = runtime` only when `base` is an inference hole.
-    /// The inverse remains a structured runtime affine term, so K14 can check
-    /// its natural-number bound at the same call boundary as the original
-    /// shape relation.
+    /// The inverse remains a structured runtime affine term so a later shape
+    /// boundary can check its natural-number bound. No dynamic range check is
+    /// performed here; a non-hole stored base is refused rather than assuming
+    /// that two unrelated runtime extents satisfy the equation.
     fn unify_runtime_affine(
         &mut self,
         base: IndexId,
@@ -317,7 +387,8 @@ impl<'a> IndexUnifier<'a> {
     }
 
     /// Solve `numerator / divisor = value` for `numerator`, requiring a nonzero
-    /// divisor and an exact product.
+    /// divisor and a product representable in `u64`. Exact division makes this
+    /// inverse unique; truncating division would not justify the same binding.
     fn unify_divide_inverse(
         &mut self,
         numerator: IndexId,
@@ -335,8 +406,9 @@ impl<'a> IndexUnifier<'a> {
         Ok(())
     }
 
-    /// BO-S-6: cache per `(IndexVar, resolved IndexId)`; the tuple arm clones
-    /// `dims` to release the `types` borrow before recursing.
+    /// Check whether binding `var` to this term would make it contain itself.
+    /// Cache by resolved node; the tuple arm clones dimensions to release the
+    /// arena borrow before recursively following substitutions.
     fn occurs_in(&mut self, var: IndexVar, id: IndexId) -> bool {
         let id = self.resolve(id);
         if let Some(&cached) = self.occurs_cache.get(&(var, id)) {
@@ -357,6 +429,9 @@ impl<'a> IndexUnifier<'a> {
     }
 }
 
+/// Reject stored arithmetic failures even when both operands have equal IDs.
+/// Symbolic leaves are allowed; this does not first canonicalize substitutions
+/// inside compound terms. Finalization in `index_infer` performs that later check.
 fn contains_invalid_arithmetic(id: IndexId, types: &TypeTable) -> bool {
     match types.get_index(id) {
         IndexExpr::Tuple(dims) => dims

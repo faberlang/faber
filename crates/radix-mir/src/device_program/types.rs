@@ -1,3 +1,29 @@
+//! The data model of the target-neutral device program.
+//!
+//! This file owns the schema records and their pure adapters over ABI
+//! facts: buffer identity, role, lifetime, and content versions
+//! ([`BufferIdentity`], [`BufferVersion`]); typed kernel slots
+//! ([`DeviceResource`]); the workgroup/dispatch/launch plan and the generic
+//! one-dimensional workgroup policy ([`KernelLaunchPlan`],
+//! [`generic_1d_workgroup`]); and the program record itself ([`DeviceProgram`])
+//! with its launch enumeration, prepared regions, and result buffers.
+//!
+//! Everything behavioral deliberately lives elsewhere: `constructor.rs` is
+//! the single typed materializer that builds a program from validated MIR,
+//! `registry.rs` derives the buffer/version/data-flow view,
+//! `launch_geometry.rs` derives launch geometry for runtime-shaped calls, and
+//! `program.rs` owns every consistency rule ([`DeviceProgram::validate`]).
+//! The records here are inert data: this file reads no files, emits no text,
+//! launches nothing, and produces no diagnostics — malformed combinations
+//! are data until a validator rejects them.
+//!
+//! Invariants the records carry but the type system cannot enforce (all
+//! checked by [`DeviceProgram::validate`]): buffer ids are program-unique
+//! (the constructor mints them sequentially from 1); content versions are
+//! per-buffer and start at 1, with 0 reserved as the unset sentinel; and a
+//! new shape is a new version — no slot rebinds an existing version to a
+//! different shape.
+
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
     MirKernelResourceRole, MirKernelSignature, MirKernelWorkgroupCount, MirWorkgroupSize,
@@ -12,8 +38,9 @@ use crate::{MirFunction, MirFunctionId, MirType};
 ///
 /// Buffers are the unit of data flow between kernels: a kernel writes a buffer
 /// version and a later kernel reads it. The numeric id is the identity key;
-/// [`DeviceProgram::buffer_registry`] derives the program-level registry from
-/// every resource and result that references an id.
+/// the constructor mints ids sequentially from 1, so 0 is never a live buffer
+/// id. [`DeviceProgram::buffer_registry`] derives the program-level registry
+/// from every resource and result that references an id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BufferId(pub u32);
 
@@ -97,8 +124,9 @@ impl BufferRole {
 /// optimizer state); **per-step** buffers are recycled between training-step
 /// iterations (activations, gradients); an **observation point** buffer is
 /// read back at a declared point (a program result). These classifications
-/// feed host allocation/teardown policy (Stage 2 lifecycle) and the A9
-/// receipts.
+/// feed the host's allocation and teardown policy: per-program storage must
+/// survive across steps, per-step storage may be recycled between
+/// iterations, and an observation-point buffer is held until its readback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BufferLifetime {
     /// Allocated once for the whole program; persists across steps.
@@ -161,12 +189,12 @@ pub struct BufferVersion {
     /// The declaring kernel parameter's concrete shape vector
     /// (declaration-order literal dims) when the buffer binds one; `None`
     /// otherwise. Carried beside `element_count` because the flattened
-    /// count cannot distinguish `[4,4]` from `[16]` (the wire-shape
-    /// ruling); the constructor reconciles one fact per buffer and fails
-    /// closed on contradictions.
+    /// count cannot distinguish `[4,4]` from `[16]`; the constructor
+    /// reconciles one shape fact per buffer and fails closed on
+    /// contradictions.
     pub shape: Option<Vec<u64>>,
-    /// The producer-defined reduced-buffer projection (council-8 CB-3):
-    /// present only when this version is the reduced output of an axis
+    /// The producer-defined reduced-buffer projection: present only when
+    /// this version is the reduced output of an axis
     /// reduction — the mapping a keep-dims consumer uses to address the
     /// reduced buffer (see [`crate::abi::ReducedProjection`]). Carried here
     /// and on the wire so consumers never reconstruct the projection from
@@ -179,7 +207,8 @@ pub struct BufferVersion {
 /// `group`/`binding` are the two-level binding indices used by the kernel ABI
 /// (`MirKernelResource.group`/`.binding`); backends map them to their own
 /// binding syntax. The values are program facts, never inferred from emitted
-/// text (A3).
+/// text: connectivity is keyed on declared identities, not on what a backend
+/// happens to print for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Binding {
     /// First-level binding index.
@@ -376,8 +405,8 @@ impl KernelLaunchPlan {
         }
     }
 
-    /// Plan-aware launch derivation (R4 repair): the shared rule above, then
-    /// the kernel plan's typed launch facts override the grid.
+    /// Plan-aware launch derivation: the shared rule above, then the kernel
+    /// plan's typed launch facts override the grid.
     ///
     /// A decode (M=1) batched-attention projection computes
     /// [`crate::kernel_plan::BatchedAttentionPlan::decode_outputs_per_workgroup`]
@@ -450,12 +479,13 @@ pub struct LaunchId(pub u32);
 /// edges, not the dependency graph itself — the generalized form of the
 /// WGSL chain descriptor's `chain`. Adjacency in the vector imposes no
 /// semantic order between launches: only the carried producer-consumer edges
-/// ([`BufferRegistry`] data-flow pairs, [`DeviceSemantics`] dependencies)
+/// (`BufferRegistry` data-flow pairs, `DeviceSemantics` dependencies)
 /// decide what must wait for what, and independent launches may execute in
 /// any order or concurrently. A kernel may be launched multiple times
 /// (a repeated per-step launch or a re-launch after a shape change); the
 /// launch plan is the launched kernel's [`KernelUnit`]`::launch`, so the host
-/// needs no per-launch override for the S1-1 contract.
+/// needs no per-launch override — the geometry follows the kernel, not the
+/// launch site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchUnit {
     /// Program-unique launch id.
@@ -474,11 +504,11 @@ pub struct LaunchUnit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RegionId(pub u32);
 
-/// A prepared submission region (contract §Prepared submission regions).
+/// A prepared submission region.
 ///
 /// One compiler-visible ordered group of member launches that can be encoded
-/// and enqueued as a single host call (NGAB0-R1: one host call → one
-/// prepared submission region) without CPU observation between its members.
+/// and enqueued as a single host call — one host call maps to exactly one
+/// prepared region — without CPU observation between its members.
 /// Boundaries arise only from real sources — real dependencies, host
 /// control, cancellation, effects, or declared observations — never from a
 /// generic runtime wrapper and never to "match" a runtime interface.
@@ -493,7 +523,7 @@ pub struct PreparedRegion {
     pub launches: Vec<LaunchId>,
 }
 
-/// The observation cadence of a result row (S5A-U1): WHEN a declared
+/// The observation cadence of a result row: WHEN a declared
 /// observation is read back. The cadence is an explicit carried fact of the
 /// observation — never derived from the buffer's shape, role, or lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -522,7 +552,7 @@ impl ObservationCadence {
 /// Multi-output results are declared explicitly: each result names the buffer
 /// identity and version to observe, the launch that produced it, its role
 /// (output or in-out — an in-place-updated buffer read back at an observation
-/// point is a result too), and the **observation cadence** (S5A-U1): whether
+/// point is a result too), and the **observation cadence**: whether
 /// the declared observation is read back every step (`PerStep` — e.g. the loss)
 /// or once after the step loop (`EndOfRun` — e.g. the final forward, gradients,
 /// params). The observation role must agree with the buffer's identity role
@@ -540,7 +570,7 @@ pub struct ResultBuffer {
     pub role: BufferRole,
     /// The launch that produced the observed version.
     pub produced_by: LaunchId,
-    /// The declared observation cadence (S5A-U1): `PerStep` (read back every
+    /// The declared observation cadence: `PerStep` (read back every
     /// step) or `EndOfRun` (read back once after the step loop).
     pub cadence: ObservationCadence,
 }
@@ -560,7 +590,7 @@ pub enum DeviceProgramLifetime {
     RepeatingStep,
 }
 
-/// A target-neutral MIR device program (A2; the frozen N1.6 schema).
+/// A target-neutral MIR device program.
 ///
 /// ```text
 /// DeviceProgram { kernels: Vec<KernelUnit>, launches, lifetime, results }
@@ -574,7 +604,7 @@ pub enum DeviceProgramLifetime {
 /// - `results`: the explicit multi-output result buffers.
 ///
 /// Buffer identities, versions, and the producer/consumer data-flow edges are
-/// derived as a [`BufferRegistry`] (see [`DeviceProgram::buffer_registry`]);
+/// derived as a `BufferRegistry` (see [`DeviceProgram::buffer_registry`]);
 /// [`DeviceProgram::validate`] enforces the consistency rules, including the
 /// shape-changing contract (a new shape is a new version; no in-place
 /// reinterpretation).

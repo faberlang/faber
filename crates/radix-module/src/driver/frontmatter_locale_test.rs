@@ -310,3 +310,49 @@ fn locale_unknown_diagnostics_render_through_the_en_pack() {
         assert!(rendered.message.contains(expect), "{issue}: {}", rendered.message);
     }
 }
+
+/// Recursive copy for fixture locale directories (pack + exemplar tree).
+fn copy_dir(source: &std::path::Path, destination: &std::path::Path) {
+    std::fs::create_dir_all(destination).expect("fixture dir");
+    for entry in std::fs::read_dir(source).expect("fixture source dir") {
+        let entry = entry.expect("fixture dir entry");
+        let target = destination.join(entry.file_name());
+        if entry.file_type().expect("fixture entry type").is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("fixture file copy");
+        }
+    }
+}
+
+/// The root-pack memo must never serve a stale or a cached-failure pack: a
+/// rewritten pack file (mtime/length change) is re-parsed on the next load,
+/// a broken rewrite fails instead of returning the earlier success, and
+/// failures stay retryable after the file is repaired.
+#[test]
+fn root_pack_loads_refresh_when_the_pack_file_changes() {
+    let workspace_root = Config::default()
+        .locale_root
+        .expect("default config discovers the workspace locale root");
+    let source_pack = workspace_root.join("en").join("pack.toml");
+    assert!(source_pack.is_file(), "workspace en pack at {}", source_pack.display());
+
+    // The pack validates its exemplar references relative to its own
+    // directory, so the whole locale directory travels with the copy.
+    let temp_root = std::env::temp_dir().join(format!("frontmatter-pack-memo-{}", std::process::id()));
+    copy_dir(&workspace_root.join("en"), &temp_root.join("en"));
+
+    let first = crate::driver::load_frontmatter_pack_from_root(&temp_root, "en")
+        .expect("copied workspace pack loads from the temp root");
+
+    std::fs::write(temp_root.join("en").join("pack.toml"), "not a pack = [").expect("break the pack");
+    let broken = crate::driver::load_frontmatter_pack_from_root(&temp_root, "en");
+    assert!(broken.is_err(), "a rewritten broken pack must not be served from the memo");
+
+    copy_dir(&workspace_root.join("en"), &temp_root.join("en"));
+    let restored = crate::driver::load_frontmatter_pack_from_root(&temp_root, "en")
+        .expect("restored pack loads: memoized failures stay retryable");
+    assert_eq!(first, restored, "restored pack re-parses to the same rows");
+
+    std::fs::remove_dir_all(&temp_root).ok();
+}

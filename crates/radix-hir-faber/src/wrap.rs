@@ -1,38 +1,36 @@
-//! Opt-in line wrapping for already-emitted canonical Faber source.
+//! Optional lexical line wrapping after canonical Faber source emission.
 //!
-//! The canonical emitter keeps no width limit and this module never changes
-//! that: [`wrap_faber_source`] is a separate text pass a caller applies on
-//! request (`faber format --width N`). It lexes the emitted text and, where a
-//! line is wider than the requested display width, replaces an existing
-//! inter-token space with a newline plus continuation indent. It never splits
-//! a token, never inserts or removes a token, and never moves a comment.
+//! [`wrap_faber_source`] consumes an emitted body and its reader locale, not HIR or presentation
+//! tables. Canonical emission remains width-unlimited; callers opt into this separate text pass.
+//! It lexes once, borrows token text from byte spans, and replaces selected existing inter-token
+//! spaces/tabs with LF plus the original indentation and four spaces. Non-newline token text and
+//! order stay unchanged, as do comment payloads and gaps not selected for a break.
 //!
-//! Faber treats spaces, tabs and newlines as trivia except where a production
-//! names `NEWLINE` or the parser asks whether a word is on the same line. A
-//! break is therefore refused where moving a token to a new line would change
-//! what the parser reads:
+//! A matching locale pack and canonical, frontmatter-free body are caller obligations. This is not
+//! a parser or semantic validator. The product formatter in `faber`'s `commands::format` validates
+//! changed output by re-emission before returning a replacement document; this helper does not.
+//! Zero width or lexical errors return an owned copy of the original text, without diagnostics.
+//! Other work is local allocation only: no files, processes, or shared state are involved.
 //!
-//! - lines beginning with `@` (unbraced annotation sugar ends at `NEWLINE`);
-//! - lines carrying a `columna` (schema columns are `NEWLINE`-separated);
-//! - before `si` (the `iace x si cond` / `mori x si cond` guard word must stay
-//!   on the value's line), before `ex` (copy-with-changes `} ex source` stays
-//!   on the closing brace's line; a line-leading `ex` is the extraction
-//!   statement) and before or after `via` (the conversion hint is same-line);
-//! - after `redde` (the returned value starts on the `redde` line);
-//! - after a comma that separates statement-level lists, which a newline would
-//!   end (`scribe a, b`, `ex p fixum a, b`), and after commas outside every
-//!   bracket;
-//! - inside the first three tokens of a source line, so a declaration head
-//!   (`sit T name`, `nexum T name`) is never separated;
-//! - before a regex literal body (`regex /p/` reads the body only directly
-//!   after the type word or `_`);
-//! - before closing brackets and braces and before an opening brace.
+//! Newlines are normally trivia, but some parser productions are line-sensitive. The break filter
+//! conservatively protects the following positions, using canonical keyword identities even for
+//! localized text:
 //!
-//! Frontmatter is not part of the body this pass sees. A token, a protected
-//! span or a line made only of refused positions that is wider than the width
-//! stays whole and overflows; the width is a goal, not a guarantee.
+//! - whole lines starting with `@`, because unbraced annotations end at a newline;
+//! - whole lines containing `columna`, because schema columns are newline-separated;
+//! - before `si` (guard), before `ex` (copy-with-changes rather than extraction), and before/after
+//!   `via` (conversion hint), whose parser interpretations depend on staying on the same line;
+//! - after `redde`, because its value must begin on the return's line;
+//! - after commas outside brackets or at an active statement-list depth, where a newline can end
+//!   a print/extraction list; nested call/collection commas remain eligible;
+//! - within the first three tokens of each original source line, keeping declaration heads intact;
+//! - before regex bodies, closing brackets/braces, or opening braces, avoiding detached literal
+//!   bodies and stranded delimiters.
 //!
-//! Width is counted in Unicode display columns, indentation included.
+//! Width uses `unicode-width` display columns, including indentation, rather than byte or character
+//! counts; canonical space indentation avoids terminal-specific tab stops. It is a goal, not a
+//! bound: indivisible tokens, multiline tokens, and spans with no permitted break can overflow.
+//! This conservative filter is not a proof that arbitrary lexically valid input preserves meaning.
 
 use radix_lexer::{
     KeywordPack, KeywordSurfaceMode, LexResult, Token, TokenKind, keyword_spelling_for_token, lex,
@@ -40,17 +38,27 @@ use radix_lexer::{
 };
 use unicode_width::UnicodeWidthStr;
 
-/// Spaces added to a line's own indentation on a continuation line.
+/// Spaces appended to the original line's indentation, not cumulatively to each continuation.
 const CONTINUATION_INDENT: usize = 4;
 
-/// How many leading tokens of a source line stay together.
+/// Leading tokens of each original line kept together to avoid splitting declaration heads.
 const HEAD_TOKENS: usize = 3;
 
-/// Wrap `source` (a canonical Faber body, no frontmatter) to `width` display
-/// columns. `pack` is the locale pack the text is written in; `None` reads the
-/// canonical Latin surface.
+/// Return an owned, optionally wrapped canonical Faber body without frontmatter.
 ///
-/// Returns `source` unchanged when it does not lex cleanly or `width` is zero.
+/// `source` should be the emitter's canonical text, with LF line endings and space indentation.
+/// `pack` must match its reader locale; `None` uses the lexer's canonical Latin surface, not locale
+/// detection. A mismatched pack is not separately diagnosed. `width` is a display-column goal,
+/// indentation included; protected spans and indivisible tokens may exceed it.
+///
+/// Only eligible horizontal-whitespace gaps become LF plus continuation indentation. Non-newline
+/// tokens retain exact text and order. Original line endings and unselected gaps are copied; inserted
+/// breaks always use LF. This pass does not infer or reconstruct frontmatter.
+///
+/// Width zero bypasses lexing. Lexical errors return `source` byte-for-byte as an owned string;
+/// neither case reports a diagnostic or signals an error. Successful lexing does not prove syntax
+/// validity or semantic preservation: callers requiring that guarantee must validate changed output,
+/// as the product formatter does. No I/O is performed.
 #[must_use]
 pub fn wrap_faber_source(source: &str, width: usize, pack: Option<&dyn KeywordPack>) -> String {
     if width == 0 {
@@ -66,9 +74,10 @@ pub fn wrap_faber_source(source: &str, width: usize, pack: Option<&dyn KeywordPa
     Wrapper::new(source, &lexed, width).run()
 }
 
-/// One token with the whitespace written before it on its line.
+/// A verbatim token and its preceding gap within one original source line.
+/// Token text is never rewritten; only a gap marked breakable may be replaced during row assembly.
 struct Piece<'a> {
-    /// Whitespace between the previous token (or line start) and this token.
+    /// Source gap since the preceding token, or indentation for the first token on the line.
     gap: &'a str,
     /// The token's exact source text.
     text: &'a str,
@@ -78,23 +87,34 @@ struct Piece<'a> {
     after_comma: bool,
 }
 
+/// One wrapping pass over matching source text and lexer spans.
+/// All byte slices must come from the same `source`; constructing this only after clean lexing
+/// supplies in-bounds UTF-8 token boundaries. Output is built in source order without re-lexing.
 struct Wrapper<'a> {
+    /// Original body, retained as the authority for token and gap bytes.
     source: &'a str,
+    /// Tokens, interner, and reader-keyword identities from lexing this exact body.
     lexed: &'a LexResult,
+    /// Requested display-column goal; protected rows may exceed it.
     width: usize,
+    /// Accumulated replacement body, including copied trivia gaps.
     out: String,
 }
 
-/// Bracket and statement-list state carried across source lines.
+/// Lexical bracket depth carried across original lines, with line-local statement-list state.
+/// This is deliberately not a delimiter stack or parser: mismatched brackets are not diagnosed.
 #[derive(Default)]
 struct Nesting {
-    /// Open brackets and braces.
+    /// Count of open grouping/optional-call/index delimiters and braces; unmatched closes saturate.
     depth: usize,
-    /// Bracket depth at which a statement-level comma list is open.
+    /// Depth of the most recently seen print/extraction list opener on this source line.
+    /// `None` means no active list; reset at every original line and when closing past its depth.
     list_depth: Option<usize>,
 }
 
 impl<'a> Wrapper<'a> {
+    /// Borrow a clean lexer result for this exact source and reserve a modest output-growth margin.
+    /// Span coherence is a construction invariant, not checked again by the slicing code.
     fn new(source: &'a str, lexed: &'a LexResult, width: usize) -> Self {
         Self {
             source,
@@ -104,6 +124,9 @@ impl<'a> Wrapper<'a> {
         }
     }
 
+    /// Wrap token-bearing original lines and copy all other bytes through a monotonic cursor.
+    /// EOF is excluded; explicit newline tokens delimit batches but their bytes remain in the gaps.
+    /// Empty/comment-only bodies and trailing trivia therefore need no separate reconstruction.
     fn run(mut self) -> String {
         let tokens: Vec<&Token> = self
             .lexed
@@ -115,16 +138,16 @@ impl<'a> Wrapper<'a> {
         let mut cursor = 0usize;
         let mut index = 0usize;
         while index < tokens.len() {
-            // One source line: tokens up to the next `Newline` token.
+            // Keep lexer newline boundaries rather than splitting the raw text: a multiline
+            // literal contains physical newlines that must remain inside one indivisible token.
             let line_end = tokens[index..]
                 .iter()
                 .position(|token| token.kind == TokenKind::Newline)
                 .map_or(tokens.len(), |offset| index + offset);
             let line = &tokens[index..line_end];
-            // Text between the previous line's end and this line's first token
-            // is the line break itself plus any blank lines, copied verbatim.
+            // Leave line endings and blank-line trivia in the cursor gap, so reconstructing rows
+            // cannot normalize or discard them. Only this line's own indentation belongs to rows.
             if let Some(first) = line.first() {
-                // Everything before the line's own indentation is copied as is.
                 let first_start = first.span.start as usize;
                 let line_start = self.source[..first_start]
                     .rfind('\n')
@@ -140,7 +163,11 @@ impl<'a> Wrapper<'a> {
         self.out
     }
 
-    /// The Latin keyword identity of a token, mirroring the parser's lookup.
+    /// Recover the canonical identity used by the reader's keyword policy, if available.
+    /// Pack-authoritative identifiers use only the lexer's identity map; an unmapped word returns
+    /// `None` rather than being guessed from its spelling. Registry-direct input uses identifier
+    /// text, including ordinary names, so the line-protection heuristic can overprotect them.
+    /// Non-identifier keyword tokens use the registry spelling; other token kinds return `None`.
     fn latin_key(&self, token: &Token) -> Option<String> {
         match token.kind {
             TokenKind::Ident(symbol) => {
@@ -157,15 +184,20 @@ impl<'a> Wrapper<'a> {
         }
     }
 
-    /// Classify one source line's tokens into pieces with their break rules.
+    /// Mark eligible gaps while advancing lexical nesting through every token of the original line.
+    /// Empty input yields no pieces. Only nonempty spaces/tabs qualify, and line-sensitive parser
+    /// positions remove candidates rather than forcing a break. Even wholly protected lines must
+    /// update nesting so following lines see the right bracket depth.
     fn pieces(&self, line: &[&Token], nesting: &mut Nesting) -> Vec<Piece<'a>> {
         let source: &'a str = self.source;
         let keys: Vec<Option<String>> = line.iter().map(|token| self.latin_key(token)).collect();
         let key_at = |i: usize| keys[i].as_deref();
-        // Whole-line refusals.
+        // These productions consume a whole logical line, so protecting individual gaps is not
+        // enough: any inserted newline could end the annotation or schema field prematurely.
         let annotation_line = line.first().is_some_and(|t| t.kind == TokenKind::At);
         let schema_line = keys.iter().any(|key| key.as_deref() == Some("columna"));
-        // A statement-level list never spans a source line.
+        // A physical source newline ends these lists even when bracket depth carries across it.
+        // Added continuation rows do not run this reset: they still belong to this original line.
         nesting.list_depth = None;
 
         let mut pieces = Vec::with_capacity(line.len());
@@ -206,7 +238,8 @@ impl<'a> Wrapper<'a> {
                 }
             }
 
-            // Advance bracket and list state past this token.
+            // Test the gap at the depth before this token. Updating first would misclassify a
+            // comma next to a closing delimiter or lose the distinction from a nested call list.
             match token.kind {
                 TokenKind::LParen
                 | TokenKind::LBracket
@@ -241,9 +274,13 @@ impl<'a> Wrapper<'a> {
         pieces
     }
 
+    /// Greedily partition one original line into rows and append them, allowing protected overflow.
+    /// All continuations use the original indent plus one fixed increment. Only the current row is
+    /// reconsidered on overflow; this is not a globally optimal line-breaking algorithm.
     fn wrap_line(&mut self, line: &[&Token], nesting: &mut Nesting) {
         let pieces = self.pieces(line, nesting);
-        // A token spanning lines (a multi-line string) keeps its line whole.
+        // A multiline literal is indivisible, and measuring it as a single row would not model
+        // its embedded line breaks. Preserve the entire token batch, after updating nesting above.
         if pieces.iter().any(|piece| piece.text.contains('\n')) {
             for piece in &pieces {
                 self.out.push_str(piece.gap);
@@ -253,6 +290,8 @@ impl<'a> Wrapper<'a> {
         }
         let indent = pieces.first().map_or("", |piece| piece.gap);
         let continuation = format!("{indent}{}", " ".repeat(CONTINUATION_INDENT));
+        // A continuation replaces its first gap with the fixed indent; only gaps between
+        // subsequent pieces contribute their original width. The first row keeps its own indent.
         let width_of = |row: &[usize], at: usize| -> usize {
             let lead = if at == 0 {
                 indent
@@ -279,8 +318,8 @@ impl<'a> Wrapper<'a> {
                 let candidates: Vec<usize> = (1..last.len())
                     .filter(|&k| pieces[last[k]].breakable)
                     .collect();
-                // Prefer the last break after a comma, unless it would leave
-                // less than half the width on the line; else the last break.
+                // Prefer a late comma boundary for readable argument groups, but only if the
+                // prefix fills at least half the budget. Otherwise use the last eligible gap.
                 let split = candidates
                     .iter()
                     .rev()
@@ -289,6 +328,8 @@ impl<'a> Wrapper<'a> {
                     })
                     .or(candidates.last())
                     .copied();
+                // With no legal gap, overflow is safer than splitting a token or changing a
+                // line-sensitive construct. Later tokens may still offer a usable boundary.
                 let Some(split) = split else {
                     break;
                 };
@@ -297,6 +338,8 @@ impl<'a> Wrapper<'a> {
             }
         }
 
+        // Keep all unselected gap bytes. At a continuation's first piece the generated indent
+        // substitutes for the selected gap, rather than being appended to its original spaces.
         for (at, row) in rows.iter().enumerate() {
             if at > 0 {
                 self.out.push('\n');
@@ -312,6 +355,8 @@ impl<'a> Wrapper<'a> {
     }
 }
 
+/// Measure a text fragment with Unicode display-width rules, not byte/scalar length.
+/// No terminal tab-stop expansion is performed; canonical emitter indentation uses spaces.
 fn display_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }

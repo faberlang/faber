@@ -5,7 +5,6 @@
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
-use crate::mir::lower::lane_form::LANE_FORM_NESTED_REDUCE_ISSUE;
 use crate::mir::{KernelLowering, MirError, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
 use radix_mir::MirParamMode;
@@ -151,7 +150,7 @@ fn host_form_keeps_the_sequential_fold() {
 }
 
 #[test]
-fn a_reduce_nested_in_a_lane_loop_is_refused_by_name() {
+fn a_reduce_nested_in_a_lane_loop_lowers_to_nested_form() {
     let source = r"
 @ kernel
 @ public
@@ -162,15 +161,19 @@ fn k(tensor<f32, [_, _]> state, mut tensor<f32, [_, _]> out) → void {
 }
 main {}
 ";
-    let errors = lower(source, KernelLowering::Device).expect_err("nested reduce is refused");
+    let (dump, modes) = lower(source, KernelLowering::Device)
+        .unwrap_or_else(|errors| panic!("nested reduction lowers and validates: {errors:?}"));
+    assert_eq!(modes, [MirParamMode::Owned, MirParamMode::MutRef, MirParamMode::Lane]);
+    assert!(dump.contains("filum_reduce op=max form=nested lane_width=256"), "{dump}");
     assert!(
-        errors
-            .iter()
-            // The issue is the refusal's identity (one producer, one prose);
-            // the definition span points at the enclosing lane region.
-            .any(|error| error.issue == LANE_FORM_NESTED_REDUCE_ISSUE && error.definition_span.is_some()),
-        "{errors:?}"
+        !dump.contains("form=grid"),
+        "the inner reduction is not another launch grid:\n{dump}"
     );
+
+    let (host_dump, host_modes) = lower(source, KernelLowering::Host)
+        .unwrap_or_else(|errors| panic!("host nested reduction remains sequential: {errors:?}"));
+    assert_eq!(host_modes, [MirParamMode::Owned, MirParamMode::MutRef]);
+    assert!(!host_dump.contains("filum_reduce"), "{host_dump}");
 }
 
 const SECOND_SOURCE: &str = r"

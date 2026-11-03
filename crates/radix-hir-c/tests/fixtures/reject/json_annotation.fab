@@ -1,0 +1,15 @@
++++
+locale = "en"
++++
+# Public metadata must not hide the meaningful JSON annotation on the same item.
+# C emission must refuse this as "annotation", not silently drop JSON behavior.
+
+@ public
+@ json
+class Payload {
+    mut string name = "value"
+}
+
+main {
+    print "unreachable"
+}

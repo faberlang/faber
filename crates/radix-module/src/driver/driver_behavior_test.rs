@@ -94,6 +94,39 @@ fn wasm_file_compile_refuses_class_collection_keys_by_name() {
 }
 
 #[test]
+fn wasm_unpromoted_unnecessary_cast_warning_does_not_block_output() {
+    let source = r#"
+main {
+    let _ value ← 42.145 ∷ f64 ≅ 42.0 ∷ f64
+    print value
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::MirWasm));
+    let result = compile(&session, "wasm-warning.fab", source, ModuleCompileRequest::default());
+
+    assert!(
+        result.output.is_some(),
+        "an unpromoted lint warning must not block Wasm output: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some("WARN005")
+                && diagnostic.issue() == Some("unnecessary_cast")
+                && diagnostic.severity == Severity::Warning
+        }),
+        "the redundant casts should remain visible as warnings: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.is_error())
+    );
+}
+
+#[test]
 fn compile_analyzed_promotes_denied_warning_before_codegen() {
     let analysis_session = Session::new(Config::default().with_latin_locale());
     let source = "functio septem() → numerus { redde 7 }";

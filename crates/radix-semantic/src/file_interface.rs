@@ -1,9 +1,30 @@
-//! Portable export contracts for file-as-namespace imports.
+//! Portable declaration contracts for file-as-namespace imports.
 //!
-//! `FileInterface` is the cross-unit boundary for imports: it records a file's
-//! public exports without carrying producer-local `TypeId` or `DefId` values.
-//! Importers remap structural snapshots into their own semantic `TypeTable`.
+//! Export builders supply owned names, structural types, member contracts, and route facts in
+//! `FileInterface`; this module converts between those snapshots and semantic arenas. It does not
+//! discover files, analyze source, link definitions, or encode artifacts. Field-default HIR
+//! transport is implemented by `InterfaceFieldDefault`; namespace installation and locale
+//! projection belong to `Resolver` in `scope.rs`.
+//!
+//! Snapshot inputs must use finite, coherent type/index graphs and a matching interner and
+//! resolver. Type snapshots replace arena-local type, index, symbol, and definition references
+//! with owned data; imports rebuild them in the consumer's arenas. Nominal shells must be
+//! registered before importing their payloads. A canonical nominal identity never falls back to
+//! an unrelated short name. Parameter and argument order is significant; type-table constructors
+//! may canonicalize other shapes. These records do not themselves validate declaration legality.
+//!
+//! Callable signatures cannot establish body eligibility, device roles, or body availability.
+//! Declaration-aware producers attach those facts separately; import checks an attached
+//! eligibility proof's signature/channel shape but does not reanalyze its body. Source channels
+//! are markers, not embedded HIR, and canonical body bytes remain opaque here.
+//!
+//! Conversion returns `FileInterfaceError` for unsupported or unresolved facts rather than guessing
+//! a type. Imports may extend the type/index arenas and interner before failing; there is no
+//! rollback. No operation here emits diagnostics, reads files, or launches processes. `scope.rs`
+//! decides which failed members to omit, and the semantic coordinator in `lib.rs` reports those
+//! omissions before resolution, HIR lowering, and typechecking consume the installed contracts.
 
+/// Portable field-default HIR with snapshot-local type and text slots.
 pub use crate::file_interface_default::InterfaceFieldDefault;
 use crate::{
     FuncSig, GenericParamDescriptor, GenericParamSort, IndexExpr, IndexId, InstansPrecision,
@@ -17,39 +38,51 @@ use radix_types::{BuiltinTensorEdgePolicy, FloatPolicy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Export contract for one analyzed `.fab` file.
+/// Owned import surface for one file, independent of its semantic arenas.
+///
+/// Builders may extract this from syntax or analyzed HIR; presence alone is not proof that analysis
+/// succeeded. Empty maps describe a file with no corresponding exports, gates, or served routes.
+/// Public fields permit assembly by callers; they must keep map keys and contained names
+/// consistent.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileInterface {
     /// Stable provider/package/module identity for locale projection.
     ///
     /// Import binding aliases are deliberately not part of this identity. A
-    /// missing identity keeps the historical canonical-name behavior.
+    /// missing identity keeps canonical-name locale behavior and provides no module key for nominal
+    /// registration. Nested nominal snapshots carry their own independent identity fields.
     pub identity: Option<InterfaceLibraryIdentity>,
+    /// Public declarations keyed by their export spelling, in lexical key order.
     pub exports: BTreeMap<String, FileExport>,
     /// Exported functions marked `@ nondum`, keyed by export name.
     ///
-    /// The gate travels with the interface so an importer refuses every use of
-    /// the function (call, namespace member call, value reference) exactly as
-    /// the declaring file does. Strings, not interner symbols: the importer
-    /// owns a different interner.
+    /// Retained for the importer's call and value-reference checks, rather than lost when the
+    /// source declaration is unavailable. A missing key or empty vector supplies no gates. These
+    /// are owned strings because the importer has a different interner.
     pub unavailable: BTreeMap<String, Vec<InterfaceUnavailable>>,
     /// Routes this file serves with `@ ad '<route>'` handlers, keyed by the
     /// exact route. Routes are program-wide facts independent of export
-    /// visibility: a private handler still serves its route (D6.10).
+    /// visibility: a private handler still serves its route.
     pub routes: BTreeMap<String, RouteExport>,
 }
 
 impl FileInterface {
+    /// Construct an identity-less interface with no exports, availability gates, or routes.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Insert by `export.name`, replacing any declaration with that name.
+    ///
+    /// Does not update availability or routes and does not validate the declaration.
     pub fn insert(&mut self, export: FileExport) {
         self.exports.insert(export.name.clone(), export);
     }
 
-    /// Attach the stable library module identity used by locale packs.
+    /// Replace the module identity used by locale projection and return the interface.
+    ///
+    /// Existing nested nominal identities are not rewritten; builders must supply those separately.
     #[must_use]
     pub fn with_identity(mut self, identity: InterfaceLibraryIdentity) -> Self {
         self.identity = Some(identity);
@@ -62,12 +95,20 @@ impl FileInterface {
 /// `target: None` means the function is unavailable on every target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceUnavailable {
+    /// Target selector text interpreted by the consumer; `None` applies to every target.
     pub target: Option<String>,
+    /// Authored explanatory text; `None` means no reason was supplied.
     pub reason: Option<String>,
 }
 
 impl InterfaceUnavailable {
-    /// Portable form of every `@ nondum` record in `availability`.
+    /// Copy availability records in source order, resolving symbols through their owning interner.
+    ///
+    /// An empty input produces no gates; target spellings and reason text are not validated here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a target or reason symbol is out of range for `interner`.
     #[must_use]
     pub fn from_availability(
         availability: &[radix_hir::HirAvailability],
@@ -86,6 +127,9 @@ impl InterfaceUnavailable {
 
     /// The first gate in `gates` that applies on the target named by
     /// `matches_target`; a gate without a target applies everywhere.
+    ///
+    /// Returns `None` for an empty slice or no match. Slice order decides which reason wins when
+    /// several gates apply; the predicate is not called for a target-less gate.
     #[must_use]
     pub fn applicable(gates: &[Self], matches_target: impl Fn(&str) -> bool) -> Option<&Self> {
         gates
@@ -94,10 +138,10 @@ impl InterfaceUnavailable {
     }
 }
 
-/// Execution shape of one `@ ad` route handler (D6.11 table rows).
+/// Delivery shape recorded for an `@ ad` route handler; this enum does not execute it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub enum RouteHandlerKind {
-    /// `functio f(…) → T` — one `item`, then `done`.
+    /// Synchronous handler: at most one normal reply item, then completion.
     Sync,
     /// `… fiet T` — as `Sync`, produced by an async task.
     Async,
@@ -109,20 +153,25 @@ pub enum RouteHandlerKind {
 
 /// One route served by a `@ ad '<route>'` handler in an analyzed file.
 ///
-/// `opener` is the caller-sent type `O` (`None` = `nihil`, a zero-parameter
-/// handler); `reply` is the per-item type `R` (`None` = `vacuum`, `done`
-/// only). Snapshots are portable, like every other interface fact.
+/// `opener` is the caller-sent type `O` (`None` = `nihil`, a zero-parameter handler); `reply` comes
+/// from its declared return annotation, not an inferred body result.
+/// `passes::ad_routes::route_exports` collects these after handler legality checks. The record
+/// itself does not check route syntax, duplicate routes, or handler arity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteExport {
+    /// Exact route spelling, also used as the key in `FileInterface::routes`.
     pub route: String,
     /// Handler function name in its defining module (no export required).
     pub handler: String,
+    /// Caller-sent type; `None` means no opener parameter (the `nihil` opener).
     pub opener: Option<InterfaceTypeSnapshot>,
+    /// Declared reply type; `None` means `vacuum` or no return annotation, delivering only `done`.
     pub reply: Option<InterfaceTypeSnapshot>,
+    /// Synchronous/asynchronous and single-item/generator posture of the handler.
     pub kind: RouteHandlerKind,
     /// Whether the handler declares a `⇥ E` failure channel.
     pub failable: bool,
-    /// Span of the `@ ad` annotation in the defining file.
+    /// Source byte span of the `@ ad` annotation in the defining file, not a consumer-local span.
     pub span: radix_lexer::Span,
 }
 
@@ -132,13 +181,19 @@ pub struct RouteExport {
 /// therefore remains stable when a module is imported under another alias.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct InterfaceLibraryIdentity {
+    /// Stable provider identifier, independent of a consumer's import alias.
     pub provider: String,
+    /// Package component, or `None` when the provider has no package layer.
     pub package: Option<String>,
+    /// Ordered module path components; empty identifies the provider/package root.
     pub module_path: Vec<String>,
 }
 
 impl InterfaceLibraryIdentity {
-    /// Stable display key for diagnostics, tests, and locale pack validation.
+    /// Join provider, optional package, and module path with `::` for display.
+    ///
+    /// Components are neither escaped nor validated. An absent package contributes no component;
+    /// this is a readable key, not a collision-resistant serialization of arbitrary strings.
     #[must_use]
     pub fn display_key(&self) -> String {
         let mut parts = vec![self.provider.clone()];
@@ -154,33 +209,44 @@ impl InterfaceLibraryIdentity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InterfaceMemberKind {
+    /// A top-level callable export.
     Function,
+    /// A nominal declaration or type alias.
     Type,
+    /// An exported constant.
     Const,
+    /// A callable member of a type.
     Method,
+    /// A named data member of a type.
     Field,
+    /// A named enum or union alternative.
     Variant,
 }
 
 /// One top-level public export from a file interface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileExport {
+    /// Export spelling used as the key by `FileInterface::insert`.
     pub name: String,
+    /// Portable declaration payload; no producer-local definition ID is retained.
     pub kind: FileExportKind,
 }
 
 /// Public declaration kinds that can appear in a file interface.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FileExportKind {
+    /// A callable signature, with declaration-only metadata when supplied by the builder.
     Function(InterfaceCallable),
+    /// A transparent alias body and its ordered generic parameters.
     TypeAlias(InterfaceAliasExport),
+    /// A struct's construction, conformance, and receiver-member contracts.
     Struct(InterfaceStructExport),
+    /// An enum or union identity with variants and any shared fields.
     Enum(InterfaceNominalExport),
+    /// A contract nominal with its method requirements.
     Interface(InterfaceNominalExport),
-    /// Constant type plus its folded compile-time value when the exporter's
-    /// initializer folds to a scalar or text; `None` keeps the importer
-    /// fail-closed (an imported constant without a value is not constant in a
-    /// consumer's `=` initializer).
+    /// Constant type and optional folded scalar, text, or flat-list value. `None` means no folded
+    /// value was attached; a consumer cannot treat that export as a known compile-time value.
     Const(InterfaceTypeSnapshot, Option<InterfaceConstValue>),
 }
 
@@ -189,36 +255,45 @@ pub enum FileExportKind {
 /// ordered list literal whose elements all fold to scalars or text.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceConstValue {
+    /// Folded integer value, without a target-specific representation.
     Int(i128),
+    /// Folded floating-point value.
     Float(f64),
+    /// Folded boolean value.
     Bool(bool),
+    /// Owned text, not a producer-interner symbol.
     Text(String),
-    /// A list constant's elements, in order. Elements are scalar values
-    /// (never nested lists); a list that holds anything else carries no value.
+    /// A list constant's elements in source order; empty is an empty list.
+    /// Export folders produce scalar/text elements only and refuse nested lists. The recursive
+    /// Rust enum itself does not enforce that restriction on manually constructed values.
     List(Vec<InterfaceConstValue>),
 }
 
 /// Type-alias export: ordered declaration parameters plus the resolved body.
 ///
-/// S0-R1: declaration parameter kind/order rides the export so consumers can
-/// kind-direct applied arguments to the imported alias without guessing from
-/// identifier spelling.
+/// Parameter kinds and declaration order direct application checking without guessing from names.
+/// The body is structural: snapshotting a semantic alias follows its resolved target.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceAliasExport {
+    /// Declaration name in its home module.
     pub name: String,
+    /// Declaration-order parameters; empty for a non-generic alias.
     pub params: Vec<InterfaceGenericParam>,
+    /// Resolved alias target, retaining references to declared parameters by name.
     pub body: InterfaceTypeSnapshot,
 }
 
 /// One ordered generic-declaration parameter carried by a type export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceGenericParam {
+    /// Parameter spelling used by references in the exported body.
     pub name: String,
+    /// Whether application expects a type or a natural-number size argument.
     pub kind: GenericParamKind,
 }
 
 impl InterfaceGenericParam {
-    /// Ordered kind list for kind-directed application checking.
+    /// Copy kinds in declaration order; an empty declaration produces an empty list.
     #[must_use]
     pub fn kinds(params: &[Self]) -> Vec<GenericParamKind> {
         params.iter().map(|param| param.kind).collect()
@@ -235,16 +310,20 @@ pub struct InterfaceStructExport {
     /// Contracts the genus names in its `implet` clause, each as a portable
     /// nominal (applied to its arguments when the contract is generic). The
     /// importer installs them as the struct's declared conformance; without
-    /// them an imported genus is never assignable to a contract slot.
+    /// them an imported genus has no declared conformance from this interface. Empty means none
+    /// were attached; a builder may omit entries it cannot snapshot.
     pub implements: Vec<InterfaceTypeSnapshot>,
+    /// Struct declaration name in its home module.
     pub name: String,
-    /// Ordered generic-declaration parameters (`typus`/`magnitudo`).
+    /// Ordered generic-declaration parameters (`typus`/`magnitudo`); empty if non-generic.
     pub params: Vec<InterfaceGenericParam>,
+    /// Fields in declaration order, including non-public members needed for construction checks.
     pub fields: Vec<InterfaceStructField>,
     /// Inherent methods (`genus` methods) remapped like interface methods,
-    /// each with its member visibility (D5.3).
+    /// each with its member visibility; empty when none are exported.
     pub methods: Vec<InterfaceMethodExport>,
-    /// Present when the genus was marked `@ annotatio` in the exporting unit.
+    /// Annotation schema, when the builder attached one for an `@ annotatio` genus.
+    /// `None` supplies no annotation contract; presence is not inferred from the genus name.
     pub annotation_contract: Option<InterfaceAnnotationContract>,
 }
 
@@ -256,59 +335,74 @@ pub struct InterfaceStructExport {
 pub struct InterfaceAnnotationContract {
     /// Attachment target token (`functio` in v1).
     pub target: String,
+    /// Schema fields in declaration order; empty for a marker annotation with no payload.
     pub fields: Vec<InterfaceAnnotationContractField>,
     /// Qualified portable identity for the contract declaration.
     ///
     /// Provider/package/module/export components allow importers and frameworks
     /// to match contracts without relying on unit-local `DefId` values.
+    /// `None` means the builder supplied no qualified identity context.
     pub qualified_identity: Option<InterfaceQualifiedIdentity>,
 }
 
 /// Portable provider/package/module/export identity for cross-unit handoff.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InterfaceQualifiedIdentity {
+    /// Stable provider identifier, independent of a consumer's import alias.
     pub provider: String,
+    /// Package component, or `None` when the provider has no package layer.
     pub package: Option<String>,
+    /// Ordered module path components; empty identifies the provider/package root.
     pub module_path: Vec<String>,
+    /// Public declaration spelling within the identified module.
     pub export_name: String,
 }
 
 /// One portable field in an exported annotation-contract schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceAnnotationContractField {
+    /// Annotation payload field name.
     pub name: String,
     /// Scalar type spelling (`textus`, `numerus`, `fractus`, `bivalens`).
     pub ty: String,
+    /// Whether an annotation application may omit this field.
     pub optional: bool,
 }
 
+/// Construction and access contract for one struct, shared, or variant-payload field.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceStructField {
+    /// Field spelling in the declaration's namespace.
     pub name: String,
+    /// Declared field type, remapped before the default expression is imported.
     pub ty: InterfaceTypeSnapshot,
+    /// Whether the field is a `sponte` slot, rather than merely defaulted.
     pub optional: bool,
+    /// Whether construction must supply this field; analyzed struct builders set this when the
+    /// field is neither `sponte` nor initialized.
     pub required: bool,
-    /// Producer-side compile-time initializer for imported class construction.
+    /// Portable initializer for imported construction or static-field reads.
+    /// `None` means no usable initializer was attached, not necessarily that source had none.
     pub default: Option<InterfaceFieldDefault>,
-    /// Authored genus field modifier (D16.1); `None` for unmarked and
-    /// variant/union payload fields.
+    /// Authored genus field modifier; `None` for unmarked and variant/union payload fields.
     pub modifier: Option<radix_syntax::FieldModifier>,
-    /// Member visibility (D5.3); `Publica` for unmarked and variant/union
-    /// payload fields. Private fields still cross so construction literals
-    /// can set them (D5.4) and access can be rejected by name.
+    /// Member visibility; `Publica` for unmarked and variant/union payload fields.
+    /// Private fields still cross so construction and access checks can identify them by name.
     pub visibility: radix_syntax::MemberVisibility,
 }
 
-/// Nominal declarations whose import contract is their type identity.
+/// Enum/union or contract declaration surface, including members needed by imported uses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceNominalExport {
+    /// Nominal declaration name in its home module.
     pub name: String,
-    /// Ordered generic-declaration parameters (`typus`/`magnitudo`).
+    /// Ordered generic-declaration parameters (`typus`/`magnitudo`); empty if non-generic.
     pub params: Vec<InterfaceGenericParam>,
+    /// Receiver signatures or contract requirements; empty when there are none.
     pub methods: Vec<InterfaceMethodExport>,
     /// Enum variant declarations (name + optional payload fields). Carried
     /// across the import boundary so consumers can reference library enum
-    /// variants as values and construct them (codex-gap S1 U2 VALUE members).
+    /// variants as values and construct them; empty for a contract declaration.
     pub variants: Vec<InterfaceEnumVariant>,
     /// Union `@ commune` fields shared by every variant. Empty for `ordo`
     /// members and unions without a commune region. Member access on the
@@ -316,83 +410,136 @@ pub struct InterfaceNominalExport {
     /// payloads.
     pub shared_fields: Vec<InterfaceStructField>,
     /// Compiler contract role an implendum carries through
-    /// `@ radix contract "<role>"` (DECISIONS D1.4): `"ordering"` marks
-    /// norma's `Orderable`. `None` for every other nominal.
+    /// `@ radix contract "<role>"`: `"ordering"` marks Norma's `Orderable`.
+    /// `None` when no compiler contract role was attached.
     pub radix_contract: Option<String>,
 }
 
-/// One enum variant carried by a [`InterfaceNominalExport`].
+/// One enum variant carried by an [`InterfaceNominalExport`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceEnumVariant {
+    /// Variant spelling within its owning enum or union.
     pub name: String,
     /// Payload fields in declaration order; empty for unit variants.
     pub fields: Vec<InterfaceStructField>,
 }
 
+/// Receiver-call contract and availability for one named member.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceMethodExport {
+    /// Method spelling within its owning type.
     pub name: String,
+    /// Signature with receiver/parameter shape supplied by the export builder.
     pub callable: InterfaceCallable,
-    /// Member visibility of a `genus` method (D5.3); `Publica` for contract
-    /// and nominal methods.
+    /// Member visibility of a `genus` method; `Publica` for contract and nominal methods.
     pub visibility: radix_syntax::MemberVisibility,
     /// `@ nondum` gates of a `genus` method; empty for an available method.
     /// Carried in memory only, like [`FileInterface::unavailable`].
     pub unavailable: Vec<InterfaceUnavailable>,
 }
 
-/// Structural type snapshot independent from a producer `TypeTable`.
+/// Structural type tree independent of a producer's type and symbol arenas.
+///
+/// Tuple elements and applied arguments are positional; record keys are owned spellings in sorted
+/// order. Nominal leaves need the consumer's resolver, but no variant carries a producer `DefId`.
+/// This is not a lossless type codec: aliases expand, interval steps are omitted, and bounded text
+/// and ASCII types have no supported snapshot. Import uses type-table constructors, which can
+/// canonicalize a bounded `b8` list into a byte-buffer type, reduce a full-width integer range,
+/// or sort union/intersection members by consumer-local type ID.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceTypeSnapshot {
+    /// A primitive semantic kind, with no arena references.
     Primitive(Primitive),
+    /// A compiler-known tensor boundary policy selector.
     TensorEdgePolicy(BuiltinTensorEdgePolicy),
+    /// Unbounded list of the child element type.
     Array(Box<InterfaceTypeSnapshot>),
-    /// `list<T, size N>`; a bounded list of raw `b8` bits is the bounded byte
-    /// buffer and imports as `BoundedOcteti`.
+    /// List element type and capacity index. A raw `b8` element imports through the type-table
+    /// constructor as `BoundedOcteti`, preserving the byte-buffer carrier.
     BoundedArray(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
-    /// `list<T, size lo…hi>` length range; `max` is `None` for no upper end.
+    /// List element type and inclusive length range; `max: None` leaves the upper end unbounded.
     RangedArray {
+        /// Type of each list element.
         element: Box<InterfaceTypeSnapshot>,
+        /// Inclusive minimum length.
         min: u64,
+        /// Inclusive maximum length, or `None` for an unbounded upper end.
         max: Option<u64>,
     },
+    /// Unbounded FIFO container of the child type.
     Queue(Box<InterfaceTypeSnapshot>),
+    /// FIFO element type and capacity index, in that order.
     BoundedQueue(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
+    /// Unbounded LIFO container of the child type.
     Stack(Box<InterfaceTypeSnapshot>),
+    /// LIFO element type and capacity index, in that order.
     BoundedStack(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
+    /// Map key and value types, in that order.
     Map(Box<InterfaceTypeSnapshot>, Box<InterfaceTypeSnapshot>),
+    /// Ledger key and value types, in that order.
     Ledger(Box<InterfaceTypeSnapshot>, Box<InterfaceTypeSnapshot>),
+    /// Structural record fields keyed by owned label spelling; empty is an empty record.
     Record(BTreeMap<String, InterfaceTypeSnapshot>),
+    /// Set of the child element type.
     Set(Box<InterfaceTypeSnapshot>),
+    /// Asynchronous result with only a success type.
     Promissum(Box<InterfaceTypeSnapshot>),
+    /// Asynchronous success and alternate-exit types, in that order.
     PromissumFailable(Box<InterfaceTypeSnapshot>, Box<InterfaceTypeSnapshot>),
+    /// Synchronous cursor item type.
     Cursor(Box<InterfaceTypeSnapshot>),
+    /// Asynchronous cursor item and alternate-exit types, in that order.
     AsyncCursor(Box<InterfaceTypeSnapshot>, Box<InterfaceTypeSnapshot>),
+    /// Dense tensor element type and shape index.
     Tensor(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
+    /// Vector element type and width index.
     Vector(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
+    /// Matrix element type and shape index.
     Matrix(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
+    /// Sparse tensor element type and shape index.
     Sparsa(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
+    /// Atomic cell containing the child type.
     Atomic(Box<InterfaceTypeSnapshot>),
+    /// Interval bound type only; import reconstructs step one, regardless of the producer step.
     Intervallum(Box<InterfaceTypeSnapshot>),
+    /// Numeric primitive family and fixed width, copied without revalidating their combination.
     SizedNumeric(Primitive, NumericWidth),
+    /// Raw bits at the stated width.
     Bits(radix_types::BitsWidth),
+    /// Wrapping integer word at the stated width.
     ModularWord(NumericWidth),
+    /// Saturating integer word at the stated width.
     SaturatingWord(NumericWidth),
+    /// Integer policy, width, and inclusive value bounds; legality is established upstream.
     RangedInt {
+        /// Overflow policy associated with the range.
         policy: radix_types::IntPolicy,
+        /// Underlying integer word width.
         width: NumericWidth,
+        /// Inclusive lower value bound.
         lo: i128,
+        /// Inclusive upper value bound.
         hi: i128,
     },
+    /// Floating-point overflow policy and width.
     PolicyFloat(FloatPolicy, NumericWidth),
+    /// Instant type at the stated precision.
     SizedInstans(InstansPrecision),
+    /// Optional child type; retains the semantic wrapper rather than spelling a union.
     Option(Box<InterfaceTypeSnapshot>),
+    /// Access/ownership posture and referenced type, in that order.
     Ref(SemanticMutability, Box<InterfaceTypeSnapshot>),
+    /// Nested callable signature; declaration-only metadata is not inferred from a `FuncSig`.
     Func(InterfaceCallable),
+    /// Declared type parameter identified by spelling, not a producer symbol.
     Param(String),
+    /// Generic base and declaration-order kinded arguments; no argument-kind checking occurs here.
     Applied(Box<InterfaceTypeSnapshot>, Vec<InterfaceAppliedArg>),
+    /// Union members in stored order; this transport does not normalize or validate the list.
     Union(Vec<InterfaceTypeSnapshot>),
+    /// Intersection members in stored order, kept distinct from a union.
     Intersection(Vec<InterfaceTypeSnapshot>),
+    /// Tuple elements in positional order; empty represents a zero-element tuple.
     Tuple(Vec<InterfaceTypeSnapshot>),
     /// Compiler-owned nominal whose declaration identity is re-established
     /// from the importing resolver.  Builtin frame declarations are injected
@@ -400,83 +547,205 @@ pub enum InterfaceTypeSnapshot {
     /// boundary, so representing them as ordinary name-bearing nominals would
     /// either lose their identity or incorrectly attach the provider module.
     BuiltinNominal(InterfaceBuiltinNominal),
+    /// User/library nominal reference resolved by home-module identity or legacy name lookup.
     Nominal(InterfaceNominalType),
 }
 
 /// Kinded applied argument in a portable applied-type snapshot.
 ///
-/// S0-R1 mirror of `radix_types::AppliedArg`: a size argument serializes as an
-/// index snapshot and never becomes a fake type argument.
+/// Mirrors `radix_types::AppliedArg`: size arguments use index snapshots, not artificial types. The
+/// enclosing application retains argument order and is responsible for matching declaration kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceAppliedArg {
+    /// A type argument, recursively remapped on import.
     Type(InterfaceTypeSnapshot),
+    /// A natural-number dimension or shape argument, recursively remapped on import.
     Size(InterfaceIndexSnapshot),
 }
 
-/// Snapshot of a type-level index expression.
+/// Portable index tree for capacities, dimensions, and tensor shapes.
+///
+/// Only formal-parameter runtime origins cross this boundary; local bindings, expressions, and
+/// call-argument origins cannot be interpreted by another module. Parameter and axis positions are
+/// zero-based and must agree with the accompanying callable. Import does not check those bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfaceIndexSnapshot {
+    /// Compile-time natural value, including zero.
     Literal(u64),
+    /// Declared size parameter spelling.
     Param(String),
+    /// Scalar base plus a signed offset; known negative or overflowing results are rejected.
     Affine {
+        /// Scalar dimension to which the offset applies.
         base: Box<InterfaceIndexSnapshot>,
+        /// Signed constant added to the base.
         offset: i128,
     },
+    /// Exact scalar division; a known numerator must divide evenly.
     Divide {
+        /// Scalar dimension divided by the constant divisor.
         numerator: Box<InterfaceIndexSnapshot>,
+        /// Strictly positive divisor; zero is rejected during snapshot/import arithmetic checks.
         divisor: u64,
     },
+    /// Dimensions in axis order; empty is the rank-zero shape, not an unspecified shape.
     Tuple(Vec<InterfaceIndexSnapshot>),
+    /// Extent read from an axis of a formal tensor parameter.
     RuntimeTensorParameterAxis {
+        /// Zero-based parameter position in the callable declaration.
         parameter: u32,
+        /// Zero-based tensor axis.
         axis: u32,
     },
+    /// Extent read from a tensor field rooted at a formal record parameter.
     RuntimeTensorParameterFieldAxis {
+        /// Zero-based parameter position in the callable declaration.
         parameter: u32,
+        /// Ordered field path from the parameter to the tensor; names are re-interned on import.
         fields: Vec<String>,
+        /// Zero-based tensor axis.
         axis: u32,
     },
+    /// Extent supplied by the integer value of a formal scalar parameter.
     RuntimeScalarParameter {
+        /// Zero-based parameter position in the callable declaration.
         parameter: u32,
     },
+    /// Omitted-shape sentinel; deliberately distinct from inference and from a rank-zero tuple.
     Unspecified,
 }
 
-/// Callable signature snapshot used by function exports and function types.
+/// Callable contract shared by declaration exports and nested function types.
+///
+/// Semantic signature snapshots preserve return wrappers as stored. Syntax-built interfaces can
+/// instead carry the raw return type plus async/generator flags; import supplies missing wrappers.
+/// Declaration-only axis, eligibility, device, and tensor-policy facts require a producer with
+/// declaration or analysis metadata: converting a `FuncSig` alone cannot establish them.
+/// `import_interface_callable_with_resolver` validates an attached eligibility contract, then
+/// returns only the semantic signature; `scope.rs` installs the other facts in separate tables.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceCallable {
     /// Ordered generic-declaration parameters (`typus`/`magnitudo`) with
     /// constraint and default.
     pub type_params: Vec<InterfaceCallableParam>,
-    /// Generic type parameters whose value is a compile-time tensor edge
-    /// policy selector in an exported body. The element type and rank keep
-    /// the obligation portable without exporting producer `TypeId`s.
+    /// Generic type parameters whose value is a compile-time tensor edge policy selector in an
+    /// exported body. The element type and rank keep the obligation portable without exporting
+    /// producer `TypeId`s. Empty when no requirements were attached; a `FuncSig` snapshot
+    /// initializes this empty even if its body has requirements.
     pub tensor_edge_policy_requirements: Vec<InterfaceTensorEdgePolicyRequirement>,
+    /// Value parameters in declaration order; empty for a zero-argument callable.
     pub params: Vec<InterfaceParam>,
+    /// Declared or semantic return type; import adds an async/generator wrapper if absent.
     pub ret: Box<InterfaceTypeSnapshot>,
+    /// Separate alternate-exit type; `None` means no separate channel. Async import can move a
+    /// channel into the return wrapper, using `numquam` for an infallible async cursor.
     pub err: Option<Box<InterfaceTypeSnapshot>>,
+    /// Whether return-shape reconstruction uses an asynchronous wrapper.
     pub is_async: bool,
+    /// Whether return-shape reconstruction uses a generator result.
     pub is_generator: bool,
-    /// v2 device contract (`@ nucleum`) riding the callable export (DFV2-3).
+    /// Closed typed-body proof, independent of authored device roles.
     ///
-    /// `None` for ordinary callables and for function-type snapshots; the
-    /// device fact exists only where an exporting declaration carries the
-    /// annotation. The role fact never travels without the body channel.
+    /// `None` means no proof was attached, not that the body was rejected. Function-type and
+    /// syntax-only snapshots never assert this fact. A declaration-aware producer must establish
+    /// the body proof before attaching it; `eligibility_contract_valid` checks only its portable
+    /// signature and channel requirements.
+    pub eligibility: Option<InterfaceEligibilityContract>,
+    /// Authored device role, launch visibility, and body channel for an exported `@ nucleum`.
+    ///
+    /// `None` supplies no device contract, as for ordinary callables and function-type snapshots.
+    /// The role always travels with an explicit body channel, which can still be `Missing`.
     pub device: Option<InterfaceDeviceContract>,
 }
 
 impl InterfaceCallable {
+    /// Check that an attached eligibility proof still has its required signature and body channel.
+    ///
+    /// Returns `true` when `eligibility` is `None`: absence is not malformed and does not prove
+    /// eligibility. `ScalarF32V1` requires `Source`, no generic parameters or tensor-policy
+    /// requirements, synchronous non-generator posture, no separate error channel, and an exact
+    /// `SizedNumeric(Fractus, F32)` return. Every value parameter must have that same exact type,
+    /// use `Owned`, and have `optional`, `sponte`, and `axis` unset. Zero parameters are allowed;
+    /// equivalent aliases or primitive `fractus` do not satisfy the exact snapshot match.
+    ///
+    /// This is a read-only shape check. It does not inspect a body or its dependencies, confirm a
+    /// source provider, check device metadata, or grant runtime permission or launchability.
+    /// `Canonical` and `Missing` both fail the current proof's source-channel requirement.
+    #[must_use]
+    pub fn eligibility_contract_valid(&self) -> bool {
+        let Some(contract) = &self.eligibility else {
+            return true;
+        };
+        let scalar = |ty: &InterfaceTypeSnapshot| {
+            matches!(
+                ty,
+                InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+            )
+        };
+        match contract.proof {
+            InterfaceEligibilityProof::ScalarF32V1 => {
+                contract.body == InterfaceBodyChannel::Source
+                    && self.type_params.is_empty()
+                    && self.tensor_edge_policy_requirements.is_empty()
+                    && !self.is_async
+                    && !self.is_generator
+                    && self.err.is_none()
+                    && scalar(&self.ret)
+                    && self.params.iter().all(|param| {
+                        scalar(&param.ty)
+                            && param.mode == SemanticParamMode::Owned
+                            && !param.optional
+                            && !param.sponte
+                            && !param.axis
+                    })
+            }
+        }
+    }
     /// Record which parameters carry the `axis` marker, in declaration order.
     ///
     /// A [`FuncSig`] collapses `axis` into [`SemanticParamMode::Owned`], so a
     /// producer holding the lowered declaration applies the separable flag
     /// after snapshotting: the interface record keeps it and the importer's
     /// echo rule can check imported calls like local ones.
+    ///
+    /// Only the common prefix is updated. Extra flags are ignored; parameters past a short slice
+    /// retain their previous flags. No arity validation is performed.
     pub fn set_axis_params(&mut self, axis: &[bool]) {
         for (param, axis) in self.params.iter_mut().zip(axis) {
             param.axis = *axis;
         }
     }
+}
+
+/// Versioned body-eligibility assertion for an ordinary callable, not a runtime permission.
+///
+/// The analyzed export builder in `radix-program` uses
+/// [`crate::passes::kernel_eligibility::scalar_f32_helpers`] to establish the body/dependency proof
+/// before attaching this record. Public fields do not enforce that provenance. Consumers must also
+/// check the enclosing [`InterfaceCallable::eligibility_contract_valid`]; neither the assertion nor
+/// that shape check grants a device role, launchability, or permission at a particular call site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceEligibilityContract {
+    /// Versioned proof domain established for the producer's analyzed body and dependencies.
+    pub proof: InterfaceEligibilityProof,
+    /// Availability of the proved body; the current proof accepts only `Source`.
+    ///
+    /// No body is embedded by that marker. `Canonical` or `Missing` makes the enclosing callable's
+    /// eligibility contract invalid rather than degrading it to an absent proof.
+    pub body: InterfaceBodyChannel,
+}
+
+/// Closed body-proof domains understood by callable eligibility transport.
+///
+/// A variant identifies a producer-established subset, not a request to analyze the body here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterfaceEligibilityProof {
+    /// Concrete synchronous scalar-f32 helper subset with closed local dependencies.
+    ///
+    /// The producer's `scalar_f32_helpers` body scan narrows the general eligibility report to this
+    /// subset. The enclosing callable must also pass `eligibility_contract_valid`; signature shape
+    /// alone cannot establish this proof.
+    ScalarF32V1,
 }
 
 /// Portable `limes<P>()` obligation on one exported generic type parameter.
@@ -490,20 +759,19 @@ pub struct InterfaceTensorEdgePolicyRequirement {
     pub rank: usize,
 }
 
-/// v2 device contract for one exported `@ nucleum` callable (DFV2-3).
+/// Device role, launch visibility, and body availability for an exported `@ nucleum` callable.
 ///
-/// Design `device-fragments` §9: kernel-ness crosses the import boundary —
-/// an imported `@ nucleum` function is a device function of the consuming
-/// unit — and the body channel travels with it. A role fact alone never
-/// admits a device call; [`Self::body`] decides composability.
+/// Importers need all three facts: role propagation alone cannot make a signature-only declaration
+/// composable. This carrier records availability; it does not load or validate a body or certify
+/// that a particular backend can execute it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceDeviceContract {
-    /// `@ nucleum` (compute Kernel) or `@ nucleum fragment` (composition
-    /// Fragment). Mirrors `MirDeviceRole`; graphics `@ fragment` never
-    /// appears here.
+    /// `@ nucleum` compute role or `@ nucleum fragment` composition role.
+    /// Graphics `@ fragment` is a different annotation and never appears here.
     pub role: InterfaceDeviceRole,
-    /// Launch-surface gate: `@ publica`/`@ public` marks a launchable entry;
-    /// an unmarked device function is a module-internal helper.
+    /// Launch-surface visibility from `@ publica`/`@ public`.
+    /// Only a public `Kernel` is an entry candidate; a `Fragment` remains a composition helper.
+    /// Visibility alone does not establish body availability or backend support.
     pub visibility: InterfaceDeviceVisibility,
     /// Explicit body availability and source for cross-unit composition.
     pub body: InterfaceBodyChannel,
@@ -514,6 +782,9 @@ impl InterfaceDeviceContract {
     ///
     /// Fail-closed: only a present source body or a canonical artifact is
     /// composable; a signature alone never is.
+    ///
+    /// This checks the enum state only: it neither validates canonical bytes or their hash nor
+    /// confirms that a source provider is still reachable. Consumers must establish those facts.
     #[must_use]
     pub fn is_composable(&self) -> bool {
         !matches!(self.body, InterfaceBodyChannel::Missing)
@@ -523,7 +794,7 @@ impl InterfaceDeviceContract {
 /// Device role carried by an exported `@ nucleum` callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceDeviceRole {
-    /// `@ nucleum` — device function; launchable entry when public.
+    /// `@ nucleum` compute function; an entry candidate when public and backed by a usable body.
     Kernel,
     /// `@ nucleum fragment` — composition helper, never a dispatch stage.
     Fragment,
@@ -532,38 +803,39 @@ pub enum InterfaceDeviceRole {
 /// Launch visibility carried by an exported device callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceDeviceVisibility {
-    /// `@ nucleum @ publica` — dispatch/reflection entry in the consumer.
+    /// Public device surface; a dispatch/reflection entry only when the role is `Kernel`.
     Public,
-    /// Unmarked `@ nucleum` — composable helper, never a launch entry.
+    /// Unmarked device surface: helper-only visibility, never a launch entry.
     Private,
 }
 
-/// Explicit body channel for an imported device callable (DFV2-3).
+/// Body availability for cross-module composition and eligibility, separate from a signature.
 ///
-/// The load-bearing `gradus owns all ML kernel source` fact: role propagation
-/// without body propagation recreates the pinned import-loss red, so the
-/// channel states are explicit. [`InterfaceBodyChannel::Missing`] is a
-/// compile-time failure at use, never a silent signature-only fallback.
+/// `Source` is an availability marker, not embedded HIR. `Canonical` owns an opaque payload; its
+/// consumer validates compatibility. `Missing` records that neither route is usable so a consumer
+/// can refuse composition rather than silently treating a signature as a body. Device contracts
+/// admit both usable channels; the current ordinary-callable eligibility proof requires `Source`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfaceBodyChannel {
     /// The exporter's source body is available to this consumer (the
     /// interface was snapshotted from the exporter's source).
     Source,
-    /// A serialized canonical body artifact is available for cross-package
-    /// composition (durable artifact production is DFV2-5).
+    /// Canonical body bytes are attached for a consumer to decode and validate.
     Canonical(InterfaceCanonicalBody),
     /// No usable body: the export is signature-only (or the artifact is
     /// incompatible). Missing and incompatible share one fail-closed state.
     Missing,
 }
 
-/// Serialized canonical body artifact riding the body channel.
+/// Opaque canonical body bytes with a deterministic content digest.
 ///
-/// Opaque to the transport: `template` is the canonical body bytes and
-/// `body_hash` the deterministic digest over them (DFV2-5 owns durable
-/// production and the full artifact identity; DFV2-4 consumes the payload).
+/// `radix-module` artifact assembly and composition own the payload format and compatibility
+/// checks. Public fields allow construction or mutation without keeping the digest consistent; use
+/// `new` to compute it. This transport does not verify payload validity or hash integrity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceCanonicalBody {
+    /// Compilation profile that produced this compiled body.
+    pub device_mode: radix_types::DeviceMode,
     /// Canonical serialized body template bytes.
     pub template: Vec<u8>,
     /// FNV-1a/64 digest over [`Self::template`], hex-encoded. Deterministic
@@ -572,15 +844,20 @@ pub struct InterfaceCanonicalBody {
 }
 
 impl InterfaceCanonicalBody {
-    /// Wrap canonical template bytes, hashing them.
+    /// Own the supplied bytes and compute a lowercase, 16-digit FNV-1a/64 digest.
+    ///
+    /// Empty bytes are accepted and hashed. The digest covers only `template`, not `device_mode`;
+    /// consumers must check profile compatibility separately. No decoding occurs, and the digest
+    /// is not a cryptographic authenticity check.
     #[must_use]
-    pub fn new(template: Vec<u8>) -> Self {
+    pub fn new(template: Vec<u8>, device_mode: radix_types::DeviceMode) -> Self {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in &template {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
         Self {
+            device_mode,
             template,
             body_hash: format!("{hash:016x}"),
         }
@@ -589,69 +866,79 @@ impl InterfaceCanonicalBody {
 
 /// One declared generic parameter of an exported callable.
 ///
-/// Kind, constraint, and default travel with the name so importers rebuild
-/// [`GenericParamDescriptor`] rows without parallel vectors or shape
-/// occurrence.
+/// Name, kind, constraint, and default stay together so importers rebuild
+/// [`GenericParamDescriptor`] rows even when the parameter does not occur in a value parameter
+/// type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceCallableParam {
+    /// Parameter spelling used by type or size references in the signature.
     pub name: String,
+    /// Declared sort; the producer must keep any default variant consistent with it.
     pub kind: GenericParamKind,
+    /// Portable type restriction, or `Any` for an unconstrained parameter.
     pub constraint: InterfaceTypeParamConstraint,
+    /// Declaration-time default, or `None` when no default was attached.
     pub default: Option<InterfaceGenericParamDefault>,
 }
 
 /// Snapshot form of a generic parameter's declaration-time default.
 ///
-/// The variant always matches the parameter's [`GenericParamKind`].
+/// Producers must match the variant to the parameter's `GenericParamKind`; import copies it without
+/// checking that correspondence.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceGenericParamDefault {
+    /// Type-valued default, recursively remapped on import.
     Typus(Box<InterfaceTypeSnapshot>),
+    /// Natural-number size default, including zero.
     Magnitudo(u64),
 }
 
+/// Supported generic restrictions; semantic `Implet` bounds have no portable variant here.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceTypeParamConstraint {
+    /// No type restriction.
     Any,
+    /// Allowed type alternatives in stored order. Empty is preserved as an empty alternative set,
+    /// not converted to `Any`; this transport does not check satisfiability.
     OneOf(Vec<InterfaceTypeSnapshot>),
 }
 
 /// Parameter type and passing mode for a callable snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceParam {
+    /// Parameter type, recursively imported into the consumer type table.
     pub ty: InterfaceTypeSnapshot,
+    /// Semantic access/passing mode; source `axis` uses `Owned` plus the separate marker.
     pub mode: SemanticParamMode,
+    /// Whether the argument may be omitted, whether defaulted or declared `sponte`.
     pub optional: bool,
     /// Whether the parameter is a source `sponte` slot (accepts an optional
     /// argument), as opposed to a merely defaulted, omittable parameter.
     pub sponte: bool,
-    /// Whether the parameter is declared with the `axis` marker (need
-    /// bc775857). Semantic `mode` collapses `axis` to `Owned` (the parameter
-    /// is an ordinary int inside the body), so the echo rule needs this
-    /// separable fact to ride the exported parameter record across a file
-    /// interface; otherwise an imported call skips the `axis` echo check.
+    /// Whether the source declares `axis`; needed for imported-call echo checking because the
+    /// semantic passing mode alone no longer distinguishes it from an ordinary owned integer.
     pub axis: bool,
 }
 
-/// Nominal type identity that must not be guessed during Stage 1 import.
+/// Name and home-module identity of a nominal type, never a producer-local `DefId`.
 ///
-/// `identity` is the canonical module-qualified key of the nominal's home
-/// module (provider + package + module path). Importers resolve nested
-/// nominals through this key so the same nominal referenced from a library
-/// analysis and from the consumer analysis unifies to one semantic type in
-/// the merged package-MIR program (codex-gap S1 U2 nominal identity).
+/// Identity-bearing imports use the consumer's canonical nominal table and fail on a miss rather
+/// than binding to another module's same-named type. Identity-less snapshots retain the legacy
+/// name-keyed path with ambiguity checks, followed by exact-kind local type lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceNominalType {
+    /// Declared nominal category, or the syntax builder's guess when `kind_guessed` is true.
     pub kind: InterfaceNominalKind,
+    /// Canonical declaration spelling, independent of a local import alias.
     pub name: String,
-    /// Canonical module-qualified identity of the nominal's home module.
+    /// Canonical home-module identity; `None` enables legacy name-based resolution.
     pub identity: Option<InterfaceLibraryIdentity>,
     /// The AST export snapshot guesses the kind of names the exporting module
     /// does not declare locally (qualified references default to Struct).
     /// When set, importers may resolve the nominal through its module
     /// identity or name under any sibling kind instead of failing on the
-    /// guessed kind alone (cds-u6 G4). Authoritative semantic snapshots
-    /// (faber package path) leave this false and stay kind-exact
-    /// (council-11 `correct_before_next_phase`).
+    /// guessed kind alone. Semantic snapshots leave this false and require an exact kind match.
+    /// The final local-symbol fallback remains kind-exact even when this flag is true.
     pub kind_guessed: bool,
 }
 
@@ -660,14 +947,20 @@ pub struct InterfaceNominalType {
 /// never by their source spelling or by a provider module identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceBuiltinNominal {
+    /// Compiler-owned `Sermo` frame struct.
     Sermo,
+    /// Compiler-owned `Scrinium` frame struct.
     Scrinium,
+    /// Compiler-owned `Meus` frame struct.
     Meus,
+    /// Compiler-owned `Tuus` frame struct.
     Tuus,
+    /// Compiler-owned `Status` frame enum.
     Status,
 }
 
 impl InterfaceBuiltinNominal {
+    /// Nominal category used when re-establishing this builtin through the consumer registry.
     #[must_use]
     pub const fn kind(self) -> InterfaceNominalKind {
         match self {
@@ -677,53 +970,86 @@ impl InterfaceBuiltinNominal {
     }
 }
 
+/// Declaration category used to keep nominal remapping kind-exact unless explicitly guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterfaceNominalKind {
+    /// Struct or class nominal identity.
     Struct,
+    /// Enum or union nominal identity.
     Enum,
+    /// Contract nominal identity.
     Interface,
 }
 
 /// Structured failure from snapshot or import operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileInterfaceError {
+    /// A nominal lacks a usable resolver, symbol, builtin registration, or compatible local kind;
+    /// also used for unsupported contract bounds and non-contract `implet` references.
     NominalTypeUnsupported {
+        /// Nominal category requested by the conversion.
         kind: InterfaceNominalKind,
     },
+    /// An identity-less nominal matches an ambiguous imported short name in the requested kind.
     NominalTypeAmbiguous {
+        /// Nominal category requested by the conversion.
         kind: InterfaceNominalKind,
+        /// Owned declaration spelling that could not be resolved unambiguously.
         name: String,
     },
-    /// Identity-bearing nominal snapshot whose canonical module-qualified key
-    /// the consumer's canonical table does not know. Fail-closed (council-11
-    /// `correct_before_next_phase`): a snapshot carrying a canonical identity
-    /// must never fall through to legacy short-name / local-symbol resolution,
-    /// which could silently bind an unknown nominal to a different consumer
-    /// nominal. Legacy name-based resolution remains available only for
-    /// identity-less legacy snapshots.
+    /// Canonical home-module/name/kind lookup failed. An identity-bearing snapshot never falls
+    /// through to short-name lookup, which could silently bind it to another module's nominal.
     NominalIdentityUnknown {
+        /// Nominal category requested by the conversion.
         kind: InterfaceNominalKind,
+        /// Owned declaration spelling whose canonical lookup failed.
         name: String,
     },
+    /// An inference-only type or marker hole was encountered; also used for bounded text and ASCII
+    /// types, which currently have no snapshot representation.
     InferenceTypeUnsupported,
+    /// A semantic recovery/error type cannot form a usable export contract.
     ErrorTypeUnsupported,
+    /// A field default contains an expression form outside the definition-free transport subset.
     FieldDefaultUnsupported,
+    /// A field-default snapshot has more local type/text entries than its `u32` slot namespace.
+    FieldDefaultSlotOverflow,
+    /// An index is still inferring or has a runtime origin local to its producer HIR.
     IndexInferenceUnsupported,
+    /// An export builder cannot express a tensor edge-policy requirement; type conversion here
+    /// does not itself construct this variant.
     TensorEdgePolicyRequirementUnsupported,
+    /// An attached callable eligibility proof fails its exact signature/body-channel requirements.
+    /// This does not mean the body was analyzed and rejected; import only checks contract shape.
+    EligibilityContractInvalid,
+    /// Capacity or shape arithmetic is non-scalar, divides by zero, or has a known negative,
+    /// overflowing, or non-integral result. Symbolic terms retain their obligations for later
+    /// checking instead of requiring a concrete value here.
     InvalidIndexArithmetic(radix_types::IndexArithmeticError),
 }
 
+/// Conversion result; callers choose how to report or omit an unsupported export.
 pub type FileInterfaceResult<T> = Result<T, FileInterfaceError>;
 
 // TYPE SNAPSHOT
 
-/// Snapshot a semantic type into a portable interface type.
+/// Copy a structural semantic type into an arena-independent snapshot without nominal resolution.
+///
+/// `type_id` and all reachable types, indices, and symbols must belong to `types` and `interner`.
+/// The inputs are not mutated. Aliases expand to their resolved targets; generic argument order and
+/// kind are retained. No declaration legality or generic-arity check is performed.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when the type is inference-only, an error
-/// type, a tensor index still inferring, or a nominal that cannot be named
-/// without a resolver.
+/// Returns `FileInterfaceError` for inference/error types, unsupported bounded text or ASCII,
+/// unrepresentable nominal references or callable constraints, nonportable runtime indices, and
+/// invalid known index arithmetic. A failure in any child rejects the whole snapshot.
+/// Any nested user or builtin nominal is unsupported without a resolver.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
 pub fn snapshot_interface_type(
     type_id: TypeId,
     types: &TypeTable,
@@ -732,13 +1058,23 @@ pub fn snapshot_interface_type(
     snapshot_interface_type_inner(type_id, types, interner, None, None)
 }
 
-/// Snapshot a semantic type with access to nominal declaration names.
+/// Snapshot a type using the matching resolver to recover nominal names and imported identities.
+///
+/// Uses the same structural conversion as `snapshot_interface_type`. Local nominals receive no
+/// home-module identity unless the resolver already supplies one; use
+/// `snapshot_interface_type_with_identity` to provide a local-module fallback. All companion state
+/// must come from the analysis that owns `type_id`; inputs are read-only.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when the type is inference-only, an error
-/// type, a tensor index still inferring, or a nominal whose declaration name
-/// cannot be recovered.
+/// Returns `FileInterfaceError` for inference/error types, unsupported bounded text or ASCII,
+/// unrepresentable nominal references or callable constraints, nonportable runtime indices, and
+/// invalid known index arithmetic. A failure in any child rejects the whole snapshot.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
 pub fn snapshot_interface_type_with_resolver(
     type_id: TypeId,
     types: &TypeTable,
@@ -748,20 +1084,23 @@ pub fn snapshot_interface_type_with_resolver(
     snapshot_interface_type_with_identity(type_id, types, interner, resolver, None)
 }
 
-/// Snapshot a semantic type with access to nominal declaration names and the
-/// canonical module-qualified identity of the snapshotting module.
+/// Snapshot a type with nominal names and a fallback home-module identity.
 ///
-/// Nested nominal snapshots carry the nominal's home-module identity so the
-/// consumer resolves them through the canonical nominal-identity key
-/// (codex-gap S1 U2). `module_identity` is the snapshotting module's own
-/// identity; nominals declared by *another* imported module resolve their
-/// identity through the resolver's file-interface table.
+/// `module_identity` identifies the exporting module, not the consumer's import alias. Each nominal
+/// first uses `Resolver::nominal_module_identity`; if absent, it uses this fallback. `None` leaves
+/// such nominals identity-less. Compiler builtins use their registry identity instead. The
+/// resolver, type table, and interner must describe the same analysis. Inputs are not mutated.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when the type is inference-only, an error
-/// type, a tensor index still inferring, or a nominal whose declaration name
-/// cannot be recovered.
+/// Returns `FileInterfaceError` for inference/error types, unsupported bounded text or ASCII,
+/// unrepresentable nominal references or callable constraints, nonportable runtime indices, and
+/// invalid known index arithmetic. A failure in any child rejects the whole snapshot.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
 pub fn snapshot_interface_type_with_identity(
     type_id: TypeId,
     types: &TypeTable,
@@ -772,6 +1111,11 @@ pub fn snapshot_interface_type_with_identity(
     snapshot_interface_type_inner(type_id, types, interner, Some(resolver), module_identity)
 }
 
+/// Recursively remove arena references while propagating nominal-resolution context to every child.
+///
+/// This walk follows aliases rather than exporting alias definition IDs. It assumes finite,
+/// coherent type/index graphs and does not memoize nodes; repeated subtypes produce repeated owned
+/// snapshots.
 fn snapshot_interface_type_inner(
     type_id: TypeId,
     types: &TypeTable,
@@ -1090,13 +1434,22 @@ fn snapshot_interface_type_inner(
     }
 }
 
-/// Snapshot one declared `implet` contract as a portable nominal reference,
-/// applied to its arguments when the contract is generic.
+/// Snapshot a declared `implet` reference as a contract nominal and ordered type arguments.
+///
+/// The caller supplies a resolved contract `DefId` and argument IDs from the matching analysis.
+/// An empty argument list produces the bare nominal; otherwise the result is an `Applied` snapshot.
+/// Home-module identity follows `snapshot_interface_type_with_identity`. Inputs remain unchanged;
+/// this operation trusts that the definition actually denotes a contract and does not check arity.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when the contract or an argument has no
-/// portable form.
+/// Returns `FileInterfaceError` if the contract cannot be named or any argument has an unsupported
+/// type, index, or constraint as described by `snapshot_interface_type`.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
 pub fn snapshot_contract_ref_with_identity(
     contract: &radix_types::ContractRef,
     types: &TypeTable,
@@ -1125,12 +1478,25 @@ pub fn snapshot_contract_ref_with_identity(
     Ok(InterfaceTypeSnapshot::Applied(Box::new(base), args))
 }
 
-/// Import one portable `implet` contract reference into the target table.
+/// Remap an `implet` reference and require an interface nominal, optionally applied to type
+/// arguments.
+///
+/// The resolver must already register referenced nominals in the supplied consumer arenas. Returns
+/// a consumer-local `ContractRef`; an unapplied nominal has an empty argument list. Application
+/// arity and bounds are not checked here. Types, indices, and symbols allocated before an error
+/// remain.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when the snapshot does not resolve to an
-/// interface nominal (a struct or enum named in `implet` is not a contract).
+/// Propagates type-import failures, including unknown/ambiguous nominals and invalid index
+/// arithmetic or invalid eligibility contracts in nested callable types. Returns
+/// `NominalTypeUnsupported` with kind `Interface` for a non-interface base, any size argument,
+/// or any other imported shape that cannot be represented by `ContractRef`.
+///
+/// # Panics
+///
+/// Can panic if resolver-held type IDs do not belong to `types`; the supplied state must be
+/// coherent.
 pub fn import_contract_ref_with_resolver(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
@@ -1164,6 +1530,12 @@ pub fn import_contract_ref_with_resolver(
     })
 }
 
+/// Replace a definition ID with a builtin registry tag or an owned name and home-module identity.
+///
+/// Builtin recognition must precede the module fallback: assigning a provider's identity to a
+/// compiler-injected frame declaration would prevent consumer-side builtin lookup. Semantic
+/// snapshots always record an authoritative kind; this helper does not re-check the symbol's
+/// declaration kind.
 fn snapshot_nominal_type(
     def_id: DefId,
     kind: InterfaceNominalKind,
@@ -1193,12 +1565,19 @@ fn snapshot_nominal_type(
 
 // TYPE IMPORT
 
-/// Import a portable interface type into the target semantic type table.
+/// Rebuild a structural snapshot in the consumer's type/index arenas and interner, without a
+/// resolver.
+///
+/// Returns a `TypeId` owned by `types`, not the producer's numeric ID. Child order and argument
+/// kinds are preserved, subject to type-table canonicalization. Parameter names are interned, not
+/// checked against a generic declaration. This mutates the supplied arenas even when a later child
+/// fails.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when a nested nominal cannot be remapped
-/// without a resolver.
+/// Returns `FileInterfaceError` for any nested nominal, invalid index arithmetic, or invalid
+/// eligibility contract in a nested callable type. Use `import_interface_type_with_resolver` for
+/// nominals.
 pub fn import_interface_type(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
@@ -1207,12 +1586,23 @@ pub fn import_interface_type(
     import_interface_type_inner(snapshot, types, interner, None)
 }
 
-/// Import a portable interface type with access to collected local declarations.
+/// Rebuild a snapshot using the consumer's registered nominal identities and semantic arenas.
+///
+/// Register nominal shells before importing recursive payloads. The resolver's stored type IDs must
+/// belong to `types`, and its names to `interner`. Canonical identity misses never fall back to
+/// local short names; identity-less references use ambiguity-checked legacy lookup. Success returns
+/// a consumer-local type, not a proof of declaration legality, argument arity, or runtime-index
+/// bounds. Arenas and interner may retain additions after failure.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when a nominal is missing, ambiguous, or
-/// carries a canonical identity the consumer does not know.
+/// Returns `FileInterfaceError` for missing, ambiguous, or unknown canonical nominals, unavailable
+/// builtins, invalid known index arithmetic, or an invalid eligibility contract in a nested
+/// callable type.
+///
+/// # Panics
+///
+/// Can panic if resolver-held type IDs do not belong to the supplied type table.
 pub fn import_interface_type_with_resolver(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
@@ -1222,6 +1612,11 @@ pub fn import_interface_type_with_resolver(
     import_interface_type_inner(snapshot, types, interner, Some(resolver))
 }
 
+/// Recursively intern a snapshot using one consumer context, returning at the first failed child.
+///
+/// Use type-table constructors where they define canonical container identity; do not reuse
+/// producer IDs or derive type equality from formatted text. Generic names and indices are
+/// transported without repeating declaration/typechecking validation.
 fn import_interface_type_inner(
     snapshot: &InterfaceTypeSnapshot,
     types: &mut TypeTable,
@@ -1425,6 +1820,11 @@ fn import_interface_type_inner(
     }
 }
 
+/// Resolve nominal identity before considering compatibility lookup by short name.
+///
+/// Canonical lookup is authoritative. Only syntax-built snapshots marked `kind_guessed` may try
+/// other nominal categories there; the final local-symbol lookup always checks the exact requested
+/// kind.
 fn import_nominal_type(
     nominal: &InterfaceNominalType,
     types: &mut TypeTable,
@@ -1435,22 +1835,9 @@ fn import_nominal_type(
         return Err(FileInterfaceError::NominalTypeUnsupported { kind: nominal.kind });
     };
     let name = interner.intern(&nominal.name);
-    // Canonical nominal-identity lookup first: the nominal snapshot carries
-    // its home module's qualified identity, and consumer imports register
-    // nominals under that key. Same-name nominals from different module
-    // identities therefore resolve to distinct semantic types (codex-gap S1
-    // U2 negative proof: coincident raw DefIds must not unify). Identity-less
-    // nominals keep the legacy name-keyed path below (ambiguity-guarded).
-    //
-    // The kind is tried flexibly (exact first, then the sibling kinds) ONLY
-    // when the snapshot marks it as guessed — the AST export snapshot
-    // defaults qualified/unknown names to Struct, while the consumer
-    // registers the nominal under its true declared kind. Within one module
-    // identity a name denotes exactly one nominal, so a kind-flexible
-    // canonical lookup cannot over-unify (cds-u6 G4: `fn bar(...) →
-    // visus.Visus` must not be export-skipped on a kind guess alone).
-    // Authoritative semantic snapshots (kind_guessed = false) keep the
-    // kind-exact fail-closed contract (council-11).
+    // Canonical keys distinguish same-named declarations from different home modules. Only an
+    // explicit syntax-builder kind guess permits sibling categories: semantic snapshots know the
+    // declaration kind and must not silently bind a different category.
     if let Some(identity) = nominal.identity.as_ref() {
         if nominal.kind_guessed {
             for candidate in [
@@ -1470,13 +1857,8 @@ fn import_nominal_type(
         {
             return Ok(type_id);
         }
-        // Fail-closed (council-11 correct_before_next_phase): a snapshot that
-        // carries a canonical identity must NOT fall through to the legacy
-        // short-name / local-symbol resolution below — a canonical-table miss
-        // means this consumer does not know the nominal's home module, and
-        // name-based fallback could silently bind the unknown nominal to a
-        // DIFFERENT consumer nominal. Legacy name-based resolution stays
-        // available only for identity-less snapshots.
+        // A canonical miss must not become a short-name hit in another module. Legacy name lookup
+        // is available only when the snapshot carries no home-module identity at all.
         return Err(FileInterfaceError::NominalIdentityUnknown {
             kind: nominal.kind,
             name: nominal.name.clone(),
@@ -1533,12 +1915,26 @@ fn import_nominal_type(
 
 // CALLABLE CONTRACT
 
-/// Import a portable callable into a target [`FuncSig`].
+/// Rebuild the semantic portion of a callable in the consumer's arenas.
+///
+/// Preserves generic/value parameter order, defaults, modes, and flags. Reconstructs absent return
+/// wrappers from async/generator flags, moving a separate error type into a newly created async
+/// wrapper. Axis markers, tensor-policy requirements, eligibility proofs, and device contracts are
+/// not fields of `FuncSig` and must be installed separately by declaration-aware consumers. An
+/// attached eligibility contract must pass `eligibility_contract_valid` before signature import;
+/// its body is not reanalyzed. The resolver and arenas must be coherent, with nominal shells
+/// registered. Allocations are not rolled back on error.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when a parameter, return, error, or type-param
-/// constraint type cannot be remapped.
+/// Returns `EligibilityContractInvalid` before importing signature types if the attached proof's
+/// signature or channel is invalid. Also returns `FileInterfaceError` when any parameter, return,
+/// alternate-exit, constraint alternative, or type-valued default fails type import, including
+/// nominal, index-arithmetic, and nested eligibility-contract failures.
+///
+/// # Panics
+///
+/// Can panic if resolver-held type IDs do not belong to the supplied type table.
 pub fn import_interface_callable_with_resolver(
     callable: &InterfaceCallable,
     types: &mut TypeTable,
@@ -1548,13 +1944,12 @@ pub fn import_interface_callable_with_resolver(
     import_interface_callable_inner(callable, types, interner, Some(resolver))
 }
 
-/// Rebuild the declared return wrapper from the portable async/generator
-/// flags.
+/// Supply return wrappers absent from syntax-built snapshots without double-wrapping semantic ones.
 ///
-/// The snapshot carries the raw declared return type; importing re-applies
-/// the wrapper the exporting `FuncSig` declared (`async_cursor`,
-/// `promissum[_failable]`, `array`). A return that already carries its wrapper
-/// is left alone, so a round trip does not double-wrap.
+/// A new async cursor consumes `err`, defaulting its alternate type to `numquam`; a new promise
+/// consumes `err` only when present. A synchronous generator becomes an array and keeps a separate
+/// error channel. Existing matching wrappers leave both `ret` and `err` unchanged: wrapper/error
+/// consistency is assumed from the producer, not repaired here.
 fn import_callable_return_shape(
     callable: &InterfaceCallable,
     mut ret: TypeId,
@@ -1588,12 +1983,21 @@ fn import_callable_return_shape(
     (ret, err)
 }
 
+/// Import semantic signature fields, normalizing the return shape before rebuilding parameter rows.
+///
+/// Declaration-only metadata deliberately stays outside `FuncSig`. Defaults are copied by their own
+/// variant without verifying that they match the declared parameter sort; producers own that
+/// invariant. Eligibility is checked before arena mutation so an inconsistent attached proof cannot
+/// be silently discarded when the signature is reduced to `FuncSig`.
 fn import_interface_callable_inner(
     callable: &InterfaceCallable,
     types: &mut TypeTable,
     interner: &mut Interner,
     resolver: Option<&Resolver>,
 ) -> FileInterfaceResult<FuncSig> {
+    if !callable.eligibility_contract_valid() {
+        return Err(FileInterfaceError::EligibilityContractInvalid);
+    }
     let ret = import_interface_type_inner(&callable.ret, types, interner, resolver)?;
     let err = callable
         .err
@@ -1653,12 +2057,25 @@ fn import_interface_callable_inner(
     })
 }
 
-/// Snapshot a callable with nominal names resolved through the resolver.
+/// Snapshot a semantic callable with nominal names and resolver-known imported identities.
+///
+/// Generic and value parameter order, constraints, defaults, return/error types, and
+/// async/generator flags are copied from `sig`. Tensor-policy requirements start empty, parameter
+/// `axis` flags start false, and `eligibility` and `device` are `None`; a declaration-aware builder
+/// must attach these separately. The signature, resolver, arenas, and symbols must come from one
+/// analysis; inputs are not mutated. No exporting-module identity fallback is supplied for local
+/// nominals.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when a parameter, return, error, or type-param
-/// constraint type cannot be snapshotted.
+/// Returns `FileInterfaceError` if any signature type, constraint alternative, or type-valued
+/// default cannot be snapshotted. `Implet` generic bounds are unsupported rather than exported as
+/// unbounded.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
 pub fn snapshot_interface_callable_with_resolver(
     sig: &FuncSig,
     types: &TypeTable,
@@ -1668,14 +2085,26 @@ pub fn snapshot_interface_callable_with_resolver(
     snapshot_interface_callable_inner(sig, types, interner, Some(resolver), None)
 }
 
-/// Snapshot a callable with nominal names resolved through the resolver and
-/// the canonical module-qualified identity of the snapshotting module
-/// (codex-gap S1 U2 nominal identity for nested callable nominals).
+/// Snapshot a semantic callable with a fallback home-module identity for nested nominals.
+///
+/// Generic and value parameter order, constraints, defaults, return/error types, and
+/// async/generator flags are copied from `sig`. Tensor-policy requirements start empty, parameter
+/// `axis` flags start false, and `eligibility` and `device` are `None`; a declaration-aware builder
+/// must attach these separately. The signature, resolver, arenas, and symbols must come from one
+/// analysis; inputs are not mutated. `module_identity` has the same fallback semantics as
+/// `snapshot_interface_type_with_identity`; `None` leaves local nominals identity-less when the
+/// resolver supplies no identity.
 ///
 /// # Errors
 ///
-/// Returns [`FileInterfaceError`] when a parameter, return, error, or type-param
-/// constraint type cannot be snapshotted.
+/// Returns `FileInterfaceError` if any signature type, constraint alternative, or type-valued
+/// default cannot be snapshotted. `Implet` generic bounds are unsupported rather than exported as
+/// unbounded.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside the supplied arenas. IDs and names from a
+/// different analysis are not checked for ownership; callers must supply coherent companion state.
 pub fn snapshot_interface_callable_with_identity(
     sig: &FuncSig,
     types: &TypeTable,
@@ -1686,6 +2115,10 @@ pub fn snapshot_interface_callable_with_identity(
     snapshot_interface_callable_inner(sig, types, interner, Some(resolver), module_identity)
 }
 
+/// Copy only facts present in `FuncSig`, carrying nominal context through all signature types.
+///
+/// Do not infer declaration metadata from semantic passing modes or return types: producers with
+/// HIR and side tables augment the resulting callable after this conversion.
 fn snapshot_interface_callable_inner(
     sig: &FuncSig,
     types: &TypeTable,
@@ -1774,13 +2207,16 @@ fn snapshot_interface_callable_inner(
             .transpose()?,
         is_async: sig.is_async,
         is_generator: sig.is_generator,
-        // A semantic `FuncSig` carries no device fact; the v2 contract is
-        // attached by the export-surface builders that know the declaration's
-        // annotations and body availability (DFV2-3).
+        // A semantic `FuncSig` carries neither a body proof nor an authored device role.
+        // Export builders with analyzed bodies attach proofs separately from role/body channels;
+        // inferring either here would turn a matching signature into an unjustified body claim.
+        eligibility: None,
         device: None,
     })
 }
 
+/// Remap each allowed alternative without changing its order or interpreting an empty list as
+/// `Any`.
 fn import_type_param_constraint(
     constraint: &InterfaceTypeParamConstraint,
     types: &mut TypeTable,
@@ -1797,6 +2233,7 @@ fn import_type_param_constraint(
     }
 }
 
+/// Snapshot representable constraints without weakening unsupported contract bounds to `Any`.
 fn snapshot_type_param_constraint(
     constraint: &TypeParamConstraint,
     types: &TypeTable,
@@ -1813,14 +2250,18 @@ fn snapshot_type_param_constraint(
             })
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(InterfaceTypeParamConstraint::OneOf),
-        // Contract bounds (D1.1) have no portable interface shape yet; the
-        // export is skipped (fail closed) rather than exported unbounded.
+        // Without a portable contract-bound shape, rejection is safer than an unbounded export.
         TypeParamConstraint::Implet(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,
         }),
     }
 }
 
+/// Copy an index tree, admitting only runtime origins expressed in formal-parameter coordinates.
+///
+/// Evaluate arithmetic to reject known invalid dimensions before exposing an export. Symbolic terms
+/// remain structural. Local binding/expression/call-argument origins cannot be remapped from
+/// another file and are refused with the same error as unresolved index inference.
 fn snapshot_interface_index(
     index_id: IndexId,
     types: &TypeTable,
@@ -1892,6 +2333,11 @@ fn snapshot_interface_index(
     }
 }
 
+/// Rebuild an index in the consumer arena, rechecking arithmetic through the shared constructors.
+///
+/// Formal parameter/axis positions are copied as coordinates, not resolved to local definitions
+/// here. Owned field-path names are re-interned; the consumer's later callable analysis interprets
+/// them.
 fn import_interface_index(
     snapshot: &InterfaceIndexSnapshot,
     types: &mut TypeTable,

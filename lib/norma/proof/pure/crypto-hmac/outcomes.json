@@ -18,11 +18,11 @@
       "diagnostic_contains": "code generation failed: unsupported-mir-shape:duplicate of this value shape (copy marker)",
       "reason": "MIR code generation fails before any LLVM is emitted: unsupported-mir-shape:duplicate of this value shape (copy marker)."
     },
-    "python": {
+    "ts": {
       "outcome": "known-fail",
-      "phase": "emit",
-      "diagnostic_contains": "package_target_assembly_pending",
-      "reason": "The python target emits single files but has no package assembly yet: `faber emit -t python` on this package fails closed with the `package_target_assembly_pending` issue once the artifact plan exists, before any module is written, so the `pure/crypto-hmac` proof is never lowered. Re-measure this row when the python package assembly lands."
+      "phase": "build",
+      "diagnostic_contains": "the fs leaf is not supported on the ts target",
+      "reason": "The crypto digest route `solum:digere` crosses the ts leaf gate: the fs leaf has no ts port, so the package is refused before code generation."
     }
   }
 }

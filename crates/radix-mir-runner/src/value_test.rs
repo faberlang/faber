@@ -189,8 +189,8 @@ fn mixed_carrier_list_equality_is_element_canonical() {
     ))])));
     assert!(values_equal(&nested_int, &nested_uint));
     assert!(values_equal(
-        &Value::Tuple(vec![Value::Int(1), Value::Str("a".to_owned())]),
-        &Value::Tuple(vec![Value::UInt(1), Value::Str("a".to_owned())])
+        &Value::Tuple(vec![Value::Int(1), Value::Str("a".into())]),
+        &Value::Tuple(vec![Value::UInt(1), Value::Str("a".into())])
     ));
     let vector_int = Value::Vector(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)])));
     let vector_uint = Value::Vector(Rc::new(RefCell::new(vec![Value::UInt(1), Value::UInt(2)])));
@@ -213,12 +213,12 @@ fn scalar_get_ascii1_equals_textus_literal() {
     // joins the carriers by character value per the Textus `accipe` contract.
     let span = Span::default();
     let ch = scalar_text_index("abc", 0, span).expect("in-range ASCII index");
-    assert!(values_equal(&ch, &Value::Str("a".to_owned())));
-    assert!(values_equal(&Value::Str("a".to_owned()), &ch));
-    assert!(!values_equal(&ch, &Value::Str("b".to_owned())));
+    assert!(values_equal(&ch, &Value::Str("a".into())));
+    assert!(values_equal(&Value::Str("a".into()), &ch));
+    assert!(!values_equal(&ch, &Value::Str("b".into())));
     // Multi-byte / non-ASCII textus is never equal to a one-byte carrier.
-    assert!(!values_equal(&ch, &Value::Str("ab".to_owned())));
-    assert!(!values_equal(&ch, &Value::Str("é".to_owned())));
+    assert!(!values_equal(&ch, &Value::Str("ab".into())));
+    assert!(!values_equal(&ch, &Value::Str("é".into())));
 }
 
 #[test]
@@ -465,7 +465,7 @@ fn tuple_value_keys_by_its_parts_and_reads_back() {
     // D3.2: a composite `iuncta` key hashes by value, so an equal tuple
     // built elsewhere finds the same entry.
     let span = Span::default();
-    let key = Value::Tuple(vec![Value::Str("east".to_owned()), Value::Int(2024)])
+    let key = Value::Tuple(vec![Value::Str("east".into()), Value::Int(2024)])
         .to_key(span)
         .expect("tuple of hashable parts is a key");
     assert_eq!(
@@ -490,8 +490,8 @@ fn class_value_map_keys_compare_by_fields_not_allocation() {
     let mut interner = radix_lexer::Interner::new();
     let name = interner.intern("name");
     let def = radix_hir::DefId(6301);
-    let first = Value::Struct(def, field_map(&[(name, Value::Str("a".to_owned()))]));
-    let second = Value::Struct(def, field_map(&[(name, Value::Str("a".to_owned()))]));
+    let first = Value::Struct(def, field_map(&[(name, Value::Str("a".into()))]));
+    let second = Value::Struct(def, field_map(&[(name, Value::Str("a".into()))]));
     let first_key = first.to_key(Span::default()).expect("hashable class key");
     let second_key = second.to_key(Span::default()).expect("equal class key");
     assert_eq!(first_key, second_key);
@@ -502,7 +502,7 @@ fn class_value_map_keys_compare_by_fields_not_allocation() {
     assert!(matches!(
         second_key.to_value(),
         Value::Struct(found, fields)
-            if found == def && fields.borrow().get(&name) == Some(&Value::Str("a".to_owned()))
+            if found == def && fields.borrow().get(&name) == Some(&Value::Str("a".into()))
     ));
 }
 
@@ -534,7 +534,7 @@ fn record_with_text_field_quotes_it() {
     let mut interner = radix_lexer::Interner::new();
     let (name, n) = (interner.intern("name"), interner.intern("n"));
     let record = Value::Record(
-        field_map(&[(name, Value::Str("x".to_owned())), (n, Value::Int(3))]),
+        field_map(&[(name, Value::Str("x".into())), (n, Value::Int(3))]),
         std::rc::Rc::from([name, n]),
     );
     let empty = handroll::FxHashMap::default();
@@ -556,6 +556,43 @@ fn empty_record_prints_empty_braces() {
         .display(&interner, FieldOrder::new(&empty, &empty), Span::default())
         .unwrap();
     assert_eq!(text, "{}");
+}
+
+#[test]
+fn bounded_byte_list_displays_as_b8_tokens_when_the_type_holds_bits() {
+    let interner = radix_lexer::Interner::new();
+    let empty = handroll::FxHashMap::default();
+    let order = FieldOrder::new(&empty, &empty).with_bits(Some(radix_types::BitsWidth::B8));
+    let bytes = Value::Octeti(vec![0x01, 0x02]);
+    assert_eq!(
+        bytes.display(&interner, order, Span::default()).unwrap(),
+        "[0x01, 0x02]"
+    );
+}
+
+#[test]
+fn empty_bounded_byte_list_displays_as_an_empty_token_list() {
+    let interner = radix_lexer::Interner::new();
+    let empty = handroll::FxHashMap::default();
+    let order = FieldOrder::new(&empty, &empty).with_bits(Some(radix_types::BitsWidth::B8));
+    let bytes = Value::Octeti(Vec::new());
+    assert_eq!(
+        bytes.display(&interner, order, Span::default()).unwrap(),
+        "[]"
+    );
+}
+
+#[test]
+fn octeti_carrier_without_a_bits_hint_keeps_text_display() {
+    let interner = radix_lexer::Interner::new();
+    let empty = handroll::FxHashMap::default();
+    let bytes = Value::Octeti(vec![b'a', b'b']);
+    assert_eq!(
+        bytes
+            .display(&interner, FieldOrder::new(&empty, &empty), Span::default())
+            .unwrap(),
+        "ab"
+    );
 }
 
 #[test]
@@ -1647,4 +1684,359 @@ fn enum_variant_map_key_payload_fields_sorted_and_read_back() {
             if *found_def == def && fields.borrow().get(&n) == Some(&Value::UInt(1))
     ));
     assert!(!first_order.document_key().is_empty());
+}
+
+// Storage identity for lexical teardown (`Value::shares_storage`): which carriers
+// match by shared cell, how deep the walk reaches, that cyclic graphs terminate,
+// and that containment matching is directional.
+
+/// Shared list cell for storage-identity fixtures.
+fn storage_list(values: Vec<Value>) -> Value {
+    Value::Array(Rc::new(RefCell::new(values)))
+}
+
+/// Open `count` whole-view `runtime:echo` conversations on a minimal runner (the
+/// fixture shape of `sermo_frame_test`): an empty program, context and host. The
+/// returned handles outlive the runner; conversation slots are shared counters
+/// designed for exactly that retention.
+fn echo_conversations(count: usize) -> Vec<Value> {
+    let types = radix_types::TypeTable::default();
+    let interner = radix_lexer::Interner::new();
+    let program = radix_mir::MirProgram::new();
+    let context = radix_mir::MirValidationContext::new(&types);
+    let mut host = crate::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+    (0..count)
+        .map(
+            |_| match runner.sermo_open("runtime:echo".to_owned(), Span::default()) {
+                Ok(Value::Sermo(sermo)) => Value::Sermo(sermo),
+                other => panic!("sermo_open did not return a sermo: {other:?}"),
+            },
+        )
+        .collect()
+}
+
+#[test]
+fn shares_storage_matches_the_shared_outer_cell_per_carrier() {
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("levis");
+
+    let mut map = handroll::FxHashMap::default();
+    map.insert(MapKey::UInt(1), Value::Int(1));
+    let mut twin_map = handroll::FxHashMap::default();
+    twin_map.insert(MapKey::UInt(1), Value::Int(1));
+    let mut ledger = LedgerValue::new();
+    ledger.insert(MapKey::UInt(1), Value::Int(1));
+    let mut twin_ledger = LedgerValue::new();
+    twin_ledger.insert(MapKey::UInt(1), Value::Int(1));
+
+    let carriers = [
+        (
+            "array",
+            storage_list(vec![Value::Int(1)]),
+            storage_list(vec![Value::Int(1)]),
+        ),
+        (
+            "vector",
+            Value::Vector(Rc::new(RefCell::new(vec![Value::Int(1)]))),
+            Value::Vector(Rc::new(RefCell::new(vec![Value::Int(1)]))),
+        ),
+        (
+            "map",
+            Value::Map(Rc::new(RefCell::new(map))),
+            Value::Map(Rc::new(RefCell::new(twin_map))),
+        ),
+        (
+            "ledger",
+            Value::Ledger(Rc::new(RefCell::new(ledger))),
+            Value::Ledger(Rc::new(RefCell::new(twin_ledger))),
+        ),
+        (
+            "shared cell",
+            Value::SharedCell(Rc::new(RefCell::new(Value::Int(1)))),
+            Value::SharedCell(Rc::new(RefCell::new(Value::Int(1)))),
+        ),
+        (
+            "class",
+            Value::Struct(radix_hir::DefId(1), field_map(&[(name, Value::Int(1))])),
+            Value::Struct(radix_hir::DefId(1), field_map(&[(name, Value::Int(1))])),
+        ),
+        (
+            "record",
+            Value::Record(field_map(&[(name, Value::Int(1))]), Rc::from([name])),
+            Value::Record(field_map(&[(name, Value::Int(1))]), Rc::from([name])),
+        ),
+        (
+            "variant",
+            Value::EnumVariant(radix_hir::DefId(2), field_map(&[(name, Value::Int(1))])),
+            Value::EnumVariant(radix_hir::DefId(2), field_map(&[(name, Value::Int(1))])),
+        ),
+        (
+            "closure environment",
+            Value::ClosureEnvironment(
+                radix_mir::MirClosureEnvironmentId(7),
+                field_map(&[(name, Value::Int(1))]),
+            ),
+            Value::ClosureEnvironment(
+                radix_mir::MirClosureEnvironmentId(7),
+                field_map(&[(name, Value::Int(1))]),
+            ),
+        ),
+    ];
+    for (label, carrier, twin) in &carriers {
+        assert!(carrier.shares_storage(carrier), "{label} matches itself");
+        assert!(
+            carrier.shares_storage(&carrier.clone()),
+            "{label} matches an alias of its own cell"
+        );
+        assert!(
+            !carrier.shares_storage(twin),
+            "{label} does not match an equal-content twin cell"
+        );
+        assert!(
+            !twin.shares_storage(carrier),
+            "{label} twin does not match its equal-content source"
+        );
+    }
+
+    // Documented exclusions: these carriers never match by identity, even against
+    // a clone of the very same allocation.
+    let mut set = handroll::FxHashSet::default();
+    set.insert(MapKey::UInt(1));
+    for (label, carrier) in [
+        (
+            "tensor",
+            Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
+                vec![Value::Int(1)],
+                vec![1],
+            )))),
+        ),
+        (
+            "matrix",
+            Value::Matrix(Rc::new(RefCell::new(MatrixValue {
+                rows: 1,
+                columns: 1,
+                data: vec![Value::Int(1)],
+            }))),
+        ),
+        ("set", Value::Set(Rc::new(RefCell::new(set)))),
+        ("tuple", Value::Tuple(vec![Value::Int(1)])),
+        ("scalar", Value::Int(1)),
+    ] {
+        assert!(
+            !carrier.shares_storage(&carrier.clone()),
+            "{label} has no identity match"
+        );
+    }
+
+    // Equal content under a different carrier is not shared storage either.
+    let list = storage_list(vec![Value::Int(1)]);
+    let register = Value::Vector(Rc::new(RefCell::new(vec![Value::Int(1)])));
+    assert!(!list.shares_storage(&register));
+    assert!(!register.shares_storage(&list));
+}
+
+#[test]
+fn shares_storage_finds_a_nested_cell_through_every_descended_aggregate() {
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("levis");
+    let inner = storage_list(vec![Value::Int(1)]);
+    let twin = storage_list(vec![Value::Int(1)]);
+
+    let mut map = handroll::FxHashMap::default();
+    map.insert(MapKey::UInt(1), inner.clone());
+    let mut ledger = LedgerValue::new();
+    ledger.insert(MapKey::UInt(1), inner.clone());
+    let environment = Value::ClosureEnvironment(
+        radix_mir::MirClosureEnvironmentId(3),
+        field_map(&[(name, inner.clone())]),
+    );
+
+    let wrappers = [
+        ("array element", storage_list(vec![inner.clone()])),
+        (
+            "vector element",
+            Value::Vector(Rc::new(RefCell::new(vec![inner.clone()]))),
+        ),
+        (
+            "tuple part",
+            Value::Tuple(vec![Value::Int(0), inner.clone()]),
+        ),
+        (
+            "class field",
+            Value::Struct(radix_hir::DefId(1), field_map(&[(name, inner.clone())])),
+        ),
+        (
+            "record field",
+            Value::Record(field_map(&[(name, inner.clone())]), Rc::from([name])),
+        ),
+        (
+            "variant field",
+            Value::EnumVariant(radix_hir::DefId(2), field_map(&[(name, inner.clone())])),
+        ),
+        ("map value", Value::Map(Rc::new(RefCell::new(map)))),
+        ("ledger value", Value::Ledger(Rc::new(RefCell::new(ledger)))),
+        (
+            "shared cell content",
+            Value::SharedCell(Rc::new(RefCell::new(inner.clone()))),
+        ),
+        ("closure environment field", environment.clone()),
+        (
+            "closure capture",
+            Value::Closure(
+                radix_mir::MirFunctionId(1),
+                radix_mir::MirClosureEnvironmentId(3),
+                Box::new(environment.clone()),
+            ),
+        ),
+    ];
+    for (label, wrapper) in &wrappers {
+        assert!(
+            wrapper.shares_storage(&inner),
+            "{label} reaches the nested cell"
+        );
+        assert!(
+            !wrapper.shares_storage(&twin),
+            "{label} does not match an equal-content twin"
+        );
+    }
+
+    // Deep chains keep matching: list -> class field -> shared cell -> inner.
+    let deep = storage_list(vec![Value::Struct(
+        radix_hir::DefId(1),
+        field_map(&[(
+            name,
+            Value::SharedCell(Rc::new(RefCell::new(inner.clone()))),
+        )]),
+    )]);
+    assert!(deep.shares_storage(&inner));
+
+    // Tensors are not descended, so a cell inside one is unreachable by design.
+    let holding = Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
+        vec![inner.clone()],
+        vec![1],
+    ))));
+    assert!(!holding.shares_storage(&inner));
+}
+
+#[test]
+fn shares_storage_terminates_on_cyclic_graphs() {
+    let outside = storage_list(vec![Value::Int(1)]);
+
+    // A shared cell whose list points back at the cell itself.
+    let cell = Rc::new(RefCell::new(Value::Unit));
+    let cyclic = Value::SharedCell(Rc::clone(&cell));
+    let target = storage_list(vec![Value::Int(2)]);
+    *cell.borrow_mut() = storage_list(vec![cyclic.clone(), target.clone()]);
+    assert!(
+        !cyclic.shares_storage(&outside),
+        "the cycle ends without a match instead of looping"
+    );
+    assert!(
+        cyclic.shares_storage(&target),
+        "the cycle still reaches a cell nested beside it"
+    );
+
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("levis");
+    let other = interner.intern("alter");
+
+    // A class instance stored in its own field list.
+    let fields = Rc::new(RefCell::new(handroll::FxHashMap::default()));
+    let self_referential = Value::Struct(radix_hir::DefId(1), Rc::clone(&fields));
+    fields.borrow_mut().insert(name, self_referential.clone());
+    assert!(!self_referential.shares_storage(&outside));
+    let beside = storage_list(vec![Value::Int(3)]);
+    fields.borrow_mut().insert(
+        name,
+        storage_list(vec![self_referential.clone(), beside.clone()]),
+    );
+    assert!(self_referential.shares_storage(&beside));
+
+    // Two classes pointing at each other.
+    let first_fields = Rc::new(RefCell::new(handroll::FxHashMap::default()));
+    let second_fields = Rc::new(RefCell::new(handroll::FxHashMap::default()));
+    let first = Value::Struct(radix_hir::DefId(1), Rc::clone(&first_fields));
+    let second = Value::Struct(radix_hir::DefId(2), Rc::clone(&second_fields));
+    first_fields.borrow_mut().insert(other, second.clone());
+    second_fields.borrow_mut().insert(other, first.clone());
+    let mutual_target = storage_list(vec![Value::Int(4)]);
+    first_fields
+        .borrow_mut()
+        .insert(name, mutual_target.clone());
+    assert!(!first.shares_storage(&outside));
+    assert!(!second.shares_storage(&outside));
+    assert!(first.shares_storage(&mutual_target));
+}
+
+#[test]
+fn shares_storage_walks_only_self_so_containment_is_directional() {
+    let inner = storage_list(vec![Value::Int(1)]);
+    let outer = storage_list(vec![inner.clone()]);
+
+    // WHY: `release_storage_slot` calls this with `self` as the released local
+    // and `candidate` as an implicit-value cache entry; a match evicts the entry.
+    // Only an entry whose root the released graph actually contains may match:
+    // such entries are implicit copies of storage whose lexical lifetime just
+    // ended. An entry that merely contains the released cell has its own root
+    // behind a different, possibly still-live slot, and evicting it could turn a
+    // later `MirOperand::Value` read of its value ID into an internal
+    // "uninitialized value" error. The lease such a retained entry keeps is
+    // bounded: `Frame::release_storage_reverse` clears the value cache before
+    // releasing any slot, so no cache entry outlives its frame.
+    assert!(
+        outer.shares_storage(&inner),
+        "a cached root nested in the released graph is evicted"
+    );
+    assert!(
+        !inner.shares_storage(&outer),
+        "a cache entry containing the released cell is kept"
+    );
+}
+
+#[test]
+fn sermo_shares_storage_compares_conversation_identity_across_view_handles() {
+    let conversations = echo_conversations(2);
+    let Value::Sermo(first) = &conversations[0] else {
+        panic!("the first conversation must be a sermo");
+    };
+    let Value::Sermo(second) = &conversations[1] else {
+        panic!("the second conversation must be a sermo");
+    };
+
+    // A view handle (`s.meus`/`s.tuus`) shares the underlying conversation, so
+    // teardown sees one resource however many handles exist.
+    let view = Value::Sermo(Rc::new(RefCell::new(
+        first.borrow().with_view(crate::sermo::SermoView::Meus),
+    )));
+    let whole = Value::Sermo(Rc::clone(first));
+    assert!(whole.shares_storage(&view));
+    assert!(view.shares_storage(&whole));
+
+    // Two opens are two conversations, whatever their route.
+    let other = Value::Sermo(Rc::clone(second));
+    assert!(!whole.shares_storage(&other));
+    assert!(!other.shares_storage(&whole));
+    assert!(!view.shares_storage(&other));
+}
+
+#[test]
+fn sermo_release_keeps_a_cached_aggregate_containing_the_released_conversation() {
+    let conversations = echo_conversations(1);
+    let Value::Sermo(handle) = &conversations[0] else {
+        panic!("the conversation must be a sermo");
+    };
+    let bare = Value::Sermo(Rc::clone(handle));
+    let cached_aggregate = storage_list(vec![bare.clone()]);
+
+    // The probe for the directional case: the implicit-value cache holds an
+    // aggregate whose element is the conversation handle. Releasing the bare
+    // handle's local does not match that entry (only the released value is
+    // walked), so the entry survives with its lease until the frame's value
+    // cache clears. Safe by the direction argument in the test above; pinned
+    // here so a future bidirectional change is a deliberate decision.
+    assert!(!bare.shares_storage(&cached_aggregate));
+    // Releasing the aggregate does match a cached bare handle inside it, so the
+    // copy cannot keep the conversation open past lexical cleanup.
+    assert!(cached_aggregate.shares_storage(&bare));
 }

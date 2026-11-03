@@ -64,11 +64,7 @@ fn bool_elements_are_exact_zero_or_one() {
 #[test]
 fn a_values_backing_records_floats_ints_and_text() {
     let tensor = TensorValue::try_contiguous(
-        vec![
-            Value::Float(2.0),
-            Value::Int(-3),
-            Value::Str("x".to_owned()),
-        ],
+        vec![Value::Float(2.0), Value::Int(-3), Value::Str("x".into())],
         vec![3],
     )
     .expect("valid tensor shape");
@@ -703,7 +699,7 @@ fn traced_result_keeps_numbers_and_bools_and_nothing_else() {
         Some(TraceElement::Exact(1))
     );
     assert_eq!(traced_result(&Value::Unit), None);
-    assert_eq!(traced_result(&Value::Str("x".to_owned())), None);
+    assert_eq!(traced_result(&Value::Str("x".into())), None);
 }
 
 fn with_result(result: Option<TraceElement>) -> Vec<KernelTraceRecord> {

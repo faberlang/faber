@@ -1,33 +1,57 @@
-//! `faber emit` CLI shapes, including the HIR-backed Faber target.
+//! Emission arguments and product target spellings shared by `emit`, `build`, and `check`.
+//!
+//! Clap produces `EmitArgs` and recognizes `FaberCliTarget` names and aliases independently of
+//! Cargo features. `to_radix` converts those spellings into compiler target identity, not a proof
+//! that a backend is compiled in or that a file/package route exists. Hidden engine names remain
+//! parseable so artifact commands can reject them with specific guidance before conversion loses
+//! the distinction between `clif` and `clif-jit`.
+//!
+//! These records carry paths and policy choices, not source text or HIR/MIR state. Defaults and
+//! value-enum validation apply only when clap constructs them; direct Rust construction can bypass
+//! those checks. Unknown spellings are parse errors; unavailable backends and unsupported input
+//! shapes are refused later by dispatch and package target gates.
+//!
+//! Nothing here reads files, invokes tools, writes output, or terminates the process. Command
+//! dispatch in `commands/mod.rs` selects single-file emission in `commands/emit.rs` or package
+//! emission in the product library. Those consumers own locale lookup, diagnostics, sinks, and
+//! optional formatter/linter processes; compiler target identity lives in `radix::module::codegen`.
 
 use clap::{Args, ValueEnum};
 use radix::module::codegen::Target;
 use std::path::PathBuf;
 
-/// Parsed `faber emit` command payload after clap normalization.
+/// Parsed `faber emit` request, including sink and postprocessing policy.
+///
+/// Clap supplies the Rust target default but does not establish backend availability or validate
+/// input paths. Dispatch selects a file/package compiler route before a handler writes output.
+/// Constructing this record directly does not compile or validate anything.
 #[derive(Args, Debug)]
 pub struct EmitArgs {
     /// Use compact diagnostics instead of the default message and help
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Code locale used to select a package-local locale pack.
+    /// Reader/code locale override; `None` leaves selection to source/package/product policy.
+    /// The handler resolves the pack, not clap.
     #[arg(long = "locale", value_name = "LOCALE")]
     pub locale: Option<String>,
 
-    /// Message language for diagnostics (independent of code locale).
+    /// Message language for diagnostics, independent of code locale. `None` uses the handler's
+    /// selected code pack when one is available.
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Output target language
+    /// Compiler output target, defaulting to `rust`; acceptance here does not prove availability.
     #[arg(short = 't', long = "target", value_enum, default_value_t = FaberCliTarget::HirRust)]
     pub target: FaberCliTarget,
 
-    /// Force package compilation mode
+    /// Request package mode instead of relying only on target/input autodetection.
+    /// Some targets, notably Faber source re-emission, refuse package input.
     #[arg(long)]
     pub package: bool,
 
-    /// Run the target language's formatter on the emitted code (requires the formatter to be installed: rustfmt, gofmt, prettier, etc.)
+    /// Run the target's external formatter after emission; requires an installed supported tool.
+    /// Binary targets can refuse this option, and reflection output bypasses text postprocessing.
     #[arg(long)]
     pub format: bool,
 
@@ -36,23 +60,37 @@ pub struct EmitArgs {
     #[arg(long)]
     pub linter: bool,
 
-    /// Emit GPU reflection sidecar JSON (WebGPU probe targets such as `wgsl-text`)
+    /// Select GPU reflection JSON instead of the normal artifact. The handler refuses outputs
+    /// without reflection metadata; this flag does not make a target device-executable.
     #[arg(long)]
     pub reflection: bool,
 
-    /// Optional output path for target artifacts. When set, writes to the
-    /// path instead of stdout.
+    /// Optional artifact destination. `Some` requests a file instead of stdout, for both ordinary
+    /// output and reflection JSON; `None` leaves the selected output on stdout.
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
 
-    /// Input file or package path, or '-' / omitted for stdin
+    /// Input file or package path; empty or a first argument of `-` selects stdin on the
+    /// single-file route. Consumers use the first element, not a batch of sources.
     pub input: Vec<String>,
 
+    /// Library-home override for import resolution, shared with the other
+    /// package-aware commands (`super::LibraryHomeArgs`); `None` defers to
+    /// the manifest `[paths] library_home` and then the embedded home
     #[command(flatten)]
     pub library: super::LibraryHomeArgs,
 }
 
-/// Target names accepted by `faber emit`.
+/// Target spellings accepted by `--target` on `faber emit`, `faber build`,
+/// and `faber check`.
+///
+/// The variant set is a spelling table, not a capability claim: an enum
+/// variant can name a backend whose feature is not compiled into the binary,
+/// and dispatch refuses such a target through the product gate. Two hidden
+/// spellings name in-memory engines rather than output targets; they exist in
+/// this table so the artifact commands can refuse them by name with a precise
+/// message instead of clap's generic invalid-value error. Parsing an alias normalizes to the same
+/// variant; `to_radix` is total and performs no feature, toolchain, or capability check.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 pub enum FaberCliTarget {
     /// Rust backend.
@@ -60,7 +98,8 @@ pub enum FaberCliTarget {
     #[value(name = "rust")]
     HirRust,
 
-    /// Canonical Faber re-emission.
+    /// Canonical Faber re-emission through the HIR re-emitter. Single-file
+    /// only: dispatch refuses `--package` for this spelling.
     #[value(name = "faber", alias = "fab")]
     HirFaber,
 
@@ -92,7 +131,8 @@ pub enum FaberCliTarget {
     /// Novelty Odin program (default-off `hir-odin` feature).
     #[value(name = "odin")]
     HirOdin,
-    /// Novelty C11 program (default-off `hir-c` feature).
+    /// C source emission through the HIR backend. The `hir-c` feature is enabled by default in
+    /// this package; an explicitly reduced-feature binary can still lack it.
     #[value(name = "c")]
     HirC,
 
@@ -148,9 +188,9 @@ pub enum FaberCliTarget {
     #[value(name = "clif-jit", hide = true)]
     ClifJit,
 
-    /// The MIR interpreter: `faber run --target runner` only, the default
-    /// `faber run` route. Named here so `build` and `emit` can refuse it by
-    /// name; it interprets MIR and emits nothing.
+    /// The MIR interpreter: `faber run --target runner` selects it explicitly, and ordinary
+    /// `run` can fall back to it when its default JIT route declines before execution.
+    /// Present here so artifact commands can refuse the engine name; it emits nothing.
     #[value(name = "runner", hide = true)]
     Runner,
 
@@ -168,19 +208,29 @@ pub enum FaberCliTarget {
 }
 
 impl FaberCliTarget {
-    /// Return true when emit should reject package mode for canonical Faber output.
+    /// Return whether this is the Faber source re-emission spelling.
+    ///
+    /// The emit dispatcher uses this to select its single-file-only handler. This predicate
+    /// neither checks input shape nor enforces that handler's package prohibition.
     pub fn is_faber(self) -> bool {
         matches!(self, Self::HirFaber)
     }
 
     /// Whether this spelling names an engine that runs in memory and has no
     /// build or emit output: `clif-jit` (Cranelift, in this process) and
-    /// `runner` (the MIR interpreter).
+    /// `runner` (the MIR interpreter). `build` and `emit` refuse both by
+    /// name; `run` is their only consumer.
     pub fn is_in_memory_engine(self) -> bool {
         matches!(self, Self::ClifJit | Self::Runner)
     }
 
-    /// Convert to the radix backend target.
+    /// Map this spelling to compiler identity without checking availability or input policy.
+    ///
+    /// Every spelling maps, including the engine-only ones: `clif-jit`
+    /// lowers exactly as `clif` does (the difference is the execution
+    /// route), and `runner` maps onto the MIR interpreter target. Callers
+    /// that produce artifacts must refuse those two spellings first
+    /// (`is_in_memory_engine`); the mapping itself does not guard them.
     pub fn to_radix(self) -> Target {
         match self {
             FaberCliTarget::HirFaber => Target::HirFaber,
@@ -205,9 +255,8 @@ impl FaberCliTarget {
             FaberCliTarget::HirFhir => Target::HirFhir,
             FaberCliTarget::MirLlvmHost => Target::MirLlvmHost,
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
-            // The interpreter route: `faber run --target runner` and plain
-            // `faber run` share it. Unreachable through `build`/`emit`, which
-            // refuse the spelling before mapping (see `is_in_memory_engine`).
+            // Artifact commands reject engine spellings before this total mapping. Keep the
+            // interpreter identity distinct from the compiled Cranelift target above.
             FaberCliTarget::Runner => Target::MirStepper,
             FaberCliTarget::MirScena => Target::MirScena,
             FaberCliTarget::MirFmir => Target::MirFmir,

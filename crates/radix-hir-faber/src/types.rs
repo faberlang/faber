@@ -1,9 +1,28 @@
-//! Faber type emission at the HIR-to-source boundary.
+//! Type spelling for the HIR-to-Faber source emitter.
 //!
-//! Authored type forms retain per-occurrence spellings through the target
-//! keyword surface; semantic [`Type`] values supply the canonical fallback
-//! when presentation is absent. Declarations elsewhere in the backend rely
-//! on both paths to produce source-level type syntax without inferring types.
+//! This module owns canonical rendering from semantic [`Type`] values and rendering from authored
+//! `HirTypeForm` trees at individual `HirTypeSite` occurrences. It does not resolve names, infer
+//! types, or assemble declarations. `crate::decl` and `crate::expr` supply the occurrence and consume
+//! the resulting strings; `crate::figura` owns index-expression spelling.
+//!
+//! The `FaberCodegen` context supplies one coherent type/index arena, interner, and imported-type
+//! spelling map. `FaberCodegen::generate` installs the authored-form map from `HirPresentation`.
+//! Callers supply the definition-name map and output [`KeywordSurface`]. Every reachable type/index
+//! ID must belong to that arena and every `Symbol` to that interner. Recursive type and form
+//! traversal assumes terminating input; arena bounds and cycles are not validated here.
+//!
+//! An absent site uses canonical spelling; a present site must have the identical root `TypeId`.
+//! Authored rendering checks the selected constructor's level and argument shape, but is not a full
+//! semantic or artifact validator: some constructors deliberately fall back to their witness type.
+//! Per-occurrence forms preserve distinctions that a shared semantic type cannot retain, including
+//! nested short spellings, labels, and range glyphs. Canonical records instead sort field spellings
+//! so hash-map iteration cannot affect output.
+//!
+//! Checked form failures return `CodegenError` for the enclosing emitter to record and reject at
+//! the end of generation. Canonical rendering is not fallible and can expose holes, synthetic names,
+//! or `<error>` sentinels; a returned string alone is not proof of valid source. Figura helpers may
+//! also record an unrepresentable runtime extent on the generator while returning a placeholder.
+//! These routines allocate strings but perform no file/process I/O and emit no diagnostics themselves.
 
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
@@ -21,7 +40,15 @@ use radix_types::{
 };
 
 impl super::FaberCodegen<'_> {
-    /// Strip nested semantic option wrappers before printing nullable syntax.
+    /// Return the first non-option type beneath zero or more semantic option wrappers.
+    ///
+    /// Canonical nullable syntax needs only one null member even when the arena contains nested
+    /// options. A non-option input is returned unchanged; this does not unwrap aliases or unions.
+    /// The chain must terminate and all IDs must belong to the generator's type arena.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a visited type ID is outside that arena.
     pub(super) fn flatten_option(&self, mut type_id: TypeId) -> TypeId {
         while let Type::Option(inner) = self.types.get(type_id) {
             type_id = *inner;
@@ -29,8 +56,14 @@ impl super::FaberCodegen<'_> {
         type_id
     }
 
-    /// Marker word an exclusive (`own`/`copy`) binding type writes on the
-    /// value side of its initializer (`T b ← copy a`).
+    /// Find the value-side ownership marker for an exclusive binding initializer (`T b ← copy a`).
+    ///
+    /// Only an outer `Ref(Own, _)` or `Ref(Copy, _)` produces a marker. `None` means no such outer
+    /// wrapper, not a failed lookup; aliases and inner types are not inspected.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `ty` is outside the generator's type arena.
     pub(super) fn exclusive_binding_marker(&self, ty: TypeId) -> Option<radix_lexer::TokenKind> {
         match self.types.get(ty) {
             Type::Ref(SemanticMutability::Own, _) => Some(radix_lexer::TokenKind::Own),
@@ -39,6 +72,23 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Render a semantic type without consulting per-occurrence authored forms.
+    ///
+    /// `type_id` and reachable indices must belong to this generator's arena; `names` maps resolved
+    /// definitions to symbols in its interner. Imported nominal spellings take precedence over
+    /// collected names. A missing nominal name becomes `def_N`; an unnamed alias expands its
+    /// resolved type. Builtin frame/error carriers use the output surface rather than local names.
+    ///
+    /// This is a spelling fallback, not validation: ordinary inference holes remain `_` or `∪`,
+    /// marker holes retain their head with `<_>`, and error types become `<error>`. Unsupported
+    /// sized-numeric families and empty unions use the unknown-type spelling; an empty intersection
+    /// produces an empty string. Tuple/union member order is retained, record fields are sorted, and
+    /// nested options collapse. Figura rendering can record a deferred error despite returning text.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a traversed type/index ID or symbol is out of bounds in its companion arena.
+    /// Recursive type references must terminate; there is no cycle guard.
     pub(super) fn type_to_faber(
         &self,
         type_id: TypeId,
@@ -192,6 +242,8 @@ impl super::FaberCodegen<'_> {
                         self.type_to_faber(*bound, names, surface),
                         value
                     ),
+                    // Resolution admits positive literal steps only, so the remaining valid
+                    // case is the default 1. Hand-built nonliteral steps are also omitted here.
                     _ => self.format_unary_type(head, *bound, names, surface),
                 }
             }
@@ -392,14 +444,29 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Site-aware type emission: the authored form recorded at `site`, or the
-    /// canonical spelling when no form exists there (synthesized/hand-built
-    /// HIR).
+    /// Render the authored type form at `site`, or canonical spelling if that site has no entry.
     ///
-    /// A present form whose root witness differs from `type_id`, carries a level
-    /// illegal for its constructor, or has the wrong child arity/kind fails
-    /// closed with [`CodegenError`] — it is never guessed around or silently
-    /// re-spelled.
+    /// A missing entry is legitimate for synthesized or hand-built HIR; it is not an error or an
+    /// instruction to infer an authored form. Present roots must match `type_id` by arena identity,
+    /// not just semantic equivalence. `site` must be from the presentation installed for this HIR,
+    /// with types, names, and symbols drawn from the generator's companion arenas.
+    ///
+    /// Success supplies spelling, not a proof of complete form validation. Constructors without a
+    /// retained child shape may use canonical rendering; holes/error witnesses remain printable.
+    /// Callers that cannot propagate errors use `render_type_at` or `record_type_emission_error` so
+    /// `FaberCodegen::generate` discards the output rather than returning a partial replacement.
+    ///
+    /// # Errors
+    ///
+    /// Returns `CodegenError` with issue `authored_type_form_witness_mismatch` for a different root
+    /// ID, or `malformed_authored_type_form` for an unsupported level, inconsistent named head, or
+    /// argument shape rejected by the selected renderer. Nested rendering errors propagate.
+    /// Unrepresentable runtime extents are recorded separately by Figura rendering.
+    ///
+    /// # Panics
+    ///
+    /// Panics on out-of-bounds arena IDs or symbols encountered during rendering, as on the
+    /// canonical path. Recursive inputs must terminate.
     pub(super) fn type_to_faber_at(
         &self,
         site: &HirTypeSite,
@@ -410,6 +477,8 @@ impl super::FaberCodegen<'_> {
         let Some(form) = self.authored_type_forms.get(site) else {
             return Ok(self.type_to_faber(type_id, names, surface));
         };
+        // Equal-looking types can share spellings while carrying different presentation trees.
+        // Require the exact reconciled root instead of applying a stale form to another type.
         if form.ty != type_id {
             return Err(CodegenError {
                 message: format!(
@@ -425,7 +494,12 @@ impl super::FaberCodegen<'_> {
         self.type_form_to_faber(form, names, surface)
     }
 
-    /// Render one authored type-form node through the target keyword surface.
+    /// Dispatch one authored node without replacing its spelling from the solved witness alone.
+    ///
+    /// Hole heads stay holes even if their witness has been solved. Named heads preserve paths and
+    /// arguments; imported aliases preserve their path and reject arguments. Semantic heads select
+    /// the constructor/level renderer. This trusts upstream path resolution and propagates checked
+    /// child-shape failures; it does not re-resolve a retained path or check every child witness.
     fn type_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -458,10 +532,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Render a user-defined alias/nominal head: the retained source path plus
-    /// its own authored argument list, which is intentionally independent of
-    /// the canonical expansion's child list. Equivalence of the instantiation
-    /// beyond def identity is FHIR/revalidation territory.
+    /// Render a named head from its retained source path and authored arguments.
+    ///
+    /// The path's symbols must belong to this interner. Builtin frame heads are localized instead
+    /// of copying their path. Arguments need not mirror an alias expansion's children.
+    /// A nominal/alias witness naming a different definition, or a parameter witness with a
+    /// different final path symbol, returns a malformed-form error. Other witness kinds are
+    /// trusted; full instantiation equivalence and path validity belong to upstream validation.
     fn named_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -506,15 +583,13 @@ impl super::FaberCodegen<'_> {
         Ok(format!("{head}<{}>", args.join(", ")))
     }
 
-    /// Constructor/level spelling registry for `Semantic` heads.
+    /// Select the spelling renderer for a semantic head's retained compression level.
     ///
-    /// LONG renders the explicit head through the target surface, recursing
-    /// into form-tree children. SHORT renders the bare width marker (sized
-    /// numerics) or the fused `l/t/v/m/s` prefix form (lista/tensor/vector/
-    /// matrix/sparsa) over the accepted `numeric_width` vocabulary; fused
-    /// prefixes and width markers are locale-independent tokens. Anything
-    /// else — unknown levels, SHORT on constructors without a live
-    /// compression form — fails closed.
+    /// LONG uses explicit heads and retained children where supported. SHORT uses bare widths or
+    /// fused `l/t/v/m/s` prefixes, whose tokens are locale-independent. POLICY retains an explicit
+    /// policy head, while the two unbounded-policy levels retain wrapping/saturating words whose
+    /// semantic witness is only `inf`. Unknown levels and constructor/level combinations rejected
+    /// by the selected renderer return malformed-form errors; an error witness remains `<error>`.
     fn semantic_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -537,9 +612,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// POLICY spelling: an explicit policy head such as `trapping<u8>` /
-    /// la `exactus<u8>`. Integer default-policy witnesses are bare markers;
-    /// policy-float witnesses retain their policy.
+    /// Retain an explicit policy head, such as `trapping<u8>` (Latin `exactus<u8>`).
+    ///
+    /// Default-policy integer witnesses need the level to distinguish this from a bare marker;
+    /// policy-float and ranged-integer witnesses already carry their policy. Range forms preserve
+    /// authored endpoints when present. Unexpected arguments or other non-error constructors
+    /// return malformed-form errors.
     fn semantic_policy_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -586,9 +664,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// `wrapping<inf>` / `saturating<inf>` spelling: the witness is
-    /// bare `inf` (the words have nothing to wrap or clamp on an unbounded
-    /// integer), so only the level remembers which policy word was written.
+    /// Retain `wrapping<inf>` or `saturating<inf>` over an unbounded integer witness.
+    ///
+    /// The witness is bare `inf` because wrapping/clamping adds no bound; only the authored level
+    /// remembers the word. `word` must select the modular or saturating binding. Other bindings,
+    /// bounded/non-integer witnesses, and unexpected range arguments return malformed-form errors;
+    /// an error witness remains printable without further checks.
     fn semantic_inf_word_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -621,8 +702,12 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// SHORT spellings per the registry: bare width markers and fused
-    /// `l/t/v/m/s` roots. Width markers keep their language-wide spelling.
+    /// Render bare width markers and fused `l/t/v/m/s` roots without localizing their tokens.
+    ///
+    /// Scalar widths reject arguments. Fused roots require a SHORT sized-numeric child; tensor
+    /// roots also require a retained size whose rendered spelling matches the witness shape.
+    /// Vector, matrix, and sparse shapes come only from the witness. Unsupported constructors or
+    /// checked shape/arity mismatches return malformed-form errors; error witnesses stay `<error>`.
     fn semantic_short_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -690,11 +775,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// LONG spellings per the registry: the explicit head for every built-in
-    /// constructor, with form-tree children where the constructor has a 1:1
-    /// authored-child shape. Witness-only constructors (function types,
-    /// unions, records, def/param identities, solved holes) re-emit
-    /// canonically from their witness.
+    /// Render the long semantic form, preserving authored children where their shape is retained.
+    ///
+    /// Explicit heads use the target surface; bare numeric/bit markers remain locale-independent.
+    /// Labeled record/tuple children and authored ranges preserve order and spelling. Witness-only
+    /// constructors such as function/union forms use canonical emission. Some branches tolerate
+    /// absent or unusual children for normalized/legacy forms; only the shapes checked by each
+    /// branch produce malformed-form errors.
     fn semantic_long_form_to_faber(
         &self,
         form: &HirTypeForm,
@@ -990,8 +1077,8 @@ impl super::FaberCodegen<'_> {
                     self.type_form_to_faber(child, names, surface)?,
                     self.format_figura(*step, surface)
                 )),
-                // Never drop an authored step silently: unusual shapes take the
-                // canonical spelling, which carries the witness step.
+                // Prefer the witness step over inconsistent retained arguments. With no type
+                // child, use the canonical path and its own step-printing rules.
                 _ => Ok(self.type_to_faber(form.ty, names, surface)),
             },
             Type::BoundedArray { capacity, .. } => {
@@ -1108,15 +1195,18 @@ impl super::FaberCodegen<'_> {
             | Type::Infer(_)
             | Type::InferUnion(_)
             | Type::MarkerHole { .. } => {
-                // Witness-only witnesses: lowering keeps no 1:1 authored
-                // child shape here (modes, dedup, solved holes, def
-                // identities), so the node re-emits canonically.
+                // These witness-only forms have no usable 1:1 authored child shape here
+                // (parameter modes, normalized unions, solved holes, or definition identities).
                 Ok(self.type_to_faber(form.ty, names, surface))
             }
         }
     }
 
-    /// Render the authored argument list of a `Named` node.
+    /// Render mixed authored arguments in order, including an empty list as an empty vector.
+    ///
+    /// Type children recurse through their own forms; size/name/range arguments use the companion
+    /// arena, interner, or retained range spelling. Nested form errors propagate without emitting a
+    /// partial argument list. This does not check the named constructor's generic signature.
     fn type_form_args_to_faber(
         &self,
         args: &[HirTypeFormArg],
@@ -1133,7 +1223,8 @@ impl super::FaberCodegen<'_> {
             .collect()
     }
 
-    /// The exactly-one `Type` child of a unary constructor node, rendered.
+    /// Render one type child; reject missing children, extra arguments, and non-type arguments.
+    /// Nested form errors propagate from the common exact-children renderer.
     fn single_type_form_child(
         &self,
         form: &HirTypeForm,
@@ -1149,7 +1240,10 @@ impl super::FaberCodegen<'_> {
         Ok(child.clone())
     }
 
-    /// Exactly `count` `Type` children, rendered in authored order.
+    /// Require exactly `count` arguments, all type children, and render them in authored order.
+    ///
+    /// Zero accepts only an empty argument list. Shape mismatches and nested form failures return
+    /// malformed-form errors; size/name/range arguments are not silently filtered out.
     fn exact_type_form_children(
         &self,
         form: &HirTypeForm,
@@ -1178,16 +1272,21 @@ impl super::FaberCodegen<'_> {
             .collect()
     }
 
-    /// Authored element label recorded at one `iuncta` element site, if the
-    /// source spelled one there. Construction type arguments record each
-    /// element as its own root form, so the label sits on that root.
+    /// Return the retained label at a construction's `iuncta` element type site.
+    ///
+    /// Construction arguments store each element as its own root form, so its label is on that
+    /// root. `None` means no form at the site or an unlabeled root; no label is inferred from the
+    /// semantic tuple. A returned symbol belongs to the generator's interner. This lookup does not
+    /// validate the form's witness or inspect the interner.
     pub(super) fn authored_element_label(&self, site: &HirTypeSite) -> Option<Symbol> {
         self.authored_type_forms.get(site)?.label
     }
 
-    /// Render the `iuncta` element list, restoring each child's authored
-    /// element label (`iuncta<gx: int, gw: int>`). The label rides the child
-    /// node; unlabeled slots render bare.
+    /// Render exactly `count` type children, prefixing labels (`iuncta<gx: int, gw: int>`).
+    ///
+    /// Unlabeled children stay bare and authored order is retained. Arity/kind and nested-form
+    /// errors propagate; label uniqueness or correspondence to semantic record fields is not
+    /// checked here. Label symbols must belong to the generator's interner.
     fn labeled_iuncta_children(
         &self,
         form: &HirTypeForm,
@@ -1212,8 +1311,11 @@ impl super::FaberCodegen<'_> {
             .collect())
     }
 
-    /// The element child of a tensor-form node, whose lowering records the
-    /// `[Type, Size]` pair; the size argument must match the witness shape.
+    /// Render a tensor's element from its retained `[Type, Size]` argument pair.
+    ///
+    /// The size and witness `shape` must have equal Figura spellings, not necessarily equal IDs.
+    /// Other argument shapes or a different spelling return a malformed-form error. This does not
+    /// establish semantic equivalence of the element witness; child rendering errors propagate.
     fn tensor_element_child(
         &self,
         form: &HirTypeForm,
@@ -1234,9 +1336,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Width marker of a fused short root (`lu32`): exactly one argument, a
-    /// type child that is itself a SHORT authored width over a sized-numeric
-    /// witness.
+    /// Extract the width marker for a fused short root (`lu32`).
+    ///
+    /// Requires exactly one type argument, then checks its SHORT head and sized-numeric witness.
+    /// Wrong argument arity/kind or an unsuitable child returns a malformed-form error.
     fn fused_width_marker(&self, form: &HirTypeForm) -> Result<String, CodegenError> {
         let [HirTypeFormArg::Type(child)] = form.args.as_slice() else {
             return Err(malformed_type_form(format!(
@@ -1247,6 +1350,11 @@ impl super::FaberCodegen<'_> {
         self.fused_child_marker(child)
     }
 
+    /// Extract a locale-independent width only from a SHORT sized-numeric child.
+    ///
+    /// Other heads or witness constructors return a malformed-form error. This checks neither the
+    /// child's own arguments nor equality with the parent's element type; those facts must already
+    /// be coherent in the supplied form.
     fn fused_child_marker(&self, child: &HirTypeForm) -> Result<String, CodegenError> {
         if child.head != HirTypeFormHead::Semantic(TypeFormLevel::SHORT) {
             return Err(malformed_type_form(
@@ -1261,10 +1369,17 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Compare rendered extents, allowing separately interned but identically spelled shapes.
+    ///
+    /// This is a presentation comparison, not symbolic arithmetic or semantic type equality.
+    /// Both indices must belong to this arena; Figura rendering may record a deferred error.
     fn same_figura(&self, left: IndexId, right: IndexId, surface: &impl KeywordSurface) -> bool {
         self.format_figura(left, surface) == self.format_figura(right, surface)
     }
 
+    /// Assemble a localized tensor-family head around an already-rendered element and extent.
+    /// `figura` is an index in this arena; vectors use the lane-count spelling rather than the
+    /// general Figura spelling. Unsupported runtime extents can record a deferred emission error.
     fn figura_tensor_head(
         &self,
         kind: TensorFamilyKind,
@@ -1285,6 +1400,8 @@ impl super::FaberCodegen<'_> {
         )
     }
 
+    /// Spell a bounded primitive head with its arena-local capacity as a list-style count.
+    /// The caller selects the primitive family; runtime capacities share Figura's error policy.
     fn bounded_primitive_head(
         &self,
         prim: Primitive,
@@ -1298,9 +1415,11 @@ impl super::FaberCodegen<'_> {
         )
     }
 
-    /// Recover an authored range argument from the form tree, rendering its
-    /// source glyph and endpoints instead of reconstructing resolved bounds.
-    /// Only an empty argument list or a single range is accepted.
+    /// Recover a retained policy range without reconstructing its resolved bounds.
+    ///
+    /// An empty argument list returns `None` so the caller can use its canonical witness range.
+    /// Exactly one range returns its authored glyph/endpoints; any other shape is a malformed-form
+    /// error. This does not evaluate names or check that endpoints match the semantic bounds.
     fn authored_range(&self, form: &HirTypeForm) -> Result<Option<String>, CodegenError> {
         match form.args.as_slice() {
             [] => Ok(None),
@@ -1311,6 +1430,10 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Preserve a range's literal text, infinity signs, names, and inclusive/exclusive glyph.
+    ///
+    /// Symbols use this interner; endpoints are neither evaluated nor reordered. A lifted name is
+    /// currently written with the fixed `size` word rather than consulting a keyword surface.
     fn range_argument_to_faber(&self, range: &HirRangeArgument) -> String {
         let bound_to_string = |bound: &HirRangeBound| match bound {
             HirRangeBound::Literal(value) => value.clone(),
@@ -1334,6 +1457,8 @@ impl super::FaberCodegen<'_> {
         )
     }
 
+    /// Assemble a localized integer policy head with its locale-independent width marker.
+    /// `None` omits the range argument; `Some` is already-rendered range text and is not validated.
     fn policy_type_to_faber(
         policy: radix_types::IntPolicy,
         width: radix_types::NumericWidth,
@@ -1353,8 +1478,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Canonical fallback for a ranged cell with no authored range form. A
-    /// source-backed form uses its retained glyph and endpoints instead.
+    /// Render inclusive semantic integer bounds when no authored range spelling is available.
+    ///
+    /// Bounds are assumed valid for the policy/width. Use an exclusive upper endpoint when `hi`
+    /// is below `u64::MAX`, where adding one is safe and stays within that endpoint threshold;
+    /// otherwise retain an inclusive upper endpoint. Authored forms bypass this normalization.
     fn ranged_int_to_faber(
         policy: radix_types::IntPolicy,
         width: radix_types::NumericWidth,
@@ -1370,8 +1498,9 @@ impl super::FaberCodegen<'_> {
         Self::policy_type_to_faber(policy, width, Some(&range), surface)
     }
 
-    /// A list length range spelled after the `size` marker, inclusive:
-    /// `size 1 … 8`, or `size 1 … ∞` for no upper end.
+    /// Render an inclusive list-length range after the localized size marker.
+    /// `None` means an unbounded maximum (`∞`), not an unknown bound. The caller must provide
+    /// ordered bounds when `max` is present; this helper does not validate them.
     fn list_range_to_faber(min: u64, max: Option<u64>, surface: &impl KeywordSurface) -> String {
         let size = surface.keyword(TokenKind::Magnitudo);
         match max {
@@ -1380,6 +1509,8 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Reject arguments on a leaf form rather than silently dropping retained source structure.
+    /// An empty list succeeds; any argument kind produces a malformed-form error.
     fn expect_no_form_args(form: &HirTypeForm) -> Result<(), CodegenError> {
         if form.args.is_empty() {
             Ok(())
@@ -1391,6 +1522,8 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Put a caller-selected head around one canonically rendered arena-local type.
+    /// Authored child forms are deliberately not consulted on this fallback path.
     fn format_unary_type(
         &self,
         head: &str,
@@ -1401,6 +1534,8 @@ impl super::FaberCodegen<'_> {
         format!("{head}<{}>", self.type_to_faber(inner, names, surface))
     }
 
+    /// Render two canonical arena-local type arguments under a caller-selected head, left first.
+    /// This preserves argument roles, such as map key/value, without sorting or deduplication.
     fn format_binary_type(
         &self,
         head: &str,
@@ -1416,6 +1551,8 @@ impl super::FaberCodegen<'_> {
         )
     }
 
+    /// Render canonical union members in stored order, without normalization or deduplication.
+    /// An empty union uses the output surface's unknown-type spelling rather than an empty string.
     fn format_union_type(
         &self,
         members: &[TypeId],
@@ -1434,6 +1571,9 @@ impl super::FaberCodegen<'_> {
             .join(" ∪ ")
     }
 
+    /// Render a canonical structural record in label-spelling order, independent of map order.
+    /// Field symbols and types must belong to this generator's arenas. An empty map produces a
+    /// record head with an empty argument list; authored labels/order use the form-tree path.
     fn format_record_type(
         &self,
         fields: &handroll::FxHashMap<Symbol, TypeId>,
@@ -1457,10 +1597,9 @@ impl super::FaberCodegen<'_> {
         )
     }
 
-    /// Canonical fallback for presentation-absent sites: the long
-    /// `tensor<f32, [2, 2]>` surface re-parses in every locale. Authored
-    /// `tf32[2, 2]` roots render through `type_to_faber_at` from their
-    /// recorded form instead; this helper is never that path.
+    /// Render a canonical tensor-family head when no authored form is available for the occurrence.
+    /// The head and extent markers use the supplied surface; the element is recursively canonical.
+    /// Authored fused roots instead go through `type_to_faber_at`, preserving their retained level.
     fn format_tensor_family_type(
         &self,
         kind: TensorFamilyKind,
@@ -1474,7 +1613,10 @@ impl super::FaberCodegen<'_> {
     }
 }
 
-/// Canonical ratio field order: sorted by label spelling.
+/// Copy record fields in lexicographic label-spelling order, not interner allocation order.
+/// Empty input yields an empty vector; every symbol must belong to `interner` or resolution panics.
+/// Sorting here keeps canonical output independent of hash-map iteration and leaves authored order
+/// to the separate form renderer.
 fn sorted_record_fields(
     fields: &FxHashMap<Symbol, TypeId>,
     interner: &Interner,
@@ -1499,7 +1641,8 @@ fn fused_with_figura(prefix: &str, marker: &str, figura: &str) -> String {
     }
 }
 
-/// Fail-closed error for a present-but-malformed authored type form.
+/// Construct a malformed-form error carrying the stable `malformed_authored_type_form` issue.
+/// This does not emit a diagnostic or mutate the generator; the enclosing emitter owns refusal.
 fn malformed_type_form(message: String) -> CodegenError {
     CodegenError {
         message,
