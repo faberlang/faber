@@ -1,10 +1,20 @@
-//! Reject unsupported live `tuus.cursor()` value escapes before codegen.
+//! Context-sensitive admission of directly recognized live `tuus` cursors.
 //!
-//! Boundary: post-typecheck HIR pass. Walks HIR to prohibit live cursor
-//! values from escaping their declaring scope via return, call arguments,
-//! struct fields, aggregate literals, conversion, copy, or reassignment.
-//! The only permitted expression use is `itera ex <cursor>`. Collect
-//! produces the live-cursor set; this pass enforces its confinement.
+//! After typechecking, `analyze` reads HIR with its matching resolver, type
+//! arena, and interner. The `live_tuus_cursor` queries recognize canonical
+//! `tuus<T>.cursor()` calls and collect directly initialized local `DefId`s;
+//! this module checks their uses, not cursor construction or runtime validity.
+//! The provenance map is module-wide and transient, not a lexical liveness or
+//! transitive alias analysis. Missing builtin/type facts can prevent recognition,
+//! so this pass does not replace typecheck or certify arbitrary wrapped values.
+//!
+//! Direct calls are admitted in local-initializer and `Itera` source contexts;
+//! bound cursor paths are admitted only in the latter. Other recognized uses
+//! accumulate `TypeMismatch` errors with context-specific issue arguments.
+//! Assignment checks may add whole-expression errors as well as child errors;
+//! findings are not deduplicated. The coordinator accumulates these refusals
+//! before linting and output qualification. Inputs remain unchanged, no side
+//! table is exported, and no files, processes, or runtime cursors are created.
 
 use crate::live_tuus_cursor::{collect_live_tuus_cursor_locals, tuus_cursor_method_payload};
 use crate::{Resolver, SemanticError, SemanticErrorKind, TypeId, TypeTable};
@@ -25,12 +35,31 @@ const ISSUE_CONVERSIO: &str = "live_tuus_cursor_conversio";
 const ISSUE_DIRECT_INITIALIZER: &str = "live_tuus_cursor_direct_initializer";
 const ISSUE_VALUE: &str = "live_tuus_cursor_value";
 
-/// Check that live `tuus` cursors do not escape their declaring scope.
+/// Reject unsupported uses of direct `tuus.cursor()` calls and their bound locals.
+///
+/// All inputs must describe one lowered/typechecked module with valid IDs and
+/// canonical method spellings. Recognition uses the resolver's builtin `tuus`
+/// identity and the receiver's exact applied type shape; aliases/access wrappers
+/// are not normalized by the provenance query. A missing builtin disables direct
+/// recognition and yields no collected cursor locals, not an analysis error.
+///
+/// The check is structural, including unreachable subtrees. Context overrides
+/// distinguish local initialization, iteration sources, calls, returns, stores,
+/// aggregate elements, and conversion sources; default walker descent inherits
+/// the current context rather than establishing a general dataflow proof.
+/// `Ok(())` means no recognized use was refused, not that typing or all possible
+/// cursor-escape analyses succeeded. No input or persistent provenance table is changed.
 ///
 /// # Errors
 ///
-/// Returns [`SemanticError`]s when a live cursor escapes via direct
-/// initializer, value extraction, or unsupported conversion.
+/// Returns all accumulated `TypeMismatch` findings for recognized unsupported
+/// contexts, copying/reassigning bound cursors, and storing cursors in aggregates.
+/// Each carries a `live_tuus_cursor_*` issue and offending span; overlapping or
+/// duplicate findings can occur when both a store and its children are checked.
+///
+/// # Panics
+///
+/// Panics if a traversed type ID or resolved method symbol is out of bounds.
 pub fn analyze(
     hir: &HirModule,
     resolver: &Resolver,
@@ -61,20 +90,27 @@ pub fn analyze(
     }
 }
 
+/// Provenance and inherited use context for one read-only module traversal.
 struct LiveTuusCursorEscapeChecker<'a> {
+    /// Registered builtin identity; `None` disables direct-call recognition.
     tuus_def_id: Option<DefId>,
+    /// Direct local bindings mapped to payload types, not cursor wrapper types.
+    /// Only key membership is needed by this checker; the map does not expire.
     live_locals: FxHashMap<DefId, TypeId>,
     interner: &'a Interner,
     types: &'a TypeTable,
     errors: Vec<SemanticError>,
+    /// Innermost override wins; traversal starts with ordinary value context.
     context_stack: Vec<EscapeContext>,
 }
 
 impl LiveTuusCursorEscapeChecker<'_> {
+    /// Resolve canonical method identity with the input module's interner.
     fn resolve_symbol(&self, symbol: radix_lexer::Symbol) -> &str {
         self.interner.resolve(symbol)
     }
 
+    /// Treat an empty stack defensively as a value use, which grants no exception.
     fn current_context(&self) -> EscapeContext {
         *self.context_stack.last().unwrap_or(&EscapeContext::Value)
     }
@@ -87,6 +123,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         self.context_stack.pop();
     }
 
+    /// Restore the enclosing context after a child traversal on normal return.
     fn with_context<F>(&mut self, context: EscapeContext, visit: F)
     where
         F: FnOnce(&mut Self),
@@ -96,6 +133,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         self.pop_context();
     }
 
+    /// Reuse the shared exact-shape recognizer rather than matching spelling alone.
     fn is_tuus_cursor_method(&self, expr: &HirExpression) -> bool {
         tuus_cursor_method_payload(
             expr,
@@ -106,6 +144,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         .is_some()
     }
 
+    /// Only a direct path into the precollected map is a bound-cursor match.
     fn is_live_local_path(&self, expr: &HirExpression) -> bool {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return false;
@@ -113,6 +152,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         self.live_locals.contains_key(def_id)
     }
 
+    /// Check the inherited use before descending, without pruning rejected subtrees.
     fn check_expr_escape(&mut self, expr: &HirExpression) {
         let context = self.current_context();
 
@@ -131,6 +171,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         }
     }
 
+    /// Unclassified direct-call uses get the direct-initializer refusal identity.
     fn issue_for_tuus_cursor_escape(context: EscapeContext) -> &'static str {
         match context {
             EscapeContext::CallArg => ISSUE_CALL_ARG,
@@ -141,6 +182,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         }
     }
 
+    /// Bound paths distinguish copying/storage contexts from ordinary value extraction.
     fn issue_for_bound_cursor_escape(context: EscapeContext) -> &'static str {
         match context {
             EscapeContext::CallArg => ISSUE_CALL_ARG,
@@ -152,6 +194,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
         }
     }
 
+    /// Keep one structured finding per witness; callers may receive overlapping spans.
     fn error(&mut self, issue: &str, span: radix_lexer::Span) {
         self.errors.push(
             SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
@@ -165,6 +208,8 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
         for stmt in &block.statements {
             self.visit_stmt(stmt);
         }
+        // A block tail yields a value even when its enclosing expression was
+        // an iteration source or initializer; do not inherit that exception.
         if let Some(expr) = &block.expr {
             self.with_context(EscapeContext::Value, |checker| checker.visit_expr(expr));
         }
@@ -186,6 +231,8 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
     }
 
     fn visit_local(&mut self, local: &HirLocal) {
+        // Binding a cursor path is a copy, not a new direct cursor constructor.
+        // Continue checking so the unsupported value use also remains visible.
         if let Some(init) = &local.init {
             if self.is_live_local_path(init) {
                 self.error(ISSUE_COPY, init.span);
@@ -277,6 +324,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
                 ..
             } => {
                 self.visit_def(*def_id, *name);
+                // The exception belongs to the source, never the loop body.
                 self.with_context(EscapeContext::IteraSource, |checker| {
                     checker.visit_expr(iter);
                 });
@@ -348,19 +396,28 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
     }
 }
 
+/// Use categories select diagnostics and the two explicit admission exceptions.
+/// Default walker branches inherit the current category; this is not a CFG state.
 #[derive(Clone, Copy)]
 enum EscapeContext {
+    /// Ordinary value use, including block tails and store right-hand sides.
     Value,
+    /// An expression evaluated for effect; it grants no cursor-use exception.
     Stmt,
+    /// The operand of an ordinary `Redde` statement.
     Return,
+    /// A value argument to a function or method call, excluding its receiver.
     CallArg,
+    /// A store destination; bound cursor names cannot be reassigned.
     AssignTarget,
+    /// An explicitly initialized struct or conversion-object field.
     StructField,
+    /// The source operand of an explicit conversion.
     Conversio,
-    /// `itera ex <live cursor>` — the only allowed expression use of a bound cursor.
+    /// The source of an `Itera` expression; iteration-kind validity belongs to typing.
     IteraSource,
-    /// `sit cursor<scrinium<T>> c ← t.cursor()` — the only allowed direct `tuus.cursor()` site.
+    /// A local initializer, where a direct cursor call is allowed but a bound path is not.
     LocalInit,
-    /// Array/tuple/scribe literal elements that would store a live cursor value.
+    /// Array/tuple elements, including spreads, that would embed a cursor value.
     AggregateElement,
 }
