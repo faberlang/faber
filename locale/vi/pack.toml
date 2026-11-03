@@ -2033,6 +2033,10 @@ help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầ
 message = "các shape index không tương thích"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "extent tensor lúc chạy không thể khớp với extent cố định của tham số lời gọi"
+help = "khai báo hàm được gọi với tham số generic `<size N>` và dùng `tf32[N]`, hoặc truyền tensor có extent dạng literal như `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "cast không hợp lệ"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"

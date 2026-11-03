@@ -1,14 +1,18 @@
 //! Contract-target admission and the analyzed-HIR-to-MIR metadata bridge for EVM output.
 //!
 //! Semantic analysis owns marker validation and the supported field-free contract profile.
-//! This file assumes coherent analyzed HIR, resolver types, and interner, then prevents output
-//! consumers from ignoring a selected contract environment. Source re-emission and HIR artifact
-//! storage are allowed to preserve the marker without executing it.
+//! This file assumes coherent analyzed HIR, its type arena, and its interner, then prevents output
+//! consumers from ignoring a selected contract environment. Selection finds the first
+//! compiler-owned marker, not proof of valid placement or payload; semantic validation must
+//! precede it. Source re-emission and HIR artifact storage may preserve the marker without
+//! executing it.
 //!
 //! With `mir-evm`, method selectors are resolved before MIR lowering from source names and
 //! parameter types. After lowering, source `DefId` values join those methods to exactly one
 //! validated MIR function each, with a consistent receiver for the selected class. The driver
 //! in `mod.rs` passes this metadata to its EVM output route; bytecode generation lives elsewhere.
+//! Admission gates are available independently of `mir-evm`, so an unavailable backend is not
+//! permission for another consumer to ignore the environment.
 //!
 //! Mismatches return structured codegen errors or boxed diagnostics, never a fallback target.
 //! No files are written, processes launched, or diagnostics printed here. Target admission alone
@@ -26,8 +30,13 @@ use crate::diagnostics::DiagnosticArg;
 /// rather than execute the environment. This does not test availability or mutate the analysis.
 ///
 /// # Errors
-/// Returns `PKG001.contract_target_mismatch` when the consumer cannot honor
-/// the annotated class's required execution environment.
+/// Returns a boxed codegen-phase error with code `PKG001`, issue `contract_target_mismatch`,
+/// and `required = evm` / `target` arguments when the consumer cannot honor the environment.
+/// The selected item's span is retained, but file/line/snippet context is absent: callers must
+/// attach the originating module's display filename before reporting a cross-file error.
+///
+/// # Panics
+/// Panics if selection encounters an annotation-family symbol outside the analysis interner.
 pub fn require_contract_execution_target(
     analysis: &AnalyzedModule,
     target: Target,
@@ -43,8 +52,13 @@ pub fn require_contract_execution_target(
 /// callers must already have run semantic marker/profile validation. No output or I/O occurs.
 ///
 /// # Errors
-/// Returns `PKG001.contract_target_mismatch` when the annotated class
-/// requires a contract environment.
+/// Returns a boxed `PKG001` codegen error with issue `contract_target_mismatch`, `required = evm`,
+/// and `target = consumer` when a contract is selected. The class span is retained without a
+/// filename or source-line context. `consumer` is diagnostic text, not parsed or validated as a
+/// target; even an empty string is carried as supplied.
+///
+/// # Panics
+/// Panics if selection encounters an annotation-family symbol outside the analysis interner.
 pub fn forbid_contract_environment(analysis: &AnalyzedModule, consumer: &str) -> Result<(), Box<crate::Diagnostic>> {
     reject_contract_environment(analysis, consumer).map_err(mismatch_diagnostic)
 }
@@ -102,8 +116,14 @@ pub(super) struct ContractMetadata {
 /// Resolve method ABI selectors from an already-validated contract profile.
 ///
 /// `None` means no selected contract. Private methods retain a row with no selector so internal
-/// calls still reach the backend. Refuses non-class selection, unsupported ABI parameter types,
-/// or duplicate four-byte selectors. It neither lowers HIR nor checks backend body support.
+/// calls still reach the backend. Public-method signatures use the source name and canonical ABI
+/// names for explicit parameters only; the return type and implicit receiver do not enter the
+/// selector. Declaration order is retained, not selector-sorted. Refuses non-class selection,
+/// unsupported ABI parameter types, or duplicate four-byte selectors, including collisions
+/// between different signatures. It neither lowers HIR nor checks backend body support.
+///
+/// `analysis.types` and `analysis.interner` must own the method's IDs and symbols. Invalid arena
+/// handles may panic through lookup rather than produce a contract-profile diagnostic.
 #[cfg(feature = "mir-evm")]
 pub(super) fn resolve_metadata(analysis: &AnalyzedModule) -> Result<Option<ContractMetadata>, SpannedCodegenError> {
     use crate::hir::HirItemKind;
@@ -149,7 +169,10 @@ pub(super) fn resolve_metadata(analysis: &AnalyzedModule) -> Result<Option<Contr
 /// function with that source ID and a first parameter whose semantic type is the selected class.
 /// All receiver `MirType` values must agree, including layout; an empty method set is refused.
 /// The result retains method order and exposes only selector-bearing methods as external entries.
-/// Missing/ambiguous functions and receiver mismatches return span-less structured refusals.
+/// It checks receiver identity, not the field-free profile or the methods' full ABI/body support;
+/// those remain semantic/backend obligations. The MIR validation context must own the receiver's
+/// semantic type ID. Missing/ambiguous functions and receiver mismatches return span-less
+/// structured refusals; invalid type IDs can instead panic through arena lookup.
 #[cfg(feature = "mir-evm")]
 pub(super) fn lower_metadata(
     metadata: Option<ContractMetadata>,
@@ -169,6 +192,8 @@ pub(super) fn lower_metadata(
         let function = matching
             .next()
             .ok_or_else(|| refusal("method_mir_missing"))?;
+        // Matching by source identity must be unique. Taking the first specialization would
+        // bind a selector to an arbitrary body; contract-profile validation forbids generics.
         if matching.next().is_some() {
             return Err(refusal("method_mir_ambiguous"));
         }
@@ -181,6 +206,8 @@ pub(super) fn lower_metadata(
         {
             return Err(refusal("method_receiver_identity"));
         }
+        // The backend receives one receiver type for the whole contract. Semantic class
+        // identity alone is insufficient if two lowered methods carry different layout IDs.
         if receiver_ty.is_some_and(|previous| previous != receiver) {
             return Err(refusal("method_receiver_type_mismatch"));
         }
@@ -195,6 +222,8 @@ pub(super) fn lower_metadata(
 }
 
 /// Represent unsupported contract shapes with named reason/target facts and no invented span.
+/// `reason` is the fine-grained refusal identity; `shape = contract` identifies this bridge
+/// rather than a particular unsupported MIR instruction.
 #[cfg(feature = "mir-evm")]
 fn refusal(reason: &str) -> SpannedCodegenError {
     codegen::CodegenError {
@@ -212,6 +241,8 @@ fn refusal(reason: &str) -> SpannedCodegenError {
 /// Preserve the backend issue and shape as named refusal facts.
 ///
 /// The caller adds source context when reporting this codegen error; this adapter performs no I/O.
+/// The outer issue is always `evm_unsupported`; the backend's issue becomes `reason`, while its
+/// shape is retained separately. It does not attach `CODEGEN001` or choose a source span.
 #[cfg(feature = "mir-evm")]
 pub(super) fn backend_error(error: radix_mir_evm::EvmError) -> codegen::CodegenError {
     codegen::CodegenError {

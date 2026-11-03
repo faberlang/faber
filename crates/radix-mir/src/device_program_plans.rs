@@ -1,40 +1,36 @@
-//! Typed device-program plan mapping, carried-fact agreement, and launch
-//! descriptors.
+//! Typed kernel-plan derivation, carried-fact agreement, and host-facing launch descriptors.
 //!
-//! This module is the fail-closed `MirCollectionOp` →
-//! [`crate::kernel_plan::CollectionKernelPlan`] bridge, and the projection
-//! from a built [`crate::device_program::DeviceProgram`] to the typed facts
-//! hosts launch with:
+//! This module connects MIR bodies and ABI contracts to the algorithmic records in
+//! [`crate::kernel_plan`], then projects assembled [`crate::device_program::DeviceProgram`]
+//! records into launch and executor-plan data. It does not emit kernel source or execute work.
+//! [`crate::kernel_decomposition`] splits bodies that cannot be represented by one recipe;
+//! [`crate::device_program`] owns program construction and cross-launch consistency.
 //!
-//! - `mapping.rs`: map a collection intrinsic plus the resolved dispatch
-//!   contract onto the closed recipe set, and scan a whole kernel function
-//!   for the single plan it carries.
-//! - `recipes.rs`: classify collection ops — recipe op, pointwise transform
-//!   covered by the generic elementwise body, or unplannable.
-//! - `subchain_resolution.rs` / `subchain_signatures.rs`: re-derive the plan
-//!   and build the kernel signature for a (possibly decomposed) subchain
-//!   from the same typed facts a whole-function kernel uses.
-//! - `carried_facts.rs`: cross-check a carried program's plans and resource
-//!   lists against the plan and signature re-derived from the kernel
-//!   function's typed facts.
-//! - `launch.rs`: derive backend-neutral launch descriptors, the recipe
-//!   family tag, and the additive executor-plan sections (library
-//!   selections, runtime allocation/view bindings, speculative-verification
-//!   records).
+//! Plan derivation expects validated MIR functions, their matching ABI signatures and validation
+//! context, and resolved collection-operation contracts where applicable. Function, local, and
+//! type handles must belong to those inputs; a bare `MirFunction` does not carry a validation
+//! proof. Results are plans, signatures, agreement predicates, or owned descriptors. Resource
+//! binding keys are `(group, binding)` pairs within one kernel, not cross-kernel buffer identity.
 //!
-//! Boundary: input is validated MIR — a `MirFunction`, its
-//! `MirKernelSignature`, and `MirCollectionOp` calls — plus the resolved
-//! `CollectionOpContract` from `crate::abi`; output is typed plans,
-//! signatures, descriptors, and error values. Nothing here reads or emits
-//! text, touches files, or launches tools; every decision comes from typed
-//! facts, never from emitted source.
+//! Unsupported operations, incompatible shapes, and conflicting recipes return
+//! [`PlanMappingError`], not an elementwise fallback. A successful whole-function scan can return
+//! `None` when the caller selects an elementwise or structural plan separately. Agreement
+//! predicates compare selected carried facts only; they do not replace program validation or
+//! prove target-library availability. Descriptor producers likewise rely on caller admission;
+//! dedicated validators check their versioned sections and per-output coverage.
 //!
-//! Failure policy: an op with no recipe is a typed [`PlanMappingError`],
-//! never a silent `CollectionKernelPlan::Elementwise` floor — elementwise is
-//! decided by the function-level scan over the body's complete op set, not
-//! by falling back. Mixed-recipe bodies are split before planning by
-//! [`crate::kernel_decomposition::decompose_kernel_function`]; they are not
-//! merged here.
+//! All work is in memory. Errors and disagreements are returned to callers for diagnostic
+//! conversion; no files, processes, device-storage allocations, or device submissions are involved.
+//!
+//! # Source map
+//!
+//! - `mapping.rs` resolves whole-function plans and individual recipe operations; `recipes.rs`
+//!   owns operation admission and classification.
+//! - `subchain_resolution.rs` and `subchain_signatures.rs` recover a decomposed slice's plan and
+//!   binding surface using its source function as the cross-slice read context.
+//! - `carried_facts.rs` checks copies of plans and resources against freshly derived facts.
+//! - `launch.rs` projects kernels into descriptors and versioned executor-plan sections, including
+//!   library selections, allocation/view bindings, and speculative-verification records.
 
 use crate::abi::MirAbiError;
 use std::fmt;
@@ -49,35 +45,53 @@ mod recipes;
 mod subchain_resolution;
 mod subchain_signatures;
 
+/// Agreement checks for carried plans and resource lists against re-derived kernel facts.
 pub use self::carried_facts::*;
+/// Launch descriptors, executor-plan records, and their bounded consistency checks.
 pub use self::launch::*;
+/// Whole-function and single-operation recipe derivation from typed MIR and ABI contracts.
 pub use self::mapping::*;
+/// Collection-operation admission and recipe-family classification.
 pub use self::recipes::*;
+/// Plan resolution and operand-shape readers for decomposition subchains.
 pub use self::subchain_resolution::*;
+/// Plan-shaped and emission-shaped ABI signatures for decomposition subchains.
 pub use self::subchain_signatures::*;
 
-/// A typed plan-mapping failure (contract resolution, operand shapes, or a
-/// recipe mismatch). Carries a stable message; the emitters map it onto their
-/// own fail-closed diagnostics.
+/// A refusal to derive a plan or signature from the supplied typed kernel facts.
 ///
-/// The message is a compiler-facing detail string, not a localized
-/// diagnostic: callers wrap it in the error surface their consumer sees.
+/// Causes include unresolved contracts, incompatible operand shapes, unsupported operations,
+/// resource-capacity limits, and conflicting recipes. Callers choose their own diagnostic category
+/// and preserve the explanatory text as context. Producers may attach named facts so consumers can
+/// distinguish rejection causes without parsing that text. No partial plan is retained and no
+/// diagnostic is emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanMappingError {
-    /// Human-readable failure detail (compiler-facing, not localized).
+    /// Compiler-facing failure detail, not localized; empty text is allowed and displayed as-is.
     pub message: String,
+    /// Optional machine-readable facts, such as an issue, reason, or resource limit.
+    pub args: Vec<(&'static str, String)>,
 }
 
 impl PlanMappingError {
-    /// Wrap a detail message as a plan-mapping failure.
+    /// Own a caller-supplied detail without interpreting, localizing, or reporting it.
     pub(crate) fn mapping(shape: impl Into<String>) -> Self {
         Self {
             message: shape.into(),
+            args: Vec::new(),
         }
+    }
+
+    /// Attach a machine-readable fact without changing the displayed detail.
+    #[must_use]
+    pub(crate) fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.args.push((name, value.into()));
+        self
     }
 }
 
 impl fmt::Display for PlanMappingError {
+    /// Write the detail verbatim; formatting does not add a diagnostic category or context.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.message)
     }
@@ -85,9 +99,9 @@ impl fmt::Display for PlanMappingError {
 
 impl std::error::Error for PlanMappingError {}
 
-/// An ABI contract failure is already a plan-mapping failure: both surfaces
-/// are fail-closed string-detail errors, so the detail is carried verbatim.
+/// Preserve an ABI refusal's detail when exposing it through the plan-mapping boundary.
 impl From<MirAbiError> for PlanMappingError {
+    /// Move the ABI message unchanged; the conversion adds no structured cause chain.
     fn from(error: MirAbiError) -> Self {
         Self::mapping(error.message)
     }

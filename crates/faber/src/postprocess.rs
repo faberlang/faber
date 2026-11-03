@@ -9,8 +9,10 @@
 //! Rewriting is best effort: tool failures warn on stderr and retain the last successful source.
 //! Direct formatter/linter APIs instead return errors. Tools use literal argv and the ambient
 //! environment/configuration, not a shell or sandbox; Rust linting creates a temporary Cargo
-//! project. Artifact writers create parents and overwrite without rollback, exiting on I/O
-//! failure except for broken pipes. Binary EVM output has a separate verbatim write path.
+//! project. Tool execution has no deadline or output bound and may block; best effort describes
+//! error recovery, not a time limit. Artifact writers create parents and overwrite without
+//! rollback, exiting on I/O failure except for broken pipes. Binary EVM output has a separate
+//! verbatim write path.
 //!
 //! Diagnostic helpers write stderr without changing diagnostic severity or choosing a command's
 //! final exit status. Locale-note suppression may read current source files. Expanded rendering
@@ -33,7 +35,9 @@ use std::{fs, io};
 /// formatting, rather than restoring the original input. With both flags false the input is
 /// returned untouched. Tool output is not semantically validated; the eslint fallback only
 /// validates its JSON wrapper before using the replacement. A successful empty replacement is
-/// accepted, so these flags must not be treated as a fail-closed artifact check.
+/// accepted, so these flags must not be treated as a fail-closed artifact check. `target` must
+/// identify the source's actual language; no source/target consistency or backend-availability
+/// check occurs here. A tool can block indefinitely even though reported failures are nonfatal.
 #[must_use]
 pub fn postprocess_code(mut code: String, target: Target, format: bool, linter: bool) -> String {
     if format {
@@ -166,7 +170,9 @@ pub(crate) fn render_normal(
 /// Writes stderr in input order. Normal mode uses compact identities, except package refusals
 /// whose issue can be rendered with the supplied diagnostic locale pack. `None` uses the shared
 /// renderer without a pack; no rendering locale is selected from the environment or package.
-/// Footer eligibility independently consults embedded English diagnostic help.
+/// Footer eligibility independently consults embedded English diagnostic help. This does not
+/// choose a final exit status or apply a warning policy. Callers that need LOCALE002 suppression
+/// must do it before printing; this function neither filters nor deduplicates its input.
 ///
 /// Expanded mode renders the batch, then considers its first error for an explain footer. At
 /// most one footer is printed per process, not per invocation. An empty batch prints nothing.
@@ -251,6 +257,8 @@ pub fn print_diagnostics_or_compact(
         .cloned()
         .partition(|diag| package_refusal_without_row(diag, diagnostics_locale_pack));
     print_diagnostics(&expanded, mode, diagnostics_locale_pack);
+    // Write rowless refusals separately rather than rendering their coded identity twice. Their
+    // relative order is retained, but they move after the expanded batch and its optional footer.
     compact(&message_only);
 }
 
@@ -349,6 +357,7 @@ fn write_artifact_contents(path: &Path, contents: impl AsRef<[u8]>) {
 ///
 /// Returns a string for spawn, stdin, wait, or nonzero-exit failure. TypeScript discards the
 /// prettier error before trying Deno, so only the fallback's error is returned if both fail.
+/// Tool stderr on success is discarded, and there is no timeout or output-size limit.
 pub fn format_generated_code(target: Target, code: &str) -> Result<String, String> {
     match target {
         Target::HirRust => run_formatter("rustfmt", &["--edition", "2021"], code),

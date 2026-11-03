@@ -1,16 +1,20 @@
 //! Backend-neutral obligation identity for aspect verification.
 //!
-//! A [`HirAspectObligationId`] names one verification obligation: the aspect
-//! kind, the HIR node that produced it (when there is one), and an ordinal
-//! that keeps multiple obligations from the same node distinct. Coverage
-//! summaries key check results by this identity. Everything here is plain
-//! data with no behavior.
+//! Coverage uses [`HirAspectObligationId`] to distinguish records from one sorted aspect report;
+//! its ordinal is an index among all records, not only those sent to a checker. IDs require the
+//! same report and HIR identity namespace to remain meaningful. No allocator or validation enforces
+//! uniqueness for caller-built values, and these IDs are not persistent compilation identities.
+//!
+//! [`HirAspectObligation`] can carry an ID beside its source record, but the current verifier API
+//! takes a whole report and returns positional results instead. Recognition belongs to `report`,
+//! checking to `verifier`, and ID assignment during summarization to `coverage`. This file defines
+//! only owned data: it emits no diagnostics and performs no I/O.
 
 use crate::hir::HirId;
 
 use super::{HirAspectKind, HirAspectRecord};
 
-/// Uniquely identifies one verification obligation.
+/// Identifies one verification obligation within a particular report.
 ///
 /// Combines the aspect kind, the originating HIR node (if any), and an
 /// explicit ordinal so that multiple obligations from the same node remain
@@ -23,10 +27,12 @@ use super::{HirAspectKind, HirAspectRecord};
 pub struct HirAspectObligationId {
     /// Which aspect this obligation discharges.
     pub aspect: HirAspectKind,
-    /// HIR node that produced the obligation, or `None` when the obligation
-    /// summarizes the whole program instead of one node.
+    /// Originating node in that report's HIR namespace, or `None` when no
+    /// individual node applies (for example, a program-level summary).
     pub node_id: Option<HirId>,
-    /// Distinguishes multiple obligations raised from the same node.
+    /// Zero-based position among all sorted report records, including skipped
+    /// and not-proven records. Recognized obligations can therefore have gaps
+    /// in their ordinals; this is not a per-node counter.
     pub ordinal: usize,
 }
 
@@ -42,16 +48,18 @@ pub enum HirAspectBackendKind {
 
 /// A typed view of an emit-ready verification record.
 ///
-/// Wraps a report record together with its assigned obligation identity so
-/// that backends can consume it without re-deriving the identity from
-/// report structure. The in-tree Lean checker returns its results in report
-/// order instead of consuming these pairs, so the type currently has no
-/// in-tree producer; it is the intended hand-off shape for per-obligation
-/// backend dispatch.
+/// Wraps a recognized report record together with its assigned identity.
+/// Callers must keep `id.aspect` and `id.node_id` consistent with `record`,
+/// and assign `id.ordinal` in the originating report; public fields enforce
+/// none of these relationships. No HIR arenas are borrowed by this carrier.
+/// The in-tree Lean checker consumes reports rather than these pairs and
+/// returns positional results; coverage derives its own IDs from that report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirAspectObligation {
     /// Identity under which a backend should discharge the obligation.
     pub id: HirAspectObligationId,
-    /// The recognized record the obligation was derived from.
+    /// The recognized record the obligation was derived from, including any
+    /// proof-model detail. The caller must supply `Recognized` record kind;
+    /// wrapping a record does not make it checker-ready.
     pub record: HirAspectRecord,
 }

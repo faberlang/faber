@@ -1,41 +1,35 @@
-//! Calls inside a `filum` body (or a reduction term), seen through.
+//! Call-body analysis and alias-effect scanning for lane independence.
 //!
-//! Device lowering inlines a kernel called from a kernel — one body, one
-//! lane — so the proof analyses such a callee as if its body stood at the
-//! call site. The callee's tensor parameters take the storage of the call's
-//! arguments, its coordinate parameters take the arguments' coordinates, and
-//! its body meets the rules of the enclosing body unchanged. A call whose
-//! callee is itself a foreign value (a selectively imported target binding,
-//! or a method of one) is a host effect and declines as
-//! `foreign_call_effect`; a call to anything else keeps the
-//! `unproved_call_effect` decline.
+//! The parent `filum_independence` pass supplies typed HIR, its matching type arena and interner,
+//! and flow-insensitive `Aliases`. This file builds a module-local helper index and analyzes
+//! eligible calls as if the callee body occurred at the call site; it does not rewrite or inline
+//! HIR. Tensor parameter roots and affine parameter coordinates map into the original caller's
+//! terms, including through nested helper frames. All definition IDs retain their module scope.
 //!
-//! The inlinable callees are the module's `@ nucleum` functions and instance
-//! methods (`fragment`s and entry kernels, public or private), synchronous,
-//! with `⇥ text` the only error channel they may declare. Their host-freedom
-//! is the kernel legality pass's verdict, which runs after this pass and is
-//! not consulted: this pass needs no more than its own rules, because every
-//! unproved effect in a callee body declines exactly as it would in the
-//! caller.
+//! Helpers are synchronous, non-streaming `@ nucleum` functions or struct methods with bodies,
+//! regardless of visibility or entry/fragment role. This eligibility test does not prove kernel
+//! legality or validate an error channel. The parent coordinator runs that separate legality
+//! check later. Foreign `ignotum` callees, opaque calls, runtime-dispatched methods, recursion,
+//! unsupported argument binding, and excessive inline depth produce named refusals rather than
+//! supplying missing proof evidence. Declines accumulate in `BodyProof::errors`; accesses remain
+//! in its temporary access table for the parent's storage/coordinate checks.
 //!
-//! A method call resolves statically: the receiver's type names one class
-//! (genus have no inheritance), and the class and method name name one method.
-//! A receiver typed by a contract or a type parameter is dispatched at run
-//! time, so it declines by name (`dynamic_dispatch`). Inside a method body
-//! `ego` is the class's own definition, and a tensor-typed instance field is
-//! storage with a root of its own (the field's definition); a call maps `ego`
-//! to the receiver's storage and each such field to the storage the receiver
-//! holds in that field. Overlap is then judged on the mapped roots like any
-//! other access. The call-site borrow rule checks the arguments of a
-//! user-method call by their places, so it catches two arguments spelled as
-//! the same tensor. It cannot see that an argument and the receiver's field
-//! name one storage when the receiver holds that argument, so a method call
-//! also declines when two roots it receives, one of them writable, name the
-//! same storage (`overlapping_call_arguments`). This pass is the sole owner of
-//! the receiver-field spelling.
+//! Methods resolve by receiver struct and method name. A method frame maps `ego` and tensor
+//! instance-field roots to the receiver and its held storage. Root overlap is checked explicitly
+//! because a receiver field and a spelled argument can reach the same tensor even when their
+//! source places differ. This is a conservative root test, not a proof of disjoint subviews.
 //!
-//! This file also owns the scan that bounds what a call outside a `filum`
-//! body can disturb in the alias facts.
+//! Standalone reduction and scan terms reuse the call analysis with their own binders and locals
+//! as the owned set; the typechecker owns the rest of each term's effect rules. Outside lane
+//! bodies, `EffectScan` instead identifies argument storage that a named call may disturb, or
+//! marks opaque effects that invalidate whole-body alias trust. Helper inertness means only
+//! preservation of alias facts, not absence of element writes or other device effects.
+//!
+//! Call/access collection requires an active loop context, supplied by the parent lane proof or
+//! by the synthetic reduction-term context here. These routines update temporary proof state,
+//! diagnostics, and the parent's coordinate-work instrumentation, with no file access or process
+//! execution. Exit-statement rules live in `ends.rs`; final lane admission and alias propagation
+//! remain in the parent module.
 
 use super::{
     Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Storage, coordinate,
@@ -51,9 +45,9 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol};
 
-/// Deepest chain of helper calls analysed as inlined. The device lowering
-/// inlines unconditionally for now; a chain past this bound is declined by
-/// name (`inline_depth_exceeded`) rather than analysed without limit.
+/// Maximum number of simultaneously active helper frames in this proof.
+/// A call that would exceed this depth reports `inline_depth_exceeded`;
+/// this bound does not prescribe a backend's inlining policy.
 pub(super) const MAX_INLINE_DEPTH: usize = 8;
 
 /// The issue a reduction term reports: the filum issue is about loops.
@@ -96,9 +90,17 @@ pub(super) struct Module<'a> {
 }
 
 impl<'a> Module<'a> {
-    /// Index every inlinable callee of the module: each function item and
-    /// each struct method gets its alias equations and owned-def set built
-    /// once, then inertness is settled over the helper call graph.
+    /// Index eligible function items and struct methods from one typed module.
+    ///
+    /// HIR, `types`, and `interner` must share an analysis. Each helper borrows its
+    /// body and owns its per-parameter alias equations and owned-def set. Method
+    /// lookup also indexes non-helper methods so resolution can refuse them.
+    /// Inertness is settled over direct helper calls before the table is returned;
+    /// a module without eligible bodies yields an empty helper map. No HIR changes.
+    ///
+    /// # Panics
+    ///
+    /// May panic if a visited type or symbol ID is out of bounds in its arena.
     pub(super) fn build(hir: &'a HirModule, types: &TypeTable, interner: &Interner) -> Self {
         let mut helpers = FxHashMap::default();
         let mut methods = FxHashMap::default();
@@ -169,7 +171,9 @@ impl<'a> Module<'a> {
             .map_or(Resolved::Opaque, |helper| Resolved::Helper(def, helper))
     }
 
-    /// A call to `def` leaves the alias facts of its caller as they were.
+    /// Whether this module proved that `def` preserves caller alias facts.
+    /// Missing definitions return `false`; `true` still permits tensor-element
+    /// writes, which do not change which storage an alias denotes.
     pub(super) fn is_inert(&self, def: DefId) -> bool {
         self.helpers.get(&def).is_some_and(|helper| helper.inert)
     }
@@ -177,6 +181,7 @@ impl<'a> Module<'a> {
 
 /// How a method call resolves.
 enum Resolved<'m, 'a> {
+    /// A module-local eligible body, borrowed together with its definition identity.
     Helper(DefId, &'m Helper<'a>),
     /// Dispatched on a contract or a type parameter: no one body to look through.
     Dynamic,
@@ -376,11 +381,13 @@ impl HirVisitor for Reach<'_> {
     }
 }
 
-/// Whether a callable is a kernel the device lowering inlines: `@ nucleum`
-/// (fragment or entry, public or private) and synchronous. A kernel may
-/// declare `⇥ text`: its failure follows the lane body's own recovery rules,
-/// and kernel legality admits no handler, so the error channel stays within
-/// what a lane can do.
+/// Whether the callable's role and posture permit call-body analysis.
+///
+/// Requires a `nucleum` role and rejects both legacy async/generator flags and
+/// async/stream postures. Visibility, body presence, parameter types, and error
+/// channels are not checked here: `add_helper` requires a body, and typechecking
+/// and kernel legality retain their own obligations. This predicate is also
+/// reused by typechecking's callable collection; it is not a device-safety proof.
 pub(crate) fn is_inlinable_kernel(function: &HirFunction) -> bool {
     function.nucleum_role().is_some()
         && !function.is_async
@@ -430,7 +437,12 @@ pub(super) struct Frame<'a> {
 }
 
 impl<'a> BodyProof<'a> {
-    /// A proof cursor for one body, reporting declines under `issue`.
+    /// Create an empty proof cursor reporting declines under `issue`.
+    ///
+    /// Alias and helper tables must describe the same typed module and outlive
+    /// the cursor. No active loop is installed: the caller must populate `loops`
+    /// and `stack` before visiting accesses or inlining a helper. Frames, accesses,
+    /// and errors start empty; ordinary reads and argument visits start enabled.
     pub(super) fn new(
         aliases: &'a Aliases,
         module: &'a Module<'a>,
@@ -456,7 +468,9 @@ impl<'a> BodyProof<'a> {
         }
     }
 
-    /// The alias facts of the body the cursor is in.
+    /// Borrow the innermost helper's alias equations, or the original body's
+    /// equations when no call frame is active. These are callee-local facts;
+    /// `facts_of` performs the additional mapping back to caller roots.
     pub(super) fn current(&self) -> &'a Aliases {
         self.frames
             .last()
@@ -501,8 +515,10 @@ impl<'a> BodyProof<'a> {
         resolved
     }
 
-    /// A helper's coordinate in the terms of the loop; `None` when any
-    /// component is not provably the caller's coordinate.
+    /// Map coordinate components into the original loop's terms.
+    /// Returns `None` for an unmapped parameter, an unproved argument coordinate,
+    /// or checked arithmetic overflow. With no active frame the vector is unchanged;
+    /// an empty input succeeds as an empty vector even within a helper.
     pub(super) fn map_coords(&self, coords: Vec<Coordinate>) -> Option<Vec<Coordinate>> {
         let Some(frame) = self.frames.last() else {
             return Some(coords);
@@ -515,7 +531,13 @@ impl<'a> BodyProof<'a> {
 
     /// A call in a body under proof. A helper is analysed as inlined; a
     /// foreign callee is a host effect; any other callee is an unproved
-    /// effect.
+    /// effect. Declines are accumulated and children are still inspected.
+    /// The caller must have installed an active loop context and supply the
+    /// original call expression for refusal spans and fallback traversal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a successfully bound helper has no active loop context.
     pub(super) fn call(
         &mut self,
         expr: &HirExpression,
@@ -542,7 +564,13 @@ impl<'a> BodyProof<'a> {
 
     /// A method call in a body under proof. The receiver's type binds it to
     /// one method; that method is analysed as inlined with `ego` mapped to the
-    /// receiver. A call that binds to no kernel method is an unproved effect.
+    /// receiver. A call that binds to no kernel method is an unproved effect;
+    /// contract/type-parameter dispatch has the separate `dynamic_dispatch` reason.
+    /// The active-loop and original-expression requirements are the same as for `call`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a successfully bound helper has no active loop context.
     pub(super) fn method_call(
         &mut self,
         expr: &HirExpression,
@@ -727,8 +755,8 @@ impl<'a> BodyProof<'a> {
 
 /// Each coordinate with its frame parameters replaced by the argument's
 /// coordinate: `c · p + rest` becomes `c · (argument) + rest`, folding
-/// constants into the offset. A parameter whose argument is not a provable
-/// address declines.
+/// constants into the offset. Returns `None` for a missing coordinate binding
+/// or checked affine-arithmetic overflow; the enclosing proof decides the refusal.
 fn substitute(frame: &Frame<'_>, coord: Coordinate) -> Option<Coordinate> {
     let mut result = Coordinate::constant(coord.offset);
     for (variable, coefficient) in coord.terms {
@@ -742,9 +770,18 @@ fn substitute(frame: &Frame<'_>, coord: Coordinate) -> Option<Coordinate> {
 // Reduction terms
 // ---------------------------------------------------------------------------
 
-/// Helper calls inside the term of a reduction outside any `filum` body. The
-/// term is typechecked as a pure fold; a private kernel helper it calls must
-/// be proved to write nothing the reduction does not own.
+/// Check helper effects in reduction and scan terms outside lane bodies.
+///
+/// The typechecker must already have checked each term's own effect rules.
+/// `body`, `aliases`, `module`, `types`, and `interner` must share definition and
+/// arena identities. Each term gets its binders and locals as owned definitions;
+/// helper bodies may write only storage owned by that term. Lane bodies are left
+/// to the parent's loop proof, but their iteration sources are still visited.
+///
+/// Returns accumulated `reducta_body_effect` errors, including bounded-call
+/// refusals and `captured_mut_host` for unproved or non-owned helper writes.
+/// Empty output means this supplementary check found no refusal, not that all
+/// reduction typing or purity obligations have been checked here. No input changes.
 pub(super) fn reduction_term_errors(
     body: &HirBlock,
     aliases: &Aliases,
@@ -763,6 +800,7 @@ pub(super) fn reduction_term_errors(
     scan.errors
 }
 
+/// Finds standalone term bodies while avoiding lane bodies owned by the parent proof.
 struct ReductionTerms<'a> {
     /// Alias equations of the function whose body is scanned.
     aliases: &'a Aliases,
@@ -770,7 +808,7 @@ struct ReductionTerms<'a> {
     module: &'a Module<'a>,
     types: &'a TypeTable,
     interner: &'a Interner,
-    /// Refusals found, one per write outside the reduction's own defs.
+    /// Accumulated call-analysis refusals and writes outside a term's owned storage.
     errors: Vec<SemanticError>,
 }
 
@@ -903,24 +941,30 @@ impl HirVisitor for TermCalls<'_> {
 /// to a named function can reach only its arguments (and what they reach);
 /// any other effect is opaque and poisons the whole function.
 pub(super) struct EffectScan<'a> {
-    /// The module's helper table, for inertness of named callees; `None`
-    /// treats every call as opaque.
+    /// Optional helper table for the inert-call shortcut. With `None`, named
+    /// nonlocal calls still use argument reachability; none is proved inert here.
     module: Option<&'a Module<'a>>,
     types: &'a TypeTable,
     interner: &'a Interner,
     /// Params and locals of the analysed function: a call through one is a
     /// call through a closure value.
     locals: &'a FxHashSet<DefId>,
+    /// At least one effect cannot be bounded by named-call argument storage.
+    /// The parent folds this into whole-body alias uncertainty; it never clears.
     pub(super) opaque: bool,
-    /// Argument expressions of the named calls.
+    /// Cloned argument expressions of non-inert named calls, in visit order.
+    /// Empty does not imply safety when `opaque` is set; duplicates are retained.
     pub(super) calls: Vec<HirExpression>,
 }
 
 impl<'a> EffectScan<'a> {
-    /// A scan over one function body. `module` is `None` when the caller has
-    /// no helper table (the caller then treats every named call as opaque);
-    /// `locals` are the analysed function's params and locals, so a call
-    /// through one of them is known to be a closure value.
+    /// Create a scan with no effects recorded; the caller must visit the body.
+    ///
+    /// `locals` must contain the function's parameters and locals so calls through
+    /// those definitions are recognized as opaque function-value calls. `module`
+    /// optionally proves helper calls inert; omitting it disables only that shortcut.
+    /// Types and symbols must use the scanned body's arenas. The parent alias
+    /// builder currently skips the scan altogether when constructing helper facts.
     pub(super) fn new(
         module: Option<&'a Module<'a>>,
         types: &'a TypeTable,

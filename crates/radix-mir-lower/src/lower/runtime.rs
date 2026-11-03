@@ -772,7 +772,7 @@ impl FunctionBuilder<'_> {
             return self.lower_definition_call(target.def_id, Vec::new(), lowered_args, conversion, 1, expr);
         }
         if let Some(result) = self.lower_union_method_call(receiver, method, args, conversion, expr) {
-            return result;
+            return result.ok();
         }
         if let Some(target) = self.bound_method_target(receiver, method) {
             // The receiver type is a witness: monomorphization retargets this contract method.
@@ -853,14 +853,14 @@ impl FunctionBuilder<'_> {
                 self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
                 let ty = self.expr_ty(expr)?;
                 if let Some(err) = signature.err {
-                    return self.lower_failable_call(
+                    return Some(self.lower_failable_call(
                         MirCallee::Value(callee),
                         lowered_args,
                         ty,
                         MirType::semantic(err),
                         conversion,
                         expr.span,
-                    );
+                    ));
                 }
                 return Some(self.call_value_operand(callee, lowered_args, ty, expr.span));
             }
@@ -884,10 +884,10 @@ impl FunctionBuilder<'_> {
         if let [arg] = args
             && let Some(lowered) = self.lower_register_extremum(receiver, &method_name, &arg.expr, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         if let Some(lowered) = self.lower_vector_method(receiver, &method_name, args, expr) {
-            return lowered;
+            return lowered.ok();
         }
         if let Some(lowered) = self.lower_matrix_method(receiver, &method_name, args, expr) {
             return Some(lowered);
@@ -1029,7 +1029,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             )
         {
-            return lowered;
+            return lowered.ok();
         }
         let shape_arg = tensor_shape_hole_argument(op, args);
         let mut lowered_flat = None;
@@ -1118,14 +1118,14 @@ impl FunctionBuilder<'_> {
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             // The bare read has no recoverable edge; guard it in a failable helper first.
             let helper = self.push_checked_at_helper(keyed, [receiver_ty, index_ty], expr_ty, textus, expr.span);
-            return self.lower_failable_call(
+            return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 expr_ty,
                 textus,
                 None,
                 expr.span,
-            );
+            ));
         }
         if op == MirCollectionOp::Slice
             && method_name == "sectio"
@@ -1141,14 +1141,14 @@ impl FunctionBuilder<'_> {
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper =
                 self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
-            return self.lower_failable_call(
+            return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 expr_ty,
                 textus,
                 None,
                 expr.span,
-            );
+            ));
         }
         if op == MirCollectionOp::Take
             && method_name == "prima"
@@ -1160,14 +1160,14 @@ impl FunctionBuilder<'_> {
         {
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper = self.push_checked_trim_helper(op, &[receiver_ty, count_ty], expr_ty, textus, expr.span);
-            return self.lower_failable_call(
+            return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 expr_ty,
                 textus,
                 None,
                 expr.span,
-            );
+            ));
         }
         if matches!(
             op,
@@ -1183,14 +1183,14 @@ impl FunctionBuilder<'_> {
             };
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper = self.push_ranged_list_helper(op, receiver_ty, item_ty, limit, call_ty, textus, expr.span);
-            return self.lower_failable_call(
+            return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 call_ty,
                 textus,
                 None,
                 expr.span,
-            );
+            ));
         }
         if op == MirCollectionOp::Append
             && self.is_bounded_append_under_handler(receiver)
@@ -1199,14 +1199,14 @@ impl FunctionBuilder<'_> {
         {
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let helper = self.push_bounded_append_helper(receiver_ty, item_ty, call_ty, textus, expr.span);
-            return self.lower_failable_call(
+            return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 call_ty,
                 textus,
                 None,
                 expr.span,
-            );
+            ));
         }
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
@@ -1254,8 +1254,10 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if !args.is_empty() {
-            self.errors
-                .push(MirError::validation(expr.span, "tensor limes does not accept value arguments"));
+            self.errors.push(MirError::validation(
+                expr.span,
+                "tensor edge resolution does not accept value arguments",
+            ));
             return None;
         }
         let Some(policy) = self
@@ -1267,7 +1269,7 @@ impl FunctionBuilder<'_> {
         else {
             self.errors.push(MirError::unsupported(
                 expr.span,
-                "tensor limes policy resolution is missing from semantic analysis",
+                "tensor edge resolution policy resolution is missing from semantic analysis",
             ));
             return None;
         };
@@ -1303,7 +1305,7 @@ impl FunctionBuilder<'_> {
             let MirOperand::Temp(destination) = value else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
-                    "custom tensor limes did not lower to a value temporary",
+                    "custom tensor edge resolution did not lower to a value temporary",
                 ));
                 return None;
             };
@@ -1317,7 +1319,7 @@ impl FunctionBuilder<'_> {
             } else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
-                    "tensor limes callback queue was poisoned during lowering",
+                    "tensor edge resolution callback queue was poisoned during lowering",
                 ));
                 return None;
             }
@@ -1480,14 +1482,14 @@ impl FunctionBuilder<'_> {
     /// Probe list negation or Boolean complement after peeling access markers.
     ///
     /// The caller must supply `Neg` or `Not`. Outer `None` means no receiver type or no list
-    /// carrier; `Some(None)` means a recognized list failed to lower; `Some(Some(value))` is the
+    /// carrier; `Some(Err(_))` means a recognized list failed to lower; `Some(Ok(value))` is the
     /// result.
     pub(super) fn lower_lista_negate(
         &mut self,
         op: HirUnOp,
         operand: &HirExpression,
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let ty = operand.ty?;
         let payload = self.types.peel_access_marker(ty).1;
         if !matches!(
@@ -1510,7 +1512,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ))
         })();
-        Some(lowered)
+        Some(lowered.ok_or(LoweringFailure))
     }
 
     /// Lower shaped arithmetic through vector/matrix/tensor method equivalents.
@@ -1571,7 +1573,7 @@ impl FunctionBuilder<'_> {
             (Type::Vector(..), Type::Vector(..)) => {
                 let arg = HirCallArg { name: None, spread: false, marker: None, expr: rhs.clone(), span: rhs.span };
                 self.lower_vector_method(lhs, method_name, std::slice::from_ref(&arg), expr)
-                    .flatten()
+                    .and_then(Result::ok)
             }
             (Type::Matrix(..), Type::Matrix(..) | Type::Vector(..)) => {
                 let arg = HirCallArg { name: None, spread: false, marker: None, expr: rhs.clone(), span: rhs.span };
@@ -1861,7 +1863,7 @@ impl FunctionBuilder<'_> {
     /// handler.
     ///
     /// Arguments must already be evaluated. Restores the trap stack and joins only reachable
-    /// success flow; returns a unit operand on success, or `None` if call construction failed.
+    /// success flow; returns a unit operand on success.
     fn lower_dying_failable_call(
         &mut self,
         callee: MirCallee,
@@ -1883,12 +1885,12 @@ impl FunctionBuilder<'_> {
             carrier: TrapCarrier::RawError,
             resource_depth,
         });
-        let call = self.lower_failable_call(callee, args, ty, err_ty, None, span);
+        self.lower_failable_call(callee, args, ty, err_ty, None, span);
         let error_paths = self.traps.pop().is_some_and(|trap| {
             self.drop_inner_resource_scopes(trap.resource_depth);
             trap.error_paths
         });
-        let call_reaches = call.is_some() && self.terminate_open_current(MirTerminatorKind::Goto(join), span);
+        let call_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join), span);
         if error_paths {
             self.switch_to(fail_block);
             self.die_on_failure(MirOperand::Temp(error_temp), span);
@@ -1900,7 +1902,7 @@ impl FunctionBuilder<'_> {
         } else {
             self.seal_unreachable(join, span);
         }
-        call.map(|_| MirOperand::Constant(MirConstant::Unit))
+        Some(MirOperand::Constant(MirConstant::Unit))
     }
 
     /// End this path with a panic carrying the failure operand, followed by `Unreachable`.
@@ -2010,7 +2012,7 @@ impl FunctionBuilder<'_> {
     /// Defer vector methods to `MirIntrinsic::VectorOp` at literal and symbolic widths alike.
     ///
     /// `radix_mir::vector_expand` owns concrete lane rules. Outer `None` means no match (including
-    /// wrong arity or missing type); `Some(None)` means a recognized operation could not be
+    /// wrong arity or missing type); `Some(Err(_))` means a recognized operation could not be
     /// lowered. Swizzle syntax is checked here, but width-dependent bounds are left to expansion.
     fn lower_vector_method(
         &mut self,
@@ -2018,7 +2020,7 @@ impl FunctionBuilder<'_> {
         method_name: &str,
         args: &[HirCallArg],
         expr: &HirExpression,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         let method = vector_method_kind(method_name)?;
         let receiver_ty = receiver.ty?;
         let Type::Vector(element_ty, _) = self.normalized_type(receiver_ty).clone() else {
@@ -2046,7 +2048,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 };
                 let Some(lanes) = self.vector_swizzle_pattern(&arg.expr, expr) else {
-                    return Some(None);
+                    return Some(Err(LoweringFailure));
                 };
                 (MirVectorOp::Swizzle(lanes), &[])
             }
@@ -2076,12 +2078,12 @@ impl FunctionBuilder<'_> {
 
         let mut operands = Vec::with_capacity(op.arity());
         let Some(lhs) = self.lower_expr_value(receiver) else {
-            return Some(None);
+            return Some(Err(LoweringFailure));
         };
         operands.push(self.vector_operand_place(lhs, vector_ty, receiver.span));
         if let [arg] = peer_args {
             let Some(rhs) = self.lower_expr_value(&arg.expr) else {
-                return Some(None);
+                return Some(Err(LoweringFailure));
             };
             let rhs_ty = arg.expr.ty.map_or(vector_ty, MirType::semantic);
             operands.push(self.vector_operand_place(rhs, rhs_ty, arg.expr.span));
@@ -2093,7 +2095,7 @@ impl FunctionBuilder<'_> {
         } else {
             MirType::semantic(element_ty)
         };
-        Some(Some(self.runtime_call_value(
+        Some(Ok(self.runtime_call_value(
             MirIntrinsic::VectorOp(op),
             operands,
             result_ty,
@@ -3534,14 +3536,16 @@ impl FunctionBuilder<'_> {
             self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
             let ty = self.expr_ty(expr)?;
             if let Some(error_ty) = self.callable_error_ty(callee) {
-                return self.lower_failable_call(
-                    self.closure_callee_for_operand(&callee_operand)
-                        .map_or_else(|| MirCallee::Value(callee_operand.clone()), MirCallee::Closure),
-                    lowered_args,
-                    ty,
-                    error_ty,
-                    conversion,
-                    expr.span,
+                return Some(
+                    self.lower_failable_call(
+                        self.closure_callee_for_operand(&callee_operand)
+                            .map_or_else(|| MirCallee::Value(callee_operand.clone()), MirCallee::Closure),
+                        lowered_args,
+                        ty,
+                        error_ty,
+                        conversion,
+                        expr.span,
+                    ),
                 );
             }
             return Some(self.call_value_operand(callee_operand, lowered_args, ty, expr.span));
@@ -3629,7 +3633,7 @@ impl FunctionBuilder<'_> {
                 .or_else(|| self.callable_async_error_ty(callee))
         {
             let callee = MirCallee::definition_with_type_args(*def_id, explicit_type_args);
-            return self.lower_failable_call(callee, lowered_args, ty, error_ty, conversion, expr.span);
+            return Some(self.lower_failable_call(callee, lowered_args, ty, error_ty, conversion, expr.span));
         }
 
         self.lower_definition_call(*def_id, explicit_type_args, lowered_args, conversion, 0, expr)
@@ -3803,7 +3807,7 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(err_ty) = self.context.function_errors.get(&def_id).copied() {
-            return self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span);
+            return Some(self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span));
         }
 
         if self.is_vacuum(ty) {
@@ -3917,7 +3921,7 @@ impl FunctionBuilder<'_> {
         err_ty: MirType,
         conversion: Option<DefId>,
         span: Span,
-    ) -> Option<MirOperand> {
+    ) -> MirOperand {
         // Depth decides between traps and handlers; captured errors must not reach ReturnError.
         if let Some(trap) = self.take_innermost_trap() {
             let ok_block = self.fresh_block(span);
@@ -3940,7 +3944,7 @@ impl FunctionBuilder<'_> {
                 self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
                 self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
                 self.switch_to(ok_block);
-                return Some(MirOperand::Constant(MirConstant::Unit));
+                return MirOperand::Constant(MirConstant::Unit);
             }
 
             let destination = self.push_temp(ty, span);
@@ -3959,7 +3963,7 @@ impl FunctionBuilder<'_> {
             self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
             self.switch_to(ok_block);
-            return Some(MirOperand::Temp(destination));
+            return MirOperand::Temp(destination);
         }
 
         if let Some(handler) = self.handlers.last().cloned() {
@@ -3977,7 +3981,7 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.switch_to(ok_block);
-                return Some(MirOperand::Constant(MirConstant::Unit));
+                return MirOperand::Constant(MirConstant::Unit);
             }
 
             let destination = self.push_temp(ty, span);
@@ -3993,10 +3997,10 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(ok_block);
-            return Some(MirOperand::Temp(destination));
+            return MirOperand::Temp(destination);
         }
 
-        Some(self.lower_failable_call_declared(callee, lowered_args, ty, err_ty, conversion, span))
+        self.lower_failable_call_declared(callee, lowered_args, ty, err_ty, conversion, span)
     }
 
     /// Send an uncaptured error through the declared channel, applying its conversion row if
@@ -4681,7 +4685,14 @@ impl FunctionBuilder<'_> {
                 .chain(shape.map(|(operand, _)| operand))
                 .chain(default_args)
                 .collect();
-            return self.lower_failable_call(MirCallee::Function(helper), args, ty, value_ty, Some(row), expr.span);
+            return Some(self.lower_failable_call(
+                MirCallee::Function(helper),
+                args,
+                ty,
+                value_ty,
+                Some(row),
+                expr.span,
+            ));
         }
         let result = self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
@@ -5147,7 +5158,7 @@ impl FunctionBuilder<'_> {
         let shape_ty = MirType::semantic(lista_numerus_type(self.types)?);
         let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
         let helper = self.push_tensor_from_flat_helper(flat_ty, shape_ty, return_ty, textus, span);
-        self.lower_failable_call(MirCallee::Function(helper), vec![flat, shape], return_ty, textus, None, span)
+        Some(self.lower_failable_call(MirCallee::Function(helper), vec![flat, shape], return_ty, textus, None, span))
     }
 
     /// Cache a helper that calls `TensorFromFlat` and returns a tensor through its declared error
@@ -6162,7 +6173,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
         let helper = self.push_checked_tensor_helper(op, param_tys, ty, textus, span)?;
-        self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span)
+        Some(self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span))
     }
 
     /// Cache a borrowed-receiver strict read guarded by key presence or `0 <= index < length`.

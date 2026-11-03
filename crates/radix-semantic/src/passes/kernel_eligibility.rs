@@ -1,7 +1,27 @@
-//! Read-only device proof for bounded scalar and fixed-shape tensor f32 helpers.
+//! Read-only eligibility inference for scalar-f32 and fixed-shape tensor-f32 helpers.
 //!
-//! Authored roles and ordinary typed cells remain untouched. Unsupported
-//! constructs carry missing-proof reasons rather than inheriting kernel posture.
+//! This pass inventories top-level functions, struct methods, and interface methods in one
+//! typechecked HIR module. The resolver, type/index arenas, interner, and tensor-edge-policy
+//! side table must belong to that module. The semantic coordinator calls `infer` before
+//! helper admission, independence checking, and later HIR specialization; the report therefore
+//! describes original typed bodies, not synthesized instances or a selected target's output.
+//!
+//! Shared checks from `kernel_legality_body` find host effects and illegal value families.
+//! A separate whitelist narrows the proof to synchronous f32 arithmetic and bounded tensor
+//! operations. An unconditional call scan retains dependencies even below refused constructs;
+//! cycle detection and reverse-edge propagation prevent a locally acceptable caller from
+//! inheriting proof through recursion, an unknown definition, or an unproved dependency.
+//!
+//! The result is a `KernelEligibilityReport`, not an emitted device function or a semantic
+//! diagnostic list. Shared legality errors make a row `Rejected`; unsupported forms and missing
+//! facts leave it `Unproven`. Only `Proven` admits a helper, and the public report fields do not
+//! enforce that provenance for manually constructed rows. Authored roles, HIR, types, and input
+//! side tables are never changed; no files, processes, or device work are involved.
+//!
+//! `kernel_legality` can consume the proven IDs without changing their host visibility.
+//! `scalar_f32_helpers` narrows the report for portable interface contracts. MIR lowering in
+//! `radix-mir-lower` independently checks representation and demand before making device variants;
+//! eligibility alone is neither target support nor a lowering or execution certificate.
 use super::kernel_legality::{Env, KernelFact, Sink, collect_facts};
 use super::kernel_legality_body::check_policy_callback;
 use crate::{
@@ -17,16 +37,21 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span};
 
+/// Outcome of the bounded helper proof, distinct from authored device role or target support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EligibilityStatus {
+    /// The local checks succeeded and every retained dependency is also proven and nonrecursive.
     Proven,
-    /// Generic parameters are the only remaining local uncertainty.
+    /// Generic parameters are the only remaining local uncertainty; this is not admission.
     Conditional,
+    /// The shared device-legality walk found at least one hard violation in this definition.
     Rejected,
+    /// The bounded proof is incomplete, unsupported, recursive, or depends on an unproved row.
     Unproven,
 }
 
 impl EligibilityStatus {
+    /// Return the lowercase report label for this status, without allocation or localization.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -38,14 +63,21 @@ impl EligibilityStatus {
     }
 }
 
-/// Portable diagnostic identity. No rendered prose or static argument names.
+/// Owned structured legality diagnostic retained in an eligibility row, without localized prose.
+/// Conversion from `SemanticError` preserves argument order and values, including the issue arg.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EligibilityDiagnostic {
+    /// Diagnostic catalog code selected from the source error's kind.
     pub code: String,
+    /// First structured issue value, or `None` if the source diagnostic had no issue argument.
+    /// An explicitly empty issue remains `Some("")`; no category-derived issue is invented.
     pub issue: Option<String>,
+    /// Source byte range of the violation in the analyzed module.
     pub span: Span,
+    /// Owned argument names and values for later rendering; empty means no arguments were supplied.
     pub args: Vec<(String, String)>,
 }
+// Own names as well as values so reports need not borrow the diagnostic catalog or source error.
 impl From<SemanticError> for EligibilityDiagnostic {
     fn from(error: SemanticError) -> Self {
         Self {
@@ -61,23 +93,33 @@ impl From<SemanticError> for EligibilityDiagnostic {
     }
 }
 
+/// Evidence explaining why a row is not a complete proof; multiple reasons may describe one site.
+/// Definition IDs and spans retain the analyzed module's identity and source coordinate space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EligibilityReason {
+    /// A hard violation reported by the shared device-legality walk.
     Legality(EligibilityDiagnostic),
+    /// No implementation body is available, including signature-only interface methods.
     MissingBody,
-    /// Definition synthesized after the original typed-HIR proof.
+    /// No original-body analysis exists for this ID, as when a later rewrite adds a definition.
     MissingAnalysis,
-    /// A direct edge whose target has no local proof.
+    /// A retained direct edge names no function or struct method analyzed by this proof.
     UnresolvedDependency(DefId),
+    /// The definition has generic parameters; no concrete-instance proof is established here.
     Generic,
+    /// The construct or its type is outside the whitelist, at the supplied source span.
+    /// An unsupported local without its own span uses `Span::default()`.
     OutsideSupportedSubset(Span),
+    /// A call cannot be admitted as a direct call to a known local candidate at this span.
     UnknownCall(Span),
+    /// The definition participates in a direct or mutual call cycle.
     Recursion,
+    /// A direct callee is not proven, so this otherwise viable caller lost its proof.
     Dependency(DefId),
 }
 
 impl EligibilityReason {
-    /// Stable reason identity for structured report consumers.
+    /// Return this reason's stable category label, not its payload or nested legality issue.
     #[must_use]
     pub const fn issue(&self) -> &'static str {
         match self {
@@ -94,31 +136,47 @@ impl EligibilityReason {
     }
 }
 
+/// One named callable's local proof and dependency inventory.
+/// `infer` establishes the status; constructing or editing a row does not rerun any checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionEligibility {
+    /// Final status after local checks, cycle detection, and dependency propagation.
     pub status: EligibilityStatus,
+    /// Findings accumulated by the scans; not deduplicated or guaranteed to be source-sorted.
+    /// In an inferred report, empty means the row is proven, not that its body was unexamined.
     pub reasons: Vec<EligibilityReason>,
+    /// Direct callees and exact custom-policy callbacks, sorted by `DefId` and deduplicated by
+    /// `infer`. Unknown IDs remain present; empty means no edge was recorded, not no body effects.
     pub dependencies: Vec<DefId>,
 }
 impl FunctionEligibility {
+    /// Test only for `Proven`; conditional, rejected, and missing-proof rows never admit helpers.
     #[must_use]
     pub fn is_eligible(&self) -> bool {
         self.status == EligibilityStatus::Proven
     }
 }
 
+/// Module-local proof side table for named callables, independent of helper-admission settings.
+/// The default is empty: it can mean no callables or that inference was skipped after errors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KernelEligibilityReport {
+    /// Rows keyed by source definition ID, with no hash-iteration ordering contract. Module entry
+    /// code and anonymous closures have no separate rows; interface methods get missing-body rows.
     pub functions: FxHashMap<DefId, FunctionEligibility>,
 }
 impl KernelEligibilityReport {
+    /// Borrow a row by module-local ID. `None` means no analysis row, never a positive proof.
     #[must_use]
     pub fn get(&self, function: DefId) -> Option<&FunctionEligibility> {
         self.functions.get(&function)
     }
 
-    /// Preserve proof identity across later AIR rewrites. New definitions have
-    /// no original-body proof and must never inherit a positive fact.
+    /// Fill missing named-callable rows with `Unproven` and `MissingAnalysis` after HIR rewrites.
+    ///
+    /// Existing rows are preserved, not revalidated or removed. Supply HIR from the same analysis
+    /// with its original definition identities; a synthesized ID must not inherit a template's
+    /// proof. This changes only the report and does not prove equivalence of rewritten bodies.
     pub fn cover_synthesized(&mut self, hir: &HirModule) {
         for id in callable_ids(hir) {
             self.functions
@@ -131,6 +189,8 @@ impl KernelEligibilityReport {
         }
     }
 
+    /// Return the first function, struct method, or interface method lacking a row, in HIR order.
+    /// `None` proves inventory coverage only; statuses and body freshness are not checked.
     #[must_use]
     pub fn missing_function(&self, hir: &HirModule) -> Option<DefId> {
         callable_ids(hir)
@@ -138,6 +198,8 @@ impl KernelEligibilityReport {
             .find(|id| !self.functions.contains_key(id))
     }
 
+    /// Collect all IDs whose rows are `Proven`, without filtering authored roles or visibility.
+    /// An empty set means no retained positive rows; it is not evidence that inference ran.
     #[must_use]
     pub fn eligible_helpers(&self) -> FxHashSet<DefId> {
         self.functions
@@ -147,8 +209,24 @@ impl KernelEligibilityReport {
     }
 }
 
-/// Infer a row for every local named definition, including bodyless methods.
-/// A proof covers synchronous f32 arithmetic and bounded fixed-shape tensor bodies.
+/// Infer eligibility for top-level functions, struct methods, and bodyless interface methods.
+///
+/// Supply successfully typechecked HIR and its matching resolver, arenas, interner, and resolved
+/// tensor-edge policies. Missing expression types cannot establish a whitelist proof. Methods
+/// are inventoried but remain outside the supported receiver ABI. No nested closure or entry
+/// gets a separate row. Local hard violations are retained as structured reasons, not emitted
+/// as semantic errors; unsupported constructs fail closed without changing any input.
+///
+/// A positive row proves only the bounded scalar/tensor subset and closed, nonrecursive local
+/// dependencies. Temporary callable facts let the shared legality walk inspect candidates before
+/// the independent graph establishes their transitive proof. Target requirements and MIR
+/// representation checks remain separate.
+///
+/// # Panics
+///
+/// Invalid type/index handles or interner symbols can panic in arena accessors. Alias/reference
+/// and shape chains traversed by the whitelist must terminate; this is not an arbitrary-HIR
+/// validator.
 #[must_use]
 pub fn infer(
     hir: &HirModule,
@@ -219,7 +297,7 @@ pub fn infer(
             .iter()
             .any(|param| tensor_type(types, param.ty));
         let mut scan = ScalarScan::for_function(types, &known, function, shared_calls);
-        // The spike has no receiver ABI proof, even when a method never reads it.
+        // The supported helper ABI has no receiver proof, even when a method never reads it.
         if methods.contains(&id) {
             scan.unsupported(span);
         }
@@ -303,6 +381,8 @@ pub fn infer(
             },
         );
     }
+    // Local whitelisting cannot establish termination. Reject every member of a recursive
+    // component before propagating failure to callers outside that component.
     let components = radix_types::type_graph::strongly_connected_components(&known, &edges);
     let mut sizes = FxHashMap::<usize, usize>::default();
     for component in components.values() {
@@ -360,9 +440,20 @@ pub fn infer(
     report
 }
 
-/// Exact local scalar-f32 proof domain for the portable `ScalarF32V1`
-/// contract. A general positive eligibility row can also prove tensor code;
-/// this narrower projection reuses the body scan and closes its dependencies.
+/// Select the local scalar-f32 proof domain for the portable `ScalarF32V1` interface contract.
+///
+/// A general positive row may also prove tensor code or an authored kernel. This projection
+/// admits only ordinary, concrete, synchronous top-level scalar functions with owned required
+/// f32 parameters and an f32 result. It rescans their bodies and removes candidates whose direct
+/// dependencies are not also selected. An empty set is a valid result, not an analysis error.
+///
+/// `report` must come from `infer` for this HIR and type arena; a forged or stale positive row
+/// is not authenticated here. No inputs are mutated and no diagnostics are emitted.
+///
+/// # Panics
+///
+/// Type handles visited by the signature/body scan must belong to `types`; invalid handles can
+/// panic in arena accessors. Recursive alias/reference and index chains must terminate.
 #[must_use]
 pub fn scalar_f32_helpers(
     hir: &HirModule,
@@ -419,16 +510,25 @@ pub fn scalar_f32_helpers(
     selected
 }
 
+/// Work counters for testing closure complexity without timing-dependent assertions.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DependencyClosureWork {
+    /// Initial candidate visits, including candidates eventually removed.
     pub(super) candidate_checks: usize,
+    /// Dependency entries returned for initial candidates, including duplicate edges.
     pub(super) dependency_checks: usize,
+    /// Reverse-edge visits from rejected callees during propagation.
     pub(super) propagation_checks: usize,
 }
 
 /// Remove candidates with an edge outside the initial candidate set and propagate
 /// rejection only over reverse edges. Each candidate and dependency edge is visited
 /// a bounded number of times, independent of dependency-chain depth.
+///
+/// `known` bounds admissible callee identities; `dependencies` is called once per initial
+/// candidate and must return its complete direct edges. Only `candidates` is changed; empty
+/// input does no work. Cycles wholly within the set survive: this closes dependencies, not
+/// recursion. Callback panics propagate, and the returned counters describe entries visited.
 pub(super) fn close_dependency_candidates(
     candidates: &mut FxHashSet<DefId>,
     known: &FxHashSet<DefId>,
@@ -466,6 +566,8 @@ pub(super) fn close_dependency_candidates(
     work
 }
 
+/// Inventory the same named callable kinds as `infer`, preserving item and method order.
+/// Anonymous closures and entry code are deliberately absent from the definition-keyed report.
 fn callable_ids(hir: &HirModule) -> Vec<DefId> {
     let mut ids = Vec::new();
     for item in &hir.items {
@@ -483,6 +585,9 @@ fn callable_ids(hir: &HirModule) -> Vec<DefId> {
     ids
 }
 
+/// Unconditional structural edge collector, independent of the whitelist's early refusals.
+/// Exact custom-policy callbacks and statically indexed struct methods are edges too; no body
+/// is followed through a call, and unresolved dynamic calls cannot supply a target ID.
 struct CallGraphScan<'a, 'b> {
     calls: Vec<DefId>,
     env: &'a Env<'b>,
@@ -513,6 +618,7 @@ impl HirVisitor for CallGraphScan<'_, '_> {
     }
 }
 
+/// Require the exact f32 cell; unlike tensor recognition, this does not peel aliases or refs.
 fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
@@ -520,6 +626,7 @@ fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
+/// Detect tensor participation to choose the body scanner, without yet proving element or shape.
 fn tensor_type(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Alias(_, inner) | Type::Ref(_, inner) => tensor_type(types, *inner),
@@ -528,10 +635,13 @@ fn tensor_type(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
+/// Recognize only the direct unit-like result accepted for store-through tensor helpers.
 fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
     matches!(types.get(ty), Type::Primitive(Primitive::Vacuum))
 }
 
+/// Require f32 elements and a positive literal shape through aliases and mutable/immutable refs.
+/// Other reference postures and symbolic shapes are outside this representation proof.
 fn fixed_tensor(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Alias(_, inner)
@@ -546,6 +656,9 @@ fn fixed_tensor(types: &TypeTable, ty: TypeId) -> bool {
     }
 }
 
+/// Return the positive flattened extent of a literal or nonempty tuple shape.
+/// `None` includes symbolic dimensions, zero/negative axes, and products exceeding `u32`;
+/// checked multiplication keeps an overflowing extent from becoming a smaller admitted buffer.
 fn positive_shape(types: &TypeTable, shape: crate::IndexId) -> Option<u32> {
     match types.get_index(shape) {
         crate::IndexExpr::Literal(value) => u32::try_from(*value).ok().filter(|value| *value > 0),
@@ -558,10 +671,12 @@ fn positive_shape(types: &TypeTable, shape: crate::IndexId) -> Option<u32> {
     }
 }
 
+/// Scalar helpers pass f32 values by ownership, never by a receiver or borrowing ABI.
 fn scalar_parameter(types: &TypeTable, ty: TypeId, mode: HirParamMode) -> bool {
     scalar(types, ty) && matches!(mode, HirParamMode::Owned)
 }
 
+/// Admit fixed tensor carriers only with owned, read, or write parameter modes.
 fn tensor_parameter(types: &TypeTable, ty: TypeId, mode: HirParamMode) -> bool {
     fixed_tensor(types, ty)
         && matches!(
@@ -570,7 +685,18 @@ fn tensor_parameter(types: &TypeTable, ty: TypeId, mode: HirParamMode) -> bool {
         )
 }
 
-/// The bounded tensor ABI alone is not a body or dependency proof.
+/// Test the bounded tensor signature shape, not body legality or dependency closure.
+///
+/// At least one parameter must be a tensor with f32 elements and a positive literal shape whose
+/// product fits `u32`. All parameters must be required and default-free, using the supported
+/// scalar or tensor modes. The result is exactly f32 or `vacuum`, with no type parameters or
+/// error channel. Role, async posture, body presence, and body behavior are not checked.
+/// MIR lowering combines this predicate with the same definition's eligibility row.
+///
+/// # Panics
+///
+/// Type/index handles must belong to `types`; invalid handles can panic in arena accessors.
+/// Alias/reference and shape chains must terminate.
 #[must_use]
 pub fn fixed_tensor_signature(function: &HirFunction, types: &TypeTable) -> bool {
     function.type_params.is_empty()
@@ -590,8 +716,9 @@ pub fn fixed_tensor_signature(function: &HirFunction, types: &TypeTable) -> bool
             .is_some_and(|ty| scalar(types, ty) || vacuum(types, ty))
 }
 
-// Lane lowering has one launch region and no whole-grid postlude. Refuse
-// unsupported representation before optional candidate registration.
+/// Enforce the top-level single-lane-loop shape expected by tensor variant lowering.
+/// After that loop only an empty return or `tacet` may remain, and there must be no tail value:
+/// lane lowering has no whole-grid postlude. Nested forms are left to the expression scanner.
 fn tensor_body_shape(body: &radix_hir::HirBlock) -> bool {
     let mut lane_seen = false;
     for statement in &body.statements {
@@ -613,10 +740,17 @@ fn tensor_body_shape(body: &radix_hir::HirBlock) -> bool {
     !lane_seen || body.expr.is_none()
 }
 
+/// Fail-closed expression whitelist, with a tensor mode selected by parameter types.
+/// Typed parameter/local IDs distinguish values from external state. This is not a lexical-scope
+/// reconstruction: resolved definition IDs already distinguish shadowed bindings. The tensor
+/// scanner handles index syntax separately because lane coordinates are integers, not f32 values.
 struct ScalarScan<'a> {
     tensor_mode: bool,
+    // Parameter roots may be indexed for stores but not rebound as whole tensor values.
     tensor_params: FxHashSet<DefId>,
+    // Active lane-coordinate bindings, restored when leaving a lane body.
     indexes: FxHashSet<DefId>,
+    // A nested lane loop has no supported helper representation.
     lane_depth: usize,
     types: &'a TypeTable,
     known: &'a FxHashSet<DefId>,
@@ -625,6 +759,7 @@ struct ScalarScan<'a> {
     calls: Vec<DefId>,
 }
 impl<'a> ScalarScan<'a> {
+    /// Seed parameters and shared-check edges; local bindings enter only after their initializer.
     fn for_function(
         types: &'a TypeTable,
         known: &'a FxHashSet<DefId>,
@@ -654,6 +789,8 @@ impl<'a> ScalarScan<'a> {
 }
 
 impl ScalarScan<'_> {
+    /// Admit scalar arithmetic, fixed-tensor indexing/stores, direct calls, and one lane level.
+    /// Refused variants need not recurse here: `CallGraphScan` still inventories all their edges.
     fn visit_tensor_expr(&mut self, expr: &HirExpression) {
         let value_type = expr.ty.is_some_and(|ty| {
             scalar(self.types, ty) || fixed_tensor(self.types, ty) || vacuum(self.types, ty)
@@ -739,6 +876,9 @@ impl ScalarScan<'_> {
         }
     }
 
+    /// Accept only lane coordinates, integer literals, and arrays of those index forms.
+    /// This is a representation whitelist, not a bounds proof; no arbitrary integer computation
+    /// or spread is admitted as an index, and the index node is not checked as an f32 value.
     fn visit_tensor_index(&mut self, index: &HirExpression) {
         match &index.kind {
             HirExpressionKind::Path(id) if self.indexes.contains(id) => {}
@@ -756,6 +896,7 @@ impl ScalarScan<'_> {
         }
     }
 
+    /// Keep unsupported sites as proof gaps rather than inventing language diagnostics.
     fn unsupported(&mut self, span: Span) {
         self.reasons
             .push(EligibilityReason::OutsideSupportedSubset(span));

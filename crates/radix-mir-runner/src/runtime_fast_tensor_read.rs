@@ -12,7 +12,13 @@
 //! or render diagnostics. Callers must release conflicting `RefCell` borrows before entry; the
 //! tensor descriptor borrow is released before any reentrant view read.
 
-use super::*;
+use super::{
+    ERR_ACCIPE_INVALID_INDEX, RunnerError, TensorValue, Value, shape_element,
+    tensor_flat_offset_cells,
+};
+use radix_lexer::Span;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 impl<H: super::super::Host + ?Sized> super::super::Runner<'_, H> {
     /// Require each already-evaluated coordinate to be a nonnegative `Value::Int`.
@@ -26,7 +32,6 @@ impl<H: super::super::Host + ?Sized> super::super::Runner<'_, H> {
     /// Negative integers use `ERR_ACCIPE_INVALID_INDEX`; other carriers use the shape-element
     /// type-mismatch error. Both are internal runner errors at `span`, even for optional reads.
     pub(crate) fn validate_tensor_index_cells(
-        &self,
         cells: &[Value],
         span: Span,
     ) -> Result<(), RunnerError> {

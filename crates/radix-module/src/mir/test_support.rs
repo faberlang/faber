@@ -1,18 +1,23 @@
 //! Driver-backed text probes and small, unvalidated MIR/ABI fixtures for integration tests.
 //!
-//! Compile helpers create Latin-reader sessions, use the supplied name for source context, and
-//! extract selected text variants or diagnostic code/issue/argument facts. They can load locale
-//! data and imports through the driver, but do not run emitted programs or external validators.
-//! Matching output is the extraction criterion; absence of output becomes an error string, which
-//! can be empty when the driver returned no diagnostics. Target-specific assertions belong to
-//! the calling tests rather than these shared helpers.
+//! Compile helpers create fresh sessions with a non-explicit Latin reader default; source
+//! frontmatter can select another reader. They pass `ModuleCompileRequest::default()`, so a
+//! filename supplies diagnostic/embed context, not import discovery or package identities. The
+//! driver may load locale packs or embedded files and evaluate build-time constants. These helpers
+//! do not run emitted entry points, write artifacts, or invoke external target validators.
+//!
+//! Text extraction tests the output variant, not `CompileResult::success()`: matching output
+//! discards diagnostics, while absent/mismatched output becomes joined code/issue/argument facts.
+//! That error string can be empty if the driver supplied no diagnostics. Target-specific refusal
+//! and no-output assertions belong to the calling tests, not these shared extraction helpers.
 //!
 //! Type helpers intern into the caller's `TypeTable`; returned IDs require that same arena.
-//! Function builders use fixed synthetic identities and test spans, with no device role implied
-//! by their names. They return raw MIR, not `ValidatedMir`, and permit callers to build negative
-//! cases. Layout helpers explicitly install device-handle tensor layouts; reflection/launch
-//! helpers construct descriptions without allocating GPU resources. Callers own validation,
-//! target classification, and assertions about launch or binding behavior.
+//! Function builders use fixed synthetic identities and default zero-width test spans, with no
+//! device role implied by their names and no resolver definition installed by `source: Some`.
+//! They return raw MIR, not `ValidatedMir`, and permit callers to build negative cases. Layout
+//! helpers explicitly install device-handle tensor layouts; reflection/launch helpers construct
+//! descriptions without allocating GPU resources. Callers own validation, target classification,
+//! and assertions about launch or binding behavior; ABI descriptions alone do not validate a body.
 
 #[cfg(feature = "mir-metal")]
 use crate::MetalTextOutput;
@@ -54,9 +59,12 @@ pub fn diagnostic_facts_message(diagnostics: &[Diagnostic]) -> String {
 
 /// Compile in a fresh Latin-reader test session for `target`, retaining diagnostics and output.
 ///
-/// `name` supplies source/import context and `source` is the in-memory source to compile. Uses
-/// default module compile options and the development locale root when discoverable. Failure
-/// stays in `CompileResult`; this helper does not assert success or execute target output.
+/// `source` includes any frontmatter. `name` supplies diagnostic context and an existing-file
+/// root for embeds; it does not trigger import discovery. The default request supplies an empty
+/// import contract/provider view and no package call identities. The test session uses development
+/// locale discovery with a non-explicit Latin fallback, so frontmatter can override the reader.
+/// Driver failures stay in `CompileResult`; this helper neither asserts success nor executes the
+/// emitted entry, though analysis/qualification may evaluate build-time constants.
 #[must_use]
 pub fn compile_target_result(target: Target, name: &str, source: &str) -> CompileResult {
     compile(&test_session_la(target), name, source, ModuleCompileRequest::default())
@@ -196,6 +204,8 @@ pub fn compile_wasm_text_error(source: &str) -> String {
 
 /// Preserve reflection by extracting a typed target output rather than only its text.
 /// A wrong or missing variant is an error even when there are no diagnostic facts to report.
+/// Like text-only extraction, this deliberately does not call `CompileResult::success`; callers
+/// that need a diagnostic-free compile must use `compile_target_result` and assert it separately.
 #[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
 fn compile_target_typed_output<T>(target: Target, name: &str, source: &str) -> Result<T, String>
 where
@@ -224,6 +234,9 @@ fn target_code(target: Target, output: Option<Output>) -> Option<String> {
 }
 
 /// Narrow variant conversion used to keep typed reflection in shader probe tests.
+///
+/// Implementations only unwrap an output carrier; they neither require present reflection nor
+/// check its consistency with the emitted source.
 #[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
 trait TargetTextOutput: Sized {
     /// Consume the matching variant; `None` denotes absent output or a different output family.
@@ -274,6 +287,9 @@ pub fn f32_type(types: &mut TypeTable) -> MirType {
 }
 
 /// Return the arena's unsized primitive `Fractus` type, not a sized `f32` cell.
+///
+/// Requires a normally initialized `TypeTable` with seeded primitives. The returned semantic ID
+/// belongs to that table and has no explicit layout.
 #[must_use]
 pub fn fractus_type(types: &TypeTable) -> MirType {
     MirType::semantic(types.primitive(Primitive::Fractus))
@@ -286,6 +302,8 @@ pub fn u32_type(types: &mut TypeTable) -> MirType {
 }
 
 /// Intern an atomic cell whose element is sized `Numerus/I32` in the same arena.
+///
+/// The result is semantic-only; atomic storage layout and target admission are checked elsewhere.
 #[must_use]
 pub fn atomic_i32_type(types: &mut TypeTable) -> MirType {
     let element = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -335,7 +353,12 @@ pub fn indexed_local_place(local: MirLocalId, index: MirLocalId) -> MirPlace {
 /// Each type whose default layout is a `DeviceView` receives a row-major device handle retaining
 /// its element and rank. Layout lookup failures and non-view types are silently skipped; this
 /// is not a guarantee that every type has a device layout. No interner, function signatures,
-/// or program validation is supplied.
+/// or program validation is supplied. Layout IDs in the returned context refer to its rebuilt
+/// layout table, not to a layout table retained by the caller.
+///
+/// # Panics
+/// As with `MirValidationContext::new`, malformed type/index references can panic during default
+/// layout construction, before the per-type fallible lookups that this helper skips.
 #[must_use]
 pub fn validation_with_device_tensor_layouts(types: &TypeTable) -> MirValidationContext<'_> {
     let mut validation = MirValidationContext::new(types);
@@ -486,8 +509,10 @@ pub fn gpu_builtin_statement(builtin: MirKernelBuiltin, return_ty: MirType) -> M
 /// Derive storage-buffer reflection and a launch plan for the scalar identity fixture.
 ///
 /// Returns the owning type arena, its `f32` type, reflection named `add_one`, and the derived
-/// plan with unit dimensions. The name is a reflection label: the fixture body is still identity.
-/// This describes a launch without validating the full program or allocating GPU resources.
+/// plan with unit dimensions. Input local 3 and its returned scalar become storage-buffer ABI
+/// resources; the function itself still takes/returns the scalar. The name is only a reflection
+/// label: the fixture body remains identity. This describes a launch without validating the full
+/// program or allocating GPU resources.
 ///
 /// # Panics
 /// Panics if signature derivation or reflection construction rejects the fixture.
@@ -508,7 +533,8 @@ pub fn setup_simple_kernel_reflection_launch_plan() -> (TypeTable, MirType, MirK
 ///
 /// Returns the owning type arena and plan derived from hand-built compute reflection with unit
 /// workgroup/dispatch dimensions. Both resources use binding 0 in their own group. Sparse,
-/// out-of-order groups are intentional; no MIR body is validated and no GPU resource is created.
+/// out-of-order groups are intentional; the derived plan groups resources by their explicit group
+/// numbers rather than vector position. No MIR body is validated and no GPU resource is created.
 #[must_use]
 pub fn setup_sparse_group_launch_plan() -> (TypeTable, MirKernelLaunchPlan) {
     let mut types = TypeTable::new();

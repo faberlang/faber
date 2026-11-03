@@ -1,10 +1,12 @@
 //! Allocation-free incremental SHA-256 compression and finalization.
 //!
-//! Arbitrary byte slices enter `Sha256::update`; consuming `finalize` returns 32 digest bytes in
-//! network byte order, and `hex` optionally allocates their lowercase textual representation.
-//! Only the prefix identified by `buffered` is pending input; complete blocks have already been
-//! folded into the chaining words. Length accounting wraps modulo 2^64 bits; messages outside the
-//! SHA-256 length domain are not rejected. State and scratch bytes are not explicitly zeroized.
+//! This module owns byte hashing only: it does not encode input text, read files, salt messages,
+//! or construct an authenticated MAC. Arbitrary byte slices enter `Sha256::update`; consuming
+//! `finalize` returns 32 digest bytes in network byte order, and `hex` optionally allocates their
+//! lowercase textual representation. Only the prefix identified by `buffered` is pending input;
+//! complete blocks have already been folded into the chaining words. Length accounting wraps
+//! modulo 2^64 bits; messages outside the SHA-256 length domain are not rejected. State and scratch
+//! bytes are not explicitly zeroized.
 //!
 //! File reading and route dispatch belong to `fs.rs`, which streams files through this engine in
 //! fixed-size blocks. Hashing does no I/O and returns no errors; a content digest alone provides
@@ -104,7 +106,10 @@ const INITIAL_STATE: [u32; 8] = [
 /// Construct with `new`, feed any number of slices, then consume with `finalize`. No message
 /// bytes outside the pending block are needed for later updates, and no update allocates. At
 /// operation boundaries, `buffered` equals the total message length modulo 64. Unused buffer bytes
-/// can still contain old message data; they are not part of the pending prefix.
+/// can still contain old message data; they are not part of the pending prefix. The state uses
+/// fixed-size storage regardless of input length; the 64-word compression schedule is temporary
+/// stack storage rather than retained message data. This type has no reset operation: start a
+/// separate `new` state for a separate message.
 #[allow(dead_code)]
 pub(crate) struct Sha256 {
     /// Chaining words after all complete blocks, before final padding.
@@ -132,8 +137,9 @@ impl Sha256 {
     /// Extend the digest with `data` without allocation or I/O.
     ///
     /// Any chunking, including empty slices, gives the same digest as their concatenation.
-    /// Complete blocks are compressed immediately and at most 63 bytes remain buffered. Length
-    /// overflow wraps rather than returning an error.
+    /// Complete blocks are compressed immediately and at most 63 bytes remain buffered. The
+    /// caller can reuse or drop the input slice immediately after return. Length overflow wraps
+    /// rather than returning an error; the SHA-256 domain is messages shorter than 2^64 bits.
     pub(crate) fn update(&mut self, data: &[u8]) {
         self.total_bytes = self
             .total_bytes
@@ -167,6 +173,8 @@ impl Sha256 {
     ///
     /// Appends `0x80`, zero padding, and the original bit length modulo 2^64. This allocates
     /// nothing and cannot be followed by another update because ownership has been consumed.
+    /// The result is raw digest data, not UTF-8 or hexadecimal; use `hex` for its text form.
+    /// Length accounting includes only message bytes, so padding cannot change the encoded length.
     pub(crate) fn finalize(mut self) -> [u8; 32] {
         // The length field is the message length in bits, mod 2^64 (§5.1.2).
         let bit_len = self.total_bytes.wrapping_mul(8);
@@ -193,6 +201,10 @@ impl Sha256 {
 }
 
 /// Allocate exactly 64 lowercase hexadecimal characters, including leading zeroes, with no prefix.
+///
+/// Each digest byte contributes two characters in input order, so the text preserves `finalize`'s
+/// big-endian word encoding. The fixed input length makes this conversion infallible apart from
+/// the allocator's failure policy; the input digest is not changed.
 #[allow(dead_code)]
 pub(crate) fn hex(digest: &[u8; 32]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";

@@ -1,14 +1,16 @@
 //! Rank-extension broadcast metadata derived from MIR tensor additions.
 //!
-//! Reads a function and its matching validation type arena, then returns at most one distinct
-//! operand/result shape triple. Only `TensorAdd` calls whose two operands resolve through local
-//! bindings participate; equal-shape additions need no broadcast fact. A participating unequal
-//! pair must add exactly one leading axis and preserve the higher-rank shape as its result.
+//! Owns the shape triple and declaration returned by `rank_extension_broadcast_fact`, not tensor
+//! type inference or storage layout. The query reads a function and its matching validation type
+//! arena, returning at most one distinct operand/result shape triple. Only `TensorAdd` calls whose
+//! two operands resolve through local bindings participate; equal-shape additions need no fact.
+//! An unequal pair must add exactly one leading axis and keep the higher-rank shape as its result.
 //!
-//! This is a read-only ABI query, not general broadcast inference or MIR validation. Unsupported
-//! shape pairs and conflicting facts return `MirAbiError`; skipped operands are not validated
-//! here. Consumers carry the result into kernel metadata rather than infer it from source names.
-//! Tensor shape decoding lives in `tensor_type`; launch contracts live in `abi::contract`.
+//! Unsupported pairs and conflicting triples return `MirAbiError` without a partial result.
+//! Skipped operands are not validated, and no signature or side table is populated automatically.
+//! The scan allocates shape vectors but does not mutate MIR, emit diagnostics, or perform I/O.
+//! Tensor shape decoding lives in `tensor_type`; launch geometry lives in `abi::contract`.
+//! A broadcast fact alone establishes neither valid buffer bounds nor target support.
 
 use crate::{
     MirAbiError, MirCollectionOp, MirFunction, MirRuntimeCall, MirStatementKind,
@@ -36,6 +38,8 @@ pub enum MirBroadcastDeclaration {
 /// Shapes retain call argument order: `lhs_shape` is not necessarily the higher-rank shape.
 /// Facts returned by [`rank_extension_broadcast_fact`] satisfy the declaration and result-shape
 /// relation. Public fields and deserialization do not enforce those relations on their own.
+/// Empty dimension vectors mean rank zero, not an unknown shape; zero extents are literal values,
+/// not runtime markers. Neither case is rejected by the shape relation itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirRankExtensionBroadcast {
     /// First call operand's literal dimensions, in axis order; may be the lower-rank shape.
@@ -54,6 +58,9 @@ pub struct MirRankExtensionBroadcast {
 /// and statement order, including unreachable blocks, without mutating either input. Only
 /// collection `TensorAdd` runtime calls whose first two operands resolve to local types are
 /// considered. Missing operands and operands not resolved by that local-only lookup are skipped.
+/// Temporaries, value IDs, and constants therefore cannot contribute a fact. Local-place
+/// projections are ignored: the binding's base type is read, not the projected element type.
+/// Shape decoding requires a direct tensor type and does not follow aliases around the tensor.
 ///
 /// Equal operand shapes are skipped without checking the call's result shape. `Ok(None)` therefore
 /// means no participating unequal-shape addition was found, not that every addition was checked.
@@ -66,7 +73,8 @@ pub struct MirRankExtensionBroadcast {
 /// Returns [`MirAbiError`] if a participating operand or required result type is not a tensor
 /// with literal dimensions, if an unequal pair violates the rank-extension/result relation, or
 /// if two additions yield different facts. An error aborts the scan rather than returning a
-/// partial fact.
+/// partial fact. A bad shape relation uses issue `mir_broadcast_pair_not_rank_extension`;
+/// conflicting otherwise valid triples use the generic `mir_abi_error` issue.
 ///
 /// # Panics
 ///
@@ -129,7 +137,8 @@ pub fn rank_extension_broadcast_fact(
 ///
 /// Returns `None` unless ranks differ by exactly one, the higher shape's suffix equals the
 /// lower shape, and the result equals the higher shape. Dimensions are compared as supplied;
-/// zero extents and empty lower-rank shapes are not separately rejected here.
+/// zero extents and empty lower-rank shapes are not separately rejected here. Keeping argument
+/// order in the returned fact lets consumers distinguish which operand needs replicated indexing.
 fn classify_rank_extension_pair(
     left_dims: &[u64],
     right_dims: &[u64],

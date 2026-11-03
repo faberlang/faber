@@ -99,6 +99,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
             insere_exprs: Vec::new(),
             kernel_head_defs: Vec::new(),
             function_modifier_bindings: Vec::new(),
+            test_hooks: Vec::new(),
             region: None,
         },
         cli_program: None,
@@ -327,6 +328,7 @@ fn hir_artifact_adversarial_dangling_attachment_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -387,6 +389,7 @@ fn hir_artifact_adversarial_duplicate_owner_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -442,6 +445,7 @@ fn hir_artifact_adversarial_duplicate_attachment_owner() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -497,6 +501,7 @@ fn hir_artifact_adversarial_dangling_comment_symbol() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -566,6 +571,7 @@ fn hir_artifact_adversarial_duplicate_block_end_anchor() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -617,6 +623,7 @@ fn hir_artifact_adversarial_program_end_collides_with_block_end() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -672,6 +679,7 @@ fn hir_artifact_adversarial_end_anchor_reused_as_owner() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -724,6 +732,7 @@ fn hir_artifact_adversarial_block_end_owner_without_end() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);
@@ -776,6 +785,7 @@ fn hir_artifact_adversarial_program_end_owner_mismatch() {
         insere_exprs: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        test_hooks: Vec::new(),
         region: None,
     };
     let bytes = serialize_artifact(&artifact);

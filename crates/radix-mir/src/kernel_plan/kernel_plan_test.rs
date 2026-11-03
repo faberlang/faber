@@ -1209,6 +1209,21 @@ fn elementwise_plan_validates() {
 }
 
 #[test]
+fn lane_grid_validates_nested_workgroup_width() {
+    for workgroup_x in [0, 3] {
+        let plan = CollectionKernelPlan::LaneGrid {
+            source_resource: 0,
+            rank: 1,
+            nested_workgroup: Some(workgroup_x),
+        };
+        assert_eq!(
+            plan.validate().expect_err("invalid nested width"),
+            PlanValidationError::NonPowerOfTwoWorkgroup { workgroup_x }
+        );
+    }
+}
+
+#[test]
 fn validate_rejects_missing_load_barrier() {
     let barriers = (0..8)
         .map(|_| BarrierPoint {

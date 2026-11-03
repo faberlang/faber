@@ -10,8 +10,10 @@
 //! staging, writes the marker last, and publishes by rename; a completed concurrent winner can
 //! be reused. Marker presence is trusted: reuse does not rehash files, inspect emitted modules,
 //! or check the installed `tsc` version. An unmarked destination is not repaired in place, and
-//! no fsync-based crash-durability guarantee is made. Installation is a separate destructive,
-//! non-atomic copy and requires a trusted complete source tree.
+//! no fsync-based crash-durability guarantee is made. The source root and cache parent must be
+//! trusted: staging uses PID/counter names and best-effort removal, not exclusive reservation or
+//! symlink confinement. Installation is a separate destructive, non-atomic copy and requires a
+//! trusted complete source tree disjoint from its destination.
 //!
 //! Compile/copy failures return `PKG001` with `package_ts_runtime_failed`; missing `tsc` retains
 //! `ts_recipe`'s `package_ts_tool_missing` issue. Only runtime compilation launches a process;
@@ -61,6 +63,9 @@ fn runtime_error(message: impl Into<String>) -> Diagnostic {
 /// Compilation captures stdout/stderr and removes failed staging output best-effort. A marker
 /// is the only reuse check: success does not independently validate emitted JavaScript or
 /// declarations. Cache entries persist after the call and are not keyed by compiler version.
+/// The caller must keep this tree unmodified while it is being compiled or installed. A cache
+/// hit performs no tool lookup, so an installed `tsc` is required only on a miss. Compilation has
+/// no timeout; publication can race with another caller, but no cross-process lock is held.
 ///
 /// # Errors
 ///
@@ -91,6 +96,8 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
         std::process::id(),
         STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
+    // Distinguish calls by spelling without reserving filesystem objects. This cleanup may remove
+    // stale content from a previous process with a reused PID, so the cache parent must be trusted.
     fs::remove_dir_all(&staging).ok();
     let result = compile_into(runtime_root, &staging);
     if let Err(error) = result {
@@ -175,7 +182,9 @@ fn compile_into(runtime_root: &Path, staging: &Path) -> Result<(), Diagnostic> {
 /// path in it. The caller must provide a complete compiled tree; this function does not
 /// check its marker, file set, or contents. Returns the installed package directory. All files
 /// except the completion marker are copied, not just `.js` and `.d.ts`; the compiler's source
-/// tsconfig determines which runtime modules appear.
+/// tsconfig determines which runtime modules appear. `compiled` must remain readable throughout
+/// the copy and must not overlap the destination: replacement removes the old destination before
+/// reading the source. The returned path is lexical and may be relative when `project` is relative.
 ///
 /// # Errors
 ///

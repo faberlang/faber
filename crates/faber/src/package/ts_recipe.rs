@@ -12,8 +12,10 @@
 //! `dist` layout or the runtime's separate compiler configuration.
 //!
 //! File reads and file-existence tool probes return `PKG001` with `package_ts_recipe_invalid`
-//! or `package_ts_tool_missing`. No process runs here. `ts_build` executes the project recipe;
-//! `ts_runtime` compiles embedded runtime sources through an independent `tsc` invocation.
+//! or `package_ts_tool_missing`. No process runs here. Lookup is relative to the caller's current
+//! directory, not the eventual child directory; consumers must retain a usable executable path
+//! when changing directories. `ts_build` executes the project recipe; `ts_runtime` compiles
+//! embedded runtime sources through an independent `tsc` invocation.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -43,6 +45,8 @@ struct RecipeFile {
 /// The merged build recipe of one project: the backend defaults with the
 /// project's `[target.ts]` changes applied. Build it with `backend_default` then `with_project`.
 /// Fields remain mutable: callers must resolve each command before indexing or executing it.
+/// A successfully parsed or merged recipe is data, not evidence that its tools are installed,
+/// its options are accepted, or its build and launcher layouts agree.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TsRecipe {
     /// Build command line, run in the project root; the first word is the tool and the rest
@@ -116,6 +120,8 @@ impl TsRecipe {
         if let Some(run) = &project.run {
             self.run.clone_from(run);
         }
+        // Replace at the option-key boundary. Deep-merging object values would create an option
+        // value that neither the backend nor the project actually supplied.
         for (key, value) in &project.compiler_options {
             self.compiler_options.insert(key.clone(), value.clone());
         }
@@ -175,6 +181,8 @@ pub(crate) use super::build_recipe::find_tool;
 /// checked directly instead. A match proves file existence, not executable permissions or a
 /// supported tool version. Remaining words are ignored, and no process is spawned. The returned
 /// path is not canonicalized; relative PATH entries or explicit paths can yield relative results.
+/// Lookup does not bind the executable to an open handle: it can change or disappear before launch.
+/// A consumer that changes the child's directory must account for relative resolved paths itself.
 ///
 /// # Errors
 ///

@@ -1328,7 +1328,7 @@ fn device_safe_admits_u64_device_view_element() {
 }
 
 #[test]
-fn device_safe_rejects_f64_device_view_element() {
+fn device_safe_accepts_f64_device_view_element() {
     let mut types = TypeTable::new();
     let tensor_ty = rank1_tensor_type(&mut types, Primitive::Fractus, NumericWidth::F64);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
@@ -1347,14 +1347,27 @@ fn device_safe_rejects_f64_device_view_element() {
         );
         let context = kernel_context(&program);
         let validated = ValidatedMir::new(program, validation).expect("valid f64 device view MIR");
-        let radix_types::Lowerability::Rejected(gaps) = classify_device_safe(&validated, &context) else {
-            panic!("f64 device view element must reject");
+        // This shared gate admits native f64 storage, not a target's ability
+        // to execute it. Unsupported backend widths still fail at emission.
+        assert_eq!(classify_device_safe(&validated, &context), radix_types::Lowerability::Capable);
+    }
+}
+
+#[test]
+fn device_safe_rejects_host_owned_f64_tensor_without_device_handle_layout() {
+    let mut types = TypeTable::new();
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Fractus, NumericWidth::F64);
+    let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
+    let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
+    for tensor_ty in [tensor_ty, alias, alias_chain] {
+        let program = tensor_view_return_program(tensor_ty);
+        let radix_types::Lowerability::Rejected(gaps) = classify_host_owned(&program, &types) else {
+            panic!("f64 transport admission must not imply an implicit host-to-device transfer");
         };
-        assert!(
-            gaps.iter()
-                .any(|gap| gap.slug() == "missing-layout-fact" && gap.shape() == "kernel device view element f64"),
-            "expected f64 layout gap, got {gaps:?}"
-        );
+        assert!(gaps.iter().any(|gap| {
+            gap.slug() == "target-policy-rejection"
+                && gap.shape() == "kernel tensor storage/locus requires device handle"
+        }));
     }
 }
 

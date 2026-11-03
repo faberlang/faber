@@ -14,6 +14,10 @@
 //! these helpers perform no file access, tool invocation, or runtime evaluation. Resolution in
 //! `passes::resolve` uses this lowerer; HIR type lowering in `lower::types` has an extent-context
 //! lowerer of its own. Do not assume changing this helper alone changes every width entry path.
+//! The three operations are deliberately weaker than full type admission: lowering constructs
+//! an index, shape recognition admits a symbolic form, and literal extraction obtains a small
+//! concrete count. A caller requiring a usable static lane count must not substitute one
+//! operation's success for another's.
 
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, TypeTable};
@@ -38,7 +42,9 @@ pub const VECTOR_WIDTH_SINGLE_DIM_ISSUE: &str = "vector_width_single_dim";
 pub struct VectorWidthError {
     /// Stable issue slug, or `unknown_vector_width_error` for an unmapped shared message.
     pub issue: &'static str,
-    /// Explanatory text from width validation or the delegated `Figura` lowerer.
+    /// Explanatory text from width validation or the delegated `Figura` lowerer. Preserve this
+    /// alongside `issue`: arithmetic failures share one issue, while the message distinguishes
+    /// causes such as division by zero and a negative concrete extent.
     pub message: &'static str,
 }
 
@@ -73,6 +79,9 @@ impl VectorWidthError {
 /// can lower successfully. A tuple exposed after unwrapping is handled by the general shape
 /// lowerer, not recursively unwrapped by this helper. Syntax names must share the resolver's
 /// symbol context. Arena allocations already made by delegated lowering remain on failure.
+/// Every `_` lowered by the shared helper creates a fresh inference variable; successful
+/// repeated lowering is not an identity-preserving lookup. The returned index can therefore
+/// require subsequent inference even though width syntax was accepted.
 ///
 /// # Errors
 /// Returns `VectorWidthError` for an outer tuple with other than one element, unresolved or
@@ -104,6 +113,9 @@ pub fn lower_vector_width_expr(
 /// `None` for symbolic/runtime/inference/unspecified terms, non-scalar tuples, invalid
 /// arithmetic, or values above 255. A nested tuple child fails scalar evaluation rather than
 /// being recursively unwrapped. No inference substitution or target-width check is done.
+/// An arithmetic term with an unknown parameter returns `None` even when its eventual value
+/// could fit. A literal 256 also returns `None`, but remains a scalar index; callers needing
+/// to distinguish these causes must inspect or evaluate the term separately.
 ///
 /// # Panics
 /// Panics on an out-of-range index ID; all traversed IDs must belong to `types` and be acyclic.
@@ -136,6 +148,9 @@ fn index_literal_u8(index_id: IndexId, types: &TypeTable) -> Option<u8> {
 /// child; runtime and unspecified terms are otherwise refused. For example, a one-child
 /// tuple containing an unspecified term passes this predicate but fails `literal_vector_width`.
 /// Thus `true` is not a proof of a scalar, concrete, positive, or target-supported lane count.
+/// For arithmetic over a parameter, evaluation can be `Ok(None)`: this admits an unresolved
+/// obligation, not a guarantee that every later substitution is nonnegative and exact.
+/// Neither this predicate nor `literal_vector_width` updates inference substitutions.
 ///
 /// # Panics
 /// Panics on out-of-range traversed IDs; references must belong to `types` and be acyclic.

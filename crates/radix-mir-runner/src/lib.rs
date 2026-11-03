@@ -3201,7 +3201,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     for coord in coords {
                         cells.push(self.read_fast_operand(frame_index, *coord, op.span)?);
                     }
-                    self.validate_tensor_index_cells(&cells, op.span)?;
+                    Self::validate_tensor_index_cells(&cells, op.span)?;
                     Some(self.tensor_get_at_cells(&cell, &cells, *checked, op.span)?)
                 }
                 FastOpKind::IdentityConvert { operand } => {
@@ -3340,7 +3340,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             ));
                         }
                     };
-                    self.release_storage_slot(base, statement.span)?;
+                    self.release_storage_slot(&base, statement.span)?;
                     if let (Some(name), Some(started)) = (intrinsic_name, intrinsic_started)
                         && let Some(stats) = self.stats.as_mut()
                     {
@@ -3463,7 +3463,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// End one unprojected storage lifetime and replace its slot with unit. Cached value-ID
     /// copies sharing that storage must disappear first so they cannot keep a resource lease
     /// alive beyond lexical cleanup. A missing frame/undeclared slot returns an internal error.
-    fn release_storage_slot(&mut self, base: MirPlaceBase, span: Span) -> Result<(), RunnerError> {
+    fn release_storage_slot(&mut self, base: &MirPlaceBase, span: Span) -> Result<(), RunnerError> {
         let (value, cache_keys) = {
             let frame = self
                 .frames
@@ -3564,7 +3564,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
         self.return_value = None;
         self.return_error = Some(failure_channel_value(
-            &primitive,
+            primitive,
             fault,
             database_fault,
             error.message,
@@ -5469,7 +5469,7 @@ fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
 /// receives the failure text. Database facts take precedence when both structured forms exist.
 /// Every failure without a recognized record retains its text payload.
 fn failure_channel_value(
-    channel: &Primitive,
+    channel: Primitive,
     fault: Option<(String, String)>,
     database_fault: Option<Vec<(String, String)>>,
     message: String,

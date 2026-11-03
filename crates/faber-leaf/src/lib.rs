@@ -2,14 +2,18 @@
 //!
 //! This crate accepts route strings and positional [`Arg`] values, and returns owned [`Reply`]
 //! values or structured [`LeafError`] failures. No HIR/MIR nodes, arenas, or analysis tables cross
-//! this boundary. The interpreter adapter in `radix-mir-runner/src/routes.rs` and the generated
-//! runtime adapter in `runtime/rust/src/leaf.rs` own conversion to runtime values, scheduling,
-//! cancellation policy, and conversation-frame delivery; the leaf modules own host resources.
+//! this boundary. The interpreter adapter in `radix-mir-runner/src/routes.rs`, generated Rust
+//! adapter in `runtime/rust/src/leaf.rs`, and native conversation adapter in
+//! `runtime/clif/src/sermo.rs` own conversion to runtime values and conversation-frame delivery.
+//! Scheduling and cancellation policy belong to those hosts; the leaf modules own host resources.
+//! This is an execution boundary, not a compiler analysis or code-generation phase.
 //!
 //! This file owns the common dispatch registry and execution-boundary reset. Each registry entry
 //! pairs a pure membership test with a dispatcher; the leaf must keep both in agreement. Dispatch
 //! uses exact names, returns the first recognized result, and leaves unknown routes as `None` for
 //! the host to reject. Argument validation and resource-kind checks belong to the selected leaf.
+//! Integer resource ids are leaf-local references, not ownership tokens: copying or dropping an
+//! [`Arg`] or [`Reply`] neither duplicates nor closes the referenced resource.
 //!
 //! Serving a route can touch real files, console streams, processes, clocks, entropy, databases,
 //! and networks. Calls are synchronous here, though individual leaves can use workers internally.
@@ -31,7 +35,7 @@ pub mod entropy;
 pub mod fs;
 /// HTTP/1.1 client/server resources for `http:*` and the Rust-only binary download API.
 pub mod http;
-/// Host machine snapshots for `machina:*`, with deadline-bounded sampling and cached results.
+/// Host snapshots for `machina:specimen`: cached replay or wait-bounded macOS collection.
 pub mod machine;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
@@ -77,6 +81,8 @@ const LEAVES: &[(LeafIsRoute, LeafServe)] = &[
 ///
 /// This does not validate an opener, confirm that a handle is live, or prove that the host permits
 /// the operation. Unknown names return `false`; recognizing a prefix alone is insufficient.
+/// Registration is independent of platform support: for example, machine collection is claimed
+/// even on hosts where executing it returns an unavailable-capability error.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     LEAVES.iter().any(|(is_route, _)| is_route(route))
@@ -86,7 +92,8 @@ pub fn is_route(route: &str) -> bool {
 ///
 /// `args` must already be converted to [`Arg`] values with the chosen route's positional shape.
 /// Unknown routes return `None`; `Some(Ok(reply))` transfers an owned [`Reply`] to the caller.
-/// Empty replies/lists retain their leaf-defined meaning; the host decides how to deliver frames.
+/// `Reply::Unit` means success without a content item, whereas `Reply::Nil` is explicit null data.
+/// Other empty replies/lists retain their leaf-defined meaning; the host owns frame delivery.
 /// Membership is not checked separately, so each leaf must decline unknown routes without effects.
 /// Recognized routes can block and mutate real host resources; this call adds no sandbox,
 /// cancellation, thread spawning, retry, or reset around the leaf operation.
@@ -96,7 +103,13 @@ pub fn is_route(route: &str) -> bool {
 /// `Some(Err(error))` propagates the first recognized leaf's [`LeafError`] unchanged, including
 /// malformed arguments, closed resources, unavailable capabilities, and host I/O/provider faults.
 /// The host owns rendering or error-terminal delivery. Failure does not roll back prior effects
-/// and does not cause dispatch to continue to another leaf. Leaf panics are not caught here.
+/// and does not cause dispatch to continue to another leaf.
+///
+/// # Panics
+///
+/// Leaf panics propagate unchanged; dispatch does not catch unwinding or turn allocation and
+/// thread-creation failures into [`LeafError`]. Consult the selected module's `serve` contract
+/// for route-specific panic conditions.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     LEAVES.iter().find_map(|(_, serve)| serve(route, args))
 }
@@ -121,9 +134,11 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// filesystem/network effects are not reset. This is resource cleanup, not a host-state rollback
 /// or a general cancellation mechanism.
 ///
-/// Resets run in the order below rather than as one atomic operation. In-flight calls and sampling
-/// workers are not stopped here and can publish state after a reset; serialize execution-boundary
-/// cleanup with all users of these process-global leaves. No failures are returned.
+/// Resets run in the order below rather than as one atomic operation. In-flight network calls and
+/// sampling workers are not stopped here and can publish state after a reset; serialize cleanup
+/// with all users of these process-global leaves. Database teardown can wait for queue space and
+/// session owners, so invoke this from an external coordinator, not a database callback. No
+/// failures are returned; teardown does not restart the leaves' resource-id counters.
 pub fn reset_execution_state() {
     entropy::reset_seed();
     process::reset_argv();

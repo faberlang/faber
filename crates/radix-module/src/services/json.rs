@@ -13,12 +13,17 @@
 //! arrays or empty item fragments. Numeric CLI defaults are formatted directly;
 //! callers requiring strict JSON must supply finite floating-point defaults.
 //! These helpers perform no analysis, I/O, or process effects. Writes to owned
-//! strings have no recoverable formatting-error channel.
+//! strings have no recoverable formatting-error channel. Callers assembling
+//! larger objects must supply brackets around item fragments and must not
+//! quote complete objects a second time; these return values are JSON text,
+//! not user-facing strings to be escaped as a whole.
 
 use crate::diagnostics::DiagnosticConvert;
 use std::fmt::Write;
 /// Serialize parsed TOML frontmatter, or `null` if absent or serialization fails.
 /// No diagnostic distinguishes those two null cases on this inspection surface.
+/// The TOML table is serialized as held, including keys unknown to the driver;
+/// inspection does not project only recognized locale/package fields.
 pub(crate) fn frontmatter_json(frontmatter: Option<&crate::driver::FileFrontmatter>) -> String {
     match frontmatter {
         None => "null".to_owned(),
@@ -56,6 +61,8 @@ pub(crate) fn leading_trivia_json(trivia: &[crate::syntax::Trivia], interner: &c
 /// Slice ordering is preserved. Authored-form witnesses and other unlisted
 /// sidecar fields are omitted, so this is not a presentation round-trip codec.
 /// The function does not validate owner/attachment coherence or alter HIR.
+/// Anchor numbers use the presentation namespace; `hir` and `def` back-references
+/// use their respective semantic namespaces even when the numbers happen to match.
 pub(crate) fn presentation_json(
     presentation: &radix_hir::HirPresentation,
     interner: &crate::lexer::Interner,
@@ -424,8 +431,9 @@ fn json_string_array_items(values: &[String]) -> String {
 /// Escape a string's contents for JSON, without adding surrounding quotes.
 ///
 /// Quotes, backslashes, and control characters are escaped; other Unicode is
-/// retained. Empty input returns empty text. This is a string-fragment helper,
-/// not a serializer for raw JSON or a validator of the surrounding document.
+/// retained without normalization or ASCII-only conversion. Empty input returns
+/// empty text. This is a string-fragment helper, not a serializer for raw JSON
+/// or a validator of the surrounding document.
 #[must_use]
 pub(crate) fn escape_json(s: &str) -> String {
     let mut escaped = String::with_capacity(s.len());

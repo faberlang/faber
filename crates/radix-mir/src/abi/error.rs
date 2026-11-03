@@ -6,8 +6,11 @@
 //! Only listed messages/prefixes receive specialized issues; all others use `mir_abi_error`.
 //!
 //! Construction allocates owned strings but performs no I/O, reporting, or recovery. Consumers
-//! decide how to surface errors. Keep classifier-sensitive message text synchronized with
-//! `abi_issue`; a wording change can change issue selection even when the check is unchanged.
+//! decide how to surface errors and add the phase's span, diagnostic code, and severity; none is
+//! stored here. `abi::signature`, `abi::resource`, `abi::launch`, and `abi::reflection` own the
+//! checks, while this module only carries their refusals. Keep classifier-sensitive message text
+//! synchronized with `abi_issue`: a wording change can change issue selection even when the check
+//! is unchanged. The structured issue, rather than English text, is the consumer's dispatch key.
 
 use crate::MirScalarLayout;
 
@@ -19,7 +22,8 @@ pub(crate) const ERR_INDEXED_VIEW_RETURNS_VACUUM: &str = "indexed view kernel mu
 /// An indexed-view signature cannot be constructed without an input resource.
 pub(crate) const ERR_INDEXED_VIEW_REQUIRES_INPUT: &str =
     "indexed view kernel requires at least one input";
-/// A named builtin parameter has no recognized builtin spelling.
+/// A non-lane named builtin parameter has no recognized builtin spelling.
+/// Lane parameters choose global invocation X without using their name for classification.
 pub(crate) const ERR_KERNEL_BUILTIN_UNKNOWN_NAME: &str =
     "kernel builtin parameter must use a known builtin name";
 /// Two parameters resolve to the same builtin, even if their spellings differ.
@@ -150,12 +154,20 @@ pub(crate) fn kernel_atomic_reflection_error(element: MirScalarLayout) -> String
 ///
 /// Returned by signature, launch, resource, and reflection APIs when their representation
 /// contracts cannot be met. `issue` is the machine-facing classification; `message` is
-/// explanatory text. Public field construction does not validate their consistency.
+/// explanatory text. Public field construction does not validate their consistency. This is a
+/// plain carrier rather than a rendered diagnostic: it has no source location and does not itself
+/// stop compilation, select a fallback, or determine whether another ABI recognizer may be tried.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirAbiError {
-    /// Human-readable refusal reason; some constructors also use it to select `issue`.
+    /// Owned, unlocalized refusal reason; `new` also uses it to select `issue`.
+    ///
+    /// Dynamic dimensions or type spellings may be embedded in this text. Consumers should not
+    /// parse it to recover missing structured context.
     pub message: String,
-    /// Machine-facing issue key, or `mir_abi_error` for an unclassified message.
+    /// Machine-facing issue key, or `mir_abi_error` for a message unclassified by `new`.
+    ///
+    /// Several refusal messages may share a key. Explicit construction accepts any static
+    /// string, so this field alone does not prove that a diagnostic catalog entry exists.
     pub issue: &'static str,
     /// Optional caller-supplied context, such as a rejected scalar spelling or format code.
     ///
@@ -167,7 +179,9 @@ pub struct MirAbiError {
 impl MirAbiError {
     /// Own a refusal message and classify it using `abi_issue`, with no separate detail.
     ///
-    /// Unknown text is accepted with the generic issue; classification is not validation.
+    /// Unknown text, including an empty string, is accepted with the generic issue. This is
+    /// classification, not validation of the refusal or a diagnostic-catalog lookup. `detail`
+    /// is always `None`; this constructor does not extract context from formatted messages.
     pub(crate) fn new(message: impl Into<String>) -> Self {
         let message = message.into();
         let issue = abi_issue(&message);
@@ -180,8 +194,9 @@ impl MirAbiError {
 
     /// Store an explicit issue and detail without consulting the message classifier.
     ///
-    /// The caller must choose a matching issue/detail convention. No consistency checks or
-    /// normalization are performed, and `detail` is always `Some`, even for empty text.
+    /// The caller must choose a matching issue/detail convention. No consistency checks,
+    /// catalog lookup, or normalization are performed; an empty issue is accepted, and `detail`
+    /// is always `Some`, even for empty text.
     pub(crate) fn with_detail(
         message: impl Into<String>,
         issue: &'static str,
@@ -199,7 +214,9 @@ impl MirAbiError {
 ///
 /// This intentionally covers only some refusals: adding a constant does not give it a distinct
 /// issue automatically. Unrecognized messages, including atomic element-count failures, retain
-/// `mir_abi_error`. Checks that need an explicit issue/detail pair bypass this table.
+/// `mir_abi_error`. Checks that need an explicit issue/detail pair bypass this table. Matching is
+/// case-sensitive and does not trim whitespace. Exact messages intentionally coexist with narrow
+/// prefix/substring rules for refusals containing operand shapes or resource counts.
 fn abi_issue(message: &str) -> &'static str {
     if message == ERR_KERNEL_BUILTIN_DUPLICATE_NAME {
         "mir_kernel_builtin_duplicate_name"

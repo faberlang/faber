@@ -7,8 +7,15 @@
 //! typechecker. `test_support` distinguishes analysis-only acceptance from full
 //! compile acceptance and matches structured diagnostic issues. Test failures
 //! are assertions; registering these modules has no production side effects.
+//! Analysis assertions establish front-end acceptance only. Compile assertions
+//! additionally require output from the selected, compiled-in backend, but do
+//! not invoke its host toolchain or execute the output. Feature-specific suites
+//! must arrange their own gates rather than treating target identity as support.
 
 /// Shared compile/analysis fixtures and structured diagnostic assertions.
+///
+/// Use analysis helpers for type-system claims that must not depend on a leaf
+/// emitter's subset; use compile helpers when emitted-output acceptance matters.
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;

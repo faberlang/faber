@@ -1,7 +1,9 @@
+//! Locale diagnostic scaffold coverage uses catalog identities rather than rendered prose.
+
 use super::{LocalePack, known_diagnostic_codes, latin_locale_pack};
 use std::collections::BTreeSet;
 
-const CODEGEN_DIAGNOSTIC_CODE: &str = concat!("CODEGEN", "001");
+const CODEGEN_DIAGNOSTIC_CODE: &str = "CODEGEN001";
 
 #[test]
 fn latin_scaffold_includes_uncatalogued_codegen_envelope() {
@@ -9,8 +11,7 @@ fn latin_scaffold_includes_uncatalogued_codegen_envelope() {
     let codegen = &pack.diagnostics[CODEGEN_DIAGNOSTIC_CODE];
 
     let mut expected_codes = known_diagnostic_codes();
-    assert!(!expected_codes.contains(CODEGEN_DIAGNOSTIC_CODE));
-    expected_codes.insert(CODEGEN_DIAGNOSTIC_CODE.to_string());
+    assert!(expected_codes.insert(CODEGEN_DIAGNOSTIC_CODE.to_string()));
     let scaffold_codes = pack.diagnostics.keys().cloned().collect::<BTreeSet<_>>();
     assert_eq!(scaffold_codes, expected_codes);
     assert!(codegen.issues.is_empty());

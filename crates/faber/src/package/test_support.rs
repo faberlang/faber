@@ -3,9 +3,10 @@
 //! Diagnostic predicates inspect structured arguments rather than localized prose. Path
 //! comparison uses canonical paths where available and lexical normalization otherwise.
 //! `TestDir` keeps the underlying `tempfile::TempDir` alive while exposing path conveniences;
-//! dropping it attempts recursive cleanup. Helpers may read metadata or create directories
-//! but do not compile packages or change process-wide working directories. This module is
-//! compiled only for tests by `package/mod.rs`; it supplies fixture ownership and predicates,
+//! dropping it attempts recursive cleanup. Its equality operators compare path spellings, not the
+//! filesystem-aware relation tested by `paths_equivalent`. Helpers may read metadata or create
+//! directories but do not compile packages or change process-wide working directories. This module
+//! is compiled only for tests by `package/mod.rs`; it supplies fixture ownership and predicates,
 //! not production path-containment checks or a diagnostic admission policy. Assertions remain
 //! the caller's responsibility: matching one argument says nothing about diagnostic severity,
 //! output suppression, or which compiler phase produced it.
@@ -23,7 +24,8 @@ use std::path::{Path, PathBuf};
 /// symlinks and can equate spellings that would resolve differently on the filesystem; use
 /// this predicate for fixture comparisons, never as an authorization or containment check.
 /// In particular, lexical normalization discards unmatched leading `..` components instead of
-/// preserving their filesystem meaning.
+/// preserving their filesystem meaning. Each path is probed separately with no snapshot or cache;
+/// callers must keep fixture paths stable if they need a repeatable comparison.
 pub fn paths_equivalent(left: &Path, right: &Path) -> bool {
     /// Resolve existing symlink aliases for comparison, but normalize lexically when a fixture
     /// has not created the path yet so redundant `.` components do not affect assertions.
@@ -46,6 +48,8 @@ pub fn diagnostic_has_issue(diag: &Diagnostic, issue: &str) -> bool {
 /// Test exact name/value membership in a diagnostic's structured arguments.
 ///
 /// Converts `value` to owned text and compares arguments, not localized or rendered output.
+/// A matching pair suffices even when other arguments use the same name with different values;
+/// this helper does not assert uniqueness or choose a diagnostic's effective argument value.
 pub fn diagnostic_has_arg(diag: &Diagnostic, name: &'static str, value: impl Into<String>) -> bool {
     diag.args.contains(&DiagnosticArg::new(name, value))
 }
@@ -64,6 +68,9 @@ pub struct TestDir {
 
 impl TestDir {
     /// Borrow the directory path for at most the lifetime of this cleanup owner.
+    ///
+    /// This does not probe existence: tests can remove or replace the directory while the owner
+    /// remains alive, and the wrapper still returns its original path.
     pub fn path(&self) -> &Path {
         self.inner.path()
     }

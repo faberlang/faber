@@ -399,7 +399,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         "sermo resource id kind is not text",
                     ));
                 };
-                match self.sermo_resource_id(&sermo, &expected, span) {
+                match Self::sermo_resource_id(&sermo, &expected, span) {
                     Ok(id) => Ok(Value::Int(id)),
                     Err(error) => {
                         Self::sermo_set_resource_error(&sermo, error.message);
@@ -418,7 +418,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 sermo.borrow().with_view(SermoView::Tuus),
             )))),
             MirSermoOp::Send => Ok(Value::Unit),
-            MirSermoOp::Flush => self.sermo_flush(&sermo, span),
+            MirSermoOp::Flush => Self::sermo_flush(&sermo, span),
             MirSermoOp::Finish => {
                 let terminal = self.sermo_finish(&sermo, span)?;
                 let Type::Enum(status) = self.types.get(return_ty.semantic_id()) else {
@@ -2739,7 +2739,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let [receiver] = args else {
-            return Err(RunnerError::internal(span, "tensor limes arity"));
+            return Err(RunnerError::internal(span, "tensor edge resolution arity"));
         };
         let tensor = self.tensor_arg(receiver, span)?;
         let mut view = tensor.borrow().clone();
@@ -2762,7 +2762,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if !view.resolve_edge_shift(resolution) {
             return Err(RunnerError::internal(
                 span,
-                "tensor limes requires an unresolved edge descriptor",
+                "tensor edge resolution requires an unresolved edge descriptor",
             ));
         }
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
@@ -3225,9 +3225,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let steps = self.index_cells_arg(steps, span, ERR_ACCIPE_INVALID_INDEX)?;
         let keeps = self.bivalens_arg(keeps, span)?;
         let inclusives = self.bivalens_arg(inclusives, span)?;
-        let starts = self.index_cells_i64(&starts, span)?;
-        let ends = self.index_cells_i64(&ends, span)?;
-        let steps = self.index_cells_i64(&steps, span)?;
+        let starts = Self::index_cells_i64(&starts, span)?;
+        let ends = Self::index_cells_i64(&ends, span)?;
+        let steps = Self::index_cells_i64(&steps, span)?;
         let borrow = tensor.borrow();
         let rank = borrow.shape.len();
         if starts.len() != rank
@@ -5277,7 +5277,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     /// Revalidate and copy index cells to i64 coordinates.
     fn index_cells_i64(
-        &self,
         cells: &Rc<RefCell<Vec<Value>>>,
         span: Span,
     ) -> Result<Vec<i64>, RunnerError> {

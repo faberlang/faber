@@ -5,6 +5,8 @@
 //! handles or execution-local buffers: the standard library's shared stdin buffer is used by both
 //! byte and line input. Writes flush before success, but multiple writes are not promised to be
 //! atomic with respect to other threads. The language's print statement is handled elsewhere.
+//! Each route acquires/releases the relevant standard-stream access independently; separate
+//! executions in one process do not get separate consoles or an atomic probe/read pair.
 //!
 //! An empty line read can mean EOF or a blank line. The non-consuming `desinit` probe distinguishes
 //! them only while no other reader consumes stdin between calls. Both probing and reading may
@@ -24,7 +26,9 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 /// Largest accepted stdin byte-read request, in bytes: 1 MiB.
 ///
 /// Applies to `consolum:hauri` and `consolum:hauriet`, not line reads or writes. Requests must
-/// also be nonnegative; zero is accepted and returns empty bytes without consuming input.
+/// also be nonnegative; zero is accepted and returns empty bytes without consuming input. This
+/// bounds the route's result allocation, not the shared stdin buffer's internal read-ahead, and
+/// is not a limit on total input across successive calls.
 pub const MAX_STDIN_READ_BYTES: i64 = 1024 * 1024;
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
@@ -49,7 +53,10 @@ pub(crate) const ROUTES: &[&str] = &[
     "consolum:metire",
 ];
 
-/// Whether `route` belongs to this leaf. Pure name lookup; runs no handler.
+/// Whether `route` is an exact, case-sensitive registered console name; runs no handler.
+///
+/// A recognized route can still fail argument validation or host I/O. This query neither probes
+/// terminal availability nor waits for stdin.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
@@ -61,7 +68,8 @@ pub fn is_route(route: &str) -> bool {
 /// indicate EOF or a zero request. `lege` takes no arguments and returns a line without its LF
 /// or CRLF ending. `funde` accepts a single `Arg::Bytes` or flattened byte-valued integers.
 /// `scribe` and `dic` take text for stdout, with and without a newline; `mone` and `vide` both
-/// write a text line to stderr without extra formatting. Successful writes return `Reply::Unit`.
+/// write a text line to stderr without extra formatting. Text is written as UTF-8; line writes
+/// add exactly one LF without platform newline translation. Successful writes return `Reply::Unit`.
 ///
 /// No-argument predicates `audit`, `loquitur`, and `admonet` test stdin, stdout, and stderr for
 /// terminal status. `desinit` blocks until stdin has data or ends, consuming nothing. `metire`
@@ -79,9 +87,10 @@ pub fn is_route(route: &str) -> bool {
 ///
 /// Known routes return `Some(Err(_))` for missing or wrongly typed arguments, byte counts outside
 /// `0..=MAX_STDIN_READ_BYTES`, flattened bytes outside `0..=255`, invalid UTF-8 in line input, or
-/// host I/O failures. Invalid UTF-8 is an I/O failure, not replacement text. A failed read may
+/// host I/O failures. Invalid UTF-8 is classified as `Io`, not replacement text. A failed read may
 /// already have consumed input, and a failed write may already have emitted a prefix. Terminal-size
-/// lookup failures instead become zero dimensions.
+/// lookup failures instead become zero dimensions. I/O errors use an empty error path because no
+/// filesystem path identifies these streams.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "consolum:hauri" | "consolum:hauriet" => read_bytes(args),
@@ -169,6 +178,8 @@ fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
 }
 
 /// Flush all requested stdout bytes before returning unit; an error may follow a partial write.
+/// No lock is retained across the `write_all`/`flush` pair, so flushing is an effect on the shared
+/// stream rather than a message boundary or an acknowledgement from a consumer.
 fn write_stdout(route: &'static str, bytes: &[u8]) -> Result<Reply, LeafError> {
     let mut out = io::stdout();
     out.write_all(bytes)
@@ -188,7 +199,8 @@ fn write_stderr_line(route: &'static str, text: &str) -> Result<Reply, LeafError
 }
 
 /// One `read` from stdin, so a short answer is possible; EOF and a zero-length
-/// request both return empty `bytes`.
+/// request both return empty `bytes`. This is intentionally not `read_exact`: interactive input
+/// or a pipe may provide fewer bytes without reaching EOF, and the route returns that progress.
 fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "consolum:hauri";
     let length = expect_int(ROUTE, args, 0, "byte_length")?;
@@ -327,6 +339,7 @@ fn tty_size(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Query stdout dimensions with zeroes as the unavailable sentinel, not an error.
+/// Dimensions are character cells (`ws_col`, `ws_row`); pixel dimensions are deliberately ignored.
 #[cfg(unix)]
 fn terminal_size() -> (i64, i64) {
     let mut size = libc::winsize {

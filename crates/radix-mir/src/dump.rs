@@ -9,14 +9,17 @@
 //! it neither sorts IDs nor follows control-flow edges. Identical stored input renders identically,
 //! but equivalent programs with reordered storage or renumbered IDs need not have equal dumps.
 //! This is a lossy inspection view, not target code, a parser contract, or the FMIR wire format.
-//! Names, spans, much function metadata, and some operation payload details are absent.
+//! Source names, spans, parameter modes, async/generator posture, and shader stages are omitted,
+//! along with some operation payloads. Dump equality is not semantic or artifact identity.
 //!
 //! No validation or reference resolution occurs, so invalid MIR can still be inspected. Success
 //! does not establish well-formedness or backend support; `crate::validate` owns those structural
 //! checks, and consumers apply their own capability checks. This module only allocates text and
 //! temporary strings/vectors: it emits no diagnostics, writes no files, and executes no intrinsics.
-//! MIR nodes live in `crate::nodes` and storage traversal in `crate::visit`. HIR-to-MIR lowering's
-//! validated dump entry point is `lower::dump_analyzed_unit` in `radix-mir-lower`.
+//! MIR nodes live in `crate::nodes` and storage traversal in `crate::visit`. For a dump after
+//! lowering and validation, see `lower::dump_analyzed_unit` in `radix-mir-lower`. For source
+//! inspection, see `radix-module`'s `services/inspect.rs`. FMIR codecs and wire
+//! integrity checks belong to `radix-mir-fmir`, not this renderer.
 
 use crate::MirGradientOp;
 use crate::text::{push_fmt, push_line};
@@ -51,10 +54,17 @@ use crate::{
 /// functions are separated by one blank line. Empty parameter/local/temporary sections are omitted.
 /// No files are written and runtime calls are described, not executed.
 ///
+/// IDs keep their stored numbers: `fN` names a program function; `bbN`, `_N`, and `%N` name a
+/// function's blocks, locals, and temporaries; `vN` names a block-scoped computed value. Numeric
+/// `sym#N`, `def#N`, `ty#N`, and `layout#N` references need the producer's companion tables to
+/// interpret them. The dump supplies neither those tables nor a map back to source locations.
+///
 /// The view is incomplete: for example, value uses print `vN`, but assigned
 /// computations do not print their defining `MirValueId`; byte constants expose only length and
 /// regex constants omit flags. Equal text therefore does not prove equal MIR. The format is useful
 /// for inspection and pinned output tests, not round-trip serialization or persistent identity.
+/// Payloads are not generally escaped: a malformed `Magnus` constant can insert arbitrary text,
+/// including newlines, rather than producing a diagnostic or preserving one operation per line.
 #[must_use]
 pub fn dump_program(program: &MirProgram) -> String {
     let mut dumper = MirDumper { out: String::new() };
@@ -75,7 +85,9 @@ impl MirVisitor for MirDumper {
     /// Render signature types, nonempty declaration sections, and blocks without resolving names.
     ///
     /// `error_ty == None` omits the alternate-exit suffix; this says nothing about backend support.
-    /// Default declaration hooks are bypassed because their text belongs in these sections.
+    /// Parameter modes, source identities, async/generator flags, and shader stage are deliberately
+    /// outside this abbreviated signature. Default declaration hooks are bypassed because their
+    /// text belongs in these sections.
     fn visit_function(&mut self, function: &MirFunction) {
         // The previous function already ends in a newline; one more creates a blank separator
         // without a leading blank line before the first function.
@@ -137,14 +149,18 @@ impl MirVisitor for MirDumper {
         self.visit_terminator(&block.terminator);
     }
 
-    /// Place one complete statement on an indented line, omitting its source span.
+    /// Indent and terminate a statement description, omitting its source span.
+    ///
+    /// This does not sanitize embedded text; malformed literal payloads can occupy extra lines.
     fn visit_stmt(&mut self, stmt: &MirStatement) {
         self.out.push_str("    ");
         self.out.push_str(&stmt_kind(&stmt.kind));
         self.out.push('\n');
     }
 
-    /// Place one complete terminator on an indented line without walking successor blocks.
+    /// Indent and terminate an exit/edge description without walking successor blocks.
+    ///
+    /// As with statements, embedded literal payloads are not escaped to enforce a single line.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         self.out.push_str("    ");
         self.out.push_str(&terminator_kind(&terminator.kind));
@@ -410,7 +426,10 @@ fn callee_fmt(callee: &MirCallee) -> String {
     }
 }
 
-/// Join operands in evaluation/storage order; an empty slice contributes no argument text.
+/// Join operands in stored argument order; an empty slice contributes no argument text.
+///
+/// These are already-lowered operand references, not source expressions to evaluate. Formatting
+/// their order does not itself establish how a producer sequenced the computations they read.
 fn operands(args: &[MirOperand]) -> String {
     args.iter().map(operand).collect::<Vec<_>>().join(", ")
 }
@@ -469,6 +488,8 @@ fn place_fmt(place: &MirPlace) -> String {
 /// Text/ASCII/regex payloads are symbol IDs; regex flags are omitted. Byte strings expose length
 /// only. Float debug formatting is inspection text, not a portable numeric serialization. For a
 /// shape-size constant, `axis == None` is printed explicitly and denotes total element count.
+/// `Magnus` digits are copied verbatim: their canonical-decimal invariant belongs to the producer,
+/// not this renderer, so invalid digits or embedded whitespace are not rejected or escaped.
 fn constant(value: &MirConstant) -> String {
     match value {
         MirConstant::Int(value) => format!("const int {value}"),
@@ -537,8 +558,9 @@ fn intrinsic(value: &MirIntrinsic) -> String {
             format!("tensor_shape_size {expression:?}")
         }
         MirIntrinsic::TensorLimes(policy) => format!("tensor_limes {}", edge_policy(policy)),
-        // Optional metadata is abbreviated, not a round-trip encoding: no term binder is
-        // rendered as 0, and the scan below uses 0 axes for an absent grouping description.
+        // Optional metadata is abbreviated, not a round-trip encoding: an absent term-binder name
+        // is rendered as 0, indistinguishable from symbol ID 0. The captured flat term body and
+        // binder/result locals are omitted; the scan below uses 0 axes for absent grouping.
         MirIntrinsic::FilumReduce(op) => format!(
             "filum_reduce op={} form={} lane_width={} term_binder={} coordinates={}{}{}",
             op.op.name(),
@@ -667,6 +689,8 @@ fn diagnostic_kind(kind: MirDiagnosticKind) -> &'static str {
 ///
 /// Empty hint/default lists and `recovery == None` omit their suffixes. Supplied hints/defaults
 /// retain vector order, including the order of fields within each nominal default record.
+/// The implicit-store site is omitted, so equal conversion text does not prove equal trap context
+/// or distinguish an explicit conversion from a store carrying otherwise identical metadata.
 fn conversion_intrinsic(conversion: &MirConversion) -> String {
     let params = if conversion.params.is_empty() {
         String::new()

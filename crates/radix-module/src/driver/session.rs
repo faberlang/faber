@@ -1,10 +1,11 @@
 //! Caller policy and shared memo lifetime for the module driver's front end and output routes.
 //!
 //! `Config` carries target, reader-locale, warning, import, and lowering choices. `Session` owns
-//! one config and shared import-target/package-root memos. `Session::new` starts fresh memo
-//! identity; `Session::re_wrap` changes per-module policy without discarding the run's caches.
-//! Import discovery in `program::compile` and `import_resolve` fills those cells; this file does
-//! not read source files or perform analysis. `driver` consumes the policy to sequence phases.
+//! one config plus shared import-target, provider-analysis, namespace-parse, and package-root
+//! memos. `Session::new` starts fresh memo identity; `Session::re_wrap` changes per-module policy
+//! without discarding the run's caches. Import discovery in `program::compile` and
+//! `import_resolve` fills those cells; this file does not read source files or perform analysis.
+//! `driver` consumes the policy to sequence phases and `qualify` rechecks target/device policy.
 //!
 //! Defaults select Rust and explanatory comments, but do not check whether that backend is
 //! compiled in. Constructing a default config probes for a development locale directory; reader
@@ -22,6 +23,7 @@ use crate::codegen::{OutputMode, Target};
 use crate::diagnostics::Severity;
 use crate::locale::LocalePack;
 use handroll::FxHashMap;
+/// Device-helper admission policy owned by `radix_types`, shared with semantic analysis.
 pub use radix_types::DeviceMode;
 use radix_types::KernelLowering;
 use std::cell::RefCell;
@@ -37,7 +39,7 @@ use std::sync::Arc;
 /// and rendering, flipping matching warnings to `Severity::Error` while leaving
 /// code, span, and help text intact. `Severity::Info` is never promoted.
 ///
-/// Defaults to fully permissive (today's behavior: warnings non-fatal).
+/// Defaults to no promotions: warnings remain non-fatal unless a caller opts in.
 #[derive(Debug, Clone, Default)]
 pub struct WarnPolicy {
     /// Promote every `Warning`-severity diagnostic to `Error`.
@@ -116,7 +118,8 @@ pub struct Config {
     /// Selecting an enum value does not enable or validate its backend feature.
     pub target: Target,
 
-    /// Whether generated output should preserve explanatory comments.
+    /// Requested explanatory-comment policy; defaults to `true`.
+    /// The module driver does not currently consult it during output dispatch.
     pub emit_comments: bool,
 
     /// Optional root containing `<locale-id>/pack.toml` reader packs.
@@ -140,8 +143,9 @@ pub struct Config {
 
     /// Optional resolved reader pack for source-surface activation.
     /// `None` normally asks the front end to resolve the default `en` pack, not Latin.
-    /// With `locale_pack_explicit == true`, this slot is authoritative even when empty;
-    /// callers selecting an explicit locale should therefore provide `Some(pack)`.
+    /// With `locale_pack_explicit == true`, this slot is authoritative even when empty:
+    /// `None` selects the pack-free Latin lexer rather than triggering default-pack lookup.
+    /// An explicit resolved locale selection should normally provide `Some(pack)`.
     pub locale_pack: Option<LocalePack>,
 
     /// Whether [`Config::locale_pack`] was selected explicitly by the caller
@@ -186,13 +190,14 @@ pub struct Config {
     /// `§` forms are rejected by the import-path pass.
     pub import_path_templates: Option<std::collections::BTreeMap<String, String>>,
 
-    /// Per-function cyclomatic-complexity warning budget. `None` uses the
-    /// baked semantic default; warn-only, never fails compilation alone.
+    /// Warning budget for per-function cyclomatic complexity. `None` uses the semantic
+    /// default; `Some(0)` is an explicit budget, not a disabled check. Exceeding it emits a
+    /// warning, which can still become fatal through `warn_policy`.
     pub complexity_budget: Option<u32>,
 
-    /// Advisory per-function complexity budget for `@ nucleum` kernel
-    /// entries. `None` uses the baked kernel default; warn-only, and never
-    /// gates kernel admission (kernel-purity owns that).
+    /// Advisory complexity budget for `@ nucleum` kernel entries. `None` uses the semantic
+    /// kernel default. This does not gate kernel admission; it emits warnings that remain
+    /// subject to `warn_policy`.
     pub kernel_complexity_budget: Option<u32>,
 
     /// The kernel safe switch (`faber run --safe`, `faber build --safe`,
@@ -208,10 +213,10 @@ pub struct Config {
     /// `--normalize-kernel-heads` requests this policy.
     pub normalize_kernel_heads: bool,
 
-    /// Keep the author's constant expressions as written: analysis does not
-    /// fold literal-only float expressions to one literal. The Faber re-emitter sets this
-    /// because it must print the author's form. Defaults to `false`; it does not independently
-    /// disable `praefixum` evaluation on a non-source-preserving target.
+    /// Skip literal-only float folding during target qualification.
+    /// The Faber re-emitter requests this to retain authored expressions. Defaults to `false`;
+    /// this does not undo prior folds, disable other constant folding, or independently disable
+    /// `praefixum` evaluation on a non-source-preserving target.
     pub keep_authored_constants: bool,
 
     /// Keep the parameter access markers in AST-built import signatures.
@@ -293,8 +298,9 @@ impl Config {
         self
     }
 
-    /// Defer `praefixum` bodies that reach an import to the package layer
-    /// instead of refusing them.
+    /// Defer import-reaching initializers, including independent sites in the same module.
+    /// This only sets policy; the package caller must later invoke linked evaluation. It does
+    /// not enable the `runner` feature or execute a body during configuration.
     #[must_use]
     pub fn with_defer_imported_praefixum(mut self) -> Self {
         self.defer_imported_praefixum = true;
@@ -394,6 +400,8 @@ impl Config {
     }
 
     /// Install import path templates for `§name/rest` forms.
+    /// An empty map enables no names; it is distinct from omitting template configuration.
+    /// Paths remain authored strings, with validation and resolution deferred to consumers.
     #[must_use]
     pub fn with_import_path_templates(mut self, templates: std::collections::BTreeMap<String, String>) -> Self {
         self.import_path_templates = Some(templates);
@@ -467,8 +475,8 @@ impl Config {
 
     /// Emit the NVVM device module from `llvm-text` when device roles exist.
     ///
-    /// Default llvm-text stays the host-partition CPU stub. This flag is the
-    /// `--cuda-descriptor` route used by the CUDA proof.
+    /// Default `llvm-text` keeps the host-partition CPU representation. This selects the
+    /// device-side output without changing target identity or enabling a backend feature.
     #[must_use]
     pub fn with_nvvm_device_module(mut self) -> Self {
         self.emit_nvvm_device_module = true;
@@ -519,8 +527,9 @@ pub(crate) type ProviderUnitMemo = std::collections::BTreeMap<
     (Option<String>, crate::program::compile::ProviderSourceForm, PathBuf),
     crate::driver::CarriedProviderUnit,
 >;
-/// Namespace-scan parse memo: one parse per (reader pack, file) per run,
-/// shared by import-target discovery and the transitive interface walk.
+/// Namespace-scan parse memo: one parse per (optional reader-pack id, normalized file path).
+/// Shared by import-target discovery and the transitive interface walk. A stored `None`
+/// records a failed source peel, lex, or parse; absence of the key means no attempt is cached.
 pub(crate) type NamespaceParseMemo =
     std::collections::BTreeMap<(Option<String>, PathBuf), Option<Rc<crate::program::compile::NamespaceParseCell>>>;
 
@@ -532,12 +541,14 @@ pub(crate) type NamespaceParseMemo =
 /// found; it is not an uncomputed entry.
 pub(crate) type PackageRootMemo = FxHashMap<PathBuf, Option<PathBuf>>;
 
-/// Shared interior-mutable import and package-root memo cells for one driver run.
+/// Shared interior-mutable memo cells for one driver run.
 ///
-/// Default construction creates empty cells; cloning shares both cells rather than copying
-/// their entries. `Session::re_wrap` preserves this identity across file-locale and provider
-/// configs. The cells have no source-change invalidation; dropping the last handle releases
-/// them. Start a fresh `Session` for a new snapshot instead of reusing stale entries.
+/// Import targets, analyzed providers, namespace parses, and package-root walks have separate
+/// tables because their keys and failure states differ. Default construction creates empty
+/// cells; cloning shares all four cells rather than copying entries. `Session::re_wrap`
+/// preserves this identity across file-locale and provider configs. There is no source-change
+/// invalidation; dropping the last handle releases the cells. Start a fresh `Session` for a
+/// new source snapshot instead of reusing stale entries.
 ///
 /// `Rc<RefCell<_>>` expresses the single-threaded contract. Consumers must release borrow
 /// guards before recursively discovering imports; overlapping mutable borrows panic.
@@ -545,12 +556,11 @@ pub(crate) type PackageRootMemo = FxHashMap<PathBuf, Option<PathBuf>>;
 pub struct SessionMemos {
     /// Parsed targets, interfaces, carried provider analyses, and cached parse failures.
     pub(crate) import_targets: Rc<RefCell<ImportTargetMemo>>,
-    /// Provider-unit analysis-once memo (see [`ProviderUnitMemo`]).
+    /// Provider analysis successes or failures keyed by reader, source form, and path.
     pub(crate) provider_units: Rc<RefCell<ProviderUnitMemo>>,
-    /// Namespace-scan parse-once memo (see [`NamespaceParseMemo`]).
+    /// Shared namespace AST/interner pairs, or `None` for a cached parse failure.
     pub(crate) namespace_parses: Rc<RefCell<NamespaceParseMemo>>,
-    /// Package-root walk memo (absorbs the retired `PACKAGE_ROOT_CACHE`
-    /// thread-local of `import_resolve.rs`).
+    /// Package-root search results; `None` is a cached unsuccessful walk.
     pub(crate) package_roots: Rc<RefCell<PackageRootMemo>>,
 }
 
@@ -583,8 +593,8 @@ impl Session {
     ///
     /// The returned `Session` owns `config` (a file-scoped locale pack, a
     /// provider analysis contract) but shares memo identity with `self`, so
-    /// import-target and package-root lookups issued through the re-wrap hit
-    /// the same cells the rest of the run fills. Does not clone the old config or clear caches.
+    /// all four memo tables are shared with the rest of the run. Does not clone the old
+    /// config, validate the replacement, or clear caches.
     /// The caller is responsible for keeping policy omitted from cache keys compatible with
     /// the existing cached interfaces; re-wrapping is not source-change invalidation.
     #[must_use]
