@@ -1,20 +1,25 @@
-//! Probe and validation for the `expande([...], axis n)` broadcast-back mark.
+//! Validation-only probe for tensor `expande([...], axis n)` calls.
 //!
-//! `s.expande([A, B, C], axis 1)` on a rank-2 `[A, C]` tensor broadcasts back
-//! with a new dimension inserted at `axis`; the other dimensions line up in
-//! order. This is the mirror of `desugar_axis_reduction` and follows its
-//! probe shape: the receiver is checked exactly once, and the target list and
-//! axis are validated with named diagnostics before anything else happens.
+//! Called by `expr` before ordinary method dispatch. It recognizes an exact
+//! argument layout and locale-resolved intrinsic name, checks the receiver,
+//! and requires a tensor with a directly stored tuple shape. The literal target
+//! list must contain rank + 1 plain elements, and the axis must be a resolved
+//! integer constant in `0..=rank`. This probe does not compare target extents
+//! with receiver extents or implement the broadcast-back transformation.
 //!
-//! Today the probe only validates. A call that passes is left exactly as
-//! written and continues through the ordinary method-call checking of the
-//! broadcast intrinsic; the broadcast rewrite itself does not exist yet,
-//! which is why the `Expanded` outcome is never constructed.
+//! All IDs, symbols, constant bindings, and checker context must come from the
+//! same analysis. Receiver checking can rewrite HIR, solve types, update side
+//! tables, and diagnose errors. Its result is cached in `twin_probed_receiver`
+//! so ordinary checking does not visit that receiver twice. Once recognition
+//! reaches the receiver, even a declined probe can leave these effects behind.
 //!
-//! Boundary: one method-call expression in, one outcome plus at most one
-//! named diagnostic out, and a memoized receiver type in
-//! `twin_probed_receiver` so the call's own check does not check the receiver
-//! twice. Nothing else is read or written.
+//! A local validation failure appends one named issue and returns `Refused`;
+//! `expr` returns `error_type`, but this probe does not set the call's `ty`.
+//! Both a declined probe and a validated call return `NotApplicable`. The call
+//! itself remains unchanged, including its axis argument, and ordinary method
+//! checking still owns acceptance. `Expanded` is reserved and never produced.
+//! There is no file or process I/O; execution and broadcast lowering live later
+//! in the pipeline, not in this probe.
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -25,25 +30,37 @@ const ISSUE_EXPANDED_AXIS_RANK_MISMATCH: &str = "expanded_axis_rank_mismatch";
 /// The named axis lies outside `0..=rank`.
 const ISSUE_EXPANDED_AXIS_OUT_OF_RANGE: &str = "expanded_axis_out_of_range";
 
-/// Outcome of the `t.expande([...], axis n)` expansion probe.
+/// Probe result used to decide whether ordinary expression dispatch continues.
+///
+/// This is not a typecheck-success result: receiver checking and later ordinary
+/// method checking can report diagnostics independently of this outcome.
 pub(super) enum ExpandedAxis {
-    /// Not an axis expansion call: checked as written.
+    /// Either the shape/name was not recognized or local validation passed.
+    /// Continue ordinary checking; the receiver may already have been checked.
     NotApplicable,
-    /// A named diagnostic was reported; the node is typed as an error.
+    /// One local axis/rank issue was reported. The caller returns its error
+    /// sentinel without ordinary dispatch; the call is not annotated here.
     Refused,
-    /// The call was rewritten to the broadcast form; reserved for that
-    /// rewrite, which nothing constructs yet.
+    /// Reserved outcome for a broadcast rewrite; no current path constructs it.
     #[allow(dead_code)] // next: rewrite constructs this
     Expanded,
 }
 
 impl TypeChecker<'_> {
-    /// On a rank-R tensor, `t.expande([...], axis n)` inserts a new dimension
-    /// at `n`, and the other dimensions line up in order. The target list
-    /// must hold exactly R + 1 extents and `n` must be a compile-time
-    /// constant in `0..=R`; each violation has a named diagnostic and the
-    /// node is typed as an error. A call that passes validation is left as
-    /// written and checked by the ordinary broadcast-intrinsic path.
+    /// Validate a recognized tensor expansion's target-list count and axis.
+    ///
+    /// Requires two positional, unspread arguments, only the second marked
+    /// `axis`, and no type arguments or conversion route. Missing interner,
+    /// other names, non-tensor receivers, non-tuple shapes, and non-plain
+    /// array targets decline with `NotApplicable`, not a local diagnostic.
+    ///
+    /// Receiver checking happens before target/axis validation and its effects
+    /// remain on all later exits. For a recognized target, validation reports
+    /// only the first local failure: nonconstant axis, wrong target rank, then
+    /// axis out of range. The constant query reads `const_int_values` without
+    /// typechecking either argument. Passing leaves the axis argument intact
+    /// and returns `NotApplicable`; it does not prove that ordinary intrinsic
+    /// arity, marker, extent, or type checks will accept the call.
     pub(super) fn desugar_expanded_axis(&mut self, expr: &mut HirExpression) -> ExpandedAxis {
         let HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) =
             &mut expr.kind
@@ -68,6 +85,8 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return ExpandedAxis::NotApplicable;
         };
+        // Canonicalization is only for recognizing this probe. Leave the
+        // authored method symbol for ordinary locale-aware call checking.
         let surface = interner.resolve(*name).to_owned();
         let canonical = self
             .locale_pack
@@ -110,6 +129,8 @@ impl TypeChecker<'_> {
             }
             _ => return ExpandedAxis::NotApplicable,
         };
+        // A nonconstant axis owns the first diagnostic even when the target
+        // count is also wrong. Argument type/extent checks remain downstream.
         let Some(axis) =
             super::integer_range::const_int_value_resolved(&args[1].expr, &self.const_int_values)
         else {
@@ -136,8 +157,8 @@ impl TypeChecker<'_> {
             );
             return ExpandedAxis::Refused;
         }
-        // Validation only admits the call: fall through unchanged and let
-        // the ordinary method-call check type it as the broadcast intrinsic.
+        // No axis removal or broadcast rewrite has happened. Ordinary method
+        // checking must still validate the unchanged argument list and markers.
         ExpandedAxis::NotApplicable
     }
 }
