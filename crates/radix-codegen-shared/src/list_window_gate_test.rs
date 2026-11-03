@@ -1,8 +1,8 @@
 //! The list window gate (ruling B10 of need): `xs[lo‥hi]` on a list is
 //! refused with `list_window_unsupported_on_target` on the emitters that do not
-//! carry it (LLVM, sexp, wasm) and admitted by the ones that do (the Faber
-//! re-emitter, the MIR runner, clif, Rust, Go, TypeScript, Swift and Python);
-//! scalar indexing and the octeti window are untouched.
+//! carry it (LLVM, wasm) and admitted by the ones that do (the Faber
+//! re-emitter, the MIR runner, clif, sexp, Rust, Go, TypeScript, Swift and
+//! Python); scalar indexing and the octeti window are untouched.
 
 use super::*;
 use radix_hir::{HirBlock, HirId, HirLiteral, HirStatement, HirStatementKind};
@@ -64,17 +64,16 @@ fn list_window_is_rejected_by_name_on_a_target_without_the_emission() {
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
-    for target in [Target::MirWasm, Target::MirSexp] {
-        let error = reject_list_window(&module, &types, target).expect_err("list window refused");
-        assert_eq!(issue_of(&error), Some("list_window_unsupported_on_target"));
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "target" && arg.value == format!("{target:?}")),
-            "{target:?}: {error:?}"
-        );
-    }
+    let target = Target::MirWasm;
+    let error = reject_list_window(&module, &types, target).expect_err("list window refused");
+    assert_eq!(issue_of(&error), Some("list_window_unsupported_on_target"));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "target" && arg.value == format!("{target:?}")),
+        "{target:?}: {error:?}"
+    );
 }
 
 #[test]
@@ -103,6 +102,17 @@ fn list_window_is_admitted_by_the_rust_emitter() {
     let range = types.intervallum(int);
     let module = index_module(list, range);
     reject_list_window(&module, &types, Target::HirRust).expect("rust copies the window");
+}
+
+#[test]
+fn list_window_is_admitted_by_the_sexp_emitter() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let list = types.array(int);
+    let range = types.intervallum(int);
+    let module = index_module(list, range);
+    reject_list_window(&module, &types, Target::MirSexp)
+        .expect("sexp lowers the window through faber-list-window");
 }
 
 #[test]

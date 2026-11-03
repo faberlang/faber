@@ -2,14 +2,18 @@
 //!
 //! `conversio::scalar` selects these rows for an `inf` target. Inputs carry semantic source types
 //! and hint symbols from the runner's type table and interner. Exact integer results use the
-//! canonical `Int`/`UInt`/`Magnus` carriers supplied by `crate::inf`; narrowing and formatting out
-//! of `inf` remain beside the bounded scalar rows in `scalar.rs`.
+//! canonical `Int`/`UInt`/`Magnus` carriers supplied by `crate::inf`; callers must preserve that
+//! convention because existing integer values pass through without normalization. Narrowing and
+//! formatting out of `inf` remain beside the bounded scalar rows in `scalar.rs`. No semantic type
+//! or symbol entries are created here.
 //!
 //! Finite floats and decimals obey the selected rounding mode before becoming exact integers.
 //! Text parsing is bounded by `RUNNER_INF_PARSE_DIGIT_CEILING`: the token's byte length, excluding
 //! one leading sign, is checked before parsing in any radix. A resource refusal returns
 //! `runner_inf_size_exhausted` directly, not an inline fallback. Ordinary parse/nonfinite failures
-//! may recover; malformed carrier/type combinations return internal errors.
+//! may recover; malformed carrier/type combinations return internal errors. The parse-length
+//! ceiling is specific to text: these conversion rows do not apply the arithmetic bit-size or
+//! multiplication-work ceilings from `crate::inf` to other inputs.
 //!
 //! Byte encoding is minimal two's complement in the requested endianness; decoding accepts
 //! nonminimal encodings and treats empty bytes as zero. Tensor byte conversion is delegated to
@@ -49,18 +53,24 @@ fn parse_digits_exhausted(span: Span) -> RunnerError {
 impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Convert a supported source to an exact unbounded-integer carrier.
     ///
-    /// Existing integer carriers pass through; booleans become zero or one. Floats default to
-    /// truncation and decimals to half-even rounding, with explicit rounding hints overriding
-    /// those defaults. Text accepts signed digits in decimal or the hinted Hex/Bin/Oct radix,
-    /// subject to the parse ceiling. Byte sources require Be/Le and decode two's complement.
-    /// A nullable dynamic source accepts only integer carriers, not numeric coercions.
+    /// Existing integer carriers pass through; the caller must already use `Magnus` only outside
+    /// both machine-carrier ranges. Booleans become zero or one. Floats default to truncation and
+    /// decimals to half-even rounding, with explicit rounding hints overriding those defaults.
+    /// Text accepts signed ASCII digits in decimal or the hinted Hex/Bin/Oct radix, without
+    /// whitespace, radix prefixes, or separators, subject to the parse ceiling. Byte sources
+    /// require Be/Le and decode signed two's complement, not an unsigned magnitude. Empty bytes
+    /// yield zero; redundant sign-extension bytes are accepted.
+    /// A nullable dynamic source accepts only integer carriers, not numeric coercions. Type IDs
+    /// and hint symbols must belong to this runner's tables; recovery is returned without a
+    /// second conversion.
     ///
     /// # Errors
     ///
     /// Malformed text and nonfinite floats take `recovery` if present, otherwise a conversion
     /// error. Oversized text returns a resource error without recovery. Missing byte endianness,
     /// unsupported carriers, decimal conversion, and conversation consumption can return errors
-    /// directly. Conversation sources drain their reply before selecting its first content item.
+    /// directly. Conversation sources drain their reply before selecting its first content item;
+    /// an empty reply supplies `Nil`, which is not an admitted integer source.
     pub(super) fn convert_to_inf(
         &mut self,
         value: Value,
@@ -150,8 +160,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Produce opaque bytes, using the semantic source type to select integer or tensor codecs.
     ///
     /// `inf` with Be/Le yields minimal two's-complement bytes: zero is one zero byte, and a
-    /// positive high-bit value gains a sign byte. Other cases fall through to tensor or ordinary
-    /// scalar byte conversion; this function does not itself require a hint for every source.
+    /// positive high-bit value gains a sign byte. For example, big-endian 128 is `00 80`, not `80`
+    /// (which decodes as -128). Other cases fall through to tensor or ordinary scalar byte
+    /// conversion; an `inf` value without a hint reaches the ordinary converter and is refused.
+    /// This function does not itself require a hint for every source.
     /// Conversation replies are drained and their first item is converted recursively. The
     /// parent dispatcher can later expose the bytes as a `lista<b8>` array.
     ///
@@ -167,8 +179,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         params: &[Symbol],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        // A conversation reply (`ad 'solum:hauri' (via) ↦ octeti`) materializes
-        // its first content item, as `↦ textus` and `↦ numerus` do.
+        // Consume the reply through its terminal before selecting content: reading only one
+        // item would hide later producer failures and effects.
         if let Value::Sermo(sermo) = value {
             let item = self.sermo_first_item(&sermo, span)?;
             return self.convert_to_octeti_from(item, source_ty, params, span);
@@ -193,7 +205,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         self.convert_to_octeti(value, span)
     }
 
-    /// Resolve interned hints through the shared classifier; `None` means no endian hint.
+    /// Resolve the first `be`/`Be` or `le`/`Le` hint; `None` means no explicit byte order.
+    /// Conflicting hints are not diagnosed here; their validation belongs upstream.
     fn inf_endian(&self, params: &[Symbol]) -> Option<EndianHint> {
         hints::endian_hint(params, |param| {
             hints::classify(self.interner.resolve(*param))

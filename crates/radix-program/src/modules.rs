@@ -1,10 +1,15 @@
-//! Derive package module identities from file paths and optional frontmatter groups.
+//! Derive logical package module identities and reject multiple claimants before graph insertion.
 //!
-//! Source loading supplies paths and parsed frontmatter; this module returns sanitized segments and
-//! diagnoses duplicate non-entry identities before graph construction can overwrite a module. It
-//! does not read files, resolve imports, or reserve target keywords. Sanitization is lossy, so callers
-//! must run collision detection on the complete file set. Target assemblers may need further checks
-//! for their own filename rules; Python assembly does so in `python.rs`.
+//! Source loading in `analyze` supplies a source root, file path, and optional frontmatter group.
+//! Naming returns ordered, sanitized segments; empty segments identify the source-root module.
+//! Group metadata can override the path, but neither route guarantees uniqueness. After loading
+//! the complete file set, `detect_module_name_collisions` checks every identity, including the
+//! entry's, so inserting graph nodes cannot silently replace a source module.
+//!
+//! Paths are interpreted lexically and may be outside the source root. This is naming, not file
+//! discovery, import resolution, or containment validation. No files are accessed and diagnostics
+//! are returned rather than emitted. The shared sanitizer also serves import rendering; target
+//! assemblers remain responsible for keywords and output-filename restrictions beyond these keys.
 
 use std::path::{Component, Path};
 
@@ -12,14 +17,20 @@ use radix_module::driver::FileFrontmatter;
 
 /// Derive a module's ordered path segments without filesystem access.
 ///
-/// A frontmatter group with at least one nonempty dot-separated component overrides the file path;
-/// each component is sanitized by `sanitize_rust_module_ident`. Otherwise, use the path relative to
-/// `source_root`, or all normal components of `file` if it is outside that root. Non-UTF-8 components
-/// are decoded lossily. `main.fab` and `mod.fab` name their containing module, other `.fab` stems name
-/// a child, and `.proba` stems gain `_proba` to distinguish tests from product sources.
+/// A frontmatter group with at least one nonempty dot-separated component overrides the file
+/// path; each component is sanitized by `sanitize_rust_module_ident`. Otherwise, use the path
+/// relative to `source_root`, or all normal components of `file` if it is outside that root.
+/// Non-UTF-8 components are decoded lossily. `main.fab` and `mod.fab` name their containing
+/// module, other `.fab` stems name a child, and `.proba` stems gain `_proba` to distinguish
+/// tests from product sources. These suffix rules are case-sensitive and run before
+/// sanitization; unrecognized suffixes are kept as part of the final component and sanitized
+/// along with it.
 ///
 /// An empty result denotes the source-root module. This does not prove uniqueness or keyword
-/// validity; callers must check the resulting identities before inserting them into a package graph.
+/// validity; callers must check the resulting identities before inserting them into a package
+/// graph. An empty or dots-only group falls back to the path, whereas a nonempty component made
+/// only of punctuation is sanitized to a name rather than discarded. The group does not change
+/// `file`.
 pub fn module_segments_for_file(
     source_root: &Path,
     file: &Path,
@@ -71,29 +82,27 @@ fn module_segments(source_root: &Path, file: &Path) -> Vec<String> {
 
 /// Shared segment sanitizer for module-tree declarations and emitted import paths.
 ///
-/// See `radix_codegen_shared::sanitize_rust_module_ident` for the character policy. Both producers
-/// must use it to agree on spelling; it neither escapes Rust keywords nor detects collisions.
+/// Re-export of `radix_codegen_shared::sanitize_rust_module_ident`, which owns the policy:
+/// replace non-ASCII-identifier scalars with underscores, trim edge underscores, use `m` for an
+/// empty result, and prefix an initial digit with `m_`. Both producers must use the same
+/// spelling. It neither escapes Rust keywords nor detects collisions, so a sanitized segment
+/// alone is not a unique, target-valid module declaration.
 pub use radix_codegen_shared::sanitize_rust_module_ident;
 
-/// Refuse two source files that derive one module identity, naming both files
-/// and the identity they share. The entry participates like any other file:
-/// the graph keys nodes by this identity, so a second claimant — a root
-/// `mod.fab` beside a root `main.fab`, both deriving the empty identity —
-/// would replace the entry's node and silently drop the entry's code from
-/// every artifact.
+/// Diagnose repeated module identities, naming the first owner and every later claimant.
 ///
-/// The identity (segments) is the package graph's key and every target's
-/// per-unit name — the Rust `mod` tree, the Python writer's file
-/// (`twin_.fab` and `_twin.fab` both become `twin.py`). Sanitization trims
-/// underscores, so distinct file names can collide; the second file would
-/// silently replace the first in the graph and one unit's code would drop
-/// from every artifact. The check names the collision so the package is
-/// refused by name instead of quietly losing a unit.
+/// Graph keys use the segment vector rather than the source path. Both `main.fab` and `mod.fab`
+/// at the source root claim the empty vector; `_twin.fab` and `twin_.fab` both sanitize to `twin`.
+/// Without this check, inserting the second claimant could silently drop the first module's code.
+/// The entry has no exemption, and a frontmatter override participates using its final segments.
 ///
 /// `files` must already carry their final segments. Returns one
 /// `PKG001` diagnostic with issue `package_module_name_collision` for each later claimant, in input
 /// order, always naming the first owner. An empty vector means no collisions were found.
-/// No files or graph entries are changed.
+/// No files or graph entries are changed. Paths are used only for attribution: even repeating
+/// the same path with the same segments is diagnosed, while disjoint segment vectors never collide
+/// here. The package loader sorts files by path before this check; other callers choose their own
+/// first owner through input order.
 pub fn detect_module_name_collisions(
     files: &[super::PackageFile],
 ) -> Vec<radix_module::diagnostics::Diagnostic> {

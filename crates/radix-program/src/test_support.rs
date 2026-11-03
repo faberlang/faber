@@ -9,8 +9,9 @@
 //! parsing still happen in the resolver.
 //!
 //! With `package-mir`, the MIR callbacks supply a fixed test toolchain identity,
-//! no device configuration or device section, and a binary-FMIR target fallback.
-//! They neither check backend availability nor construct an execution host.
+//! an empty device-manifest projection, no device section, and a binary-FMIR
+//! target fallback. They do not reset the caller's compilation `device_mode`,
+//! check backend availability, or construct an execution host.
 //! Callback construction itself performs no I/O; invoking loaders/resolvers can
 //! read files and return diagnostics. Temporary directories are created eagerly
 //! and are removed by their owning guard on drop, subject to filesystem errors.
@@ -49,6 +50,8 @@ use crate::mir::{DeviceManifestConfig, MirSeams, PreparedPackageMir};
 /// Returns a boxed lex-phase diagnostic when loading, inheritance resolution,
 /// parsing, or validation of the selected pack fails. The diagnostic has no file
 /// attachment; discovery/manifest failures are not returned through this channel.
+/// This can therefore load English successfully after ignoring malformed package
+/// metadata; a later compiler-view manifest read remains responsible for that error.
 pub fn test_locale_pack(
     input: &Path,
     cli_locale: Option<&str>,
@@ -93,7 +96,12 @@ pub fn accept_manifest(_spec: &PackageSpec) -> Result<(), Box<Diagnostic>> {
 /// paths as parsed, joining them to `package_root` without discovering sources.
 /// Lock diagnostics abort construction rather than silently resolving unlocked.
 /// This does not perform the strict product-view validation skipped by
-/// `accept_manifest`. Read, parse, or lock-index failures return diagnostics.
+/// `accept_manifest`.
+///
+/// # Errors
+///
+/// Read, parse, or lock-index failures return diagnostics. A nonexistent manifest
+/// is a successful manifestless fixture, not a construction error.
 fn test_resolver_for_package(
     config: &Config,
     package_root: &Path,
@@ -196,18 +204,21 @@ fn test_library_resolver(config: &Config) -> LibraryResolver {
     LibraryResolver::with_optional_home(None)
 }
 
-/// Create an empty interface cache forwarding only `config.target`.
+/// Create an empty interface cache forwarding target and compilation device mode.
 ///
-/// `LibraryInterfaceCache::with_config` enables bodyless functions and takes
-/// other settings from `Config::default`, rather than cloning the full config.
+/// `LibraryInterfaceCache::with_config` copies `config.target` and
+/// `config.device_mode`, enables bodyless functions, and takes other settings
+/// from `Config::default`, rather than cloning the full config. In particular,
+/// configured reader packs and library-home paths are not copied into the cache.
 /// Interfaces loaded later select reader packs through `test_locale_pack`.
 #[cfg(feature = "package-mir")]
 fn test_library_cache_for_config(config: &Config) -> crate::library::LibraryInterfaceCache {
     crate::library::LibraryInterfaceCache::with_config(config).with_locale_loader(test_locale_pack)
 }
 
-/// Ignore the input's device settings and return an undeclared, empty config.
+/// Ignore the input's device-manifest settings and return an undeclared, empty config.
 /// No manifest is read; inputs, selection, and step count remain at their defaults.
+/// This does not override the driver's separately configured compilation device mode.
 #[cfg(feature = "package-mir")]
 fn test_device_config_for_input(_input: &Path) -> Result<DeviceManifestConfig, Vec<Diagnostic>> {
     Ok(DeviceManifestConfig::default())
@@ -266,25 +277,28 @@ impl Deref for TestDir {
     /// Expose path operations while keeping deletion responsibility in the guard.
     type Target = Path;
 
+    /// Borrow the path without transferring or extending cleanup ownership.
     fn deref(&self) -> &Path {
         self.inner.path()
     }
 }
 
 impl AsRef<Path> for TestDir {
+    /// Borrow the same path as `TestDir::path`; performs no filesystem probe.
     fn as_ref(&self) -> &Path {
         self.inner.path()
     }
 }
 
 impl From<&TestDir> for PathBuf {
-    // Copying a path does not keep the fixture alive; cleanup ownership stays in `TestDir`.
+    /// Copy only the pathname; the returned buffer may outlive the directory's guard.
     fn from(dir: &TestDir) -> PathBuf {
         dir.path().to_path_buf()
     }
 }
 
 impl std::fmt::Debug for TestDir {
+    /// Format the fixture path, without inspecting directory contents or cleanup state.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("TestDir").field(&self.path()).finish()
     }
@@ -296,6 +310,7 @@ impl std::fmt::Debug for TestDir {
 /// and should not contain path separators. The random suffix allows repeated
 /// labels without deliberately sharing fixture storage. The returned guard owns
 /// cleanup, including files later added beneath it; cleanup on drop is best-effort.
+/// Moving the guard transfers that ownership, but copying its path does not.
 /// This creates a directory but runs no tool.
 ///
 /// # Panics

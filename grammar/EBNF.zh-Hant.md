@@ -1945,7 +1945,7 @@ recoverable (`⇥`, `⊥`, `陷阱`). `⊥` never catches a trap.
 expression is the smallest integer type that holds every possible result,
 computed by interval arithmetic from the operands' declared types and never
 from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
-`-a` and `¬a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
+`-a` and `¬ a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
 `u8`. Only trapping types grow. A `模數<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
@@ -2011,9 +2011,9 @@ divisor traps; float operands keep IEEE (`x ÷ 0.0` is ∞). It has no method
 twin. The same result type applies per element on tensors.
 
 **Bit operations and shifts are pure math.** `∧ ∨ ⊻ ¬` and unary `-` compute the
-exact value on infinite two's-complement integers, so `¬x` is `-x - 1` (`¬250`
-is −251, which traps when stored into an unsigned slot; `flags ∧ ¬mask` still
-works). Fixed-width complement is what `wrapping<W>` is for (`¬x` on
+exact value on infinite two's-complement integers, so `¬ x` is `-x - 1` (`¬ 250`
+is −251, which traps when stored into an unsigned slot; `flags ∧ ¬ mask` still
+works). Fixed-width complement is what `wrapping<W>` is for (`¬ x` on
 `wrapping<u8>` 250, stored into a `wrapping<u8>` slot, is 5). `x ⇐ n` is `x * 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋`. The
 count is not masked to a receiver width: `x ⇒ n` past the value's size is 0 (or
 −1 for a negative `x`) and never traps, `x ⇐ n` traps only past the 64-bit
@@ -2655,7 +2655,7 @@ error channel, or the `⊥` default when one is written. Into `模數<W>` and
 `saturatus<W>` targets `↦` reduces or clamps and cannot fail. Use `模數<W>`
 for wrapping arithmetic.
 
-**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `經由` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `每` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
+**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `range` value into another range, and a stored `range` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `經由` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `每` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `定值 numerus n ← "abc" ↦ numerus ⊥ 0`,

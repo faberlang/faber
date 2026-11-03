@@ -451,6 +451,14 @@ impl Emitter<'_> {
                 radix_hir::HirArgMarker::Own => self.expr(expr),
                 _ => Err(unsupported("value-side copy or own marker")),
             },
+            HirExpressionKind::Format { value, .. } => {
+                let value_class = value.ty.map(|ty| classify(self.types, ty)).transpose()?;
+                if matches!(value_class, Some(Ty::Decimal)) {
+                    Err(unsupported("decimal format operator"))
+                } else {
+                    Err(unsupported("format operator"))
+                }
+            }
             HirExpressionKind::MethodCall(receiver, method, type_args, args, arm) => {
                 if !type_args.is_empty() || arm.is_some() {
                     return Err(unsupported("generic or propagating method call"));
@@ -569,6 +577,9 @@ impl Emitter<'_> {
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if matches!(class, Some(Ty::Decimal)) {
+            return Err(unsupported("decimal numeric method"));
+        }
         if let Some(Ty::Genus(_)) = class {
             let receiver = self.expr(receiver)?;
             return self.genus_method(receiver, method, args);

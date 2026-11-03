@@ -1397,8 +1397,10 @@ pub const SERMO_MATERIALIZE_STRS: RuntimeSymbol = RuntimeSymbol {
 };
 /// Materialize a conversation as open data: (handle, fallback) -> the reply's
 /// tagged box (a map reply is the runtime map under the map tag), the null
-/// (nihil) box for a nil reply, or `fallback` when the leaf faults or the
-/// handle is unknown.
+/// (`nihil`) box for a nil reply, or `fallback` when the leaf faults or the
+/// handle is unknown. List and map replies are marshalled through the shared
+/// headered aggregate/record layouts before becoming ordinary runtime handles;
+/// record keys use headered text handles, never raw pointer/length arguments.
 pub const SERMO_MATERIALIZE_VALOR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_valor",
     params: &[I64, Ptr],

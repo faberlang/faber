@@ -218,14 +218,15 @@ pub fn report_diagnostics_and_exit_mode(
     crate::exit_status::exit_for_diagnostics(diagnostics);
 }
 
-/// Build the requested filesystem input and print the resulting artifact path to stdout.
+/// Build the requested source input and print the resulting artifact path to stdout.
 ///
 /// Resolves `command.input` against package policy: an explicit target wins over the manifest,
 /// then `use_package_compiler_for_build` chooses package or module compilation. A manifest is
 /// still read when the target is explicit. The selected target must be compiled into this binary;
-/// EVM is refused because it is an emit-only route. Reader and diagnostic locales are resolved
-/// separately, and the warning policy is installed before compilation. `safe` is combined with
-/// the manifest setting to select the default kernel tier.
+/// EVM is refused because it is an emit-only route. Single-file input `-` is read from stdin and
+/// compiled in memory. Reader and diagnostic locales are resolved separately, and the warning
+/// policy is installed before compilation. `safe` is combined with the manifest setting to select
+/// the default kernel tier.
 ///
 /// Package artifact routes may write MIR/FHIR images or a Wasm module set; source-target builders
 /// may assemble multi-file projects and run their toolchain. Rust package builds emit a generated
@@ -653,11 +654,24 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
     }
 
+    let stdin_source = if !is_package && command.input == "-" {
+        let mut source = String::new();
+        if let Err(err) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut source) {
+            eprintln!("error: failed to read stdin: {err}");
+            crate::exit_status::exit_no_input();
+        }
+        Some(source)
+    } else {
+        None
+    };
     let result = if is_package {
         package_compile_result(&config, &input_path, target)
     } else {
         let compiler = radix::module::Compiler::new(config.clone());
-        compiler.compile(&input_path)
+        match stdin_source.as_deref() {
+            Some(source) => compiler.compile_str("<stdin>", source),
+            None => compiler.compile(&input_path),
+        }
     };
 
     crate::postprocess::print_diagnostics(
@@ -780,7 +794,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     // `target/faber/`. Programs without those deps keep the bare `.rs` path.
     #[cfg(feature = "hir-rust")]
     if target == Target::HirRust {
-        match single_file_rust_runtime_plan(&config, &input_path) {
+        match single_file_rust_runtime_plan(&config, &input_path, stdin_source.as_deref()) {
             Ok(plan) if plan.requires_generated_crate() => {
                 let package_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let stem = input_path
@@ -875,31 +889,37 @@ fn write_output_file(output_path: &Path, bytes: &[u8]) {
     });
 }
 
-/// Reanalyze a module input to derive Rust crate dependencies from semantic facts.
-///
-/// Reads UTF-8 source and uses `analyze_prepared_program_path` so HIR and its type arena come
-/// from the same session. Runtime and regex dependencies are collected from those facts rather
-/// than guessed from emitted text; an async entry or any async function requests Tokio. No entry
-/// means a library crate. Host selection, non-runtime routes, and library path dependencies are
-/// left empty on this non-package route. Read and analysis failures return diagnostics without
-/// printing them or writing a crate.
+/// Reads UTF-8 source from a regular input path, or accepts the already-read stdin source, and
+/// uses matching prepared analysis so HIR and its type arena come from the same session. Runtime
+/// and regex dependencies are collected from those facts rather than guessed from emitted text;
+/// an async entry or any async function requests Tokio. No entry means a library crate. Host
+/// selection, non-runtime routes, and library path dependencies are left empty on this non-package
+/// route. Read and analysis failures return diagnostics without printing them or writing a crate.
 #[cfg(feature = "hir-rust")]
 fn single_file_rust_runtime_plan(
     config: &radix::module::Config,
     input_path: &Path,
+    source_override: Option<&str>,
 ) -> Result<super::RustRuntimePlan, Vec<radix::module::Diagnostic>> {
     use radix::module::driver::Session;
-    use radix::program::analyze_prepared_program_path;
+    use radix::program::{analyze_prepared_program_name, analyze_prepared_program_path};
     use std::fs;
 
-    let source = fs::read_to_string(input_path).map_err(|err| {
-        vec![crate::package_diagnostic_error(format!(
-            "failed to read '{}': {err}",
-            input_path.display()
-        ))]
-    })?;
+    let source = match source_override {
+        Some(source) => source.to_owned(),
+        None => fs::read_to_string(input_path).map_err(|err| {
+            vec![crate::package_diagnostic_error(format!(
+                "failed to read '{}': {err}",
+                input_path.display()
+            ))]
+        })?,
+    };
     let session = Session::new(config.clone());
-    let analysis = analyze_prepared_program_path(&session, input_path, &source)?;
+    let analysis = if input_path == Path::new("-") {
+        analyze_prepared_program_name(&session, "<stdin>", &source)
+    } else {
+        analyze_prepared_program_path(&session, input_path, &source)
+    }?;
     let needs = radix_hir_rust::needs::collect_rust_needs(
         &analysis.hir,
         &analysis.types,

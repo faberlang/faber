@@ -8,9 +8,12 @@
 //! Success emits `MirIntrinsic::Scan` and returns its materialized tensor result. Its operands are
 //! the source, term captures, term function, then each group axis's captures and key function.
 //! Helpers take owned captures before coordinates, with an additional source element for the term.
-//! Capture counts delimit these operand segments; they do not include the coordinates or element
-//! supplied by the collective. Group keys are separate helpers in group-axis order, not one
-//! tuple-returning helper; each axis retains its own minimum, extent, type, and capture count.
+//! They are ordinary MIR functions referenced by function constants, not closure values with a
+//! hidden environment operand. Capture counts delimit these operand segments; they do not include
+//! the coordinates or element supplied by the collective. Group keys are separate helpers in
+//! group-axis order, not one tuple-returning helper; each axis retains its own minimum, extent,
+//! type, and capture count. The scan's `filum` definition is not supplied as a helper parameter;
+//! references to it cannot resolve as scan-local values in the extracted term.
 //! Term/key MIR, nested closure environments, and private compute-kernel metadata are added to
 //! the parent builder together. Function IDs use offsets from the parent function ID; each
 //! helper's block, local, and temporary IDs belong only to that helper.
@@ -43,6 +46,9 @@ impl FunctionBuilder<'_> {
     /// analyzed tensor result type; this does not establish backend support for the collective.
     /// Unlike the host route's sparse key map, device-form grouping records a dense Cartesian key
     /// domain for planning; both its cardinality and the capped partial-summary count must fit `u32`.
+    /// Helpers retain their own return scope: their `redde` statements return from the helper, not
+    /// from the parent function or through the host route's term-result local. An ungrouped scan
+    /// has no key-helper operand segments and records `group: None`, not an empty group axis list.
     ///
     /// # Errors
     /// Returns `None` for non-scan input, missing types, overflow in rank/capture/ID conversion,
@@ -108,7 +114,7 @@ impl FunctionBuilder<'_> {
         // the collective supplies coordinates and the source element when invoking it.
         let mut args = vec![MirOperand::Place(source_place)];
         let (term_function, term_captures) =
-            self.lower_scan_term_function(body, coordinates, binding, element_ty, term_ty, group.as_deref(), span)?;
+            self.lower_scan_term_function(body, coordinates, *binding, element_ty, term_ty, group.as_deref(), span)?;
         args.extend(
             term_captures
                 .iter()
@@ -216,11 +222,13 @@ impl FunctionBuilder<'_> {
     /// error and return `None`. Success transfers helpers, environments, and device metadata.
     /// Missing facts, ID exhaustion, or nested errors return `None` without a partial helper result.
     /// `group == None` limits coordinate-type lookup to the body; unused coordinates use `numerus`.
+    /// Captured source places stay parent-local operands; only the new parameter locals belong to
+    /// the helper. Captures are explicit owned parameters rather than a shared environment local.
     fn lower_scan_term_function(
         &mut self,
         body: &HirBlock,
         coordinates: &[(DefId, Symbol)],
-        binding: &(DefId, Symbol),
+        binding: (DefId, Symbol),
         element_ty: TypeId,
         term_ty: MirType,
         group: Option<&HirExpression>,
@@ -271,6 +279,8 @@ impl FunctionBuilder<'_> {
             self.errors.extend(nested.errors);
             return None;
         }
+        // Register the helper with all nested metadata: function constants in the scan and in
+        // its body would otherwise refer to functions/environments absent from the final program.
         self.synthetic_functions.push(MirFunction {
             id,
             source: None,
@@ -301,6 +311,9 @@ impl FunctionBuilder<'_> {
     /// unused coordinates to `numerus`; no element parameter is added. Success registers a private
     /// helper and transfers its nested metadata. `None` means ID exhaustion or failed expression/body
     /// lowering; nested diagnostics are copied into the parent and no result helper is registered.
+    /// The key is lowered as an expression with an explicit return, rather than as the term's
+    /// statement block. Any non-coordinate binding it uses must therefore be in `captures` or
+    /// resolve through the nested builder's ordinary definition lookup.
     fn lower_scan_group_key_function(
         &mut self,
         key: &HirExpression,
@@ -394,6 +407,8 @@ fn scan_mir_reduce_op(op: HirReductionOp) -> Option<MirReduceOp> {
 ///
 /// A reversed range returns extent zero for the caller to reject. `None` means the width has no
 /// integer range, checked arithmetic overflowed, or the extent cannot fit `u64`; no error is added.
+/// The inclusive `+ 1` is significant: a singleton domain has extent one, and the full unsigned
+/// 64-bit range cannot be represented as an extent even though each endpoint is representable.
 fn scan_device_key_domain(domain: HirScanKeyDomain) -> Option<(i128, u64)> {
     let (min, max) = match domain {
         HirScanKeyDomain::IntegerRange { min, max } => (min, max),
@@ -409,8 +424,9 @@ fn scan_device_key_domain(domain: HirScanKeyDomain) -> Option<(i128, u64)> {
 /// Propose the next helper ID as parent ID plus the number of registered synthetics plus one.
 ///
 /// This does not reserve the ID. The builder must append each helper before requesting the next
-/// one, and the surrounding lowering allocator must leave room for these offsets. `None` means
-/// the count or addition exceeds `u32`; no diagnostic is emitted here.
+/// one, and the surrounding lowering allocator must leave room for these offsets. Nested helpers
+/// contribute to that count after transfer; neither the count nor the returned ID is a global
+/// reservation. `None` means the count or addition exceeds `u32`; no diagnostic is emitted here.
 fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFunctionId> {
     let offset = u32::try_from(builder.synthetic_functions.len())
         .ok()?

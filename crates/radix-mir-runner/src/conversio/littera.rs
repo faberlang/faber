@@ -7,7 +7,8 @@
 //! which source/target pairs admit that hint; these helpers do not repeat target-width checks.
 //!
 //! Successful results are `Char`, `Int` for digits, or `UInt` for code points. Text must contain
-//! exactly one Unicode scalar, not one byte or one grapheme cluster. Invalid input takes the
+//! exactly one Unicode scalar, not one byte or one grapheme cluster; no normalization is applied.
+//! ASCII carriers must already satisfy their semantic byte range. Invalid input takes the
 //! fallback or returns a conversion error at the supplied span. Local operations have no host
 //! effects, but fallback evaluation delegates to the runner and may execute effectful MIR.
 //! Whole-string and bounded-ASCII conversions remain in `scalar.rs`.
@@ -20,11 +21,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Without `Code`, integer carriers must be in 0..=9. With `Code`, only `Int`/`UInt` carriers
     /// are accepted; their value must fit u32 and exclude surrogates and values above U+10FFFF.
     /// The caller supplies hints interned in this runner's interner; empty hints select digits.
+    /// `Char` and single-scalar strings are accepted only without `Code`: the code-point row
+    /// requires an integer even when another carrier already denotes a valid character.
+    /// Existing ASCII bytes are widened without another ASCII-range check.
     ///
     /// # Errors
     ///
     /// Empty/multiscalar text, invalid code points, out-of-range digits, and unsupported carriers
-    /// take recovery if present, otherwise a conversion error. Recovery evaluation can fail too.
+    /// take recovery if present, otherwise a conversion error. Recovery is evaluated lazily and
+    /// returned without character validation; the caller must provide a correctly typed operand.
+    /// Errors from recovery evaluation propagate.
     pub(crate) fn convert_to_littera(
         &mut self,
         value: Value,
@@ -33,6 +39,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let converted = if self.has_code_point_hint(params) {
+            // `Code` changes the interpretation of an integer, not the accepted text spelling.
+            // Checked narrowing before `from_u32` excludes negative and oversized carriers.
             integer_value(&value)
                 .and_then(|n| u32::try_from(n).ok())
                 .and_then(char::from_u32)
@@ -56,6 +64,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// The parent selects this row only for character sources. There is no target type argument:
     /// typechecking must establish the permitted numeric target, including u32 for `Code`.
+    /// The digit row uses Rust's `char::to_digit(10)`, so only ASCII `0` through `9` qualify,
+    /// not every Unicode character in a decimal-digit category. Neither row applies a numeric
+    /// destination policy or narrows the returned carrier.
     ///
     /// # Errors
     ///
@@ -77,7 +88,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Recognize any interned `Code` hint using the type layer's shared spelling predicate.
+    /// Recognize `code` or `Code` anywhere in the interned parameter list.
+    /// Empty lists and all other spellings return false; duplicate hints are not diagnosed.
     pub(super) fn has_code_point_hint(&self, params: &[Symbol]) -> bool {
         params
             .iter()
@@ -98,6 +110,7 @@ pub(super) fn littera_value(value: &Value) -> Option<char> {
 }
 
 /// Read only bounded integer carriers; i128 holds both their signed and unsigned ranges.
+/// `None` includes `Magnus`, floats, and booleans: this row never rounds or coerces them.
 fn integer_value(value: &Value) -> Option<i128> {
     match value {
         Value::Int(n) => Some(i128::from(*n)),

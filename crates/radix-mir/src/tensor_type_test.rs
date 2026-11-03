@@ -42,6 +42,20 @@ fn tensor_dims_runtime_extent_gives_runtime_dim() {
 }
 
 #[test]
+fn tensor_dims_top_level_runtime_extent_is_rank_one() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let runtime = types.intern_index(runtime_dim());
+    let ty = MirType::semantic(types.intern(Type::Tensor(f32, runtime)));
+    let validation = MirValidationContext::new(&types);
+    assert_eq!(tensor_dims(ty, &validation), Ok(vec![Dim::Runtime]));
+    assert_eq!(
+        tensor_literal_dims(ty, &validation),
+        Err("kernel collection op requires literal dimensions")
+    );
+}
+
+#[test]
 fn tensor_literal_dims_errors_on_runtime_with_unchanged_message() {
     let mut types = TypeTable::new();
     let ty = tensor_ty(&mut types, vec![runtime_dim(), IndexExpr::Literal(4)]);
