@@ -110,7 +110,8 @@ pub enum CollectionKernelPlan {
     /// Declared distributed sum with captured term-body MIR and coordinate binders. Its
     /// shared-memory tree is the portable fallback; see [`DistributedSumPlan`].
     DistributedSum(DistributedSumPlan),
-    /// One thread per element of an explicit source resource's call-site shape.
+    /// One thread per element of an explicit source resource's call-site shape, unless a nested
+    /// cooperative reduction replaces that launch (see `nested_workgroup`).
     ///
     /// The generic 1D launch covers the product of the source's bound extents; the body carries a
     /// `Lane` builtin parameter. Construction requires a positive rank and a written tensor;
@@ -120,7 +121,17 @@ pub enum CollectionKernelPlan {
     ///   not the first read buffer by convention and not the numeric binding itself.
     /// - `rank`: number of axes in that source's shape, checked against the call-site shape
     ///   during launch binding.
-    LaneGrid { source_resource: usize, rank: u8 },
+    /// - `nested_workgroup`: lane width of a `filum` reduce nested in the lane region's body.
+    ///   `Some` replaces the one-thread-per-element launch with the nested contract: one
+    ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
+    ///   the reduction's inner extent in chunks of the width. The nested node owns no second
+    ///   stage, launch split, or `Lane` parameter of its own, so the recipe stays in the
+    ///   `LaneGrid` family until a backend emits the cooperative body.
+    LaneGrid {
+        source_resource: usize,
+        rank: u8,
+        nested_workgroup: Option<u32>,
+    },
     /// Sequential kernel with exactly one thread and no `Lane` builtin or over-launch guard. A
     /// tensor written by the body may also be read by that same sequential body.
     SingleLane,

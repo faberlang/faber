@@ -2600,11 +2600,34 @@ fn lane_kernel_call_context(
     }
 }
 
+/// Locate a nested `filum` reduce node in a lane body: the cooperative
+/// reduction inside the region, which owns no launch of its own. Whole-grid
+/// nodes are excluded; their two-stage plan resolves separately in
+/// [`lane_grid_plan`]. A `None` here is not an error: an ordinary lane loop
+/// keeps the one-thread-per-element launch.
+fn nested_reduce_node(function: &MirFunction) -> Option<&crate::MirFilumReduceOp> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| {
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return None;
+            };
+            let crate::MirIntrinsic::FilumReduce(filum) = &call.intrinsic else {
+                return None;
+            };
+            (filum.form == crate::MirFilumForm::Nested).then_some(filum)
+        })
+}
+
 /// Resolve a lane-form grid plan using the lowered source identity, not a resource heuristic.
 /// Returns `Ok(None)` when no parameter has `Lane` mode. A lane function must have a written
 /// storage resource. Whole-grid reductions use their reduction node's source local and partial
-/// layout; other lane grids resolve the carried domain local through parameter aliases to an
-/// ABI resource and its declared rank. Runtime-sized dimensions are allowed if rank is known.
+/// layout; a nested reduce keeps the outer domain but replaces the launch with one cooperative
+/// workgroup per outer coordinate at the node's lane width; other lane grids resolve the
+/// carried domain local through parameter aliases to an ABI resource and its declared rank.
+/// Runtime-sized dimensions are allowed if rank is known.
 ///
 /// # Errors
 /// Returns explanatory detail when source identity, resource, rank, or reduction layout is
@@ -2654,6 +2677,18 @@ fn lane_grid_plan(
             partial_layout,
         }));
     }
+    // A nested `filum` reduce keeps the outer domain as the lane source; only the launch shape
+    // changes, to one cooperative workgroup per outer coordinate. The cooperative tree needs a
+    // positive power-of-two width, so an unusable width is refused here rather than launched as
+    // a wrong grid.
+    let nested_workgroup = nested_reduce_node(function).map(|filum| filum.lane_width);
+    if let Some(width) = nested_workgroup
+        && (width == 0 || !width.is_power_of_two())
+    {
+        return Err(format!(
+            "nested lane reduce has no usable workgroup width ({width})"
+        ));
+    }
     let lane_domain_local = lane_domain_local
         .map(|local| crate::abi::ParameterAliases::new(function).resolve(local))
         .ok_or_else(|| "lane kernel has no carried lane-domain source identity".to_owned())?;
@@ -2674,6 +2709,7 @@ fn lane_grid_plan(
     Ok(Some(CollectionKernelPlan::LaneGrid {
         source_resource,
         rank,
+        nested_workgroup,
     }))
 }
 
