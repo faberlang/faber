@@ -2,22 +2,29 @@
 //!
 //! `collect` runs after declaration collection, companion predeclaration, and name resolution,
 //! before AST-to-HIR lowering. The program, resolver, interner, and predeclared companion names
-//! must belong to the same analysis. The result maps primal function `DefId`s to lane requests
-//! and optional backward facts; companion symbols remain tied to that interner. Predeclared
-//! companion IDs are reused so source calls and later generated functions name the same definition.
+//! must belong to the same analysis. The output maps primal function `DefId`s to explicit lane
+//! requests and optional backward facts; no default lane is chosen for unmarked functions.
+//! Companion symbols use the same interner, and predeclared IDs are reused so resolved source
+//! calls and later generated functions refer to one definition.
 //!
-//! Collection checks top-level declarations and class-member placements, not arbitrary nested
-//! statements. It also checks malformed braced type-domain annotations and delegates contract
-//! marks to `radix_contract`. Any collected error discards the partial table and returns structured
-//! semantic diagnostics. A missing resolver binding is silently omitted: declaration identity is
-//! an upstream obligation. Inputs are borrowed; there is no file I/O or process execution.
+//! Lane extraction accepts dedicated, statement, and braced carriers; backward extraction
+//! accepts statement carriers only. Function statement annotations precede declaration
+//! annotations in the combined list. Class declarations and members receive placement checks,
+//! but bodies and arbitrary nested statements are not traversed. Function annotations also
+//! receive strict braced type-domain and unknown statement-directive checks. Statement-level
+//! contract marks are delegated to `radix_contract`; this is not a general annotation validator.
 //!
-//! These facts do not prove target availability, type correctness, or differentiability. The
-//! semantic coordinator in `lib.rs` next lowers HIR and attaches companion signatures in
-//! `passes::companion_signature`; later semantic passes and the module driver enforce lane policy
-//! and generate bodies. This module neither selects a backend nor performs differentiation.
-//! Snapshot restoration and public insertion bypass collection's validation; consumers must
-//! retain the primal/companion relationship and restore allocator state before extending it.
+//! Any collected error discards the partial table and returns structured semantic diagnostics.
+//! An absent resolver binding is silently omitted: declaration identity is an upstream
+//! obligation, and lookup does not verify the symbol's kind. Inputs are borrowed unchanged;
+//! there is no file I/O, process execution, or resolver mutation.
+//!
+//! These facts do not prove target availability, type correctness, or differentiability.
+//! The coordinator in `lib.rs` next lowers HIR and attaches signatures in
+//! `passes::companion_signature`; later passes and the module driver enforce lane policy
+//! and generate bodies. This module neither selects a backend nor differentiates a function.
+//! Public insertion and snapshot restoration bypass collection's checks. Restored companion
+//! identities require coherent allocator state before any further allocation.
 
 use crate::passes::companion_predeclare::CompanionPredeclarations;
 use crate::{Resolver, SemanticError, SemanticErrorKind};
@@ -71,10 +78,13 @@ pub struct RadixBackward {
     /// `DefId::INVALID` requests allocation when passed to `insert_backward`; the parser
     /// uses that sentinel until collection installs a predeclared or newly allocated ID.
     pub companion_def_id: DefId,
-    /// Explicit trainable parameter names in the same interner; `None` denotes all tensor inputs.
+    /// Reserved explicit trainable-parameter names, using the primal's interner.
     ///
-    /// `Some` carries an explicit list, which may be empty. The statement parser in this
-    /// module always produces `None`; insertion and snapshot loading do not validate names.
+    /// `None` expresses no explicit selection; `Some` preserves a list, including an empty
+    /// one. The statement parser always produces `None`, and insertion/restoration do not
+    /// validate names. Current companion signature attachment and the module driver's
+    /// backward-primal collection derive tensor slots from the shared ABI, not this field;
+    /// a stored list does not currently restrict the gradient slots they produce.
     pub selected_params: Option<Vec<radix_lexer::Symbol>>,
 }
 
@@ -145,7 +155,10 @@ impl RadixLaneMetadata {
     ///
     /// Explicit companion IDs are preserved but do not advance the allocator. Before later
     /// allocating companions, seed it with [`Self::set_next_companion_id`] past all restored
-    /// IDs. A carried `DefId::INVALID` instead triggers allocation during restoration.
+    /// indices, not with a high-bit-encoded definition ID. A carried `DefId::INVALID` instead
+    /// triggers allocation during restoration, before the caller can reseed; mixing such
+    /// entries with explicit IDs can collide. This is reconstruction, not snapshot validation
+    /// or an ID-remapping operation.
     pub fn from_snapshot(
         entries: impl IntoIterator<Item = (DefId, RadixLane, Option<RadixBackward>)>,
     ) -> Self {
@@ -164,7 +177,9 @@ impl RadixLaneMetadata {
     /// `DefId::INVALID` in the record requests a companion ID from this table's counter;
     /// any other ID is preserved without advancing the counter. The caller must seed the
     /// counter past existing companions and keep it below `0x7fff_ffff` to avoid the invalid
-    /// sentinel or reuse. No collision, AIR-lane, parameter-name, or resolver check occurs.
+    /// sentinel or reuse. Index `0x7fff_ffff` encodes `DefId::INVALID`; the allocator does not
+    /// diagnose exhaustion or skip it. No collision, AIR-lane, parameter-name, or resolver
+    /// check occurs, and replacement does not reclaim the previous companion's ID.
     pub fn insert_backward(&mut self, def_id: DefId, mut backward: RadixBackward) {
         // Predeclaration binds source calls before this pass. Preserve that identity;
         // only synthesized or otherwise unallocated records need the local allocator.
@@ -223,9 +238,11 @@ impl RadixLaneMetadata {
 ///
 /// Provide a program whose declarations have been collected and resolved, its interner,
 /// and companion predeclarations from that same program. Function annotations on both the
-/// statement and declaration are examined. A matching predeclared companion name reuses
-/// its ID; otherwise the table allocates one after the predeclared range. Functions missing
-/// from the resolver are silently omitted, so success alone does not prove resolver completeness.
+/// statement and declaration are examined, in that order. A matching predeclared companion
+/// name reuses its ID; otherwise the table allocates one after the predeclared range. The
+/// predeclaration map is trusted without checking its resolver symbol. Functions missing
+/// from the resolver are silently omitted; present bindings are not checked for function kind,
+/// so success alone does not prove resolver completeness or correct symbol classification.
 ///
 /// Only top-level statements are traversed. Classes have placement checks on their
 /// declaration, members, and method annotations; this is not a recursive body validator.
@@ -237,9 +254,12 @@ impl RadixLaneMetadata {
 ///
 /// Returns accumulated [`SemanticError`]s with `AnnotationInvalid` kind for malformed forms,
 /// duplicate lane/backward requests (even identical lanes), unsupported placements, unknown
-/// statement directives, invalid braced type-domain forms, and backward requests without
-/// an AIR lane. Contract-mark diagnostics are delegated to `radix_contract`. No partial
-/// metadata is returned on error; later type, target, and differentiation checks are separate.
+/// statement directives on functions, invalid braced type-domain forms on functions, and
+/// backward requests without an AIR lane. Other declaration kinds receive lane/backward
+/// placement checks rather than the full function directive-name/type-domain scan. Contract
+/// validation receives statement annotations only; member and function-declaration annotation
+/// lists are not submitted to that validator here. No partial metadata is returned on error;
+/// later type, target, and differentiation checks are separate.
 ///
 /// # Panics
 ///
@@ -351,6 +371,8 @@ pub fn collect(
 ///
 /// Lane/backward metadata is keyed to top-level functions, so class declarations and
 /// both annotation carriers on methods are rejection sites rather than collection sites.
+/// Only the class statement's list is submitted to contract-role validation; this helper
+/// does not establish contract-role placement validity for members or method declarations.
 fn collect_class_annotations(
     stmt: &radix_syntax::Stmt,
     decl: &radix_syntax::ClassDecl,
@@ -472,7 +494,8 @@ enum LaneParse {
 /// Normalize statement, braced, and dedicated syntax carriers through the same value parser.
 ///
 /// Strict braced views preserve malformed-field diagnostics instead of treating bad lane
-/// syntax as an absent annotation. Type-domain braced validation is handled separately.
+/// syntax as an absent annotation. Strict braced type-domain errors and declaration-level
+/// AIR/backward pairing checks remain separate.
 fn lane_from_annotation(annotation: &Annotation, interner: &Interner) -> LaneParse {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) => {

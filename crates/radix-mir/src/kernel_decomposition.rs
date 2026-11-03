@@ -1,32 +1,36 @@
-//! Decompose device MIR into recipe or elementwise kernel subchains.
-//! Statically decidable integer range control flow is specialized to a bounded straight-line
-//! snapshot first; runtime-dependent branches remain unsupported on this path.
+//! Decompose typed device MIR into ordered recipe or elementwise kernel subchains.
 //!
-//! The shared planner in `device_program_plans` resolves one collection recipe per kernel. This
-//! module chooses statement groups, records local-based producer/consumer edges and output sets,
-//! and reconstructs synthetic functions for that planner and downstream emission. It does not
-//! differentiate programs, choose a target runtime, or emit device code.
+//! This is a planning boundary, not HIR lowering or general MIR optimization. The shared planner
+//! in `device_program_plans` resolves one collection recipe per kernel; this module chooses
+//! statement groups, records local-based producer/consumer edges and output sets, and rebuilds
+//! synthetic functions for that planner and downstream emission. It does not differentiate
+//! programs, select launchable entries, choose a target runtime, or emit device code.
 //!
-//! Callers provide a device candidate and the matching `MirValidationContext`: local, temp, and
-//! semantic type IDs must belong to those inputs. Multi-block bodies require statically
-//! decidable control flow within the expansion budget. Collection
-//! operations must be recognized by the shared recipe/elementwise classifiers; other statements
-//! are grouped by their reads, not independently proven device-safe here. Device classification
-//! and emission remain separate gates.
+//! Callers provide a device candidate and the matching `MirValidationContext`: local, temp,
+//! layout, and semantic type IDs must resolve against that snapshot. `range` specializes
+//! multi-block integer/bool control into one bounded straight-line body only when the executed
+//! control path is statically decidable. Runtime-dependent control is refused on this path;
+//! structured lane-form lowering is a separate route. Other statements are grouped by their
+//! reads, not independently proven device-safe here. Device classification and ABI synthesis
+//! remain separate gates, and the buffer limit is a splitting heuristic, not a universal ABI
+//! capacity certificate.
 //!
 //! Outputs retain local/temp IDs for straight-line sources; expanded sources version definitions
-//! and own their new statement snapshot (available through `source_function`). Groups are ordered,
-//! but need not be contiguous: dead recipes may be omitted and constant definitions copied into their readers.
-//! Every `consumes` index points backward. Multi-output reconstruction needs tuple types interned
-//! in a mutable copy of the matching type table before using `subchain_function`; reconstructed
-//! functions reuse the source function ID and are not independently validated program members.
+//! and own their new statement snapshot, selected through `source_function`. Groups are ordered,
+//! but need not be contiguous: dead recipes may be omitted and constants copied into their
+//! readers. Every derived `consumes` index points backward; edges record matching written/read
+//! locals, not aliases or CFG reaching definitions. Before multi-output reconstruction, callers
+//! intern tuple types in a mutable copy of the matching type table. Synthetic functions reuse
+//! the source function ID and declarations; they are emission views, not independently validated
+//! program members.
 //!
-//! Unsupported grouping, recipe/shape resolution, packed admission, explicit-output stores, or
-//! bounded storage-budget splitting return `PlanMappingError`. Elementwise expression-planning
-//! barriers instead leave an absent optional payload. Inputs are not mutated; the explicit tuple
-//! interning helper alone mutates its supplied type table. There are no diagnostics, files,
-//! processes, or launches here. The `device_program` constructor consumes these subchains, while
-//! `device::safe` uses the structural result-aggregation slot analysis.
+//! Unsupported expansion, grouping, recipe/shape resolution, packed admission, explicit-output
+//! stores, or bounded storage-budget splitting return `PlanMappingError` without partial output.
+//! Elementwise expression-planning barriers instead leave an absent optional payload; success is
+//! not proof of an executable elementwise kernel. Inputs are not mutated; only the explicit tuple
+//! interning helper mutates its supplied table. There are no diagnostics, files, processes, or
+//! launches here. The `device_program` constructor consumes these plans and rechecks signatures;
+//! `device::safe` separately uses the structural result-aggregation slot analysis.
 
 mod range;
 
@@ -56,9 +60,10 @@ const PD18_MAX_CANDIDATES: usize = 25;
 /// One ordered group of source statements and the data-flow facts needed to emit it.
 ///
 /// A group resolves to one recipe plan or `Elementwise`. Indices refer to the straight-line
-/// source snapshot's sole block; constant sinking and dead-recipe removal can make them non-contiguous.
-/// Public fields can be constructed or changed by callers, so these invariants describe derived
-/// values, not validation enforced by the type.
+/// source snapshot's sole block; constant sinking and dead-recipe removal can make them
+/// non-contiguous. The `statements` indices and local IDs lose their meaning if that snapshot is
+/// reordered or remapped. Public fields can be constructed or changed by callers, so these
+/// invariants describe derived values, not validation enforced by the type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KernelSubchain {
     /// Source snapshot statement indices, in order; constants can appear in multiple groups.
@@ -119,8 +124,13 @@ pub struct KernelDecomposition {
 
 impl Eq for KernelDecomposition {}
 
-/// Whether recipe-bearing control flow must be specialized before choosing a whole-body plan.
-/// Lane-form loops without collection recipes retain their existing structured lowering.
+/// Whether a multi-block body contains any recipe operation requiring static expansion.
+///
+/// The constructor uses this predicate to avoid selecting a whole-body recipe plan before
+/// specializing control flow. It scans every block, including unreachable ones, without checking
+/// whether expansion will succeed. `false` also covers empty and single-block functions; it is
+/// not a device-safety or well-formedness verdict. Multi-block lane-form loops without collection
+/// recipes can retain their separate structured lowering.
 #[must_use]
 pub fn requires_static_expansion(function: &MirFunction) -> bool {
     function.blocks.len() != 1
@@ -136,13 +146,14 @@ pub fn requires_static_expansion(function: &MirFunction) -> bool {
 /// Group one device candidate using the shared conservative storage-buffer limit.
 ///
 /// Delegates to [`decompose_kernel_function_with_limit`]. The context must resolve this source's
-/// types and layouts; static control flow is specialized here, but device safety is not revalidated.
-/// No source statements or context tables are changed.
+/// types and layouts; static control flow is specialized here, but device safety is not
+/// revalidated. No source statements or context tables are changed.
 ///
 /// # Errors
 ///
 /// Returns [`PlanMappingError`] for unsupported grouping, plan resolution, packed admission,
 /// explicit-output use, or an oversized elementwise body that the bounded splitter cannot admit.
+/// An elementwise expression barrier is retained as an absent payload, not a returned error.
 pub fn decompose_kernel_function(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -161,7 +172,14 @@ pub fn decompose_kernel_function(
 /// oversized single-group elementwise body returning a reconstructible tuple; it is not a final
 /// ABI capacity proof for every recipe or already-multigroup body. Consumers still synthesize and
 /// validate each group's emission signature. An elementwise planning barrier is represented by
-/// `None` in `elementwise_plan`, not an error from this function.
+/// `None` in `elementwise_plan`, not an error from this function. With no surviving statements,
+/// success contains an empty subchain vector; callers decide whether the original empty body has
+/// an admissible whole-function signature.
+///
+/// Multi-block expansion is bounded by 4096 block visits and 4096 retained statements. It can
+/// reject projected storage, parameter mutation, unsupported computation/exits, unresolved
+/// reads, integer overflow, or exhausted IDs even when a branch condition is statically known.
+/// A single-block input bypasses expansion; it is not thereby checked for every such restriction.
 ///
 /// # Errors
 ///
@@ -232,7 +250,8 @@ pub fn decompose_kernel_function_with_limit(
         *current_has_recipe = false;
     }
 
-    // Local and temp writes both hide earlier lineage until this group closes.
+    // Locals and temps have separate namespaces, but writes in either hide earlier lineage
+    // until the group closes. This keeps a recipe call and its local forward in the same group.
     fn record_writes(
         statement: &MirStatement,
         current_writes: &mut BTreeSet<MirLocalId>,
@@ -245,6 +264,8 @@ pub fn decompose_kernel_function_with_limit(
         current_temp_defs.extend(defined);
     }
 
+    // Expansion must precede lineage analysis: different static iterations need distinct local
+    // identities, rather than overwriting a single apparent producer at every loop visit.
     if function.blocks.len() != 1 {
         let expanded = range::expand(function, validation)?;
         let mut decomposition = decompose_kernel_function_with_limit(&expanded, validation, limit)?;
@@ -1183,8 +1204,12 @@ fn return_tuple_field_locals(function: &MirFunction) -> Option<Vec<MirLocalId>> 
 }
 
 impl KernelDecomposition {
-    /// The straight-line snapshot indexed by this plan, after static range expansion if needed.
-    /// Otherwise borrows the caller's unchanged source snapshot.
+    /// Borrow the straight-line snapshot whose statement indices this plan stores.
+    ///
+    /// Returns the owned static-expansion snapshot when present; otherwise returns `source`
+    /// unchanged without checking its identity. Supply the original source used for decomposition
+    /// (or an unchanged clone), not a separately rewritten function with similar IDs. The borrow
+    /// lasts no longer than either `self` or `source`.
     #[must_use]
     pub fn source_function<'a>(&'a self, source: &'a MirFunction) -> &'a MirFunction {
         self.expanded_source.as_deref().unwrap_or(source)
@@ -1209,7 +1234,9 @@ impl KernelDecomposition {
     /// Panics for an out-of-range subchain or source statement index, a source with no first
     /// block, or a missing synthetic output-tuple type in `types`. Call
     /// [`Self::intern_output_tuple_types`] on a compatible mutable table before reconstruction.
-    /// IDs must resolve in that table.
+    /// IDs must resolve in that table. When adding tuple-return storage, reconstruction chooses
+    /// `temps.len()` as the new temp ID (`u32::MAX` on conversion overflow); callers must ensure
+    /// that ID is unused. This routine does not check freshness or validate the result.
     #[must_use]
     pub fn subchain_function(
         &self,
@@ -1260,10 +1287,12 @@ impl KernelDecomposition {
 
     /// Return the source tuple's field-local bindings in full result-tuple order.
     ///
-    /// This structural scan does not use `self`. It recognizes a single-block place/temp return
-    /// and an ordered tuple `Construct` of local places with the same destination base;
-    /// projections are not rejected, and fields are reduced to local bases. `None` means an
-    /// unrecognized return shape; a recognized empty construction yields an empty vector.
+    /// The scan uses the owned expansion snapshot when present, otherwise the supplied `source`.
+    /// It recognizes a single-block place/temp return and an ordered tuple `Construct` of local
+    /// places with the same destination base; projections are not rejected, and fields are
+    /// reduced to local bases. `None` means an unrecognized return shape; a recognized empty
+    /// construction yields an empty vector. The first matching construction with recognized
+    /// fields wins, without a reaching-definition check.
     ///
     /// These full-tuple positions differ from a subchain's local output positions. Consumers map
     /// a field local through [`Self::producer_position`] to find an exposed output slot.
@@ -1297,7 +1326,8 @@ impl KernelDecomposition {
 ///
 /// Sets name local/temp bases, not tuple values or field indices. Empty sets mean no recognized
 /// aggregation storage; recognition is structural and does not prove general tuple computation is
-/// supported on a device.
+/// supported on a device. Slot sets belong to one function snapshot and must be recomputed after
+/// its declarations, reads, or return posture change; the public fields carry no freshness token.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ResultAggregationSlots {
     /// Non-empty-tuple local bases recognized as own or retained result aggregation.

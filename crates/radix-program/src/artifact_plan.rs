@@ -9,15 +9,17 @@
 //! `plan_package` expects module segments and entry flags from
 //! [`crate::analyze::AnalyzedProgram`].
 //! It deduplicates nodes by ID and sorts nodes and edges for inspection, not for
-//! build execution. Edges may name external packages absent from the node list;
+//! build execution. Duplicate edges are retained. Source nodes are included even
+//! when the target is refused. Edges may name packages absent from the node list;
 //! this is not a validated, closed build DAG. A supported plan does not prove
 //! that a backend feature is enabled or that `emit` has an assembly route.
 //!
 //! Unsupported targets retain source/dependency metadata and a rejection reason.
 //! Advisory metadata lookups suppress read errors; `native_library_deps` instead
 //! returns diagnostics for lock/version and selected-library validation failures.
-//! [`crate::emit`], the separate target builders, and package MIR consumers own
-//! actual artifact assembly.
+//! [`crate::emit`], the separate target builders (including `c`), and package MIR
+//! consumers own actual artifact assembly. Builders may validate collisions and
+//! choose paths independently; these descriptive nodes are not build commands.
 
 #![allow(dead_code)]
 
@@ -39,16 +41,18 @@ use crate::manifest::{FaberManifest, read_manifest};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct PackageId {
     /// Manifest package name, or a directory-derived fallback when metadata is unavailable.
+    /// A parseable manifest is sufficient; discovery's name validation is not rerun.
     pub name: String,
-    /// Manifest version when the manifest was readable; `None` for fallback identities.
+    /// Parsed manifest version, including its parser default; `None` for fallback identities.
     pub version: Option<String>,
 }
 
 /// Package-qualified source-module key shared by analysis and artifact planning.
 ///
 /// Analysis derives segments from source paths or frontmatter groups in
-/// `modules`. This type itself does not validate or sanitize them, and they are
-/// not filesystem paths or guaranteed identifiers for every target. Unit-local
+/// `modules`, which applies the shared module-name sanitizer. This type itself
+/// does not validate or sanitize supplied segments; they are not filesystem
+/// paths or guaranteed identifiers for every target. Unit-local
 /// HIR/type/symbol IDs remain in the unit's analysis.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct ModuleId {
@@ -165,7 +169,7 @@ pub struct ArtifactNode {
 /// The serialized representation is an inspection surface, not a stable ABI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactPlan {
-    /// Root package identity used to qualify artifact IDs.
+    /// Root identity reread from package metadata, not copied from node-map keys.
     pub package: PackageId,
     /// Canonical requested target spelling, independent of backend availability.
     pub target: &'static str,
@@ -176,10 +180,12 @@ pub struct ArtifactPlan {
     /// Unique-by-ID artifacts, including source units even on target rejection.
     pub nodes: Vec<ArtifactNode>,
     /// Recorded dependencies, which can reference packages outside `nodes`.
+    /// Sorted by endpoints and kind, but not deduplicated or checked for cycles.
     pub edges: Vec<DependencyEdge>,
-    /// First generated-entry ID, or `None` for rejection or a graph without an entry.
+    /// First generated-entry ID in construction order, or `None` when none was
+    /// planned. Uses node `is_entry` flags, not executable HIR or `package.entry`.
     pub entry_artifact: Option<String>,
-    /// Provider → generated Cargo crate name for detected native-binding libraries.
+    /// Dependency name → sanitized Cargo crate name for detected native-binding libraries.
     /// Empty also covers unavailable or invalid advisory manifest/lock metadata.
     pub linked_library_crates: BTreeMap<String, String>,
 }
@@ -215,6 +221,13 @@ impl ArtifactPlan {
 /// are sorted, and unsupported targets return `supported = false` with a reason
 /// rather than an error. Admission is independent of assembly routes, but may depend
 /// on features required to compute a target's artifact layout.
+///
+/// Uses every node, not only the closure of `package.roots`. Source identity
+/// strings are derived from node segments and the freshly read package name;
+/// node-map keys and diagnostics are not validated. Entry paths follow node
+/// `is_entry` flags. Empty graphs may still be supported and carry runtime nodes.
+/// The caller must perform compilation admission separately: even error-bearing
+/// graphs can be described by this infallible inspection API.
 #[must_use]
 pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
     let package_id = package_id_from_spec(&package.spec);
@@ -313,9 +326,12 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
 /// Export names that remain in target symbol tables after composition.
 ///
 /// Returns sorted, deduplicated spellings across modules, not qualified symbols.
-/// On successful metadata collection, fragment spellings are removed across all
-/// modules; `Entry` kernels and ordinary exports remain unless they share an
-/// omitted spelling. Metadata failure keeps all exports. This is not a validation gate.
+/// On successful metadata collection, composition-only device spellings (all
+/// fragments and private entries) are removed across all modules. Public entry
+/// kernels and ordinary exports remain unless they share an omitted spelling.
+/// Empty means no exports survived. Metadata failure keeps all exports rather
+/// than reporting its diagnostic; use `nucleum::metadata_for_program` when that
+/// failure must reject compilation. No source files are read or graph data changed.
 #[cfg(feature = "hir-fhir")]
 #[must_use]
 pub fn target_symbol_exports(package: &AnalyzedProgram) -> Vec<String> {
@@ -325,7 +341,9 @@ pub fn target_symbol_exports(package: &AnalyzedProgram) -> Vec<String> {
 /// Convert planner rejection into a package diagnostic naming the target.
 ///
 /// A successful result proves only planner support, not backend availability or
-/// existence of an assembly route. No artifact files are written.
+/// existence of an assembly route. No artifact files are written. Refusal carries
+/// `PKG001`, `package_target_unsupported`, the target spelling, and package root;
+/// it does not forward or apply policy to the graph's existing diagnostics.
 pub(crate) fn plan_or_reject(
     package: &AnalyzedProgram,
     target: Target,
@@ -344,13 +362,18 @@ pub(crate) fn plan_or_reject(
     Ok(plan)
 }
 
-/// Read advisory provider → generated Cargo-name mappings for Rust native libraries.
+/// Read advisory dependency-name → generated Cargo-name mappings for Rust native libraries.
 ///
 /// Only declared dependencies with lock records and readable library manifests
 /// containing Rust binding metadata are included. Missing/invalid root manifests,
 /// locks, or lock indexes yield an empty map; missing dependency metadata skips
 /// that dependency. No versions or backend capabilities are certified here. Use
 /// `native_library_deps` when lock/version failures must become diagnostics.
+///
+/// The key is the root manifest's dependency spelling, not the dependency's
+/// `[library].provider` value. Values use `sanitize_crate_name`, not the lock's
+/// recorded crate name. Different dependency names can sanitize alike; this
+/// lookup neither diagnoses name collisions nor creates generated crates.
 #[must_use]
 pub fn linked_library_crate_map(app_root: &Path) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
@@ -383,6 +406,8 @@ pub fn linked_library_crate_map(app_root: &Path) -> BTreeMap<String, String> {
 /// Results follow manifest dependency-key order; no manifest or no dependencies
 /// yields an empty vector. Missing/unreadable library metadata is skipped by the
 /// initial native-binding predicate, rather than returned as a selection error.
+/// The binding declaration only needs to be present (`Some`); this function
+/// neither opens its file nor validates the binding schema or locked artifacts.
 ///
 /// # Errors
 /// Reports application manifest/lock errors, missing locks or dependency records,
@@ -472,7 +497,9 @@ pub fn native_library_deps(
                     );
                     continue;
                 }
-                // Rewrite lock paths to absolute so emit/link consumers do not depend on CWD.
+                // Resolve against the application root once so downstream consumers do
+                // not accidentally join relative lock paths onto the library root.
+                // These become absolute only when `package_root` is absolute.
                 let mut locked = locked.clone();
                 locked.package_root = lib_root.display().to_string();
                 locked.interface_root = locked
@@ -493,6 +520,8 @@ pub fn native_library_deps(
 
 /// Advisory predicate: a readable library manifest must contain Rust bindings.
 /// Missing directories and unreadable manifests are treated as non-native.
+/// Presence of the binding-path field is enough; its contents and target list
+/// are checked elsewhere, not by this advisory classification.
 fn library_needs_native_crate(app_package_root: &Path, locked: &LockedPackage) -> bool {
     let root = locked.package_root_path(app_package_root);
     if !root.is_dir() {
@@ -516,6 +545,8 @@ fn library_needs_native_crate(app_package_root: &Path, locked: &LockedPackage) -
 /// A readable manifest supplies its name/version. Any read or parse failure uses
 /// the UTF-8 root directory name (or `"package"`) with no version. This is a live
 /// filesystem lookup, not a cached or validated identity from discovery.
+/// `manifest_backed` is not consulted: a newly created manifest can replace a
+/// legacy spec's fallback identity. No source, lock, or dependency files are read.
 #[must_use]
 pub fn package_id_from_spec(spec: &PackageSpec) -> PackageId {
     let manifest = read_manifest(&spec.package_root.join(crate::MANIFEST_FILE)).ok();
@@ -868,7 +899,10 @@ fn plan_ts_artifacts(
 }
 
 /// Describe one C translation unit per module under `target/faber/c`.
-/// The separate `c` builder owns emission; nested sibling segments flatten with `_`.
+/// The separate `c` builder owns emission and filename collision checks; nested
+/// sibling segments flatten with `_`. With analysis-sanitized segments this
+/// matches its basenames, but arbitrary caller-supplied segments are not cleaned
+/// here as they are by the builder's module-key helper.
 fn plan_c_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,

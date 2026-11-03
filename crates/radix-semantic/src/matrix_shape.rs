@@ -1,10 +1,11 @@
 //! Matrix shape syntax and literal-dimension queries for semantic analysis.
 //!
 //! Resolution supplies a `FiguraExpr`, resolver, and matching type table; lowering interns a
-//! two-element index tuple in row/column order. Axis expressions use `figura` lowering, so this
-//! boundary checks outer arity, not scalar axes, positive extents, or target-supported sizes.
-//! `literal_matrix_shape` additionally requires literal axes that fit in `u8`; it does not solve
-//! inference variables or evaluate symbolic expressions. Typechecking owns operation legality.
+//! two-element index tuple in row/column order without solving either axis. Axis expressions use
+//! `figura` lowering, so this boundary checks outer arity, not scalar axes, positive extents, or
+//! target-supported sizes. `literal_matrix_shape` additionally requires literal axes that fit in
+//! `u8`; it does not solve inference variables or evaluate symbolic expressions. Typechecking owns
+//! operation legality and decides what to do when literal dimensions are unavailable.
 //!
 //! Failures return static messages without emitting diagnostics or rolling back interned terms.
 //! No files or processes are used. HIR lowering in `lower::types` has a context-aware counterpart
@@ -26,10 +27,10 @@ pub const MATRIX_SHAPE_TWO_DIM_MSG: &str = "matrix shape must be exactly two dim
 
 /// Intern a matrix shape as `[rows, columns]` in `types`' shared index arena.
 ///
-/// `resolver` must describe the names in `shape`. Each axis is lowered through
-/// `crate::lower_figura_expr`; symbolic and inferred terms remain symbolic and inferred.
-/// Success establishes only a two-element outer tuple, not valid matrix storage dimensions.
-/// The returned ID must travel with `types`.
+/// `resolver` must describe the names in `shape` using the syntax's symbol namespace. Each axis
+/// is lowered through `crate::lower_figura_expr`; symbolic and inferred terms remain symbolic and
+/// inferred, while concrete arithmetic can fold to literals. Success establishes only a two-element
+/// outer tuple, not valid matrix storage dimensions. The returned ID must travel with `types`.
 ///
 /// # Errors
 ///
@@ -47,6 +48,8 @@ pub fn lower_matrix_shape_expr(
     if dims.len() != 2 {
         return Err(MATRIX_SHAPE_TWO_DIM_MSG);
     }
+    // Reject the outer form before interning axes, but retain row-first error/allocation order
+    // once arity is known. A failure in columns does not undo a successfully interned row.
     let rows = crate::lower_figura_expr(&dims[0], resolver, types)?;
     let columns = crate::lower_figura_expr(&dims[1], resolver, types)?;
     Ok(types.intern_index(IndexExpr::Tuple(vec![rows, columns])))
@@ -56,7 +59,9 @@ pub fn lower_matrix_shape_expr(
 ///
 /// `index_id` and its child IDs must belong to `types`. Returns `None` for a non-pair, a
 /// non-literal axis, or a literal outside `0..=255`. Zero is accepted: this is a representation
-/// query, not a matrix-size legality check. The arena is not mutated.
+/// query, not a matrix-size legality check. The arena is not mutated. An unevaluated affine or
+/// division term is refused even if another helper could prove its value; `None` does not by
+/// itself mean the matrix shape is invalid.
 ///
 /// # Panics
 ///

@@ -31,10 +31,7 @@
       "reason": "The python target has no port of the entropy leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     },
     "go": {
-      "outcome": "known-fail",
-      "phase": "run",
-      "diagnostic_contains": "panic: invalid syntax",
-      "reason": "The generated Go random wrapper panics while parsing its random_float result (`panic: invalid syntax`), so the wrapper proof cannot complete."
+      "outcome": "pass"
     }
   }
 }

@@ -7,8 +7,10 @@
 //! package/provider execution is not selected by this metadata alone.
 //!
 //! Consumers borrow immutable rows for semantic glob expansion, provider checks,
-//! and host-manifest display. Queries are exact string comparisons with no
-//! normalization, diagnostics, filesystem access, or process execution.
+//! and host-manifest display. There is no dynamic registration or environment-
+//! dependent discovery: availability is exactly the compiled-in slice below.
+//! Queries are exact string comparisons with no normalization, diagnostics,
+//! filesystem access, or process execution.
 
 /// Exact, case-sensitive prefix used to recognize authored kernel paths.
 /// Recognition alone does not prove that a path is valid or resolvable.
@@ -29,7 +31,9 @@ pub use radix_types::KernelModule;
 /// Static description of a kernel module for expansion and introspection.
 ///
 /// There are currently no active rows. Constructing this public record neither
-/// registers a module nor verifies a provider implementation or its API.
+/// registers a module nor verifies a provider implementation or its API. All
+/// string references are static metadata; `provider_module` is not a path that
+/// these queries open, and `since` is not an availability condition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KernelManifestEntry {
     /// Canonical identity used for lookup and verb-membership checks.
@@ -63,7 +67,9 @@ pub fn kernel_module_count() -> usize {
 
 /// Look up an exact `KernelModule::name()` spelling in the active manifest.
 /// Returns `None` for every input while the manifest is empty; no aliases,
-/// prefixes, or case folding are applied.
+/// prefixes, or case folding are applied. Pass only the short name, not an
+/// authored `faber:` path; `resolve_kernel_module` in the parent module owns
+/// prefix stripping and path-shape errors.
 pub fn lookup_module(name: &str) -> Option<KernelModule> {
     MANIFEST
         .iter()

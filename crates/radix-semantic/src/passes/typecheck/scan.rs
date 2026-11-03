@@ -1,24 +1,26 @@
-//! Type and finite-domain checks for ordered prefix scans
-//! (`scan via <op> ex <source> apud [coords] [pro keys] filum f sit s { … }`).
+//! Prefix-scan typing and finite integer domains for grouped scan keys.
 //!
-//! A scan walks a shaped source in order and emits one output element per
-//! source position, so the result keeps the source's tensor shape. This file
-//! owns three things: admission (operator set, source shape, the shared
-//! `apud` arity law, kernel placement), the body's term type (a numeric
-//! scalar, or `bivalens` for the boolean operators), and the proof that a
-//! grouped scan's key components have finite integer domains — written onto
-//! the node as `HirScanGroupDomain`, the fact device lowering schedules
-//! group-local work from.
+//! `expr.rs` supplies a lowered `Scan` with a shaped source, coordinates, required lane and
+//! element binders, and a term block. All HIR identities, type/index IDs, symbols, and constant
+//! or range facts must belong to this checker. This module checks kernel placement, scan
+//! operators, coordinate arity, term types, and group-key domains. Structural return/effect
+//! laws are shared with `reduction.rs`; integer interval operations live in `integer_range.rs`
+//! and `radix-types`. Scan direction is retained in HIR and does not affect type selection here.
 //!
-//! Input is the lowered `Scan` node handed over by the expression checker in
-//! `expr.rs`; output is the result `TypeId` plus collected diagnostics. The
-//! body laws (exactly one valued `redde`, fragment-compatible effects) are
-//! shared with the reduction family and live in `reduction.rs`; the integer
-//! interval arithmetic behind key domains is owned by the shared range
-//! analysis in `integer_range.rs` and `radix-types`.
+//! The result is a tensor with the source tensor/matrix shape and the operator's output
+//! element type. Coordinates and the `filum` lane binder receive the coordinate integer type
+//! (`i32` in a kernel), not an accumulator-element type; `sit` receives the source element.
+//! Grouped scans additionally write a source-ordered `HirScanGroupDomain` onto the node only
+//! when every key passes the integer/domain checks. Ungrouped scans leave that field `None`;
+//! for a grouped scan, `None` means the proof failed. Existing domain data is always cleared.
 //!
-//! The `filum` binder is the scan's running carry; the `sit` binder is the
-//! current element. A scan always binds both.
+//! Checking annotates child HIR, interns result/list types, seeds coordinate ranges, and
+//! restores the term's temporary return state and lexical scope. Named diagnostics accumulate;
+//! an invalid source stops early, while most other refusals keep checking and can return a
+//! provisional type. Missing group-domain proof returns the error type. Neither a non-error
+//! result nor a populated domain proves the absence of other diagnostics or target resource
+//! admission. No files or processes are touched. Later semantic/device qualification and
+//! analyzed-HIR consumers use these facts; this module does not schedule or execute a scan.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -30,8 +32,7 @@ use radix_types::{NumericWidth, Primitive, Type};
 
 /// The source is not a shaped tensor or matrix.
 const ISSUE_SCAN_SOURCE_REQUIRES_SHAPE: &str = "scan_requires_shaped_iterable";
-/// A scan outside an `@ nucleum` kernel (the distributed carry is
-/// device-only in this version).
+/// A scan outside an `@ nucleum` entry-kernel context, where distributed lanes are admitted.
 const ISSUE_SCAN_REQUIRES_KERNEL: &str = "scan_thread_requires_nucleum_kernel";
 /// A non-boolean operator whose term is not a numeric scalar.
 const ISSUE_SCAN_TERM_TYPE_NON_SCALAR: &str = "scan_term_type_non_scalar";
@@ -43,8 +44,8 @@ const ISSUE_SCAN_OPERATOR_UNSUPPORTED: &str = "scan_operator_unsupported";
 /// An exclusive scan of `max`/`min` has no identity element to seed the
 /// carry with.
 const ISSUE_SCAN_EXCLUSIVE_EXTREMUM_UNSUPPORTED: &str = "scan_exclusive_extremum_unsupported";
-/// Group keys must be written as literal expressions, not spreads, holes or
-/// collection-typed values.
+/// Group syntax is not a nonempty array of plain key expressions or a single scalar key.
+/// This rejects spreads, holes, and collection-valued non-array spellings, not dynamic keys.
 const ISSUE_SCAN_GROUP_KEYS_NOT_LITERAL: &str = "scan_group_keys_not_literal";
 /// A group key whose type is not an integer width.
 const ISSUE_SCAN_GROUP_KEY_NOT_INTEGER: &str = "scan_group_key_not_integer";
@@ -52,13 +53,32 @@ const ISSUE_SCAN_GROUP_KEY_NOT_INTEGER: &str = "scan_group_key_not_integer";
 /// size its key space.
 const ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED: &str = "scan_group_domain_unbounded";
 
-/// Type one source-shaped prefix scan and attach its proven finite key
-/// domain.
+/// Check a source-shaped prefix scan and replace its optional finite grouping-domain fact.
 ///
-/// The scan is kernel-only and always binds a `filum` carry and an element
-/// binder; the result keeps the source's tensor shape with the operator's
-/// output element. A grouped scan records its key domains on the node only
-/// when every key proved finite; otherwise the result is the error type.
+/// The source must resolve through access markers to a tensor or matrix. Coordinate arity is
+/// checked as an explicit `apud` list, even when empty. `filum` is a lane binding, typed like
+/// the coordinates; `binding` receives the source element type. The group is checked before
+/// the element binding is introduced. The caller supplies analysis-local IDs and the node's
+/// actual `group_domain` slot, which is cleared before any check, including early failures.
+///
+/// `group: None` leaves the domain absent. A present group must have one or more integer
+/// key expressions; constants, source-axis extents, and stored-value/arithmetic intervals
+/// can establish inclusive domains. Every component must prove a domain before the complete
+/// ordered list is published. Full-width domains are facts, not a target resource guarantee.
+///
+/// The term block uses isolated return inference and the reduction body's structural laws.
+/// Return state is restored, coordinate range facts released, and scope popped after checking.
+/// All/any/count need `bivalens` terms; other operators need plain numeric scalars. Count
+/// outputs the coordinate integer, all/any output `bivalens`, sum/product use the widened
+/// sum result, and min/max keep the term type. The output is a tensor even for a matrix source.
+///
+/// # Diagnostics
+///
+/// Appends errors for non-kernel placement, invalid coordinate counts or terms, unsupported
+/// positional operators, exclusive min/max (no identity seed), and invalid keys/domains.
+/// A non-shaped source returns the error type before group/body traversal. Failed group-domain
+/// proof also returns it, but other refusals may leave a provisional tensor type or domain;
+/// callers must use diagnostics for admission. Child HIR and arena changes are not rolled back.
 pub(super) fn check_scan_expr(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,
@@ -202,8 +222,8 @@ pub(super) fn check_scan_expr(
         }
     }
     checker.insert_binding(binding.0, element);
-    // Like a sort body, the term is the block's `redde` expression: the
-    // checker's return state is saved and restored around it.
+    // A scan term's `redde` must not constrain the enclosing function's return channel.
+    // Infer its type locally, then restore the outer channels before enforcing body laws.
     let previous_return = checker.current_return.take();
     let previous_inferred = checker.inferred_return.take();
     let previous_allow = checker.allow_inferred_return;
@@ -262,14 +282,13 @@ pub(super) fn check_scan_expr(
     }
 }
 
-/// Split a group expression into its key components.
+/// Borrow source-ordered key expressions from an already-checked group.
 ///
-/// An array literal is the multi-key spelling and must hold plain
-/// expressions only (a spread or hole is not a literal key). A group whose
-/// *type* is a list, tuple, tensor or matrix was not written as a literal key
-/// list and is refused for the same reason. Any other expression is a single
-/// key (`pro k` being the one-key case of `pro [k]`). Returns `None` after a
-/// named refusal.
+/// A nonempty array of plain expressions is the multi-key spelling. Spreads, holes, and
+/// empty arrays diagnose at the group's span. A non-array expression of list, tuple, tensor,
+/// or matrix type diagnoses at the supplied scan span; otherwise it is the single-key case.
+/// Returns `None` after a syntax refusal. `Some` checks neither key integer types nor finite
+/// domains, which the caller validates separately; dynamic expressions can be valid keys.
 fn scan_group_components<'a>(
     checker: &mut TypeChecker<'_>,
     group: &'a HirExpression,
@@ -319,14 +338,18 @@ fn scan_group_components<'a>(
     }
 }
 
-/// Prove a finite domain for one group key.
+/// Derive one inclusive finite key domain using an already-established integer width.
 ///
-/// A compile-time constant is a point range. A coordinate path takes its
-/// axis extent from the source shape. Anything else falls back to interval
-/// analysis; the domain is recorded as the key's full integer width when the
-/// proven interval is exactly that width's range (no narrower fact is kept),
-/// and as an explicit range otherwise. Returns `None` when no finite domain
-/// could be proven.
+/// `key` must be checked HIR; `coordinates` map paths to source axes, and `dimensions` is the
+/// literal extent list when available. A resolved integer constant gives a point domain; a
+/// coordinate with a known extent gives `0..=extent-1`. A zero extent intentionally yields
+/// `max < min`, the HIR representation of an empty domain.
+///
+/// Other expressions use `scan_key_interval`. Saturated fallback endpoints at `i128::MIN`
+/// or `i128::MAX` are refused, not treated as proven bounds. A complete width range is stored
+/// as `IntegerWidth` only for a coordinate or stored-value boundary; arithmetic keeps an
+/// explicit interval, preserving widened bounds. Returns `None` silently when proof fails;
+/// the caller emits the domain diagnostic. Does not check dense-state resource limits.
 fn scan_key_domain(
     checker: &TypeChecker<'_>,
     key: &HirExpression,
@@ -372,12 +395,14 @@ fn scan_key_domain(
     }
 }
 
-/// Interval bounds of one key, recursively: constants are points, a
-/// coordinate is its axis extent (or its width's range when the extent is
-/// unknown), binary operators compose through the shared i128 analysis, and
-/// a stored value (see `scan_key_is_stored_boundary`) reads the checker's
-/// recorded value range. `None` when the expression carries no interval
-/// fact.
+/// Compose a key's inclusive mathematical interval without narrowing intermediate arithmetic.
+///
+/// Constants are points. Coordinate paths use literal axis extents, or their annotated
+/// integer width if extents are unavailable. Other paths and stored boundaries consult
+/// `value_range`; absent types/facts can therefore lose a proof. Supported binary operators
+/// and unary negation/bit-not recurse through shared interval arithmetic, including its
+/// saturating endpoints, which `scan_key_domain` must reject before publishing a domain.
+/// All other shapes or unsupported binary range operations return `None` without diagnostics.
 fn scan_key_interval(
     checker: &TypeChecker<'_>,
     key: &HirExpression,
@@ -426,9 +451,12 @@ fn scan_key_interval(
     }
 }
 
-/// Keys whose value lives in a cell the checker may have a recorded range
-/// for: named paths, field and index reads, calls, method calls, `verte`
-/// objects, and converted or widened values.
+/// Identify key forms eligible for the checker's stored-value range lookup.
+///
+/// Paths, field/index reads, calls, method calls, `verte`, conversions, and widening qualify.
+/// True only selects a lookup/full-width representation policy; it does not guarantee that
+/// a type or range fact exists. Ordinary arithmetic is excluded so its wider intermediate
+/// interval cannot be replaced by a destination integer width.
 fn scan_key_is_stored_boundary(key: &HirExpression) -> bool {
     matches!(
         &key.kind,

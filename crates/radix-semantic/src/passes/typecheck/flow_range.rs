@@ -11,7 +11,9 @@
 //! must admit only integer subjects. Each side stores at most one endpoint: conjunction may
 //! choose either valid incomparable bound, while a join drops an incomparable side. A missing
 //! endpoint means no bound, not an empty interval; contradictions are not an unreachable-edge
-//! representation. Only literal values or identical symbolic keys are comparable.
+//! representation. Only literal values or identical symbolic keys are comparable. Integer
+//! strictness normalization is explicit: callers normalize when adjacent literal endpoints
+//! should compare as equivalent. Neither construction nor lookup validates the subject's type.
 //!
 //! Live list/text lengths include a source binding and mutation version. Callers classify
 //! mutable bindings and aliased sources for invalidation: an immutable list binding may still
@@ -75,7 +77,8 @@ pub(super) enum BoundKey {
     /// invalidated, later length reads cannot match a surviving stale endpoint.
     LiveLength { source: DefId, version: u32 },
     /// The value of an immutable binding (a captured loop endpoint or `let`).
-    /// Mutable bindings never get a key.
+    /// Producers must not use this for mutable bindings: the key has no mutation version.
+    /// Binding equality is definition identity, not equality of initializers or source spelling.
     Binding(DefId),
 }
 
@@ -177,8 +180,9 @@ impl IntRange {
         }
     }
 
-    /// The range of `max(a, b)`: bounded below by either operand's lower
-    /// bound (the stronger one), and above only when both operands are.
+    /// A conservative range of `max(a, b)`: either operand can supply a lower bound,
+    /// but both must supply comparable upper bounds to retain an upper side. Incomparable
+    /// lower bounds use the same precision heuristic as conjunction, not an ordering proof.
     pub(super) fn max_of(&self, other: &Self) -> Self {
         Self {
             lo: meet_side(self.lo.as_ref(), other.lo.as_ref(), Ordering::Greater),
@@ -186,8 +190,9 @@ impl IntRange {
         }
     }
 
-    /// The range of `min(a, b)`: bounded above by either operand's upper
-    /// bound (the stronger one), and below only when both operands are.
+    /// A conservative range of `min(a, b)`: either operand can supply an upper bound,
+    /// but both must supply comparable lower bounds to retain a lower side. Incomparable
+    /// upper bounds use the same precision heuristic as conjunction.
     pub(super) fn min_of(&self, other: &Self) -> Self {
         Self {
             lo: hull_side(self.lo.as_ref(), other.lo.as_ref(), Ordering::Less),
@@ -336,6 +341,8 @@ impl FactValue {
 
 /// Owned interval and version state for one control-flow edge.
 /// Restore only into the originating flow engine; the fresh-version allocator is not captured.
+/// A default snapshot has no facts and implicit version zero for every source. It carries no
+/// reachability flag: the control-flow caller decides whether this edge reaches a merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RangeSnapshot {
     /// Constraints on binding values; a missing entry conveys no flow interval.
@@ -364,7 +371,8 @@ impl RangeSnapshot {
 }
 
 /// Undo record for one `RangeFlow::assume` on the same subject and engine.
-/// The applied value guards against restoring a fact that a subsequent store or kill changed.
+/// Retract nested assumptions in reverse order; this is not a whole-edge snapshot.
+/// The applied-value comparison detects a changed interval, not the history of every mutation.
 pub(super) struct RangeUndo {
     /// Previous interval; `None` means the subject originally had no entry.
     prior: Option<IntRange>,
@@ -415,7 +423,9 @@ impl RangeFlow {
     }
 
     /// Conjoin an integer constraint and return its undo record for this same subject.
-    /// No type or emptiness check is made; producers must establish the integer precondition.
+    /// No type, emptiness, normalization, or source-version check is made: producers must supply
+    /// a valid integer fact whose live-length dependencies are current in this engine.
+    /// Even an unbounded input can create a stored entry; ordinary binder producers skip it.
     pub(super) fn assume(&mut self, subject: DefId, range: &IntRange) -> RangeUndo {
         let prior = self.now.facts.get(&subject).cloned();
         let applied = prior
@@ -425,9 +435,10 @@ impl RangeFlow {
         RangeUndo { prior, applied }
     }
 
-    /// Take back an `assume` on this subject and engine. A fact a kill or store changed in the
-    /// meantime is left as it is: restoring the prior value over it could
-    /// resurrect a stale fact.
+    /// Take back an `assume` on this subject and engine, in reverse assumption order.
+    /// If the current interval differs from the one that assumption installed, leave it alone:
+    /// restoring the prior value could resurrect a fact invalidated by a store or kill.
+    /// This is an equality guard, not a mutation-version check or a general rollback operation.
     pub(super) fn retract(&mut self, subject: DefId, undo: RangeUndo) {
         if self.now.facts.get(&subject) != Some(&undo.applied) {
             return;
@@ -545,6 +556,8 @@ impl RangeFlow {
     /// Supply only reachable normal edges from this engine; diverging edges are excluded by
     /// `control`. Allocates fresh versions as needed but returns the result without installing
     /// it as current state. One edge returns its facts after stale-endpoint pruning.
+    /// `incoming` is used only for the zero-edge case; it is not an implicit additional edge
+    /// when any normal continuation exists. The caller installs the returned state explicitly.
     ///
     /// # Panics
     ///
@@ -618,6 +631,8 @@ enum AxisTerm {
 
 /// Convert an already-canonical index term. Overflow, negative affine literals, and inexact
 /// literal division yield `None`; malformed zero divisors are outside the input contract.
+/// Symbolic arithmetic is retained structurally, without proving nonnegativity or divisibility;
+/// those validity obligations belong to index inference rather than this identity extractor.
 fn axis_term(types: &TypeTable, id: IndexId) -> Option<AxisTerm> {
     match types.get_index(id) {
         IndexExpr::Literal(value) => Some(AxisTerm::Const(i128::from(*value))),

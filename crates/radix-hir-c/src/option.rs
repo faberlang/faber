@@ -1,10 +1,9 @@
-//! Optional construction, presence tests, chaining, coalescing, assertion, and display for C.
+//! Optional-value construction, presence tests, chaining, and payload reads for C emission.
 //!
-//! `expr.rs` dispatches analyzed HIR here and uses `narrow_read` for guard-proved path reads;
-//! `ty.rs` owns the set of payload classes that have an `Inner` representation. Inputs must
-//! use the emitter's coherent type table, name catalog, and local/field maps. Results are C
-//! operands or display expressions; emission updates helper requirements and temporary/literal
-//! state but performs no file I/O, tool execution, or runtime evaluation.
+//! `expr.rs` dispatches analyzed HIR here and consumes the returned `Operand` text and metadata.
+//! Expression types, field definitions, and symbols must agree with the emitter's type table,
+//! genus metadata, and name catalog. `ty.rs` selects the supported payload representations;
+//! this module does not infer missing types or establish the presence proofs used by narrowing.
 //!
 //! Text, list, genus, and map optionals use a nullable pointer: wrapping is an identity and
 //! null means absence, not an empty collection or empty text. Scalar optionals use runtime
@@ -13,10 +12,12 @@
 //! none has a separate dummy-zero carrier, not an optional payload representation.
 //!
 //! Unsupported chains, payload classes, or incompatible fallbacks return `CodegenError` rather
-//! than placeholder C. Generated unwrap assertions abort on absence; coalescing evaluates its
-//! fallback only in the absent branch. List/map optional lookup is wrapped by `optional_call`
-//! in `list.rs`, using out-parameter helpers from `runtime/c/faber.h`. `lib.rs` assembles output
-//! and supplies the arena when display or other selected runtime operations allocate.
+//! than placeholder C. Emission advances temporary/literal state and runtime requirements without
+//! rollback, so callers must discard a failed pass. There is no file or process I/O here.
+//! Generated unwrap assertions abort on absence; coalescing evaluates its fallback only in the
+//! absent branch. List/map optional lookup uses `optional_call` in `list.rs` and out-parameter
+//! helpers in `runtime/c/faber.h`. `lib.rs` assembles output and supplies the arena when recorded
+//! display or other runtime requirements allocate.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -32,7 +33,9 @@ impl Emitter<'_> {
     /// requires a genus/optional-genus receiver and an optional result type on `expr`; field
     /// lookup must succeed in the emitter's genus metadata. A held receiver is tested once and
     /// the field read runs only when present. Already-optional fields are not wrapped again.
-    /// Carries the receiver's effect flag; index restrictions are those of `optional_index`.
+    /// Analysis must make the field's payload class agree with `expr.ty`: wrapping does not
+    /// independently compare them. Carries the receiver's effect flag; index restrictions are
+    /// those of `optional_index`.
     ///
     /// # Errors
     /// Rejects call chains, unsupported bases, missing/nonoptional result types, and unsupported
@@ -93,6 +96,8 @@ impl Emitter<'_> {
     /// optional form; either out-of-range direction yields none. Plain and optional maps
     /// delegate to `optional_map_index`. Optional-list receivers and other bases reject.
     /// Registers lookup/optional support, sequences lowered operands, and carries their effects.
+    /// The helper's success flag distinguishes a present zero/false from an absent scalar;
+    /// pointer payloads instead use a null-initialized out slot as their absence sentinel.
     fn optional_index(
         &mut self,
         subject: &HirExpression,
@@ -181,6 +186,8 @@ impl Emitter<'_> {
         let c_type = self.c_type(Ty::Map(k, v))?;
         let held = format!("faber_m{}", self.temps);
         self.temps += 1;
+        // An absent map must bypass the helper that dereferences it. Keep the null test outside
+        // the out-slot expression; sequence has already held operands when effects require it.
         let text = format!(
             "(__extension__ ({{ {c_type} {held} = {}; {held} == NULL ? {} : {}; }}))",
             map.text, none.text, operand.text
@@ -236,7 +243,8 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects any nonoptional, non-none class.
     pub(crate) fn none_of(&mut self, class: Ty) -> Result<Operand, CodegenError> {
-        // A bare `none` value: the only value it can hold.
+        // Bare none has no payload or presence flag; consumers recognize its Value tag rather
+        // than treating this dummy zero as one of the optional representations.
         if class == Ty::None {
             return Ok(Operand::new("(0)".to_owned(), Value::None));
         }
@@ -268,14 +276,52 @@ impl Emitter<'_> {
     }
 
     /// Read the optional carrier itself rather than a path's guard-narrowed payload.
-    /// Direct paths bypass `path_expression`'s narrowing; all other expressions use ordinary
-    /// emission, including normal narrowing of paths nested inside a field/base expression.
-    /// Missing bindings and other expression-emission failures propagate to the caller.
+    /// Direct paths bypass `path_expression`'s narrowing but retain `path`'s reference-parameter
+    /// dereference. All other expressions use ordinary emission, including normal narrowing of
+    /// paths nested inside a field/base expression. Missing bindings and other expression-emission
+    /// failures propagate to the caller.
     fn optional_subject(&mut self, subject: &HirExpression) -> Result<Operand, CodegenError> {
         match &subject.kind {
             HirExpressionKind::Path(def_id) => self.path(*def_id),
             _ => self.expr(subject),
         }
+    }
+
+    /// Emit a payload type test (`subject is T`, or its negation) for any target
+    /// other than `none`, which `none_test` handles separately. C uses static
+    /// storage classes: when an optional carries exactly the requested payload,
+    /// the test is presence. Scalar optionals use their `has` flag and pointer
+    /// optionals compare with `NULL`.
+    ///
+    /// The optional carrier is read directly so guard narrowing cannot erase its
+    /// presence bit. Member access on an expression such as a call evaluates the
+    /// subject once. Plain subjects and targets outside the payload class reject
+    /// rather than emitting a constant result for a possibly effectful subject.
+    ///
+    /// # Errors
+    /// Rejects nonoptional subjects and targets that differ from the payload class;
+    /// classification and expression-emission errors propagate.
+    pub(crate) fn payload_type_test(
+        &mut self,
+        positive: bool,
+        subject: &HirExpression,
+        ty: radix_types::TypeId,
+    ) -> Result<Operand, CodegenError> {
+        let target = classify(self.types, ty)?;
+        let value = self.optional_subject(subject)?;
+        let Value::Opt(inner) = value.value else {
+            return Err(unsupported("type test"));
+        };
+        if target != inner.ty() {
+            return Err(unsupported("type test"));
+        }
+        let text = match (inner.is_pointer(), positive) {
+            (true, true) => format!("({} != NULL)", value.text),
+            (true, false) => format!("({} == NULL)", value.text),
+            (false, true) => format!("(({}).has)", value.text),
+            (false, false) => format!("(!({}).has)", value.text),
+        };
+        Ok(Operand::new(text, Value::Truth).with_effect(value.effect))
     }
 
     /// Emit a presence test, yielding true for absence when `is_none` is true.
@@ -424,7 +470,8 @@ impl Emitter<'_> {
     /// The caller must supply an optional of `inner` known present: `path_expression` requires
     /// its narrowed expression type to match the payload class. Pointer payloads reuse the text;
     /// scalar payloads read `value`, widening exact read forms as needed. Carries effects and
-    /// gives plain integer payloads a narrow arithmetic leaf. Does not register helper support.
+    /// gives plain integer payloads a narrow arithmetic leaf. Does not register helper support
+    /// or independently validate the presence proof.
     pub(crate) fn narrow_read(value: &Operand, inner: Inner) -> Operand {
         let form = Value::from(inner.ty());
         let text = if inner.is_pointer() {

@@ -1,17 +1,17 @@
-//! Canonical byte encoding of the logical distributed plan.
+//! Field-ordered encoding of a logical distributed plan for identity hashing.
 //!
-//! One **stable field-ordered encoding** over the logical plan classes — the
-//! substrate the FMIR `logical_distributed_plan_hash` identity digests. It
-//! mirrors the `canonical_program_bytes` discipline of `radix-mir-fmir`: a
-//! fixed field order, fixed integer endianness (little-endian),
-//! length-prefixed lists, and a discriminant byte per enum. Identical plans
-//! encode to identical bytes; different plans encode to different bytes
-//! (the determinism test in `distributed_test.rs` proves both directions).
+//! [`encode_logical_plan`] borrows the records in `distributed::types` and returns owned bytes;
+//! `radix-mir-fmir` hashes them separately from device-program and artifact bytes. The stream
+//! starts with a magic header and encoding revision, then the plan version, placement,
+//! partitions, operations, and graph completion boundary. Integers are little-endian, list
+//! lengths are `u64`, and enum/option tags are single bytes.
 //!
-//! The encoding is a **plan substrate only** — it never contains physical
-//! ids, ordinals-as-identity, topology facts, or priority policy, and it is
-//! not the single-device program substrate: the distributed plan bytes stay
-//! separate from `canonical_program_bytes`, which hashes the program alone.
+//! Canonical means fixed field encoding, not normalization: all vector order and duplicates are
+//! preserved, even for lists that represent sets. Callers must establish validation, ordering,
+//! and coherent ID namespaces before comparing identities. MIR types encode numeric semantic
+//! and optional layout IDs, not arena contents; equivalent types in unrelated arenas need not
+//! encode alike. This module has no decoder or validation gate, emits no diagnostics, and uses
+//! host allocations only, with no files, devices, or processes.
 
 use crate::distributed::types::{
     CollectiveKind, DistributedExecutionPlan, ExecutionCommitBoundary, ExecutionOperation,
@@ -19,21 +19,29 @@ use crate::distributed::types::{
 };
 use crate::layout::MirTensorStorageLayout;
 
-/// Canonical encoding magic header (`RDXLPLAN`): every encoding starts with
-/// it, so a reader can reject foreign bytes before interpreting any field.
+/// Eight-byte `RDXLPLAN` prefix emitted before the encoding revision.
+///
+/// This identifies the byte domain, not a validated plan; no decoder is provided here.
 pub const CANONICAL_MAGIC: &[u8; 8] = b"RDXLPLAN";
 
-/// Canonical encoding revision (bump only for a breaking field-order change;
-/// the plan shape version is [`crate::distributed::LOGICAL_PLAN_VERSION`]).
+/// Byte-format revision emitted after [`CANONICAL_MAGIC`].
+///
+/// Incompatible changes to fields, order, widths, or tags require a new revision. This is
+/// separate from the plan model's [`crate::distributed::LOGICAL_PLAN_VERSION`].
 pub const CANONICAL_REVISION: u8 = 1;
 
 /// Encode one logical plan as the canonical byte string.
 ///
-/// Pure and total: no I/O, no allocation beyond the output vector, and the
-/// same plan always encodes to the same bytes. Adding, removing, or
-/// reordering a field is a breaking change: bump [`CANONICAL_REVISION`] so
-/// old hashes never silently equal new ones (the plan *shape* version is a
-/// separate ratchet, [`crate::distributed::LOGICAL_PLAN_VERSION`]).
+/// The same stored fields produce the same bytes, including list order and duplicate entries.
+/// Nothing is sorted, rejected, or resolved through a type table: even unsupported plan versions
+/// and inconsistent references are encoded verbatim. Validation belongs to
+/// [`DistributedExecutionPlan::validate`], not hashing.
+///
+/// Allocates the output and temporary ID vectors; the input is unchanged. Semantic and layout
+/// IDs must already use the namespace intended for the digest. FMIR identity callers use the
+/// wire-reconstructed plan, whose element-type handles can differ from producer-local IDs.
+/// Incompatible byte-format changes require a new [`CANONICAL_REVISION`]; the plan shape version
+/// remains a separate field.
 #[must_use]
 pub fn encode_logical_plan(plan: &DistributedExecutionPlan) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -43,8 +51,8 @@ pub fn encode_logical_plan(plan: &DistributedExecutionPlan) -> Vec<u8> {
     // Plan version.
     write_u32(&mut bytes, plan.version.0);
 
-    // Declared placement: placements (ascending value order), then
-    // constraints, then objectives.
+    // Preserve declared list order: silently sorting here would hide differences in the
+    // records whose identity the caller asked to hash.
     write_count(&mut bytes, plan.declared_placement.placements.len());
     for placement in &plan.declared_placement.placements {
         write_u32(&mut bytes, placement.value.0);
@@ -76,7 +84,7 @@ pub fn encode_logical_plan(plan: &DistributedExecutionPlan) -> Vec<u8> {
         }
     }
 
-    // Partitions (ascending partition id).
+    // Producer ordering is retained, including kernel indices in the program index space.
     write_count(&mut bytes, plan.partitions.len());
     for partition in &plan.partitions {
         write_u32(&mut bytes, partition.id.0);
@@ -170,7 +178,7 @@ pub fn encode_logical_plan(plan: &DistributedExecutionPlan) -> Vec<u8> {
     bytes
 }
 
-/// Write a placement contract.
+/// Tag ownership versus replication; retain replica order rather than treating it as a set.
 fn write_contract(bytes: &mut Vec<u8>, contract: &PlacementContract) {
     match contract {
         PlacementContract::Owned { owner } => {
@@ -185,7 +193,8 @@ fn write_contract(bytes: &mut Vec<u8>, contract: &PlacementContract) {
     }
 }
 
-/// Write an execution commit boundary (barriers, then launches).
+/// Prefix each boundary list separately (barriers before launches), so empty lists and the
+/// division between the two ID namespaces remain unambiguous.
 fn write_boundary(bytes: &mut Vec<u8>, boundary: &ExecutionCommitBoundary) {
     write_u32_list(
         bytes,
@@ -197,7 +206,8 @@ fn write_boundary(bytes: &mut Vec<u8>, boundary: &ExecutionCommitBoundary) {
     );
 }
 
-/// Write a MIR type as its stable semantic id plus an optional layout id.
+/// Encode arena-local type/layout handles, not the types or layouts they denote.
+/// The option tag distinguishes no layout from a present layout whose numeric ID is zero.
 fn write_mir_type(bytes: &mut Vec<u8>, ty: crate::MirType) {
     write_u32(bytes, ty.semantic_id().0);
     match ty.layout_id() {
@@ -209,7 +219,7 @@ fn write_mir_type(bytes: &mut Vec<u8>, ty: crate::MirType) {
     }
 }
 
-/// Write a tensor storage layout.
+/// Use fixed storage tags, independent of Rust enum layout or debug spellings.
 fn write_storage_layout(bytes: &mut Vec<u8>, layout: MirTensorStorageLayout) {
     match layout {
         MirTensorStorageLayout::HostOwned => bytes.push(0x00),
@@ -218,7 +228,7 @@ fn write_storage_layout(bytes: &mut Vec<u8>, layout: MirTensorStorageLayout) {
     }
 }
 
-/// Write a length prefix.
+/// Use a fixed `u64` count rather than the host-dependent width of `usize`.
 fn write_count(bytes: &mut Vec<u8>, count: usize) {
     write_u64(bytes, count as u64);
 }
@@ -233,7 +243,7 @@ fn write_u64(bytes: &mut Vec<u8>, value: u64) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Write a length-prefixed u32 list.
+/// Encode the list length even when empty; preserve element order and repeated IDs.
 fn write_u32_list(bytes: &mut Vec<u8>, values: &[u32]) {
     write_count(bytes, values.len());
     for value in values {

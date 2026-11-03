@@ -1,17 +1,19 @@
 //! Compiled regular expressions and dialect admission for the MIR interpreter.
 //!
-//! [`RegexProgram::compile`] accepts decoded pattern text, checks the `regex_syntax` AST for
-//! unsupported constructs, then builds the native `regex` engine. Only successful construction
-//! exposes a carrier; search, split, and replacement reuse that engine without recompiling.
+//! [`RegexProgram::compile`] accepts pattern text, checks the `regex_syntax` AST for dialect
+//! exclusions, then builds the native `regex` engine. Admission and engine construction must both
+//! succeed before a carrier escapes; searches, splitting, and replacement reuse that engine.
 //! Failures are strings of the form `<construct id>: <detail>`: the id is stable, while the
 //! detail is explanatory text rather than a diagnostic identity. This module allocates data but
 //! does not emit diagnostics, read files, or invoke a host.
 //!
-//! Text conversion and its recovery channel belong to `conversio/scalar.rs`; MIR literal decoding
-//! and the per-execution literal cache belong to `lib.rs`. Neither decoding nor caching happens
-//! here. `runtime.rs` dispatches operations on `Value::Regex`, and `value.rs` owns [`MatchValue`].
-//! Engine byte positions become half-open Unicode scalar-value offsets at this boundary, so
-//! callers need neither the original input's storage nor a separate offset table after a search.
+//! Source-literal decoding and flag-prefix construction belong to `lib.rs`; text conversion and
+//! its recovery channel belong to `conversio/scalar.rs`. Callers supply regex syntax, not quoted
+//! Faber source, and own any caching (`lib.rs` caches literals per execution). No interner, type
+//! arena, or source span accompanies the pattern here. `runtime.rs` dispatches operations on
+//! `Value::Regex`, and `value.rs` owns [`MatchValue`]. Engine byte positions become half-open
+//! Unicode scalar-value offsets at this boundary. Match records own their text and captures, so
+//! a caller can retain them after dropping the searched string without carrying an offset table.
 
 use crate::value::MatchValue;
 use regex_syntax::ast::{self, Ast, ClassSetItem, Flag, FlagsItemKind, LiteralKind, Visitor};
@@ -34,21 +36,26 @@ pub struct RegexProgram {
 }
 
 impl PartialEq for RegexProgram {
+    // Equality is the runtime pattern identity, not a costly language-equivalence check.
+    // Even redundant flags or equivalent alternative spellings remain distinct identities.
     fn eq(&self, other: &Self) -> bool {
         self.pattern == other.pattern
     }
 }
 
 impl RegexProgram {
-    /// Admit and compile decoded pattern text without altering its spelling.
+    /// Admit and compile pattern text without altering its spelling.
     ///
     /// The empty pattern is accepted. Inline flags are part of `pattern`; there is no separate
-    /// flag argument or source-literal escape processing here.
+    /// flag argument or source-literal escape processing here. The visitor permits flag changes
+    /// for `i`, `m`, `s`, and `x`; Unicode matching remains enabled by the engine's default rather
+    /// than by an admitted `u` switch. Calling this again recompiles even an identical pattern.
     ///
     /// # Errors
     ///
     /// Returns `<construct id>: <detail>` for parser errors, dialect exclusions, or engine build
-    /// failures (including the engine's size limit). Build failures use the `syntax` id. No
+    /// failures (including the engine's size limit). Build failures use the `syntax` id. Only the
+    /// first failing phase is reported, not an inventory of every excluded construct. No
     /// partially compiled carrier escapes on error, and callers must not match detail prose.
     pub fn compile(pattern: &str) -> Result<Self, String> {
         validate(pattern).map_err(|reject| reject.payload())?;
@@ -77,9 +84,13 @@ impl RegexProgram {
     ///
     /// The owned [`MatchValue`] has a half-open span measured in Unicode scalar values, not bytes
     /// or grapheme clusters. Group zero is the whole match, and a nonparticipating capture is
-    /// `None` rather than an empty string. An empty match is still `Some`.
+    /// `None` rather than an empty string. All capture slots retain their pattern indices, even
+    /// when a group does not participate. A participating empty capture is `Some("")`, and an
+    /// empty whole match is still `Some`. The name table follows capture-index order.
     pub fn find(&self, text: &str) -> Option<MatchValue> {
         let captures = self.compiled.captures(text)?;
+        // Engine offsets are UTF-8 boundaries, but the runner exposes scalar counts. Count the
+        // prefix once here; match_value only needs to count the whole match to obtain its end.
         let start = text[..captures.get(0)?.start()].chars().count();
         Some(self.match_value(&captures, start))
     }
@@ -135,8 +146,10 @@ impl RegexProgram {
     /// The caller supplies exactly one string per match of this pattern over this `text`, in
     /// [`Self::find_all`] order. The runner uses this after a lowered loop has evaluated a
     /// replacement closure for each match; this function does not invoke the closure itself.
-    /// Returns `None` if either count is larger, discarding the partial result rather than
-    /// padding or ignoring replacements. No matches and no replacements yield a copy of `text`.
+    /// Returns `None` if there are fewer or more replacements than matches, discarding the
+    /// partial result rather than padding or ignoring replacements. No matches and no
+    /// replacements yield a copy of `text`. Neither input is mutated; failure cannot undo any
+    /// effects the caller already performed while computing the replacement strings.
     pub fn replace_each(&self, text: &str, replacements: &[String]) -> Option<String> {
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
@@ -186,7 +199,8 @@ impl RegexProgram {
 /// Uses the engine's escaper for `\ . + * ? ( ) | [ ] { } ^ $ # & - ~` and leaves other
 /// characters, including non-ASCII text, unchanged. The result is not anchored and is not a
 /// Faber string literal: callers still own any source-language quoting. Empty input yields
-/// an empty pattern string.
+/// an empty pattern string. Whitespace is not escaped; if embedding in an active `x` flag scope,
+/// disable that flag locally when spaces or line breaks must be matched literally.
 pub fn escape(text: &str) -> String {
     regex_syntax::escape(text)
 }
@@ -234,6 +248,8 @@ fn compile_detail(message: &str) -> String {
 ///
 /// Parsing and visiting stop at their first failure; this is not a multi-diagnostic pass.
 /// Success admits the syntax only: the engine build can still reject semantic details or size.
+/// Keeping the original AST, rather than inspecting the engine's normalized representation,
+/// preserves distinctions such as the spelling of an escape or a directly stacked quantifier.
 fn validate(pattern: &str) -> Result<(), Reject> {
     let parsed = ast::parse::Parser::new()
         .parse(pattern)
@@ -383,7 +399,8 @@ impl Visitor for DialectVisitor {
     }
 
     // Literal escapes can occur inside classes too; bracket nesting is an engine extension.
-    // This hook checks standalone class literals, not the endpoints stored in a Range item.
+    // Range endpoints live inside a Range item and are not visited separately by the AST walker,
+    // so the escape-kind restriction currently covers standalone class literals only.
     fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), Reject> {
         match item {
             ClassSetItem::Bracketed(_) => Err(Reject::syntax("nested character class")),

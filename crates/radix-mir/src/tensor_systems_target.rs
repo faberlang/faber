@@ -9,8 +9,10 @@
 //! Accessors expose immutable static records for reporting and tests. They neither select an
 //! executable backend nor validate, compile, dispatch, or synchronize device work. A status
 //! is only the claim recorded by the row, not proof that a backend ships in this tree or is
-//! enabled. Evidence strings are not resolved here; their current destinations and execution
-//! results are not verified. Missing combinations make no support claim.
+//! enabled. Evidence strings are not resolved here; several name paths absent from the current
+//! source tree. Their execution results are not verified by these accessors. Missing combinations
+//! make no support claim. Device admission belongs to `crate::device`; a reporting status is
+//! not a substitute for its checks against the actual MIR and validation context.
 
 use super::TensorOperationFloorFamily;
 
@@ -26,6 +28,7 @@ pub struct TensorSystemsTargetRow {
     /// Selected carrier layout; `Unselected` makes no arbitrary-layout promise.
     pub layout: TensorSystemsTargetLayout,
     /// Whether this table records the slice as delivered or still unimplemented.
+    /// Delivery is relative to the evidence boundary, which can be host metadata or text emission.
     pub status: TensorSystemsTargetStatus,
     /// Uninterpreted source/test reference or explanation, not a resolved or executed proof.
     pub evidence: &'static str,
@@ -105,6 +108,7 @@ impl TensorSystemsTargetLayout {
 pub enum TensorSystemsTargetStatus {
     /// The row records delivered support for its selected boundary.
     /// This label also occurs on host/reference rows, so it alone does not prove GPU execution.
+    /// The gradient-handle row describes host-side annotations rather than a device kernel.
     NativeSupport,
     /// The residual or selected slice is explicitly recorded as not delivered.
     CheckedDebt,
@@ -131,6 +135,9 @@ pub const SELECTED_TENSOR_SYSTEMS_FAMILY: TensorOperationFloorFamily =
 ///
 /// Multiple rows can share a family: a delivered target/rank/layout slice does not erase
 /// the residual category. This is a sparse report, not an exhaustive capability predicate.
+/// Consumers must match the full qualification they need rather than taking the first row
+/// for a family. `Unselected` is absence of a selection, not a wildcard that outranks a
+/// rank/layout-qualified row.
 pub const TENSOR_SYSTEMS_TARGET_ROWS: &[TensorSystemsTargetRow] = &[
     TensorSystemsTargetRow {
         family: TensorOperationFloorFamily::ElementwiseArithmetic,

@@ -1,22 +1,30 @@
 //! Context-sensitive typing for struct construction, closures, tuples, and array literals.
 //!
 //! `expr` dispatches lowered HIR here; `convert` also supplies object-field entries for nominal
-//! construction. Inputs must use the checker's type table, definition metadata, and interner:
-//! collection has populated struct fields and generic parameters, and lowering has resolved names.
-//! An expected type is optional context, not evidence that an expression already satisfies it.
+//! construction. Inputs must use the same checker's HIR identities, resolver, type/index tables,
+//! and interner. Handles must be in range and alias/substitution chains acyclic; invalid handles
+//! can panic in arena lookup rather than produce a source diagnostic. Collection has populated
+//! struct fields and generic parameter order, and lowering has resolved names. An expected type
+//! is optional context, not evidence of compatibility.
 //!
 //! These routines check children in place, may insert store conversions through `store`, bind
 //! inference variables, and intern synthesized types. Returned `TypeId`s belong to the checker's
 //! table and may still contain inference variables. The enclosing expression dispatcher records
 //! the aggregate node's type and checks its expected context; `finalize` later resolves holes.
-//! Struct copy sources and required-field accounting live here, but declaration collection,
-//! general assignment compatibility, and target layout do not.
+//! Exact literal lengths can become bounded-list capacities: that type witness is not a promise
+//! that the list's live length remains fixed after construction. Closure bodies are checked now,
+//! but their deferred execution requires separate exit/await state and conservative range facts.
+//!
+//! This file owns struct copy sources and required-field accounting, not declaration collection,
+//! generic application validation, general assignment compatibility, or target layout. Field,
+//! tuple-position, element, and expression-body return stores share the policy in `store` rather
+//! than implementing their own numeric narrowing or optional-slot rules here.
 //!
 //! Invalid source appends diagnostics and usually preserves a nominal or synthesized recovery
-//! type; some refusals return `error_type` or stop before visiting children. A returned type is
-//! therefore not proof of successful analysis. Effects are limited to HIR and checker state: no
-//! files are read or written and no tools are launched. Subsequent semantic analyses consume the
-//! typed HIR before source emission or HIR-to-MIR lowering.
+//! type; some refusals return `error_type` or stop before visiting children. Mutations are not
+//! rolled back on diagnostics, and a returned type is not proof of successful analysis. Effects
+//! are limited to HIR and checker state: no files are read or written and no tools are launched.
+//! Subsequent semantic analyses consume typed HIR before source emission or HIR-to-MIR lowering.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -29,7 +37,8 @@ use radix_hir::HirStoreKind;
 /// both are `None` for a dynamic list. All handles belong to the checker's tables.
 type ExpectedListShape = (TypeId, Option<radix_types::IndexId>, Option<TypeId>);
 
-/// A statically known list length outside its `list<T, size lo‥hi>` range.
+/// Diagnostic issue for a statically known length outside a ranged list's bounds.
+/// Used for literal construction and collection conversions, not as a runtime bounds-check marker.
 pub(super) const ISSUE_RANGED_LIST_LENGTH_OUT_OF_RANGE: &str = "ranged_list_length_out_of_range";
 
 /// Diagnostic issue for a spread operand that is not a dynamic, bounded, or ranged list.
@@ -56,7 +65,9 @@ impl TypeChecker<'_> {
     /// `def_id` must identify the struct underlying `target`. `args` is its ordered argument
     /// list: type witnesses substitute type parameters, and size witnesses substitute shape
     /// parameters before checking field stores. An empty list supplies no explicit witnesses.
-    /// Callers in `convert` provide the bare or applied target and the construction span.
+    /// Parameters and arguments are zipped here without independent arity/sort validation;
+    /// callers in `convert` provide the coherent bare or applied target and construction span.
+    /// This validates entries only and does not install the enclosing expression's type.
     ///
     /// Named values are checked in place with each field's optional-slot policy. A `Spread`
     /// key represents the lowered copy-with-changes source, not arbitrary object spreading;
@@ -89,6 +100,8 @@ impl TypeChecker<'_> {
             );
             return;
         };
+        // Work on per-construction field types: substitution may introduce fresh witnesses,
+        // while declaration metadata must remain reusable by later constructions.
         let field_types = info.fields.clone();
         let field_types: FxHashMap<Symbol, StructFieldInfo> = {
             let mut vars = FxHashMap::default();
@@ -125,6 +138,8 @@ impl TypeChecker<'_> {
                         self.undefined_member("unknown_field", error_span);
                         continue;
                     };
+                    // Count a known name even when its value is missing or ill-typed.
+                    // The entry's own error is more useful than a second "missing" error.
                     supplied.insert(*name);
                     let Some(value) = &mut field.value else {
                         self.undefined_member("struct_field_requires_value", span);
@@ -154,6 +169,8 @@ impl TypeChecker<'_> {
             }
         }
 
+        // A source is responsible for omitted fields; its own mismatch diagnostic
+        // suffices even when it cannot actually satisfy that responsibility.
         if has_source {
             return;
         }
@@ -211,20 +228,28 @@ impl TypeChecker<'_> {
     ///
     /// Parameter definitions, annotation types, and body must belong to this checker. `ret`
     /// and `err` are authored exit-channel annotations; `None` means no such annotation.
-    /// `expected` supplies context only when it resolves to a function signature. Matching
-    /// parameter positions are assignment-checked against that signature; this routine does
-    /// not independently check its parameter count. An explicit return annotation takes
-    /// precedence over the contextual return type.
+    /// `expected` supplies context only when outer alias/inference resolution yields a
+    /// function signature; access and optional wrappers are not peeled. Matching parameter
+    /// positions are assignment-checked against that signature; this routine does not
+    /// independently check its parameter count. An explicit return annotation takes precedence
+    /// over the contextual return type. Annotation slots are read here, not rewritten.
     ///
     /// Block, handled, and loop bodies use statement exits: only an authored return channel
     /// enables `redde`, and only an authored error channel enables escaping `iace`. Expected
     /// function types do not create those channels. Other bodies are checked as return-slot
     /// stores when a return type is available, or synthesize their result otherwise.
     ///
-    /// The body gets a fresh lexical scope and cannot use mutable-source range facts or the
-    /// enclosing main/await context. The outer range snapshot and exit/await state are restored
-    /// afterward; body typing and inference bindings persist. The returned signature retains
-    /// parameter modes and optional/default flags and is neither async nor a generator.
+    /// The body gets a fresh lexical scope but can still resolve enclosing bindings. It cannot
+    /// use mutable-source range facts or the enclosing main/await context. The outer range
+    /// snapshot and exit/await state are restored on normal return, including after diagnostics;
+    /// this restoration is not unwind-safe. Body typing and inference bindings persist.
+    /// The returned signature has no generic parameters, retains parameter modes and
+    /// optional/default flags, and is neither async nor a generator. Its error channel comes
+    /// only from `err`, never from `expected`.
+    ///
+    /// An armed `mark_chorda_scalar_closure_param` flag marks the first parameter as scalar
+    /// text when binding it, then is cleared before the body. It is one-shot call-site context,
+    /// not part of the enclosing state restored after checking the closure.
     ///
     /// # Diagnostics
     ///
@@ -310,6 +335,8 @@ impl TypeChecker<'_> {
         };
         let inferred_return = self.inferred_return.take();
 
+        // Restore the enclosing exit channels before assembling the closure's signature;
+        // the local copies above retain the closure's own authored and inferred result types.
         self.current_return = prev_return;
         self.current_error = prev_error;
         self.in_main_frame = prev_main_frame;
@@ -370,6 +397,8 @@ impl TypeChecker<'_> {
     ///
     /// A resolved tuple in `expected` takes precedence over `explicit_type_args`; otherwise
     /// `Some` supplies authored per-position types, including an empty list for zero positions.
+    /// Only outer aliases/inference are resolved: an optional or access-wrapped tuple does not
+    /// supply element context here. All item nodes and type handles must belong to this checker.
     /// With neither source of element types, all items synthesize independently. Provided
     /// element types are checked as tuple-position stores, so children may be rewritten with
     /// implicit conversions. Item order is preserved, and no list-style common-type join occurs.
@@ -428,7 +457,10 @@ impl TypeChecker<'_> {
     /// the checker's interner and type table. Unlike object-entry construction in `convert`,
     /// this form has no expected target or applied arguments. Generic parameters receive fresh
     /// type witnesses, substituted into fields and returned in an applied struct type; this
-    /// path does not supply size witnesses. Non-generic structs return their bare nominal type.
+    /// path does not supply size witnesses. Witness selection uses `constructor_witnesses`
+    /// without explicit or contextual arguments, so it also does not apply generic defaults.
+    /// Non-generic structs return their bare nominal type. This routine checks supplied entries
+    /// and required-field presence; it does not evaluate defaults for omitted fields.
     ///
     /// # Diagnostics
     ///
@@ -454,6 +486,8 @@ impl TypeChecker<'_> {
             );
             return self.error_type;
         };
+        // Fresh witnesses and substituted field types belong to this construction,
+        // not to the shared declaration that future literals will instantiate.
         let field_types = info.fields.clone();
         let witnesses = self.constructor_witnesses(def_id, &[], None, radix_lexer::Span::default());
         let applied_args: Vec<radix_types::AppliedArg> = witnesses
@@ -525,6 +559,10 @@ impl TypeChecker<'_> {
     /// its element to `common_type`. This is a type-shape rule, not a test that either input
     /// came from a spread: callers also use it for ordinary array and tensor-index items.
     /// Remaining pairs use the general common-type rules unchanged.
+    ///
+    /// `span` anchors a join failure, normally at the later item in source order. Callers must
+    /// extract a spread's element type themselves; this method sees types only. Empty-array
+    /// element inference is handled by `check_array`, not by a distinguished input here.
     ///
     /// # Diagnostics
     ///
@@ -608,7 +646,9 @@ impl TypeChecker<'_> {
     /// Resolves inference and aliases and peels at most one access marker, then accepts dynamic,
     /// bounded, or ranged lists directly or through optional/union carriers. A union contributes
     /// a shape only when exactly one member recursively supplies one; no list member or several
-    /// candidates returns `None`.
+    /// candidates returns `None`. This counts successful recursive projections, not distinct
+    /// element types: even equal shapes from two contributing members remain ambiguous.
+    /// Resolving representatives may path-compress substitutions but does not bind a new hole.
     fn expected_list_shape(&self, expected: TypeId) -> Option<ExpectedListShape> {
         let payload = self
             .types
@@ -661,11 +701,12 @@ impl TypeChecker<'_> {
     /// Without one, items synthesize a common type; an empty literal retains a fresh element
     /// inference variable for later context or finalization.
     ///
-    /// Non-spread literals acquire an exact length index when context is absent or an open
-    /// inference variable. Bounded context keeps its capacity when the literal fits, is empty,
-    /// or the capacity is an unresolved hole; an oversized literal keeps its exact witness for
-    /// the enclosing assignment check to refuse. Dynamic context produces a dynamic list.
-    /// Ranged context checks a known literal length and returns that ranged type.
+    /// Non-spread literals acquire an exact length index when context is absent or a still-open
+    /// monomorphic inference variable. Bounded context keeps its capacity when the literal fits,
+    /// is empty, or the capacity is an unresolved hole. Otherwise the exact length witness is
+    /// retained for enclosing assignment checks; this includes a symbolic capacity for which
+    /// fit cannot be established here. Dynamic context produces a dynamic list. Ranged context
+    /// checks a known literal length and returns that ranged type on success.
     ///
     /// A spread contributes its list element type. With an expected element type, array literals
     /// used as spread operands receive dynamic-list context; existing lists are checked
@@ -797,7 +838,9 @@ impl TypeChecker<'_> {
                         self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LISTA, expr.span);
                         self.error_type
                     };
-                // Each copied element is a store into the declared element type.
+                // Promote an assignable copied element to the expected element type before
+                // joining. This is a type-level fit test, not insertion of per-element
+                // implicit store conversions into an existing spread operand.
                 if has_expected_element
                     && spread_element != self.error_type
                     && self.types.is_assignable(spread_element, expected_elem)
@@ -840,6 +883,9 @@ impl TypeChecker<'_> {
             });
         }
 
+        // A ranged result keeps the slot's element type after checking all items.
+        // Do not let the synthesized join erase its length contract; element errors
+        // already remain in diagnostics even when the returned type is the slot.
         if let (Some(ranged), Some(length)) = (expected_ranged, literal_length) {
             return self.check_ranged_literal_length(ranged, length, span);
         }
