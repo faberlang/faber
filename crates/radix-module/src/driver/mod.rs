@@ -1156,9 +1156,10 @@ fn imported_entry_error_spanned(error: &radix_mir::device::MirImportedEntryError
 
 /// Lower validated MIR and select host-partition or NVVM device text emission.
 ///
-/// Imported entry roles join local roles before selection; only synthetic
-/// kernel-closure metadata is forwarded separately, so named private helpers
-/// cannot regain launch visibility merely by appearing in composition metadata.
+/// Imported entry roles join local roles before selection. Host partitions retain
+/// the complete visibility metadata required for launch admission; device-module
+/// emission forwards only synthetic metadata so private named helpers cannot
+/// regain launch visibility through their composition roles.
 #[cfg(feature = "mir-llvm")]
 fn generate_llvm_text_output(
     analysis: &mut AnalyzedModule,
@@ -1174,21 +1175,19 @@ fn generate_llvm_text_output(
     // an import-only device package no longer reports the zero-entry red.
     let device_roles =
         merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
-    // Source metadata is the package constructor's explicit admission
-    // carrier. LLVM's direct device-module route already receives the
-    // launch-filtered `device_roles`; pass only source-less closure rows
-    // here so a private named helper cannot be promoted back into an LLVM
-    // kernel annotation merely because it is a device-composition fact.
-    let llvm_metadata = mir
-        .device_function_metadata
-        .iter()
-        .filter(|(_, metadata)| metadata.origin == crate::mir::MirFunctionOrigin::SyntheticKernelClosure)
-        .map(|(function, metadata)| (*function, *metadata))
-        .collect::<crate::mir::MirDeviceFunctionMetadataMap>();
     // Default LLVM emission is a CPU module. With device roles it must emit
     // a host partition, not device bodies masquerading as CPU functions. The
     // explicit device-module option instead pairs NVVM text with its descriptor.
     let code = if emit_nvvm_device_module || device_roles.is_empty() {
+        // Named NVVM entries use the launch-filtered role map. Retain only
+        // source-less closure metadata so private named helpers cannot regain
+        // entry status through their composition role.
+        let llvm_metadata = mir
+            .device_function_metadata
+            .iter()
+            .filter(|(_, metadata)| metadata.origin == crate::mir::MirFunctionOrigin::SyntheticKernelClosure)
+            .map(|(function, metadata)| (*function, *metadata))
+            .collect::<crate::mir::MirDeviceFunctionMetadataMap>();
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
             device_roles: Some(device_roles),
             device_function_metadata: Some(llvm_metadata),
@@ -1196,12 +1195,15 @@ fn generate_llvm_text_output(
         })
         .map_err(llvm_text_codegen_error)?
     } else {
-        // Run the host-partition rejection gate before exposing output.
         // This route supplies no additional effect-crossing legality facts;
         // the gate can only reject from the MIR and metadata it receives.
+        // The partition constructor admits named entries from explicit
+        // visibility metadata, not the HIR role map. Dropping source rows
+        // would leave their host calls without a prepared region. Private
+        // helpers remain excluded by the constructor's entry-role gate.
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
             device_roles: Some(device_roles),
-            device_function_metadata: Some(llvm_metadata),
+            device_function_metadata: Some(mir.device_function_metadata.clone()),
             host_partition: true,
             host_partition_legality: crate::mir::device_semantics::DeviceLegalityFacts::default(),
             ..crate::mir::LlvmEmitRequest::new(&mir.validated, &mir.interner)
