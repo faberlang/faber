@@ -74,12 +74,158 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
 }
 
 #[test]
-fn kernel_index_warning_does_not_trust_a_binder_of_a_different_extent() {
+fn kernel_index_warning_proves_matching_reduction_coordinate_extents() {
+    let source = r"
+@ nucleum
+functio dot<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [N]> b, varia tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a apud [i] filum lane sit x { redde x * b[i] }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn kernel_index_warning_proves_a_range_binder_against_the_same_generic_extent() {
+    let source = r"
+@ nucleum
+functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, tensor<f32, [K, N]> right, tensor<f32, [M, N]> output) → vacuum {
+    itera ex output apud [i, j] filum lane sit cell {
+        itera ab 0‥K sit k {
+            sit f32 product ← left[[i, k]] * right[[k, j]]
+        }
+    }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn kernel_index_warning_uses_finite_flattened_arithmetic_proofs() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [12]> src) → vacuum {
+    itera ab 0‥4 sit node {
+        itera ab 0‥3 sit component {
+            sit f32 direct ← src[3 * node + component]
+            sit numerus index ← 3 * node + component
+            sit f32 indirect ← src[index]
+            sit f32 one_past ← src[index + 1]
+        }
+    }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_keeps_a_different_generic_extent_unproven() {
+    let source = r"
+@ nucleum
+functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src) → vacuum {
+    itera ab 0‥K sit i {
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_keeps_one_past_a_generic_extent_unproven() {
+    let source = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0‥K sit i {
+        sit f32 value ← src[i + 1]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_keeps_a_mutated_range_binder_unproven() {
+    let source = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0‥K varia i {
+        i ← K
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_keeps_an_inclusive_generic_extent_unproven() {
+    // Size parameters may be zero, in which case the inclusive loop reads src[0].
+    let source = r"
+@ nucleum
+functio k<magnitudo K>(tensor<f32, [K]> src) → vacuum {
+    itera ab 0…K sit i {
+        sit f32 value ← src[i]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_keeps_mismatched_reduction_extents_unproven() {
+    let source = r"
+@ nucleum
+functio dot<magnitudo N, magnitudo M>(tensor<f32, [N]> a, tensor<f32, [M]> b, varia tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a apud [i] filum lane sit x { redde x * b[i] }
+}
+";
+    let analysis = analyze_source(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_accepts_a_shorter_iteration_extent() {
     let source = r"
 @ nucleum
 functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
     itera ex small apud [i] filum f sit v {
-        big[i] ← v
+        sit f32 value ← big[i]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn kernel_index_warning_keeps_the_reverse_extent_mismatch_unproven() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
+    itera ex big apud [i] filum f sit v {
+        sit f32 value ← small[i]
     }
 }
 ";
@@ -124,13 +270,25 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
 }
 
 #[test]
-fn kernel_index_warning_keeps_a_run_time_binding_unproven() {
-    // `sit` is a run-time binding even with a literal initializer.
+fn kernel_index_warning_proves_a_runtime_let_point_within_a_literal_extent() {
+    // The value is still runtime state, but its checked initializer gives it a point range.
     let source = r"
 @ nucleum
-functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
+functio k(tensor<f32, [8]> src) → vacuum {
     sit numerus i ← 2
-    redde src[i]
+    sit f32 value ← src[i]
+}
+";
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn kernel_index_warning_keeps_a_runtime_parameter_copy_unproven() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [8]> src, numerus j) → vacuum {
+    sit numerus i ← j
+    sit f32 value ← src[i]
 }
 ";
     assert_eq!(unproven_count(source), 1);

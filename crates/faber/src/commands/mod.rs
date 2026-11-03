@@ -1,7 +1,22 @@
-//! Command handlers for the `faber` binary.
+//! CLI dispatch, source-inspection adapters, and shared process policy for `faber`.
 //!
-//! Package and radix-delegated commands are dispatched here; Faber-specific
-//! handlers live in [`init`], [`explain`], [`run`], and [`test`].
+//! `cli` supplies clap-validated argument records. This module selects single-source versus
+//! package routes, checks command/feature restrictions, and adapts arguments to compiler services
+//! or neighbouring command modules. Package discovery/build policy lives in `faber_cli::package`;
+//! parsing, semantic analysis, HIR/MIR construction, and target emission live behind `radix`.
+//! Inspection text and diagnostics arrive as service results, not independently assembled IR or
+//! side tables. HIR inspection is lowering-only; MIR inspection uses analyzed source.
+//!
+//! Dispatch configures process-wide library lookup before invoking a handler. The `-c` evaluation
+//! shortcut in `run` bypasses that dispatch setup and delegates directly to the evaluator. Target
+//! identity, compiled-in availability, and artifact versus in-memory routes are separate checks;
+//! selecting a target alone does not prove build, package, or execution support.
+//!
+//! Handlers print to standard streams and may read/write files, launch tools, or run user code.
+//! Failures normally print diagnostics and terminate with `faber_cli::exit_status` classification;
+//! source inspections may print partial text before a failure exit. `run` returns only on normal
+//! completion, not a reusable compilation result. Source emission continues in `emit`, rewriting
+//! in `format`/`convert`, and execution in the feature-gated `run` module.
 
 mod archive;
 mod check_air;
@@ -36,10 +51,13 @@ mod format;
 #[cfg(test)]
 #[path = "format_corpus_test.rs"]
 mod format_corpus_test;
+/// Shared formatting fixtures and assertions, compiled only for binary tests.
 #[cfg(test)]
 #[path = "format_test.rs"]
 pub(crate) mod format_test;
+/// Inspect the compile-time host kernel manifest without constructing an execution runtime.
 pub mod host;
+/// Package scaffolding without invoking compiler phases.
 pub(crate) mod init;
 #[cfg(test)]
 #[path = "locale_lanes_test.rs"]
@@ -60,6 +78,7 @@ mod run_stats;
 mod run_stats_test;
 #[cfg(all(feature = "runner", feature = "device-runtime", test))]
 mod span_a2_hw_test;
+/// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
 #[cfg(feature = "runner")]
 mod test;
@@ -69,8 +88,12 @@ mod test_stats;
 #[path = "test_stats_test.rs"]
 mod test_stats_test;
 #[cfg(test)]
+#[path = "type_range_format_test.rs"]
+mod type_range_format_test;
+#[cfg(test)]
 #[path = "typed_zero_format_test.rs"]
 mod typed_zero_format_test;
+/// Release lookup, installation, version listing, and removal commands.
 pub(crate) mod update;
 #[cfg(test)]
 #[path = "update_test.rs"]
@@ -101,9 +124,12 @@ use targets::cmd_targets;
 use test::cmd_test;
 use update::{cmd_uninstall, cmd_update, cmd_versions};
 
+/// Usage refusal for a package request that reaches the single-file check adapter.
+/// Includes the `error:` prefix because the caller prints the message verbatim.
 pub(crate) const PACKAGE_CHECK_MESSAGE: &str =
     "error: package checking is owned by the `faber` tool; rerun with `faber check --package`";
 
+/// Report a command whose execution support is absent and terminate with `UNAVAILABLE`.
 #[cfg(not(feature = "runner"))]
 fn exit_runner_feature_unavailable(command: &str) -> ! {
     eprintln!("error: {command} requires the runner feature; rebuild with feature `runner`");
@@ -112,43 +138,62 @@ fn exit_runner_feature_unavailable(command: &str) -> ! {
 
 /// `faber check --air --json` machine rows (schema version 2).
 ///
-/// One JSON object per report row, one row per line. The contract is
-/// versioned from day one (`schema_version`): the near-miss contract is meant
-/// for LLM/tooling consumption and must not churn silently. Version 2 splits
-/// the admissible verdict into the census tier labels; the key set is
-/// otherwise unchanged from version 1. The whole report is computed first;
-/// rows are emitted as complete lines, not streamed.
+/// One JSON object per report row, one row per line. `schema_version` distinguishes the machine
+/// contract from the human-readable table. Version 2 splits the admissible verdict into census tier
+/// labels without changing the remaining keys. `check_air` computes the report first; serialization
+/// then visits that slice in order. A later write failure can leave an already-written row prefix.
 mod air_json {
     use super::check_air::AirRow;
     use serde::Serialize;
 
-    /// Schema version of the advisory AIR `--json` rows.
+    /// Version placed in every advisory AIR JSON row; currently the census-tier verdict schema.
     pub(super) const AIR_SCHEMA_VERSION: u32 = 2;
 
+    /// Owned serialization view of one advisory function row, not a semantic-analysis result.
     #[derive(Serialize)]
     pub(super) struct AirRowJson {
+        /// Machine schema discriminator repeated on each independently readable line.
         schema_version: u32,
+        /// Function display name supplied by the advisory report.
         name: String,
+        /// Census-tier label derived from both verdict and annotation state.
         verdict: String,
+        /// Whether the function already carries its AIR annotation.
         annotated: bool,
+        /// Rejection evidence in report order; empty when there are no reported blockers.
         reasons: Vec<AirReasonJson>,
+        /// Explanatory report note; `None` is serialized as JSON null, not omitted.
         note: Option<String>,
     }
 
+    /// One blocker with its report-provided rule identifier and source attribution.
     #[derive(Serialize)]
     pub(super) struct AirReasonJson {
+        /// Stable report rule identifier rather than localized prose.
         rule: String,
+        /// Source byte range copied without conversion to line/column coordinates.
         span: AirSpanJson,
+        /// True when the reason is attributed through a callee rather than the row's own body.
         via_callee: bool,
     }
 
-    /// Half-open byte span of the offending construct.
+    /// Half-open source byte span of the offending construct, relative to the report's source.
+    /// This adapter trusts the producer's offsets and does not revalidate their bounds.
     #[derive(Serialize)]
     pub(super) struct AirSpanJson {
+        /// Inclusive byte offset, not a character index or line number.
         start: u32,
+        /// Exclusive byte offset; equal to `start` for an empty range.
         end: u32,
     }
 
+    /// Write one newline-terminated JSON object per row, preserving row and reason order.
+    /// An empty slice writes nothing; this does not add a header or an aggregate array.
+    ///
+    /// # Errors
+    ///
+    /// Returns serialization failures as `io::Error` and propagates sink failures. Output is not
+    /// atomic: earlier rows, or part of the current line, may already have reached `out`.
     pub(super) fn render_json_rows(
         out: &mut dyn std::io::Write,
         rows: &[AirRow],
@@ -180,6 +225,7 @@ mod air_json {
     }
 }
 
+/// Select the compact normal renderer for `--no-diagnostics`, not silence diagnostics entirely.
 fn diagnostic_mode(no_diagnostics: bool) -> DiagnosticMode {
     if no_diagnostics {
         DiagnosticMode::Normal
@@ -188,8 +234,10 @@ fn diagnostic_mode(no_diagnostics: bool) -> DiagnosticMode {
     }
 }
 
-/// Validate that every `--deny <CODE>` entry is a known diagnostic catalog code.
-/// Exits with a clear message on the first unknown code.
+/// Validate every `--deny <CODE>` against the compiler's diagnostic catalog.
+///
+/// Empty input is accepted. The first unknown code is printed to stderr and exits with `USAGE`.
+/// This only validates names; callers must separately install the warning policy on compilation.
 pub(super) fn validate_deny_codes(codes: &[String]) {
     for code in codes {
         if !radix::module::is_known_diagnostic_code(code) {
@@ -199,7 +247,10 @@ pub(super) fn validate_deny_codes(codes: &[String]) {
     }
 }
 
-/// Print package compile diagnostics in the normal CLI style.
+/// Print package compile diagnostics to stderr in input order, without changing exit status.
+///
+/// Empty input prints nothing. Error severity gets `error:`, every other severity gets `warning:`;
+/// only diagnostics with mapped source lines receive a displayed location.
 pub(super) fn eprint_compile_diagnostics(diagnostics: &[radix::module::diagnostics::Diagnostic]) {
     for diag in diagnostics {
         // A diagnostic that mapped a physical source line names `file:line`;
@@ -218,11 +269,11 @@ pub(super) fn eprint_compile_diagnostics(diagnostics: &[radix::module::diagnosti
     }
 }
 
-/// Exit with a structured missing-path diagnostic (U1 command-boundary contract).
+/// Render a failed input read as a structured I/O diagnostic and exit with its classified status.
 ///
-/// `Diagnostic::io_error` keeps the absolutized path out of the message so the
-/// renderer names it once, and carries `path` / `base` / `artifact` as facts.
-/// This is the read side: the exit status is `NO_INPUT`.
+/// `path` is absolutized for diagnostic context; `err` need not be a missing-file error. Ordinary
+/// source reads classify as `NO_INPUT`, but a manifest path can classify as `CONFIG`. Path facts
+/// remain structured so the plain renderer does not duplicate the location.
 pub(super) fn eprint_io_error(path: &std::path::Path, err: &std::io::Error) -> ! {
     let path = package::absolutize_path(path);
     let diagnostic = radix::module::diagnostics::Diagnostic::io_error(&path, err);
@@ -239,7 +290,15 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
     exit_status::exit_for_diagnostic(&diagnostic);
 }
 
-/// Parse argv and dispatch to the selected command handler.
+/// Parse process arguments and run the requested command with process-wide CLI policy.
+///
+/// With the `runner` feature, `-c`/`--command` takes precedence over subcommand dispatch. Without
+/// that feature, evaluation and runner-dependent commands report `UNAVAILABLE`. Clap help/version
+/// keep success status; malformed arguments or a missing subcommand exit with `USAGE`.
+///
+/// Normal completion returns `()`. A handler may instead exit, read or write files and standard
+/// streams, launch tools, or execute user code. No caller-supplied session or reusable result is
+/// returned; embedders should use the compiler or package services rather than this entry point.
 pub fn run() {
     let cli = exit_status::parse_cli::<crate::cli::Cli>();
     #[cfg(feature = "runner")]
@@ -258,8 +317,9 @@ pub fn run() {
     dispatch(command);
 }
 
-/// Refuse an engine that runs in memory (`clif-jit`, `runner`) where an
-/// artifact is asked for: neither compiles an output to write.
+/// Refuse an in-memory engine where build/emit requires an artifact to write.
+/// `None` and artifact-producing targets return unchanged; `clif-jit` and `runner` print usage
+/// guidance and exit. Backend availability is checked separately after route selection.
 fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
     let Some(target) = target.filter(|target| target.is_in_memory_engine()) else {
         return;
@@ -278,6 +338,12 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
     exit_status::exit_usage();
 }
 
+/// Install library lookup policy before any handler can analyze imports, then consume `command`.
+///
+/// Embedded library fallback is enabled only for commands that opt into it. Individual arms adapt
+/// product arguments to typed services and retain their own feature, input-shape, and exit policy.
+/// This consumes the parsed command once: configuration must precede handlers that may discover
+/// imports, even if they perform no final code generation.
 fn dispatch(command: Command) {
     let (flag, probe) = command.library_home_inputs();
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
@@ -296,6 +362,7 @@ fn dispatch(command: Command) {
             validate_deny_codes(&args.deny);
             package::cmd_build(
                 BuildCommand {
+                    device_mode: args.device_mode.to_compiler(),
                     input: args.input,
                     out_dir: args.out_dir,
                     package: args.package,
@@ -348,6 +415,15 @@ fn dispatch(command: Command) {
         Command::Run(args) => cmd_run(args),
         #[cfg(not(feature = "runner"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
+        #[cfg(feature = "device-runtime")]
+        Command::Worker(args) => {
+            if let Err(error) = package::cluster::run_worker_file(&args.config) {
+                eprintln!("worker: {error}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(not(feature = "device-runtime"))]
+        Command::Worker(_) => exit_runner_feature_unavailable("worker"),
         #[cfg(feature = "runner")]
         Command::FmirRun(args) => cmd_fmir_run_image(args),
         #[cfg(not(feature = "runner"))]
@@ -388,6 +464,8 @@ fn dispatch(command: Command) {
                 #[cfg(feature = "mir-llvm")]
                 cuda_descriptor: None,
             };
+            // Availability is not a routing decision: even a known target can be absent from this
+            // binary. Refuse it before choosing Faber-source, package, or single-file emission.
             if !package::target_gate::target_compiled_in(emit_command.target) {
                 package::target_gate::exit_target_not_in_this_build(emit_command.target);
             }
@@ -422,6 +500,7 @@ fn dispatch(command: Command) {
             stdout: args.stdout,
             write: args.write,
             stdin: args.stdin,
+            normalize_kernel_heads: args.normalize_kernel_heads,
         }),
         Command::Format(args) => cmd_format(&format::FormatCommand {
             diagnostic_mode: diagnostic_mode(args.no_diagnostics),
@@ -431,6 +510,7 @@ fn dispatch(command: Command) {
             write: args.write,
             stdin: args.stdin,
             width: args.width.and_then(std::num::NonZeroU32::new),
+            normalize_kernel_heads: args.normalize_kernel_heads,
         }),
         Command::FieldModifierCodemod(args) => {
             cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {
@@ -448,9 +528,25 @@ fn dispatch(command: Command) {
     }
 }
 
+/// Route checking to package analysis or the single-source adapter after validating CLI policy.
+///
+/// Target, lowering, and device advice require path-backed input. AIR advice keeps regular files on
+/// the single-source route and refuses forced packages or non-file package shapes. AIR JSON output
+/// is passed only to the single-source advisory route; device advice receives its own JSON flag on
+/// the package route. Package compilation and optional target refusals remain in
+/// `faber_cli::package`; this function neither lowers nor executes a program itself.
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
     validate_deny_codes(&args.deny);
+    let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
+    if check_target.is_some() {
+        // The target-refusal step compiles what a build would compile, so it
+        // needs the same input a build needs: a path, not stdin.
+        if args.input.is_empty() || args.input[0] == "-" {
+            eprintln!("error: `check --target` needs a file or package path, not stdin");
+            exit_status::exit_usage();
+        }
+    }
     let package_shaped = args.package || package::should_treat_as_package_from_args(&args.input);
     if args.lower && !package_shaped {
         eprintln!("error: `check --lower` needs a file or package path, not stdin");
@@ -461,11 +557,9 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         exit_status::exit_usage();
     }
     if args.air {
-        // ALA-1: the advisory AIR report is single-file only. Plain
-        // `check` routes bare `.fab` files through the package loader;
-        // under `--air` a plain file stays in file mode so the report
-        // rides the single-file pipeline. Directory/manifest-shaped
-        // inputs stay unsupported.
+        // AIR advice is computed from one source, not a linked graph. Keep plain files on that
+        // adapter even though ordinary checking can discover them as packages; otherwise advice
+        // would be silently omitted by the package route.
         let input_is_plain_file = if args.package {
             false
         } else if package_shaped {
@@ -480,6 +574,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         }
         cmd_check_file(
             CheckCommand {
+                device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
@@ -496,6 +591,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
     } else if package_shaped {
         package::cmd_check_package(
             CheckCommand {
+                device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
@@ -510,13 +606,17 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             args.kernel_complexity_budget,
             args.lower,
             args.device.map(|device| package::DeviceAdviceRequest {
+                json: args.json,
                 device,
                 partitions: args.partitions,
             }),
+            check_target,
+            Some(check_target_refusals as package::CheckTargetRefusalStep),
         );
     } else {
         cmd_check_file(
             CheckCommand {
+                device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
@@ -533,6 +633,176 @@ fn cmd_check(args: crate::cli::CheckArgs) {
     }
 }
 
+/// Compile for `check --target T` to expose target refusals without writing the resulting artifact.
+///
+/// `command` supplies routing and diagnostic policy; `input_path` is the resolved path for the same
+/// input. `locale_pack` is an optional diagnostic pack, not the reader locale. The package
+/// check caller invokes this after its analysis and before reporting success.
+///
+/// Uses emit's package-routing predicate, merged-consumer and MIR-artifact special routes, and
+/// single-file package-analysis retry. Build may choose a wider route for C. The caller has already
+/// converted the CLI spelling to compiler target identity; no engine is launched here. Unavailable
+/// targets and the experimental EVM build route are refused. The single-file compiler explicitly
+/// receives the command's warning policy.
+///
+/// Diagnostics are printed in the requested mode; any error exits through compilation failure
+/// classification. Success establishes acceptance on this compile route only, not that subsequent
+/// artifact writing, host linking, or execution will succeed. Analysis may perform dependency I/O;
+/// only the produced compiler artifact is discarded by this adapter.
+pub(crate) fn check_target_refusals(
+    target: radix::module::codegen::Target,
+    command: &CheckCommand,
+    input_path: &std::path::Path,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) {
+    use radix::module::codegen::{OutputMode, Target};
+    // A target this build lacks is refused before any routing, from the same
+    // single decision point `faber build` refuses it at (target_gate), so the
+    // backend-gated routes below only ever run their feature-on path.
+    if !package::target_gate::target_compiled_in(target) {
+        package::target_gate::exit_target_not_in_this_build(target);
+    }
+    // `faber build` refuses evm before any routing: it is a single-file emit
+    // target, and check refuses for the same reason with the same words.
+    if target == Target::MirEvm {
+        eprintln!(
+            "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
+        );
+        exit_status::exit_usage();
+    }
+    let result = if package::use_package_compiler_from_args(target, &command.input, command.package)
+    {
+        // Package lane. metal-text takes its merged-consumer compile (the
+        // package planner has no artifact plan for it); everything else the
+        // plan-driven package compiler owns, including the package-MIR `clif`
+        // object emitter. The route question goes through the target
+        // capability tables, never a private variant name.
+        if target.compiles_package_through_merged_consumer() {
+            let (config, _) = match package::config_with_locale(
+                target,
+                input_path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            ) {
+                Ok(selection) => selection,
+                Err(diag) => {
+                    package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
+                }
+            };
+            if let Err(diagnostics) = package::compile_package_metal_text(&config, input_path) {
+                package::report_diagnostics_and_exit_mode(
+                    &diagnostics,
+                    locale_pack,
+                    "metal-text package check failed",
+                    command.diagnostic_mode,
+                );
+            }
+            return;
+        }
+        // The artifact-family routes compile through their own prepare (the
+        // stage `faber build -t scena` / `-t fmir` / `-t fmir-text` runs
+        // before writing an image), not the plan-driven package compiler,
+        // which has no artifact plan for them. The route comes from the
+        // target capability tables, never a private variant name.
+        #[cfg(feature = "runner")]
+        if let Some(route) = target.package_mir_artifact_route() {
+            let config = match package::config_with_locale(
+                target,
+                input_path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            ) {
+                Ok((config, _)) => config,
+                Err(diag) => {
+                    package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
+                }
+            };
+            let route_check = match route {
+                radix::module::codegen::PackageMirArtifactRoute::Scena => {
+                    radix::program::mir::check_package_scena_route
+                }
+                radix::module::codegen::PackageMirArtifactRoute::FmirText => {
+                    radix::program::mir::check_package_fmir_route
+                }
+            };
+            if let Err(diagnostics) =
+                route_check(&config, input_path, &package::mir::faber_mir_seams())
+            {
+                let name = target.as_str();
+                package::report_diagnostics_and_exit_mode(
+                    &diagnostics,
+                    locale_pack,
+                    &format!("{name} package check failed"),
+                    command.diagnostic_mode,
+                );
+            }
+            return;
+        }
+        package::compile_package_input(
+            &command.input,
+            command.package,
+            target,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        )
+        .0
+    } else {
+        // Single-file lane, the route `faber emit -t T <file>` takes —
+        // including its package-analysis retry, so a lone file whose
+        // `comptime` reaches an import does not over-refuse where emit
+        // re-emits through the linked import closure.
+        let (config, code_pack) = match package::config_with_locale(
+            target,
+            input_path,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        ) {
+            Ok((config, pack)) => (
+                config
+                    .with_dev_locale_root()
+                    .with_warn_policy(radix::module::driver::WarnPolicy {
+                        deny_all_warnings: command.deny_warnings,
+                        deny_codes: command.deny_codes.clone(),
+                    }),
+                pack,
+            ),
+            Err(diag) => {
+                package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
+            }
+        };
+        let result = radix::module::Compiler::new(config).compile(input_path);
+        // The retry rebuilds its own config from this shape, exactly as emit
+        // hands its command over — as the emit-command view the retry reads,
+        // not a full emit command.
+        emit::retry_single_file_via_package_analysis(
+            emit::PackageAnalysisRetry {
+                input: &command.input,
+                target,
+                output_mode: OutputMode::Application,
+                module_name: None,
+            },
+            code_pack.as_ref(),
+            result,
+        )
+    };
+
+    faber_cli::postprocess::print_diagnostics(
+        &result.diagnostics,
+        command.diagnostic_mode,
+        locale_pack,
+    );
+    if result
+        .diagnostics
+        .iter()
+        .any(radix::module::diagnostics::Diagnostic::is_error)
+    {
+        package::fail_compilation(&result.diagnostics);
+    }
+}
+
+/// Verify library declarations/bindings for a target, accepting a root or manifest path.
+/// Prints declaration/binding counts on success; reports diagnostics and exits on failure. This
+/// delegates contract verification, not execution of library implementations.
 fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
     let root = if args
         .input
@@ -560,6 +830,8 @@ fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
     }
 }
 
+/// Reject a reader-locale override without a supported package or `.fab` input shape.
+/// No override means no restriction here; reader-pack loading happens in the selected handler.
 fn reject_reader_locale_without_package(
     locale: Option<&str>,
     input: &[String],
@@ -571,6 +843,8 @@ fn reject_reader_locale_without_package(
     }
 }
 
+/// Print the service's inspection text to stdout and error strings to stderr in order.
+/// Partial text is retained even on failure; `success == false` then exits with `DATA_ERROR`.
 fn print_inspection(result: radix::services::SourceInspection) {
     if !result.text.is_empty() {
         print!("{}", result.text);
@@ -583,6 +857,11 @@ fn print_inspection(result: radix::services::SourceInspection) {
     }
 }
 
+/// Read UTF-8 source from the first input, or all of stdin for empty input or `-`.
+///
+/// Returns diagnostic identity plus source text. Stdin uses `<stdin>`; a file keeps the caller's
+/// spelling so subsequent services can discover its package. Additional inputs are ignored here.
+/// Read/decoding failures print a diagnostic and exit with `NO_INPUT`.
 fn read_source(args: &[String]) -> (String, String) {
     if args.is_empty() || args[0] == "-" {
         let mut source = String::new();
@@ -598,6 +877,8 @@ fn read_source(args: &[String]) -> (String, String) {
     }
 }
 
+/// Print token inspection JSON under the shared single-file reader policy, without parsing.
+/// Input and service failures follow `read_source` and `print_inspection` respectively.
 fn cmd_inspect_lex(input: &[String]) {
     let (name, source) = read_source(input);
     print_inspection(radix::services::lex_inspection_for_source_with_config(
@@ -607,6 +888,8 @@ fn cmd_inspect_lex(input: &[String]) {
     ));
 }
 
+/// Print parsed syntax inspection JSON; no semantic typechecking or execution is requested.
+/// Reader selection and failure handling match token inspection.
 fn cmd_inspect_parse(input: &[String]) {
     let (name, source) = read_source(input);
     print_inspection(radix::services::parse_inspection_for_source_with_config(
@@ -616,6 +899,8 @@ fn cmd_inspect_parse(input: &[String]) {
     ));
 }
 
+/// Print lowered HIR inspection JSON, not a fully typechecked analyzed module.
+/// `Some(load)` is rejected with `USAGE` before reading; this adapter takes source only.
 fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
     if load.is_some() {
         eprintln!("error: `faber hir --load` is not supported; use `radix hir --load`");
@@ -629,6 +914,8 @@ fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
     ));
 }
 
+/// Analyze source and print a MIR dump without executing it or writing a portable image.
+/// Preparation/lowering errors are printed as service messages and exit with `DATA_ERROR`.
 #[cfg(feature = "runner")]
 fn cmd_inspect_mir(input: &[String]) {
     let (name, source) = read_source(input);
@@ -644,15 +931,16 @@ fn cmd_inspect_mir(input: &[String]) {
     }
 }
 
-/// Reader-locale config for `faber mir`, the same selection `check`, `build`
-/// and `run` make ([`single_file_locale_config`]): the owning manifest's
-/// locale, else the product default `en`; a file's own frontmatter `locale`
-/// still wins during analysis.
+/// Reuse `single_file_locale_config` for MIR inspection rather than the compiler's bare default.
+/// The owning manifest supplies a fallback reader; source frontmatter can still override it.
+/// Configuration failures are diagnosed and terminate the process in the shared helper.
 #[cfg(feature = "runner")]
 fn mir_dump_config(input: &[String]) -> radix::module::Config {
     single_file_locale_config(input)
 }
 
+/// Print normalized CLI-annotation IR JSON using the inspection service, without running the CLI.
+/// Reader selection and process failure policy match the other source inspection adapters.
 fn cmd_inspect_cli_ir(input: &[String]) {
     let (name, source) = read_source(input);
     print_inspection(radix::services::cli_ir_inspection_for_source_with_config(
@@ -668,6 +956,10 @@ fn cmd_inspect_cli_ir(input: &[String]) {
 /// frontmatter-locale loader — a file's own `+++ locale = "…" +++` still
 /// wins during analysis, and an installed binary resolves it with no
 /// workspace `locale/` tree beside it.
+///
+/// Empty input and `-` use only product defaults. File input resolves package context from an
+/// absolute path but does not make the chosen pack an explicit override of frontmatter. Discovery
+/// or pack failures are rendered with path context and exit with their diagnostic class.
 fn single_file_locale_config(input: &[String]) -> radix::module::Config {
     let target = radix::module::Config::default().target;
     let result = if input.is_empty() || input[0] == "-" {
@@ -686,15 +978,28 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
     }
 }
 
+/// Check one UTF-8 source and apply warning denial before deciding success.
+///
+/// Input and rendering policy are not symmetric here: reader selection uses
+/// `single_file_locale_config`, but diagnostic rendering passes no locale pack and does not load
+/// `command.diagnostics_locale`. Warning denial is applied to the service diagnostics before the
+/// final success test; AIR advice, when requested, is a separate analysis invocation.
+///
+/// `air` requests a separate advisory report if its analysis produces rows; `json` selects its
+/// line-delimited representation and has no effect without `air`. Advice does not change semantic
+/// success. Diagnostics go to stderr, advice to stdout, and `ok` goes to stderr only when both the
+/// service success flag and post-policy diagnostics allow it. Errors exit with `DATA_ERROR`;
+/// advisory-output write errors use `CANT_CREATE`.
 fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     if command.package {
-        // Cross-reference: must stay verbatim with
-        // crates/radix-cli/src/commands/check.rs `PACKAGE_CHECK_MESSAGE`.
+        // This adapter cannot load a package graph. Refuse an explicit package request instead of
+        // checking just its first file and presenting that as package-wide success.
         eprintln!("{PACKAGE_CHECK_MESSAGE}");
         exit_status::exit_usage();
     }
     let (name, source) = read_source(&command.input);
-    let locale_config = single_file_locale_config(&command.input);
+    let locale_config =
+        single_file_locale_config(&command.input).with_device_mode(command.device_mode);
     let mut result = radix::services::check_diagnostics_for_source_with_config(
         &name,
         &source,
@@ -709,7 +1014,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     };
     radix::module::driver::apply_warn_policy(&mut result.diagnostics, &warn_policy);
     faber_cli::postprocess::print_diagnostics(&result.diagnostics, command.diagnostic_mode, None);
-    if air && let Some(rows) = check_air::advisory_rows(&name, &source) {
+    if air && let Some(rows) = check_air::advisory_rows(&name, &source, command.device_mode) {
         let mut out = std::io::stdout().lock();
         if json {
             if let Err(err) = air_json::render_json_rows(&mut out, &rows) {
@@ -719,6 +1024,8 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
             eprint_write_error(std::path::Path::new("<stdout>"), &err);
         }
     }
+    // A successful service flag predates warning denial. Recheck the now-promoted diagnostics so
+    // a denied warning cannot reach the success message.
     let success = result.success
         && !result
             .diagnostics
@@ -731,6 +1038,9 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     }
 }
 
+/// Verify a single source through the service's aspect checks, not by running its entry.
+/// Prints expanded diagnostics to stderr and optional HIR aspect coverage to stdout, including on
+/// failure; an unsuccessful service result exits with `DATA_ERROR`.
 fn cmd_verify_file(command: VerifyCommand) {
     let (name, source) = read_source(&command.input);
     let result = radix::services::verify_source_with_config(

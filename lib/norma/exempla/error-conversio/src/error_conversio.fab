@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # error-conversio — one declared conversion replaces administrative wrappers.
 #
 # The source error is deliberately small so the propagation seam stays visible.
@@ -34,12 +33,12 @@ union BoundaryError {
 # body, and chains are never composed — only this direct pair is admitted.
 @ conversion
 fn from_wire_error(WireError err) → BoundaryError {
-    return variant WireFailure {message = err.message, inner = err}
+    return variant WireFailure { message = err.message, inner = err }
 }
 
 @ public
 fn read_wire() → string ⇥ WireError {
-    throw variant Invalid {message = "wire rejected"}
+    throw variant Invalid { message = "wire rejected" }
 }
 
 # -------------------------------------------------------------------------

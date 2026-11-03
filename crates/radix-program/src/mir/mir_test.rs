@@ -69,6 +69,8 @@ fn package_mir_append_uses_sparse_prefix_max_for_dispatch_id() {
         &mut merged_environments,
         &mut appended,
         &mut appended_environments,
+        &[],
+        &[],
         Path::new("sparse.fab"),
     )
     .expect("sparse prefix append");
@@ -110,6 +112,8 @@ fn package_mir_append_keeps_dense_offset_equivalent() {
         &mut merged_environments,
         &mut appended,
         &mut appended_environments,
+        &[],
+        &[],
         Path::new("dense.fab"),
     )
     .expect("dense prefix append");
@@ -141,6 +145,8 @@ fn package_mir_append_reports_function_id_overflow() {
         &mut merged_environments,
         &mut appended,
         &mut appended_environments,
+        &[],
+        &[],
         Path::new("overflow.fab"),
     )
     .expect_err("exhausted function id space must fail closed");
@@ -151,6 +157,68 @@ fn package_mir_append_reports_function_id_overflow() {
         Some("package_mir_function_id_overflow")
     );
     assert_eq!(merged.functions[0].id, MirFunctionId(u32::MAX));
+    assert_eq!(appended.functions[0].id, MirFunctionId(0));
+}
+
+#[test]
+fn package_mir_append_reports_reserved_function_id_overflow() {
+    let mut merged = MirProgram {
+        functions: Vec::new(),
+    };
+    let mut appended = MirProgram {
+        functions: vec![stub_mir_function(0)],
+    };
+    let mut merged_environments = Vec::new();
+    let mut appended_environments = Vec::new();
+
+    let diagnostics = append_shifted_parts(
+        &mut merged,
+        &mut merged_environments,
+        &mut appended,
+        &mut appended_environments,
+        &[MirFunctionId(u32::MAX)],
+        &[],
+        Path::new("reserved-overflow.fab"),
+    )
+    .expect_err("reserved template and metadata ids share the function id limit");
+
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(
+        diagnostics[0].issue(),
+        Some("package_mir_function_id_overflow")
+    );
+    assert!(merged.functions.is_empty());
+    assert_eq!(appended.functions[0].id, MirFunctionId(0));
+}
+
+#[test]
+fn package_mir_append_reports_incoming_reserved_id_overflow_before_mutation() {
+    let mut merged = MirProgram {
+        functions: vec![stub_mir_function(0)],
+    };
+    let mut appended = MirProgram {
+        functions: vec![stub_mir_function(0)],
+    };
+    let mut merged_environments = Vec::new();
+    let mut appended_environments = Vec::new();
+
+    let diagnostics = append_shifted_parts(
+        &mut merged,
+        &mut merged_environments,
+        &mut appended,
+        &mut appended_environments,
+        &[],
+        &[MirFunctionId(u32::MAX)],
+        Path::new("incoming-reserved-overflow.fab"),
+    )
+    .expect_err("an incoming template or metadata id must fit the append offset");
+
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(
+        diagnostics[0].issue(),
+        Some("package_mir_function_id_overflow")
+    );
+    assert_eq!(merged.functions[0].id, MirFunctionId(0));
     assert_eq!(appended.functions[0].id, MirFunctionId(0));
 }
 
@@ -798,14 +866,16 @@ fn record_field_string(
 // S3-A4), 5 → 6 (the Stage 3R F1–F7 frozen contract: semantic identities,
 // generations, roots/dependencies, relations, and the independent
 // initialization/observation axes, S2), 6 → 7 (the frozen DeviceArtifact
-// packet shape, DDCP2-U2), and 7 → 8 (the ordered `MirIntrinsic::Scan`
-// payload). No dual-format reader exists; non-current images fail admission
-// closed.
+// packet shape, DDCP2-U2), 7 → 8 (the ordered `MirIntrinsic::Scan`
+// payload), 8 → 9 (the `EligibilityScope` intrinsic vocabulary), 9 → 10
+// (mandatory compilation-mode identity in the toolchain section), and
+// 10 → 11 (complete compiled device-function provenance). No dual-format
+// reader exists; non-current images fail admission closed.
 #[test]
-fn package_mir_artifact_version_is_8_for_carried_semantics_schema() {
+fn package_mir_artifact_version_is_11_for_carried_semantics_schema() {
     assert_eq!(
-        PACKAGE_MIR_ARTIFACT_VERSION, 8,
-        "the carried semantics schema require the FMIR artifact version 8 clean break"
+        PACKAGE_MIR_ARTIFACT_VERSION, 11,
+        "the carried semantics schema require the FMIR artifact version 11 clean break"
     );
 }
 

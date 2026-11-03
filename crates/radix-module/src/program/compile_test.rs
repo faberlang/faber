@@ -15,6 +15,118 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn imported_kernel_lanes_provider_carriage_retains_typed_source_body() {
+    let (_temp, root) = temp_dir("imported-kernel-lanes-body");
+    let provider = root.join("provider.fab");
+    let consumer = root.join("consumer.fab");
+    fs::write(
+        &provider,
+        r#"
+@ public
+@ kernel
+fn double(f32 value) → f32 {
+    return value * 2.0
+}
+"#,
+    )
+    .expect("write source-backed provider");
+    let source = r#"
+import from "./provider" provider
+"#;
+    fs::write(&consumer, source).expect("write consumer");
+
+    let session = crate::driver::Session::new(english_config());
+    let analyzed = super::analyze_prepared_program_path(&session, &consumer, source)
+        .expect("consumer and source provider should analyze");
+    let carried = analyzed
+        .provider_units
+        .get("./provider")
+        .expect("provider body should be carried on the authored import edge");
+    let provider_unit = carried
+        .lock_unit()
+        .expect("source-backed provider should not be a failure marker");
+    let function = provider_unit.hir.items.iter().find_map(|item| {
+        let crate::hir::HirItemKind::Function(function) = &item.kind else {
+            return None;
+        };
+        (provider_unit.interner.resolve(function.name) == "double").then_some(function)
+    });
+    let function = function.expect("provider HIR should retain the imported helper");
+    assert!(function.is_kernel, "provider helper retains its kernel role");
+    assert!(function.ret_ty.is_some(), "provider helper return type remains typed");
+    let body = function
+        .body
+        .as_ref()
+        .expect("provider helper body is available");
+    let Some(crate::hir::HirStatementKind::Redde(Some(result))) = body.statements.first().map(|stmt| &stmt.kind) else {
+        panic!("provider body should retain its typed return expression");
+    };
+    assert!(result.ty.is_some(), "provider return expression remains typed");
+}
+
+#[test]
+fn provider_unit_memo_separates_reader_packs_for_same_path() {
+    let (temp, root) = temp_dir("provider-reader-memo");
+    let path = root.join("reader.fab");
+    let source = "函数 salve() { }\n";
+    fs::write(&path, source).expect("write provider source");
+
+    let english = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load English reader pack");
+    let chinese = crate::locale::LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "zh-Hans"
+fallback = ["la"]
+
+[keywords]
+functio = "函数"
+
+[llm]
+system_prompt_snippet = "test reader"
+exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
+"#,
+    )
+    .expect("build Chinese reader pack");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_resolved_locale_pack(english));
+    let chinese_session = session.re_wrap(crate::driver::Config::default().with_resolved_locale_pack(chinese));
+
+    let english_result = super::provider_unit_for_target(&session, &path, source);
+    assert!(
+        matches!(english_result, crate::driver::CarriedProviderUnit::Failed { .. }),
+        "Chinese keyword source should fail under the English reader"
+    );
+    let chinese_result = super::provider_unit_for_target(&chinese_session, &path, source);
+    assert!(
+        matches!(chinese_result, crate::driver::CarriedProviderUnit::Unit(_)),
+        "same source should analyze under its Chinese reader, not reuse the English failure"
+    );
+    drop(temp);
+}
+
+#[test]
+fn provider_unit_memo_separates_raw_and_peeled_sources() {
+    let (_temp, root) = temp_dir("provider-source-form-memo");
+    let path = root.join("reader.fab");
+    let raw_source = "+++\nlocale = \"la\"\n+++\nfunctio salve() { }\n";
+    let peeled_source = "functio salve() { }\n";
+    fs::write(&path, raw_source).expect("write provider source");
+    let latin = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+        .expect("load Latin reader pack");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_resolved_locale_pack(latin));
+
+    let raw_result = super::provider_unit_for_target(&session, &path, raw_source);
+    assert!(matches!(raw_result, crate::driver::CarriedProviderUnit::Unit(_)));
+    let peeled_result = super::provider_unit_for_peeled_target(&session, &path, peeled_source);
+    assert!(matches!(peeled_result, crate::driver::CarriedProviderUnit::Unit(_)));
+    assert_eq!(
+        session.memos.provider_units.borrow().len(),
+        2,
+        "raw and peeled source forms must occupy separate memo entries even with one reader pack"
+    );
+}
+
+#[test]
 fn parse_reader_locale_accepts_toml_whitespace_and_inline_comment() {
     assert_eq!(
         reader_locale_from_manifest("[locale]\nlocale = \"en\" # package locale\n").as_deref(),
@@ -2383,12 +2495,11 @@ fn import_contract_for_nonexistent_file_returns_empty() {
 
 #[test]
 fn session_memos_parse_once_across_modules_one_driver_run() {
-    // ARCH-U3 / S01-9 done_when (ii): two modules importing the same target
-    // parse it once through one driver run. The run is one `Session` whose
-    // per-module re-wraps share memo identity; deleting the target after the
-    // first module's contract proves the second module was served from the
-    // shared memo — no re-read, no re-parse — rather than re-resolving a file
-    // that no longer exists.
+    // Two modules importing the same target in one driver run parse it once.
+    // The run is one `Session` whose per-module re-wraps share memo identity;
+    // deleting the target after the first module's contract proves the second
+    // module was served from the shared memo — no re-read, no re-parse — rather
+    // than re-resolving a file that no longer exists.
     let (_td, home) = temp_dir("session-memos-parse-once");
     fs::write(home.join("util.fab"), "functio salve() → textus { redde \"salve\" }\n").expect("write util");
     let app_a = home.join("app_a.fab");
@@ -2624,8 +2735,7 @@ fn resolve_provider_segment_via_manifest_provider_name() {
 
 #[test]
 fn check_en_reader_imports_la_provider_cross_package() {
-    // The tela/faber-web shape (done_when (a)): an en-locale module imports
-    // the la-locale `web:dom` provider. The provider directory is `faber-web`
+    // An en-locale module imports the la-locale `web:dom` provider. The provider directory is `faber-web`
     // (manifest-declared `web` segment), the provider source is Latin, the
     // reader is en, and the reader consumes `web.Scope` in a class-field type
     // plus `web.scope(…)` at a call site. Must check green with no
@@ -2781,8 +2891,7 @@ incipit {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_emit_across_import_uses_provider_package_locale() {
-    // CODEGEN001 (done_when (b)): Rust emit of an import-bearing module
-    // re-analyzes the imported provider. The provider is an en-surface module
+    // Rust emit of an import-bearing module re-analyzes the imported provider. The provider is an en-surface module
     // in an en package; the re-analysis session must pick up the package's
     // `[reader] locale = "en"` instead of the Latin default, so the provider
     // emits as a `pub mod` instead of failing PARSE001.
@@ -3347,19 +3456,68 @@ incipit {
 }
 
 // ---------------------------------------------------------------------------
-// S1-U2 convert-path repair regressions (variant projection)
+// File-interface snapshots
 // ---------------------------------------------------------------------------
 
 #[test]
+fn file_interface_preserves_generic_declaration_params_in_nested_types() {
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "producer.fab",
+        r#"@ publica
+typus Wrapper<T> = lista<T>
+
+@ publica
+typus Callback<T> = (T) → T
+
+@ publica
+genus Box<T> {
+    varia T value
+
+    functio get() → T {
+        redde value
+    }
+}
+"#,
+        Some(&la_locale_pack()),
+    )
+    .expect("parse generic declarations");
+    let interface = super::file_interface_for_program(&program, &interner, None);
+
+    let FileExportKind::TypeAlias(wrapper) = &interface.exports["Wrapper"].kind else {
+        panic!("Wrapper must be a type alias");
+    };
+    assert_eq!(
+        wrapper.body,
+        InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Param("T".to_owned())))
+    );
+
+    let FileExportKind::TypeAlias(callback) = &interface.exports["Callback"].kind else {
+        panic!("Callback must be a type alias");
+    };
+    let InterfaceTypeSnapshot::Func(callable) = &callback.body else {
+        panic!("Callback body must retain its function type");
+    };
+    assert_eq!(callable.params[0].ty, InterfaceTypeSnapshot::Param("T".to_owned()));
+    assert_eq!(callable.ret.as_ref(), &InterfaceTypeSnapshot::Param("T".to_owned()));
+
+    let FileExportKind::Struct(box_export) = &interface.exports["Box"].kind else {
+        panic!("Box must be a struct");
+    };
+    assert_eq!(box_export.fields[0].ty, InterfaceTypeSnapshot::Param("T".to_owned()));
+    assert_eq!(
+        box_export.methods[0].callable.ret.as_ref(),
+        &InterfaceTypeSnapshot::Param("T".to_owned())
+    );
+}
+
+#[test]
 fn interface_snapshot_projects_union_and_enum_variants() {
-    // S1-U2 defect: the convert-path interface snapshot (`file_interface_for_program`)
-    // exported Union/Enum nominals with `variants: Vec::new()`, so imported union
-    // patterns (`module.VARIANT` in `discerne` arms) failed SEM001. The snapshot
-    // must project the variant list (name + payload fields) like the package path —
-    // for identity-bearing targets (library/package imports). Identity-less
-    // relative-import targets keep the legacy empty-variant surface the
-    // error-masking diagnostics pin
-    // (SEM001.unknown_variant / SEM008 on imported union refs).
+    // The convert-path file-interface snapshot previously exported Union and
+    // Enum nominals without variants, so imported union patterns could not
+    // resolve. Identity-bearing targets must project variants (name + payload
+    // fields) like the package path, while identity-less relative-import
+    // targets retain the legacy empty-variant surface for fail-closed errors
+    // (SEM001.unknown_variant / SEM008 on imported union references).
     let (program, interner) = super::parse_program_for_namespace_exports(
         "producer.fab",
         r#"+++
@@ -3426,8 +3584,7 @@ ordo Gradus {
 
 #[test]
 fn interface_snapshot_snaps_consts_and_tuple_returns() {
-    // S1-U2 done_when surfaces: the convert-path interface must also carry
-    // typed `fixum` consts (`module.CONST` values) and tuple return types
+    // The convert-path interface must also carry typed `fixum` consts (`module.CONST` values) and tuple return types
     // (`iuncta<A, B>`); dropping them blocked gradus gguf/safetensors/tensor_view
     // conversion with SEM010 at the call sites.
     let (program, interner) = super::parse_program_for_namespace_exports(
@@ -3632,10 +3789,10 @@ incipit {
 
 #[test]
 fn import_contract_installs_transitive_relative_import_interfaces() {
-    // MRL-4: a module's public surface can name sibling nominals through its
-    // own relative imports (`list<p.Punctum>` in a `Catena` field). The
-    // consumer's contract must carry the sibling module's interface under the
-    // producer's binding or the field cannot remap cross-module.
+    // A module's public surface can name sibling nominals through its own
+    // relative imports (`list<p.Punctum>` in a `Catena` field). The consumer's
+    // contract must carry the sibling module's interface under the producer's
+    // binding or the field cannot remap cross-module.
     let (_td, home) = temp_dir("transitive-contract");
     fs::write(
         home.join("lib_punctum.fab"),
@@ -3719,8 +3876,7 @@ import from "./lib_lista" * as p
     );
 }
 
-/// DFV2-3 (a, c): an imported `@ nucleum` declaration keeps its device role,
-/// launch visibility, and explicit body channel in the consumer's file
+/// An imported `@ nucleum` declaration keeps its device role, launch visibility, and explicit body channel in the consumer's file
 /// interface. The role fact never travels without the body fact.
 #[test]
 fn import_contract_carries_imported_device_role_and_body_channel() {
@@ -3811,9 +3967,9 @@ importa ex "probe:probe" probe
     assert!(adiuvans.is_composable());
 }
 
-/// DFV2-3 (a): a plain imported function carries no device contract at all —
-/// the device fact is added for `@ nucleum` exports only, not smeared over
-/// the whole import surface.
+/// A plain imported function carries no device contract at all — the device
+/// fact is added for `@ nucleum` exports only, not smeared over the whole
+/// import surface.
 #[test]
 fn import_contract_leaves_non_device_exports_without_device_contract() {
     let (_td, home) = temp_dir("device-channel-plain");
@@ -3897,10 +4053,10 @@ importa ex "probe:probe" probe
     assert_eq!(device.body, InterfaceBodyChannel::Source);
 }
 
-/// DFV2-3 provider-route source: the package-identity computation records the
-/// device-bearing sibling interface for the consumer, keyed by the consumer's
-/// module segments and import binding — the data the MIR provider route
-/// carries into the consumer link.
+/// The package-identity computation records the device-bearing sibling
+/// interface for the consumer, keyed by the consumer's module segments and
+/// import binding — the data the MIR provider route carries into the consumer
+/// link.
 #[test]
 fn package_identity_facts_record_device_interface_for_the_consumer() {
     let (_td, home) = temp_dir("device-route");
@@ -3953,11 +4109,10 @@ import from "./kernels" k
     assert_eq!(device.body, InterfaceBodyChannel::Source);
 }
 
-/// KPC-WIRE done_when (i), advisory D2: an imported library that resolves and
-/// reads but does not parse is a named import-site fact, never a silently
-/// missing namespace surface. This is the pinned-gradus defect shape — the
-/// consumer's namespace stops silently matching (no exports, no declarations,
-/// no interface) and the compile fails closed instead of falling through the
+/// An imported library that resolves and reads but does not parse is a named
+/// import-site fact, never a silently missing namespace surface. The consumer's
+/// namespace stops silently matching (no exports, no declarations, no
+/// interface) and the compile fails closed instead of falling through the
 /// ignotum route.
 #[test]
 fn import_contract_failcloses_on_unparsable_library() {
@@ -4020,10 +4175,10 @@ locale = "la"
     assert_eq!(again.import_site_failures.len(), 1);
 }
 
-/// KPC-WIRE done_when (i), triaged against the KPC-SEM rubric: the gate fires
-/// on parse failure with library content, never on surfaceless-by-design
-/// namespaces. A provider namespace that resolves to no target stays silently
-/// surfaceless — the 11 bare-driver/kernel-manifest regressions must hold.
+/// The gate fires on parse failure with library content, never on
+/// surfaceless-by-design namespaces. A provider namespace that resolves to no
+/// target stays silently surfaceless — bare-driver and kernel-manifest cases
+/// must retain that behavior.
 #[test]
 fn import_site_gate_ignores_surfaceless_namespaces() {
     let (_td, home) = temp_dir("import-site-surfaceless");
@@ -4042,9 +4197,9 @@ fn import_site_gate_ignores_surfaceless_namespaces() {
     assert!(!contract.file_interfaces.contains_key("processus"));
 }
 
-/// KPC-WIRE done_when (i): the parse-failed library stops the program compile
-/// with the named import-site diagnostic on the driver-side `Diagnostic`
-/// channel (advisory D3 — no interface-type change).
+/// The parse-failed library stops the program compile with the named
+/// import-site diagnostic on the driver-side `Diagnostic` channel; it does
+/// not require an interface-type change.
 #[test]
 fn prepare_program_module_fails_closed_on_unparsable_library() {
     let (_td, home) = temp_dir("import-site-prepare");
@@ -4074,8 +4229,8 @@ fn prepare_program_module_fails_closed_on_unparsable_library() {
     );
 }
 
-/// ST3-2 residual: the sibling interface a single-file consumer installs must
-/// carry the imported genus's static-field initializer, or the consumer's
+/// The sibling interface a single-file consumer installs must carry the
+/// imported genus's static-field initializer, or the consumer's
 /// `module.Tab.Z` read fails closed at MIR lowering.
 #[test]
 fn import_contract_carries_static_field_default_from_sibling() {
@@ -4331,13 +4486,11 @@ fn resolvable_norma_import_is_not_unknown_library_module() {
 // ── frontmatter locales fail closed and resolve on every program lane ──
 //
 // A declared `+++ locale = "…" +++` that cannot be resolved must stop the
-// compile with its LOCALE003 diagnostic: the program layer
-// used to swallow the resolver error, substitute the session pack, install it
-// as an explicit override, and the driver then short-circuited past the
-// malformed declaration — the source silently compiled as English. The
-// discriminators below install that exact regression condition: a
-// non-explicit session English pack over an English body that would compile
-// cleanly if the error were swallowed again.
+// compile with its LOCALE003 diagnostic. The program layer must not swallow
+// the resolver error, substitute the session pack, install it as an explicit
+// override, and let the driver short-circuit past the malformed declaration —
+// that would silently compile the source as English. The tests below exercise
+// the failure with a non-explicit session English pack.
 
 /// A config with no language-pack root and a loader serving only `en` and
 /// `la`: the installed-binary condition, where only the embedded packs remain.
@@ -4484,11 +4637,10 @@ fn program_compile_explicit_session_pack_overrides_frontmatter_declaration() {
 
 // ── provider analysis derives its locale policy from the session ──
 //
-// The provider-module analysis used to mint a fresh default config and
-// re-discover a workspace language-pack root: a session whose
-// root served the provider's declared locale (or a loader-installed installed
-// binary) never reached the provider parse, which failed closed as a
-// `provider_module_analysis_failed` marker at Rust emission.
+// The provider-module analysis must reuse the caller's language-pack policy:
+// a session whose root serves the provider's declared locale (or whose loader
+// supplies it in an installed binary) must reach the provider parse instead
+// of carrying a failed-analysis marker to Rust emission.
 
 /// Plant a language-pack root serving one re-identified locale: the workspace
 /// `en` pack as `prov-en`, so only the session's configured root can read a
@@ -4569,9 +4721,8 @@ fn provider_unit_analysis_derives_locale_root_from_session_config() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn provider_unit_analysis_resolves_declared_locale_through_loader_without_root() {
-    // The installed-binary condition (need done_when): no language
-    // pack root at all, the session's loader serves the provider's declared
-    // frontmatter locale.
+    // With no language-pack root, the session's loader serves the provider's
+    // declared frontmatter locale.
     let (_td, home) = temp_dir("provider-loader");
     let provider = home.join("valida.fab");
     fs::write(
@@ -4608,9 +4759,9 @@ fn provider_unit_analysis_resolves_declared_locale_through_loader_without_root()
 
 // ── manifest reader locales resolve through the session config ──
 //
-// `package_reader_locale_pack` used to resolve a package `[reader] locale`
-// through a freshly minted default config: a session root or
-// loader never reached the manifest locale.
+// `package_reader_locale_pack` must resolve a package `[reader] locale`
+// through the caller's session config so its root or loader can serve the
+// manifest locale.
 
 #[test]
 fn manifest_reader_locale_resolves_through_session_loader_without_root() {
@@ -4670,9 +4821,9 @@ fn manifest_reader_locale_resolves_through_session_root() {
 
 #[test]
 fn contract_walk_resolves_manifest_locale_through_session_loader_without_root() {
-    // End to end (need done_when): an en consumer imports a Latin
-    // provider whose package manifest selects `la`; with no workspace root the
-    // session's loader serves the manifest locale and the interface installs.
+    // An en consumer imports a Latin provider whose package manifest selects
+    // `la`; with no workspace root, the session's loader serves the manifest
+    // locale and the interface installs.
     let (_td, home) = temp_dir("manifest-loader-contract");
     let tela = home.join("tela");
     fs::create_dir_all(tela.join("src")).expect("tela src");
@@ -4712,15 +4863,14 @@ functio nomen_tag(textus nomen) → bivalens {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_emit_resolves_manifest_locale_through_session_loader_without_root() {
-    // Program-entry companion to the contract walk above (need
-    // done_when): the whole `Compiler::compile` of an en consumer importing
-    // a Latin provider whose package manifest declares `[reader] locale =
-    // "prov-la"`, with no workspace root. The session's loader serves the
-    // manifest locale under a re-identified id the workspace tree does not
-    // carry, so a regression to a freshly minted default config (which
-    // re-discovers the workspace root and finds no `prov-la` there) cannot
-    // pass: the provider would fall back to the importing pack, parse the
-    // Latin surface as English, and fail PARSE001.
+    // Program-entry companion to the contract walk above: the whole
+    // `Compiler::compile` of an en consumer importing a Latin provider whose
+    // package manifest declares `[reader] locale = "prov-la"`, with no
+    // workspace root. The session's loader serves the manifest locale under a
+    // re-identified id the workspace tree does not carry, so a regression to a
+    // freshly minted default config (which re-discovers the workspace root and
+    // finds no `prov-la` there) cannot pass: the provider would fall back to the
+    // importing pack, parse the Latin surface as English, and fail PARSE001.
     let prov_la = {
         let mut pack = la_locale_pack();
         pack.metadata.id = "prov-la".to_owned();

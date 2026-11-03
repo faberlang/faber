@@ -3,5 +3,6 @@
 # binary detection and would mangle them (CR bytes stripped) on renormalize.
 docs/** text eol=lf
 docs/**/*.bin binary
+docs/**/*.gz binary
 # Exported public installer: keep the shell script LF in every checkout.
 install.sh text eol=lf

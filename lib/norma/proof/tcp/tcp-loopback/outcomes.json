@@ -3,8 +3,8 @@
     "clif": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "clif-subset",
-      "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the tcp loopback is never lowered. The clif lane carries no `caelum:*` port for this family yet; re-measure this row when that port lands."
+      "diagnostic_contains": "leaf_unsupported_on_target",
+      "reason": "The clif target declares only the fs, stdio, process and clock leaves, so its leaf gate refuses this proof's first tcp route (`caelum:ausculta`) by name before any code is generated; the tcp leaf has no port in the `runtime/clif` conversation runtime. Re-measure this row when a tcp leaf port lands."
     },
     "c": {
       "outcome": "known-fail",
@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "direct failable Go call requires",
-      "reason": "The Go emitter reaches a failable call in a position that is neither a failable function body nor a fac/cape handler (a carried Norma module such as `time`, `http/server` or `net/connection`), so it fails closed at compile time; hoisting that call shape is a separate emitter unit."
+      "diagnostic_contains": "PKG001:package_go_codegen_failed",
+      "reason": "Go codegen now fails late on this proof with a bare package_go_codegen_failed (the earlier \"direct failable Go call requires\" refusal is gone); the generated carrier for the loopback no longer compiles. Re-measure when the go failable lowering lands."
     },
     "ts": {
       "outcome": "known-fail",
@@ -29,6 +29,12 @@
       "phase": "build",
       "diagnostic_contains": "the tcp leaf is not supported on the llvm-text target",
       "reason": "The llvm-host target serves no tcp leaf yet: its leaf gate refuses a program that reaches a tcp route by name, before any LLVM is emitted."
+    },
+    "python": {
+      "outcome": "known-fail",
+      "phase": "emit",
+      "diagnostic_contains": "the tcp leaf is not supported on the python target (route `caelum:ausculta`)",
+      "reason": "The python target has no port of the tcp leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     }
   }
 }

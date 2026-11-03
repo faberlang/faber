@@ -1,10 +1,27 @@
-//! C-layout ABI shapes shared by the Cranelift leaf route.
+//! C-layout shapes of the Cranelift (`clif`) leaf route, written as Rust
+//! `#[repr(C)]` declarations so the layout is pinned by a compiled test
+//! (`clif_shapes_test.rs` checks size, alignment, and field offsets on a 64-bit
+//! host). They specify the distinct raw-byte, headered-text, aggregate/record,
+//! and fault representations shared by the runtime and generator-side ABI.
+//! Runtime linker symbols and their scalar signatures are listed in
+//! `RUNTIME_SYMBOLS` in `radix-mir-clif/src/abi.rs`.
 //!
-//! The generated program obtains one fault-slot pointer from the runtime symbol
-//! `__faber_clif_v1_leaf_fault_slot`, passes it as the last argument of every
-//! leaf shim call, and reads the slot only between that call and the next. Faber
-//! programs on this target are single-threaded, so one runtime-owned slot is
-//! sound.
+//! Two byte-carrying shapes cross this boundary and must not be confused: a
+//! raw slice — a pointer plus an explicit byte count, with no header at the
+//! pointer — and a text handle, whose pointer addresses an eight-byte length
+//! header followed by the bytes. Aggregate reply descriptors have an explicit
+//! item-count header and point at tagged values; record descriptors point at
+//! text-keyed tagged values. These descriptors are the shared marshalling
+//! contract used before replies become CLIF runtime values. Faber programs on
+//! this target are single-threaded, so fault state can live in one runtime-owned
+//! slot that the generated program reads only between the call that wrote it
+//! and the next leaf call.
+//!
+//! Not verified: no runtime symbol handing a fault-slot pointer of this shape
+//! to the generated program is registered in this tree. The current sermo
+//! fault symbols in `radix-mir-clif/src/abi.rs`
+//! (`__faber_clif_v1_sermo_fault_kind` / `_path` / `_record` / `_message`)
+//! carry the kind and path facts per conversation handle instead.
 
 /// A raw pointer and explicit byte length, with no header at the pointer.
 ///
@@ -13,28 +30,81 @@
 pub struct FaberClifRawSlice {
     /// Pointer to the first byte; it is not preceded by a length header.
     pub ptr: *const u8,
-    /// Number of bytes available at `ptr`.
+    /// Number of bytes available at `ptr`, as a signed 64-bit integer to
+    /// match the width of the text-handle length header.
     pub len: i64,
 }
 
 /// A pointer to a CLIF ABI text handle with a length header.
 ///
 /// The pointer addresses `[length: i64][bytes...]`; the length occupies the
-/// first eight bytes, as specified by `TEXT_HEADER` in the CLIF ABI. This is a
-/// distinct type from [`FaberClifRawSlice`], whose pointer has no header.
+/// first eight bytes, as specified by `TEXT_HEADER` in the CLIF ABI
+/// (`radix-mir-clif/src/abi.rs`). This is a distinct type from
+/// [`FaberClifRawSlice`], whose pointer has no header.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct FaberClifTextHandle {
     /// Pointer to the eight-byte length header followed by text bytes.
     pub ptr: *const u8,
 }
 
-/// Fault data written through the CLIF leaf fault out-slot.
+/// One tagged value in the shared reply marshalling shape.
+///
+/// `tag` is the CLIF runtime's 32-bit value tag and `bits` is its 64-bit
+/// payload. Handles are encoded in `bits` as pointer bits; scalar values use
+/// their documented integer or IEEE representation.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FaberClifReplyValue {
+    /// CLIF runtime value tag.
+    pub tag: i32,
+    /// Integer, float-bit pattern, or encoded runtime handle.
+    pub bits: i64,
+}
+
+/// Headered ordered aggregate reply: a count of tagged values and their
+/// contiguous payload.
+///
+/// This is the shared intermediate shape for a `Reply::List`, including
+/// `[columns, rows]` results. The count is an item count, not a byte count.
+/// It is deliberately distinct from both [`FaberClifRawSlice`] (which has no
+/// header) and [`FaberClifTextHandle`] (whose header counts UTF-8 bytes).
+#[repr(C)]
+pub struct FaberClifReplyAggregate {
+    /// Number of tagged values in `values`.
+    pub len: i64,
+    /// Pointer to `len` contiguous tagged values.
+    pub values: *const FaberClifReplyValue,
+}
+
+/// One field of a shared reply-record shape.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FaberClifReplyField {
+    /// Headered CLIF text handle for the field name.
+    pub key: FaberClifTextHandle,
+    /// Tagged field value.
+    pub value: FaberClifReplyValue,
+}
+
+/// Headered ordered record reply: a count of fields and their contiguous
+/// key/value payload.
+#[repr(C)]
+pub struct FaberClifReplyRecord {
+    /// Number of fields in `fields`.
+    pub len: i64,
+    /// Pointer to `len` contiguous key/value fields.
+    pub fields: *const FaberClifReplyField,
+}
+
+/// Fault data written through a CLIF leaf fault out-slot.
 ///
 /// A zero `code` means success. A nonzero `code` is the numeric suffix of the
-/// registered `ERRnnn` for the `IoFault` family; it is never a platform message
+/// registered `ERRnnn` for the `IoFault` family (see
+/// [`crate::fault_codes::FAULT_CODES`]); it is never a platform message
 /// string. The `kind` field contains the Norma `IoFault` variant word, and
 /// `path` contains the route path fact. Both are raw slices with explicit
-/// lengths and no text-handle header.
+/// lengths and no text-handle header, so the platform message never crosses.
 #[repr(C)]
 pub struct FaberClifLeafFault {
     /// Zero on success; otherwise the numeric suffix of the registered code.

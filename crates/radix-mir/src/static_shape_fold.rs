@@ -1,4 +1,4 @@
-//! Static-shape folding for the device path (S5-U4).
+//! Static-shape folding for the device path.
 //!
 //! The device path folds the Gradus dynamic-shape construction on
 //! statically-shaped tensors so a device-resident training step lowers to
@@ -52,7 +52,7 @@ use radix_types::Type;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Stable category of a shape-fold failure (S5-U4).
+/// Stable category of a shape-fold failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeFoldKind {
     /// `magnitudines()` on a tensor with no literal shape (dynamic shape).
@@ -76,7 +76,7 @@ impl ShapeFoldKind {
 }
 
 /// A typed fail-closed diagnostic for an unfoldable or non-device-expressible
-/// shape (S5-U4).
+/// shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeFoldError {
     /// Stable failure category.
@@ -113,9 +113,9 @@ pub enum ShapeFactSource {
     FromFlat,
 }
 
-/// One folded literal shape (S5-U4): the local whose value carries the
-/// shape, the literal dims, and the flat device-view facts the materializer
-/// attaches to a version-keyed buffer (new shape ⇒ new version).
+/// One folded literal shape: the local whose value carries the shape, the
+/// literal dims, and the flat device-view facts the materializer attaches to
+/// a version-keyed buffer (new shape ⇒ new version).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoldedShapeFact {
     /// The local whose value carries this shape.
@@ -130,7 +130,7 @@ pub struct FoldedShapeFact {
     pub source: ShapeFactSource,
 }
 
-/// The folded shape facts of one function (S5-U4).
+/// The folded shape facts of one function.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShapeFoldReport {
     /// The folded shape facts in statement order.
@@ -147,8 +147,8 @@ pub struct ShapeFoldOutcome {
     pub report: ShapeFoldReport,
 }
 
-/// The device-materialization admission decision for a shape-folded function
-/// (S5-U4).
+/// The device-materialization admission decision for a shape-folded
+/// function.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeFoldedAdmission {
     /// The folded function (the body the constructor plans).
@@ -168,7 +168,7 @@ struct ShapeSource {
     source_receiver: Option<MirLocalId>,
 }
 
-/// Fold the shape-construction ops of one device-resident function (S5-U4).
+/// Fold the shape-construction ops of one device-resident function.
 ///
 /// `TensorShape` on a static tensor folds to a constant dims construct;
 /// `TensorCreate` with a static destination folds to a scalar-broadcast
@@ -372,7 +372,7 @@ pub fn fold_validated_device_program<'a>(
 
 /// Admit a device-resident function for device materialization: fold its
 /// shape construction and verify the folded body lowers through the shared
-/// plan surface (S5-U4).
+/// plan surface.
 ///
 /// Returns the folded function, the kernel plan it resolves to, and the
 /// folded shape facts the constructor attaches to version-keyed output
@@ -506,7 +506,7 @@ fn fold_statement(
         }
         MirCollectionOp::TensorFromFlat => fold_tensor_from_flat(
             statement,
-            destination,
+            destination.as_ref(),
             call,
             temp_to_local,
             validation,
@@ -520,13 +520,13 @@ fn fold_statement(
 /// folded shape fact for the destination local.
 fn fold_tensor_from_flat(
     statement: &MirStatement,
-    destination: &Option<MirPlace>,
+    destination: Option<&MirPlace>,
     call: &MirRuntimeCall,
     temp_to_local: &BTreeMap<MirTempId, MirLocalId>,
     validation: &MirValidationContext<'_>,
     facts: &mut Vec<FoldedShapeFact>,
 ) -> Result<MirStatement, ShapeFoldError> {
-    let Some(local) = destination_local_traced(destination.as_ref(), temp_to_local) else {
+    let Some(local) = destination_local_traced(destination, temp_to_local) else {
         return Err(ShapeFoldError::new(
             ShapeFoldKind::NonStaticShapeDestination,
             "tensor_from_flat destination is not a local; cannot fold its shape",

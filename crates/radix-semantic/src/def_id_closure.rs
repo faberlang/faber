@@ -1,31 +1,51 @@
-//! Post-semantic def-id closure: every resolved reference must exist in the
-//! emit def table.
+//! Compare resolved definition uses with a caller-supplied emission name table.
 //!
-//! Semantic analysis installs importer-local `DefId`s (including imported
-//! union-variant paths). Rust emit builds its resolvable set from the current
-//! file `NameCatalog` plus imported namespace type-paths. When those layers
-//! disagree, codegen defers `CODEGEN001`. This check is a set comparison over
-//! the analyzed program — no codegen — so `faber check` turns red on the same
-//! disagreement.
+//! `resolved_use` supplies importer-local `DefId`s, even for uses with portable import identities.
+//! The caller must build the set of definitions its emitter can name, using the same definition
+//! namespace. This module neither builds that table nor invokes or configures a backend.
+//!
+//! Missing definitions become sorted IDs or analysis-phase `DEFID001` diagnostics. These helpers
+//! do not reject a compilation themselves: the consumer must treat the returned diagnostics as
+//! blockers. Diagnostic filenames are labels only; no files are opened and no diagnostics are
+//! printed. Emission-table construction and diagnostic reporting belong to the module driver and
+//! codegen layer; the reference set belongs to `ResolvedUseIndex`.
+//!
+//! Build both sets for the HIR that will actually be emitted, after any declaration filtering or
+//! ID remapping. Include imported and resolver-only definitions that the emitter knows how to
+//! name, even if they have no local HIR declaration. This check proves set inclusion, not that a
+//! name is unique or that generated source resolves it. `radix-program`'s Rust emission-table
+//! admission is one consumer; `resolved_use::analyze_resolved_uses` produces its reference facts.
 
 use crate::resolved_use::ResolvedUseIndex;
 use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_hir::DefId;
 
-/// Stable diagnostic code for an emit-table miss.
+/// Diagnostic code `DEFID001` identifying a referenced definition absent from an emission table.
 pub const DEF_ID_CLOSURE_CODE: &str = "DEFID001";
 
-/// Named issue for [`DEF_ID_CLOSURE_CODE`].
+/// Machine-readable `issue` argument attached to each [`DEF_ID_CLOSURE_CODE`] diagnostic.
 pub const DEF_ID_CLOSURE_ISSUE: &str = "emit_def_table_missing";
 
-/// Resolved reference identities that emit must be able to name.
+/// Collect the local definition associations recorded in the resolved-use index.
+///
+/// For an index built by `analyze_resolved_uses`, these are non-binding uses: portable import
+/// uses retain their importer-local identity, but declaring an import does not count as using it.
+/// A restored index relies on its snapshot producer to preserve that convention; this function
+/// copies `locals_used()` without checking record kinds or rebuilding references from HIR.
+///
+/// The returned owned set deduplicates uses and has no promised iteration order. An empty set
+/// has no naming obligations according to this index, not proof that HIR has no references.
 #[must_use]
 pub fn resolved_reference_defs(uses: &ResolvedUseIndex) -> FxHashSet<DefId> {
     uses.locals_used()
 }
 
-/// `DefId`s referenced after semantic analysis but absent from the emit table.
+/// Return referenced definitions absent from the caller's emission table, in numeric ID order.
+///
+/// Both sets must use the same analyzed unit's `DefId` namespace. Extra emission definitions are
+/// harmless; an empty result proves only that `referenced` is a subset of `emit_defs`. Neither
+/// input is mutated, and the contents of the underlying definitions are not validated.
 #[must_use]
 pub fn def_id_closure_gaps(
     referenced: &FxHashSet<DefId>,
@@ -36,11 +56,19 @@ pub fn def_id_closure_gaps(
         .copied()
         .filter(|def_id| !emit_defs.contains(def_id))
         .collect::<Vec<_>>();
+    // Hash iteration is not a diagnostic presentation order. Numeric sorting keeps the result
+    // reproducible while retaining one entry per missing identity, regardless of use count.
     missing.sort_by_key(|def_id| def_id.0);
     missing
 }
 
-/// Named diagnostic for one emit-table miss.
+/// Construct an analysis-phase error for one definition that emission cannot name.
+///
+/// Always attaches `issue` and decimal `def_id` arguments. `None` and an empty `name` both omit
+/// `def_name`; a nonempty name is copied into both the arguments and fallback message. `file` is
+/// copied as a diagnostic label without I/O. No source span is attached and nothing is reported.
+/// `def_id` and `name` are not resolved or validated here; the name is display context, never the
+/// identity used to decide whether a definition is missing.
 #[must_use]
 pub fn missing_emit_def_diagnostic(def_id: DefId, name: Option<&str>, file: &str) -> Diagnostic {
     let id = def_id.0.to_string();
@@ -66,12 +94,14 @@ pub fn missing_emit_def_diagnostic(def_id: DefId, name: Option<&str>, file: &str
         .with_file(file.to_owned())
 }
 
-/// Display name for a def on the DEFID001 surface.
+/// Borrow a display name for a missing definition from same-unit naming metadata.
 ///
-/// Locale-pack `TypeAlias` surfaces are not imported type-paths. `name_of` used
-/// to look only at path tails, so a missing pack alias reported `def_id=35`
-/// with no `def_name`. Pack spellings win; imported path tails remain the
-/// fallback for genuine import defs.
+/// Locale-pack type-alias spellings take precedence because they need not have an imported
+/// type path. Otherwise the last `::`-separated path component is returned. `None` means neither
+/// map names the definition. Empty stored names or trailing path separators can yield `Some("")`;
+/// `missing_emit_def_diagnostic` treats that as unnamed. A present empty alias still wins over
+/// an imported path: fallback occurs only when the alias map has no entry. No path normalization,
+/// locale lookup, or resolution of other local definitions is performed.
 #[must_use]
 pub fn emit_def_table_name<'a>(
     def_id: DefId,
@@ -88,7 +118,15 @@ pub fn emit_def_table_name<'a>(
         })
 }
 
-/// Compare referenced defs against the emit table and emit one diagnostic per miss.
+/// Construct one error per missing definition, ordered by numeric `DefId`.
+///
+/// The sets must satisfy the namespace contract of [`def_id_closure_gaps`]. `name_of` is called
+/// exactly once for each missing definition, in result order, and may return `None` for an
+/// unknown name. The callback owns any lookup effects; this function only constructs diagnostics
+/// labeled with `file`. An empty vector means no set difference, not proof of backend support.
+/// Definitions with many references still produce one diagnostic each; absent display names do
+/// not suppress an error. The returned vector is the failure surface rather than a `Result`, so
+/// callers must explicitly prevent emission when it is nonempty.
 #[must_use]
 pub fn check_def_id_closure(
     referenced: &FxHashSet<DefId>,

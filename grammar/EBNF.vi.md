@@ -279,324 +279,326 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [134] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [135] itera_stmt
-itera_stmt ::= 'lặp' ('từ' expression (',' expression)* | 'ra' expression | 'khoảng' expression (',' expression)*) apud_clause? filum_clause? ('đặt' | 'biến') itera_binding (block_stmt | ergo_joint statement) cape_clause?
-# [136] itera_binding
+itera_stmt ::= 'lặp' (itera_clause ((',' | 'và') itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('đặt' | 'biến') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+# [136] itera_clause
+itera_clause ::= ('từ' | 'khoảng') expression
+# [137] itera_binding
 itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
-# [137] apud_clause
+# [138] apud_clause
 apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [138] elige_stmt
+# [139] elige_stmt
 elige_stmt ::= 'chọn' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [139] casu_elige_clause
+# [140] casu_elige_clause
 casu_elige_clause ::= 'trường_hợp' expression (block_stmt | ergo_joint statement)
-# [140] ceterum_clause
+# [141] ceterum_clause
 ceterum_clause ::= 'mặc_định' (block_stmt | ergo_joint statement)
-# [141] discerne_stmt
+# [142] discerne_stmt
 discerne_stmt ::= 'phân_tích' 'tất_cả'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [142] discriminants
+# [143] discriminants
 discriminants ::= subject_path ('và' subject_path)*
-# [143] subject_path
+# [144] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [144] casu_variant_clause
+# [145] casu_variant_clause
 casu_variant_clause ::= 'trường_hợp' patterns (block_stmt | ergo_joint statement)
-# [145] patterns
+# [146] patterns
 patterns ::= pattern ('và' pattern)*
-# [146] pattern
+# [147] pattern
 pattern ::= pattern_atom ('hoặc' pattern_atom)*
-# [147] pattern_atom
+# [148] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [148] negated_number
+# [149] negated_number
 negated_number ::= '-' NUMBER
-# [149] type_pattern
+# [150] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [150] ut_pattern
+# [151] ut_pattern
 ut_pattern ::= ('như' IDENTIFIER) | (('đặt' | 'biến') pattern_binding (',' pattern_binding)*)
-# [151] pattern_binding
+# [152] pattern_binding
 pattern_binding ::= IDENTIFIER ('như' IDENTIFIER)?
-# [152] custodi_stmt
+# [153] custodi_stmt
 custodi_stmt ::= 'canh_gác' '{' si_guard_clause+ '}'
-# [153] si_guard_clause
+# [154] si_guard_clause
 si_guard_clause ::= 'nếu' expression (block_stmt | ergo_joint statement)
-# [154] ex_stmt
+# [155] ex_stmt
 ex_stmt ::= 'từ' expression ('đặt' | 'biến') extract_fields
-# [155] extract_fields
+# [156] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [156] extract_field
+# [157] extract_field
 extract_field ::= IDENTIFIER ('như' IDENTIFIER)?
-# [157] ceteri_field
+# [158] ceteri_field
 ceteri_field ::= 'còn_lại' IDENTIFIER
-# [158] redde_stmt
+# [159] redde_stmt
 redde_stmt ::= 'trả' ('sợi' expression? | expression?)
-# [159] reddet_stmt
+# [160] reddet_stmt
 reddet_stmt ::= 'đợi_trả' expression
-# [160] tacebit_stmt
+# [161] tacebit_stmt
 tacebit_stmt ::= 'đợi_bỏ' expression
-# [161] cede_stmt
+# [162] cede_stmt
 cede_stmt ::= 'nhường' expression
-# [162] rumpe_stmt
+# [163] rumpe_stmt
 rumpe_stmt ::= 'dừng'
-# [163] perge_stmt
+# [164] perge_stmt
 perge_stmt ::= 'tiếp'
-# [164] tacet_stmt
+# [165] tacet_stmt
 tacet_stmt ::= 'im_lặng'
-# [165] iace_stmt
+# [166] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [166] iace_expr
+# [167] iace_expr
 iace_expr ::= ('ném' | 'chết') expression
-# [167] iace_guarded_expr
+# [168] iace_guarded_expr
 iace_guarded_expr ::= ('ném' | 'chết') expression NO_NEWLINE 'nếu' expression
-# [168] cape_clause
+# [169] cape_clause
 cape_clause ::= 'bắt' IDENTIFIER block_stmt
-# [169] adfirma_stmt
+# [170] adfirma_stmt
 adfirma_stmt ::= 'khẳng_định' expression ('chết' expression)?
-# [170] requirit_stmt
+# [171] requirit_stmt
 requirit_stmt ::= 'yêu_cầu' expression 'ném' expression
-# [171] reice_stmt
+# [172] reice_stmt
 reice_stmt ::= 'từ_chối' expression 'ném' expression
-# [172] expression
+# [173] expression
 expression ::= assignment
-# [173] transfer
+# [174] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [174] sink_into
+# [175] sink_into
 sink_into ::= transfer ('⇜' ternary)?
-# [175] value_marker
+# [176] value_marker
 value_marker ::= 'sở_hữu' | 'sao_chép'
-# [176] assignment
+# [177] assignment
 assignment ::= sink_into ('←' 'sao_chép'? assignment | '↤' assignment via_clause? inline_default?)?
-# [177] inc_dec_stmt
+# [178] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [178] place
+# [179] place
 place ::= call_expr
-# [179] ternary
+# [180] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [180] aut_expr
+# [181] aut_expr
 aut_expr ::= et_expr (('hoặc') et_expr)*
-# [181] et_expr
+# [182] et_expr
 et_expr ::= equality (('và') equality)*
-# [182] equality
+# [183] equality
 equality ::= comparison equality_tail*
-# [183] equality_tail
+# [184] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('là' | 'không' 'là') type_annotation
-# [184] comparison
+# [185] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [185] format_expr
+# [186] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [186] bitwise_or_expr
+# [187] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [187] bitwise_xor_expr
+# [188] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [188] bitwise_and_expr
+# [189] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [189] shift_expr
+# [190] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [190] range_expr
+# [191] range_expr
 range_expr ::= additive_expr range_tail?
-# [191] range_tail
+# [192] range_tail
 range_tail ::= ('‥' | '…' | 'trước' | 'tới') additive_expr ('qua' additive_expr)?
-# [192] additive_expr
+# [193] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [193] multiplicative_expr
+# [194] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [194] vel_expr
+# [195] vel_expr
 vel_expr ::= unary_expr ('hoặc_nếu_rỗng' vel_rhs)*
-# [195] vel_rhs
+# [196] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [196] vel_range_tail
+# [197] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'trước' | 'tới') unary_expr ('qua' unary_expr)?
-# [197] unary_expr
+# [198] unary_expr
 unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
-# [198] rounding_expr
+# [199] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [199] gradient_expr
+# [200] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [200] gradient_selection
+# [201] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [201] gradient_place
+# [202] gradient_place
 gradient_place ::= expression
-# [202] cast_expr
+# [203] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [203] conversio_expr
+# [204] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [204] interval_target
+# [205] interval_target
 interval_target ::= range_expr
-# [205] via_clause
+# [206] via_clause
 via_clause ::= 'thông_qua' IDENTIFIER
-# [206] inline_default
+# [207] inline_default
 inline_default ::= '⊥' unary_expr
-# [207] call_expr
+# [208] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [208] call_suffix
+# [209] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [209] member_suffix
+# [210] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [210] transpose_suffix
+# [211] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [211] optional_suffix
+# [212] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [212] non_null_suffix
+# [213] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [213] argument_list
+# [214] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [214] argument
+# [215] argument
 argument ::= template_argument | (call_marker | 'trục')? 'rải'? expression
-# [215] call_marker
+# [216] call_marker
 call_marker ::= 'ra' | 'biến' | 'sở_hữu' | 'sao_chép'
-# [216] template_argument
+# [217] template_argument
 template_argument ::= 'rải'? IDENTIFIER ':' expression
-# [217] literal
+# [218] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'đúng' | 'sai' | 'vắng' | '∞' | 'nan'
-# [218] regex_literal
+# [219] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [219] primary
+# [220] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'tôi' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [220] ad_expr
+# [221] ad_expr
 ad_expr ::= 'gọi' ASCII_STRING ad_opener?
-# [221] ad_opener
+# [222] ad_opener
 ad_opener ::= '(' expression ')'
-# [222] array_literal
+# [223] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [223] array_element_list
+# [224] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [224] array_element
+# [225] array_element
 array_element ::= argument | '_'
-# [225] iuncta_expr
+# [226] iuncta_expr
 iuncta_expr ::= 'bộ' type_arguments '[' argument_list? ']'
-# [226] json_literal
+# [227] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [227] json_member
+# [228] json_member
 json_member ::= STRING ':' json_value
-# [228] typed_constructor
+# [229] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [229] field_list
+# [230] field_list
 field_list ::= field_init (',' field_init)*
-# [230] field_init
+# [231] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [231] field_key
+# [232] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [232] construction_source
+# [233] construction_source
 construction_source ::= 'từ' call_expr
-# [233] json_value
+# [234] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [234] json_object
+# [235] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [235] json_array
+# [236] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [236] json_string
+# [237] json_string
 json_string ::= STRING
-# [237] json_number
+# [238] json_number
 json_number ::= NUMBER
-# [238] finge_expr
+# [239] finge_expr
 finge_expr ::= 'tạo' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [239] qualified_ident
+# [240] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [240] praefixum_expr
+# [241] praefixum_expr
 praefixum_expr ::= 'tiền_tố' block_stmt
-# [241] scriptum_expr
+# [242] scriptum_expr
 scriptum_expr ::= 'văn_bản_hóa' '(' STRING (',' expression)* ')'
-# [242] lege_expr
+# [243] lege_expr
 lege_expr ::= 'đọc' 'dòng'?
-# [243] reducta_expr
+# [244] reducta_expr
 reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op 'từ' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
-# [244] reducta_op
+# [245] reducta_op
 reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
-# [245] reducta_group
+# [246] reducta_group
 reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
-# [246] group_key
+# [247] group_key
 group_key ::= unary_expr
-# [247] reducta_body
+# [248] reducta_body
 reducta_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [248] reducta_identity
+# [249] reducta_identity
 reducta_identity ::= 'hoặc_nếu_rỗng' expression
-# [249] scan_expr
+# [250] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER block_stmt
-# [250] scan_op
+# [251] scan_op
 scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'tất_cả' | 'bất_kỳ' | 'đếm'
-# [251] scan_group
+# [252] scan_group
 scan_group ::= 'theo' expression
-# [252] scan_order_clause
+# [253] scan_order_clause
 scan_order_clause ::= 'order' ('tăng_dần' | 'giảm_dần')
-# [253] sort_expr
+# [254] sort_expr
 sort_expr ::= 'sắp_xếp' 'thông_qua' sort_direction ('từ' | 'ra') expression sort_body?
-# [254] sort_direction
+# [255] sort_direction
 sort_direction ::= 'tăng_dần' | 'giảm_dần'
-# [255] sort_body
+# [256] sort_body
 sort_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [256] filum_clause
+# [257] filum_clause
 filum_clause ::= 'sợi' IDENTIFIER
-# [257] capta_expr
+# [258] capta_expr
 capta_expr ::= 'bẫy' block_stmt
-# [258] object_pattern
+# [259] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [259] pattern_property
+# [260] pattern_property
 pattern_property ::= 'còn_lại'? IDENTIFIER ('như' IDENTIFIER)?
-# [260] array_pattern
+# [261] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [261] array_pattern_element
+# [262] array_pattern_element
 array_pattern_element ::= '_' | 'còn_lại'? IDENTIFIER
-# [262] nota_stmt
+# [263] nota_stmt
 nota_stmt ::= ('ghi_chú' | 'xem' | 'cảnh_báo' | 'viết') expression (',' expression)*
-# [263] entry_header
+# [264] entry_header
 entry_header ::= ('đối_số' IDENTIFIER)? ('thoát' expression)?
-# [264] incipit_stmt
+# [265] incipit_stmt
 incipit_stmt ::= 'bắt_đầu' entry_header block_stmt
-# [265] incipiet_stmt
+# [266] incipiet_stmt
 incipiet_stmt ::= 'bắt_đầu_bất_đồng_bộ' entry_header block_stmt
-# [266] probandum_decl
+# [267] probandum_decl
 probandum_decl ::= 'đối_tượng_kiểm_thử' STRING proba_modifier* '{' probandum_body '}'
-# [267] probandum_body
+# [268] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [268] proba_stmt
+# [269] proba_stmt
 proba_stmt ::= 'kiểm_thử' STRING proba_modifier* block_stmt
-# [269] proba_modifier
+# [270] proba_modifier
 proba_modifier ::= 'mong_đợi_thất_bại' | 'bỏ_qua' STRING | 'việc_cần_làm' STRING | 'chỉ' | 'nhãn' STRING | 'thời_gian' NATURAL | 'đo_lường' | 'lặp_lại' NATURAL | 'mong_manh' NATURAL | 'chỉ_trong' STRING
-# [270] praepara_block
+# [271] praepara_block
 praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? block_stmt
-# [271] fac_stmt
+# [272] fac_stmt
 fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
-# [272] fac_modifier
-fac_modifier ::= 'tất_cả' | 'thiết_bị'
-# [273] IDENTIFIER
+# [273] fac_modifier
+fac_modifier ::= 'tất_cả' | 'thiết_bị' | 'đủ_điều_kiện'
+# [274] IDENTIFIER
 IDENTIFIER ::=
-# [274] NUMBER
+# [275] NUMBER
 NUMBER ::=
-# [275] NATURAL
+# [276] NATURAL
 NATURAL ::=
-# [276] STRING
+# [277] STRING
 STRING ::=
-# [277] ASCII_STRING
+# [278] ASCII_STRING
 ASCII_STRING ::=
-# [278] BACKTICK_STRING
+# [279] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [279] OCTETI_STRING
+# [280] OCTETI_STRING
 OCTETI_STRING ::=
-# [280] REGEX_TYPE_WORD
+# [281] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [281] REGEX_BODY
+# [282] REGEX_BODY
 REGEX_BODY ::=
-# [282] NEWLINE
+# [283] NEWLINE
 NEWLINE ::=
-# [283] WIDTH_MARKER
+# [284] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [284] LISTA_WIDTH_SUGAR
+# [285] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [285] TENSOR_WIDTH_SUGAR
+# [286] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [286] SPARSA_WIDTH_SUGAR
+# [287] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [287] VECTOR_WIDTH_SUGAR
+# [288] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [288] MATRIX_WIDTH_SUGAR
+# [289] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [289] FRONTMATTER_DELIMITER
+# [290] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [290] TOML_LINES
+# [291] TOML_LINES
 TOML_LINES ::=
-# [291] ANNOTATION_NAME
+# [292] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [292] ANNOTATION_FIELD_NAME
+# [293] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [293] NON_NEWLINE_TOKEN
+# [294] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [294] NO_NEWLINE
+# [295] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -761,6 +763,7 @@ NO_NEWLINE ::=
 | [`else_arm`](#else-arm) | `#else-arm` | live |
 | [`dum_stmt`](#dum-stmt) | `#trong_khi-stmt` | live |
 | [`itera_stmt`](#itera-stmt) | `#lặp-stmt` | live |
+| [`itera_clause`](#itera-clause) | `#lặp-clause` | live |
 | [`itera_binding`](#itera-binding) | `#lặp-binding` | live |
 | [`apud_clause`](#apud-clause) | `#tại-clause` | live |
 | [`elige_stmt`](#elige-stmt) | `#chọn-stmt` | live |
@@ -991,6 +994,7 @@ productions. It is not a second keyword authority.
 | Declarations | `kiểu` | class |
 | Error | `ném` | throw |
 | Error | `ném_lỗi` | throws marker |
+| Control | `đủ_điều_kiện` | device-eligibility modifier after `làm` (en `eligible`); contextual |
 | Params | `bất_biến` | immutable modifier |
 | Declarations | `giao_ước` | interface contract |
 | Genus | `thực_thi` | implements |
@@ -1715,13 +1719,8 @@ width marker and not a language-wide default. `_` in that slot (`ascii<_>`,
 bounded, and `N` is inferred from a same-family bounded witness. Bare
 `ascii` is not a hole.
 
-Capacities and extents are buffer bounds, so a capacity or extent value may arrive at compile time or at run time (`kích_thước` means one
-thing everywhere; gpu-reset rule 11). **Admitted, scheduled (FLD K14), not shipped:** today every capacity and extent must be a
-compile-time value or inferred from a witness. Under K14 the same syntax accepts a run-time-origin size, a `_` in a capacity or extent
-position means inferred if possible and otherwise bound at run time, and a size relation that cannot be proven statically is checked at
-the call boundary as a recoverable error, never a silent reshape. Type parameters, element types, numeric widths, tensor rank and
-layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at
-compile time.
+Capacities and extents are buffer bounds, so their values may arrive at compile time or at run time (`kích_thước` means one
+thing everywhere; gpu-reset rule 11). Binding-time support depends on the type and target; see the type descriptions here and the target capability matrix rather than treating run-time bounds as universally unavailable. For dense tensor shapes, an explicit `size` lift can bind an extent at run time, and the extent is checked at the store that observes it. Type parameters, element types, numeric widths, tensor rank and layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at compile time.
 
 **A byte string is `lista<b8>`**: the list of raw
 bytes; it is not a list of numbers, so `lista<b8>` converts to `lista<u8>`
@@ -1869,32 +1868,34 @@ errors, and only when a non-finite value is stored or converted into it.
 integer width. The trapping float cell is not available on device targets.
 
 **Ranged store policies.** A store policy takes a range as a
-second argument after the width: `saturatus<u32, 0‥8>` (en
-`saturating<u32, 0‥8>`) stores into `u32` and clamps into `[0, 8)`;
-`exactus<i32, -2‥3>` (en `trapping<i32, -2‥3>`) traps outside `[-2, 3)`;
-`môđun<u32, 0‥8>` (en `wrapping<u32, 0‥8>`) reduces modulo the range's
-length, offset by its low end, so `10` stored in `wrapping<u32, 0‥8>` is `2`.
+second argument after the width: `saturatus<u32, 0 ‥ 8>` (en
+`saturating<u32, 0 ‥ 8>`) stores into `u32` and clamps into `[0, 8)`;
+`exactus<i32, -2 ‥ 3>` (en `trapping<i32, -2 ‥ 3>`) traps outside `[-2, 3)`;
+`môđun<u32, 0 ‥ 8>` (en `wrapping<u32, 0 ‥ 8>`) reduces modulo the range's
+length, offset by its low end, so `10` stored in `wrapping<u32, 0 ‥ 8>` is `2`.
 The range is its own type-argument slot (`range_argument`), told apart from a
-type or a `size` argument by the range glyph after its first bound.
+type or a `size` argument by the range glyph after its first bound. Canonical
+formatting pads `‥` and `…` with spaces on both sides in type positions; the
+parser continues to accept the earlier tight spelling.
 
 - **The width stays explicit.** The representation, the ABI and the kernel index
   envelope are the width's; the range refines inside it and must fit it. Both
-  ends are always written (`0…` alone is `PARSE040 range_bound_required`).
-  `‥` is half-open (`0‥8` holds `0` through `7`) and `…` is inclusive (`0…7`).
-  `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞‥8>`); `∞` stays
+  ends are always written (`0 …` alone is `PARSE040 range_bound_required`).
+  `‥` is half-open (`0 ‥ 8` holds `0` through `7`) and `…` is inclusive (`0 … 7`).
+  `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
   illegal as an integer value. Unsigned widths need a low end of at least 0;
-  signed widths take negative ends (`-2‥3`). A range the width cannot hold, an
+  signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
   empty range, a named or `size` end (not built: `ranged_policy_bound_not_constant`)
   and a float, decimal or `inf` width are named `SEM008` refusals.
-- **The policy word is mandatory.** `u8<0‥8>` is
+- **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
-  `saturating<u8, 0…255>`, a bare `u8` is `trapping<u8, 0…255>` and `inf` is
-  `trapping<inf, -∞…∞>`. A range that is the whole width is the plain form:
+  `saturating<u8, 0 … 255>`, a bare `u8` is `trapping<u8, 0 … 255>` and `inf` is
+  `trapping<inf, -∞ … ∞>`. A range that is the whole width is the plain form:
   the two spellings are one type, and no existing program changes.
 - **Arithmetic stays unbounded; the store applies the range.** A value read from
   a ranged cell computes as its width, so `cx + 1` is exact and
-  `saturating<u32, 0‥8>` mixes with any other `saturating<u32, ..>` value in
+  `saturating<u32, 0 ‥ 8>` mixes with any other `saturating<u32, ..>` value in
   arithmetic. Only a store into a ranged cell (declaration, assignment, argument,
   return, field, element, `↑` `↓`) applies the policy once; storing a value of
   another range is a store. A constant stored with `←` follows the policy, and a
@@ -1914,14 +1915,14 @@ type or a `size` argument by the range glyph after its first bound.
 
 **List size ranges.** After the `kích_thước` marker (en
 `size`) the same range slot is the second argument of `lista`:
-`lista<numerus, kích_thước 4‥8>` (en `list<int, size 4‥8>`) holds four to seven
-elements and `lista<numerus, kích_thước 1…∞>` is never empty. The marker says the
-range bounds a count: a bare range bounds a value (`exactus<u8, 0…255>`), and
-`lista<T, 4>` or `lista<T, 4‥8>` is retired by name
+`lista<numerus, kích_thước 4 ‥ 8>` (en `list<int, size 4 ‥ 8>`) holds four to seven
+elements and `lista<numerus, kích_thước 1 … ∞>` is never empty. The marker says the
+range bounds a count: a bare range bounds a value (`exactus<u8, 0 … 255>`), and
+`lista<T, 4>` or `lista<T, 4 ‥ 8>` is retired by name
 (`SEM008 list_count_needs_size`). A list range is
 trapping only and takes no policy word: `saturatus<lista<T>, …>` and the other
 policy words around a list are `SEM008 ranged_list_policy_word`. `lista<T>` is
-`kích_thước 0…∞` and `lista<T, kích_thước N>` is `kích_thước 0…N`, one type each. A push past the maximum and a
+`kích_thước 0 … ∞` and `lista<T, kích_thước N>` is `kích_thước 0 … N`, one type each. A push past the maximum and a
 removal below the minimum report on `⇥`, a `↦` into a range checks the length
 and takes `⊥`, and `primus` / `ultimus` of a range with a floor of one return
 `T`. Both ends are integer literals or `∞` (`ranged_list_bound_not_constant`),
@@ -1944,7 +1945,7 @@ recoverable (`⇥`, `⊥`, `bẫy`). `⊥` never catches a trap.
 expression is the smallest integer type that holds every possible result,
 computed by interval arithmetic from the operands' declared types and never
 from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
-`-a` and `¬a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
+`-a` and `¬ a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
 `u8`. Only trapping types grow. A `môđun<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
@@ -2010,9 +2011,9 @@ divisor traps; float operands keep IEEE (`x ÷ 0.0` is ∞). It has no method
 twin. The same result type applies per element on tensors.
 
 **Bit operations and shifts are pure math.** `∧ ∨ ⊻ ¬` and unary `-` compute the
-exact value on infinite two's-complement integers, so `¬x` is `-x - 1` (`¬250`
-is −251, which traps when stored into an unsigned slot; `flags ∧ ¬mask` still
-works). Fixed-width complement is what `wrapping<W>` is for (`¬x` on
+exact value on infinite two's-complement integers, so `¬ x` is `-x - 1` (`¬ 250`
+is −251, which traps when stored into an unsigned slot; `flags ∧ ¬ mask` still
+works). Fixed-width complement is what `wrapping<W>` is for (`¬ x` on
 `wrapping<u8>` 250, stored into a `wrapping<u8>` slot, is 5). `x ⇐ n` is `x * 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋`. The
 count is not masked to a receiver width: `x ⇒ n` past the value's size is 0 (or
 −1 for a negative `x`) and never traps, `x ⇐ n` traps only past the 64-bit
@@ -2133,7 +2134,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   (`air_unbounded_integer`).
 - **Collections and loops.** `lista<inf>`, `tabula<inf, V>`, `copia<inf>`,
   tuples, `inf ∪ nihil`, genus fields, variant payloads and generic
-  instantiation at `inf` are ordinary. In `lặp khoảng a‥b` the binder takes the
+  instantiation at `inf` are ordinary. In `lặp khoảng a ‥ b` the binder takes the
   join of the bounds (an `inf` bound gives an `inf` binder).
 - **Display.** `print`, a `§` hole in a template and a composite print show the
   decimal digits with a leading `-` for a negative, with no grouping or suffix;
@@ -2182,19 +2183,19 @@ matrix and the numeric model; this file states only the language.
 | `copia<T>`     | set      |
 | `promissum<T>` | promise  |
 | `cursor<T>`    | iterator |
-| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static, and each extent is a size that is a compile-time value today (shipped) and may be bound at run time once K14 lands (admitted, scheduled, not shipped); numeric methods require numeric element types |
+| `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static; each extent is a compile-time size or an explicitly lifted run-time size (`size n`), checked at its store; numeric methods require numeric element types |
 | `vector<T, kích_thước N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `kích_thước` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand, a bracketed `vector<T, [4]>` and the `_` hole are unchanged: the brackets already mark an extent |
 | `matrix<T, [R, C]>` | register-class numeric matrix with exactly two static dimensions (not buffer-backed and not a tensor alias) |
 | `atomic<T>` | storage-sensitive atomic cell; v1 accepts `i32` / `u32` elements only and access must go through atomic methods |
-| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type and rank static; extents compile-time today, run-time-bindable once K14 lands — admitted, scheduled, not shipped); omitted coordinates equal zero; numeric methods require numeric element types |
+| `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type, rank, and extents are compile-time); omitted coordinates equal zero; numeric methods require numeric element types |
 | `trapped<R, T>` | built-in discriminated union of a `bẫy` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `phân_tích` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `bắt` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape. A spelled lift marks a run-time extent: `size N` (la `kích_thước N`) takes a name, a natural, or a parenthesized figura term (`size (n - 1)`); the extent binds at run time and its value is checked at the store that observes it.
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+
+A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
 An expression shape list can contain `_`, as in `row.expanded([_, 64])`. These structural holes are valid in tensor shape arguments only. A shape witness or the expected tensor type must supply their extents; they do not introduce a scalar placeholder value.
-
-Extents follow the same binding-time rule as capacities (see the capacity paragraph above): an unmarked extent is a compile-time value and a `_` extent infers from a witness; a spelled lift (`size N`, the `spelled_lift` rule) marks a run-time extent, bound at run time and checked at its store. Rank and layout stay static.
 
 `vacua` is the default empty instance of the declared type on the left, whatever that type is. A list, map, or set gets the empty collection. A dense `tensor<T, Figura>`, `vector<T, kích_thước N>`, or `matrix<T, [R, C]>` gets its zero, so `tf32[2, 3] blank ← vacua` means exactly `tf32[2, 3] blank ← tf32[2, 3] {}`: the shape is the declared shape and every element is zero. That holds wherever the type is known (a declaration, an assignment target, a parameter, a return). Every extent must be resolved, as for the typed zero: a `_` extent, a non-literal vector width or matrix extent, or an affine extent (`[N+1]`) leaves nothing to build and is refused with `SEM011 vacua_requires_resolved_extents`. `vacua` for `tensor<T, []>` produces a rank-0 tensor (one default-initialized element slot, its zero). `vacua` for `sparsa<T, Figura>` (any shape) produces an all-zero sparse tensor with no stored entries.
 `matrix<T, Figura>` requires exactly two dimensions; bare `matrix<T>` and one- or three-axis matrix shapes are rejected.
@@ -2282,25 +2283,23 @@ prefer sugar. Choose per module or file.
 
 
 - `trong_khi` = while
-- `lặp từ...đặt`/`lặp từ...biến` = for-of (values)
-- `lặp ra...đặt`/`lặp ra...biến` = for-in (keys)
-- `lặp khoảng range đặt/biến i` = range iteration (e.g. `lặp khoảng 0‥10 qua 2 đặt i { ghi_chú i }`; `qua` belongs to the range expression)
+- `lặp` has explicit source clauses: every clause starts with `từ` or `khoảng`; comma-separated clauses mean nested loops, while `và` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `lặp khoảng r1, khoảng r2 đặt i, j { … }` is nested range iteration, while `lặp từ a và từ b đặt x, y { … }` walks both sources together. `lặp ra …` remains unary key iteration. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
 - In an `lặp ... sợi` lane body, `trả sợi` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `trả` stays forbidden there; `trả sợi` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `tiếp` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `qua`).** The bounds alone pick the
-direction of a range: `a‥b` and `a…b` count up when `a <= b` and count down
+direction of a range: `a ‥ b` and `a … b` count up when `a <= b` and count down
 when `a > b`. The optional `qua` step is a *positive stride* applied in
-whatever direction the range moves, so `10‥0 qua 2` yields `10 8 6 4 2`, `0‥10
-qua 2` yields `0 2 4 6 8`, and `10…0 qua 5` yields `10 5 0`. A step is never
+whatever direction the range moves, so `10 ‥ 0 qua 2` yields `10 8 6 4 2`, `0 ‥ 10
+qua 2` yields `0 2 4 6 8`, and `10 … 0 qua 5` yields `10 5 0`. A step is never
 signed: a zero or negative step is an error, a compile error
 (`range_step_not_positive`) when the step is a literal and a run-time trap
-otherwise. Equal bounds walk the ascending way (`5‥5` is empty, `5…5` is the
+otherwise. Equal bounds walk the ascending way (`5 ‥ 5` is empty, `5 … 5` is the
 single value `5`). The step never changes which endpoint a range includes:
 `…` includes its end only when the progression reaches it.
 
 A range value carries its step in its type: `range<T>` has step 1, and
 `range<T, S>` carries the compile-time constant `S > 0`, as in
-`let range<int, 2> evens ← 0…10 step 2`. A step in a value position must be a
+`let range<int, 2> evens ← 0 … 10 step 2`. A step in a value position must be a
 positive integer literal; a run-time step remains inline in `for range` and
 bracket windows and is rejected elsewhere (`intervallum_value_step_unsupported`).
 A stepped range takes integer bounds only; an `instans` bound takes no step
@@ -2310,7 +2309,7 @@ across different steps, but these are named rejections, never silent drops of
 the step.
 
 A range binder declared `biến` is a fresh per-iteration copy of the walk's
-counter. A write to it inside the body (`lặp khoảng 0‥6 biến i { i ← i + 1 }`)
+counter. A write to it inside the body (`lặp khoảng 0 ‥ 6 biến i { i ← i + 1 }`)
 changes only the body's copy and never steers the loop, so the example visits
 `0 1 2 3 4 5`. In an `lặp khoảng` product each binder is refreshed once per
 iteration of its own axis.
@@ -2419,7 +2418,7 @@ patterns (`trường_hợp u32` over a `numerus`) and length-shaped patterns (`t
 lista<numerus, kích_thước 4>` over a `lista<numerus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with an `là` test,
 and ask a length with `.longitudo()` in a `nếu`.
 
-There are no range patterns (`trường_hợp 1‥5`). Test the range with `nếu` inside the
+There are no range patterns (`trường_hợp 1 ‥ 5`). Test the range with `nếu` inside the
 arm.
 
 A NaN pattern is rejected. NaN never equals itself, so it could never match;
@@ -2624,7 +2623,7 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 - `n ↦ ascii<kích_thước N> thông_qua Hex|Bin|Oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
 - `n ↦ ascii<_> thông_qua Hex|Bin|Oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
-**The `thông_qua` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 thông_qua Hex`, `65 ↦ littera thông_qua Code`, `lista<b8>[0‥2] ↦ u16 thông_qua Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'thông_qua' IDENTIFIER`.
+**The `thông_qua` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 thông_qua Hex`, `65 ↦ littera thông_qua Code`, `lista<b8>[0 ‥ 2] ↦ u16 thông_qua Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'thông_qua' IDENTIFIER`.
 
 - `thông_qua` is contextual: it is claimed only on the conversion's own line, immediately after the target type. Everywhere else it is an ordinary identifier (radix corpora contain 186 real uses of `thông_qua` as an identifier: gradus 129, examples 29, inferentia 26, norma 2).
 - The hint (`Hex`, `Bin`, `Oct`, `Be`, `Le`, `Code`) is a compile-time identifier that selects the conversion row. It is not part of the target type and it is not a keyword. The set is exactly those six (there is no `Radix` hint; `Bits` retired, see below). Hint spellings are the same short English identifiers in every locale; the word `thông_qua` itself is per-locale (`thông_qua` in en and la).
@@ -2636,18 +2635,18 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 The hint selects the conversion row. `Hex` / `Bin` / `Oct` / `Be` / `Le` / `Code` are convert hints in the `thông_qua` clause, not keywords and not new `baseType` productions. For ascii output, `Hex` / `Bin` / `Oct` select the lowercase fixed-width digit pack; the hint is not part of type identity. Target support is not a grammar production (see Target Support).
 
 - `"ff" ↦ i32 thông_qua Hex` — shipped; text parse at radix 16 (`Bin` = 2, `Oct` = 8). Hex/Bin/Oct text parse is unchanged by endian hints.
-- `lista<b8>[lo‥hi] ↦ W thông_qua Be` / `… ↦ W thông_qua Le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `thông_qua Be` / `thông_qua Le` stays rejected. A short window fails (no pad).
-- `lista<b8>[lo‥hi] ↦ f32 thông_qua Be|Le` / `… ↦ f64 thông_qua Be|Le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `thông_qua Be` / `thông_qua Le` mandatory).
+- `lista<b8>[lo ‥ hi] ↦ W thông_qua Be` / `… ↦ W thông_qua Le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `thông_qua Be` / `thông_qua Le` stays rejected. A short window fails (no pad).
+- `lista<b8>[lo ‥ hi] ↦ f32 thông_qua Be|Le` / `… ↦ f64 thông_qua Be|Le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `thông_qua Be` / `thông_qua Le` mandatory).
 - `lista<b8> ↦ tensor<E, [d1, …, dk]> thông_qua Le` / `… thông_qua Be` — bulk faithful reinterpretation of a byte string as a typed tensor (shipped on the checker and the MIR runner). The source is `lista<b8>` or the bounded `lista<b8, kích_thước N>`; each target extent is a literal or a run-time size read from an in-scope binding (`size n`, la `kích_thước n`); `E` is `u8` / `i8` / `i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`, or a genus with a fixed byte layout (a record row, below). The `thông_qua Le` / `thông_qua Be` hint is required for every element wider than 8 bits (no hint, or any other hint, is `SEM016` `list_b8_to_tensor_unspecified`; an element outside the set is `list_b8_to_tensor_element_unsupported`) and is forbidden on an 8-bit element (`u8`, `i8`), which has no byte order (a clause written on one is `SEM016` `bits_via_clause_not_allowed`). Element `i` occupies bytes `[i·w, (i+1)·w)` for element width `w`, in row-major order (last index fastest), read in the byte order of the hint. It is pure bit reinterpretation with no numeric conversion: NaN payloads, `-0.0` and subnormals survive exactly, as in the scalar window rows. The byte length must be exactly `product(shape) · w`, with no truncation and no padding; a mismatch is a recoverable error (`bắt`, `⊥` and `⇥` apply, and outside `main` a bare `↦` needs a handler), and a compile error (`SEM016` `list_b8_to_tensor_length_mismatch`) when the source length is statically known (a `|...|` literal or a constant window). A run-time extent (`tensor<f32, [2, size n]>`, with `n` an in-scope binding) is checked when the conversion runs: the byte length must equal `product(shape) · w` for the extent values at that point, with the same recoverable error on a mismatch as for literal extents. On Rust a `size` parameter or an expression extent (`size (n - 1)`) is still declined by name (`rust_list_b8_to_tensor_runtime_extent_unsupported`); read a local binding instead. The reverse is the whole-tensor byte encode, `tensor<E, shape> ↦ lista<b8> thông_qua Be|Le`: every element, in row-major order, becomes its `E`-width bytes in the byte order of the hint, so the byte count is the element count times the width and a round trip returns the tensor (shipped on the MIR runner and Rust; Go, TypeScript, Swift and several MIR targets decline it by name). The list form `lista<E> ↦ lista<b8> thông_qua Be|Le` below is its list counterpart. A genus element (`tensor<Block, [n]>`, where `Block` is a non-generic genus whose fields all have a fixed size: sized numerics, register vectors and fixed-size `lista<…, kích_thước N>`; a nested genus, text or a nullable field has no fixed layout) is a record row: it takes `thông_qua Le` only, because the row's byte image is the little-endian layout of its fields (`thông_qua Be` is `SEM016` `list_b8_to_tensor_record_big_endian`, and no hint is `list_b8_to_tensor_unspecified`). The row width comes from that layout, so the byte length must be a whole number of rows and exactly `product(shape) · row width`; the checker cannot see the layout, so every length mismatch is a recoverable run-time failure with a stable issue (`runner_list_b8_to_tensor_record_truncated`, `…_trailing_bytes`, `…_misaligned`, `…_overflow`), and a genus with no fixed layout is refused by name (`list_b8_to_tensor_record_layout_refused`). The runner keeps the rows as the bytes and decodes one only when an element is read; a field store through an element (`t[[i]].f ← v`, also `↑`/`↓`) decodes the row, changes the field and stores the whole element back into the tensor, so the write is never lost. Worked example: `|00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40| ↦ tensor<f32, [2, 3]> thông_qua Le` prints `[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]`, and `|01 02 03 04| ↦ tensor<u16, [2]> thông_qua Be` prints `[258, 772]` where `thông_qua Le` prints `[513, 1027]`.
 - `lista<bN> ↦ lista<E>` / `lista<E> ↦ lista<bN>` — bulk conversion between a raw-bits list and a numeric list (a `thông_qua Le` / `thông_qua Be` clause exactly when the bit width changes, and never when it stays the same). A same-width conversion (`lista<b8> ↦ lista<u8>`, `lista<b16> ↦ lista<u16>`, the signed twins, and back) takes no clause at any width, and a clause written on one is `SEM016` `bits_via_clause_not_allowed`. A width change (`lista<b8> ↦ lista<u16>`, `lista<u16> ↦ lista<b8>`, `lista<b8> ↦ lista<b16>`, `lista<b8> ↦ lista<f32>`) requires the clause (`SEM016` `bits_via_clause_required`): each source element is written as width/8 bytes in the byte order of the clause and the byte stream is regrouped at the target width, so `lista<b8> ↦ lista<u16> thông_qua Le` of `[1, 2, 3, 4]` is `[513, 1027]` and `thông_qua Be` is `[258, 772]`. A byte total that is not a whole number of target elements is a recoverable run-time error (`bits list length mismatch`). Shipped on the checker and the MIR runner; every emitter refuses the width-changing form by name. The `lista<b8> ↦ tensor<E, [shape]>` row above follows the same rule (no clause on an 8-bit element).
 - `thông_qua Bits` — **retired**. A bit pattern is a `bN` value (`b8`, `b16`, `b32`, `b64`), and the one rule is: from a number, `↦` converts the value; from bits, `↦` to a same-width type reads those bits as that type. A float to its pattern is `x ↦ b32` (b16 for f16 and bf16, b64 for f64); a pattern to a float is `p ↦ f32`; a number that holds a pattern says so in one step, `u16 ↦ b16 ↦ f16`. `n ↦ f32` on a `u32` stays the value conversion. Every `thông_qua Bits` spelling is `SEM016` (`conversio_via_bits_retired`), whose help names the `↦ bN` replacement.
-- `W ↦ lista<b8, kích_thước N> thông_qua Be` / `… ↦ lista<b8, kích_thước N> thông_qua Le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, kích_thước N>` whose `N` equals the source element's byte width. The `thông_qua Le` / `thông_qua Be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, kích_thước 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, kích_thước N>`. Register targets take the clause today: `v ↦ lista<b8, kích_thước 16> thông_qua Le`, `corpus[0‥16] ↦ vector<u32, kích_thước 4> thông_qua Be`.
+- `W ↦ lista<b8, kích_thước N> thông_qua Be` / `… ↦ lista<b8, kích_thước N> thông_qua Le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, kích_thước N>` whose `N` equals the source element's byte width. The `thông_qua Le` / `thông_qua Be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, kích_thước 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, kích_thước N>`. Register targets take the clause today: `v ↦ lista<b8, kích_thước 16> thông_qua Le`, `corpus[0 ‥ 16] ↦ vector<u32, kích_thước 4> thông_qua Be`.
 - `'A' ↦ u32 thông_qua Code` — shipped; the code point as a `u32` (`u32` holds every code point, as Rust's `char as u32`); the source must be `littera`. `65 ↦ littera thông_qua Code` — shipped; builds the character for that code point, failing above U+10FFFF and on a surrogate. `Code` is a `thông_qua` hint like `Hex`/`Le`; any other hint on these targets, or a source/target type other than `littera`/`u32`, is `SEM016` (`code_hint_pair_mismatch`).
 - `n ↦ textus` / `n ↦ ascii` / `n ↦ littera` — a number's digits (D10.6): `7 ↦ textus` = `"7"`, `7 ↦ ascii` = `"7"`, `7 ↦ littera` = `'7'`; `littera` fails outside 0–9 (`42 ↦ littera` fails, two letters).
 - `littera ↦ numerus` — parses the digit, failing otherwise (as `"22" ↦ numerus` parses).
 - `littera ↦ textus` — the one-letter string; never fails.
 - `textus ↦ littera` — the only letter; fails unless the text is exactly one letter.
-- `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i‥i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo‥hi] ↦ W thông_qua Be`).
+- `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i ‥ i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo ‥ hi] ↦ W thông_qua Be`).
 
 Explicit integer narrowing is magnitude-checked on every backend:
 `n ↦ u8` converts a value that fits unchanged, and a value out of the
@@ -2656,7 +2655,7 @@ error channel, or the `⊥` default when one is written. Into `môđun<W>` and
 `saturatus<W>` targets `↦` reduces or clamps and cannot fail. Use `môđun<W>`
 for wrapping arithmetic.
 
-**Interval clamp (`↦ lo‥hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0‥10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0…10` is 10 (`…` includes it), `wide ↦ 10…50` clamps one `intervallum` value into another range, and a stored `intervallum` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `thông_qua` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `qua` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
+**Interval clamp (`↦ lo ‥ hi`).** When the target of `↦` is a range instead of a type, the conversion clamps a number into that interval: `15 ↦ 0 ‥ 10` is 9 (the half-open `‥` excludes its end), `15 ↦ 0 … 10` is 10 (`…` includes it), `wide ↦ 10 … 50` clamps one `range` value into another range, and a stored `range` value is a legal target too (`x ↦ fines`). The grammar production is `conversio_expr := '↦' (type_annotation | interval_target) via_clause? inline_default?` with `interval_target := range_expr`. The parser reads the operand as an interval, not a type, when it opens with a number literal or a non-type identifier; a capitalized name, a known type word, or a qualified `ns.Type` stays a type. A clamp is total, so it takes no `thông_qua` hint (`conversio_via_target_takes_no_hint`), no `⊥` default (`intervallum_clamp_recovery_unsupported`) and no `qua` step (`intervallum_value_step_unsupported`); these are semantic rejections of a shape the grammar still admits.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `hằng numerus n ← "abc" ↦ numerus ⊥ 0`,
@@ -2849,22 +2848,22 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "§".
 "Salve, §!"[7]
 # Produces "hello".
-"hello world"[0‥5]
+"hello world"[0 ‥ 5]
 # Produces "hello world".
 "hello world"[0 usque 10]
 # Produces "ace".
-"abcdef"[0‥6 per 2]
+"abcdef"[0 ‥ 6 per 2]
 ```
 
 Text slices accept the full range form, including `qua`.
 
 For `lista<T>`, bracket indexing is a single element or an exclusive window.
-A single-element index must be one integer. A window `xs[lo‥hi]` takes the full
+A single-element index must be one integer. A window `xs[lo ‥ hi]` takes the full
 range form (`‥`, `…`, and `qua`), and the window is a **new list of the same
 elements**: the copy is shallow, so reference-type elements are shared and
-`sao_chép` is not read as deep. The range must lie fully inside `0‥length` and run
+`sao_chép` is not read as deep. The range must lie fully inside `0 ‥ length` and run
 forward; otherwise the run dies. An empty window at a valid position
-(`xs[0‥0]`, `xs[n‥n]`) is `[]`.
+(`xs[0 ‥ 0]`, `xs[n ‥ n]`) is `[]`.
 
 ```fab
 # Element at position i.
@@ -2872,7 +2871,7 @@ xs[i]
 # Write element at position i.
 xs[i] ← v
 # Exclusive window → a new lista<T>. Fully in bounds or the run dies.
-xs[lo‥hi]
+xs[lo ‥ hi]
 ```
 
 The copy-out methods report on the error channel instead of trimming:
@@ -2913,17 +2912,17 @@ For a `lista<b8>` byte string, bracket indexing is a byte or an exclusive window
 # One byte → u8. O(1). Traps on out-of-bounds.
 buf[i]
 # Exclusive window → lista<b8>. Fully in bounds or fail (no short slice, no pad).
-buf[lo‥hi]
+buf[lo ‥ hi]
 ```
 
 The index must be an integer or a range. A compile-time-provable out-of-range
-index on a `|...|` literal (`|ra gọi be ef|[0‥5]`) is a structured reject.
+index on a `|...|` literal (`|ra gọi be ef|[0 ‥ 5]`) is a structured reject.
 Runtime out-of-bounds traps — the same trapping model as
-lista bracket access, not textus short-slice. A lista `[lo‥hi]` is a live window
+lista bracket access, not textus short-slice. A lista `[lo ‥ hi]` is a live window
 (a new list of the same elements), fully in bounds or the run dies.
 
 A `lista<b8>` is the endian host. Parse byte windows on the buffer
-(`buf[lo‥hi] ↦ W thông_qua Be|Le`). Cross to a numeric list once, for element work,
+(`buf[lo ‥ hi] ↦ W thông_qua Be|Le`). Cross to a numeric list once, for element work,
 via `lista<b8> ↦ lista<u8>` (representation change only; other element
 types fail closed). The reverse `lista<u8> ↦ lista<b8>` is live. Do not
 detour through `valor`. Lists stay for element work, not endian windows.
@@ -3282,10 +3281,11 @@ map key is `tabula_key_not_hashable`; a non-hashable set element is
 - `làm { ... }` is the explicit `do` block and executes its body once.
 - `làm { ... } trong_khi condition` is the post-test loop form; postfix `trong_khi` attaches only to `làm`, not arbitrary preceding blocks.
 - `bắt` is an attachment shared by several structured forms, not a semantic mode owned by `làm`. A plain `làm` is often used when an otherwise unattached block needs a local handler: `làm { ... } bắt err { ... }`.
-- The modifier slot directly after `làm` holds `tất_cả` (en `do all`) or `thiết_bị` (en `do device`), never both: a second modifier word is `PARSE020 fac_modifier_redundant`. Both words are contextual and claimed only in this slot, so `let int device ← 1` stays legal.
+- The modifier slot directly after `làm` holds at most one of `tất_cả` (en `do all`), `thiết_bị` (en `do device`), or `đủ_điều_kiện` (en `do eligible`). Any second modifier, including a repeat, is `PARSE020 fac_modifier_redundant`; compose through nesting. These words are contextual and claimed only in this slot, so `let int eligible ← 1` stays legal.
+- `làm đủ_điều_kiện` grants device-eligibility permission during active execution of its body and synchronous callees. It retains regular `làm` fault timing and restores surrounding permission on exit. In a trailing-`trong_khi` loop, only the body has this permission: the condition uses surrounding permission, and each iteration enters the body anew. Closure creation captures no permission; a closure body containing its own `làm đủ_điều_kiện` activates permission when executed.
 - In runner/device execution, `làm tất_cả { ... } bắt err { ... }` defers per-call delivery of recoverable errors from dispatched failable kernels to that handled block's owning handler. A host read that synchronizes device data can deliver an error before block exit; generated checks and block/loop delivery points can also observe it. This is not universal fault capture: fatal device faults are not made catchable, and other executors do not use the runner's device-delivery markers.
 - With a `trong_khi` tail, delivery occurs per iteration. Because the `bắt` on `làm tất_cả { ... } bắt ... trong_khi condition` wraps the whole loop, a delivered error handled there exits that loop; a handler inside an outer `trong_khi` loop can instead let the outer loop continue.
-- `làm thiết_bị { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `làm tất_cả` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `trong_khi` / `lặp khoảng` loops are unchanged. Captures are classified by writes (a captured `vào` scalar or genus is device state). The block's own `bắt` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `trong_khi` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `làm thiết_bị` (`fac_machina_nested`), a `trả` / `dừng` / `tiếp` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `sợi` loop or `rút_gọn` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device (`nucleum_region_device_read_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `làm tất_cả`, so every device route is unchanged.
+- `làm thiết_bị { ... }` (en `do device`) is a checked device-resident region. Its defined model is the surface of a private kernel-of-kernels function called once under `làm tất_cả` (gpu-reset rule 12.7: a kernel body may be split into sequential launches at whole-grid dependencies); V0 checks this model but does not synthesize that expansion. Inside the block the existing kernel legality applies to everything between launches: a host call is `nucleum_host_call`, a host effect `nucleum_host_effect`, a host-typed capture `nucleum_host_type`, a handler `nucleum_recovery`, and ordinary `trong_khi` / `lặp khoảng` loops are unchanged. A `trong_khi` loop condition inside the region may depend on device state: the CPU device admits this device-side control, while targets without it report `nucleum_loop_control_not_built`. Captures are classified by writes (a captured `vào` scalar or genus is device state). The block's own `bắt` stays outside it and receives recoverable kernel errors through the handled-block delivery mechanism, which may observe them before block exit; a `trong_khi` tail keeps host loop control with per-iteration delivery. These are refused by name: a nested `làm thiết_bị` (`fac_machina_nested`), a `trả` / `dừng` / `tiếp` leaving the block (`nucleum_block_exit_crosses_boundary`), a direct `sợi` loop or `rút_gọn` outside any kernel call (`nucleum_region_lane_loop_not_built`), a tensor allocation inside (`nucleum_region_alloc_not_built`), and a condition, bound, scalar store or kernel scalar argument that reads a value computed on the device other than a `trong_khi` condition (`nucleum_region_device_read_not_built`), or a device-dependent `trong_khi` condition on a target without device-side loop control (`nucleum_loop_control_not_built`). `faber check --device` prints each region's inputs, in-outs, launches per iteration and its host-sync count. In V0 the region is checked, not compiled differently: it lowers exactly as `làm tất_cả`, so every device route is unchanged.
 
 ---
 
@@ -3299,7 +3299,7 @@ typing, and lowering work is complete; each row records that state.
 | --------- | ----- |
 | Superscript powers `x²`, `r⁻¹` | planned goal; the lexer rejects the superscript digits (`LEX004`) |
 | Multi-subject `phân_tích` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
-| Run-time capacities and extents (`[H, W]`, `_`) | admitted (FLD K14); today every extent and capacity is a compile-time value |
+| Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
 
 ---
 

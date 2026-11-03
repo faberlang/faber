@@ -151,13 +151,24 @@ fn a_ref_text_parameter_is_the_identity_pointer() {
 
 #[test]
 fn access_control_annotations_are_ignored() {
-    // `@ private` / `@ internal` are access control with no runtime effect;
-    // any other annotation can change meaning and stays rejected.
+    // Visibility metadata has no runtime effect; other annotation families stay refused.
     let code = emitted(
         "class Counter {\n    @ private\n    mut int total = 0\n    @ internal\n    fn add(int value) → void {\n        self.total ← self.total + value\n    }\n}\nmain {\n    print \"ok\"\n}",
     );
     assert!(code.contains("struct g_Counter"), "{code}");
     assert!(code.contains("m_total"), "{code}");
+}
+
+#[test]
+fn export_annotations_are_ignored_in_standalone_emission() {
+    for annotation in ["@ public", "@ public { }"] {
+        let code = emitted(&format!(
+            "{annotation}\nfn top() → int {{\n    return 1\n}}\nmain {{\n    print top()\n}}"
+        ));
+        // An export marker alone must not select package linkage.
+        assert!(code.contains("static int64_t f_top(void);"), "{code}");
+        assert!(code.contains("f_top()"), "{code}");
+    }
 }
 
 #[test]

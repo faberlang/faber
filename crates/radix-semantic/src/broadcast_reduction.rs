@@ -1,28 +1,42 @@
-//! Broadcast cotangent reduction query.
+//! Semantic entry point for broadcast-cotangent reduction axes.
 //!
-//! When an elementwise tensor op broadcasts (e.g. `tensor<f32, [N]> +
-//! tensor<f32, [1]>`), the forward pass stretches size-1 dimensions. The
-//! backward pass must reduce the cotangent from the broadcast result shape
-//! back to each operand's original shape. This module provides the shared
-//! read-only query that computes which axes need sum-reduction.
+//! The algorithm belongs to [`radix_types::compute_cotangent_reduction_axes`]; this wrapper
+//! exposes the same query beside semantic broadcast unification without duplicating its rules.
+//! It reads two shape terms from one type table's index arena and returns operand-local axes,
+//! or `None` when the dimension comparison fails. Leading rank-extension axes are not returned:
+//! reverse-mode consumers must handle their reduction/removal separately.
 //!
-//! The algorithm mirrors [`super::IndexUnifier::unify_broadcast`] trailing
-//! alignment: left-pad the shorter shape with literal `1` dims, then mark
-//! every axis where the operand has literal `1` and the result does not.
+//! Inputs must use valid, acyclic arena terms. The query allocates vectors but does not mutate
+//! the arena, emit diagnostics, perform I/O or execute a reduction. It is a structural comparison,
+//! not forward typechecking or a general validator of a proposed result shape.
 
 use super::{IndexId, TypeTable};
 
-/// Compute which axes need sum-reduction when reducing a broadcast result
-/// cotangent back to an operand's original shape.
+/// Return existing operand axes stretched by broadcasting and needing cotangent sum-reduction.
 ///
-/// Re-exported from `radix-types` — see [`radix_types::compute_cotangent_reduction_axes`].
+/// Delegates to [`radix_types::compute_cotangent_reduction_axes`]. Both shape IDs and all terms
+/// reachable from them must belong to `types`. Tuple elements are dimensions; a non-tuple term
+/// is a rank-one shape, except `IndexExpr::Unspecified`, which contributes no dimensions.
+/// An empty tuple also has rank zero.
 ///
-/// Returns `None` if the shapes are not broadcast-compatible (defense-in-
-/// depth — the forward typecheck already guarantees compatibility).
-/// Returns `Some(axes)` where `axes` is a (possibly empty) list of axis
-/// indices in **operand-local** space (0-indexed from operand's own rank,
-/// not the padded rank). An empty list means no reduction is needed
-/// (same-shape or operand shape equals result shape after alignment).
+/// Shapes align on the right, treating missing leading dimensions as literal ones. Only a stored
+/// literal `1` is recognized as expandable; other dimensions must satisfy the table's structural
+/// index equality. The query neither solves symbolic constraints nor evaluates arithmetic to
+/// discover a dimension equal to one. `None` means that this comparison failed, including a
+/// non-one operand dimension opposite a result dimension of one. Result-rank validity is an
+/// upstream obligation, not an additional check made by this wrapper.
+///
+/// `Some(axes)` contains ascending, zero-based indices in the operand's **unpadded** shape.
+/// Leading dimensions introduced solely by padding are omitted, so an empty vector means only
+/// that no existing operand axis stretched. For example, operand `[M]` and result `[N, M]`
+/// yield an empty vector even though a backward pass must still remove the leading result axis.
+/// Consumers must account separately for rank extension, including when returned axes are nonempty.
+/// No cotangent values or reduced tensor types are constructed here.
+///
+/// # Panics
+///
+/// Panics if a visited index ID is outside the table's index arena. Compared term graphs must
+/// be acyclic; malformed arenas are not converted to `None`.
 #[must_use]
 pub fn compute_cotangent_reduction_axes(
     operand_shape: IndexId,

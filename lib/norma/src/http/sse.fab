@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # http/sse.fab — Server-Sent Events codec
 #
 # Public import: import from "norma:http/sse" sse
@@ -156,9 +155,7 @@ fn line_end(string s, int start) → int {
 fn after_line(string s, int line_end) → int {
     if line_end ≥ s.length() then return s.length()
     if (s.slice(line_end, line_end + 1) ⊥ "") ≡ "\r" {
-        if line_end + 1 ≺ s.length() and (s.slice(line_end + 1, line_end + 2) ⊥ "") ≡ "\n" {
-            return line_end + 2
-        }
+        if line_end + 1 ≺ s.length() and (s.slice(line_end + 1, line_end + 2) ⊥ "") ≡ "\n" then return line_end + 2
         return line_end + 1
     }
     return line_end + 1

@@ -170,6 +170,46 @@ fn label() → string {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `main.fab` and `mod.fab` in the source root both derive the empty module
+/// identity, and the graph keys nodes by that identity: without the refusal,
+/// whichever file sorts later replaces the other's node and the entry's code
+/// silently drops from every artifact. The package must be refused by name.
+#[test]
+fn analyze_package_refuses_entry_and_root_mod_identity_collision() {
+    let dir = temp_root("entry-mod-collision");
+    let entry = dir.join("main.fab");
+    // `./mod` resolves to mod.fab, whose stem names its containing module: it
+    // derives the same empty identity as the entry and would replace the
+    // entry's node in the graph keyed by that identity.
+    fs::write(
+        &entry,
+        "import from \"./mod\" thing\n\nmain {\n  print thing.label()\n}\n",
+    )
+    .expect("write entry");
+    fs::write(
+        dir.join("mod.fab"),
+        "@ public\nfn label() → string { return \"ok\" }\n",
+    )
+    .expect("write module");
+    let Err(diagnostics) = analyze_package(&Config::default(), &entry, &test_seams()) else {
+        panic!(
+            "entry main.fab and root mod.fab share one module identity; package must be refused"
+        );
+    };
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.issue() == Some("package_module_name_collision")
+                && diagnostic
+                    .args
+                    .contains(&radix_module::diagnostics::DiagnosticArg::new(
+                        "module", "__init__",
+                    ))
+        }),
+        "expected a package_module_name_collision on the empty identity, got {diagnostics:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// The loader mints provider carriage for every resolved import edge
 /// (ARCH-U4): the entry unit's view carries the local sibling under its
 /// import-path spelling. The package declares its reader locale because the

@@ -653,9 +653,9 @@ functio relu(f32 value) → f32 {
 }
 
 #[test]
-fn explicit_f64_conversion_of_a_float_constant_still_requires_f64() {
-    // K15b guard: only an *untyped* constant is width-free. A conversion to
-    // a sized float carries that float's width.
+fn f64_conversion_and_integer_true_division_are_legal_but_target_specific() {
+    // Only an untyped constant is width-free. A conversion to a sized float
+    // carries that float's width; the target decides whether it can carry f64.
     let fixture = analyze_source(
         r"
 @ nucleum
@@ -663,24 +663,40 @@ fn explicit_f64_conversion_of_a_float_constant_still_requires_f64() {
 functio widen(f32 value) → f64 {
     redde value ↦ f64
 }
+
+@ nucleum
+@ publica
+functio divide(i32 numerator, i32 denominator) → f64 {
+    redde numerator ÷ denominator
+}
 ",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_f64")),
-        "f64 is a check error: {:?}",
+        fixture.is_ok(),
+        "f64 conversion and true division are legal in kernels: {:?}",
         fixture.diagnostics
     );
-    assert_eq!(
-        issue_arg(&fixture, "nucleum_f64", "width"),
-        Some("f64"),
-        "{:?}",
-        fixture.diagnostics
-    );
-    let report = target_row(&fixture, "widen", Target::MirMetal);
-    assert!(!report.admitted, "f64 must still be rejected on Metal");
+    for name in ["widen", "divide"] {
+        for target in Target::DEVICE_TARGETS {
+            let report = target_row(&fixture, name, target);
+            assert!(
+                !report.admitted,
+                "{name} on {target:?}: {:?}",
+                report.failures
+            );
+            assert!(
+                report.failures.iter().any(|failure| matches!(
+                    failure,
+                    KernelRequirementFailure::UnsupportedFloatWidth {
+                        width: NumericWidth::F64,
+                        ..
+                    }
+                )),
+                "{name} on {target:?}: {:?}",
+                report.failures
+            );
+        }
+    }
 }
 
 #[test]
@@ -750,7 +766,7 @@ fn productum(f32 x) → f32 {
 }
 
 #[test]
-fn explicit_f64_array_literal_still_requires_f64() {
+fn explicit_f64_array_literal_is_legal_but_refused_by_portable_targets() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -762,20 +778,25 @@ fn wide(f64 x) → f64 {
 ",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_f64")),
-        "f64 is a check error: {:?}",
+        fixture.is_ok(),
+        "f64 is legal in kernels: {:?}",
         fixture.diagnostics
     );
-    assert_eq!(
-        issue_arg(&fixture, "nucleum_f64", "width"),
-        Some("f64"),
-        "{:?}",
-        fixture.diagnostics
-    );
-    assert!(!target_row(&fixture, "wide", Target::MirMetal).admitted);
+    for target in Target::DEVICE_TARGETS {
+        let report = target_row(&fixture, "wide", target);
+        assert!(!report.admitted, "{target:?} has no native f64 lane");
+        assert!(
+            report.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::UnsupportedFloatWidth {
+                    width: NumericWidth::F64,
+                    ..
+                }
+            )),
+            "{target:?}: {:?}",
+            report.failures
+        );
+    }
 }
 
 #[test]
@@ -1161,7 +1182,7 @@ main {}
 }
 
 #[test]
-fn f64_kernel_values_are_still_check_errors() {
+fn f64_kernel_values_are_legal_but_refused_by_the_portable_device_rows() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -1172,12 +1193,26 @@ fn k(f64 x) → f64 {
 main {}
 ",
     );
-    assert_eq!(
-        issue_arg(&fixture, "nucleum_f64", "width"),
-        Some("f64"),
-        "{:?}",
+    assert!(
+        fixture.is_ok(),
+        "f64 is legal in kernels: {:?}",
         fixture.diagnostics
     );
+    for target in Target::DEVICE_TARGETS {
+        let report = target_row(&fixture, "k", target);
+        assert!(!report.admitted, "{target:?}: {:?}", report.failures);
+        assert!(
+            report.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::UnsupportedFloatWidth {
+                    width: NumericWidth::F64,
+                    ..
+                }
+            )),
+            "{target:?}: {:?}",
+            report.failures
+        );
+    }
 }
 
 #[test]

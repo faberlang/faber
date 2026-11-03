@@ -1,15 +1,18 @@
-//! Per-function cyclomatic-complexity analysis over typed HIR.
+//! Advisory per-function cyclomatic complexity over HIR structure.
 //!
-//! Score = 1 (base) + decision points, per declared function with a body.
-//! The counting rules are the contract in
-//! `docs/archived/complexity-diagnostics/goal.md` §Proposal; the row-per-row
-//! tests in `complexity_test.rs` pin every row. Closures are not declared
-//! functions: their bodies fold into the enclosing function's score (the
-//! HIR walk does not stop at `Clausura` boundaries).
+//! A function with a body scores one plus its decision points; `DecisionPointCounter` defines the
+//! counted forms and `complexity_test.rs` pins their scores. Closure bodies contribute to the
+//! enclosing function, not separate findings. All visited branches and statements count, including
+//! unreachable ones; calls do not pull in callee bodies. This is a structural metric, not a CFG or
+//! performance estimate, and it does not inspect target capabilities or the type arena.
 //!
-//! The pass is target-independent (reads only HIR) and warn-only: findings
-//! are [`SemanticErrorKind::Warning`] and cannot fail compilation unless the
-//! caller's deny policy promotes them.
+//! The semantic coordinator invokes `complexity` under its lint policy after the post-typecheck
+//! checks, choosing separate ordinary and kernel budgets. It measures the HIR left by preceding
+//! rewrites, not the original AST. Input HIR and its interner are read-only; output is an ordered
+//! list of warning diagnostics, with no side table or HIR rewrite. Only a strictly exceeded budget
+//! warns. Warning promotion belongs to the caller; these findings do not gate kernel admission.
+//! Direct queries need only structurally valid HIR, not completed typecheck. No files are read and
+//! no tools are run.
 
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
@@ -19,24 +22,33 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span};
 
+// Stable diagnostic issue used alongside the warning kind and named score/budget arguments.
 const ISSUE_COMPLEXITY_BUDGET_EXCEEDED: &str = "complexity_budget_exceeded";
 
-/// Baked per-function complexity budget, fixed by the CC-U4 census (CC-U5):
-/// `docs/archived/complexity-diagnostics/census-report.md` recommends 12 —
-/// the nearest candidate to the measured pooled p95 = 11, firing on the top
-/// 4.4% of the 2393 scored functions.
+/// Default advisory budget for an ordinary declared function.
+///
+/// A score of twelve is allowed; a larger score warns. The coordinator uses this value when no
+/// ordinary-function budget is configured. Calling `complexity` directly supplies its own budget.
 pub const DEFAULT_COMPLEXITY_BUDGET: u32 = 12;
 
-/// Baked complexity budget for `@ nucleum` kernel entries
-/// ([`HirFunction::is_kernel`]): the same as [`DEFAULT_COMPLEXITY_BUDGET`]
-/// (operator, 2026-10-23). The earlier 2 came from the CC-U4 census when
-/// every measured kernel was trivial (all 84 scored ≤ 2), and ordinary
-/// numerical helpers such as a `minmod` with one `si` and one select tripped
-/// it. Advisory-only: it warns, it never gates kernel admission.
+/// Default advisory budget for functions marked `HirFunction::is_kernel`.
+///
+/// Equal to the ordinary default so small numerical helpers are not warned about solely for being
+/// kernels. The separate constant lets the coordinator select kernel policy independently; this is
+/// not a kernel-legality or device-admission limit.
 pub const DEFAULT_KERNEL_COMPLEXITY_BUDGET: u32 = DEFAULT_COMPLEXITY_BUDGET;
 
-/// Cyclomatic score of one declared function, or `None` when it has no body
-/// (bodyless interface methods are skipped, not scored).
+/// Return one plus the structural decision count, or `None` for a bodyless function.
+///
+/// An empty body scores one. Nested closures are traversed and add to this score. Unlike
+/// `complexity`, this helper applies no synthetic-ID or item-kind filter and needs no interner.
+/// Types are not inspected, and the input is not mutated. The body walk includes local initializers
+/// and the tail expression; metadata on the function signature contributes no decision points.
+///
+/// # Panics
+///
+/// Score accumulation uses ordinary `u32` arithmetic. A body whose count or final base-point
+/// addition overflows can panic with overflow checks enabled; scores are not saturated.
 #[must_use]
 pub fn function_complexity(func: &HirFunction) -> Option<u32> {
     func.body
@@ -44,13 +56,18 @@ pub fn function_complexity(func: &HirFunction) -> Option<u32> {
         .map(|body| 1 + block_decision_points(body))
 }
 
+/// Count decisions without the function's base point, including the block's tail expression.
 fn block_decision_points(block: &HirBlock) -> u32 {
     let mut counter = DecisionPointCounter(0);
     walk_block(&mut counter, block);
     counter.0
 }
 
-/// Decision-point counter over one function body.
+/// Structural counter whose shared HIR walk deliberately crosses closure boundaries.
+///
+/// Count at the parent before walking children: the construct and decisions nested in its operands
+/// are separate contributions. Match arms do not each add a point. Unlisted parent forms add
+/// nothing themselves but still expose decisions in their children through the shared walker.
 struct DecisionPointCounter(u32);
 
 impl HirVisitor for DecisionPointCounter {
@@ -76,7 +93,7 @@ impl HirVisitor for DecisionPointCounter {
             HirExpressionKind::Binary(HirBinOp::And | HirBinOp::Or | HirBinOp::Coalesce, _, _) => {
                 self.0 += 1;
             }
-            // Body-carrying folds/selections: +1 each.
+            // A reduction's optional body and identity are independent decision contributions.
             HirExpressionKind::Reduction { body, identity, .. } => {
                 self.0 += u32::from(body.is_some()) + u32::from(identity.is_some());
             }
@@ -99,16 +116,23 @@ impl HirVisitor for DecisionPointCounter {
     }
 }
 
-/// Warn once per declared function whose score exceeds its applicable
-/// budget: `budget` for ordinary functions, `kernel_budget` for
-/// `@ nucleum` kernel entries ([`HirFunction::is_kernel`]). The kernel
-/// budget is advisory-only (warn, never admission); its findings carry a
-/// `kernel` named arg and report the kernel budget in `budget`.
+/// Return one warning per considered function whose score strictly exceeds its selected budget.
 ///
-/// Scores top-level functions and struct methods (both carry a
-/// [`HirFunction`]); bodyless interface methods and compiler-synthesized
-/// items (HIR-synthetic def ids, ≥ [`radix_types::HIR_SYNTHETIC_DEF_ID_BASE`],
-/// e.g. lifted AIR closures) are skipped.
+/// Supply the HIR's interner so diagnostic function names resolve in the correct symbol namespace.
+/// Top-level functions with HIR-synthetic IDs are skipped; struct methods are considered without
+/// that ID filter. Other item kinds, the module entry, and bodyless functions produce no findings.
+/// Findings follow item order, then method order within each struct, and use declaration spans.
+///
+/// `budget` applies to ordinary functions and `kernel_budget` to `is_kernel` functions. A zero
+/// budget warns for every considered body, including an empty one. Findings carry `issue`,
+/// `function`, `score`, and the selected `budget`; kernel findings additionally carry
+/// `kernel=true`. An empty vector means no considered body exceeded its budget, not that every body
+/// was analyzed. The pass only returns warnings and never mutates input or promotes them to errors.
+///
+/// # Panics
+///
+/// May panic if an over-budget function's name is outside `interner`, or if its score overflows
+/// as described by `function_complexity`. No name lookup occurs for a function within budget.
 #[must_use]
 pub fn complexity(
     hir: &HirModule,

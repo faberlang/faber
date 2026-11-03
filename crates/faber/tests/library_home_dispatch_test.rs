@@ -1,0 +1,229 @@
+//! Library-home dispatch wiring, proven at the process level.
+//!
+//! The unit tests pin the predicates (`Command::library_home_inputs`,
+//! `Command::installs_embedded_library_fallback`); nothing pinned the dispatch
+//! call itself, so deleting `configure_library_home` in `commands/dispatch`
+//! left them green. These cases run the real binary and observe library-home
+//! selection through import resolution: each fixture imports a provider that
+//! exists only in its package's `[paths] library_home`, so a run that ignores
+//! the owning manifest refuses with PKG001 `unknown_library_module`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[path = "support/temp.rs"]
+mod temp;
+use temp::TempDir;
+
+fn faber() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+}
+
+fn write(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent");
+    }
+    fs::write(path, contents).expect("write file");
+}
+
+/// A package whose `[paths] library_home` selects `home`, holding a provider
+/// `mylib` with one public function in `module`.
+fn package_with_provider_module(root: &Path, home: &str, module: &str, function: &str) -> PathBuf {
+    write(
+        &root.join("faber.toml"),
+        &format!(
+            "[package]\nname = \"pkg\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"{home}\"\n"
+        ),
+    );
+    write(
+        &root.join(home).join("mylib/faber.toml"),
+        "[package]\nname = \"mylib\"\n\n[library]\nprovider = \"mylib\"\n\n[paths]\nsource = \"src\"\n",
+    );
+    write(
+        &root
+            .join(home)
+            .join("mylib/src")
+            .join(format!("{module}.fab")),
+        &format!(
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn {function}() → int {{\n    return 1\n}}\n"
+        ),
+    );
+    write(
+        &root.join("src/main.fab"),
+        &format!(
+            "import from \"mylib:{module}\" mylib\n\nmain {{\n    print mylib.{function}()\n}}\n"
+        ),
+    );
+    root.join("src/main.fab")
+}
+
+#[test]
+fn convert_resolves_norma_console_import_and_rechecks_output() {
+    let work = TempDir::new("faber-libhome-convert-norma", "wiring");
+    let source = work.join("main.fab");
+    let original = concat!(
+        "+++\nlocale = \"en\"\n+++\n",
+        "import from \"norma:console\" const print\n\n",
+        "main {\n",
+        "    print(\"hello\")\n",
+        "}\n",
+    );
+    write(&source, original);
+
+    for locale in ["la", "zh-Hans"] {
+        let output = faber()
+            .args(["convert", "--to", locale, "--stdout"])
+            .arg(&source)
+            .current_dir(&*work)
+            .output()
+            .expect("run faber convert");
+        assert!(
+            output.status.success(),
+            "converting a norma:console import to {locale} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
+        assert!(
+            converted.contains("import from \"norma:console\" const print"),
+            "conversion to {locale} must retain the built-in import:\n{converted}"
+        );
+        assert_eq!(fs::read_to_string(&source).expect("read source"), original);
+
+        let converted_path = work.join(format!("converted-{locale}.fab"));
+        write(&converted_path, &converted);
+        let checked = faber()
+            .args(["check", "--no-diagnostics"])
+            .arg(&converted_path)
+            .current_dir(&*work)
+            .output()
+            .expect("check converted file");
+        assert!(
+            checked.status.success(),
+            "converted norma:console source in {locale} must re-check:\n{}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    }
+}
+
+#[test]
+fn convert_resolves_input_manifest_library_home_and_rechecks_output() {
+    let work = TempDir::new("faber-libhome-convert-manifest", "wiring");
+    let source = package_with_provider_module(&work.join("pkg"), "vendor", "alpha", "one");
+
+    let output = faber()
+        .args(["convert", "--to", "la", "--stdout"])
+        .arg(&source)
+        .current_dir(&*work)
+        .output()
+        .expect("run faber convert");
+    assert!(
+        output.status.success(),
+        "conversion ignored the input's [paths] library_home: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
+    assert!(
+        converted.contains("mylib:alpha"),
+        "import was lost:\n{converted}"
+    );
+
+    let converted_path = source
+        .parent()
+        .expect("source directory")
+        .join("converted.fab");
+    write(&converted_path, &converted);
+    let checked = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg(&converted_path)
+        .current_dir(&*work)
+        .output()
+        .expect("check converted file");
+    assert!(
+        checked.status.success(),
+        "converted custom-provider source must re-check:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
+/// `faber format` over several inputs: each file is resolved through its own
+/// package's `[paths] library_home`, not the first input's.
+#[test]
+fn format_gives_each_input_its_own_manifest_library_home() {
+    let work = TempDir::new("faber-libhome-format-multi", "wiring");
+    let first = package_with_provider_module(&work.join("first"), "vendor-a", "alpha", "one");
+    let second = package_with_provider_module(&work.join("second"), "vendor-b", "beta", "two");
+
+    let output = faber()
+        .arg("format")
+        .arg("--write")
+        .arg(&first)
+        .arg(&second)
+        .output()
+        .expect("run faber format");
+
+    // Both packages provide the provider under a different name, so the run
+    // only passes when each file walks to its own manifest: sharing the first
+    // input's home refuses the second file with PKG001.
+    assert!(
+        output.status.success(),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+/// `faber format .` from a package subdirectory: the relative root must reach
+/// the manifest above the working directory.
+#[test]
+fn format_relative_root_reaches_the_owning_manifest() {
+    let work = TempDir::new("faber-libhome-format-relative", "wiring");
+    let source = package_with_provider_module(&work.join("pkg"), "vendor", "alpha", "one");
+    let subdir = source.parent().expect("src dir");
+
+    let output = faber()
+        .arg("format")
+        .arg("--write")
+        .arg(".")
+        .current_dir(subdir)
+        .output()
+        .expect("run faber format");
+
+    // A relative probe that is not absolutized walks ancestors that stop at
+    // the empty path, so the manifest at the package root is never seen and
+    // the import refuses with PKG001.
+    assert!(
+        output.status.success(),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+/// `faber verify` resolves its input's `[paths] library_home`. This case is
+/// the process-level guard on the dispatch wiring: unlike `format`, the
+/// verify handler never re-resolves the home itself, so removing the
+/// `configure_library_home` call from dispatch makes this test fail with
+/// PKG001 while the predicate tests stay green.
+#[test]
+fn verify_resolves_its_inputs_manifest_library_home() {
+    let work = TempDir::new("faber-libhome-verify", "wiring");
+    let source = package_with_provider_module(&work.join("pkg"), "vendor", "alpha", "one");
+
+    // Run from a directory with no governing manifest so only the input path
+    // can select the home; verify reports aspect coverage and exits with the
+    // data-error status either way, so the diagnostic identity is the signal.
+    let output = faber()
+        .arg("verify")
+        .arg(&source)
+        .current_dir(&*work)
+        .output()
+        .expect("run faber verify");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: asserts the PKG001 code is absent, not message text.
+        !stderr.contains("PKG001"),
+        "verify ignored its input's [paths] library_home: {stderr}"
+    );
+}

@@ -10,7 +10,9 @@ import from "norma:text" text
 
 @ public
 fn stringify(value document) → string ⇥ string {
-    if document is none then throw "norma:toml.stringify: TOML has no null"
+    if document is none {
+        throw "norma:toml.stringify: TOML has no null"
+    }
     if document is map<string, value> {
         let map<string, value> fields ↤ document ⊥ empty
         return encode_document(document)
@@ -67,9 +69,7 @@ fn is_bare_key(string key) → bool {
     mut int i ← 0
     while i ≺ key.length() {
         let string c ← key.slice(i, i + 1) ⊥ ""
-        if not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".contains(c) {
-            return false
-        }
+        if not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".contains(c) then return false
         i ← i + 1
     }
     return true
@@ -92,7 +92,9 @@ fn encode_scalar(value node) → string ⇥ string {
         let string wire ↤ node ⊥ ""
         return wire
     }
-    if node is none then throw "norma:toml.stringify: TOML has no null"
+    if node is none {
+        throw "norma:toml.stringify: TOML has no null"
+    }
     do {
         let inf big ↤ node
         return big ↦ string
@@ -105,7 +107,9 @@ fn encode_scalar(value node) → string ⇥ string {
 fn encode_array(list<value> items) → string ⇥ string {
     mut list<string> encoded ← empty
     for from items let item {
-        if item is map<string, value> then throw "norma:toml.stringify: table arrays must be top-level [[tables]]"
+        if item is map<string, value> {
+            throw "norma:toml.stringify: table arrays must be top-level [[tables]]"
+        }
         if item is list<value> {
             let list<value> nested ↤ item ⊥ empty
             encoded.append(encode_array(nested))

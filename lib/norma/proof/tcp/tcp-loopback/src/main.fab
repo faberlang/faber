@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # tcp-loopback: both ends of one plaintext TCP connection in a single program.
 #
 # Routes: caelum:ausculta (listen on port 0), caelum:portus (ephemeral port),
@@ -15,8 +14,11 @@ locale = "en"
 # PEM paths faults NotFound.
 
 import from "norma:net" net
+
 import from "norma:net/listener" listener
+
 import from "norma:net/connection" connection
+
 import from "norma:net/endpoint" endpoint
 
 main {
@@ -69,7 +71,6 @@ main {
     client.close()
     let list<b8> ∪ none eof ← peer.read_bytes(1)
     assert eof is none
-
     peer.close()
     server.close()
 
@@ -86,11 +87,11 @@ main {
     }
     catch err {
         match err {
-            case ConnectionRefused let path {
+            case fault.ConnectionRefused let path {
                 assert path.length() ≻ 0
                 refused ← true
             }
-            default {
+            case _ {
                 assert false panic "connect fault was not ConnectionRefused"
             }
         }
@@ -109,11 +110,11 @@ main {
     }
     catch err {
         match err {
-            case AddrInUse let path {
+            case fault.AddrInUse let path {
                 assert path.length() ≻ 0
                 in_use ← true
             }
-            default {
+            case _ {
                 assert false panic "second listen fault was not AddrInUse"
             }
         }
@@ -132,20 +133,19 @@ main {
     }
     catch err {
         match err {
-            case NotFound let path {
+            case fault.NotFound let path {
                 assert path.length() ≻ 0
                 tls_faulted ← true
             }
-            case InvalidArgument let path {
+            case fault.InvalidArgument let path {
                 assert path.length() ≻ 0
                 tls_faulted ← true
             }
-            default {
+            case _ {
                 assert false panic "listen_tls fault was neither NotFound nor InvalidArgument"
             }
         }
     }
     assert tls_faulted
-
     print "tcp-loopback-ok"
 }

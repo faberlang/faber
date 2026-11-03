@@ -110,7 +110,7 @@ fn wrap_faber_source_keeps_frontmatter_free_blank_lines() {
     assert!(wrapped.ends_with("\n\n}\n"), "{wrapped}");
 }
 
-// The six exceptions of need, plus the parser's other same-line
+// The six line-sensitive exceptions, plus the parser's other same-line
 // sites found while proving it. Each case is wrapped far below its length;
 // every line-sensitive span must stay on one line.
 

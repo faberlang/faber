@@ -1,4 +1,18 @@
-//! Adapt resolved field-free contract metadata to the experimental EVM leaf.
+//! Contract-target admission and the analyzed-HIR-to-MIR metadata bridge for EVM output.
+//!
+//! Semantic analysis owns marker validation and the supported field-free contract profile.
+//! This file assumes coherent analyzed HIR, resolver types, and interner, then prevents output
+//! consumers from ignoring a selected contract environment. Source re-emission and HIR artifact
+//! storage are allowed to preserve the marker without executing it.
+//!
+//! With `mir-evm`, method selectors are resolved before MIR lowering from source names and
+//! parameter types. After lowering, source `DefId` values join those methods to exactly one
+//! validated MIR function each, with a consistent receiver for the selected class. The driver
+//! in `mod.rs` passes this metadata to its EVM output route; bytecode generation lives elsewhere.
+//!
+//! Mismatches return structured codegen errors or boxed diagnostics, never a fallback target.
+//! No files are written, processes launched, or diagnostics printed here. Target admission alone
+//! does not prove that the backend is compiled in or that a method body is supported.
 
 #[cfg(feature = "mir-evm")]
 use super::codegen;
@@ -6,7 +20,10 @@ use super::{AnalyzedModule, SpannedCodegenError, Target};
 use crate::diagnostics::DiagnosticArg;
 
 /// Enforce a contract environment at a consumer that executes or emits code.
-/// Generic source analysis and inspection do not call this gate.
+/// Generic source analysis and inspection do not call this gate. `analysis` must have passed
+/// semantic contract validation. Without a selected contract, every target is accepted; a
+/// selected contract accepts `MirEvm`, `HirFaber`, and `HirFhir` only. The latter two preserve
+/// rather than execute the environment. This does not test availability or mutate the analysis.
 ///
 /// # Errors
 /// Returns `PKG001.contract_target_mismatch` when the consumer cannot honor
@@ -22,7 +39,8 @@ pub fn require_contract_execution_target(
 /// cannot honor any contract target: the package Wasm, LLVM and Rust graph
 /// builders sit below target dispatch and own no target choice of their own,
 /// so a selected contract is always a mismatch. `consumer` is the builder's
-/// target spelling, carried by the diagnostic.
+/// target spelling, carried by the diagnostic. An analysis without a selected contract succeeds;
+/// callers must already have run semantic marker/profile validation. No output or I/O occurs.
 ///
 /// # Errors
 /// Returns `PKG001.contract_target_mismatch` when the annotated class
@@ -31,6 +49,8 @@ pub fn forbid_contract_environment(analysis: &AnalyzedModule, consumer: &str) ->
     reject_contract_environment(analysis, consumer).map_err(mismatch_diagnostic)
 }
 
+/// Attach the public package diagnostic identity while preserving an available class span.
+/// Source filename and line context are not attached here.
 fn mismatch_diagnostic(error: SpannedCodegenError) -> Box<crate::Diagnostic> {
     let mut diagnostic = crate::Diagnostic::codegen_error(&error.message)
         .with_code("PKG001")
@@ -41,6 +61,9 @@ fn mismatch_diagnostic(error: SpannedCodegenError) -> Box<crate::Diagnostic> {
     Box::new(diagnostic)
 }
 
+/// Admit contract-preserving output families before rejecting other consumers.
+///
+/// Succeeds when there is no selected marker; rejection carries the selected item's HIR span.
 pub(super) fn reject_wrong_target(analysis: &AnalyzedModule, target: Target) -> Result<(), SpannedCodegenError> {
     if target == Target::MirEvm || target == Target::HirFaber || target == Target::HirFhir {
         return Ok(());
@@ -48,6 +71,7 @@ pub(super) fn reject_wrong_target(analysis: &AnalyzedModule, target: Target) -> 
     reject_contract_environment(analysis, target.as_str())
 }
 
+/// Reject the first selected contract at its class span, without revalidating the marker payload.
 fn reject_contract_environment(analysis: &AnalyzedModule, consumer: &str) -> Result<(), SpannedCodegenError> {
     let Some(item) = radix_semantic::evm_contract::selected(&analysis.hir, &analysis.interner) else {
         return Ok(());
@@ -63,12 +87,23 @@ fn reject_contract_environment(analysis: &AnalyzedModule, consumer: &str) -> Res
     })
 }
 
+/// Source identities retained across MIR lowering; never match methods by emitted names.
+///
+/// The selected class and method IDs belong to the input analysis and must survive as MIR
+/// source IDs.
 #[cfg(feature = "mir-evm")]
 pub(super) struct ContractMetadata {
+    /// Selected class in the analyzed definition namespace.
     class: crate::hir::DefId,
+    /// Declaration-order method IDs; `None` selectors mark non-public internal methods.
     methods: Vec<(crate::hir::DefId, Option<[u8; 4]>)>,
 }
 
+/// Resolve method ABI selectors from an already-validated contract profile.
+///
+/// `None` means no selected contract. Private methods retain a row with no selector so internal
+/// calls still reach the backend. Refuses non-class selection, unsupported ABI parameter types,
+/// or duplicate four-byte selectors. It neither lowers HIR nor checks backend body support.
 #[cfg(feature = "mir-evm")]
 pub(super) fn resolve_metadata(analysis: &AnalyzedModule) -> Result<Option<ContractMetadata>, SpannedCodegenError> {
     use crate::hir::HirItemKind;
@@ -108,6 +143,13 @@ pub(super) fn resolve_metadata(analysis: &AnalyzedModule) -> Result<Option<Contr
     Ok(Some(ContractMetadata { class: item.def_id, methods }))
 }
 
+/// Join source metadata to the matching validated MIR from the same analysis.
+///
+/// `None` passes through without inspecting MIR. Otherwise each method must have exactly one
+/// function with that source ID and a first parameter whose semantic type is the selected class.
+/// All receiver `MirType` values must agree, including layout; an empty method set is refused.
+/// The result retains method order and exposes only selector-bearing methods as external entries.
+/// Missing/ambiguous functions and receiver mismatches return span-less structured refusals.
 #[cfg(feature = "mir-evm")]
 pub(super) fn lower_metadata(
     metadata: Option<ContractMetadata>,
@@ -152,6 +194,7 @@ pub(super) fn lower_metadata(
     Ok(Some(EvmContract { receiver_ty, methods, entries }))
 }
 
+/// Represent unsupported contract shapes with named reason/target facts and no invented span.
 #[cfg(feature = "mir-evm")]
 fn refusal(reason: &str) -> SpannedCodegenError {
     codegen::CodegenError {
@@ -166,6 +209,9 @@ fn refusal(reason: &str) -> SpannedCodegenError {
     .into()
 }
 
+/// Preserve the backend issue and shape as named refusal facts.
+///
+/// The caller adds source context when reporting this codegen error; this adapter performs no I/O.
 #[cfg(feature = "mir-evm")]
 pub(super) fn backend_error(error: radix_mir_evm::EvmError) -> codegen::CodegenError {
     codegen::CodegenError {

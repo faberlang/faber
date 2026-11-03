@@ -42,6 +42,20 @@ fn tensor_dims_runtime_extent_gives_runtime_dim() {
 }
 
 #[test]
+fn tensor_dims_top_level_runtime_extent_is_rank_one() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let runtime = types.intern_index(runtime_dim());
+    let ty = MirType::semantic(types.intern(Type::Tensor(f32, runtime)));
+    let validation = MirValidationContext::new(&types);
+    assert_eq!(tensor_dims(ty, &validation), Ok(vec![Dim::Runtime]));
+    assert_eq!(
+        tensor_literal_dims(ty, &validation),
+        Err("kernel collection op requires literal dimensions")
+    );
+}
+
+#[test]
 fn tensor_literal_dims_errors_on_runtime_with_unchanged_message() {
     let mut types = TypeTable::new();
     let ty = tensor_ty(&mut types, vec![runtime_dim(), IndexExpr::Literal(4)]);
@@ -60,6 +74,18 @@ fn tensor_dims_rejects_non_tensor_type() {
     assert_eq!(
         tensor_dims(f32, &validation),
         Err("kernel collection op requires tensor types")
+    );
+}
+
+#[test]
+fn dims_product_checked_refuses_runtime_marker_collision() {
+    assert_eq!(
+        dims_product_checked(&[Dim::Literal(crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT)]),
+        Err(DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE)
+    );
+    assert_eq!(
+        dims_product_checked(&[Dim::Literal(u64::MAX), Dim::Literal(2)]),
+        Err(DIM_PRODUCT_OVERFLOW_MESSAGE)
     );
 }
 

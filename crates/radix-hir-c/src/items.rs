@@ -1,63 +1,86 @@
-//! File-scope items: functions and module constants.
+//! Declaration collection and file-scope C emission for functions and constants.
 //!
-//! Every function signature is collected before any body is written, and each
-//! function gets a prototype, so calls and recursion work in any source order.
-//! C has one global namespace shared with the C library, so item names take a
-//! prefix the way bindings do (`f_` for functions, `k_` for constants; locals
-//! and parameters are `l_` / `p_`), and nothing C reserves starts with one.
+//! Receives analyzed HIR through one `Emitter` with its matching type arena and name catalog.
+//! Collection first records class/enum layouts, then all callable signatures, then constants and
+//! function bodies. This permits forward calls, recursion, and constructors with method hooks.
+//! Layout text is delayed until `lib.rs` knows which concrete genus list families are needed.
+//!
+//! The result separates declarations, entry-time constant assignments, and function text without
+//! storage prefixes. `lib.rs` emits entry code and synthesized helpers before choosing final
+//! prototypes/linkage, because later calls can make an earlier function used. Definition-keyed
+//! tables share the module's ID namespace; signature parameter arrays must remain aligned.
+//!
+//! Names are prefixed and claimed within C scopes. Package exports use a fixed shared spelling
+//! and reject local collisions; reached imports get prototypes, not definitions. This module does
+//! not resolve import paths or link files: relative imports require caller-supplied package facts.
+//! Unsupported declarations, missing semantic facts, and unsupported signatures return structured
+//! `CodegenError` values. Partial state is discarded by the enclosing emission pass; no files are
+//! written, diagnostics rendered, or initializers executed by the compiler here.
 
-use crate::error::unsupported;
-use crate::expr::Value;
+use crate::error::{constant_cycle, unsupported};
+use crate::expr::{Operand, Value};
 use crate::names::Namer;
 use crate::ty::{Inner, Ty, classify, returns};
 use crate::{Emitter, Local};
 use handroll::FxHashSet;
 use radix_codegen_shared::CodegenError;
+use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
+use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
-    HirModule, HirParamMode, HirStatementKind,
+    HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
+use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
-/// A function the program defines; a genus method is one with a receiver.
+/// Checked C call surface of a same-module function or genus method.
+///
+/// Stored by function `DefId` before any body is written. Source parameters, `pointee`, and
+/// `omissions` have equal lengths and declaration order; hidden arena/receiver/channel slots are
+/// not entries in these arrays. The chosen arena ABI is held on `Emitter`, not this record.
 pub(crate) struct Function {
+    /// Claimed C function symbol, without return type or linkage prefix.
     pub(crate) name: String,
+    /// Storage classes of source parameters in declaration order, empty for no source parameters.
     pub(crate) params: Vec<Ty>,
     /// Per parameter, whether its C storage is a pointer to the caller's cell:
     /// a `ref`/`mut` scalar (or ref optional scalar) parameter. Parallel to
     /// `params`; the call site passes an address, and the body dereferences.
     pub(crate) pointee: Vec<bool>,
-    /// Per parameter, what a call that omits its argument passes. Parallel to
-    /// `params`; the runner fills a default at the call site, or none for a
-    /// plain `optional` slot (`lower_direct_call_args`).
+    /// Call-site behavior when an argument is absent, parallel to `params`.
+    /// Default expressions are evaluated by the caller; plain optional slots receive none.
     pub(crate) omissions: Vec<Omission>,
     /// `None` for a function with no result (`void`).
     pub(crate) ret: Option<Ty>,
-    /// `⇥ E`'s C carrier. Error payloads must have a pointer representation
-    /// because `faber_chan.value` is an unowned `const void *`.
+    /// Alternate-exit payload class, or `None` for no error channel.
+    /// Payloads require pointer representation because `faber_chan.value` is an unowned
+    /// `const void *`; the channel itself is passed in a hidden final parameter.
     pub(crate) err: Option<Ty>,
-    /// The genus a method belongs to; its receiver follows the arena.
+    /// Owning genus for a method, or `None` for a top-level function.
+    /// The receiver follows the hidden arena when enabled, otherwise it is the first parameter.
     pub(crate) receiver: Option<DefId>,
 }
 
 /// What fills an argument a call leaves out, per parameter.
 #[derive(Debug, Clone)]
 pub(crate) enum Omission {
-    /// The call must provide it.
+    /// A call without this argument is rejected.
     Required,
-    /// `optional` with no default: the call passes none.
+    /// A bare optional slot receives the none representation of its optional storage class.
     Omitted,
-    /// `optional coalesce <expr>`: the call evaluates the default.
+    /// The analyzed default expression evaluated at each omitted call site, not in the callee.
     Default(HirExpression),
 }
 
 /// What a `return` in the body being written means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Returns {
-    /// The entry block: `return 0;` ends the program successfully.
+    /// Entry-body returns use the process-success convention, rather than a source return type.
     Main,
+    /// A function with no C result; return emission must not provide a value.
     Void,
+    /// A function whose returns must settle to this storage class.
     Value(Ty),
 }
 
@@ -65,71 +88,233 @@ pub(crate) enum Returns {
 /// `__attribute__((unused))` depends on calls written later (the entry block
 /// and later functions), so the text is held without its `static` prefix.
 pub(crate) struct FunctionText {
+    /// Function identity used to decide whether any emitted call reaches this definition.
     pub(crate) def_id: DefId,
     /// `<ret> f_name(<unnamed params>)`, no terminator.
     prototype: String,
     /// `<ret> f_name(<named params>) {…}\n`.
     definition: String,
+    /// Another unit imports this function: it defines with external linkage
+    /// so the importer's translation unit can call it.
+    exported: bool,
+}
+
+/// A constant and its source location in HIR, retained while initialization
+/// dependencies are ordered.
+#[derive(Clone, Copy)]
+enum ConstantSource<'a> {
+    Module(&'a HirItem, &'a HirConst),
+    Class(DefId, DefId),
+}
+
+struct ConstantNode<'a> {
+    def_id: DefId,
+    label: String,
+    value: &'a HirExpression,
+    class_key: Option<(DefId, Symbol)>,
+    source: ConstantSource<'a>,
+}
+
+struct ConstantDependencies<'a> {
+    module_constants: &'a handroll::FxHashSet<DefId>,
+    class_constants: &'a handroll::FxHashMap<(DefId, Symbol), DefId>,
+    found: &'a mut handroll::FxHashSet<DefId>,
+}
+
+impl HirVisitor for ConstantDependencies<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) if self.module_constants.contains(def_id) => {
+                self.found.insert(*def_id);
+            }
+            HirExpressionKind::Field(base, name) => {
+                if let HirExpressionKind::Path(genus_id) = &base.kind
+                    && let Some(def_id) = self.class_constants.get(&(*genus_id, *name))
+                {
+                    self.found.insert(*def_id);
+                }
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
 }
 
 /// The file-scope text, in the order the translation unit needs it.
+/// File-scope fragments retained until entry emission finishes discovering calls and helpers.
+///
+/// Empty strings/vectors mean no declarations of that category, not failure. Function linkage is
+/// applied only when rendering final prototypes and definitions from the complete called set.
 #[derive(Default)]
 pub(crate) struct Items {
+    /// Genus declarations, filled by `program` after body emission discovers list-family needs.
     pub(crate) genera: String,
+    /// Collected class/enum IDs in source order for deterministic declaration emission.
     pub(crate) genus_order: Vec<DefId>,
+    /// Module and class constant storage declarations, preceding function text.
     pub(crate) constants: String,
-    /// Assignments to the module constants that cannot be initialised at file
-    /// scope (they allocate in the arena `main` owns); they run first in `main`.
+    /// Assignments to module and class constants that cannot be initialized
+    /// at file scope (they allocate in the arena `main` owns); they run before
+    /// the entry block, in dependency order.
     pub(crate) initializers: String,
+    /// Bodies and unnamed prototypes in collected function/method order.
     functions: Vec<FunctionText>,
 }
 
 impl Items {
-    /// One prototype per function. A function nothing calls carries
-    /// `__attribute__((unused))`: library modules define many, and
-    /// `-Wunused-function` is not undefined behavior.
+    /// Render one prototype per collected function using the final emitted-call set.
+    /// Uncalled private functions are marked unused so legal library declarations do not fail
+    /// host warning-as-error builds. Exports always retain external linkage; empty input is empty.
     pub(crate) fn prototypes(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(
-                out,
-                "{}{};",
-                storage(called, function.def_id),
-                function.prototype
-            )
-            .ok();
+            writeln!(out, "{}{};", storage(called, function), function.prototype).ok();
         }
         out
     }
 
-    /// Every function definition, separated by blank lines.
+    /// Render definitions in collection order with the same linkage policy as their prototypes.
+    /// Supply the complete call set after entry and helper emission; no functions are removed.
     pub(crate) fn definitions(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(
-                out,
-                "{}{}",
-                storage(called, function.def_id),
-                function.definition
-            )
-            .ok();
+            writeln!(out, "{}{}", storage(called, function), function.definition).ok();
         }
         out
     }
 }
 
-fn storage(called: &FxHashSet<DefId>, def_id: DefId) -> &'static str {
-    if called.contains(&def_id) {
+fn constant_initialization_order(nodes: &[ConstantNode<'_>]) -> Result<Vec<usize>, CodegenError> {
+    fn visit(
+        index: usize,
+        nodes: &[ConstantNode<'_>],
+        edges: &[Vec<usize>],
+        state: &mut [u8],
+        stack: &mut Vec<usize>,
+        order: &mut Vec<usize>,
+    ) -> Result<(), CodegenError> {
+        if state[index] == 2 {
+            return Ok(());
+        }
+        if state[index] == 1 {
+            let start = stack
+                .iter()
+                .position(|active| *active == index)
+                .unwrap_or(0);
+            let mut names: Vec<_> = stack[start..]
+                .iter()
+                .map(|active| nodes[*active].label.as_str())
+                .collect();
+            names.push(nodes[index].label.as_str());
+            return Err(constant_cycle(&names.join(" -> ")));
+        }
+        state[index] = 1;
+        stack.push(index);
+        for dependency in &edges[index] {
+            visit(*dependency, nodes, edges, state, stack, order)?;
+        }
+        stack.pop();
+        state[index] = 2;
+        order.push(index);
+        Ok(())
+    }
+
+    let indices: handroll::FxHashMap<_, _> = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.def_id, index))
+        .collect();
+    let module_constants: handroll::FxHashSet<_> = nodes
+        .iter()
+        .filter_map(|node| matches!(node.source, ConstantSource::Module(..)).then_some(node.def_id))
+        .collect();
+    let class_constants: handroll::FxHashMap<_, _> = nodes
+        .iter()
+        .filter_map(|node| node.class_key.map(|key| (key, node.def_id)))
+        .collect();
+    let mut edges = vec![Vec::new(); nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        let mut found = handroll::FxHashSet::default();
+        ConstantDependencies {
+            module_constants: &module_constants,
+            class_constants: &class_constants,
+            found: &mut found,
+        }
+        .visit_expr(node.value);
+        let mut dependencies: Vec<_> = found
+            .into_iter()
+            .filter_map(|def_id| indices.get(&def_id).copied())
+            .collect();
+        dependencies.sort_unstable();
+        edges[index] = dependencies;
+    }
+
+    let mut state = vec![0; nodes.len()];
+    let mut stack = Vec::new();
+    let mut order = Vec::with_capacity(nodes.len());
+    for index in 0..nodes.len() {
+        visit(index, nodes, &edges, &mut state, &mut stack, &mut order)?;
+    }
+    Ok(order)
+}
+
+/// The C storage class of one function text. A function another unit imports
+/// defines with external linkage; a called function is `static`; an uncalled
+/// one is `static` and marked unused so `-Wunused-function` stays quiet.
+fn storage(called: &FxHashSet<DefId>, function: &FunctionText) -> &'static str {
+    if function.exported {
+        ""
+    } else if called.contains(&function.def_id) {
         "static "
     } else {
         "static __attribute__((unused)) "
     }
 }
 
+/// Derive the C symbol shared by a package function export and its importers.
+///
+/// Prepends `f_` and replaces each non-ASCII-identifier Unicode scalar with `_`, preserving
+/// ASCII letters, digits, and underscores. Empty input produces `f_`. The prefix prevents a C
+/// keyword or leading digit from becoming the whole identifier. This is a pure spelling policy:
+/// it neither reserves the name nor distinguishes source names that sanitize alike. The package
+/// caller must reject cross-module collisions, and exporter emission rejects local collisions.
+#[must_use]
+pub fn sanitize_export_name(export: &str) -> String {
+    sanitize_ident(&format!("f_{export}"), "l_")
+}
+
+/// Decide whether an emitted initializer can be placed directly in file-scope static storage.
+///
+/// Accepts a recorded integer constant, or string/ASCII, boolean, float, float-text, or nil literal
+/// HIR. Everything else takes the entry-assignment path, including
+/// expressions that might happen to be valid C constant expressions. `value` must be the emitted
+/// operand for `expr`; this is a narrow syntax/fold predicate, not a parser of the generated text.
+pub(crate) fn file_scope_initializer(value: &Operand, expr: &HirExpression) -> bool {
+    value.constant.is_some()
+        || matches!(
+            &expr.kind,
+            HirExpressionKind::Literal(
+                HirLiteral::String(_)
+                    | HirLiteral::Ascii(_)
+                    | HirLiteral::Bool(_)
+                    | HirLiteral::Float(_)
+                    | HirLiteral::FloatText { .. }
+                    | HirLiteral::Nil
+            )
+        )
+}
+
 impl Emitter<'_> {
-    /// Collect genera first (so their types classify and spell everywhere),
-    /// then constants and every function and method signature, then write
-    /// the file-scope text.
+    /// Collect declarations, register signatures/constants, and emit function bodies.
+    ///
+    /// Genus layouts precede signature lookup; all signatures precede constants and bodies.
+    /// Test functions are skipped, generic top-level functions are recorded only for call-site
+    /// refusal, and supported non-runtime declarations produce no text. Constants retain source
+    /// order, followed by class constants; function/method order is preserved in returned text.
+    ///
+    /// Returns unsupported errors for non-ignorable annotations, imports without package
+    /// admission, unsupported declarations/signatures, or failures in initializer/body emission.
+    /// Mutations before an error are not rolled back; the enclosing pass must discard its state.
     pub(crate) fn items(&mut self, hir: &HirModule) -> Result<Items, CodegenError> {
         let mut order = Vec::new();
         for item in &hir.items {
@@ -209,40 +394,137 @@ impl Emitter<'_> {
                         return Err(unsupported("generic interface declaration"));
                     }
                 }
-                HirItemKind::Import(_) => return Err(unsupported("import (library modules)")),
+                HirItemKind::Import(import) => {
+                    if let Some(rejection) = self.import_rejection(import) {
+                        return Err(rejection);
+                    }
+                }
             }
         }
-        for item in &hir.items {
-            if let HirItemKind::Constant(constant) = &item.kind {
-                let (declaration, initializer) = self.constant(item, constant)?;
-                items.constants.push_str(&declaration);
-                items.initializers.push_str(&initializer);
-            }
-        }
-        for item in &hir.items {
-            if let HirItemKind::Struct(_) = &item.kind {
-                items
-                    .constants
-                    .push_str(&self.class_constants(item.def_id)?);
+        let constant_nodes = self.constant_nodes(hir);
+        let init_order = constant_initialization_order(&constant_nodes)?;
+        for index in init_order {
+            let node = &constant_nodes[index];
+            match node.source {
+                ConstantSource::Module(item, constant) => {
+                    let (declaration, initializer) = self.constant(item, constant)?;
+                    items.constants.push_str(&declaration);
+                    items.initializers.push_str(&initializer);
+                }
+                ConstantSource::Class(genus_id, constant_id) => {
+                    let (declaration, initializer) = self.class_constants(genus_id, constant_id)?;
+                    items.constants.push_str(&declaration);
+                    items.initializers.push_str(&initializer);
+                }
             }
         }
         items.genus_order = order;
         for (def_id, function) in functions {
+            let raw = self.names.resolve_symbol(function.name);
+            let exported = self.exported_functions.contains(raw);
             items.functions.push(FunctionText {
                 def_id,
                 prototype: self.prototype(def_id)?,
                 definition: self.definition(def_id, function)?,
+                exported,
             });
         }
         Ok(items)
     }
 
-    /// A module constant: `static const` with its folded value, registered so
-    /// reads of an integer constant fold too. Returns the file-scope
-    /// declaration and the assignment `main` runs first, which is empty unless
-    /// the value is built at run time: a list or genus, or a text, boolean or
-    /// float expression that is not a literal, allocates or calls, and the
-    /// arena that serves it belongs to `main`.
+    fn constant_nodes<'a>(&self, hir: &'a HirModule) -> Vec<ConstantNode<'a>> {
+        let mut nodes = Vec::new();
+        for item in &hir.items {
+            match &item.kind {
+                HirItemKind::Constant(constant) => nodes.push(ConstantNode {
+                    def_id: item.def_id,
+                    label: self.names.resolve_symbol(constant.name).to_owned(),
+                    value: &constant.value,
+                    class_key: None,
+                    source: ConstantSource::Module(item, constant),
+                }),
+                HirItemKind::Struct(genus) => {
+                    let genus_name = self.names.resolve_symbol(genus.name);
+                    for field in &genus.fields {
+                        if field.is_static()
+                            && let Some(value) = &field.init
+                        {
+                            nodes.push(ConstantNode {
+                                def_id: field.def_id,
+                                label: format!(
+                                    "{}.{}",
+                                    genus_name,
+                                    self.names.resolve_symbol(field.name)
+                                ),
+                                value,
+                                class_key: Some((item.def_id, field.name)),
+                                source: ConstantSource::Class(item.def_id, field.def_id),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        nodes
+    }
+
+    /// Admit only untargeted relative imports in package mode.
+    /// `None` means the declaration needs no emitted text because the caller supplies its call
+    /// facts; it does not prove that every member was resolved. All other imports return a named
+    /// rejection. Paths are checked textually for `./` or `../`, not opened or normalized.
+    fn import_rejection(&self, import: &radix_hir::HirImport) -> Option<CodegenError> {
+        if self.package_mode && import.target.is_none() {
+            let path = self.names.resolve_symbol(import.path);
+            if path.starts_with("./") || path.starts_with("../") {
+                // A local package import: its call surface travels as facts.
+                return None;
+            }
+        }
+        Some(unsupported("import (library modules)"))
+    }
+
+    /// Emit external-linkage prototypes for imports reached by generated calls, in first-use order.
+    /// The caller has already deduplicated by C symbol in `used_imports`. Hidden arena parameters
+    /// follow this pass's ABI, no-source-argument signatures use `void`, and storage-spelling
+    /// errors propagate. Definitions belong to exporting translation units, not this result.
+    pub(crate) fn import_prototypes(&self) -> Result<String, CodegenError> {
+        let mut out = String::new();
+        for import in &self.used_imports {
+            let ret = match &import.ret {
+                Some(ty) => self.c_type(*ty)?,
+                None => "void".to_owned(),
+            };
+            let mut slots = Vec::with_capacity(import.params.len() + 1);
+            if self.arena {
+                slots.push("faber_arena *".to_owned());
+            }
+            for (class, pointer) in &import.params {
+                let c = self.c_type(*class)?;
+                slots.push(if *pointer { format!("{c} *") } else { c });
+            }
+            let params = if slots.is_empty() {
+                "void".to_owned()
+            } else {
+                slots.join(", ")
+            };
+            let space = if ret.ends_with('*') { "" } else { " " };
+            writeln!(out, "{ret}{space}{}({params});", import.c_name).ok();
+        }
+        Ok(out)
+    }
+
+    /// Emit a module constant as `(storage_declaration, optional_entry_assignment)`.
+    ///
+    /// Requires a static, immutable, non-awaited declaration and a resolved declared or expression
+    /// type. The value must match that storage class; integer constants additionally require a
+    /// recorded fold. File-scope initializers use immutable storage; other values use mutable
+    /// statics assigned before entry execution. Registers storage under the item's `DefId` so
+    /// later reads, including integer folding, can find it. Earlier constants are available in
+    /// source order; this method does not topologically sort constant dependencies.
+    ///
+    /// Returns unsupported errors for those precondition checks or initializer failures. An empty
+    /// second string means no run-time assignment; it is not an uninitialized source constant.
     fn constant(
         &mut self,
         item: &HirItem,
@@ -262,8 +544,7 @@ impl Emitter<'_> {
         self.need_class(class);
         let raw = self.names.resolve_symbol(constant.name);
         let name = self.items_scope.claim(&format!("k_{raw}"));
-        let literal = value.constant.is_some()
-            || matches!(constant.value.kind, HirExpressionKind::Literal(_));
+        let literal = file_scope_initializer(&value, &constant.value);
         let (declaration, initializer) = if literal {
             (
                 format!(
@@ -290,7 +571,13 @@ impl Emitter<'_> {
         Ok((declaration, initializer))
     }
 
-    /// Check a function against the subset and record its C signature.
+    /// Validate a function's implemented C call surface and record it by definition ID.
+    ///
+    /// `receiver` is a previously collected genus for methods, otherwise `None`. Rejects generic,
+    /// async/generator/device/command/test functions, missing bodies or return types, unsupported
+    /// parameter classes/modes, and nonpointer or void-like error payloads. Records header needs
+    /// for signature-only types. Exported top-level names must claim their exact shared C symbol;
+    /// private names can be suffixed. Partial claims/requirements survive errors within this pass.
     fn signature(
         &mut self,
         def_id: DefId,
@@ -350,14 +637,30 @@ impl Emitter<'_> {
             self.need_class(class);
         }
         let raw = self.names.resolve_symbol(function.name).to_owned();
-        let prefix = match receiver {
-            Some(genus) => match self.genera.get(&genus) {
-                Some(genus) => genus.c_name.clone(),
-                None => return Err(unsupported("method of a genus outside the program")),
-            },
-            None => "f".to_owned(),
+        let exported = receiver.is_none() && self.exported_functions.contains(&raw);
+        // An exported function's symbol is the name both sides agree on: the
+        // package assembly derives `f_<export name>` for the importer's
+        // prototype, so the definition must claim exactly that spelling.
+        let name = if exported {
+            let candidate = crate::items::sanitize_export_name(&raw);
+            let claimed = self.items_scope.claim(&candidate);
+            if claimed != candidate {
+                return Err(unsupported("exported function whose C symbol collides"));
+            }
+            // External linkage always carries a prototype, and the
+            // unused-function mark never applies.
+            self.called.insert(def_id);
+            claimed
+        } else {
+            let prefix = match receiver {
+                Some(genus) => match self.genera.get(&genus) {
+                    Some(genus) => genus.c_name.clone(),
+                    None => return Err(unsupported("method of a genus outside the program")),
+                },
+                None => "f".to_owned(),
+            };
+            self.items_scope.claim(&format!("{prefix}_{raw}"))
         };
-        let name = self.items_scope.claim(&format!("{prefix}_{raw}"));
         self.functions.insert(
             def_id,
             Function {
@@ -373,7 +676,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Classify one signature parameter and its omission and access mode.
+    /// Return `(storage_class, pointer_to_caller_cell, omission_policy)` for one source parameter.
+    ///
+    /// A bare optional marker wraps storage; a defaulted optional keeps its payload class
+    /// because the caller evaluates the default. Scalar reference storage is classified separately
+    /// from already-shared list/genus/text pointers. Rejects unsupported optional payloads, types,
+    /// or access modes and records signature header needs; it does not emit a parameter name.
     fn signature_parameter(
         &mut self,
         param: &radix_hir::HirParam,
@@ -429,9 +737,11 @@ impl Emitter<'_> {
         Ok((class, pointee.is_some(), omission))
     }
 
-    /// `<ret> f_name(<params>)`, without storage class or terminator.
-    /// Parameter names come from the definition, so the prototype is claimed
-    /// there.
+    /// Format an unnamed prototype without linkage prefix or terminator.
+    ///
+    /// Hidden slots are arena first, method receiver next, error channel last. Empty signatures
+    /// use `void`; source parameter names are claimed only for definitions. Requires a recorded
+    /// signature and collected types, returning unsupported errors rather than inventing them.
     fn prototype(&self, def_id: DefId) -> Result<String, CodegenError> {
         let Some(function) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
@@ -463,6 +773,13 @@ impl Emitter<'_> {
         Ok(format!("{ret}{space}{}({params})", function.name))
     }
 
+    /// Write a function body and named signature after all call surfaces are collected.
+    ///
+    /// Resets per-function names, loop depth, active function, and return policy. Definition IDs
+    /// are module-unique, so parameter/receiver entries join shared local tables rather than a
+    /// text-name scope stack. Adds unused-parameter markers, a defensive missing-return trap,
+    /// and channel failure epilogue as needed. Body and type errors abort the enclosing pass;
+    /// this method does not restore the previous active-function context on failure.
     fn definition(
         &mut self,
         def_id: DefId,
@@ -493,8 +810,8 @@ impl Emitter<'_> {
             return Err(unsupported("function without a body"));
         };
         self.block(&mut body, block)?;
-        // Every function takes the arena; one that neither allocates nor calls
-        // still declares it, so the parameter is marked used.
+        // Under the arena ABI even non-allocating functions take the parameter. Mark it used
+        // when necessary without letting a string literal containing its spelling fool the test.
         if self.arena && !crate::mentions_arena(&body) {
             body.insert_str(0, "    (void)faber_a;\n");
         }
@@ -509,9 +826,9 @@ impl Emitter<'_> {
         if err.is_some() && !crate::mentions_name(&body, "faber_e") {
             body.insert_str(0, "    (void)faber_e;\n");
         }
-        // Typecheck proves every path of a function with a result returns; C
-        // cannot always see that (`-Wreturn-type`), so a body that does not end
-        // in `return` gets an unreachable trap rather than undefined behavior.
+        // The caller supplies return-checked HIR, but C cannot always infer termination from
+        // nested control flow. A defensive trap avoids falling off a non-void C function and
+        // keeps return-type warnings from rejecting an otherwise supported body.
         let ends_in_return = block
             .statements
             .last()
@@ -545,7 +862,13 @@ impl Emitter<'_> {
         Ok(format!("{ret_text}{space}{name}({params}) {{\n{body}}}\n"))
     }
 
-    /// Declare the arena, receiver, and named parameters for a definition.
+    /// Build `(C_parameter_declarations, names_to_check_for_unused)` for a definition.
+    ///
+    /// The class and pointee arrays must describe `function.params` in order, as constructed by
+    /// `signature`; the zip would otherwise truncate and missing pointee rows default to false.
+    /// Registers module-local parameter IDs, scalar-reference IDs, and a method receiver under
+    /// the genus ID. Returns errors for unclassified binding names or unsupported type spellings.
+    /// The trailing error channel is added by `definition`, not this helper.
     fn definition_parameters(
         &mut self,
         function: &HirFunction,
@@ -607,6 +930,8 @@ impl Emitter<'_> {
     }
 }
 
+/// Follow aliases to reject void, none, and never as error-channel payloads.
+/// This check precedes ordinary classification so a void-like channel gets a specific refusal.
 fn is_void_or_none(types: &radix_types::TypeTable, ty: radix_types::TypeId) -> bool {
     match types.get(ty) {
         radix_types::Type::Alias(_, inner) => is_void_or_none(types, *inner),
@@ -619,6 +944,10 @@ fn is_void_or_none(types: &radix_types::TypeTable, ty: radix_types::TypeId) -> b
     }
 }
 
+/// Build a C placeholder result for the alternate-exit epilogue, not a successful source value.
+/// Callers inspect the channel before using this result. Pointer classes use `NULL`, supported
+/// scalar classes use zero, and remaining value structs use zero initialization; spelling errors
+/// propagate. This helper does not request headers or establish a source-level default value.
 fn zero_of(emitter: &Emitter<'_>, class: Ty) -> Result<String, CodegenError> {
     let c_type = emitter.c_type(class)?;
     if c_type.ends_with('*') {

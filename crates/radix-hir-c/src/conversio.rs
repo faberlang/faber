@@ -1,13 +1,27 @@
-//! Explicit conversions (`x ↦ T [via hint] [⊥ recovery]`) between the scalar
-//! classes.
+//! Explicit conversion emission for scalar, text, and collection values.
 //!
-//! The ones that cannot fail are one C expression. The ones that can (text
-//! that is not a number, a value outside the target's range, a float that is
-//! not a finite integer after rounding) go through a `faber_try_*` call that
-//! says why it failed: with `⊥` the recovery value takes its place; without,
-//! the program ends with the runner's text for that failure. `list<T> ↦
-//! list<T, size N>` copies into a fixed-capacity list and fails when the source is
-//! longer, the runner's rule.
+//! `expr.rs` and conversion-assignment handling in `stmt.rs` supply an analyzed source expression,
+//! target `TypeId`, resolved hint symbols, and an optional recovery expression. All IDs and symbols
+//! must use the emitter's type table and name catalog. `expr.rs` selects inferred ASCII capacities
+//! before entering here; resolved `ordo` routes go to `enumeration.rs`, and implicit store nodes
+//! use the store machinery rather than this dispatcher. This module does not repeat typechecking.
+//!
+//! The result is a C expression `Operand`; routines also claim temporary names, intern literals,
+//! register runtime facilities, and sometimes mark the result as already range-checked in
+//! `Operand::stored`. `helpers.rs` uses allocation requirements to decide whether `lib.rs` must
+//! re-emit with an arena parameter. C runtime operations live in `runtime/c/faber.h`, not here.
+//!
+//! Total conversions use casts, identity expressions, or allocation helpers. Checked numeric,
+//! ASCII, byte-text, and bounded-list conversions use statement expressions to retain status and
+//! select a lazy recovery branch, or emit a runtime failure when recovery is absent. Decimal
+//! stores additionally route failures through the active error channel. Recovery is not universal:
+//! bounded-text checks and decimal parsing/rounding paths call trapping helpers directly, and
+//! width-changing list conversions refuse recovery. Individual methods describe these differences.
+//!
+//! Unsupported class pairs, unresolved capacities, unsuitable hints, and invalid recovery classes
+//! return structured `CodegenError` values. Emitter mutations are not rolled back on error; the
+//! caller abandons the enclosing emission rather than publishing partial C. No files are written,
+//! external tools launched, or runtime conversions executed by these routines.
 
 use crate::Emitter;
 use crate::error::{UNSUPPORTED_ISSUE, unsupported};
@@ -21,16 +35,27 @@ use radix_hir::HirExpression;
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
 
-/// Which failure texts a fallible conversion uses (`FABER_CONV_*`).
+/// Runtime payload for an out-of-range decimal store, shared by channel and trap emission.
+///
+/// Kept as one string so local handlers, a function's alternate exit, and the terminal trap
+/// report the same failure regardless of which control-flow path receives it.
+const DECIMAL_STORE_OUT_OF_RANGE: &str = "textus to numerus conversion out of range";
+
+/// Runtime failure-message family, separate from the status returned by a conversion attempt.
 #[derive(Clone, Copy)]
 enum Kind {
+    /// Parse text into a range-checked integer.
     TextInt,
+    /// Parse text as binary64, optionally narrowed to binary32.
     TextFloat,
+    /// Range-check an integer for another integer cell.
     IntInt,
+    /// Round a floating-point value and check the resulting integer's range.
     FloatInt,
 }
 
 impl Kind {
+    /// C constant selecting the message family passed to `faber_conv_fail`.
     fn constant(self) -> &'static str {
         match self {
             Kind::TextInt => "FABER_CONV_TEXT_INT",
@@ -41,6 +66,10 @@ impl Kind {
     }
 }
 
+/// Integer storage width in bits for plain and sized integer classes.
+///
+/// `Ty::Int` is signed 64-bit. `None` excludes raw bits, modular/saturating words, and all
+/// non-integer classes: sharing a C carrier does not admit them as plain integer conversions.
 fn int_width_for_class(class: Ty) -> Option<u8> {
     match class {
         Ty::Sized(IntWidth::I8 | IntWidth::U8) => Some(8),
@@ -51,6 +80,7 @@ fn int_width_for_class(class: Ty) -> Option<u8> {
     }
 }
 
+/// Bit count of a raw-bits class, used to compare views and derive list element byte sizes.
 fn bits_width(width: radix_types::BitsWidth) -> u8 {
     match width {
         radix_types::BitsWidth::B8 => 8,
@@ -60,7 +90,12 @@ fn bits_width(width: radix_types::BitsWidth) -> u8 {
     }
 }
 
-/// Return the target refusal name for a cross-width scalar bits conversion.
+/// Return the named refusal for a recognized scalar bit-view pair with unequal storage widths.
+///
+/// `source == None` means no classified source type is available, so this probe returns `None`.
+/// `None` also covers same-width pairs and unrelated class pairs; it is not proof that the
+/// conversion is supported. Callers still dispatch the actual conversion and reject other cases.
+/// This pure probe performs no value conversion and does not compare numeric ranges.
 pub(crate) fn bits_conversion_width_mismatch(
     source: Option<Ty>,
     target: Ty,
@@ -96,7 +131,10 @@ pub(crate) fn bits_conversion_width_mismatch(
     }
 }
 
-/// The range an integer class holds, and its value form once converted.
+/// Inclusive bounds of a plain/sized integer target, plus whether its result needs `Value::Exact`.
+///
+/// Only `u64` sets the final flag: its full range cannot use the signed `int64_t` operand carrier.
+/// `None` means the class is not handled by the checked integer conversion path.
 fn int_target(class: Ty) -> Option<(i128, i128, bool)> {
     match class {
         Ty::Int => Some((i128::from(i64::MIN), i128::from(i64::MAX), false)),
@@ -108,6 +146,10 @@ fn int_target(class: Ty) -> Option<(i128, i128, bool)> {
     }
 }
 
+/// Preserve the source and target list spellings in a structured C-target refusal.
+///
+/// Width-changing-list failures use this common description for missing hints, unsupported
+/// element families, recovery, or incompatible shapes rather than falling back to a C cast.
 fn list_width_refusal(from: &str, to: &str) -> CodegenError {
     let construct = format!("width-changing list conversion from {from} to {to}");
     CodegenError {
@@ -120,7 +162,10 @@ fn list_width_refusal(from: &str, to: &str) -> CodegenError {
     }
 }
 
-/// The element type of an unbounded list, peeling an alias or access marker.
+/// Find an unbounded array's element ID after peeling aliases and access markers.
+///
+/// Bounded arrays and non-arrays return `None`. All IDs must be valid in `types`; alias chains
+/// must terminate because this lookup has no cycle detection.
 fn list_element_type(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<TypeId> {
     loop {
         ty = types.peel_access_marker(ty).1;
@@ -132,7 +177,11 @@ fn list_element_type(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<T
     }
 }
 
-/// The C element family and its byte width for the supported list byte view.
+/// Classify a supported byte-view list element as `(C element family, byte width)`.
+///
+/// Accepts raw bits of any represented width, and unsigned `u16`, `u32`, or `u64`; `u8` is not
+/// the byte-list endpoint used here. Aliases and access markers are peeled. Other types return
+/// `None`, including signed integers. IDs and alias chains obey `list_element_type`'s contract.
 fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<(Elem, usize)> {
     loop {
         ty = types.peel_access_marker(ty).1;
@@ -149,7 +198,7 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
                     NumericWidth::U64 => (IntWidth::U64, 8),
                     _ => return None,
                 };
-                return Some((Elem::Modular(width), bytes));
+                return Some((Elem::Sized(width), bytes));
             }
             _ => return None,
         }
@@ -157,6 +206,20 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
 }
 
 impl Emitter<'_> {
+    /// Dispatch an explicit conversion and return its emitted expression and value class.
+    ///
+    /// The source and target must be semantically compatible analyzed HIR. Hint symbols use
+    /// this emitter's catalog; empty `params` supplies only the path-specific defaults. A
+    /// `Some(recovery)` expression is emitted into a lazy failure branch on paths that support
+    /// recovery, not evaluated by the emitter. `None` selects that path's runtime failure policy.
+    /// Total paths need no recovery. Literal bounded targets and byte/list routes are examined
+    /// before general scalar classification so their capacities and representations are retained.
+    ///
+    /// # Errors
+    /// Rejects unsupported types or class pairs, mismatched scalar bit widths, unsupported list
+    /// routes, unresolved ASCII capacities, missing required hints, or an incompatible recovery
+    /// class. Expression-emission errors propagate. General scalar results inherit the source
+    /// effect; path-specific helpers may also combine recovery effects, which callers preserve.
     pub(crate) fn conversion(
         &mut self,
         source: &HirExpression,
@@ -174,14 +237,10 @@ impl Emitter<'_> {
                     "conversion to a bounded list of another element class",
                 ));
             }
-            let operand = self.bounded_list(&value, elem, capacity, recovery)?;
-            return Ok(operand.with_effect(value.effect));
+            return self.bounded_list(&value, elem, capacity, recovery);
         }
-        // `ascii<N>` targets: a `via Hex|Bin|Oct` pack from an integer, or the
-        // D7 resize from a text (the same counted text, capacity-checked). A
-        // capacity that is still an inference hole (the `ascii<_>` form of a
-        // non-constant source) has no literal to work from, so it is
-        // rejected by name rather than emitted as a plain integer.
+        // Bounded ASCII shares the counted-text carrier, but its literal capacity must remain
+        // visible here. An inference hole cannot be treated as an unconstrained text conversion.
         if self.is_bounded_ascii(target) {
             let Some(capacity) = self.ascii_capacity(target) else {
                 return Err(unsupported(
@@ -197,11 +256,8 @@ impl Emitter<'_> {
             }
             return Err(unsupported("conversion to bounded ascii from this value"));
         }
-        // The text pairs of a list of raw bits: `lista<b8> ↦ string` is the
-        // UTF-8 decode and `string ↦ lista<b8>` the encode, the pair the
-        // `octeti` (en `bytes`) leaf needs. The 16- and 32-bit pairs stay
-        // refused by name: no C text carrier here is UTF-16 or UTF-32, so a
-        // list show or a cast would be a wrong program.
+        // Text uses UTF-8 bytes. A UTF-16/UTF-32 list cannot become text by a cast or by showing
+        // its elements, so reject those pairs rather than silently changing the encoding.
         if let Some(source_ty) = source.ty {
             if radix_codegen_shared::is_byte_text_conversion(self.types, source_ty, target) {
                 let value = self.expr(source)?;
@@ -236,10 +292,11 @@ impl Emitter<'_> {
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             return Err(unsupported(construct));
         }
-        let effect = value.effect;
+        let source_effect = value.effect;
         // Conversions that cannot fail ignore a recovery (typecheck allows
         // one only where the conversion can fail).
         let operand = self.bits_scalar_conversion(value, class, source_class, params, recovery)?;
+        let effect = source_effect || operand.effect;
         // `textus ↦ string<N>`: the capacity check is a runtime store.
         let operand = match self.text_capacity(target) {
             Some(capacity) if operand.value == Value::Text => {
@@ -254,7 +311,13 @@ impl Emitter<'_> {
         Ok(operand.with_effect(effect))
     }
 
-    /// Emit same-width raw-bits views.
+    /// Emit a same-width scalar bit-pattern view, or delegate a non-view pair.
+    ///
+    /// The dispatcher has already rejected recognized cross-width pairs. `source_class` is
+    /// necessary because `Value::Int`/`Exact` alone cannot distinguish raw bits from integers.
+    /// Unsigned casts preserve integer low bits; runtime copy helpers read signed or floating
+    /// representations without C's implementation-defined signed cast or aliasing violations.
+    /// Unmatched cases retain the plain conversion path's hint and recovery policy.
     fn bits_scalar_conversion(
         &mut self,
         value: Operand,
@@ -323,7 +386,11 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// Emit plain scalar casts and display.
+    /// Emit total scalar casts and display conversions, delegating unmatched pairs.
+    ///
+    /// Float narrowing is a C cast. Numeric text may allocate; truth text uses the configured
+    /// display tokens. These cases do not inspect recovery or hints, and do not supply a failure
+    /// branch. The caller restores the source effect flag on the returned operand.
     fn plain_scalar_conversion(
         &mut self,
         value: Operand,
@@ -381,7 +448,86 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// Emit decimal and word conversions.
+    /// Store an exact decimal at scale eight with half-even rounding and an `i64` carrier check.
+    ///
+    /// The source is evaluated once by `faber_dec_try_store`. With recovery, a decimal-class
+    /// fallback is selected only on failure; this method checks its value class but does not
+    /// re-store it. Without recovery, `decimal_store_failure` chooses a channel or terminal
+    /// trap. The returned operand is marked stored as `Ty::Decimal` and inherits only
+    /// the source's effect flag. Recovery-emission and wrong-class errors return `CodegenError`.
+    fn decimal_store(
+        &mut self,
+        value: Operand,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::Decimal);
+        let n = self.temps;
+        self.temps += 1;
+        let mut effect = value.effect;
+        let (carrier, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
+        let stored = format!("faber_dec_of({carrier})");
+        let mut operand = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            if fallback.value != Value::Decimal {
+                return Err(unsupported("recovery value of a different class"));
+            }
+            effect |= fallback.effect;
+            let text = format!(
+                "(__extension__ ({{ int64_t {carrier} = 0; bool {ok} = \
+                 faber_dec_try_store({}, &{carrier}); {ok} ? {stored} : {}; }}))",
+                value.text, fallback.text
+            );
+            Operand::new(text, Value::Decimal)
+        } else {
+            let failure = self.decimal_store_failure()?;
+            let text = format!(
+                "(__extension__ ({{ int64_t {carrier} = 0; if \
+                 (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
+                value.text
+            );
+            Operand::new(text, Value::Decimal)
+        };
+        operand.effect = effect;
+        operand.stored = Some(Ty::Decimal);
+        Ok(operand)
+    }
+
+    /// Build decimal overflow control flow, preferring the innermost handler to the caller.
+    ///
+    /// A local channel is marked as needing a handler label, then receives the shared text
+    /// payload. Otherwise a named function with an alternate exit writes `faber_e` and jumps to
+    /// `faber_fail`; with neither destination, the generated code traps. Literal-emission errors
+    /// propagate, and trap/literal support requirements are registered here.
+    fn decimal_store_failure(&mut self) -> Result<String, CodegenError> {
+        if let Some(channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(channel.clone());
+            let payload = self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?;
+            return Ok(format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \
+                 goto {channel}_handler;"
+            ));
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            let payload = self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?;
+            return Ok(format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            ));
+        }
+        self.support.need(Helper::Trap);
+        Ok(format!("faber_trap({DECIMAL_STORE_OUT_OF_RANGE:?});"))
+    }
+
+    /// Emit decimal and modular/saturating-word conversions, or delegate other pairs.
+    ///
+    /// Integer-to-decimal and decimal-to-decimal paths use the checked decimal store and its
+    /// recovery/channel handling. Text and binary64 inputs instead call `faber_dec_parse` at
+    /// scale eight directly; decimal-to-integer uses rounding plus a trapping width store.
+    /// Those direct paths do not consume `recovery`. Modular and saturating integer conversions
+    /// are total reductions/clamps via `store_word`. Classification and helper errors propagate.
     fn decimal_word_conversion(
         &mut self,
         value: Operand,
@@ -390,8 +536,8 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let operand = match (value.value, class) {
-            // `d64` rows (D11.7): the exact carrier converts through the
-            // runner's `faber_dec` helpers.
+            // Decimal computations retain their exact carrier/scale pair; conversion helpers
+            // decide where to round or materialize a stored value.
             (Value::Decimal, Ty::Int | Ty::Sized(_)) => {
                 self.decimal_to_int(&value, class, params)?
             }
@@ -406,13 +552,19 @@ impl Emitter<'_> {
                     Value::Text,
                 )
             }
+            // An integer lands at scale 0; the store then scales and
+            // range-checks it exactly as an integer initializer's store does.
             (Value::Int | Value::Exact, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
-                Operand::new(
+                let pair = Operand::new(
                     format!("faber_dec_int((faber_i128){})", value.text),
                     Value::Decimal,
-                )
+                );
+                self.decimal_store(pair, recovery)?
             }
+            // An explicit decimal-to-decimal conversion is a storage boundary, not identity:
+            // the exact intermediate must be rounded and range-checked here.
+            (Value::Decimal, Ty::Decimal) => self.decimal_store(value, recovery)?,
             (Value::Float, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
                 Operand::new(
@@ -443,7 +595,46 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// Emit identity and collection conversions.
+    /// Convert a same-width raw-bits/float list through the scalar object-representation helper.
+    ///
+    /// The source is bound once and each element is copied into a fresh target-family list. Using
+    /// `faber_bits_of_f32`/`faber_f32_of_bits` and their binary64 twins preserves patterns that a
+    /// numeric cast or a float-width promotion could alter. The destination list's allocation and
+    /// push helpers are recorded here; the scalar helpers are in `faber.h`.
+    fn bits_float_list_conversion(
+        &mut self,
+        mut value: Operand,
+        source: Elem,
+        target: Elem,
+        conversion: &str,
+    ) -> Result<Operand, CodegenError> {
+        let prelude = self.bind(&mut value)?;
+        let target_suffix = self.elem_suffix(target)?;
+        let target_pointer = self.elem_list_c_pointer(target)?;
+        let target_element = self.elem_c_type(target)?;
+        self.support.need(Helper::List(target, ListOp::New));
+        self.support.need(Helper::List(target, ListOp::Push));
+        let text = format!(
+            "(__extension__ ({{ {source_pointer} faber_bits_src = {source}; \\
+             {target_pointer} faber_bits_out = faber_list_{target_suffix}_new(faber_a, 0); \\
+             for (int64_t faber_bits_i = 0; faber_bits_i < (faber_bits_src)->len; faber_bits_i++) {{ \\
+             {target_element} faber_bits_item = {conversion}((faber_bits_src)->items[faber_bits_i]); \\
+             faber_list_{target_suffix}_push(faber_a, faber_bits_out, faber_bits_item); }} \\
+             faber_bits_out; }}))",
+            source_pointer = self.elem_list_c_pointer(source)?,
+            source = value.text,
+        );
+        Ok(Operand::new(crate::expr::wrap(&prelude, &text), Value::List(target)).with_effect(true))
+    }
+
+    /// Emit supported identity and collection conversions, or delegate to numeric parsing.
+    ///
+    /// Lists and sets convert through newly allocated runtime objects except set identity.
+    /// Same-width bits/unsigned lists copy cells into a fresh target-family list, while raw-bits
+    /// and float lists convert each cell through the same object-representation helpers as scalar
+    /// conversions. For maps, a target matching the key class selects keys before the value-class
+    /// arm is considered; the analyzed route must resolve any ambiguity. No branch here consumes
+    /// recovery. Element-family lookup and downstream conversion errors propagate.
     fn collection_conversion(
         &mut self,
         value: Operand,
@@ -456,7 +647,6 @@ impl Emitter<'_> {
             | (Value::Float, Ty::Float)
             | (Value::Float32, Ty::Float32)
             | (Value::Truth, Ty::Bool)
-            | (Value::Decimal, Ty::Decimal)
             | (Value::Int, Ty::Int) => value,
             // `copia ↦ lista` materializes a new list; `lista ↦ copia`
             // deduplicates into a new set. Both read their source (`↦`).
@@ -483,6 +673,77 @@ impl Emitter<'_> {
                 )
             }
             (Value::Set(elem), Ty::Set(slot)) if slot == elem => value,
+            // Float/raw-bits pairs are same-width object-representation views, not numeric
+            // conversions. Convert each item with the scalar memcpy helper so NaN payloads and
+            // signed zero retain their exact bits.
+            (Value::List(Elem::Bits(BitsWidth::B32)), Ty::List(Elem::Float32)) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Bits(BitsWidth::B32),
+                    Elem::Float32,
+                    "faber_f32_of_bits",
+                )?,
+            (Value::List(Elem::Float32), Ty::List(Elem::Bits(BitsWidth::B32))) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Float32,
+                    Elem::Bits(BitsWidth::B32),
+                    "faber_bits_of_f32",
+                )?,
+            (Value::List(Elem::Bits(BitsWidth::B64)), Ty::List(Elem::Float)) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Bits(BitsWidth::B64),
+                    Elem::Float,
+                    "faber_f64_of_bits",
+                )?,
+            (Value::List(Elem::Float), Ty::List(Elem::Bits(BitsWidth::B64))) => self
+                .bits_float_list_conversion(
+                    value,
+                    Elem::Float,
+                    Elem::Bits(BitsWidth::B64),
+                    "faber_bits_of_f64",
+                )?,
+            // The unsigned C cells have identical widths, so this list conversion can copy
+            // without implementation-defined signed casts. Signed pairings are not admitted.
+            (Value::List(Elem::Bits(bits)), Ty::List(Elem::Sized(width)))
+                if crate::ty::int_width_of_bits(bits) == width =>
+            {
+                self.support
+                    .need(Helper::List(Elem::Sized(width), ListOp::Of));
+                let mut value = value;
+                let prelude = self.bind(&mut value)?;
+                let call = format!(
+                    "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
+                    self.elem_suffix(Elem::Sized(width))?,
+                    value.text,
+                    value.text
+                );
+                Operand::new(
+                    crate::expr::wrap(&prelude, &call),
+                    Value::List(Elem::Sized(width)),
+                )
+                .with_effect(true)
+            }
+            (Value::List(Elem::Sized(width)), Ty::List(Elem::Bits(bits)))
+                if crate::ty::int_width_of_bits(bits) == width =>
+            {
+                self.support
+                    .need(Helper::List(Elem::Bits(bits), ListOp::Of));
+                let mut value = value;
+                let prelude = self.bind(&mut value)?;
+                let call = format!(
+                    "faber_list_{}_of(faber_a, ({})->len, ({})->items)",
+                    self.elem_suffix(Elem::Bits(bits))?,
+                    value.text,
+                    value.text
+                );
+                Operand::new(
+                    crate::expr::wrap(&prelude, &call),
+                    Value::List(Elem::Bits(bits)),
+                )
+                .with_effect(true)
+            }
             // `tabula ↦ lista<T>`: the target element class picks the keys
             // (`T` is the key class) or the values (`T` is the value class).
             (Value::Map(k, v), Ty::List(slot)) if slot == k => {
@@ -512,7 +773,12 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// Emit fallible numeric and truth conversions.
+    /// Select checked integer/text parsing or the remaining truth/float conversions.
+    ///
+    /// Float-to-integer requires a recognized rounding mode; text-to-float parses binary64
+    /// before optional binary32 narrowing. Text-to-truth uses display tokens. Numeric truth
+    /// tests and truth-to-float are total and ignore recovery. Unsupported pairs, missing hints,
+    /// and incompatible fallback classes return named errors through the selected helper.
     fn fallible_scalar_conversion(
         &mut self,
         value: &Operand,
@@ -540,10 +806,8 @@ impl Emitter<'_> {
                 };
                 self.text_to_float(value, recovery, float_value)?
             }
-            // `text ↦ bool` parses the code locale's own `true`/`false`
-            // words and fails on any other text (the runner's ruling);
-            // `fractus ↦ bool` is non-zero (`-0.0` is false, NaN is true).
-            // `bool ↦ fractus` is 1.0 / 0.0.
+            // Truth parsing uses the output locale's tokens rather than C's English literals.
+            // Numeric truth is a nonzero test, so negative zero is false and NaN is true.
             (Value::Text, Ty::Bool) => self.text_to_bool(value, recovery)?,
             (Value::Float, Ty::Bool) => {
                 Operand::new(format!("(({}) != 0.0)", value.text), Value::Truth)
@@ -562,7 +826,10 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// Whether the target (peeling aliases) is a bounded `ascii<N>`.
+    /// Test whether a type is bounded ASCII after peeling aliases, without resolving capacity.
+    ///
+    /// Access markers are not peeled here. `ty` must be valid in this emitter's table and alias
+    /// chains must terminate. `true` does not imply `ascii_capacity` can find a literal bound.
     pub(crate) fn is_bounded_ascii(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.is_bounded_ascii(*inner),
@@ -571,8 +838,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// The capacity of an `ascii<N>` target, peeling aliases; `None` for any
-    /// other type (or a non-literal capacity).
+    /// Return the literal bounded-ASCII capacity in characters after peeling aliases.
+    ///
+    /// `None` means either another type or an unresolved/non-literal capacity, not a zero bound.
+    /// A literal zero is returned as `Some(0)`. This lookup uses the same valid-ID and terminating
+    /// alias-chain preconditions as `is_bounded_ascii`.
     pub(crate) fn ascii_capacity(&self, ty: TypeId) -> Option<u64> {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.ascii_capacity(*inner),
@@ -584,7 +854,13 @@ impl Emitter<'_> {
         }
     }
 
-    /// `numerus ↦ ascii<N> via Hex|Bin|Oct`: zero-padded fixed-width digits.
+    /// Format an integer as exactly `capacity` zero-padded ASCII radix digits in the arena.
+    ///
+    /// A `Hex`, `Bin`, or `Oct` hint is required; the last recognized hint wins and other symbols
+    /// are ignored. Negative values and digits exceeding capacity select text recovery or call
+    /// `faber_conv_fail`. The recovery must emit `Value::Text`; boundedness is an upstream type
+    /// obligation. Returns hint, expression, or recovery-class errors and preserves effects from
+    /// both the source and a potentially effectful recovery.
     fn ascii_pack(
         &mut self,
         value: &Operand,
@@ -613,12 +889,14 @@ impl Emitter<'_> {
             "faber_try_ascii_pack(faber_a, {}, {radix}, {capacity}, &{s})",
             value.text
         );
+        let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Text {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} == 0 ? {v} : {};", fallback.text)
             }
             None => {
@@ -626,10 +904,15 @@ impl Emitter<'_> {
             }
         };
         let text = format!("(__extension__ ({{ int {s} = 0; faber_text {v} = {call}; {tail} }}))");
-        Ok(Operand::new(text, Value::Text).with_effect(value.effect))
+        Ok(Operand::new(text, Value::Text).with_effect(effect))
     }
 
-    /// `ascii<N> ↦ ascii<M>` (D7 resize): the counted text when it fits.
+    /// Check a text value against a bounded-ASCII capacity without copying the counted text.
+    ///
+    /// The generated temporary evaluates the source once. Capacity is checked in code points
+    /// with `faber_text_length`, not a byte count or a fresh ASCII-content validation. A text-class
+    /// recovery is evaluated only when too long; absent recovery, the program traps. The result
+    /// preserves source and recovery effects; content guarantees belong to analysis.
     fn ascii_resize(
         &mut self,
         value: &Operand,
@@ -640,12 +923,14 @@ impl Emitter<'_> {
         let n = self.temps;
         self.temps += 1;
         let (v, s) = (format!("faber_v{n}"), format!("faber_s{n}"));
+        let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Text {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
@@ -656,13 +941,15 @@ impl Emitter<'_> {
             "(__extension__ ({{ faber_text {v} = {}; bool {s} = faber_text_length({v}) <= {capacity}; {tail} }}))",
             value.text
         );
-        Ok(Operand::new(text, Value::Text).with_effect(value.effect))
+        Ok(Operand::new(text, Value::Text).with_effect(effect))
     }
 
-    /// `lista<b8> ↦ string`: the UTF-8 decode. The bytes are valid UTF-8 and
-    /// carry no `0x00` byte, which the NUL-terminated carrier has no text
-    /// value for, so `faber_try_bytes_text` says why it failed and the `⊥`
-    /// recovery takes its place.
+    /// Decode a byte list through the runtime's UTF-8 validation and allocate counted text.
+    ///
+    /// The runtime rejects malformed UTF-8 and zero bytes rather than truncating. A text-class
+    /// recovery is lazy; without one, `faber_conv_fail` reports the conversion status. Recovery
+    /// expression errors or another value class reject emission. Unlike several scalar paths,
+    /// this routine combines source and recovery effect flags for surrounding sequencing.
     fn bytes_text_decode(
         &mut self,
         value: &Operand,
@@ -698,9 +985,11 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Text).with_effect(effect))
     }
 
-    /// `string ↦ lista<b8>`: the UTF-8 encode. The header's byte count is
-    /// copied into a fresh byte list, and it cannot fail: a text never carries
-    /// a NUL byte.
+    /// Copy counted text bytes into a fresh byte list, preserving the source effect flag.
+    ///
+    /// `value` must be a valid runtime text operand. `faber_text_bytes` copies the header's byte
+    /// count, not a terminating zero; there is no validation status or conversion-recovery path.
+    /// Allocation support is registered even for an empty text.
     fn text_bytes_encode(&mut self, value: &Operand) -> Operand {
         self.support.need(Helper::List(
             crate::ty::Elem::Bits(radix_types::BitsWidth::B8),
@@ -713,8 +1002,11 @@ impl Emitter<'_> {
         .with_effect(value.effect)
     }
 
-    /// A bounded-list target (`list<T, size N>`), peeling aliases: its element type
-    /// and its literal capacity. `None` for any other target.
+    /// Return a bounded array's element type and literal element-count capacity, peeling aliases.
+    ///
+    /// `None` means a different target or a non-literal/unresolved capacity; zero is `Some`.
+    /// Access wrappers are not peeled. The ID must belong to the emitter's type table and alias
+    /// chains must terminate.
     fn bounded_list_target(&self, ty: TypeId) -> Option<(TypeId, u64)> {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.bounded_list_target(*inner),
@@ -726,8 +1018,13 @@ impl Emitter<'_> {
         }
     }
 
-    /// `list<T> ↦ list<T, size N>`: a fixed copy of capacity N, or a failure the
-    /// `⊥` recovery takes (`lista to bounded lista conversion failed`).
+    /// Copy a list into fixed-capacity storage, selecting recovery if its length exceeds the bound.
+    ///
+    /// The caller has checked that source and target element classes match `elem`. The runtime
+    /// helper writes the new pointer only on success. Recovery must be `Value::List(elem)`;
+    /// absent recovery, failure traps. The result is marked stored as that list class and carries
+    /// source and recovery effects. Expression and element-spelling errors propagate, and
+    /// fallback-class mismatches reject emission.
     fn bounded_list(
         &mut self,
         value: &Operand,
@@ -745,12 +1042,14 @@ impl Emitter<'_> {
             self.elem_suffix(elem)?,
             value.text
         );
+        let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::List(elem) {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
@@ -759,13 +1058,16 @@ impl Emitter<'_> {
         };
         let text =
             format!("(__extension__ ({{ {c_type} {v} = NULL; bool {s} = {call}; {tail} }}))");
-        let mut operand = Operand::new(text, Value::List(elem));
+        let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
         operand.stored = Some(Ty::List(elem));
         Ok(operand)
     }
 
-    /// The capacity of a bounded text type (`string<N>`, `ascii<N>`), peeling
-    /// aliases; `None` for an unbounded text or a non-literal capacity.
+    /// Return a literal text/ASCII capacity in code points, following aliases, not access wrappers.
+    ///
+    /// `None` covers unbounded text, other types, and non-literal capacities. `Some(0)` is a
+    /// real zero bound. IDs must be valid and alias chains terminating. The dispatcher uses this
+    /// result for a direct `faber_bounded_text` check, which has no recovery branch.
     fn text_capacity(&self, ty: TypeId) -> Option<u64> {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.text_capacity(*inner),
@@ -779,7 +1081,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// The endian hint used by a width-changing list conversion.
+    /// Select the first recognized byte-order hint: `Some(true)` is big-endian, `Some(false)`
+    /// little-endian, and `None` means absent (including empty parameters).
+    ///
+    /// Shared hint classification recognizes `Be`/`be` and `Le`/`le`; unrelated hints are ignored,
+    /// and contradictory later hints are not diagnosed by this probe.
     fn endian_hint(&self, params: &[Symbol]) -> Option<bool> {
         hints::endian_hint(params, |param| {
             hints::classify(self.names.resolve_symbol(*param))
@@ -787,9 +1093,18 @@ impl Emitter<'_> {
         .map(|hint| hint == EndianHint::Be)
     }
 
-    /// Lower a width-changing list pair through the runtime byte view. The
-    /// shared predicate admits the pair; this C lane carries b8 and the u16,
-    /// u32, u64, b16, b32 and b64 families only.
+    /// Emit a width-changing list conversion through the runtime byte view.
+    ///
+    /// `be` selects big- versus little-endian order; `from` and `to` are descriptions used only
+    /// for refusals. One endpoint must be a `b8` list and the other a supported multi-byte raw-bits
+    /// or unsigned list. Alias/access peeling applies to both list and element types. The source
+    /// is bound once because the byte-view helpers read both its length and items. The fresh
+    /// result is conservatively marked effectful, and allocation requirements are registered.
+    ///
+    /// # Errors
+    /// Refuses recovery, missing source types, unsupported list/element shapes, and inconsistent
+    /// emitted element classes. The runtime handles byte-length divisibility failures, not a
+    /// recovery branch here. Expression, binding, and element-spelling errors propagate.
     fn bits_list_width_change(
         &mut self,
         source: &HirExpression,
@@ -857,8 +1172,11 @@ impl Emitter<'_> {
         )
     }
 
-    /// The `via` hint of a float-to-integer conversion, as `faber_try_float_int`'s
-    /// `mode` argument.
+    /// Map the first recognized rounding hint to the runtime integer mode.
+    ///
+    /// Modes are floor `0`, ceiling `1`, truncation `2`, and half-even `3`; each accepts the
+    /// title-case and lowercase spelling shown in the match. Other hints are ignored. Missing
+    /// a recognized mode returns a named refusal rather than choosing implicit rounding.
     fn rounding_mode(&self, params: &[Symbol]) -> Result<u8, CodegenError> {
         for param in params {
             match self.names.resolve_symbol(*param) {
@@ -874,8 +1192,12 @@ impl Emitter<'_> {
         ))
     }
 
-    /// A `d64` rounded to an integer cell: the rounding half of the `via`
-    /// hint picks the helper, then the target width checks the result.
+    /// Round an exact decimal, then range-check it into a plain or sized integer cell.
+    ///
+    /// Requires a recognized rounding hint and an integer target class. The returned operand
+    /// preserves source effects. Width failures call the runtime's trapping store helpers;
+    /// this path has no recovery argument or alternate-exit propagation. Invalid hints or target
+    /// classes return named emission errors.
     fn decimal_to_int(
         &mut self,
         value: &Operand,
@@ -906,8 +1228,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// The radix of a text-to-integer conversion: decimal, or the `via` hint.
-    /// Byte-order and code hints belong to bit and list conversions.
+    /// Choose a text-integer radix: decimal by default, or the last `Hex`/`Bin`/`Oct` hint.
+    ///
+    /// Other hints are ignored except `Be`, `Le`, and `Code`, which return a named refusal.
+    /// This helper is also called by the checked integer and float-to-integer paths, although
+    /// those runtime attempts do not consume its radix result.
     fn radix_hint(&self, params: &[Symbol]) -> Result<u32, CodegenError> {
         let mut radix = 10;
         for param in params {
@@ -924,7 +1249,18 @@ impl Emitter<'_> {
         Ok(radix)
     }
 
-    /// An integer-class result from `faber_try_*`, narrowed to `class`.
+    /// Emit a checked integer result using a status temporary and target-specific range bounds.
+    ///
+    /// `kind` must match the source representation; `TextFloat` is refused. `mode` supplies the
+    /// float rounding mode, defaulting to floor when absent (the dispatcher normally supplies
+    /// it). A `u64` target uses `Value::Exact`; other integer targets use `Value::Int`.
+    ///
+    /// Recovery is emitted lazily and settled to the target class, widening an integer fallback
+    /// when the result uses the exact carrier. Without recovery, status failure calls
+    /// `faber_conv_fail`. Success marks the result stored to avoid a second narrowing check. A
+    /// potentially effectful recovery marks the result effectful for sibling sequencing; the
+    /// dispatcher adds the source effect. Invalid targets, hint refusals, and incompatible
+    /// recovery classes return emission errors.
     fn fallible_int(
         &mut self,
         value: &Operand,
@@ -967,10 +1303,12 @@ impl Emitter<'_> {
             ("int64_t", Value::Int)
         };
         let converted = format!("(({cast}){v})");
+        let mut effect = false;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 let fallback = self.settle(fallback, class)?;
+                effect |= fallback.effect;
                 let fallback_text = match (fallback.value, form) {
                     (given, wanted) if given == wanted => fallback.text,
                     // A `u64` result is an exact value; a recovery that fits
@@ -986,14 +1324,17 @@ impl Emitter<'_> {
             ),
         };
         let text = format!("(__extension__ ({{ faber_i128 {v}; int {s} = {attempt}; {tail} }}))");
-        let mut operand = Operand::new(text, form);
+        let mut operand = Operand::new(text, form).with_effect(effect);
         operand.stored = Some(class);
         Ok(operand)
     }
 
-    /// `text ↦ bool`: the code locale's own `true`/`false` words, and any
-    /// other text fails (`text to bivalens conversion failed`), the runner's
-    /// ruling. The source is evaluated once.
+    /// Parse truth by comparing once-evaluated text with the configured display tokens.
+    ///
+    /// Comparisons use `strcmp`; no whitespace or case normalization is performed here.
+    /// A truth-class fallback is placed only in the unmatched branch; without it, the generated
+    /// program calls `faber_conv_fail` with a syntax status. Wrong recovery classes or expression
+    /// errors reject emission. The dispatcher adds the source effect flag.
     fn text_to_bool(
         &mut self,
         value: &Operand,
@@ -1008,12 +1349,14 @@ impl Emitter<'_> {
         let n = self.temps;
         self.temps += 1;
         let (t, v) = (format!("faber_t{n}"), format!("faber_v{n}"));
+        let mut effect = false;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Truth {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("else {{ {v} = {}; }}", fallback.text)
             }
             None => "else { faber_conv_fail(FABER_CONV_TEXT_BOOL, FABER_CONV_SYNTAX); }".to_owned(),
@@ -1024,10 +1367,15 @@ impl Emitter<'_> {
              else if (strcmp({t}, {no}) == 0) {{ {v} = false; }} {tail} {v}; }}))",
             value.text
         );
-        Ok(Operand::new(text, Value::Truth))
+        Ok(Operand::new(text, Value::Truth).with_effect(effect))
     }
 
-    /// `text ↦ float`, with or without `⊥`.
+    /// Parse text as binary64 and optionally narrow the result for a binary32 target.
+    ///
+    /// `float_value` must be `Value::Float` or `Value::Float32`. Parsing supplies a status so
+    /// failure selects a same-class lazy fallback or calls `faber_conv_fail`. The narrowing cast
+    /// is not a second checked conversion. Wrong recovery classes or expression errors reject
+    /// emission. The dispatcher adds the source effect flag.
     fn text_to_float(
         &mut self,
         value: &Operand,
@@ -1045,12 +1393,14 @@ impl Emitter<'_> {
         } else {
             v.clone()
         };
+        let mut effect = false;
         let tail = match recovery {
             Some(recovery) => {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != float_value {
                     return Err(unsupported("recovery value of a different class"));
                 }
+                effect |= fallback.effect;
                 format!("{s} == 0 ? {narrowed} : {};", fallback.text)
             }
             None => format!(
@@ -1062,11 +1412,15 @@ impl Emitter<'_> {
             "(__extension__ ({{ double {v} = 0.0; int {s} = faber_try_text_float({}, &{v}); {tail} }}))",
             value.text
         );
-        Ok(Operand::new(text, float_value))
+        Ok(Operand::new(text, float_value).with_effect(effect))
     }
 }
 
-/// An exact bound as a C expression (`faber_i128` arguments).
+/// Spell an integer-target bound as a C expression accepted by `faber_i128` arguments.
+///
+/// Callers supply bounds in `[-2^63, 2^64 - 1]`, not arbitrary `i128` values. `INT64_MIN` avoids
+/// negating an unrepresentable positive signed literal; larger positive bounds use `UINT64_C`
+/// before widening, so C never parses them as overflowing signed constants.
 fn bound_text(value: i128) -> String {
     if value == i128::from(i64::MIN) {
         "INT64_MIN".to_owned()

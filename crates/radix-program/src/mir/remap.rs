@@ -1,4 +1,24 @@
-//! Remap program text symbols across interner tables.
+//! Translate MIR text symbols from a lowering interner into the package's merged interner.
+//!
+//! Inputs are mutable MIR nodes plus the interner that owns every visited `Symbol`; outputs
+//! replace each visited handle by resolving there and calling `Interner::intern` in the target.
+//! Numeric symbol equality across arenas is meaningless. Each subtree must be translated once
+//! from its actual source arena; applying this walker again with the old source can silently
+//! change text or panic on lookup. Target insertion follows MIR traversal order and can reuse an
+//! existing symbol, so destination symbol numbers need not match source numbers.
+//!
+//! There are two current coverage limits. `Interner::intern` applies identifier NFKC normalization
+//! even to literal/regex payloads; byte-exact preservation of unnormalized payloads is not
+//! established by this walker. `TensorShapeCheck` visits relation endpoints, but not the shape
+//! expressions in size-binding witnesses. Callers must not infer complete text translation from
+//! successful traversal alone.
+//!
+//! Only program text is handled here. Definition, type, function, and positional IDs are not
+//! symbols and stay unchanged. `lower` separately remaps arenas, templates, and validation
+//! side tables, then revalidates before returning a token. These walkers mutate in place and
+//! extend the target interner, emit no diagnostics, and perform no I/O. Invalid source symbols
+//! panic through `Interner::resolve`; callers must supply coherent lowered data. A panic can
+//! leave both the MIR and target interner partially changed; there is no rollback.
 
 use super::{
     Interner, MirAggregate, MirAggregateFields, MirAggregateItem, MirCallee, MirConstant,
@@ -9,9 +29,14 @@ use super::{
 use radix_mir::{MirFilumReduceOp, MirIntrinsic, MirShapeExpr};
 
 /// Remap a name symbol from the lowering interner into the merged interner.
-/// A `Symbol` always means text in its named interner (ARCH2-2), so the
-/// re-intern is unconditional: generated identity tokens and positional
-/// indices carry their own types and can never reach this walker.
+///
+/// `None` remains unnamed; a present symbol must belong to `source`, even if its numeric value
+/// happens to exist in `target`. `Some(Symbol(0))` and an interned empty string are ordinary
+/// present names, not missing-name sentinels. Generated identity tokens and positional indices
+/// use other types and must never be interpreted here as text.
+///
+/// # Panics
+/// Panics if a present symbol is outside `source`.
 pub(super) fn remap_optional_symbol(
     name: Option<Symbol>,
     source: &Interner,
@@ -20,11 +45,17 @@ pub(super) fn remap_optional_symbol(
     name.map(|symbol| target.intern(source.resolve(symbol)))
 }
 
-/// Remap a name symbol that is always present; see [`remap_optional_symbol`].
+/// Remap a required symbol through identifier interning, including its NFKC normalization.
+/// Source lookup can panic; foreign in-range handles cannot be detected by the interner.
 fn remap_symbol(name: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
     target.intern(source.resolve(name))
 }
 
+/// Translate function, parameter, local, and body text; leave all semantic/positional IDs intact.
+///
+/// Optional names remain absent. Empty bodies and unnamed functions are still traversable;
+/// traversal does not check their validity. The caller must remap companion metadata separately
+/// before revalidation. Every visited symbol must resolve in `source` or lookup panics.
 pub(super) fn remap_function_text_symbols(
     function: &mut MirFunction,
     source: &Interner,
@@ -34,13 +65,9 @@ pub(super) fn remap_function_text_symbols(
     // remapped too or `MirNames` (built against the merged interner)
     // resolves a foreign symbol value.
     function.name = remap_optional_symbol(function.name, source, target);
-    // Param and local names are the same kind of lowering-interner
-    // symbols: without remapping they resolve to UNRELATED strings in the
-    // merged interner (the entry's symbol space), garbling the
-    // device-constructor's buffer names — the library-backed train_step
-    // slots then alias the entry's locals (`vacua`/`strue` instead of
-    // `weight`/`bias`). S5-U5c: remap them so the merged library body
-    // keeps its declared names.
+    // Device buffer construction also consumes parameter/local names. Leaving these in the
+    // source arena can alias an unrelated entry-local spelling even when the function body
+    // otherwise validates against the merged type arena.
     for param in &mut function.params {
         param.name = remap_optional_symbol(param.name, source, target);
     }
@@ -55,6 +82,10 @@ pub(super) fn remap_function_text_symbols(
     }
 }
 
+/// Translate every function's text into `target`, preserving program order and IDs.
+///
+/// Does not translate generic templates or validation side tables outside `program`. The caller
+/// must use the same source/target arenas for those companions; source lookup can panic.
 pub(super) fn remap_program_text_symbols(
     program: &mut MirProgram,
     source: &Interner,
@@ -65,6 +96,10 @@ pub(super) fn remap_program_text_symbols(
     }
 }
 
+/// Translate text in both destinations and inputs, including intrinsic and aggregate payloads.
+///
+/// Destination projections may carry field names or indexed operands, so they are not merely
+/// storage IDs. Inherits the module's source-interner precondition and lookup panic behavior.
 pub(super) fn remap_statement_text_symbols(
     statement: &mut MirStatement,
     source: &Interner,
@@ -104,6 +139,10 @@ pub(super) fn remap_statement_text_symbols(
     }
 }
 
+/// Translate return/branch/switch operands and both result places of a failable call.
+///
+/// Block successors and control-flow structure are unchanged. All visited text belongs to
+/// `source`; invalid symbols panic rather than producing a diagnostic.
 pub(super) fn remap_terminator_text_symbols(
     terminator: &mut MirTerminator,
     source: &Interner,
@@ -154,6 +193,10 @@ pub(super) fn remap_terminator_text_symbols(
     }
 }
 
+/// Translate a computation's operand text, including closure environments and option chains.
+///
+/// The value ID, semantic type, and closure function/environment IDs are unaffected. Invalid
+/// source symbols panic during lookup.
 pub(super) fn remap_value_text_symbols(
     value: &mut MirValue,
     source: &Interner,
@@ -178,6 +221,9 @@ pub(super) fn remap_value_text_symbols(
     }
 }
 
+/// Translate place projections and literal text; temporary and value IDs are already non-text.
+///
+/// Does not resolve referenced temporary/value definitions. Invalid source symbols panic.
 pub(super) fn remap_operand_text_symbols(
     operand: &mut MirOperand,
     source: &Interner,
@@ -190,6 +236,10 @@ pub(super) fn remap_operand_text_symbols(
     }
 }
 
+/// Translate projected field names and indexed operands without changing the storage base.
+///
+/// Variant definitions and closure-capture identities need other remaps, not interning. Invalid
+/// source symbols panic during lookup.
 pub(super) fn remap_place_text_symbols(
     place: &mut MirPlace,
     source: &Interner,
@@ -214,6 +264,10 @@ pub(super) fn remap_place_text_symbols(
     }
 }
 
+/// Translate indirect/environment operands, leaving direct function/definition identities alone.
+///
+/// Type arguments are not walked here; type-arena import belongs to `lower`. Invalid source
+/// symbols panic during lookup.
 pub(super) fn remap_callee_text_symbols(
     callee: &mut MirCallee,
     source: &Interner,
@@ -232,15 +286,20 @@ pub(super) fn remap_callee_text_symbols(
     }
 }
 
+/// Translate intrinsic-owned text as well as ordinary call arguments.
+///
+/// Includes nested conversion defaults/recovery operands, reduction term statements, and shape
+/// field paths in relations and shape-size expressions. Size-binding witnesses within a shape
+/// check are currently untouched. Semantic types are untouched. Every visited symbol must resolve
+/// in `source` or lookup panics; `target` may grow even if a later lookup fails.
 pub(super) fn remap_runtime_call_text_symbols(
     call: &mut MirRuntimeCall,
     source: &Interner,
     target: &mut Interner,
 ) {
-    // EXHAUSTIVE by design: every `MirIntrinsic` variant states whether its
-    // payload carries interner symbols. Keep it wildcard-free so a new
-    // intrinsic fails to compile here instead of silently resolving to
-    // unrelated text in the merged interner.
+    // Keep variant coverage explicit: a new intrinsic must be classified here rather than
+    // inheriting a no-op. New fields on an existing payload still require a separate review;
+    // exhaustive variant matching cannot establish field coverage.
     match &mut call.intrinsic {
         MirIntrinsic::Provider(provider) => {
             for part in &mut provider.module {
@@ -289,6 +348,7 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::ReadAll
         | MirIntrinsic::Cede
         | MirIntrinsic::DeviceBlock(_)
+        | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::GpuBuiltin(_)
         | MirIntrinsic::CursorStream(_)
         | MirIntrinsic::Gradient(_)
@@ -304,6 +364,9 @@ pub(super) fn remap_runtime_call_text_symbols(
     }
 }
 
+/// Translate field-path text recursively, not argument positions, axis numbers, or extents.
+/// Empty paths stay empty; products retain factor order. Only expressions passed to this helper
+/// are covered, so its recursion does not compensate for omitted roots in the intrinsic walker.
 fn remap_shape_expr_text_symbols(
     expression: &mut MirShapeExpr,
     source: &Interner,
@@ -332,7 +395,8 @@ fn remap_shape_expr_text_symbols(
 
 /// Filum declaration facts carry the lane, term, and coordinate binder names
 /// plus the captured term body — real MIR whose own statements, and any
-/// intrinsic nested in them, hold lowering-interner symbols.
+/// intrinsic nested in them, hold lowering-interner symbols. Optional unnamed binders remain
+/// absent; local slot IDs and capture layout are not translated here.
 fn remap_filum_sum_text_symbols(
     filum: &mut MirFilumReduceOp,
     source: &Interner,
@@ -348,6 +412,10 @@ fn remap_filum_sum_text_symbols(
     }
 }
 
+/// Translate aggregate operand text and named-field labels while preserving item order.
+///
+/// Both spread items and keyed keys are operands; the aggregate's nominal kind and type are
+/// not text. Invalid source symbols panic during lookup.
 pub(super) fn remap_aggregate_text_symbols(
     aggregate: &mut MirAggregate,
     source: &Interner,
@@ -378,6 +446,9 @@ pub(super) fn remap_aggregate_text_symbols(
     }
 }
 
+/// Translate all option inputs, including fallback and chain payloads; `None` carries no text.
+///
+/// Does not alter unwrap policy or operation shape. Invalid source symbols panic.
 pub(super) fn remap_option_text_symbols(
     op: &mut MirOptionOp,
     source: &Interner,
@@ -400,6 +471,9 @@ pub(super) fn remap_option_text_symbols(
     }
 }
 
+/// Translate field labels, index operands, and indirect call payloads in one chain link.
+///
+/// Variant definition identity is deliberately untouched. Invalid source symbols panic.
 pub(super) fn remap_option_chain_text_symbols(
     link: &mut MirOptionChainLink,
     source: &Interner,
@@ -420,6 +494,12 @@ pub(super) fn remap_option_chain_text_symbols(
     }
 }
 
+/// Translate string/ASCII contents and regex pattern/optional flags through identifier interning.
+///
+/// This currently applies NFKC to payloads as well as names; raw source literal bytes are not
+/// guaranteed to survive unchanged. Numeric values, raw bytes, decimal big-integer digits,
+/// function IDs, and shape IDs are not interner references and are untouched. Invalid source
+/// symbols panic; absent regex flags remain absent and present empty flags remain present.
 pub(super) fn remap_constant_text_symbols(
     constant: &mut MirConstant,
     source: &Interner,

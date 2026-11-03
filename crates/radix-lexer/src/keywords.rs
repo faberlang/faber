@@ -1,32 +1,27 @@
-//! Keyword spelling registry for lexer and language-tool policy.
+//! Canonical Latin keyword identities, ownership metadata, and lookup indexes.
 //!
-//! The registry is the single source of truth for keyword identity. Every
-//! keyword — in any reader locale — resolves to a locale-independent identity
-//! token via [`lookup_keyword_spec`]; the parser claims keywords by that
-//! identity in its grammar slots.
+//! This registry describes token-bearing and tokenless spellings for scanner,
+//! parser, diagnostic, and reader-pack consumers. Forward lookup accepts exact
+//! Latin keys, not arbitrary translated source text: pack lookup and identifier
+//! NFKC normalization happen before registry lookup in their owning layers.
+//! Scanning emits identifiers, not reserved keyword tokens; the parser uses a
+//! row's token identity or Latin key to claim it in a grammar slot.
 //!
-//! WHY THIS EXISTS
-//! ===============
-//! Keywords are locale items: a reader pack re-spells the same identity for
-//! each language, and the lexer never emits keyword tokens — every keyword
-//! lexes as an identifier with its latin key recorded, so the parser resolves
-//! identity through this registry in any locale. Keeping that intent in a
-//! structured registry lets diagnostics and explain output work from one
-//! taxonomy instead of rediscovering policy from a large scanner `match`.
+//! Each spelling is intended to have one row. Token-bearing rows use unit
+//! `TokenKind` variants so a discriminant can index identity without payload
+//! comparison. Multiple spellings can share an identity; the last declaration
+//! wins reverse lookup, so the canonical row must follow a shared-identity
+//! alias. Alias metadata alone does not redirect a distinct token identity.
+//! Registry tests check spelling uniqueness and token round trips.
 //!
-//! INVARIANTS
-//! ==========
-//! - `token_kind: Some(_)` is the keyword's locale-independent **identity**
-//!   token. It is never emitted by the lexer (there are no reserved words);
-//!   the parser references keywords by this identity.
-//! - `scope` records where a keyword is claimed (parser-owned slots, test
-//!   surface, annotation names, or aliases). There is no global scope — no
-//!   keyword is reserved everywhere.
-//! - `Alias` entries name their canonical spelling; the alias spelling is
-//!   claimed by identity in the canonical keyword's slots.
-//! - Annotation spellings are registry entries, not normal-mode reserved words.
-//! - Keyword groups declare source-surface completeness constraints for future
-//!   reader packs; missing one member of a group is a pack validation error.
+//! Owner lists describe contextual slots rather than global reservations.
+//! Keyword groups declare families for downstream reader-pack completeness
+//! checks; local validation checks only nonempty groups and known member keys.
+//! Missing lookups return `None`, group problems return data, and no diagnostics
+//! are emitted here. Lazily initialized, process-wide read-only indexes allocate
+//! once with `OnceLock`; there is no file loading, process launch, or symbol table.
+//! Pack loading and localization policy live in `radix-semantic::locale`;
+//! grammar claiming and name-slot checks live in `radix-parser`.
 
 use std::mem;
 use std::sync::OnceLock;
@@ -35,30 +30,38 @@ use handroll::FxHashMap;
 
 use super::token::TokenKind;
 
-/// Where a keyword spelling is valid or intended to be owned.
+/// Ownership metadata for one registry spelling, not a scanner reservation.
 ///
-/// Scope is policy metadata, not automatic lexer behavior. It tells tools and
-/// parser work whether a spelling is context-owned, annotation-only,
-/// test-owned, or an alias.
+/// Consumers must interpret this together with the row's identity and grammar
+/// position. [`keyword_allowed_as_ident`] applies owner-list rules, except that
+/// its four unrestricted name owners accept every registered token identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeywordScope {
-    /// Intended for one or more parser contexts.
+    /// Parser slots permitted to claim this spelling; the slice lists owners, not priority.
+    ///
+    /// An empty slice permits no specialized owner in `keyword_allowed_as_ident`.
     Contextual(&'static [KeywordOwner]),
 
-    /// Annotation name or annotation-owned metadata after `@`.
+    /// Annotation-owned spelling; the identifier query admits the annotation-name owner.
     Annotation,
 
-    /// Test syntax surface owned by the test language layer.
+    /// Test-owned spelling; the identifier query admits only unrestricted name owners.
     TestOwned,
 
-    /// Accepted spelling whose canonical replacement is named here.
+    /// Alias metadata whose `canonical` field names another Latin registry spelling.
+    ///
+    /// This does not redirect lookups or validate the destination. Shared token
+    /// identities can resolve to the canonical row through reverse-index order;
+    /// otherwise the identifier query admits only unrestricted name owners.
     Alias { canonical: &'static str },
 }
 
-/// Parser or tooling surface that owns a contextual keyword spelling.
+/// Parser or tooling slot that can own a contextual keyword spelling.
 ///
-/// These owners let diagnostics describe why a word is special without turning
-/// every contextual use into a global language reservation forever.
+/// The registry lists these slots without reserving words globally. For
+/// [`keyword_allowed_as_ident`], `DeclarationName`, `ParameterName`,
+/// `MemberIdentifier`, and `BindingTarget` are unrestricted name slots; other
+/// owners require matching scope metadata. `TypeName` is deliberately restricted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeywordOwner {
     /// Entrypoint-level modifier or command metadata.
@@ -146,7 +149,7 @@ pub enum KeywordOwner {
     BuiltinCall,
 
     /// Literal value in expression or pattern position
-    /// (`verum` / `falsum` / `nihil`).
+    /// (`verum` / `falsum` / `nulla`).
     Literal,
 
     /// Logical or equality operator in expression position
@@ -190,13 +193,13 @@ pub enum KeywordOwner {
     /// (`sub` / `implet` / `omnia` / `sponte`).
     DeclarationMarker,
 
-    /// Modifier word directly after `fac` (`omnia` / `machina`).
+    /// Modifier word directly after `fac` (`omnia` / `machina` / `idonea`).
     FacModifier,
 
     /// Route expression in expression or statement position (`ad`).
     RouteExpression,
 
-    /// Convert-hint clause after a `↦` target type (`u32 via Hex`, D11.9).
+    /// Convert-hint clause after a `↦` target type (`u32 via Hex`).
     ConversionHint,
 
     /// Head of the `reducta via Op ex source …` expression (`reducta`, and
@@ -234,7 +237,10 @@ pub enum KeywordOwner {
     ScanOrder,
 }
 
-/// Keyword grouping used by diagnostics, explain data, and registry consumers.
+/// Descriptive category for diagnostics and reference tooling.
+///
+/// Categories do not determine lexical acceptance or permitted parser slots;
+/// use [`KeywordScope`] for ownership. A category can include tokenless rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeywordKind {
     /// Declaration-introducing syntax.
@@ -289,20 +295,23 @@ pub enum KeywordKind {
     Annotation,
 }
 
-/// Registry row for one known keyword or keyword-like spelling.
+/// One canonical-registry spelling and its keyword identity and ownership.
 ///
-/// This is a public data contract for tools that need to explain or audit the
-/// language surface. It is not a generated lexer table: consumers must still
-/// check `token_kind` and scope before assuming a spelling is reserved.
+/// Rows describe the Latin registry, not a localized reader's accepted words.
+/// Both token-bearing and tokenless rows can be claimed contextually by the
+/// parser. Neither `token_kind` nor `scope` makes a word globally reserved.
 #[derive(Debug, Clone)]
 pub struct KeywordSpec {
-    /// Source spelling as users write it.
+    /// Exact Latin spelling used as a registry key; no reader-locale translation is stored.
     pub text: &'static str,
 
-    /// Locale-independent keyword identity token (never emitted by the lexer).
+    /// Locale-independent unit token identity, never emitted as a keyword by the scanner.
+    ///
+    /// `None` means the parser must claim the word by Latin key rather than a
+    /// token variant, not that the spelling is unused or unrecognized.
     pub token_kind: Option<TokenKind>,
 
-    /// Ownership and reservation policy for this spelling.
+    /// Contextual ownership, annotation/test status, or alias metadata for this spelling.
     pub scope: KeywordScope,
 
     /// Taxonomy bucket used by diagnostics and reference tooling.
@@ -320,27 +329,39 @@ impl KeywordSpec {
     }
 }
 
-/// Keyword families that must be localized together in a complete reader pack.
+/// Keyword family used for downstream reader-pack completeness checks.
+///
+/// Local validation establishes that the member list is nonempty and every
+/// member has a registry row. It does not validate any translated pack.
 #[derive(Debug, Clone)]
 pub struct KeywordGroupSpec {
-    /// Stable group id used by pack validation diagnostics.
+    /// Stable diagnostic group id, independent of locale spelling and declaration order.
     pub id: &'static str,
 
-    /// Latin keyword keys that belong to the group. Spelling-keyed so
-    /// tokenless members stay referenceable without a `TokenKind`.
+    /// Required Latin registry keys in declaration order.
+    ///
+    /// Keys rather than tokens keep tokenless members referenceable. Static
+    /// groups must be nonempty; uniqueness is not checked by the group validator.
     pub members: &'static [&'static str],
 }
 
-/// Validation issue for the static keyword group declarations.
+/// Structural problem found in the static group registry, not in a reader pack.
+///
+/// [`validate_keyword_groups`] returns these in group/member declaration order;
+/// callers choose whether and how to render them as diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeywordGroupValidationError {
-    /// A group is missing its required members.
+    /// The member slice is empty; `group` is the static diagnostic group id.
     MissingGroupMembers { group: &'static str },
 
-    /// A group references a keyword key that has no registry row.
+    /// An unknown member key: `group` is its group id and `key` owns the missing Latin key.
+    ///
+    /// A tokenless row still counts as a known member and does not cause this error.
     UnknownMember { group: &'static str, key: String },
 }
 
+// Shared owner slices keep multi-slot spellings on one policy row rather than
+// duplicating a text key. They are metadata; the parser still checks its grammar.
 const GENUS_HEADER: &[KeywordOwner] = &[KeywordOwner::GenusHeader];
 const GENUS_MEMBER: &[KeywordOwner] = &[KeywordOwner::GenusMember];
 const IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER: &[KeywordOwner] = &[
@@ -409,8 +430,8 @@ const SCAN_HEAD: &[KeywordOwner] = &[KeywordOwner::ScanHead];
 const SCAN_TOTAL: &[KeywordOwner] = &[KeywordOwner::ScanTotal];
 const SCAN_TOTAL_MODE: &[KeywordOwner] = &[KeywordOwner::ScanTotalMode];
 const SCAN_ORDER: &[KeywordOwner] = &[KeywordOwner::ScanOrder];
-// WHY: `omnia` keeps its declaration-marker owner and `via` keeps its
-// convert-hint owner. Each also gains the reduction owner for its new slot.
+// `omnia` serves declaration markers, reduction operators, and `fac` modifiers;
+// those slots share one spelling but still belong to separate grammar productions.
 const DECLARATION_MARKER_OR_REDUCTION_OPERATOR: &[KeywordOwner] = &[
     KeywordOwner::DeclarationMarker,
     KeywordOwner::ReductionOperator,
@@ -430,8 +451,9 @@ const CONVERSION_HINT_REDUCTION_SCAN_HEAD: &[KeywordOwner] = &[
 const ROUTE_EXPRESSION_OR_ANNOTATION: &[KeywordOwner] =
     &[KeywordOwner::RouteExpression, KeywordOwner::AnnotationName];
 const ANNOTATION_MODIFIER: &[KeywordOwner] = &[KeywordOwner::AnnotationModifier];
-// WHY: test annotation spellings are valid after `@` and as import/decl names
-// (`privata solum`), but not as bare type or binding identifiers (`fixum solum x`).
+// Test annotation spellings can be claimed after `@` as well as in the named
+// contextual slots below. General name-slot exemptions are handled separately
+// by `keyword_owner_is_identifier_like`; they are not encoded by these lists.
 const TEST_ANNOTATION_NAME: &[KeywordOwner] = &[
     KeywordOwner::AnnotationName,
     KeywordOwner::DeclarationName,
@@ -439,6 +461,8 @@ const TEST_ANNOTATION_NAME: &[KeywordOwner] = &[
     KeywordOwner::MemberIdentifier,
 ];
 
+// Families are keyed by Latin spelling so completeness checks do not depend on
+// token variants or on which reader locale supplies the source spelling.
 const CONDITIONAL_GROUP: &[&str] = &["si", "sin", "secus"];
 const CHOICE_GROUP: &[&str] = &["elige", "casu", "ceterum"];
 const PATTERN_CHOICE_GROUP: &[&str] = &["discerne", "casu", "ceterum"];
@@ -447,7 +471,10 @@ const LOOP_GROUP: &[&str] = &["dum", "fac", "itera", "apud", "perge", "rumpe"];
 const CLOSURE_GROUP: &[&str] = &["clausura", "nucleum"];
 const RELATIONAL_VIEW_GROUP: &[&str] = &["schema", "columna"];
 
-/// Complete keyword-group declarations for static Latin source-surface data.
+/// Static keyword families in declaration order, exposed through [`keyword_group_specs`].
+///
+/// Member keys refer into the Latin registry, including tokenless rows if listed.
+/// [`validate_keyword_groups`] checks structural references, not pack translations.
 pub static KEYWORD_GROUP_SPECS: &[KeywordGroupSpec] = &[
     KeywordGroupSpec {
         id: "conditional",
@@ -479,7 +506,12 @@ pub static KEYWORD_GROUP_SPECS: &[KeywordGroupSpec] = &[
     },
 ];
 
-/// Complete registry of current, contextual, alias, and annotation spellings.
+/// Latin spelling registry in deterministic declaration order.
+///
+/// Exposed through [`keyword_specs`]. Text keys must be unique, and token
+/// identities must be unit variants for discriminant lookup. For shared
+/// identities, place the canonical row last so reverse lookup selects it.
+/// Index construction itself does not validate these rules.
 pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // === Keywords: Declarations ===
     KeywordSpec {
@@ -524,9 +556,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
-    // `regio` (en `module`) names the file (D7.7). Tokenless: the parser
-    // claims it only as the first declaration of a file; everywhere else the
-    // spelling stays an ordinary identifier (F8 contextual keyword).
+    // `regio` (en `module`) names the file. It is tokenless: the parser
+    // claims it as a file-header declaration, while ordinary name uses retain
+    // their identifier spelling.
     KeywordSpec {
         text: "regio",
         token_kind: None,
@@ -883,9 +915,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(LITERAL),
         category: KeywordKind::Literal,
     },
-    // Null value literal. DECISIONS D23.2 splits the null *value* from the
-    // null *type*: the value literal is `nulla` (en `null`), the type is
-    // `nihil` (en `none`). `nihil` as a value is a named parse error.
+    // The null value `nulla` (en `null`) is distinct from the null type
+    // `nihil` (en `none`). The value retains the token identity `Nihil`;
+    // token names need not match current source spellings.
     KeywordSpec {
         text: "nulla",
         token_kind: Some(TokenKind::Nihil),
@@ -906,10 +938,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(LITERAL),
         category: KeywordKind::Literal,
     },
-    // Empty-collection expression marker. Tokenless (lexes as an identifier):
-    // the parser claims `vacua` by spelling in its expression slot, so the
-    // keyword registry only needs the emit surface for packs. Tokenless rows
-    // are inactive, so the strict EBNF vocabulary audit does not require them.
+    // `vacua` is a tokenless empty-collection marker. Parser-owned expression
+    // claiming and reader-pack spelling lookup use its Latin key directly;
+    // absence of a token identity does not make the row inactive.
     KeywordSpec {
         text: "vacua",
         token_kind: None,
@@ -949,7 +980,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // after the source and `apud` clause, and the remaining rows are op words
     // claimed after `via`. All are tokenless: each lexes as an ordinary
     // identifier and is claimed by Latin key only in its grammar slot. The op
-    // words `summa`, `maxima`, `minima`, `omnia` are the existing rows above.
+    // words `summa`, `maxima`, `minima`, and token-bearing `omnia` have separate rows.
     KeywordSpec {
         text: "reducta",
         token_kind: None,
@@ -1216,6 +1247,12 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        text: "idonea",
+        token_kind: Some(TokenKind::Idonea),
+        scope: KeywordScope::Contextual(FAC_MODIFIER),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
         text: "machina",
         token_kind: Some(TokenKind::Machina),
         scope: KeywordScope::Contextual(FAC_MODIFIER),
@@ -1227,10 +1264,10 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
         category: KeywordKind::Misc,
     },
-    // `insere` (en `embed`, D8.10) is claimed in expression-primary position
-    // only when directly followed by a string literal; everywhere else the
-    // spelling stays an ordinary identifier (F8 contextual keyword). Where an
-    // embed is legal (a compile-time initializer) is lowering's decision.
+    // `insere` (en `embed`) is claimed in expression-primary position only
+    // when directly followed by a string literal, leaving other uses available
+    // as identifiers. Lowering, not keyword lookup, decides whether the use is
+    // in an allowed compile-time initializer.
     KeywordSpec {
         text: "insere",
         token_kind: Some(TokenKind::Insere),
@@ -1255,9 +1292,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(ALIAS_MARKER),
         category: KeywordKind::Misc,
     },
-    // `via` (D11.9) opens the convert-hint clause right after a `↦` target
-    // type on the same line (`x ↦ u32 via Hex`). Everywhere else the spelling
-    // stays an ordinary identifier; it is never reserved.
+    // `via` introduces a same-line convert hint after a `↦` target type
+    // (`x ↦ u32 via Hex`) and is also claimed by reduction/scan heads. The
+    // owner list keeps these uses contextual instead of reserving the word.
     KeywordSpec {
         text: "via",
         token_kind: Some(TokenKind::Via),
@@ -1398,9 +1435,8 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
-    // The prefix-predicate rows (`nulla` with D23.4; `positivum`, `negativum`,
-    // `nonnihil`, `nonnulla` with KW-1) are gone: `nulla` is the null value
-    // literal (the row in the Boolean/null group above).
+    // `nulla` has only the null-value row above; it is not a separate
+    // prefix-predicate keyword identity.
     // === Keywords: Annotation ===
     KeywordSpec {
         text: "brevis",
@@ -1538,9 +1574,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
-    // `nucleum` is the kernel identity: the `@ nucleum` annotation family and
-    // (operator ruling 2026-10-30) a declaration head, claimed only when a
-    // declaration name follows the word.
+    // `nucleum` is shared by the kernel annotation family and declaration
+    // heads. The parser distinguishes a head by the following declaration
+    // name; the registry only exposes the two possible owners.
     KeywordSpec {
         text: "nucleum",
         token_kind: Some(TokenKind::Nucleum),
@@ -1585,19 +1621,29 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
 ];
 
-/// Return the keyword spelling registry in deterministic declaration order.
+/// Borrow all Latin registry rows in deterministic declaration order.
+///
+/// Includes tokenless, alias, annotation-owned, and test-owned spellings, not
+/// just scanner-recorded keyword keys. The slice is process-lifetime immutable
+/// data; enumeration neither builds the lookup indexes nor validates the rows.
 #[must_use]
 pub fn keyword_specs() -> &'static [KeywordSpec] {
     KEYWORD_SPECS
 }
 
-/// Return keyword group declarations in deterministic order.
+/// Borrow all static keyword families in deterministic declaration order.
+///
+/// Members are Latin registry keys. This returns declarations only; call
+/// [`validate_keyword_groups`] for structural checks. No pack data is consulted.
 #[must_use]
 pub fn keyword_group_specs() -> &'static [KeywordGroupSpec] {
     KEYWORD_GROUP_SPECS
 }
 
-/// O(1) text → keyword-spec index built once from [`KEYWORD_SPECS`].
+/// Lazily build the exact-text index, with expected constant-time lookups thereafter.
+///
+/// No normalization occurs here. Duplicate texts would silently select the last
+/// row; registry tests, rather than this initializer, enforce text uniqueness.
 fn keyword_by_text() -> &'static FxHashMap<&'static str, &'static KeywordSpec> {
     static MAP: OnceLock<FxHashMap<&'static str, &'static KeywordSpec>> = OnceLock::new();
     MAP.get_or_init(|| {
@@ -1610,14 +1656,14 @@ fn keyword_by_text() -> &'static FxHashMap<&'static str, &'static KeywordSpec> {
     })
 }
 
-/// O(1) token-kind discriminant → keyword-spec index for live keyword rows.
+/// Lazily index token-bearing rows by unit-variant discriminant.
 ///
-/// Keyword tokens are unit variants, so discriminant equality matches the prior
-/// `token_kind == kind` linear scan without requiring `TokenKind: Hash`.
+/// Keyword identities are unit variants, so discriminant equality is sufficient
+/// without requiring `TokenKind: Hash`. Payload-bearing non-keyword tokens have
+/// no index entry.
 ///
-/// EDGE: two spellings may share one identity (alias `conversion` with canonical
-/// `conversio`); the later declaration wins, so a canonical row must follow its
-/// alias in [`KEYWORD_SPECS`].
+/// Shared identities select the last row: canonical `conversio` must follow
+/// alias `conversion` so reverse lookup does not suggest the alias.
 fn keyword_by_kind() -> &'static FxHashMap<mem::Discriminant<TokenKind>, &'static KeywordSpec> {
     static MAP: OnceLock<FxHashMap<mem::Discriminant<TokenKind>, &'static KeywordSpec>> =
         OnceLock::new();
@@ -1633,28 +1679,46 @@ fn keyword_by_kind() -> &'static FxHashMap<mem::Discriminant<TokenKind>, &'stati
     })
 }
 
-/// Look up registry metadata for an exact source spelling.
+/// Look up a byte-exact Latin registry key, returning immutable process-lifetime metadata.
+///
+/// `None` means no row, not a tokenless row; tokenless and alias entries are
+/// returned normally. No normalization, case folding, locale lookup, or alias
+/// redirection occurs. The first query initializes a shared text index.
 #[must_use]
 pub fn lookup_keyword_spec(text: &str) -> Option<&'static KeywordSpec> {
     keyword_by_text().get(text).copied()
 }
 
-/// Return the live token kind for an exact normal-mode keyword spelling.
+/// Return a cloned keyword token identity for an exact Latin registry spelling.
 ///
-/// Metadata-only rows stay out of the scanner even though tools may still
-/// explain them through the registry.
+/// `None` means either an unknown key or a tokenless row; use
+/// [`lookup_keyword_spec`] to distinguish them. Scope is not checked, aliases
+/// are not followed, and input is not normalized or localized. This is an
+/// identity lookup, not a promise that scanning emits a keyword token.
 #[must_use]
 pub fn keyword_token_kind(text: &str) -> Option<TokenKind> {
     lookup_keyword_spec(text).and_then(|spec| spec.token_kind.clone())
 }
 
-/// Return the canonical spelling for a keyword token kind, if any.
+/// Return the registry's preferred Latin spelling for a keyword token identity.
+///
+/// `None` means no token-bearing row has this discriminant, as with identifiers,
+/// punctuation, and literal tokens. Shared identities select the last declared
+/// row, so a shared-identity alias does not necessarily round-trip its spelling.
+/// No locale projection or alias-chain traversal occurs. The first query
+/// initializes a shared discriminant index.
 #[must_use]
 pub fn keyword_spelling_for_token(kind: &TokenKind) -> Option<&'static str> {
     lookup_keyword_spec_for_token(kind).map(|spec| spec.text)
 }
 
-/// Validate that static keyword groups reference live keyword rows.
+/// Check that each static group is nonempty and names only known registry keys.
+///
+/// An empty vector means these structural checks passed, not that a reader pack
+/// is complete. Tokenless members are valid. Issues follow group then member
+/// declaration order; repeated bad members produce repeated errors. This does
+/// not check duplicate groups/members, alias targets, or token identities, and
+/// it does not emit diagnostics or load any packs.
 #[must_use]
 pub fn validate_keyword_groups() -> Vec<KeywordGroupValidationError> {
     let mut errors = Vec::new();
@@ -1679,17 +1743,33 @@ pub fn validate_keyword_groups() -> Vec<KeywordGroupValidationError> {
     errors
 }
 
-/// Return whether `owner` may reinterpret a keyword token as an identifier.
+/// Return the preferred Latin spelling if `kind` is permitted in `owner`'s slot.
+///
+/// `DeclarationName`, `ParameterName`, `MemberIdentifier`, and `BindingTarget`
+/// accept every registered token identity, including test-owned and alias rows.
+/// Other owners must occur in a contextual row's owner list, or be
+/// `AnnotationName` for an annotation-owned row. Test-owned and alias rows have
+/// no specialized-owner exemption; shared identities use the last row's scope.
+///
+/// `None` means the token has no registry row or that the selected row refuses
+/// this owner. The query does not accept arbitrary identifier tokens, follow
+/// alias metadata, or validate reader-locale spelling. The parser performs those
+/// steps separately before using the returned Latin spelling.
 #[must_use]
 pub fn keyword_allowed_as_ident(owner: KeywordOwner, kind: &TokenKind) -> Option<&'static str> {
     let spec = lookup_keyword_spec_for_token(kind)?;
     keyword_owner_allows_spec(owner, spec).then_some(spec.text)
 }
 
+/// Select the last token-bearing row for this discriminant, if registered.
 fn lookup_keyword_spec_for_token(kind: &TokenKind) -> Option<&'static KeywordSpec> {
     keyword_by_kind().get(&mem::discriminant(kind)).copied()
 }
 
+/// Identify unrestricted name slots without relaxing grammar-owned type positions.
+///
+/// This exemption is independent of a spelling's owner list, allowing names
+/// such as an output keyword to remain usable in declarations and member access.
 fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
     match owner {
         KeywordOwner::DeclarationName
@@ -1742,6 +1822,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
     }
 }
 
+/// Apply name-slot exemptions before specialized scope rules; do not follow aliases.
 fn keyword_owner_allows_spec(owner: KeywordOwner, spec: &KeywordSpec) -> bool {
     // Name slots accept every keyword spelling. TypeName stays out.
     if keyword_owner_is_identifier_like(owner) {

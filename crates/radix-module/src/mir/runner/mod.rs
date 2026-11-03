@@ -1,9 +1,30 @@
-//! In-process MIR runner for Faber scripting.
+//! Analyze/lower orchestration for in-process execution, plus runner API re-exports.
 //!
-//! Core interpret path lives in leaf `radix-mir-runner`. This package module
-//! re-exports that leaf and owns analyze/lower orchestration for `run_source`
-//! / `run_analyzed` (needs driver `AnalyzedModule`).
+//! `radix-mir-runner` owns frames, values, intrinsic execution, hosts, and runtime failures.
+//! This adapter owns `run_source` and the analyzed-unit routes: prepare import contracts when
+//! starting from source, enforce interpreter target contracts, prepare optional backward-device
+//! data, lower to validated MIR, apply that data, then execute the explicit entry. There is no
+//! emitted target code or external compiler step between lowering and interpretation.
+//!
+//! An analyzed input must retain its coherent HIR, resolver, arenas, and semantic side tables.
+//! Lowering builds owned MIR state; with the `device` feature, backward preparation/application
+//! can also mutate the analyzed carrier. Device-form kernels are refused by these routes;
+//! explicit host lowering selects sequential execution, not GPU dispatch or parallel equivalence.
+//!
+//! Front-end/contract failures are diagnostics on the source route; analyzed routes translate
+//! contract failures into structured runner errors. Lowering and backward-preparation failures
+//! become internal runner errors using their span/message; their original issue is not retained.
+//! Nothing executes until preparation succeeds, but runtime failure does not undo host effects.
+//! Source preparation can read package/import/locale data and use session caches. Execution can
+//! perform I/O or launch processes through the chosen host/routes. An integer entry return calls
+//! `Host::exit`; these APIs do not catch host panics or impose a step budget/deadline. Use the
+//! re-exported bounded APIs when the caller needs limits, and the module driver for analysis alone.
 
+/// Runtime execution, classification, host, value, and statistics APIs owned by `radix-mir-runner`.
+///
+/// Execution entry points borrow validated MIR, not analyzed source. Structural classification
+/// is distinct from `classify_run_tier`, which performs a bounded behavioral probe. State-reset
+/// and shuffle-configuration helpers retain their original scope and effects.
 pub use radix_mir_runner::{
     BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunnerDispatchStatus, RunnerError, RunnerKernelPolicy,
     RunnerRunOutcome, RunnerStats, StdioHost, Value, classify_run_tier, classify_runner_lowerability,
@@ -17,6 +38,10 @@ pub use radix_mir_runner::{
 #[cfg(test)]
 #[path = "ad_close_test.rs"]
 mod ad_close_tests;
+
+#[cfg(test)]
+#[path = "air_backward_run_test.rs"]
+mod air_backward_run_tests;
 
 #[cfg(test)]
 #[path = "ad_serve_test.rs"]
@@ -87,6 +112,10 @@ mod option_chain_call_tests;
 mod rounding_conversio_run_tests;
 
 #[cfg(test)]
+#[path = "collection_lowering_decision_test.rs"]
+mod collection_lowering_decision_tests;
+
+#[cfg(test)]
 #[path = "contract_environment_test.rs"]
 mod contract_environment_tests;
 
@@ -95,28 +124,43 @@ use crate::driver::{AnalyzedModule, Session};
 use crate::mir::{KernelLowering, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
 
-/// Failure modes for the analyzed-source run routes.
+/// Failure transport for source execution, before caller-owned diagnostic rendering.
 ///
-/// The [`RunSourceError::Mir`] variant is only produced by callers that lower
-/// directly; [`run_source`] absorbs lowering failures into
-/// [`RunSourceError::Stepper`] via [`run_analyzed`].
+/// These entry points use `Frontend` for preparation/analysis/target admission and `Stepper`
+/// for MIR preparation or execution. `Mir` remains a carrier for callers reporting raw lowerer
+/// failures; no function in this module constructs it. Vectors preserve their producer's order.
 #[derive(Debug)]
 pub enum RunSourceError {
+    /// Source preparation, semantic analysis, or source-route execution-target rejection.
+    /// Diagnostics retain available file/span context; no interpretation has begun.
     Frontend(Vec<Diagnostic>),
+    /// Raw lowering failures supplied by a caller; not produced by this module's run functions.
     Mir(Vec<crate::mir::MirError>),
+    /// Contract rejection on an analyzed route, preparation/lowering failure, or runtime error.
+    /// Runtime failures can follow externally visible effects; this is not a rollback guarantee.
     Stepper(Vec<RunnerError>),
 }
 
-/// Analyze, lower, and interpret one Faber source unit.
+/// Prepare, analyze, lower, and interpret `source` under the session's kernel-lowering policy.
 ///
-/// Kernels follow the session's [`crate::driver::Config::kernel_lowering`]:
-/// the default refuses them, a host-kernel session runs them on the CPU (see
-/// [`run_analyzed_with_kernel_lowering`]).
+/// `name` supplies diagnostic context and, if it names an existing file, program-contract/import
+/// discovery context; `source` is still the supplied source text. Preparation may read package,
+/// import, and locale data and populate session caches. The session's target does not replace
+/// the explicit interpreter execution-target gate. Defaults refuse device-form kernels; a
+/// host-lowering session uses sequential host kernels instead.
+///
+/// Successful unit completion returns `Ok(())`, not the entry's value. A normal integer entry
+/// return invokes the nonreturning `host.exit` with its value truncated to `i32`. Execution has
+/// no step budget or deadline and may perform host effects; they are not undone on failure.
 ///
 /// # Errors
-/// Returns [`RunSourceError::Frontend`] for source-level analysis failures, or
-/// [`RunSourceError::Stepper`] for lowering and interpretation-time failures
-/// (lowering failures are absorbed into `RunnerError` by [`run_analyzed`]).
+/// Returns `RunSourceError::Frontend` for preparation/analysis or the initial contract gate,
+/// with source context attached to that gate's diagnostic. Returns `RunSourceError::Stepper`
+/// for analyzed-route preparation/lowering/execution failures; never returns the `Mir` variant.
+///
+/// # Panics
+/// Host panics propagate. In particular, `BufferHost` implements exit/abort by panicking, so
+/// an integer entry return does not become `Ok(())` with that host.
 pub fn run_source<H: Host + ?Sized>(
     session: &Session,
     name: &str,
@@ -138,29 +182,50 @@ pub fn run_source<H: Host + ?Sized>(
         .map_err(RunSourceError::Stepper)
 }
 
-/// Lower and interpret an already-analyzed unit. `@ kernel` functions are
-/// refused ([`RunnerKernelPolicy::Refuse`]).
+/// Execute an already-analyzed unit with device-form kernels refused.
+///
+/// Delegates to `run_analyzed_with_kernel_lowering` with `KernelLowering::Device`, regardless
+/// of the session originally used for analysis. The analyzed arenas and side tables must be
+/// coherent. Preparation can mutate `unit`; execution is unbounded and can perform host effects.
+/// A normal integer entry return calls `host.exit` rather than returning a value to the caller.
 ///
 /// # Errors
-/// Returns [`RunnerError`] values for MIR lowering failures and
-/// interpretation-time failures.
+/// Returns runner errors for target-contract rejection, backward preparation/application,
+/// lowering/validation, or execution, including refusal of an invoked device-form kernel.
+/// Lowering/preparation span and message are retained as internal runner errors, not raw MIR issues.
+///
+/// # Panics
+/// Host panics propagate, including `BufferHost` exit/abort panics.
 pub fn run_analyzed<H: Host + ?Sized>(unit: &mut AnalyzedModule, host: &mut H) -> Result<(), Vec<RunnerError>> {
     run_analyzed_with_kernel_lowering(unit, KernelLowering::Device, host)
 }
 
-/// [`run_analyzed`] with the kernel route named. `Device` lowers kernels in
-/// the device form and refuses to run them; `Host` lowers them as ordinary
-/// functions and runs them single-threaded on the runner
-/// ([`RunnerKernelPolicy::Execute`]).
+/// Lower and execute a coherent analyzed unit under an explicit kernel representation policy.
+///
+/// `Device` keeps device-form kernels and selects `RunnerKernelPolicy::Refuse`; `Host` lowers
+/// them as ordinary functions and selects `Execute` for sequential reference execution. This
+/// route installs no GPU dispatcher. Under `device`, backward-bundle preparation/application
+/// may mutate `unit` before execution; lowering itself uses owned arena extensions. No rollback
+/// of preparation mutations or runtime host effects is promised on failure.
+///
+/// Executes the explicit entry with no step budget/deadline. A unit result returns `Ok(())`;
+/// a normal integer result instead invokes nonreturning `host.exit`, truncating to `i32`.
 ///
 /// # Errors
-/// Returns [`RunnerError`] values for MIR lowering failures and
-/// interpretation-time failures.
+/// Returns structured runner errors for execution-target contract mismatch, backward-bundle
+/// failure, unsupported/malformed lowering, invalid MIR, and runtime failures. Contract issue
+/// and arguments survive translation; lowering/bundle errors are reduced to internal span/message
+/// errors. No runtime effects occur until all preparation succeeds.
+///
+/// # Panics
+/// Host panics propagate. `BufferHost` exit/abort calls panic rather than returning an error.
 pub fn run_analyzed_with_kernel_lowering<H: Host + ?Sized>(
     unit: &mut AnalyzedModule,
     kernel_lowering: KernelLowering,
     host: &mut H,
 ) -> Result<(), Vec<RunnerError>> {
+    // An analyzed carrier can come from another output route. Enforce its contract before any
+    // backward transformation or lowering rather than assuming successful analysis admitted execution.
     crate::driver::require_contract_execution_target(unit, crate::codegen::Target::MirStepper).map_err(
         |diagnostic| {
             let diagnostic = *diagnostic;
@@ -182,6 +247,8 @@ pub fn run_analyzed_with_kernel_lowering<H: Host + ?Sized>(
         },
     )?;
     let options = crate::mir::MirLoweringOptions { kernel_lowering, ..Default::default() };
+    // Prepare against analyzed identities before MIR construction; apply only after the lowerer
+    // has produced its validation token, so transformed output crosses validation again.
     #[cfg(feature = "device")]
     let bundle = crate::driver::prepare_air_backward_bundle(unit)
         .map_err(|error| vec![RunnerError::internal(error.span.unwrap_or_default(), error.message)])?;
@@ -198,6 +265,8 @@ pub fn run_analyzed_with_kernel_lowering<H: Host + ?Sized>(
     } else {
         lowered
     };
+    // Keep execution permission coupled to the representation choice: device-form kernels must
+    // not accidentally execute as ordinary host functions on this no-dispatcher route.
     let policy = match kernel_lowering {
         KernelLowering::Device => RunnerKernelPolicy::Refuse,
         KernelLowering::Host => RunnerKernelPolicy::Execute,

@@ -1,8 +1,10 @@
 //! C2 proof: hand-built MIR fixtures drive the capability classifier
 //! (goal `radix-mir-clif`, unit C2).
 
-use crate::capability::{SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_types};
-use radix_lexer::{Span, Symbol};
+use crate::capability::{
+    SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_interner, classify_with_types,
+};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
 use radix_types::Type;
 use radix_types::vocabulary::Lowerability;
@@ -365,6 +367,78 @@ fn runtime_call_names_gap() {
     let verdict = classify_with_types(&program, &types);
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "runtime call ReadLine");
+}
+
+#[test]
+fn provider_call_decline_names_the_package_route() {
+    let mut interner = Interner::new();
+    let module = interner.intern("norma:text");
+    let name = interner.intern("reverse");
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Provider(MirProvider {
+                kind: MirProviderKind::Package,
+                module: vec![module],
+                name,
+            }),
+            Vec::new(),
+            ty(&types, Primitive::Vacuum),
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "provider call package:norma:text::reverse"
+    );
+    // Without the interner the same call keeps the generic family decline.
+    let fallback = classify_with_types(&program, &types);
+    assert_eq!(fallback.gaps().len(), 1);
+    assert_eq!(fallback.gaps()[0].shape(), "runtime call Provider");
+}
+
+#[test]
+fn provider_call_decline_names_the_kernel_route() {
+    let mut interner = Interner::new();
+    let module = interner.intern("processus");
+    let name = interner.intern("argv");
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Provider(MirProvider {
+                kind: MirProviderKind::Kernel(radix_mir::KernelModule::Processus),
+                module: vec![module],
+                name,
+            }),
+            Vec::new(),
+            ty(&types, Primitive::Vacuum),
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "provider call kernel:processus:processus::argv"
+    );
 }
 
 #[test]
@@ -796,6 +870,30 @@ fn sermo_void_materialization_is_capable() {
 }
 
 #[test]
+fn sermo_release_storage_marker_is_capable_without_an_abi_row() {
+    let mut types = TypeTable::new();
+    let handle = sermo_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            vacuum,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    assert_eq!(classify_with_types(&program, &types), Lowerability::Capable);
+}
+
+#[test]
 fn sermo_instant_materialization_is_capable() {
     let mut types = TypeTable::new();
     let handle = sermo_handle(&mut types);
@@ -855,43 +953,55 @@ fn sermo_ops_still_name_the_gap_in_storage_order() {
 }
 
 #[test]
-fn sermo_text_materialization_is_still_declined() {
+fn sermo_scalar_and_open_data_materializations_are_capable() {
     let mut types = TypeTable::new();
     let handle = sermo_handle(&mut types);
-    let textus = ty(&types, Primitive::Textus);
     let vacuum = ty(&types, Primitive::Vacuum);
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, handle), local(1, textus)],
-        temps: Vec::new(),
-        statements: vec![
-            runtime_call(
-                MirIntrinsic::SermoOpen,
-                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
-                handle,
-            ),
-            runtime_call(
-                explicit_conversion(handle, textus),
-                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                textus,
-            ),
-        ],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: vacuum,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
+    let textus = ty(&types, Primitive::Textus);
+    let bivalens = ty(&types, Primitive::Bivalens);
+    let fractus = ty(&types, Primitive::Fractus);
+    let valor = ty(&types, Primitive::Valor);
+    let byte_element = types.intern(Type::Bits(radix_types::BitsWidth::B8));
+    let bytes = MirType::semantic(types.intern(Type::Array(byte_element)));
+    let texts = MirType::semantic(types.intern(Type::Array(types.primitive(Primitive::Textus))));
+    for (name, target) in [
+        ("textus", textus),
+        ("bivalens", bivalens),
+        ("fractus", fractus),
+        ("valor", valor),
+        ("lista<b8>", bytes),
+        ("lista<textus>", texts),
+    ] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, handle), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::SermoOpen,
+                    vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                    handle,
+                ),
+                runtime_call(
+                    explicit_conversion(handle, target),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    target,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
 
-    let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
-    assert!(
-        gaps[0]
-            .shape()
-            .contains("Convert Runtime explicit Struct->Textus"),
-        "a text materialization has no CLIF symbol yet: {gaps:?}"
-    );
+        let verdict = classify_with_types(&program, &types);
+        assert!(
+            verdict.gaps().is_empty(),
+            "a {name} materialization is inside the CLIF subset: {:?}",
+            verdict.gaps()
+        );
+    }
 }
 
 #[test]
@@ -949,49 +1059,203 @@ fn b64_to_u64_is_a_compile_time_gap_even_for_a_small_pattern() {
 }
 
 #[test]
-fn i64_edge_guard_is_limited_to_cyclic_inclusive_shapes() {
+fn i64_edge_loop_is_lowered() {
+    // The guarded i64-edge walk as the MIR lowering emits it: an inclusive
+    // admission comparison against an i64::MAX bound, a backward edge, and a
+    // counter advance that only runs under the carrier-headroom guard. The
+    // walk must lower natively: the guard keeps `counter + stride` inside
+    // the i64 local, so the old structural refusal (the endpoint sentinel
+    // cannot fit an i64 counter) is obsolete.
     let types = TypeTable::new();
-    let shape = |bound, op, terminator| {
-        single_function(FunctionShape {
-            params: Vec::new(),
-            locals: Vec::new(),
-            temps: Vec::new(),
-            statements: vec![MirStatement {
-                kind: MirStatementKind::Assign {
-                    place: MirPlace::temp(MirTempId(0)),
-                    value: MirValue {
-                        id: MirValueId(0),
-                        kind: MirValueKind::Binary {
-                            op,
-                            lhs: MirOperand::Constant(MirConstant::Int(0)),
-                            rhs: MirOperand::Constant(MirConstant::Int(bound)),
-                        },
-                        ty: ty(&types, Primitive::Bivalens),
-                        span: sample_span(),
-                    },
+    let numerus = ty(&types, Primitive::Numerus);
+    let bivalens = ty(&types, Primitive::Bivalens);
+
+    let assign = |place, kind, result_ty| MirStatement {
+        kind: MirStatementKind::Assign {
+            place,
+            value: MirValue {
+                id: MirValueId(0),
+                kind,
+                ty: result_ty,
+                span: sample_span(),
+            },
+        },
+        span: sample_span(),
+    };
+    let binary = |op, lhs, rhs| MirValueKind::Binary { op, lhs, rhs };
+
+    let index = MirPlace::local(MirLocalId(0));
+    let end = MirPlace::local(MirLocalId(1));
+    let stride = MirPlace::local(MirLocalId(2));
+    let blocks = vec![
+        MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                assign(
+                    index.clone(),
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(
+                        9_223_372_036_854_775_800,
+                    ))),
+                    numerus,
+                ),
+                assign(
+                    end.clone(),
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MAX))),
+                    numerus,
+                ),
+                assign(
+                    stride.clone(),
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                    numerus,
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(1),
+            statements: vec![assign(
+                MirPlace::temp(MirTempId(0)),
+                binary(
+                    MirBinOp::LtEq,
+                    MirOperand::Place(index.clone()),
+                    MirOperand::Place(end.clone()),
+                ),
+                bivalens,
+            )],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(0)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(4),
                 },
                 span: sample_span(),
-            }],
-            terminator,
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(2),
+            statements: vec![
+                assign(
+                    MirPlace::temp(MirTempId(1)),
+                    binary(
+                        MirBinOp::Sub,
+                        MirOperand::Constant(MirConstant::Int(i64::MAX)),
+                        MirOperand::Place(stride.clone()),
+                    ),
+                    numerus,
+                ),
+                assign(
+                    MirPlace::temp(MirTempId(2)),
+                    binary(
+                        MirBinOp::LtEq,
+                        MirOperand::Place(index.clone()),
+                        MirOperand::Temp(MirTempId(1)),
+                    ),
+                    bivalens,
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(3),
+                    else_block: MirBlockId(4),
+                },
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(3),
+            statements: vec![
+                assign(
+                    MirPlace::temp(MirTempId(3)),
+                    binary(
+                        MirBinOp::Add,
+                        MirOperand::Place(index.clone()),
+                        MirOperand::Place(stride.clone()),
+                    ),
+                    numerus,
+                ),
+                assign(
+                    index.clone(),
+                    MirValueKind::Operand(MirOperand::Temp(MirTempId(3))),
+                    numerus,
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(4),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+    ];
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![local(0, numerus), local(1, numerus), local(2, numerus)],
+            temps: vec![
+                MirTemp {
+                    id: MirTempId(0),
+                    ty: bivalens,
+                    span: sample_span(),
+                },
+                MirTemp {
+                    id: MirTempId(1),
+                    ty: numerus,
+                    span: sample_span(),
+                },
+                MirTemp {
+                    id: MirTempId(2),
+                    ty: bivalens,
+                    span: sample_span(),
+                },
+                MirTemp {
+                    id: MirTempId(3),
+                    ty: numerus,
+                    span: sample_span(),
+                },
+            ],
+            blocks,
             return_ty: ty(&types, Primitive::Vacuum),
             error_ty: None,
             is_async: false,
             is_generator: false,
-        })
+            shader_stage: None,
+            span: sample_span(),
+        }],
     };
-    let cycle = MirTerminatorKind::Goto(MirBlockId(0));
-    for (program, expected) in [
-        (shape(i64::MAX, MirBinOp::LtEq, cycle.clone()), true),
-        (shape(10, MirBinOp::LtEq, cycle.clone()), false),
-        (shape(i64::MAX, MirBinOp::Lt, cycle), false),
-        (
-            shape(i64::MAX, MirBinOp::LtEq, MirTerminatorKind::Return(None)),
-            false,
-        ),
-    ] {
-        assert_eq!(
-            crate::capability::has_i64_edge_loop(&program.functions[0]),
-            expected
-        );
-    }
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.gaps().is_empty(),
+        "the guarded edge walk is capable: {:?}",
+        verdict.gaps()
+    );
+
+    let interner = Interner::new();
+    crate::emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &crate::StructMeta::default(),
+    )
+    .expect("the guarded i64-edge loop lowers natively");
 }

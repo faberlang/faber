@@ -1,23 +1,19 @@
-//! UTF-8 cursor for lexer-owned source traversal.
+//! UTF-8 traversal and byte-coordinate tracking for the token scanner.
 //!
-//! The cursor is the narrow abstraction that lets token scanners reason in
-//! Unicode scalar values while spans remain byte offsets into the original
-//! source buffer. It deliberately does not classify tokens, normalize text, or
-//! collect diagnostics; it only advances through valid UTF-8 boundaries and
-//! exposes small lookahead primitives.
+//! A cursor borrows one source buffer, advances by Unicode scalars, and exposes
+//! original-source slices without allocation. Token classification, normalization,
+//! line tracking, interning, and diagnostics belong to `scan.rs`; this module
+//! only supplies positions from which the scanner constructs token spans.
 //!
-//! INVARIANTS
-//! ==========
-//! - `pos` is always the byte offset of the next character to read.
-//! - `chars` is always positioned at `source[pos..]`.
-//! - Offsets returned by this cursor are valid UTF-8 boundaries and can be fed
-//!   back into [`Cursor::slice`].
+//! Callers must keep source length within `u32::MAX` bytes; this module does not
+//! check the limit. Within it, `pos` is the next scalar's byte offset (source
+//! length at EOF), and `chars` always iterates `source[pos..]`. Slices require
+//! ordered, in-bounds UTF-8 boundaries. Misuse can panic rather than emit a
+//! lexical error. Traversal mutates only this cursor and performs no I/O.
 //!
-//! TRADE-OFFS
-//! ==========
 //! Lookahead clones the standard `Chars` iterator instead of maintaining a
-//! side buffer. The lexer only needs one- and two-character lookahead today, so
-//! cloning keeps cursor state simple while preserving zero-copy source slices.
+//! side buffer. One- and two-scalar lookahead thus cannot desynchronize the
+//! stored position from the iterator used for consumption.
 
 use std::str::Chars;
 
@@ -25,11 +21,12 @@ use std::str::Chars;
 // CORE TYPE
 // =============================================================================
 
-/// Position-aware character cursor over one source buffer.
+/// Position-aware scalar cursor borrowing one immutable UTF-8 source buffer.
 ///
-/// The lexer constructs all [`Span`](super::token::Span) values from cursor
-/// positions, so every mutation must flow through [`Cursor::advance`] or a
-/// helper that calls it.
+/// Positions count bytes, not characters or display columns, and stay on UTF-8
+/// boundaries when the source fits in `u32::MAX` bytes. All consuming helpers
+/// use [`Cursor::advance`]; lookahead leaves both position and iterator unchanged.
+/// Borrowed slices have the source's lifetime, not the cursor borrow's lifetime.
 pub struct Cursor<'a> {
     source: &'a str,
     chars: Chars<'a>,
@@ -37,7 +34,10 @@ pub struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    /// Create a new cursor at the beginning of source text.
+    /// Start at byte zero, borrowing `source` without allocation or length validation.
+    ///
+    /// The caller must supply at most `u32::MAX` bytes so later advances remain
+    /// representable. Empty input starts at EOF.
     #[must_use]
     pub fn new(source: &'a str) -> Self {
         Self {
@@ -47,26 +47,25 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// Current byte position in the original source.
+    /// Byte offset of the next scalar, or source length at EOF.
     ///
-    /// The lexer stores spans as `u32` to keep tokens compact. File loading is
-    /// responsible for rejecting sources too large for that representation.
+    /// Valid as a boundary for [`Cursor::slice`] on this source. Compact token
+    /// spans use `u32`, so callers must enforce the source-length limit.
     #[must_use]
     pub fn pos(&self) -> u32 {
         self.pos
     }
 
-    /// Peek at the next character without consuming it.
+    /// Observe the next scalar without consumption; `None` means EOF.
     #[must_use]
     pub fn peek(&self) -> Option<char> {
         self.chars.clone().next()
     }
 
-    /// Peek at the character after the next one without consuming either.
+    /// Observe the second remaining scalar without consuming either.
     ///
-    /// This is intentionally the deepest lookahead primitive because the lexer
-    /// grammar currently distinguishes only short compound tokens and decimal
-    /// float starts (`.` followed by a digit).
+    /// Returns `None` if fewer than two scalars remain. This lets scanners
+    /// distinguish short compound tokens and float starts without rewinding.
     #[must_use]
     pub fn peek_next(&self) -> Option<char> {
         let mut iter = self.chars.clone();
@@ -74,10 +73,15 @@ impl<'a> Cursor<'a> {
         iter.next()
     }
 
-    /// Consume and return the next Unicode scalar value.
+    /// Consume one scalar and increase the byte position by its UTF-8 width.
     ///
-    /// The byte cursor advances by `len_utf8`, preserving the span invariant
-    /// that all positions are valid string slice boundaries.
+    /// Returns `None` at EOF without changing position. With a source no longer
+    /// than `u32::MAX` bytes, the new position is always a valid slice boundary.
+    ///
+    /// # Panics
+    ///
+    /// Advancing beyond the `u32` position range panics when overflow checks
+    /// are enabled; callers must respect the source-length precondition.
     #[allow(clippy::cast_possible_truncation)]
     pub fn advance(&mut self) -> Option<char> {
         let c = self.chars.next()?;
@@ -85,7 +89,9 @@ impl<'a> Cursor<'a> {
         Some(c)
     }
 
-    /// Consume the next character only when it matches `expected`.
+    /// Consume one scalar if it equals `expected`, returning whether it matched.
+    ///
+    /// A mismatch or EOF returns `false` and leaves the cursor unchanged.
     pub fn eat(&mut self, expected: char) -> bool {
         if self.peek() == Some(expected) {
             self.advance();
@@ -95,24 +101,33 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// Consume contiguous characters accepted by `predicate`.
+    /// Consume the longest remaining prefix accepted by `predicate`.
+    ///
+    /// The first rejected scalar stays unread; EOF stops without calling the
+    /// predicate. Position updates use [`Cursor::advance`], as for single steps.
     pub fn eat_while(&mut self, predicate: impl Fn(char) -> bool) {
         while self.peek().is_some_and(&predicate) {
             self.advance();
         }
     }
 
-    /// Check if we've reached end of file.
+    /// Whether no scalars remain; this observation does not advance the cursor.
     #[must_use]
     pub fn is_eof(&self) -> bool {
         self.peek().is_none()
     }
 
-    /// Borrow source text between two cursor-derived byte positions.
+    /// Borrow the half-open original-source byte range `start..end`.
     ///
-    /// Callers must pass offsets produced by this cursor or otherwise guarantee
-    /// UTF-8 boundary correctness. The method intentionally stays unchecked so
-    /// token extraction remains a cheap hot-path operation.
+    /// Offsets must be ordered, in bounds, and on UTF-8 boundaries in this
+    /// buffer. They need not precede the current position. Equal valid offsets
+    /// return an empty slice. No text is copied or normalized.
+    ///
+    /// # Panics
+    ///
+    /// Panics for reversed, out-of-bounds, or non-boundary offsets. Debug
+    /// assertions explain ordering and boundary misuse; Rust string indexing
+    /// enforces these checks in release builds too.
     #[must_use]
     pub fn slice(&self, start: u32, end: u32) -> &'a str {
         debug_assert!(start <= end, "invalid cursor slice: start > end");
@@ -124,7 +139,10 @@ impl<'a> Cursor<'a> {
         &self.source[start as usize..end as usize]
     }
 
-    /// Borrow the unconsumed suffix of the source buffer.
+    /// Borrow the unconsumed suffix, empty at EOF, with the source's lifetime.
+    ///
+    /// No allocation or mutation occurs; the cursor's position supplies the
+    /// UTF-8 boundary as long as its source-length precondition was respected.
     #[must_use]
     pub fn rest(&self) -> &'a str {
         &self.source[self.pos as usize..]

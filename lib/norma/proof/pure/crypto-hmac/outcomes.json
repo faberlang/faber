@@ -12,17 +12,17 @@
       "diagnostic_contains": "clif-subset",
       "reason": "The clif package builder declines this case before any code is generated: the MIR capability classifier reports the `clif-subset` issue, so the crypto-hmac proof is never lowered. The clif lane carries no `crypto:*` port for this leaf family yet; re-measure this row when that port lands."
     },
-    "go": {
-      "outcome": "known-fail",
-      "phase": "build",
-      "diagnostic_contains": "Sigma0_32 redeclared",
-      "reason": "Two imports of one Norma module each emit its constants into the entry file, so the Go build reports a redeclared identifier; deduplicating imported constants per package is an open emitter unit."
-    },
     "llvm": {
       "outcome": "known-fail",
       "phase": "build",
       "diagnostic_contains": "code generation failed: unsupported-mir-shape:duplicate of this value shape (copy marker)",
       "reason": "MIR code generation fails before any LLVM is emitted: unsupported-mir-shape:duplicate of this value shape (copy marker)."
+    },
+    "ts": {
+      "outcome": "known-fail",
+      "phase": "build",
+      "diagnostic_contains": "the fs leaf is not supported on the ts target",
+      "reason": "The crypto digest route `solum:digere` crosses the ts leaf gate: the fs leaf has no ts port, so the package is refused before code generation."
     }
   }
 }

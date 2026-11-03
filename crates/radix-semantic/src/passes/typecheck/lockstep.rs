@@ -1,18 +1,23 @@
-//! Lockstep `itera ex` N-ary admission laws.
+//! Typecheck aligned list iteration represented by HIR `IteraLockstep`.
 //!
-//! One walk over N >= 2 aligned `lista` sources with N name binders. The
-//! laws, all fail-closed and shared with the single-source `apud` family:
+//! `lower/stmt.rs` produces name binders and normally at least two sources;
+//! `expr.rs` dispatches here with the mutable source expressions and body.
+//! Definition IDs, types, and symbols must belong to the checker's current HIR,
+//! arena, and interner. Sources are checked before the binder scope is installed.
+//! Tensor sources receive an evidence-only equal-shape preflight; they still
+//! retain the carrier refusal until storage and lowering obligations are met.
 //!
-//! - N sources carry N binders — count mismatch is a type error, never a
-//!   partial bind.
-//! - The optional `apud [i]` clause stays ONE shared coordinate; it does not
-//!   grow with N (`at [i, j]` on a list zip is declined).
-//! - Every source must be a `lista` (`list<T>` or literal-capacity
-//!   `lista<T, magnitudo N>`); map, tensor, queue, stack, text, and cursor surfaces
-//!   stay single-source until separately proven.
-//! - Equal length: statically known lengths (literal-capacity witnesses)
-//!   must already be equal here; dynamic `list<T>` lengths are guarded at
-//!   the MIR walk admission. The walk never truncates to the minimum.
+//! Admission requires one binder per source, at most one shared coordinate, and
+//! list carriers after access-marker peeling. Only non-spread array literals in
+//! bounded/ranged carriers provide exact static lengths here: a declared capacity
+//! is an upper bound, not a length witness. Known lengths must agree. Dynamic
+//! equality is guarded by `lower_itera_lockstep_expr` in MIR lowering's
+//! `lower/control.rs`; this checker neither proves it nor truncates the walk.
+//!
+//! Diagnostics accumulate while source and body checking continue, and the
+//! expression returns `vacuum` even on error. Scope and coordinate range facts
+//! are removed on normal return; expression typing and diagnostics remain. There
+//! is no I/O. `loop_shape.rs` protects named iterated collections in the body.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -24,7 +29,18 @@ use super::expr::{
     ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH, ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
 };
 
-/// Check one lockstep walk and produce its (vacuum) statement type.
+/// Check source/binder alignment, type loop-local names, and check the body.
+///
+/// The caller supplies lowered name bindings with distinct definition identities
+/// and a nonempty source list (normally two or more); this function does not
+/// enforce the minimum source count. Coordinates are `numerus`, and paired value
+/// binders receive source element types. No expected type is imposed on sources.
+///
+/// Arity, coordinate, carrier, and known-length failures append type diagnostics
+/// without stopping traversal. On a binder-count error only zipped source/binder
+/// pairs are installed for recovery, never a valid partial walk. Returns the
+/// arena's `vacuum` type, not a success token; callers must retain diagnostics.
+/// A temporary scope and loop-shape context are restored before returning.
 pub(super) fn check_lockstep_expr(
     checker: &mut TypeChecker<'_>,
     sources: &mut [HirExpression],
@@ -33,8 +49,9 @@ pub(super) fn check_lockstep_expr(
     body: &mut HirBlock,
     span: Span,
 ) -> TypeId {
-    // Arity law: N sources, N binders — same never-a-partial-bind stance as
-    // the `apud` coordinate arity rule.
+    // A mismatched walk cannot be admitted. Continue checking its children
+    // to collect independent errors, rather than treating zip's truncation as
+    // a valid interpretation of the source.
     if sources.len() != bindings.len() {
         checker.errors.push(
             SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
@@ -57,6 +74,7 @@ pub(super) fn check_lockstep_expr(
     let numerus = checker.numerus_type();
     let mut element_tys = Vec::with_capacity(bindings.len());
     let mut literal_lengths: Vec<Option<u64>> = Vec::with_capacity(sources.len());
+    let mut tensor_shapes = Vec::new();
     for source in sources.iter_mut() {
         let source_ty = checker.check_expr(source);
         let dispatch_ty = checker
@@ -69,8 +87,8 @@ pub(super) fn check_lockstep_expr(
                 // Exact static length only when the expression is an array
                 // literal: unannotated literals are exact witnesses of their
                 // element count, while a `lista<T, magnitudo N>` binding keeps a
-                // runtime `len <= N` carrier (the same exact-bound lattice
-                // the elementwise lista operators consult).
+                // runtime `len <= N` carrier. Spread entries cannot witness an
+                // exact element count without evaluating their sources.
                 let literal = match &source.kind {
                     HirExpressionKind::Array(elements)
                         if elements
@@ -82,6 +100,18 @@ pub(super) fn check_lockstep_expr(
                     _ => None,
                 };
                 (*element, literal)
+            }
+            Type::Tensor(_, shape) => {
+                tensor_shapes.push((*shape, source.span));
+                // Shape evidence alone cannot admit tensor walks. Keep the
+                // carrier refusal until storage independence and tensor
+                // lockstep lowering are available together.
+                checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LISTA,
+                    source.span,
+                );
+                (checker.error_type, None)
             }
             _ => {
                 checker.error_issue(
@@ -96,9 +126,11 @@ pub(super) fn check_lockstep_expr(
         literal_lengths.push(literal_length);
     }
 
-    // Static equal-length admission: every statically known length must be
-    // the same value; unknown (dynamic `list<T>`) lengths defer to the MIR
-    // walk guard, which fails closed rather than truncating.
+    super::lockstep_shape::check_tensor_shapes(checker, &tensor_shapes);
+
+    // Compare known witnesses even when an earlier source has unknown length.
+    // Unknown lengths defer to the MIR admission guard; bounded capacities alone
+    // cannot replace that guard.
     let expected_length = literal_lengths.iter().flatten().copied().next();
     if let Some(expected) = expected_length {
         for length in literal_lengths.iter().flatten() {
@@ -121,8 +153,9 @@ pub(super) fn check_lockstep_expr(
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
         checker.insert_binding(*def_id, *element);
     }
-    // The walk guard fails closed on unequal lengths, so the shared coordinate
-    // is below every source's length: the first named source states it.
+    // The MIR guard admits only equal lengths, so one source can anchor the
+    // shared coordinate's range. The range producer decides which carriers and
+    // source expressions can actually contribute a bound.
     if let Some(first) = sources.first()
         && let Some(first_ty) = first.ty
     {

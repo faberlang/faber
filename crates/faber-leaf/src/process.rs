@@ -1,9 +1,24 @@
-//! Blocking process leaf. Serves Latin `processus:*` routes.
+//! Blocking command execution and process-context routes for `processus:*`.
 //!
-//! `processus:genera` answers the child pid; Norma wraps it in `Subprocess`.
-//! `processus:exi` stays a runner/product builtin (`Host::exit`) so `faber
-//! run` and cargo tests do not share a `std::process::exit` path. `write_env`
-//! is not restored.
+//! Host adapters supply positional [`Arg`] values and receive owned [`Reply`] values or
+//! [`LeafError`]. Direct argv routes use `Command` without a shell; the two `exsequi` aliases
+//! intentionally use `sh -c`, requiring `sh` on PATH. Commands inherit the host environment and
+//! working directory.
+//! Spawned children are owned here until `exspecta` removes and waits for them; dropping a language
+//! handle or resetting execution state does not reap them. Detached children instead have a
+//! best-effort background reaper and cannot be waited for through this table.
+//!
+//! Argv overrides have thread-local precedence over a process-wide worker fallback. Environment,
+//! working directory, and child state are process-wide; changing the directory affects other
+//! executions in the same process. `reset_argv` clears overrides, not children or directory state.
+//! Callers must coordinate those effects and reap tracked children explicitly.
+//!
+//! Argument and OS failures are returned, not rendered as compiler diagnostics. Captured output
+//! and paths use lossy UTF-8 conversion. No command deadline or output-size bound is imposed.
+//! Process exit belongs to the runtime host, not this module. See [`crate::serve`] for
+//! registration, `radix-mir-runner/src/routes.rs` for interpreter conversion, and
+//! `runtime/rust/src/leaf.rs` for generated-runtime reply delivery. Async route spellings do not
+//! schedule work here.
 
 #[cfg(test)]
 #[path = "process_test.rs"]
@@ -21,6 +36,8 @@ static PROGRAM_ARGV: Mutex<Option<Vec<String>>> = Mutex::new(None);
 /// Live spawned children keyed by pid, so `exspecta` / `neca` can reach them.
 static CHILDREN: Mutex<Option<HashMap<i64, Child>>> = Mutex::new(None);
 
+/// Mutate the lazily created child table under one poison-recovering lock.
+/// Keep blocking waits outside this closure so unrelated children remain accessible.
 fn with_children<T>(f: impl FnOnce(&mut HashMap<i64, Child>) -> T) -> T {
     let mut guard = match CHILDREN.lock() {
         Ok(guard) => guard,
@@ -38,21 +55,32 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Install the Faber program argv for this execution (excludes runtime/script).
+/// Install the program arguments, which the caller must supply without executable or script paths.
 ///
-/// Recorded for this thread and for the process: other threads of the same
-/// execution (workers) read the process-wide slot.
+/// No elements are stripped here. These values affect `processus:argumenta`, not the argv passed
+/// to child commands; those routes receive a separate list containing the executable and arguments.
+///
+/// The calling thread receives its own copy, which takes precedence over the process-wide copy
+/// used by workers without an override. An empty vector is an explicit empty argv, not permission
+/// to fall back to the host executable's arguments. Installation replaces earlier values and does
+/// not modify the OS argv. Concurrent executions must coordinate workers: the shared fallback is
+/// whichever installation most recently wrote it, not an execution-scoped value.
 pub fn install_argv(args: Vec<String>) {
     THREAD_ARGV.with(|slot| *slot.borrow_mut() = Some(args.clone()));
     *lock_argv() = Some(args);
 }
 
-/// Drop a previous execution's argv so the next program does not inherit it.
+/// Clear this thread's override and the process-wide worker fallback.
+///
+/// Overrides installed on other threads remain intact. Without either override, argument reads
+/// fall back to the host process's `std::env::args().skip(1)`. This does not reap children, restore
+/// the working directory, or prevent a concurrent installation; coordinate execution boundaries.
 pub fn reset_argv() {
     THREAD_ARGV.with(|slot| *slot.borrow_mut() = None);
     *lock_argv() = None;
 }
 
+/// Recover poisoned argv state rather than making subsequent program launches panic.
 fn lock_argv() -> MutexGuard<'static, Option<Vec<String>>> {
     match PROGRAM_ARGV.lock() {
         Ok(guard) => guard,
@@ -60,6 +88,8 @@ fn lock_argv() -> MutexGuard<'static, Option<Vec<String>>> {
     }
 }
 
+/// Choose this thread's installation, then the worker fallback, then the host argv tail.
+/// The final fallback inherits `std::env::args`'s panic on non-Unicode OS arguments.
 fn program_argv() -> Vec<String> {
     THREAD_ARGV
         .with(|slot| slot.borrow().clone())
@@ -89,7 +119,35 @@ pub fn is_route(route: &str) -> bool {
     ROUTES.contains(&route)
 }
 
-/// Answer a `processus:*` route. `None` means the route is not this leaf.
+/// Dispatch one process route; an unknown name returns `None` without effects.
+///
+/// `genera`, `dimitte`, and `captura` accept a single `Arg::Strs` or flattened text arguments,
+/// with a nonempty command at index zero. They return a tracked pid, an untracked pid, or a
+/// `{status, stdout, stderr}` map respectively. `exsequi` and `exsequetur` take shell command text
+/// and return stdout; both run synchronously and errors identify `processus:exsequi`.
+///
+/// `lege` returns `{present, value}` for an environment name; absent and present-but-empty values
+/// differ. `sedes`, `identitas`, and `argumenta` take no arguments and return the directory,
+/// current pid, and program argv. `muta` takes a path and changes the process-wide directory.
+/// `exspecta` consumes a tracked pid and returns its exit code, or -1 when no code is available;
+/// `neca` attempts to kill a tracked child, retaining it for a later wait. Side-effect-only routes
+/// return `Reply::Unit`. Indexed text arguments may have unused trailing values; no-argument and
+/// pid routes require exact arity.
+///
+/// Attempts to spawn and capture are not transactional: a child may have run even if later output
+/// collection fails. A tracked pid is an OS process id, not a transferable ownership token; only
+/// children registered by `genera` can be waited for or killed through these routes.
+///
+/// # Errors
+///
+/// Recognized routes return `Some(Err(_))` for invalid shapes, unknown child pids, non-Unicode
+/// environment values, or OS failures. Capture reports nonzero exit status as data, whereas shell
+/// execution reports it as an error. Kill deliberately suppresses OS kill errors for known pids.
+///
+/// # Panics
+///
+/// Reading argv without an installed override can panic on non-Unicode host arguments. Detaching
+/// a child can panic if the background reaper thread cannot be started.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "processus:genera" => spawn(args),
@@ -108,6 +166,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     Some(result)
 }
 
+/// Borrow a required text slot, distinguishing a missing argument from the wrong variant.
 fn expect_str<'a>(
     route: &'static str,
     args: &'a [Arg],
@@ -130,7 +189,8 @@ fn expect_str<'a>(
 /// Collect the child argv from an opener that flattened a `lista<textus>`
 /// into one positional `Str` per element, while still accepting a single
 /// `Arg::Strs` when the list arrived intact. An empty program or command is
-/// rejected here so `genera`, `dimitte` and `captura` share one guard.
+/// rejected here so `genera`, `dimitte` and `captura` share one guard. Remaining strings, including
+/// empty ones, are literal arguments: shell expansion occurs only if the chosen executable does it.
 fn expect_argv(route: &'static str, args: &[Arg]) -> Result<Vec<String>, LeafError> {
     let child_argv = match args {
         [Arg::Strs(value)] => value.clone(),
@@ -155,6 +215,7 @@ fn expect_argv(route: &'static str, args: &[Arg]) -> Result<Vec<String>, LeafErr
     Ok(child_argv)
 }
 
+/// Enforce exact zero arity for process-context queries.
 fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
     if args.is_empty() {
         Ok(())
@@ -163,6 +224,7 @@ fn empty_ok(route: &'static str, args: &[Arg]) -> Result<(), LeafError> {
     }
 }
 
+/// Require exactly one integer; membership in the child table is checked by the caller.
 fn expect_pid(route: &'static str, args: &[Arg]) -> Result<i64, LeafError> {
     match args {
         [Arg::Int(value)] => Ok(*value),
@@ -172,7 +234,9 @@ fn expect_pid(route: &'static str, args: &[Arg]) -> Result<i64, LeafError> {
 }
 
 /// `processus:exspecta` — block until the tracked child exits; return its
-/// exit code (-1 when killed by a signal) and stop tracking it.
+/// exit code (-1 when no code is available) and stop tracking it.
+/// Removal precedes the wait, so even a wait error loses the table entry, and concurrent kill
+/// requests cannot use this pid while the wait is in progress.
 fn wait(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:exspecta";
     let pid = expect_pid(ROUTE, args)?;
@@ -184,16 +248,15 @@ fn wait(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(i64::from(status.code().unwrap_or(-1))))
 }
 
-/// `processus:neca` — kill the tracked child. Killing a child that already
-/// exited is not an error; an unknown pid is.
+/// `processus:neca` — attempt to kill a tracked child, retaining its entry for a later wait.
+/// All OS kill errors are ignored, not only the already-exited case; only an unknown pid fails.
 fn kill(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:neca";
     let pid = expect_pid(ROUTE, args)?;
     let known = with_children(|map| match map.get_mut(&pid) {
         Some(child) => {
-            // WHY: the pid stays tracked either way, so `exspecta` still
-            // reports the real outcome; a kill that fails because the child is
-            // already gone is not actionable.
+            // Keep ownership for `exspecta` to reap and report the eventual outcome. This is
+            // best-effort: success here confirms table membership, not successful termination.
             drop(child.kill());
             true
         }
@@ -223,6 +286,8 @@ fn spawn(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(pid))
 }
 
+/// Start with null stdio, return an untracked pid, and transfer reaping to a background thread.
+/// This is not OS session detachment: no session or process-group setup is performed.
 fn detach(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:dimitte";
     let child_argv = expect_argv(ROUTE, args)?;
@@ -235,7 +300,8 @@ fn detach(args: &[Arg]) -> Result<Reply, LeafError> {
         .spawn()
         .map_err(|err| LeafError::from_io(ROUTE, &child_argv[0], &err))?;
     let pid = i64::from(child.id());
-    // Reap in the background so a detached child never becomes a zombie.
+    // Transfer Child ownership to a waiter because returning the pid alone would leave no owner
+    // to reap it. No session detachment or guarantee of survival after host exit is implied.
     std::thread::spawn(move || {
         // WHY: reaping is best-effort in a detached thread; a wait error has
         // no caller to report to.
@@ -246,6 +312,8 @@ fn detach(args: &[Arg]) -> Result<Reply, LeafError> {
 
 /// `processus:captura` — run the command without a shell and report
 /// `{status, stdout, stderr}`; a non-zero status is data, not an error.
+/// Stdin is closed, outputs are buffered without a size bound, and invalid UTF-8 is replaced.
+/// A status without a numeric exit code is represented by -1.
 fn capture(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:captura";
     let child_argv = expect_argv(ROUTE, args)?;
@@ -271,7 +339,10 @@ fn capture(args: &[Arg]) -> Result<Reply, LeafError> {
 
 /// `processus:exsequi` / `processus:exsequetur` — run the command through
 /// `sh -c` and return stdout; a non-zero status is an error carrying the
-/// command.
+/// command. Stdin is closed; output is fully buffered and decoded lossily, without a size bound.
+/// Only the first text argument is consumed, so this is not the argv form used by `spawn`.
+/// The command is shell source, not escaped data; callers must not interpolate untrusted text
+/// as though it were a literal argument. Successful execution discards the captured stderr.
 fn exec(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:exsequi";
     let command = expect_str(ROUTE, args, 0, "command")?;
@@ -299,10 +370,9 @@ fn exec(args: &[Arg]) -> Result<Reply, LeafError> {
     ))
 }
 
-// Absence is a record, not an error: an unset variable answers
-// `{present: false, value: ""}` so `norma:process.read_env` can return
-// `none`; a set-to-empty variable stays a present empty string. Only
-// `NotUnicode` remains a read failure.
+/// Preserve absent versus present-empty environment values in `{present, value}`.
+/// The Norma wrapper can therefore return an option without reserving any string as a sentinel.
+/// Non-Unicode values fail as invalid arguments; this route never changes the environment.
 fn read_env(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:lege";
     let name = expect_str(ROUTE, args, 0, "name")?;
@@ -319,6 +389,7 @@ fn read_env(args: &[Arg]) -> Result<Reply, LeafError> {
     }
 }
 
+/// Return the process directory as lossy UTF-8; require no arguments.
 fn cwd(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:sedes";
     empty_ok(ROUTE, args)?;
@@ -327,6 +398,7 @@ fn cwd(args: &[Arg]) -> Result<Reply, LeafError> {
         .map_err(|err| LeafError::from_io(ROUTE, "", &err))
 }
 
+/// Change the process-wide directory; the caller must coordinate other directory users.
 fn chdir(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:muta";
     let path = expect_str(ROUTE, args, 0, "path")?;
@@ -335,6 +407,7 @@ fn chdir(args: &[Arg]) -> Result<Reply, LeafError> {
         .map_err(|err| LeafError::from_io(ROUTE, path, &err))
 }
 
+/// Return the host process id, not a spawned-child handle.
 fn pid(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:identitas";
     empty_ok(ROUTE, args)?;
@@ -342,7 +415,7 @@ fn pid(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// `processus:argumenta` — the installed program argv, which excludes the
-/// runtime and script path.
+/// runtime and script path when explicitly installed; otherwise use the host argv tail.
 fn argv(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:argumenta";
     empty_ok(ROUTE, args)?;

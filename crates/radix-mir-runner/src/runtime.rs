@@ -1,14 +1,32 @@
-//! In-process evaluation of MIR runtime calls, aggregates, and projections.
+//! Runtime intrinsics, aggregate construction, and read projections for the MIR interpreter.
+//! `lib.rs` owns frames, CFG stepping, result writes, and recovery. Specialized paths live in
+//! `conversio.rs`, `tensor_lift.rs`, `cursor.rs`, and `sermo.rs`. Coordinate reads shared with fast
+//! execution live in `runtime_fast_tensor_read.rs`. Public APIs in `lib.rs` require validated MIR;
+//! analysis, lowering, and validation belong upstream.
 //!
-//! This file is the runner's host-facing interpreter surface: runtime
-//! intrinsics and constructs become [`Value`]s through the active host.
-//! Control-flow stepping stays in `lib.rs`. Target-directed `↦` conversion
-//! stays in `conversio`.
+//! Operands use the active frame plus matching type table, interner, and validation context.
+//! Value IDs belong to the frame/block; type, symbol, definition, and closure IDs to those tables.
+//! Declared types select optional reads, display widths, and element stores. `Nil` means absence;
+//! `Unit` means an effect-only result. Returning a value does not prove every store policy ran.
+//!
+//! Cells and tensor views preserve aliases unless copied. Logical ordinals are row-major, not
+//! physical strided offsets. Constructors check stride representability; callers supply consistent
+//! backing lengths. Empty backing is also used as a tensor sentinel.
+//!
+//! Local failures carry `RunnerError` and the supplied span; host/callback errors propagate.
+//! Malformed arity/carriers/layouts generally produce internal errors; unsupported operations fail
+//! closed. The statement executor routes selected shape/conversion failures. Effects do not roll
+//! back. Assert, panic, and asserted nil unwrap call `Host::abort`, which may panic or exit;
+//! numeric kernels also retain direct-index assumptions and debug assertions.
+//!
+//! Operations allocate or mutate values. The Host/router handles diagnostics, input, providers,
+//! and conversations, and may access files, networks, or processes. Tensor reads may download data
+//! or reenter MIR for custom edges; layout snapshots do not freeze shared backing. No compiler or
+//! file emitter runs here. See `host.rs` for capabilities, `value.rs`/`dense.rs` for storage,
+//! and `radix-runtime-contract` for shared traps.
 
-// Semantic numeric conversions between host value kinds: collection and
-// tensor sizes/shapes surface as `Value::Int` (usize/i64), indexes narrow to
-// `usize`, and mixed-carrier math promotes to f64. Loss beyond the i64/f64
-// host range is the runner's deliberate wrap-on-convert behavior.
+// These paths cast host sizes to Int and mixed numeric carriers to f64. Some casts can
+// wrap/truncate sizes or lose integer precision; checked shape/index paths reject overflow.
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -16,6 +34,9 @@
     clippy::cast_precision_loss,
     reason = "semantic numeric conversions between host value kinds in the MIR runtime evaluator"
 )]
+
+#[path = "runtime_fast_tensor_read.rs"]
+mod fast_tensor_read;
 
 use super::cursor::GeneratorCursor;
 use super::dense::{DenseKind, DenseStorage, dense_kind_of_type};
@@ -56,17 +77,21 @@ use radix_runtime_contract::trap::text::{
 };
 use radix_types::{
     IndexExpr, IndexId, MirMathFunction, NumericWidth, Primitive, Type, TypeId, TypeTable,
-    effective_width,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Choose whether a row kernel checks each backing-buffer read.
 #[derive(Clone, Copy)]
 enum RowSoftmaxAccess {
+    /// Return an internal runner error for a missing cell.
     Safe,
+    /// Index directly; the caller must establish the complete row lies in the buffer.
     Direct,
 }
 
+/// Normalize a row with max-subtracted exponentials. Safe reads return errors; Direct reads require
+/// in-bounds cells. Nonfinite inputs may yield NaN; empty rows return empty vectors.
 fn row_softmax(
     values: &[Value],
     base: usize,
@@ -81,7 +106,7 @@ fn row_softmax(
         RowSoftmaxAccess::Direct => Ok(&values[index]),
     };
 
-    // Subtract max before exp so the row softmax stays finite.
+    // Max subtraction reduces finite-input overflow; nonfinite inputs still follow IEEE behavior.
     let mut max_val = f64::NEG_INFINITY;
     for i in 0..last_dim {
         let value = value_at(base + i)?;
@@ -98,11 +123,8 @@ fn row_softmax(
     Ok(exps.into_iter().map(|exp_val| exp_val / exp_sum).collect())
 }
 
-/// The stable `ERRnnn` code for a lowering display name (`"<Family>.<Variant>"`).
-///
-/// The code is the fault's locale-independent identity; the variant word after
-/// it stays in the program's code locale. A name outside the registry has no
-/// code and keeps the plain display.
+/// Look up a stable fault code from `Family.Variant`; `None` preserves unregistered names as plain
+/// display.
 fn fault_code_for_display_name(name: &str) -> Option<&'static str> {
     let (family, variant) = name.split_once('.')?;
     radix_runtime_contract::fault_codes::fault_code(family, variant)
@@ -111,6 +133,20 @@ fn fault_code_for_display_name(name: &str) -> Option<&'static str> {
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     // RUNTIME CALL DISPATCH
 
+    /// Evaluate an intrinsic using the active frame and `call.return_ty`. Results include `Unit`
+    /// for effects and `Nil` for absence/EOF. The statement executor in `lib.rs` owns result writes
+    /// and recovery; it intercepts conversions, eligibility/device scopes, storage release, and
+    /// dropped-result fills before this dispatcher.
+    ///
+    /// # Errors
+    ///
+    /// Propagates operand, host, conversion, and runtime failures. Bad arity/carriers are internal
+    /// errors; unimplemented intrinsics are unsupported. Effects are not rolled back.
+    ///
+    /// # Panics
+    ///
+    /// Assert/panic/nil-unwrap paths call `Host::abort`: `BufferHost` panics, `StdioHost` exits. Tensor
+    /// helpers retain direct-index assumptions and debug assertions noted below.
     pub(crate) fn eval_runtime_call(
         &mut self,
         call: &MirRuntimeCall,
@@ -123,8 +159,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 let value = self.eval_operand(arg, span)?;
                 let value = self.prepare_tensor_escape(value, span)?;
-                // 9007e12c3 follow-through: floats declared at a narrower
-                // width than f64 display at that width.
+                // Display uses the declared width, not the f64 carrier width.
                 let float_width = self.operand_float_width(arg);
                 let tuple = self.operand_tuple_parts(arg);
                 let order = self
@@ -139,8 +174,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::Unit)
             }
             MirIntrinsic::FormatString { template } => {
-                // The template is source text with escapes undecoded; decode it
-                // exactly as a plain string constant is, so `"a\tb §"` agrees.
+                // Decode template escapes like string constants so their literal text agrees.
                 let template_text = self.interned_textus(*template);
                 let args = call
                     .args
@@ -151,8 +185,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .into_iter()
                     .map(|value| self.prepare_tensor_escape(value, span))
                     .collect::<Result<Vec<_>, _>>()?;
-                // One value, one display: interpolation renders each argument
-                // at its declared float width, as `print` does.
+                // Interpolation uses the same declared-width display as diagnostics.
                 let widths: Vec<_> = call
                     .args
                     .iter()
@@ -178,18 +211,21 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .iter()
                     .map(|arg| self.operand_holds_interval(arg))
                     .collect();
-                Ok(Value::Str(format_template_shaped(
-                    &template_text,
-                    &args,
-                    &widths,
-                    &char_text,
-                    &tuples,
-                    &bits,
-                    &intervals,
-                    self.interner,
-                    self.field_order(),
-                    span,
-                )?))
+                Ok(Value::Str(
+                    format_template_shaped(
+                        &template_text,
+                        &args,
+                        &widths,
+                        &char_text,
+                        &tuples,
+                        &bits,
+                        &intervals,
+                        self.interner,
+                        self.field_order(),
+                        span,
+                    )?
+                    .into(),
+                ))
             }
             MirIntrinsic::FormatValue { spec } => {
                 let [arg] = call.args.as_slice() else {
@@ -199,7 +235,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let value = self.prepare_tensor_escape(value, span)?;
                 let float_width = self.operand_float_width(arg);
                 let spec = self.interner.resolve(*spec);
-                format_value(&value, spec, float_width, span).map(Value::Str)
+                format_value(&value, spec, float_width, span).map(|text| Value::Str(text.into()))
             }
             MirIntrinsic::Convert(conversion) => self.eval_convert(conversion, &call.args, span),
             MirIntrinsic::Collection(op) => {
@@ -216,7 +252,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "read_line runtime arity"));
                 }
                 match self.host.read_line()? {
-                    Some(line) => Ok(Value::Str(line)),
+                    Some(line) => Ok(Value::Str(line.into())),
                     None => Ok(Value::Nil),
                 }
             }
@@ -225,7 +261,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "read_all runtime arity"));
                 }
                 match self.host.read_all()? {
-                    Some(text) => Ok(Value::Str(text)),
+                    Some(text) => Ok(Value::Str(text.into())),
                     None => Ok(Value::Nil),
                 }
             }
@@ -249,7 +285,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirIntrinsic::Pow => self.eval_float_pow(&call.args, span),
             MirIntrinsic::Scan(op) => self.eval_scan(op, &call.args, span),
-            MirIntrinsic::FilumReduce(op) if op.form == radix_mir::MirFilumForm::Grid => {
+            MirIntrinsic::FilumReduce(op)
+                if matches!(
+                    op.form,
+                    radix_mir::MirFilumForm::Grid | radix_mir::MirFilumForm::Nested
+                ) =>
+            {
                 self.eval_filum_grid_reduce(op, &call.args, call.return_ty, span)
             }
             MirIntrinsic::Duplicate => {
@@ -266,6 +307,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Render the route after tensor escape preparation, then open it through the conversation
+    /// router.
     fn eval_sermo_open(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [route] = args else {
             return Err(RunnerError::internal(span, "sermo_open runtime arity"));
@@ -276,6 +319,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.sermo_open(route, span)
     }
 
+    /// Set a conversation opener, rejecting mismatched receivers and propagating router failures.
     fn eval_sermo_set_opener(
         &mut self,
         args: &[MirOperand],
@@ -298,6 +342,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
+    /// Dispatch conversation operations to `sermo.rs`. Resource errors record state and return
+    /// `Int(-1)` for paired accessors; cursor drains stay lazy, and finish maps to the status enum.
     fn eval_sermo_op(
         &mut self,
         op: &MirSermoOp,
@@ -314,9 +360,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     let frames = frames.borrow().clone();
                     Ok(Value::Array(Rc::new(RefCell::new(frames))))
                 }
-                // WHY: a conversation cursor stays lazy (D6.6) — the walk
-                // pulls one frame per step, so a cursor handler produces
-                // while the caller consumes.
+                // Keep the cursor lazy so producers run as the consumer requests frames.
                 Value::Cursor(cursor) => Ok(Value::Cursor(cursor)),
                 _ => Err(RunnerError::internal(
                     span,
@@ -337,6 +381,36 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         match op {
+            MirSermoOp::ReleaseStorage => {
+                // Storage release is intercepted by `eval_statement`; aliases in other slots stay
+                // live.
+                Ok(Value::Unit)
+            }
+            MirSermoOp::ResourceId => {
+                let [_, expected] = args else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "sermo resource id runtime arity",
+                    ));
+                };
+                let Value::Str(expected) = self.eval_operand(expected, span)? else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "sermo resource id kind is not text",
+                    ));
+                };
+                match self.sermo_resource_id(&sermo, &expected, span) {
+                    Ok(id) => Ok(Value::Int(id)),
+                    Err(error) => {
+                        Self::sermo_set_resource_error(&sermo, error.message);
+                        Ok(Value::Int(-1))
+                    }
+                }
+            }
+            MirSermoOp::ResourceIdFailed => Ok(Value::Bool(Self::sermo_resource_failed(&sermo))),
+            MirSermoOp::ResourceIdError => {
+                Ok(Value::Str(Self::sermo_take_resource_error(&sermo).into()))
+            }
             MirSermoOp::ViewMeus => Ok(Value::Sermo(Rc::new(RefCell::new(
                 sermo.borrow().with_view(SermoView::Meus),
             )))),
@@ -361,7 +435,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirSermoOp::Close => Ok(Value::Bool(self.sermo_close(&sermo))),
             MirSermoOp::CloseFailed => Ok(Value::Bool(Self::sermo_close_failed(&sermo))),
-            MirSermoOp::CloseError => Ok(Value::Str(Self::sermo_take_close_error(&sermo))),
+            MirSermoOp::CloseError => Ok(Value::Str(Self::sermo_take_close_error(&sermo).into())),
             MirSermoOp::Receive { frame, .. } => self.sermo_receive(*frame, &sermo, span),
             MirSermoOp::Cursor { frame, .. } => {
                 Ok(Value::Cursor(GeneratorCursor::sermo(sermo, *frame)))
@@ -372,9 +446,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// The `status` variant naming a conversation terminal. The builtin
-    /// enum declares `request item byte bulk done error cancel` in that
-    /// order (`radix-semantic` `frame_types::STATUS_VARIANTS`).
+    /// Map done, error, or cancel to positions 4, 5, or 6 of the builtin status enum.
     fn status_variant(
         &self,
         status: radix_hir::DefId,
@@ -389,7 +461,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.status_variant_at(status, position, span)
     }
 
-    /// The `status` variant declared at `position` (`request` is 0, `item` 1).
+    /// Read a declaration-ordered context enum variant (`request` is position zero).
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if the enum definition or position is absent.
     pub(crate) fn status_variant_at(
         &self,
         status: radix_hir::DefId,
@@ -404,11 +480,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .ok_or_else(|| RunnerError::internal(span, "status enum variants missing"))
     }
 
-    /// `cede <expr>` — yield inside a stream generator.
+    /// Stage a generator yield and return `Unit`; the loop parks the frame after this statement.
+    /// Outside generators, return the operand unchanged.
     ///
-    /// WHY: inside a generator frame (`Frame::is_generator`) the value is stored
-    /// in `Runner::yielded` and `cede` returns `Unit`; the run loop parks the
-    /// frame once the statement completes and the cursor takes the item.
+    /// # Errors
+    ///
+    /// Rejects non-unary calls and propagates operand errors.
     pub(crate) fn eval_cede(
         &mut self,
         args: &[MirOperand],
@@ -420,7 +497,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let value = self.eval_operand(arg, span)?;
         let is_generator = self.frames.last().is_some_and(|frame| frame.is_generator);
         if is_generator {
-            // The run loop parks this frame once the statement completes.
             self.yielded = Some(value);
             Ok(Value::Unit)
         } else {
@@ -428,13 +504,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Start a `@ cursor` generator call (D6.6: cursors are lazy).
+    /// Create a generator parked at block zero. Stepped calls return a lazy cursor; unstepped calls
+    /// collect yields into an array, discarding normal and alternate-return payloads. Kernel policy
+    /// applies first; dispatched kernels bypass cursors.
     ///
-    /// Mirrors `invoke_call` but builds the callee frame off the stack as a
-    /// suspended generator. A stepped call returns the cursor for its `itera
-    /// ex` walk to pull one `cede` per step; any other call materializes the
-    /// `lista<T>` by pulling until the generator returns (its own return value
-    /// is discarded).
+    /// # Errors
+    ///
+    /// Propagates lookup, policy, operand, frame-write, or cursor errors; rejects wrong argument
+    /// counts.
     pub(crate) fn eval_cursor_stream(
         &mut self,
         stream: &radix_mir::MirCursorStream,
@@ -443,7 +520,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let func_id = self.resolve_definition(stream.callee, span)?;
         self.refuse_kernel_execution(func_id, span)?;
-        let dispatched = self.dispatches_kernel(func_id, span)?;
         let param_locals = self
             .function_by_id(func_id, span)?
             .params
@@ -454,6 +530,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .iter()
             .map(|arg| self.eval_operand(arg, span))
             .collect::<Result<Vec<_>, _>>()?;
+        let dispatched = self.dispatches_kernel(func_id, &arg_values, span)?;
         if param_locals.len() != arg_values.len() {
             return Err(RunnerError::internal(
                 span,
@@ -467,6 +544,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
         let mut frame = self.new_frame(func_id, MirBlockId(0));
         frame.is_generator = true;
+        frame.eligibility = crate::eligibility::EligibilityPermission::default();
         for (local, arg) in param_locals.into_iter().zip(arg_values) {
             write_slot(&mut frame.locals, local.0 as usize, arg, span, "local")?;
         }
@@ -480,14 +558,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // GRADIENT HANDLES
 
-    /// Evaluate an in-process gradient-handle operation.
-    ///
-    /// Mirrors the host LLVM gradient ABI semantics
-    /// (`__faber_rt_v1_gradient_create/accumulate/read/zero`) as `Value`
-    /// carriers: a plain host-side map keyed by opaque handle id, element-wise
-    /// accumulation, and zero fill on `Zero`. This is the runner's
-    /// clean-break in-process contract — the device ABI ownership surface
-    /// (LLVM/WGSL/Wasm) is untouched.
+    /// Dispatch runner-owned gradient storage operations without calling a native gradient ABI.
     fn eval_gradient(
         &mut self,
         op: MirGradientOp,
@@ -502,14 +573,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `gradient create(shape, rank, kind)` — allocate zero-filled gradient
-    /// storage and return an opaque handle id.
-    ///
-    /// Argument contract mirrors `validate_gradient_call`: `args[0]` is the
-    /// shape (a `lista` of dims or a tensor whose shape provides the dims),
-    /// `args[1]` the rank, `args[2]` the element kind. The kind is accepted
-    /// as-is — the in-process carrier stores typed `Value`s, so the host's
-    /// f32-only ABI restriction is not runner policy.
+    /// Allocate float zeros from `[shape, rank, kind, ..]`; shape is a list or tensor shape and
+    /// must match rank. Kind/trailing operands are not read. Count/handle overflow fails before
+    /// insertion.
     fn gradient_create(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [shape_arg, rank_arg, _kind_arg, ..] = args else {
             return Err(RunnerError::internal(span, "gradient create arity"));
@@ -533,13 +599,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::GradientHandle(id))
     }
 
-    /// `gradient accumulate(handle, data, shape, rank, scale)` — element-wise
-    /// accumulate incoming gradient data into stored storage.
-    ///
-    /// Mirrors the host ABI: incoming shape must match the stored shape and
-    /// the backing length must match before adding. The `scale` argument is
-    /// accepted but unused, matching the LLVM emitter which lowers only
-    /// `(handle, data, shape, rank)`.
+    /// Add `[handle, data, shape, rank, scale]` into storage, requiring matching shape/length. Data
+    /// is a list or logical tensor; scale is unread. Earlier cell updates survive later errors.
     fn gradient_accumulate(
         &mut self,
         args: &[MirOperand],
@@ -586,7 +647,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
-    /// `gradient read(handle)` — return the accumulated gradient as a tensor.
+    /// Return a fresh tensor snapshot; unknown gradient IDs fail.
     fn gradient_read(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [handle_arg] = args else {
             return Err(RunnerError::internal(span, "gradient read arity"));
@@ -598,7 +659,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value(storage.data.clone(), storage.shape.clone(), span)
     }
 
-    /// `gradient zero(handle)` — reset the gradient storage to zero.
+    /// Reset a known gradient to float zero, preserving shape.
     fn gradient_zero(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [handle_arg] = args else {
             return Err(RunnerError::internal(span, "gradient zero arity"));
@@ -613,6 +674,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
+    /// Require a gradient carrier; operations separately check map membership.
     fn gradient_handle_id(&mut self, operand: &MirOperand, span: Span) -> Result<u64, RunnerError> {
         match self.eval_operand(operand, span)? {
             Value::GradientHandle(id) => Ok(id),
@@ -625,6 +687,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // AGGREGATE CONSTRUCTION
 
+    /// Build an aggregate for the statement executor's store. Fresh outer cells retain operand
+    /// sharing; records preserve written display order and ledgers preserve insertion order.
+    ///
+    /// # Errors
+    ///
+    /// Rejects field/type/extent mismatches. Nonliteral vector/matrix extents are unsupported.
+    /// Dense tensors accept only empty construction; sparse empties allocate dense zero backing.
     pub(crate) fn eval_construct(
         &mut self,
         aggregate: &MirAggregate,
@@ -646,8 +715,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     span,
                     "record construct requires named fields",
                 )?;
-                // The construct's named-field vector is the record's written
-                // order; display renders in it (the map is unordered).
+                // The field vector preserves written display order; the hash map cannot.
                 let written: Rc<[Symbol]> = match &aggregate.fields {
                     MirAggregateFields::Named(fields) => {
                         fields.iter().map(|field| field.name).collect()
@@ -663,9 +731,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         "map construct requires keyed fields",
                     ));
                 };
-                // WHY: a ledger literal lowers to the same keyed aggregate as a
-                // map; the aggregate type keeps insertion order so a duplicate
-                // key retains its first position with the later value.
+                // Ledger literals share the map aggregate kind; duplicate keys retain their first
+                // position.
                 if matches!(
                     self.types.get(aggregate.ty.semantic_id()),
                     Type::Ledger(_, _)
@@ -744,15 +811,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let [start, end] = bounds.try_into().map_err(|_| {
                     RunnerError::internal(span, "interval construct requires two bounds")
                 })?;
-                // A stored stepped range takes its direction from its bounds:
-                // `10‥0 per 2` descends (operator ruling, need). The
-                // step itself stays positive; only its presence unlocks a
-                // descending range.
+                // Only an explicit positive step permits descending bounds.
                 let stepped = step.is_some();
                 let step = interval_step(step.as_ref(), span)?;
-                // F-082: reject reversed bounds (start > end) — an unstepped
-                // interval must be monotonic so every materialized element is
-                // reachable.
                 if !stepped && interval_bounds_reversed(&start, &end) {
                     return Err(RunnerError::internal(
                         span,
@@ -865,6 +926,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // OPTION, CONVERSION, AND ASSERT
 
+    /// Use `Nil` for absence and unwrapped payloads for presence. Coalescing/chains short-circuit.
+    ///
+    /// # Errors
+    ///
+    /// Propagates operand/projection/call errors. Assumed nil unwrap and uncaught alternate returns
+    /// are internal errors.
+    ///
+    /// # Panics
+    ///
+    /// Asserted nil unwrap calls `Host::abort`, which may panic or exit.
     pub(crate) fn eval_option_value(
         &mut self,
         op: &MirOptionOp,
@@ -905,6 +976,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Evaluate in order; array spreads copy current cells.
     fn eval_ordered_fields(
         &mut self,
         fields: &MirAggregateFields,
@@ -934,6 +1006,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(out)
     }
 
+    /// Evaluate named fields in vector order; duplicates overwrite.
     fn eval_named_fields(
         &mut self,
         fields: &MirAggregateFields,
@@ -950,6 +1023,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(map)
     }
 
+    /// Key positional payloads by numeric symbols. Named fields turn only the variant-projection
+    /// mismatch issue into `Nil`; other failures propagate. Keyed payloads are rejected.
     fn eval_variant_fields(
         &mut self,
         fields: &MirAggregateFields,
@@ -988,6 +1063,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Validate an optional runtime shape before reading the source. Nil recovery precedes implicit
+    /// stores and cast/proven/runtime dispatch; `conversio.rs` owns runtime conversion. Even an
+    /// unused shape operand must validate, so recovery cannot suppress its failure.
+    ///
+    /// # Errors
+    ///
+    /// Rejects arity/carrier/shape mismatches and propagates store/conversion/recovery failures.
+    /// `RUNNER_RECOVERY_FRAME_RETURNED` signals that recovery left the frame.
     pub(crate) fn eval_convert(
         &mut self,
         conversion: &MirConversion,
@@ -996,7 +1079,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let (source, shape) = match args {
             [source] => (source, None),
-            // `octeti ↦ tensor<E, [.., size n]>`: the run-time extents.
+            // A second operand supplies runtime tensor extents.
             [source, shape] => (source, Some(self.conversion_shape_arg(shape, span)?)),
             _ => return Err(RunnerError::internal(span, "conversion runtime arity")),
         };
@@ -1024,9 +1107,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Evaluate a [`MirConversionFlavor::Proven`] narrowing: the value was
-    /// proven to fit at compile time, so reduce it to the target's exact
-    /// carrier without a runtime range check.
+    /// Choose a proven integer's carrier. Rejects unsupported pairs/shared-range overflow, but does
+    /// not recheck narrower target widths.
     fn eval_proven_narrow(
         &self,
         value: Value,
@@ -1048,6 +1130,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Cast Int to Float or Bool to Int; unsupported pairs fail.
     fn eval_cast(
         &self,
         value: Value,
@@ -1071,8 +1154,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Evaluate [`MirIntrinsic::Pow`]: IEEE 754 pow of two fractus operands
-    /// through the host libm.
+    /// Compute host `powf` from Int/UInt/Float operands; reject other carriers.
     fn eval_float_pow(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [base, exponent] = args else {
             return Err(RunnerError::internal(span, "pow arity"));
@@ -1091,14 +1173,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Float(as_float(base)?.powf(as_float(exponent)?)))
     }
 
-    /// Evaluate `est <type>` / `non est <type>` against the operand's runtime
-    /// variant tag.
-    ///
-    /// The runner's `Value` variants are the runtime tags (Valor boxing in
-    /// `↦ value` is identity), so the tag check maps the operand carrier to
-    /// its corresponding valor-carried type. Inner type parameters are erased
-    /// at boxing time and never checked (mirrors the archived `est`
-    /// variant-check surface).
+    /// Match enum parents through metadata or compare struct/variant IDs; no primitive tags are
+    /// tested.
     fn nominal_type_check_matches(&self, value: &Value, target: &Type) -> bool {
         match (value, target) {
             (Value::EnumVariant(def, _), Type::Enum(target)) => self
@@ -1106,10 +1182,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 .variant_parents
                 .get(def)
                 .is_some_and(|parent| parent == target),
-            // A union member's `is <variant>` lowers to the variant's member
-            // type (a `Type::Struct` carrying the variant DefId); a variant
-            // DefId never collides with a real struct DefId, so the tag
-            // comparison cannot false-positive against plain structs.
+            // Variant member types use Struct with the variant definition ID, distinct from real
+            // structs.
             (Value::Struct(def, _) | Value::EnumVariant(def, _), Type::Struct(target)) => {
                 def == target
             }
@@ -1117,11 +1191,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Type-check a runtime value against a target, recursively for unions.
-    ///
-    /// A union target describes a set of accepted carriers; treating the union
-    /// itself as an opaque tag makes every `value is A ∪ B` check false even
-    /// when the runtime value is one of its declared members.
+    /// Test carrier families and nominal identities, recursively accepting any matching union
+    /// member. Collection element parameters, capacities, and float widths are not inspected.
     fn type_check_matches(&self, value: &Value, target: &Type) -> bool {
         if let Type::Union(members) = target {
             return members
@@ -1172,6 +1243,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             )
     }
 
+    /// Apply a positive/negated carrier tag test using the semantic target.
     fn eval_type_check(
         &mut self,
         op: &MirTypeCheckOp,
@@ -1187,6 +1259,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Bool(if op.positive { matches } else { !matches }))
     }
 
+    /// Evaluate arguments once, check size witnesses, then extent equality relations. Witness
+    /// failures use `size_lift_negative`; relations retain shape-specific issues.
     fn eval_tensor_shape_check(
         &mut self,
         check: &MirShapeCheck,
@@ -1198,9 +1272,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .map(|argument| self.eval_operand(argument, span))
             .collect::<Result<Vec<_>, _>>()?;
         for binding in &check.size_bindings {
-            // size-type Z1: the size slot is a lift store, so a witness that
-            // fails here is the lift failing its `>= 0` check — name it as
-            // such (shape-expression relation failures keep their own issue).
+            // A bad size witness fails the size lift, not a shape equality relation.
             recoverable_shape_expression_value(&binding.witness, &arguments, span).map_err(
                 |error| RunnerError::internal_with_issue(span, error.message, "size_lift_negative"),
             )?;
@@ -1219,6 +1291,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
+    /// Return a checked u64 extent as Float, possibly losing precision.
     fn eval_tensor_shape_size(
         &mut self,
         expression: &MirShapeExpr,
@@ -1233,6 +1306,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Float(extent as f64))
     }
 
+    /// Abort on false, rendering the optional message only then; true returns `Unit`.
     fn eval_assert(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let Some(cond) = args.first() else {
             return Err(RunnerError::internal(span, "assert runtime arity"));
@@ -1253,13 +1327,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
+    /// Render and abort, prefixing registered enum faults with their stable code.
     fn eval_panic(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [arg] = args else {
             return Err(RunnerError::internal(span, "panic runtime arity"));
         };
         let message = self.eval_operand(arg, span)?;
-        // A compiler-managed fault value carries its stable code ahead of the
-        // variant display; the variant word and its data stay unchanged.
+        // Prefix registered faults with their stable code without rewriting the variant display.
         let fault_code = match &message {
             Value::EnumVariant(def, _) => self
                 .context
@@ -1279,6 +1353,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // COLLECTION DISPATCH
 
+    /// Dispatch collection/scalar/tensor operations using result types for optionality and storage
+    /// policy. Shared mutations affect aliases; most copies are shallow. Packed kernels fail
+    /// closed.
     fn eval_collection(
         &mut self,
         op: MirCollectionOp,
@@ -1298,7 +1375,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     Value::Map(cell) => cell.borrow().len(),
                     Value::Ledger(cell) => cell.borrow().len(),
                     Value::Set(cell) => cell.borrow().len(),
-                    // Q-X1: the element count (rank 0 holds one), not the rank.
+                    // The shape product treats rank zero as one.
                     Value::Tensor(cell) => cell
                         .borrow()
                         .shape
@@ -1315,7 +1392,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let borrow = matrix.borrow();
                         usize::from(borrow.rows) * usize::from(borrow.columns)
                     }
-                    Value::Str(text) => text.chars().count(),
+                    // Text storage retains scalar and ASCII metadata, so this hot path is constant-time.
+                    Value::Str(text) => text.scalar_len(),
                     Value::Ascii(_) => 1,
                     Value::Octeti(bytes) => bytes.len(),
                     _ => return Err(RunnerError::internal(span, "length receiver type mismatch")),
@@ -1353,8 +1431,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         "sparse densify receiver type mismatch",
                     ));
                 };
-                // BO-M-8: layout-compatible densify path shares the Rc (current
-                // densify is identity on the in-memory TensorValue representation).
+                // Sparse tensors currently use the same dense carrier, so densify shares storage.
                 Ok(Value::Tensor(tensor))
             }
             MirCollectionOp::IntervalIntersect => self.interval_intersect(args, span),
@@ -1379,8 +1456,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 let receiver = self.eval_operand(receiver, span)?;
                 let index = self.eval_operand(index, span)?;
-                // A list window: a range over a list whose declared result is
-                // a list is a copied range, fully in bounds or a failure.
+                // Declared list results use copied list windows rather than the byte-window helper.
                 if let (Value::Array(cell), Type::Array(_)) =
                     (&receiver, self.types.get(return_ty.semantic_id()))
                     && let Some((start, end)) = window_bounds(&index, span)?
@@ -1403,9 +1479,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         items[start..end].iter().step_by(step).cloned().collect(),
                     ));
                 }
-                // WHY: a `value`/`ignotum` cell admits nihil by name behavior, so a missing key
-                // is an optional read even when the declared type is not an option form; a
-                // strict cell that cannot hold nihil still fails hard.
+                // Dynamic cells admit Nil even without an explicit Option type; strict cells reject
+                // misses.
                 let item = if matches!(
                     self.types.get(return_ty.semantic_id()),
                     Type::Option(_) | Type::Primitive(Primitive::Valor | Primitive::Ignotum)
@@ -1450,10 +1525,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         cell.borrow_mut().insert(item.to_key(span)?);
                         Ok(Value::Unit)
                     }
-                    Value::Str(mut text) => {
+                    Value::Str(text) => {
                         if let Value::Str(add) = item {
-                            text.push_str(&add);
-                            Ok(Value::Str(text))
+                            Ok(Value::Str(text.concat(&add)))
                         } else {
                             Err(RunnerError::internal(
                                 span,
@@ -1472,9 +1546,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             ));
                         }
                         bytes.push(byte_from_value(&item, span)?);
-                        // F-086: when the receiver is a Place, write back so
-                        // the mutation persists in the frame; otherwise return
-                        // the owned modified value (same pattern as Str).
+                        // Octeti owns its bytes, so place receivers need write-back for mutation to
+                        // persist.
                         if let MirOperand::Place(place) = receiver_operand {
                             self.write_place(place, Value::Octeti(bytes), span)?;
                             Ok(Value::Unit)
@@ -1501,7 +1574,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         Ok(Value::Array(Rc::new(RefCell::new(next))))
                     }
                     Value::Str(text) => match item {
-                        Value::Str(add) => Ok(Value::Str(format!("{text}{add}"))),
+                        Value::Str(add) => Ok(Value::Str(text.concat(&add))),
                         _ => Err(RunnerError::internal(
                             span,
                             "append_immutable textus requires textus",
@@ -1530,12 +1603,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     }
                     Value::Str(text) => {
                         let item = match op {
-                            MirCollectionOp::First => {
-                                text.chars().next().map(|ch| Value::Str(ch.to_string()))
-                            }
-                            MirCollectionOp::Last => {
-                                text.chars().last().map(|ch| Value::Str(ch.to_string()))
-                            }
+                            MirCollectionOp::First => text
+                                .chars()
+                                .next()
+                                .map(|ch| Value::Str(ch.to_string().into())),
+                            MirCollectionOp::Last => text
+                                .chars()
+                                .last()
+                                .map(|ch| Value::Str(ch.to_string().into())),
                             _ => None,
                         };
                         Ok(item.unwrap_or(Value::Nil))
@@ -1590,7 +1665,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         next.reverse();
                         Ok(Value::Array(Rc::new(RefCell::new(next))))
                     }
-                    Value::Str(text) => Ok(Value::Str(text.chars().rev().collect())),
+                    Value::Str(text) => {
+                        Ok(Value::Str(text.chars().rev().collect::<String>().into()))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "reverse receiver type mismatch",
@@ -1658,7 +1735,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 if items.len() != keys.len() {
                     return Err(RunnerError::internal(span, "sort_by_keys length mismatch"));
                 }
-                // WHY: `sort_by` is stable, so equal keys keep source order (D1.7).
+                // Stable sorting preserves source order among equal keys.
                 let mut order: Vec<usize> = (0..items.len()).collect();
                 order.sort_by(|&a, &b| super::value::compare_sort_values(&keys[a], &keys[b]));
                 let sorted = order
@@ -1667,14 +1744,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .collect();
                 Ok(Value::Array(Rc::new(RefCell::new(sorted))))
             }
-            MirCollectionOp::Uppercase => self.map_str_arg(args, span, |text| text.to_uppercase()),
-            MirCollectionOp::Lowercase => self.map_str_arg(args, span, |text| text.to_lowercase()),
+            MirCollectionOp::Uppercase => self.map_str_arg(args, span, str::to_uppercase),
+            MirCollectionOp::Lowercase => self.map_str_arg(args, span, str::to_lowercase),
             MirCollectionOp::Trim => self.map_str_arg(args, span, |text| text.trim().to_owned()),
             MirCollectionOp::StartsWith => {
-                self.str_pair_bool(args, span, |left, right| left.starts_with(&right))
+                self.str_pair_bool(args, span, |left, right| left.starts_with(right))
             }
             MirCollectionOp::EndsWith => {
-                self.str_pair_bool(args, span, |left, right| left.ends_with(&right))
+                self.str_pair_bool(args, span, |left, right| left.ends_with(right))
             }
             MirCollectionOp::CordCursor => self.eval_cord_cursor(args, span),
             MirCollectionOp::RegexMatches => {
@@ -1693,7 +1770,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         "consentit argument is not textus",
                     ));
                 };
-                Ok(Value::Bool(program.is_match(&text)))
+                Ok(Value::Bool(program.is_match(text.as_str())))
             }
             MirCollectionOp::RegexFind => self.eval_regex_find(args, span),
             MirCollectionOp::RegexFindAll | MirCollectionOp::RegexSplit => {
@@ -1702,7 +1779,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::RegexReplace => self.eval_regex_replace(args, span),
             MirCollectionOp::RegexReplaceEach => self.eval_regex_replace_each(args, span),
             MirCollectionOp::TextEscape => {
-                self.map_str_arg(args, span, |text| super::regex_program::escape(&text))
+                self.map_str_arg(args, span, super::regex_program::escape)
             }
             MirCollectionOp::MatchText
             | MirCollectionOp::MatchStart
@@ -1720,8 +1797,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "split delimiter is not textus"));
                 };
                 let parts = text
-                    .split(&delim)
-                    .map(|part| Value::Str(part.to_owned()))
+                    .split(delim.as_str())
+                    .map(|part| Value::Str(part.to_owned().into()))
                     .collect::<Vec<_>>();
                 Ok(Value::Array(Rc::new(RefCell::new(parts))))
             }
@@ -1741,7 +1818,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let Some(to) = as_text_str(self.eval_operand(to, span)?) else {
                     return Err(RunnerError::internal(span, "replace to is not textus"));
                 };
-                Ok(Value::Str(text.replace(&from, &to)))
+                Ok(Value::Str(text.replace(from.as_str(), to.as_str()).into()))
             }
             MirCollectionOp::Absolute => self.map_numeric(
                 args,
@@ -1838,9 +1915,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorCausalMaskedSoftmax => {
                 self.tensor_causal_masked_softmax(args, span)
             }
-            // R-PACK-01 packed kernels have no CPU-runner body. The
-            // interpreter fails closed with a named diagnostic — never a
-            // silent skip or invented F32 expansion.
+            // These operations have no interpreter bodies; refuse rather than invent an expansion.
             MirCollectionOp::TensorQuantizedMatMul => {
                 Err(RunnerError::unsupported(span, "quantized matmul"))
             }
@@ -1961,12 +2036,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let start = start.min(end);
                         Ok(array_value(borrow[start..end].to_vec()))
                     }
-                    Value::Str(text) => {
-                        let chars: Vec<char> = text.chars().collect();
-                        let end = end.min(chars.len());
-                        let start = start.min(end);
-                        Ok(Value::Str(chars[start..end].iter().collect()))
-                    }
+                    Value::Str(text) => Ok(Value::Str(
+                        crate::text_slice::slice_text_by_characters(&text, start, end).into(),
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "slice receiver is not textus or array",
@@ -2013,6 +2085,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // TENSOR, SPARSE, AND INTERVAL OPS
 
+    /// Return a fresh dimension list from a tensor, or `[rows, columns]` from a register matrix.
     fn tensor_shape(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor shape arity"));
@@ -2043,6 +2116,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Create a storage-sharing reshape; element count must match and the layout must admit the
+    /// view.
     fn tensor_reshape(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, shape] = args else {
             return Err(RunnerError::internal(span, "tensor reshape arity"));
@@ -2060,6 +2135,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
+    /// Read tensor or matrix coordinates. Non-option results reject misses; option results return
+    /// `Nil`. Invalid coordinate carriers still fail, and device-read or custom-edge errors are not
+    /// misses.
     fn tensor_get(
         &mut self,
         args: &[MirOperand],
@@ -2071,10 +2149,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let tensor = match self.eval_operand(receiver, span)? {
             Value::Tensor(cell) => cell,
-            // A `matrix` receiver shares the coordinate read: the same index
-            // lista contract, the same invalid-index constant, and the same
-            // optional-vs-bare miss posture. It is a separate value kind, so
-            // it takes its own read helper rather than the tensor views.
+            // Matrices share coordinate rules but have a separate register-value backing.
             Value::Matrix(matrix) => {
                 return self.matrix_tensor_get(&matrix, index, return_ty, span);
             }
@@ -2085,52 +2160,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        // The index lista is validated and read in place: no extent `Vec`, and
-        // no clone of the tensor shape.
+        // Retain validated index cells to avoid an extent-vector allocation.
         let index = self.index_cells_arg(index, span, ERR_ACCIPE_INVALID_INDEX)?;
         let checked = !matches!(self.types.get(return_ty.semantic_id()), Type::Option(_));
-        let located = {
-            let borrow = tensor.borrow();
-            tensor_flat_offset_cells(&borrow.shape, &index.borrow()).map(|offset| {
-                let dense = borrow.is_dense_row_major()
-                    && borrow.logical_len().is_some_and(|count| offset < count);
-                (offset, dense)
-            })
-        };
-        let Some((offset, dense)) = located else {
-            return if checked {
-                Err(RunnerError::internal(span, ERR_ACCIPE_INVALID_INDEX))
-            } else {
-                Ok(Value::Nil)
-            };
-        };
-        // Dense row-major read: the flat offset already is the physical
-        // offset, so read the cell directly instead of handing it to
-        // `tensor_read_at`, which re-unravels it into coordinates.
-        let read = if dense {
-            let borrow = tensor.borrow();
-            match borrow.read_physical(offset) {
-                Some(value) => Some(value),
-                // A failed device download is the first error, not a miss.
-                None => match borrow.take_residency_error() {
-                    Some(error) => return Err(error),
-                    None => None,
-                },
-            }
-        } else {
-            self.tensor_read_at(&tensor, offset, span)?
-        };
-        match read {
-            Some(value) => Ok(value),
-            None if checked => Err(RunnerError::internal(span, ERR_ACCIPE_INVALID_INDEX)),
-            None => Ok(Value::Nil),
-        }
+        self.tensor_get_at_cells(&tensor, &index.borrow(), checked, span)
     }
 
-    /// Coordinate read through a `matrix` receiver. The coordinate contract is
-    /// the tensor one (two non-negative cells, the same invalid-index
-    /// constant, the same optional-vs-bare miss posture); the read itself is
-    /// row-major `row * columns + column` against the shared cell.
+    /// Read two matrix coordinates; optional misses yield `Nil`, strict misses fail.
     fn matrix_tensor_get(
         &mut self,
         matrix: &Rc<RefCell<MatrixValue>>,
@@ -2155,6 +2191,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Apply a checked coordinate store through tensor or matrix shared storage, returning `Unit`.
     fn tensor_set(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, index, value] = args else {
             return Err(RunnerError::internal(span, "tensor set arity"));
@@ -2162,6 +2199,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.write_tensor_element(receiver, index, value, span)
     }
 
+    /// Read the dense backing used for sparse tensors; invalid coordinates or absent cells are
+    /// errors.
     fn sparse_get(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, index] = args else {
             return Err(RunnerError::internal(span, "sparse get arity"));
@@ -2176,6 +2215,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .ok_or_else(|| RunnerError::internal(span, ERR_ACCIPE_INVALID_INDEX))
     }
 
+    /// Return intersected interval bounds or `Nil` for empty; steps are discarded.
     fn interval_intersect(
         &mut self,
         args: &[MirOperand],
@@ -2189,6 +2229,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         interval_intersection(&left, &right, span).map(|value| value.unwrap_or(Value::Nil))
     }
 
+    /// Return merged interval bounds or `Nil` for a gap; steps are discarded.
     fn interval_union(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [left, right] = args else {
             return Err(RunnerError::internal(span, "interval union arity"));
@@ -2198,15 +2239,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         interval_union_value(&left, &right, span).map(|value| value.unwrap_or(Value::Nil))
     }
 
+    /// Count signed-integer members with positive step, saturating at `i64::MAX`.
     fn interval_length(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [interval] = args else {
             return Err(RunnerError::internal(span, "interval length arity"));
         };
         let interval = self.eval_operand(interval, span)?;
         let (start, end, inclusive, step) = interval_parts(&interval, span)?;
-        // Int-only bounds are not a hidden carrier gap: `intervallum` over an
-        // unsigned-64 element type is rejected semantically, so interval
-        // bounds can never surface as `UInt` here.
+        // This path accepts only signed carriers, not UInt or arbitrary-precision bounds.
         let (Value::Int(start), Value::Int(end)) = (start, end) else {
             return Err(RunnerError::internal(
                 span,
@@ -2219,6 +2259,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )))
     }
 
+    /// Test directed bounds then stride; unordered comparisons do not match.
     fn interval_contains(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [interval, value] = args else {
             return Err(RunnerError::internal(span, "interval contains arity"));
@@ -2254,6 +2295,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )?))
     }
 
+    /// Intersect intervals, or clamp Int/inclusive Float inputs; ignore steps. Empty integer
+    /// windows return the input; empty intersections fail. Float NaN/reversed bounds can panic.
     fn interval_clamp(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [source, target] = args else {
             return Err(RunnerError::internal(span, "interval clamp arity"));
@@ -2274,10 +2317,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     end.saturating_sub(1)
                 };
                 if upper < start {
-                    // F-088: an empty exclusive interval (`[5, 5)` — monotonic
-                    // bounds with `end == start`) has no valid clamped output.
-                    // `value.clamp(start, upper)` with `min > max` panics, so
-                    // return the source unchanged (identity on the empty set).
+                    // An empty window has no clamp target; return the input rather than panic on
+                    // min > max.
                     Ok(Value::Int(value))
                 } else {
                     Ok(Value::Int(value.clamp(start, upper)))
@@ -2293,6 +2334,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Materialize signed bounds into an array or typed rank-one tensor; other result types fail.
     fn interval_materialize(
         &mut self,
         args: &[MirOperand],
@@ -2329,6 +2371,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Get a direct modular/saturating word width; other types yield `None`.
     fn word_family_width_of(&self, ty: MirType) -> Option<NumericWidth> {
         match self.types.get(ty.semantic_id()) {
             Type::ModularWord(width) | Type::SaturatingWord(width) => Some(*width),
@@ -2336,6 +2379,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Write the dense sparse carrier through the tensor store path.
     fn sparse_set(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, index, value] = args else {
             return Err(RunnerError::internal(span, "sparse set arity"));
@@ -2343,6 +2387,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.write_tensor_element(receiver, index, value, span)
     }
 
+    /// Store through shared tensor/matrix coordinates and view strides; reject edge views or
+    /// invalid indices.
     fn write_tensor_element(
         &mut self,
         receiver: &MirOperand,
@@ -2352,8 +2398,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let tensor = match self.eval_operand(receiver, span)? {
             Value::Tensor(cell) => cell,
-            // Stores through a matrix receiver write the shared `Rc`, so the
-            // aliasing `ponde` semantics match the tensor path.
+            // Matrix stores mutate the shared register backing, preserving alias visibility.
             Value::Matrix(matrix) => {
                 return self.write_matrix_element(&matrix, index, value, span);
             }
@@ -2370,20 +2415,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
             return Err(RunnerError::internal(span, ERR_PONDE_INVALID_INDEX));
         };
-        // `set_value_at` refuses out-of-bounds cells and every edge tensor
-        // outright. A plain `offset < data.len()` test would NOT be equivalent:
-        // it would break writes through expanded views, whose physical offset
-        // is not the logical ordinal.
+        // Physical bounds alone are insufficient for strided/expanded views; use the logical
+        // writer.
         borrow
             .set_value_at(offset, value)
             .ok_or_else(|| RunnerError::internal(span, ERR_PONDE_INVALID_INDEX))?;
         Ok(Value::Unit)
     }
 
-    /// Coordinate write through a `matrix` receiver. The store writes the
-    /// shared `Rc<RefCell<MatrixValue>>`, so a later read through the same
-    /// handle observes the cell; an off-rank or out-of-range coordinate takes
-    /// the tensor store's invalid-index error.
+    /// Mutate a shared matrix cell; invalid coordinates/backing fail.
     fn write_matrix_element(
         &mut self,
         matrix: &Rc<RefCell<MatrixValue>>,
@@ -2408,6 +2448,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
+    /// Return a fresh filled tensor; preserve shape/compatible backing kind.
     fn tensor_fill(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, value] = args else {
             return Err(RunnerError::internal(span, "tensor fill arity"));
@@ -2419,10 +2460,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(values, tensor_kind(&tensor), shape, span)
     }
 
-    /// Statement posture: the dropped fill result is the in-place mutation
-    /// statement — the same law the HIR→Rust emit lane's dropped arm spells
-    /// as a direct receiver `reple`. The bound form (`tensor_fill`) builds
-    /// a fresh tensor instead of touching the source.
+    /// Fill existing storage for dropped-result statements, returning `Unit`. Aliases see writes
+    /// through view strides; bound-result fills instead use `tensor_fill`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates operand/broadcast/layout failures and refuses edge-view writes. No rollback.
     pub(crate) fn tensor_fill_in_place(
         &mut self,
         args: &[MirOperand],
@@ -2434,8 +2477,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let tensor = self.tensor_arg(receiver, span)?;
         let value = self.eval_operand(value, span)?;
         let values = self.tensor_fill_values(&tensor, value, span)?;
-        // Write-through mirror of `tensor_copy_into`: the cloned snapshot
-        // shares the flat allocation, so `set_value_at` mutates the receiver.
+        // The cloned layout still shares its allocation, so writes remain visible through aliases.
         let snapshot = tensor.borrow().clone();
         for (index, value) in values.into_iter().enumerate() {
             snapshot.set_value_at(index, value).ok_or_else(|| {
@@ -2445,8 +2487,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
-    /// Filled element values for `value` broadcast across the receiver's
-    /// shape (shared by both fill postures).
+    /// Repeat scalar fills. Tensor fill count must be nonzero and divide the target count. Prefix
+    /// shapes repeat each cell; other shapes cycle the block, without requiring a matching suffix.
     fn tensor_fill_values(
         &mut self,
         tensor: &Rc<RefCell<TensorValue>>,
@@ -2458,10 +2500,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let count = borrow
             .logical_len()
             .ok_or_else(|| RunnerError::internal(span, "tensor fill input layout is invalid"))?;
-        // When the fill value is itself a tensor, broadcast/tile its elements
-        // to fill the receiver shape. This supports the backward companion's
-        // broadcasts: filling [B,D] with [B] (prefix repeat each element)
-        // or with [D] (suffix cycle the block).
         match value {
             Value::Tensor(fill_cell) => {
                 let fill_shape = fill_cell.borrow().shape.clone();
@@ -2475,16 +2513,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
                 let repeats = count / fill_count;
                 if shape.starts_with(&fill_shape) {
-                    // Fill shape is a prefix (e.g. [B] → [B,D]):
-                    // repeat each element to fill suffix dimensions.
+                    // Prefix fills repeat cells across trailing dimensions.
                     Ok(fill_data
                         .iter()
                         .flat_map(|v| std::iter::repeat_n(v, repeats))
                         .cloned()
                         .collect())
                 } else {
-                    // Fill shape is a suffix (e.g. [D] → [B,D])
-                    // or neither prefix nor suffix: cycle the entire block.
+                    // Other shapes tile the whole block, without a suffix-shape check.
                     Ok(fill_data.iter().cycle().take(count).cloned().collect())
                 }
             }
@@ -2492,6 +2528,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Allocate from `[_receiver, fill, shape]` using the result element type; receiver is unread.
     fn tensor_create(
         &mut self,
         args: &[MirOperand],
@@ -2508,24 +2545,22 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, vec![fill; count], element, shape, span)
     }
 
+    /// Construct from a list with exact count, or pad with an explicit fill operand. Literal result
+    /// dimensions override the lowered shape operand; oversized padded input is an internal error.
     fn tensor_from_flat(
         &mut self,
         args: &[MirOperand],
         return_ty: MirType,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        // A cast lowered inside a generic template builds its shape operand
-        // before instantiation, when the target dims are still size params
-        // (the `InferOneD` fallback). The substituted static return type is
-        // the shape authority (ABI source of truth): prefer its literal dims
-        // whenever they resolve, and fall back to the lowered shape operand.
+        // Generic lowering may retain unresolved shape operands; prefer instantiated literal
+        // dimensions.
         let static_shape = radix_mir::lista_tensor_conversio::literal_tensor_dims(
             return_ty.semantic_id(),
             self.types,
         );
         let [_receiver, flat, shape, fill] = args else {
-            // AEU-5 Route C: the padded form carries a trailing fill operand
-            // for slots `len..N` of the bounded-lista snapshot.
+            // The padded form carries a real fill operand for cells beyond the list length.
             let [_receiver, flat, shape] = args else {
                 return Err(RunnerError::internal(span, "tensor from flat arity"));
             };
@@ -2536,8 +2571,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let shape = static_shape.unwrap_or(shape);
         let count = tensor_shape_element_count(&shape)
             .ok_or_else(|| RunnerError::internal(span, ERR_ELEMENT_COUNT_OVERFLOW))?;
-        // The fill is a real caller value, never a read of the carrier's
-        // uninitialized slots; a flat longer than the shape still fails.
+        // Never read unused capacity slots; pad only with the explicit caller value.
         if flat.len() > count {
             return Err(RunnerError::internal(
                 span,
@@ -2551,6 +2585,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, data, element, shape, span)
     }
 
+    /// Require exact list length against static shape, or runtime shape if static dimensions are
+    /// absent.
     fn tensor_from_flat_exact(
         &mut self,
         flat: &MirOperand,
@@ -2572,6 +2608,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, flat, element, shape, span)
     }
 
+    /// Copy logical cells into an array; reject unresolved shifts.
     fn tensor_flatten(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor flatten arity"));
@@ -2587,6 +2624,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(array_value(data))
     }
 
+    /// Copy logical cells into a contiguous tensor; reject unresolved shifts.
     fn tensor_materialize(
         &mut self,
         args: &[MirOperand],
@@ -2607,13 +2645,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(data, tensor_kind(&tensor), shape, span)
     }
 
+    /// Share an expanded view using list/tensor shape witnesses; reject incompatible shapes.
     fn tensor_expand(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, target_shape] = args else {
             return Err(RunnerError::internal(span, "tensor expand arity"));
         };
         let target_shape = match self.eval_operand(target_shape, span)? {
-            // Device specialization replaces the shape list with a tensor
-            // whose exact static shape is validated as the target witness.
+            // Specialization may supply a tensor whose shape witnesses the target extents.
             Value::Tensor(witness) => witness.borrow().shape.clone(),
             _ => self.shape_arg(target_shape, span, ERR_CREA_INVALID_SHAPE)?,
         };
@@ -2625,15 +2663,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
-    /// `TensorCopyInto(dest, src)`: write every logical value of `src` through
-    /// the destination's strides into the destination's existing storage.
-    ///
-    /// The source is read in full before the first write, so a source that
-    /// shares storage with the destination (a view of it) still copies the
-    /// values it had when the statement began. The destination keeps its
-    /// allocation identity: every alias of it sees the new values. A shape
-    /// mismatch (possible only for runtime extents) is a runner error value
-    /// naming the issue, not a panic.
+    /// Snapshot logical source cells before destination checks/writes, allowing overlapping
+    /// aliases. Require equal shapes and a non-edge destination; retain allocation identity.
+    /// Writes are not rolled back.
     fn tensor_copy_into(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [dest, src] = args else {
             return Err(RunnerError::internal(span, "tensor copy into arity"));
@@ -2663,6 +2695,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
+    /// Append an unresolved shift to a shared view; signed offsets must match rank.
     fn tensor_shift(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, offsets] = args else {
             return Err(RunnerError::internal(span, "tensor shift arity"));
@@ -2698,6 +2731,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
+    /// Resolve an unresolved shift with a builtin/custom policy; fail if none exists.
     fn tensor_limes(
         &mut self,
         policy: &MirEdgePolicy,
@@ -2734,10 +2768,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
-    /// Invoke an ordinary MIR function with runner values that were produced
-    /// by a lazy tensor edge callback. Arguments live in temporary caller
-    /// value slots so the normal call path preserves step budgets, deadlines,
-    /// frame accounting, and error propagation.
+    /// Invoke MIR using temporary value IDs above the caller's maximum, preserving call limits.
+    /// After invocation returns, remove those entries from the current frame.
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing caller/exhausted IDs and alternate exits; propagates invocation errors.
+    /// ID exhaustion during argument installation can leave previously inserted entries behind.
     pub(crate) fn invoke_runtime_values(
         &mut self,
         function: MirFunctionId,
@@ -2787,9 +2824,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Fallible logical read for a tensor that may carry a custom limes policy.
-    /// Ordinary, optional, and built-in views use the shared value-level path;
-    /// custom remapping and transforms execute only for displaced edge cells.
+    /// Read a zero-based logical ordinal without holding a tensor borrow across MIR callbacks.
+    /// Snapshot the layout, not the shared backing. `Ok(None)` means no resolved cell;
+    /// `Some(Nil)` is an optional edge payload, not a missing read.
+    ///
+    /// # Errors
+    ///
+    /// Propagates residency/download, edge mapping, and callback failures.
     pub(crate) fn tensor_read_at(
         &mut self,
         tensor: &Rc<RefCell<TensorValue>>,
@@ -2809,6 +2850,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.tensor_read_edge_chain(&snapshot, snapshot.edge_ops.len(), &coordinate, span)
     }
 
+    /// Undo views/shifts newest-first to reach the base layout. Optional edge misses yield
+    /// `Some(Nil)`; other failures yield None/errors. Custom remap/transform calls reenter MIR.
     fn tensor_read_edge_chain(
         &mut self,
         tensor: &TensorValue,
@@ -2935,6 +2978,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Collect shallow cell clones in row-major order, executing custom policies. This is not an
+    /// atomic snapshot: callbacks can mutate shared backing. Zero extents or empty backing yield no
+    /// cells; rank zero with backing yields one.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid layouts/backings, missing cells, or overflow; propagates residency/callback
+    /// errors.
     pub(crate) fn tensor_logical_values(
         &mut self,
         tensor: &Rc<RefCell<TensorValue>>,
@@ -2948,9 +2999,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     "tensor backing-length mismatch",
                 ));
             }
-            // No custom policy can reenter the runner mid-read, so the
-            // values are read through the borrowed tensor; only the
-            // custom-edge chain below needs the reentrancy clone.
+            // Only custom callbacks reenter the runner, so ordinary reads can retain the tensor
+            // borrow.
             return borrow.logical_values().ok_or_else(|| {
                 borrow.host_read_error(|| {
                     RunnerError::internal(span, "tensor logical layout is invalid")
@@ -2971,11 +3021,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
-    /// Prepare a value for a boundary that cannot execute lazy tensor
-    /// callbacks itself (display or a host kernel). Resolved custom edge
-    /// tensors are copied at that boundary; ordinary affine and built-in
-    /// views keep their current representation because their value-level
-    /// logical reader is complete.
+    /// Prepare tensors for display/host use, copying affected containers. Resolved custom edges
+    /// materialize; ordinary views stay shared. Closures/environments are not traversed.
+    /// Callers must provide acyclic containers; this is not a general deep copy.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unresolved shifts in traversed values; propagates materialization/callback errors.
     pub(crate) fn prepare_tensor_escape(
         &mut self,
         value: Value,
@@ -3018,8 +3070,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 Ok(Value::Map(Rc::new(RefCell::new(prepared))))
             }
             Value::Ledger(cell) => {
-                // A ledger's insertion order is part of its observable surface
-                // (O6): rebuild the prepared entries in the same slot order.
+                // Rebuild prepared ledgers in insertion order, not hash-map order.
                 let entries = cell
                     .borrow()
                     .iter()
@@ -3082,6 +3133,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Share a positive-step axis-zero slice with clamped bounds; rank-zero/layout overflow fails.
     fn tensor_slice(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let (receiver, start, end, step) = match args {
             [receiver, start, end] => (receiver, start, end, 1_usize),
@@ -3159,12 +3211,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
-    /// `TensorSliceNd(receiver, starts, ends, steps, keeps, inclusives)`: the
-    /// ruled multi-axis strided logical view.
-    ///
-    /// Unlike `tensor_slice`, the bracket dies: no bound is clamped, so an
-    /// out-of-range window is `ERR_ACCIPE_INVALID_INDEX` rather than a silently
-    /// shortened view.
+    /// Make a strided view from `[receiver, starts, ends, steps, keeps, inclusives]`. All lists
+    /// must match rank, steps must be positive, and bounds must be in range; unlike axis-zero
+    /// slicing, bounds are not clamped. False keep flags remove axes. No edge inverse-map entry is
+    /// added.
     fn tensor_slice_nd(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, starts, ends, steps, keeps, inclusives] = args else {
             return Err(RunnerError::internal(span, "tensor slice-nd arity"));
@@ -3237,14 +3287,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 })?);
             }
         }
-        // Gradient inverse maps for this op ride the deferred K6 gradient surface.
         let view = borrow.logical_view(shape, strides, offset).ok_or_else(|| {
             RunnerError::internal(span, "tensor slice-nd view exceeds backing storage")
         })?;
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 
-    /// Evaluate one `bivalens` list operand of `tensor_slice_nd`.
+    /// Require an array of Bool slice flags.
     fn bivalens_arg(&mut self, operand: &MirOperand, span: Span) -> Result<Vec<bool>, RunnerError> {
         let value = self.eval_operand(operand, span)?;
         let Value::Array(cell) = &value else {
@@ -3265,9 +3314,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
-    /// The arithmetic and unary operators of a numeric `lista` (or queue/stack):
-    /// each element is computed exactly and stored under the result element
-    /// type (ruling 19(g)); the live lengths of the collection operands pair.
+    /// Lift across list/queue/stack cells with scalar broadcast. Live lengths must agree; bounded
+    /// mismatches have a recoverable issue. `lift_element` applies the declared element store.
     fn array_lift(
         &mut self,
         args: &[MirOperand],
@@ -3299,9 +3347,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        // The live length is what pairs: two collections must agree on it, a
-        // scalar broadcasts. A bounded list reports a mismatch through the
-        // recoverable runtime-failure path (D6), like a push at capacity.
+        // Pair live lengths, not capacities; bounded mismatches have a distinct recoverable issue.
         let mut length: Option<usize> = None;
         for operand in &operands {
             let Value::Array(cell) = operand else {
@@ -3327,8 +3373,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 format!("{label} operand type mismatch"),
             ));
         };
-        // Each element is computed exactly and then stored under the result
-        // element type (ruling 19(g)): the range check happens at the store.
         let mut values = Vec::with_capacity(length);
         for index in 0..length {
             let picked = operands
@@ -3343,10 +3387,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(array_value(values))
     }
 
-    /// Elementwise array-backed collection op with scalar broadcast. Unlike
-    /// tensor broadcast, collection pairs have one legal shape: equal live
-    /// runtime length. A mismatch is a hard internal runner error, matching
-    /// the `ponde` strict-index family rather than a recoverable `⇥` path.
+    /// Apply a width-aware binary helper to equal-length arrays or broadcast scalars. Unlike
+    /// `array_lift`, this does not apply element stores; length mismatch uses the list issue.
     fn array_elementwise(
         &mut self,
         args: &[MirOperand],
@@ -3375,7 +3417,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        let width = effective_width(self.types, element_ty).unwrap_or(NumericWidth::I64);
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, element_ty)
+            .unwrap_or(NumericWidth::I64);
         match (&left, &right) {
             (Value::Array(left), Value::Array(right)) => {
                 let left = left.borrow();
@@ -3417,12 +3463,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Elementwise tensor op with scalar broadcast: if one arg is a scalar,
-    /// broadcast it across all elements of the tensor arg.
-    ///
-    /// Each element is computed exactly (checked only at the 64-bit cap,
-    /// ruling 17) and then stored under the result element type's slot
-    /// policy (ruling 19).
+    /// Delegate binary tensor/scalar arithmetic with the result element type.
     fn tensor_elementwise_or_scalar(
         &mut self,
         args: &[MirOperand],
@@ -3435,7 +3476,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.tensor_elementwise_exact(args, span, label, op, element)
     }
 
-    /// The element type of a tensor or matrix result type.
+    /// Get a direct tensor/matrix element; no alias peeling. Other forms yield `None`.
     fn tensor_element_type(&self, ty: MirType) -> Option<TypeId> {
         match self.types.get(ty.semantic_id()) {
             Type::Tensor(element, _) | Type::Matrix(element, _) => Some(*element),
@@ -3443,6 +3484,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Apply a binary helper at I64 width, then store tensor results under the optional element
+    /// type. Tensor pairs require equal shapes or one leading-axis rank extension; scalar pairs
+    /// return without tensor storage. Scalar broadcast on an empty tensor triggers a debug
+    /// assertion.
     fn tensor_elementwise_exact(
         &mut self,
         args: &[MirOperand],
@@ -3464,14 +3509,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let left_data = self.tensor_logical_values(l_cell, span)?;
                 let right_data = self.tensor_logical_values(r_cell, span)?;
                 if left_shape != right_shape {
-                    // S6-C2: the tensor-tensor elementwise family learns the
-                    // bounded rank-extension broadcast (the `addita_bias`
-                    // contract): the lower-rank operand is replicated across
-                    // the leading axis of the higher-rank operand when its
-                    // dims equal the higher operand's trailing dims. Any
-                    // other differing pair fails closed with a typed
-                    // diagnostic — the broadcast fact must be recorded, never
-                    // guessed (A3).
+                    // Only one leading-axis rank extension is supported; other unequal shapes fail
+                    // closed.
                     let (higher_is_left, higher_shape, lower_shape, higher_data, lower_data) =
                         if left_shape.len() >= right_shape.len() {
                             (true, &left_shape, &right_shape, &left_data, &right_data)
@@ -3492,9 +3531,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     let rows: usize = usize::try_from(higher_shape[0].max(0)).map_err(|_| {
                         RunnerError::internal(span, format!("{label} broadcast row overflow"))
                     })?;
-                    // Stride over the lower-rank operand instead of cloning it
-                    // `rows` times. Operand order is preserved because Sub is
-                    // not commutative.
+                    // Index the repeated lower-rank row without cloning it; subtraction needs
+                    // original operand order.
                     if lower_data.is_empty() {
                         if !higher_data.is_empty() {
                             return Err(RunnerError::internal(
@@ -3536,8 +3574,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         span,
                     );
                 }
-                // Equal shapes with unequal backing lengths would silently
-                // truncate via zip — reject explicitly (PRP-077).
+                // Reject unequal lengths rather than let zip silently truncate.
                 if left_data.len() != right_data.len() {
                     return Err(RunnerError::internal(
                         span,
@@ -3578,13 +3615,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Average logical cells in f64; empty input yields NaN.
     fn tensor_mean(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor mean arity"));
         };
         let tensor = self.tensor_arg(receiver, span)?;
         let values = self.tensor_logical_values(&tensor, span)?;
-        // The mean is sum / count: an empty source is 0.0 / 0.0, which is NaN.
         let mut sum = 0.0;
         for value in &values {
             sum += numeric_as_f64(value, span)?;
@@ -3592,6 +3629,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Float(sum / values.len() as f64))
     }
 
+    /// Return dimension count, not element count.
     fn tensor_rank(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor rank arity"));
@@ -3600,6 +3638,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Int(tensor.borrow().shape.len() as i64))
     }
 
+    /// Compute the Euclidean norm in f64. Float storage/boxed float cells return Float; U64 storage
+    /// casts to `UInt`, and other integer storage casts to Int, potentially truncating the norm.
     fn tensor_norm(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor norm arity"));
@@ -3624,6 +3664,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Fold in f64; empty inputs yield the supplied identity or `Nil`.
     fn tensor_extremum(
         &mut self,
         args: &[MirOperand],
@@ -3658,6 +3699,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Float(result))
     }
 
+    /// Map logical cells into a fresh same-shape tensor; retain backing kind only if lossless.
+    ///
+    /// # Errors
+    ///
+    /// Propagates read, mapping, and construction errors.
     pub(super) fn map_tensor_unary(
         &mut self,
         tensor: &Rc<RefCell<TensorValue>>,
@@ -3670,6 +3716,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(data, tensor_kind(tensor), shape, span)
     }
 
+    /// Negate Int/Float cells; other carriers fail. `i64::MIN` can panic with overflow checks
+    /// enabled.
     fn tensor_neg(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor neg arity"));
@@ -3689,14 +3737,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Elementwise built-in math function over a tensor (gpu-reset rule 15).
-    ///
-    /// Each element is the scalar function of the same name, IEEE 754 per
-    /// element: a domain miss is NaN, an overflow is infinity, `-0.0` and NaN
-    /// follow the libm special values. Float results are stored at the result
-    /// element width (`f32` rounds through `f32`). Integer `abs` is exact and
-    /// stored under the result element type's slot policy (the range rule
-    /// types a scalar `abs` of a non-device integer as the smallest holder).
+    /// Map host float math, or exact integer abs, across logical cells. Float results round at the
+    /// result element width; each cell then passes through the declared element's store policy.
+    /// Unsupported carriers and integer overflow return errors; float domain misses yield NaN.
     fn tensor_math(
         &mut self,
         function: MirMathFunction,
@@ -3709,7 +3752,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let tensor = self.tensor_arg(receiver, span)?;
         let element = self.tensor_element_type(return_ty);
-        let width = element.and_then(|element| effective_width(self.types, element));
+        let width =
+            element.and_then(|element| self.prepared.width_facts.effective(self.types, element));
         let int_width = width.unwrap_or(NumericWidth::I64);
         let float_width = width
             .filter(|width| width.is_float())
@@ -3745,13 +3789,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, data, element, shape, span)
     }
 
-    /// Built-in math function on a scalar float (`x.sqrt()`, `x.sin()`).
-    ///
-    /// The same IEEE function the tensor lift applies per element: a domain
-    /// miss is NaN, an overflow is infinity, nothing traps. The function runs
-    /// unbounded in `f64`; the result is rounded to the result width only
-    /// here, where the call's value lands in a typed cell (`f32` rounds
-    /// through `f32`).
+    /// Apply host f64 math, rounding to declared width; domain misses yield NaN.
     fn scalar_math(
         &mut self,
         function: MirMathFunction,
@@ -3773,7 +3811,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        let width = effective_width(self.types, return_ty.semantic_id())
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
             .filter(|width| width.is_float())
             .unwrap_or(NumericWidth::F64);
         Ok(Value::Float(round_float(
@@ -3782,6 +3823,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )))
     }
 
+    /// Map runner GELU over Float cells; retain shape/compatible backing kind.
     fn tensor_gelu(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor gelu arity"));
@@ -3796,6 +3838,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Map Int/Float cells to max with zero; reject other carriers.
     fn tensor_relu(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor relu arity"));
@@ -3811,9 +3854,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Softmax: `exp(x_i` - max(x)) / `sum(exp(x_j` - max(x))) with numerical
-    /// stability. Operates over the last axis of any rank >= 1 tensor; every
-    /// leading axis is a batch.
+    /// Normalize each last-axis row; requires positive extents and rank at least one. Leading axes
+    /// form batches.
     fn tensor_softmax(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "tensor softmax arity"));
@@ -3848,10 +3890,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(out_data, tensor_kind(&tensor), shape, span)
     }
 
-    /// Causal masked-row softmax (GI3-1): row `i` of a rank-2 score matrix is
-    /// a numerically stable softmax over columns `0..=i`; entries above the
-    /// diagonal are exactly zero. No mask tensor operand — the causal
-    /// structure is the recipe's semantics.
+    /// Normalize positive rank-two rows through the diagonal; later columns are zero.
     fn tensor_causal_masked_softmax(
         &mut self,
         args: &[MirOperand],
@@ -3898,10 +3937,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(out_data, tensor_kind(&tensor), shape, span)
     }
 
-    /// Categorical cross-entropy loss: `-sum(targets * log(softmax(logits) + ε)) / N`.
-    /// Loss is normalized by N = last dimension (number of classes), not batch size.
-    /// Takes 2 args: logits (receiver) and targets of the same shape, rank 1 or 2.
-    /// Returns the scalar loss as a `Value::Float`.
+    /// Return `-sum(target * ln(softmax(logits) + 1e-7)) / batch` as Float. Inputs must have the
+    /// same positive rank-one/two shape. A vector is one batch; a matrix has one batch per row, so
+    /// normalization is by rows, not classes.
     fn tensor_crux_entropia(
         &mut self,
         args: &[MirOperand],
@@ -3958,7 +3996,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 RowSoftmaxAccess::Direct,
                 span,
             )?;
-            // Compute cross-entropy: -sum(targets * log(softmax + eps))
             let mut row_loss = 0.0_f64;
             for (i, softmax_val) in softmax.iter().enumerate() {
                 let target = numeric_as_f64(&target_values[base + i], span)?;
@@ -3966,19 +4003,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             total_loss += row_loss;
         }
-        // Mean over the batch rows (ruling XENTDIV, 2026-10-08), not over classes.
-        // For rank-1 shape [C]: batch = 1.
-        // For rank-2 shape [B, C]: batch = B.
+        // A vector is one batch; a matrix averages row losses, not class losses.
         Ok(Value::Float(total_loss / batch as f64))
     }
 
-    /// Matrix multiply / GEMV over runner `Value` tensors.
-    ///
-    /// Rank-2 receivers support a rank-1 GEMV argument or a rank-2 matrix.
-    /// Rank-3 and rank-4 receivers contract with a rank-2+ argument whose
-    /// leading batch axes are an exact prefix of the receiver's batch axes.
-    /// Views are read in logical row-major order; each result cell is stored
-    /// under the return element type's slot policy.
+    /// Multiply rank-two to rank-four receivers by rank-two-or-higher arguments whose batch axes
+    /// are a receiver prefix; rank-two receivers also accept a vector. Check contracted extents and
+    /// logical lengths, read views logically, then apply result element stores to completed cells.
+    /// F32 rounding follows dot accumulation rather than each multiply/add.
     fn tensor_matmul(
         &mut self,
         args: &[MirOperand],
@@ -3988,8 +4020,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let [left, right] = args else {
             return Err(RunnerError::internal(span, "tensor matmul arity"));
         };
-        // Each finished cell is stored under the result element type's slot
-        // policy (ruling 19); the dot-product partials are exact.
+        // Defer element policy until each dot product has finished.
         let element = self.tensor_element_type(return_ty);
         let left = self.tensor_arg(left, span)?;
         let right = self.tensor_arg(right, span)?;
@@ -4116,10 +4147,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
         }
         let mut cells = self.store_computed_cells(element, cells, span)?;
-        // PRECISION (typed dense U2): a matmul over `tensor<f32>` keeps its
-        // dot-product cells as unrounded f64 under inferred storage. The cell
-        // is born `F32`, so each result rounds to f32 once, here, toward the
-        // device's arithmetic.
+        // Dense F32 results round once after f64 dot accumulation.
         if element.and_then(|element| dense_kind_of_type(self.types, element))
             == Some(DenseKind::F32)
         {
@@ -4132,13 +4160,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, cells, element, output_shape, span)
     }
 
-    /// Sum across a specified axis: `sum(x, axis)`.
-    ///
-    /// Backward-only `LayerNorm` VJP helper. Result rank is input rank - 1.
-    /// Rank 1 sums to a scalar. Rank 2 with axis 0 sums down the rows to `[cols]`;
-    /// the last axis sums across the columns to `[rows]`.
-    ///
-    /// Args layout: `[input, axis_const]`.
+    /// Reduce rank-one/two `[input, axis]`, removing that axis; rank one returns a scalar. Integer
+    /// partials use the shared exact range before element stores. Invalid rank/axis fails.
     fn tensor_sum_axis(
         &mut self,
         args: &[MirOperand],
@@ -4148,13 +4171,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if args.len() != 2 {
             return Err(RunnerError::internal(span, "tensor sum_axis arity"));
         }
-        // Partial sums are exact; only the finished result element is stored
-        // under its type's slot policy (ruling 19). The element width picks
-        // the carrier of an exact finished cell before that one store.
+        // Choose the finished integer carrier before applying the element store policy.
         let element = self
             .tensor_element_type(return_ty)
             .unwrap_or_else(|| return_ty.semantic_id());
-        let element_width = effective_width(self.types, element).unwrap_or(NumericWidth::I64);
+        let element_width = self
+            .prepared
+            .width_facts
+            .effective(self.types, element)
+            .unwrap_or(NumericWidth::I64);
         let axis = match &args[1] {
             MirOperand::Constant(MirConstant::Int(i)) => *i,
             other => {
@@ -4187,16 +4212,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
         if rank == 1 {
-            // Sum over the only axis → scalar.
             let cell: Vec<&Value> = values.iter().collect();
             let sum = sum_axis_cell(&cell, element_width, span)?;
             return self.store_tensor_element(element, sum, span);
         }
-        // rank == 2
         let rows = shape[0] as usize;
         let cols = shape[1] as usize;
         if axis == 0 {
-            // Sum across rows → result has shape [cols].
             let mut result = Vec::with_capacity(cols);
             for ci in 0..cols {
                 let cell: Vec<&Value> = (0..rows).map(|ri| &values[ri * cols + ci]).collect();
@@ -4205,7 +4227,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             let result = self.store_tensor_elements(element, result, span)?;
             tensor_value_typed(self.types, result, Some(element), vec![cols as i64], span)
         } else {
-            // axis == 1 (last axis) — sum across columns → result has shape [rows].
             let mut result = Vec::with_capacity(rows);
             for ri in 0..rows {
                 let cell: Vec<&Value> = values[ri * cols..(ri + 1) * cols].iter().collect();
@@ -4216,6 +4237,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Store each cell under element policy, stopping at first failure.
     fn store_tensor_elements(
         &mut self,
         element: TypeId,
@@ -4228,9 +4250,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
-    /// Slot-store a freshly computed buffer before it is wrapped in a tensor,
-    /// so the built result is never re-read out of its own backing and cloned
-    /// back. The op pass completes before the first store runs.
+    /// Store the finished buffer before wrapping; `None` preserves cells without typed stores.
     fn store_computed_cells(
         &mut self,
         element: Option<TypeId>,
@@ -4243,16 +4263,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Layer normalization with manual shape-loops.
-    ///
-    /// Computes `(x - mean) / sqrt(var + eps)` with optional affine
-    /// transform `* gamma + beta`. Axis and epsilon are trailing const
-    /// operands — `MirIntrinsic::Collection` is a bare discriminant with
-    /// no payload fields.
-    ///
-    /// Args layout: `[input, axis_const, epsilon_const, gamma?, beta?]`.
-    /// Arity: 3 (no affine), 4 (gamma only), or 5 (gamma + beta).
-    /// Method call order: `input.laminatio(axis, eps, gamma?, beta?)`.
+    /// Normalize `[input, axis, epsilon, gamma?, beta?]` over nonempty rank-one/two last axes.
+    /// Affine peers must match the axis. Compute centered variance in f64, then apply gamma/beta.
     fn tensor_layernorm(
         &mut self,
         args: &[MirOperand],
@@ -4264,12 +4276,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, "tensor layernorm arity"));
         }
 
-        let width =
-            effective_width(self.types, return_ty.semantic_id()).unwrap_or(NumericWidth::I64);
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .unwrap_or(NumericWidth::I64);
 
-        // Extract axis and epsilon from args[1] and args[2],
-        // resolving through `eval_operand` in case the literal was
-        // assigned to a sized-fractus temp during MIR lowering.
+        // Axis and epsilon can be typed temporaries, not just literal operands.
         let axis = match self.eval_operand(&args[1], span)? {
             Value::Int(i) => i,
             other => {
@@ -4308,7 +4321,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
 
-        // v1 constraint: axis must be the last axis.
+        // Only last-axis normalization is implemented.
         if axis as usize != rank - 1 {
             return Err(RunnerError::internal(
                 span,
@@ -4358,7 +4371,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             _ => (None, None),
         };
 
-        // --- Compute mean over axis ---
         let mut means = vec![0.0f64; batch];
         for (row, mean_slot) in means.iter_mut().enumerate() {
             let mut sum = 0.0f64;
@@ -4369,7 +4381,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             *mean_slot = sum / norm_dim as f64;
         }
 
-        // --- Compute centered = input - mean (broadcast) ---
         let mut x_centered = Vec::with_capacity(total_len);
         for (row, mean) in means.iter().enumerate() {
             let base = row * norm_dim;
@@ -4380,7 +4391,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
         }
 
-        // --- Compute variance = mean(centered²) over axis ---
         let mut inv_stds = vec![0.0f64; batch];
         for (row, inv_std_slot) in inv_stds.iter_mut().enumerate() {
             let mut sum_sq = 0.0f64;
@@ -4394,7 +4404,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             *inv_std_slot = 1.0 / (var + epsilon).sqrt();
         }
 
-        // --- Compute normalized = centered * inv_std (broadcast) ---
         let mut normalized = Vec::with_capacity(total_len);
         for (row, istd) in inv_stds.iter().enumerate() {
             let base = row * norm_dim;
@@ -4405,7 +4414,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
         }
 
-        // --- Apply affine transform if present ---
         let output: Vec<Value> = match (gamma, beta) {
             (Some(g), Some(b)) => {
                 let gamma_values = self.tensor_logical_values(&g, span)?;
@@ -4417,7 +4425,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let norm = &normalized[base + c];
                         let g_val = &gamma_values[c];
                         let b_val = &beta_values[c];
-                        // norm * gamma + beta
                         let prod = numeric_mul(norm, g_val, width, span)?;
                         let sum = numeric_add(&prod, b_val, width, span)?;
                         out.push(sum);
@@ -4444,8 +4451,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(output, tensor_kind(&input), shape, span)
     }
 
+    /// Normalize `[input, axis, epsilon, gamma]` over the last axis of nonempty rank-one/two input.
+    /// Gamma must match that axis. Squares sum in f64, but mean and inverse-root scale use f32;
+    /// unlike layer normalization, the input mean is not subtracted.
     fn tensor_rms_norm(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
-        // MIR layout: [x, axis, eps, gamma].
         let [input, axis_arg, eps_arg, gamma_arg] = args else {
             return Err(RunnerError::internal(span, "tensor rms_norm arity"));
         };
@@ -4503,7 +4512,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let norm_dim = shape[rank - 1] as usize;
         let batch = total_len / norm_dim;
 
-        // Gamma is the mandatory affine peer: rank-1, width == axis extent.
         let gamma = self.tensor_arg(gamma_arg, span)?;
         require_rank1_extent(
             &gamma.borrow(),
@@ -4513,9 +4521,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )?;
         let gamma_values = self.tensor_logical_values(&gamma, span)?;
 
-        // rms_norm: y = x·(1/sqrt(mean(x²)+eps))·gamma, no mean subtraction.
-        // f64 sum of squares → f32 mean → f32 scale (the in-repo
-        // `rms_norm_reference` operation order).
+        // The f32 mean and inverse-root roundings are observable between the f64 stages.
         let mut output = Vec::with_capacity(total_len);
         for row in 0..batch {
             let base = row * norm_dim;
@@ -4536,15 +4542,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(output, tensor_kind(&input), shape, span)
     }
 
+    /// Rotate `[input, position, dim, table]` using table cosine/sine entries; position is
+    /// validated but unused. Dim must be positive, even, and within the last axis. A rank-one/two
+    /// input requires table shape `[batch, dim/2, 3]`; `rotate_half` pairs halves instead of adjacent
+    /// cells.
     fn tensor_rope(
         &mut self,
         args: &[MirOperand],
         span: Span,
         rotate_half: bool,
     ) -> Result<Value, RunnerError> {
-        // MIR layout: [x, pos, dim, rope_table]. Shared by TensorRope and
-        // TensorRopeHalf. The table is the sole angle source; the runner
-        // mirrors the device interleaved `[rows, dim/2, 3]` contract.
         let [input, pos_arg, dim_arg, table_arg] = args else {
             return Err(RunnerError::internal(span, "tensor rope arity"));
         };
@@ -4604,8 +4611,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
 
-        // llama-arch NORM consecutive-pair, or Qwen/NeoX rotate_half. The
-        // table stores [angle, cos(angle), sin(angle)] for each row/pair.
+        // Each table entry stores angle, cosine, and sine; only cosine/sine are read.
         let half = (dim / 2) as usize;
         let mut output = Vec::with_capacity(input_values.len());
         for row in 0..batch {
@@ -4630,8 +4636,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(output, tensor_kind(&input), shape, span)
     }
 
+    /// Copy rows of a rank-two table using a rank-one Int ID tensor; preserve ID order/repetition
+    /// and reject invalid IDs.
     fn tensor_gather(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
-        // MIR layout: [table, ids].
         let [table_arg, ids_arg] = args else {
             return Err(RunnerError::internal(span, "tensor gather arity"));
         };
@@ -4644,10 +4651,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
         let rows = shape[0];
-        // Tensor dims are non-negative i64; clamp via try_from if ever negative.
         let cols = usize::try_from(shape[1]).unwrap_or(0);
-        // The ids are a rank-1 `tensor<u32, [n]>`; its flat data is the row
-        // id per output row, so the extent is the tensor's own length.
         let ids_tensor = self.tensor_arg(ids_arg, span)?;
         if ids_tensor.borrow().shape.len() != 1 {
             return Err(RunnerError::internal(
@@ -4678,7 +4682,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             })?;
             indices.push(index);
         }
-        // out[t] = table[ids[t]] → [T, D]; repeated/out-of-order ids preserved.
         let table_values = self.tensor_logical_values(&table, span)?;
         let mut output = Vec::with_capacity(indices.len() * cols);
         for index in &indices {
@@ -4689,17 +4692,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(output, tensor_kind(&table), result_shape, span)
     }
 
-    /// Zero-initialized row scatter-add, the AIR reverse-AD Gather VJP:
-    /// `result[ids[t]] += updates[t]` into an implicit `[V, D]` destination.
-    /// The destination row count `V` is the declared result's first extent
-    /// (the untouched slots stay zero); `D` is the updates row width.
+    /// Accumulate `[ids, updates]` rows into a fresh zero-filled tensor. IDs are rank-one Int
+    /// cells; updates are rank two with one row per ID. Destination rows come from the result type;
+    /// repeated IDs add in input order and untouched rows remain zero. Arithmetic width and initial
+    /// zero follow update backing kind, not the declared result element type.
     fn tensor_scatter_add(
         &mut self,
         args: &[MirOperand],
         return_ty: MirType,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        // MIR layout: [ids, updates].
         let [ids_arg, updates_arg] = args else {
             return Err(RunnerError::internal(span, "tensor scatter-add arity"));
         };
@@ -4785,8 +4787,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         tensor_value_kind(output, kind, result_shape, span)
     }
 
-    /// The `[V, D]` destination row count of a scatter-add is implicit in the
-    /// operands, so it comes from the declared result type's first extent.
+    /// Require a literal first extent in the result tensor shape tuple.
     fn scatter_add_rows(&self, ty: MirType, span: Span) -> Result<usize, RunnerError> {
         let Type::Tensor(_, shape) = self.types.get(ty.semantic_id()) else {
             return Err(RunnerError::internal(
@@ -4812,6 +4813,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Share storage with last axes swapped, recording the edge inverse; ranks below two keep
+    /// layout.
     fn tensor_transpose(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [tensor] = args else {
             return Err(RunnerError::internal(span, "tensor transpose arity"));
@@ -4835,9 +4838,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // COLLECTION HELPERS
 
-    /// Read a literal capacity from a direct collection place. MIR values do
-    /// not carry their semantic type, so bounded queue/stack/list/octeti push
-    /// uses the active function's place declaration as the capacity witness.
+    /// Recover a literal capacity from a place declaration and supported projections. `None` means
+    /// no usable bounded-type witness (including non-place operands or missing metadata), not zero
+    /// capacity. Returns an error only when a recovered capacity does not fit usize.
     fn collection_capacity(
         &self,
         operand: &MirOperand,
@@ -4849,9 +4852,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(frame) = self.frames.last() else {
             return Ok(None);
         };
-        let Some(slots) = self.prepared.slot_types.get(&frame.function) else {
-            return Ok(None);
-        };
+        let slots = &frame.slots;
         let mut ty = match &place.base {
             MirPlaceBase::Local(id) => slots.local_ty(*id),
             MirPlaceBase::Temp(id) => slots.temp_ty(*id),
@@ -4947,6 +4948,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Copy keys/values to an array: map order is unspecified, ledger order is insertion order.
     fn eval_map_snapshot(
         &mut self,
         args: &[MirOperand],
@@ -4971,15 +4973,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         .map(MapKey::to_value)
                         .collect::<Vec<_>>()
                 };
-                // D19.2/D19.6: tabula order is unspecified; the test-only
-                // shuffle (RADIX_RUNNER_SHUFFLE_SEED) perturbs it so a
-                // golden cannot quietly pin the runner's FxHashMap order.
+                // Perturb unspecified map order so snapshots do not accidentally promise hash-table
+                // order.
                 crate::shuffle::shuffle_unordered(&mut items);
                 Ok(Value::Array(Rc::new(RefCell::new(items))))
             }
             Value::Ledger(cell) => {
-                // O6: a ledger iterates in insertion order on every target;
-                // the unordered-map shuffle never applies to it.
+                // Ledgers promise insertion order, so unordered-map shuffling does not apply.
                 let items = if values {
                     cell.borrow().values().cloned().collect::<Vec<_>>()
                 } else {
@@ -4997,6 +4997,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Read zero-based indices or copied ranges. Text counts Unicode scalars; tensor indices are
+    /// flat logical ordinals. Array ranges here mean bytes, not generic list windows. Cursor reads
+    /// acknowledge only the current stepped item; they do not resume the source.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid carriers, missing keys, bounds/windows/steps, and tensor read errors. Tensor
+    /// reads use the value-level reader, not MIR custom callbacks.
+    ///
+    /// # Panics
+    ///
+    /// A cursor index of `usize::MAX` overflows its step check when overflow checks are enabled.
     pub(crate) fn collection_index(
         receiver: Value,
         index: &Value,
@@ -5005,9 +5017,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         match receiver {
             Value::Cursor(cursor) => cursor.index(index.as_index(span)?, span),
             Value::Array(cell) => {
-                // A semantically octeti local can retain the array carrier
-                // after a lista<u8> assignment; normalize its window back to
-                // octeti so endian conversion sees the declared source type.
+                // Array-backed byte values normalize to Octeti windows for later endian conversion.
                 if let Some((start, end)) = window_bounds(index, span)? {
                     let bytes = cell
                         .borrow()
@@ -5037,8 +5047,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     )
                 })
             }
-            // A run-time lane select: the checked-index law (the failure is the
-            // out-of-range `lista` index failure, text included).
+            // Runtime vector lanes use the same checked bounds diagnostic as lists.
             Value::Vector(lanes) => {
                 let idx = index.as_index(span)?;
                 let lanes = lanes.borrow();
@@ -5061,10 +5070,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 })
             }
             Value::Str(text) => {
-                // A range index is a char-window read (`textus[lo‥hi]` stays a
-                // textus substring). Like a list window, it must lie fully
-                // inside the text or the program dies; an empty range at the
-                // end is allowed.
+                // Text windows count Unicode scalars and must be fully in bounds; an empty end
+                // window is valid.
                 if let Some((start, end)) = window_bounds(index, span)? {
                     let len = text.chars().count();
                     let Some((start, end)) = window_inside(start, end, len) else {
@@ -5086,7 +5093,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         .take(end - start)
                         .step_by(step)
                         .collect();
-                    return Ok(Value::Str(window));
+                    return Ok(Value::Str(window.into()));
                 }
                 let idx = index.as_index(span)?;
                 crate::value::scalar_text_index(&text, idx, span)
@@ -5145,9 +5152,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .cloned()
                     .ok_or_else(|| RunnerError::internal(span, MAP_MISSING_KEY))
             }
-            // Scalar flat-lane index over a tensor (itera ex element gather);
-            // tensors define every lane by construction, so bounds are the
-            // only failure mode.
+            // This value-level read cannot execute MIR custom edge callbacks.
             Value::Tensor(tensor) => {
                 let idx = index.as_index(span)?;
                 tensor.borrow().value_at(idx).ok_or_else(|| {
@@ -5160,6 +5165,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Return `Nil` for missing keys or Int-index misses on arrays/text/bytes. Other receivers and
+    /// indices keep checked-read behavior; errors are not suppressed generally.
     fn optional_collection_index(
         receiver: Value,
         index: &Value,
@@ -5201,6 +5208,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Require a Tensor; return its shared cell without copying backing.
     fn tensor_arg(
         &mut self,
         operand: &MirOperand,
@@ -5215,6 +5223,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Snapshot Array values shallowly; nested sharing survives.
     fn array_arg(&mut self, operand: &MirOperand, span: Span) -> Result<Vec<Value>, RunnerError> {
         match self.eval_operand(operand, span)? {
             Value::Array(cell) => Ok(cell.borrow().clone()),
@@ -5225,6 +5234,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Require non-negative Int dimensions; negatives use the supplied message.
     fn shape_arg(
         &mut self,
         operand: &MirOperand,
@@ -5238,18 +5248,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 format!("tensor lista argument type mismatch: {value:?}"),
             ));
         };
-        // Map the borrowed lista straight to extents instead of cloning the
-        // whole `Vec<Value>` through `array_arg`.
+        // Map borrowed cells directly rather than clone the whole Value vector.
         cell.borrow()
             .iter()
             .map(|value| shape_element(value, span, negative_message))
             .collect()
     }
 
-    /// Evaluate an index `lista` operand and validate every element exactly as
-    /// `shape_arg` does (same errors, same order), but keep the cells instead
-    /// of collecting them into a fresh `Vec<i64>`. Every element of the
-    /// returned lista is a non-negative `Value::Int`.
+    /// Validate Int index cells like `shape_arg`, retaining the list to avoid an extent allocation.
     fn index_cells_arg(
         &mut self,
         operand: &MirOperand,
@@ -5269,7 +5275,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(cell)
     }
 
-    /// Flatten an already validated `index_cells_arg` lista into plain `i64`s.
+    /// Revalidate and copy index cells to i64 coordinates.
     fn index_cells_i64(
         &self,
         cells: &Rc<RefCell<Vec<Value>>>,
@@ -5282,6 +5288,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
+    /// Read Int extents; negative dimensions carry `size_lift_negative` and the bad value.
     fn conversion_shape_arg(
         &mut self,
         operand: &MirOperand,
@@ -5308,6 +5315,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .collect()
     }
 
+    /// Require a representable shape product equal to the backing length. The list-to-tensor
+    /// conversion message selects a recoverable conversion error with expected/actual counts; other
+    /// mismatches are internal errors.
     fn ensure_tensor_element_count(
         shape: &[i64],
         actual: usize,
@@ -5320,11 +5330,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 if message
                     == radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG =>
             {
-                // WHY: a length that does not fill the shape is a failed
-                // conversion (rule 11: a size mismatch is a recoverable
-                // error, never a silent reshape), so it carries the
-                // conversion code: `⊥`, `fac … cape` and `⇥` handle it and an
-                // unhandled one takes the conversion exit class.
+                // A failed list-to-tensor conversion needs the recoverable code, not an internal
+                // reshape error.
                 let mut error = RunnerError::conversion_with_issue(
                     span,
                     format!("tensor conversion expected {expected} elements, got {actual}"),
@@ -5341,11 +5348,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// A scalar text index carries the one-byte `Value::Ascii` payload. When the
-    /// intrinsic's declared result is plain `textus` (or `textus ∪ nihil`), the
-    /// value must be a `Value::Str` so every `textus` consumer (`contains`,
-    /// `append`, `+`, ...) sees the representation its static type promises.
-    /// A declared `ascii<1>` / `littera` result keeps the compact carrier.
+    /// Widen Ascii to Str for Textus/Option<Textus> only.
     fn widen_declared_textus(&self, declared: TypeId, value: Value) -> Value {
         let declared = match self.types.get(declared) {
             Type::Option(inner) => *inner,
@@ -5355,12 +5358,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Value::Ascii(byte)
                 if matches!(self.types.get(declared), Type::Primitive(Primitive::Textus)) =>
             {
-                Value::Str(char::from(byte).to_string())
+                Value::Str(char::from(byte).to_string().into())
             }
             other => other,
         }
     }
 
+    /// Test array equality, set/map/ledger keys, or text substrings; incompatible carriers fail.
     fn collection_contains(
         receiver: Value,
         needle: Value,
@@ -5375,7 +5379,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let (Some(text), Some(needle)) = (as_text_str(text), as_text_str(needle)) else {
                     return Err(RunnerError::internal(span, "contains needle is not textus"));
                 };
-                Ok(text.contains(&needle))
+                Ok(text.contains(needle.as_str()))
             }
             _ => Err(RunnerError::internal(
                 span,
@@ -5384,7 +5388,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `regex.inventa(text)`: the leftmost-first match, or `nihil`.
+    /// Return the leftmost-first match or `Nil`; require regex/text carriers.
     fn eval_regex_find(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver, text] = args else {
             return Err(RunnerError::internal(span, "regex inventa arity"));
@@ -5399,11 +5403,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         Ok(program
-            .find(&text)
+            .find(text.as_str())
             .map_or(Value::Nil, |found| Value::Match(Rc::new(found))))
     }
 
-    /// `regex.collecta(text)` and `regex.divide(text)`: one pass over the text.
+    /// Return regex matches or split segments in an array.
     fn eval_regex_bulk(
         &mut self,
         op: MirCollectionOp,
@@ -5421,18 +5425,21 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let items = if matches!(op, MirCollectionOp::RegexFindAll) {
             program
-                .find_all(&text)
+                .find_all(text.as_str())
                 .into_iter()
                 .map(|found| Value::Match(Rc::new(found)))
                 .collect()
         } else {
-            program.split(&text).into_iter().map(Value::Str).collect()
+            program
+                .split(text.as_str())
+                .into_iter()
+                .map(|part| Value::Str(part.into()))
+                .collect()
         };
         Ok(Value::Array(Rc::new(RefCell::new(items))))
     }
 
-    /// `regex.muta(text, replacement)`: every non-overlapping match replaced by
-    /// the literal replacement, in one pass.
+    /// Replace non-overlapping matches literally, without replacement syntax.
     fn eval_regex_replace(
         &mut self,
         args: &[MirOperand],
@@ -5453,12 +5460,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 "replace replacement is not textus",
             ));
         };
-        Ok(Value::Str(program.replace_all_literal(&text, &replacement)))
+        Ok(Value::Str(
+            program
+                .replace_all_literal(text.as_str(), replacement.as_str())
+                .into(),
+        ))
     }
 
-    /// Closure `regex.muta(text, closure)`, after the lowered loop has run the
-    /// closure once per match: the text with the i-th match replaced by the
-    /// i-th result, literally.
+    /// Reassemble lowered-loop replacements literally; counts must match.
     fn eval_regex_replace_each(
         &mut self,
         args: &[MirOperand],
@@ -5493,15 +5502,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     "replace-each replacement is not textus",
                 ));
             };
-            pieces.push(piece.clone());
+            pieces.push(piece.to_string());
         }
         program
-            .replace_each(&text, &pieces)
-            .map(Value::Str)
+            .replace_each(text.as_str(), &pieces)
+            .map(|text| Value::Str(text.into()))
             .ok_or_else(|| RunnerError::internal(span, "replace-each count mismatch"))
     }
 
-    /// The five `match` accessors; offsets are code points.
+    /// Read match text/code-point offsets; absent or invalid-index groups yield `Nil`.
     fn eval_match_accessor(
         &mut self,
         op: MirCollectionOp,
@@ -5523,9 +5532,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 .map_err(|_| RunnerError::internal(span, "match offset exceeds numerus"))
         };
         let optional_text =
-            |text: Option<&str>| text.map_or(Value::Nil, |text| Value::Str(text.to_owned()));
+            |text: Option<&str>| text.map_or(Value::Nil, |text| Value::Str(text.to_owned().into()));
         match (op, args) {
-            (MirCollectionOp::MatchText, [_]) => Ok(Value::Str(found.text.clone())),
+            (MirCollectionOp::MatchText, [_]) => Ok(Value::Str(found.text.clone().into())),
             (MirCollectionOp::MatchStart, [_]) => position(found.start),
             (MirCollectionOp::MatchEnd, [_]) => position(found.end),
             (MirCollectionOp::MatchGroup, [_, index]) => {
@@ -5542,19 +5551,19 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let Some(name) = as_text_str(self.eval_operand(name, span)?) else {
                     return Err(RunnerError::internal(span, "group name is not textus"));
                 };
-                Ok(optional_text(found.named(&name)))
+                Ok(optional_text(found.named(name.as_str())))
             }
             _ => Err(RunnerError::internal(span, "match accessor arity")),
         }
     }
 
+    /// Materialize one Char per Unicode scalar in an array, not a lazy cursor.
     fn eval_cord_cursor(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "cord cursor arity"));
         };
         let value = self.eval_operand(receiver, span)?;
         let elems = match value {
-            // D10.1: one `littera` per Unicode scalar; no non-ASCII trap.
             Value::Str(text) => text.chars().map(Value::Char).collect(),
             Value::Ascii(byte) => vec![Value::Char(char::from(byte))],
             _ => {
@@ -5567,11 +5576,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Array(Rc::new(RefCell::new(elems))))
     }
 
+    /// Transform Ascii/Str text into Str.
     fn map_str_arg(
         &mut self,
         args: &[MirOperand],
         span: Span,
-        f: impl FnOnce(String) -> String,
+        f: impl FnOnce(&str) -> String,
     ) -> Result<Value, RunnerError> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "text collection arity"));
@@ -5579,14 +5589,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(text) = as_text_str(self.eval_operand(receiver, span)?) else {
             return Err(RunnerError::internal(span, "text receiver is not textus"));
         };
-        Ok(Value::Str(f(text)))
+        Ok(Value::Str(f(text.as_str()).into()))
     }
 
+    /// Validate two text carriers and apply a Bool predicate.
     fn str_pair_bool(
         &mut self,
         args: &[MirOperand],
         span: Span,
-        f: impl FnOnce(String, String) -> bool,
+        f: impl FnOnce(&str, &str) -> bool,
     ) -> Result<Value, RunnerError> {
         let [left, right] = args else {
             return Err(RunnerError::internal(span, "text pair arity"));
@@ -5597,9 +5608,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some(right) = as_text_str(self.eval_operand(right, span)?) else {
             return Err(RunnerError::internal(span, "text pair right is not textus"));
         };
-        Ok(Value::Bool(f(left, right)))
+        Ok(Value::Bool(f(left.as_str(), right.as_str())))
     }
 
+    /// Map with exact integer/bignum callbacks or f64 math; select the declared carrier.
     fn map_numeric(
         &mut self,
         args: &[MirOperand],
@@ -5613,12 +5625,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, "numeric collection arity"));
         };
         let value = self.eval_operand(receiver, span)?;
-        // An `inf` beyond the 64-bit carriers (`absolutum`, `signum`): exact.
+        // Keep arbitrary-precision abs/signum exact.
         if let (Value::Magnus(big), Some(unbounded)) = (&value, unbounded) {
             return Ok(crate::inf::from_magnus(unbounded(big)));
         }
-        // Integer receivers compute the exact result: `|i64::MIN|` is 2^63,
-        // and the result carries the declared result width's carrier.
+        // The exact result may require a different carrier, e.g. abs(i64::MIN).
         if let Some(exact_value) = super::exact_int::int_value(&value) {
             let width = self.resolve_int_width(return_ty);
             return super::exact_int::exact_carrier(exact(exact_value), width)
@@ -5633,10 +5644,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
         };
-        // Rounding ops (`round`/`floor`/`ceil`/`trunc`) are typed numerus;
-        // abs/signum keep the receiver's carrier. Honor the declared result
-        // so a later comparison (`n ≺ minimum_i32`) sees Int vs Int, not
-        // Float vs Int ("comparison type mismatch").
+        // Use the declared carrier so later comparisons do not see an unexpected Float.
         match self.types.get(return_ty.semantic_id()) {
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
                 Ok(Value::Int(numeric as i64))
@@ -5651,6 +5659,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Route extrema by result shape; scalar Inf avoids f64 promotion.
     fn numeric_extremum(
         &mut self,
         args: &[MirOperand],
@@ -5670,9 +5679,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if is_tensor {
             return self.tensor_elementwise_or_scalar(args, span, "tensor extremum", op, return_ty);
         }
-        // `minimus`/`maximus` of two `inf` values is exact (ruling 37: an
-        // `inf` is totally ordered); `op` would round a `Magnus` through f64.
-        if effective_width(self.types, return_ty.semantic_id()) == Some(NumericWidth::Inf) {
+        // Inf extrema must not round arbitrary-precision operands through f64.
+        if self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            == Some(NumericWidth::Inf)
+        {
             return self.inf_extremum(args, span, take_greater);
         }
         let [left, right] = args else {
@@ -5683,6 +5696,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         op(&left, &right, NumericWidth::I64, span)
     }
 
+    /// Select an original operand by exact ordering without rounding bignums.
     fn inf_extremum(
         &mut self,
         args: &[MirOperand],
@@ -5703,6 +5717,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Sum logical tensor/list cells. Integer partials stay within the shared exact-carrier range;
+    /// Inf/Magnus folds use the bignum ceiling. Declared floats select f64 accumulation even when
+    /// empty, ensuring float zero instead of integer zero. Word-family policy is applied by stores.
     fn sum_numeric_array(
         &mut self,
         args: &[MirOperand],
@@ -5719,11 +5736,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             _ => return Err(RunnerError::internal(span, "sum receiver type mismatch")),
         };
 
-        // Word-family sum: fold exactly and let the store apply the slot
-        // policy. "Math happens in the ether, and only at the store do we
-        // apply any of the boundary conditions." (operator ruling, restated
-        // 2026-10-01/02). A `wrapping<u8>` store of 300 is 44 and a
-        // `saturating<u8>` store of 300 is 255, but the sum itself is 300.
+        // Word-family stores apply wrapping/saturation after exact accumulation.
         if let Some(width) = self.word_family_width_of(return_ty) {
             let overflow = || RunnerError::internal(span, NUMERUS_OVERFLOW);
             let mut total: i128 = 0;
@@ -5738,17 +5751,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return super::exact_int::exact_carrier(total, width).ok_or_else(overflow);
         }
 
-        // The integer path is exact (d11-6 rulings 17 and 21): partial sums
-        // are held wide and checked only against the 64-bit cap, so
-        // `[100, 100, -100]` of `numerus<i8>` sums to 100. The slot policy is
-        // applied by the store the typechecker puts after the sum. Only a
-        // narrower return type (a device function keeps the element type) is
-        // checked at its own width.
-        let width =
-            effective_width(self.types, return_ty.semantic_id()).unwrap_or(NumericWidth::I64);
-        // `summa` over `lista<inf>` (ruling 43) is exact and never a size
-        // trap; it runs on the bignum whenever the result is `inf` or an
-        // element already is a `Magnus`.
+        // Narrow element bounds do not constrain partial sums; only the completed result reaches a
+        // store.
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .unwrap_or(NumericWidth::I64);
+        // Bignum accumulation still enforces the runner resource ceiling.
         if (width == NumericWidth::Inf || values.iter().any(|v| matches!(v, Value::Magnus(_))))
             && !values.iter().any(|v| matches!(v, Value::Float(_)))
         {
@@ -5763,9 +5773,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             return Ok(crate::inf::from_magnus(total));
         }
-        // A declared float result selects the float fold even when the source
-        // has no Float element (an empty `lista<fractus>`): the integer path
-        // would return an `Int` zero where the type demands a float zero.
+        // Declared float results need float zero even when no input cell witnesses the carrier.
         let float_result = matches!(
             width,
             NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64
@@ -5791,21 +5799,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 other => Ok(other),
             };
         }
-        // Float inputs are represented as f64 in the runner, so each f32
-        // tensor element widens exactly and the sum rounds only at its store.
+        // F32 inputs widen exactly to f64; the final store handles rounding.
         Ok(Value::Float(sum_float_values(values, span)?))
     }
 
-    /// LSR-W0 argmax/argmin scan over an array-backed collection.
-    ///
-    /// One law serves host scan and device tree-combine: among equal values
-    /// the least index wins, so partials combine as `(value desc, index
-    /// asc)` pairs — the sequential scan and any tree-combine of partials
-    /// produce the identical winner. The NaN law is pinned to the
-    /// `TensorMax`/`TensorMin` folds (`f64::max`/`f64::min`, maxNum
-    /// semantics): a NaN element never wins while any number participates,
-    /// and an all-NaN source yields index 0 carrying NaN. An empty source
-    /// yields `nihil`; there is no −1 sentinel path anywhere.
+    /// Return the first winner or `Nil` if empty. Numbers beat NaN; all-NaN keeps index zero.
     fn arg_extremum_index(
         &mut self,
         args: &[MirOperand],
@@ -5844,6 +5842,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Compare absolute or relative/absolute tolerances; default integer pairs use exact fuzzy
+    /// equality.
     fn approximate_fractus(
         &mut self,
         args: &[MirOperand],
@@ -5858,8 +5858,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             [receiver, other, rel_tol, abs_tol, negated] => {
                 let negated = matches!(self.eval_operand(negated, span)?, Value::Bool(true));
-                // inf-ap: an integer pair (bounded, `u64`, `inf`) uses the one
-                // exact rule; a float or decimal operand computes in floats.
+                // Keep integer pairs exact; decimal/float comparisons take the floating path.
                 if let Some(equal) =
                     self.integer_fuzzy_equality(receiver, other, rel_tol, abs_tol, span)?
                 {
@@ -5882,9 +5881,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// `≈` between two integer operands (neither a decimal, by static type):
-    /// the exact relative-1e-9 rule of [`crate::inf::fuzzy_equal`], for the
-    /// tolerances the lowering emits (`1e-9`, `0`). `None` for any other pair.
+    /// Use `crate::inf::fuzzy_equal` for integer pairs with tolerances `(1e-9, 0)` and no static
+    /// decimal operand. `None` delegates other pairs/tolerances to floating comparison.
     #[expect(
         clippy::float_cmp,
         reason = "exact test for the default tolerance pair, not a closeness check"
@@ -5910,9 +5908,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(crate::inf::fuzzy_equal(&left, &right))
     }
 
-    /// One `≈` operand as the float it stands for: a decimal carrier is a
-    /// scaled integer, so it is unscaled by its static type (ruling 22); an
-    /// `inf` converts by ruling 40 (nearest-even, ±∞ beyond range).
+    /// Unscale declared decimals and convert Inf nearest-even for f64 fuzzy comparison.
     fn fuzzy_operand(&mut self, operand: &MirOperand, span: Span) -> Result<f64, RunnerError> {
         let value = self.eval_operand(operand, span)?;
         if let Some(big) = crate::inf::to_magnus(&value)
@@ -5930,6 +5926,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         numeric_as_f64(&value, span)
     }
 
+    /// Round through f32 unless width is F64, returning an f64 carrier.
     fn fuzzy_value(value: f64, width: NumericWidth) -> f64 {
         if matches!(width, NumericWidth::F64) {
             value
@@ -5938,6 +5935,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Use F64 if either float is F64; F32 for narrower floats; F64 when no float type is known.
     fn fuzzy_comparison_width(&self, lhs: &MirOperand, rhs: &MirOperand) -> NumericWidth {
         let mut saw_f32 = false;
         for operand in [lhs, rhs] {
@@ -5962,12 +5960,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Get an active Place base-slot type, ignoring projections; non-places/missing metadata yield
+    /// `None`.
     fn operand_semantic_type(&self, operand: &MirOperand) -> Option<TypeId> {
         let MirOperand::Place(place) = operand else {
             return None;
         };
         let frame = self.frames.last()?;
-        let slots = self.prepared.slot_types.get(&frame.function)?;
+        let slots = &frame.slots;
         let ty = match place.base {
             radix_mir::MirPlaceBase::Local(id) => slots.local_ty(id),
             radix_mir::MirPlaceBase::Temp(id) => slots.temp_ty(id),
@@ -5975,6 +5975,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Some(ty)
     }
 
+    /// Short-circuit nil before projection/index/call; reject uncaught alternate returns.
     fn eval_option_chain(
         &mut self,
         base: &MirOperand,
@@ -5994,8 +5995,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let index = self.eval_operand(index, span)?;
                 Self::optional_collection_index(current, &index, span)
             }
-            // WHY: a nil base short-circuits above, so the callee is only
-            // invoked when the optional base held a value.
             MirOptionChainLink::Call { callee, args } => {
                 match self.invoke_call(callee, args, span)? {
                     CallOutcome::Ok(value) => Ok(value),
@@ -6010,6 +6009,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // PLACE PROJECTION
 
+    /// Read one projection, retaining normal shallow sharing. Checked/proven indices use distinct
+    /// helpers; aggregate projections require matching carriers.
+    ///
+    /// # Errors
+    ///
+    /// Propagates operand/bounds failures; rejects mismatched carriers or missing fields/metadata.
+    /// Only declared-optional struct/variant fields default to `Nil`.
+    ///
+    /// # Panics
+    ///
+    /// A proven list index must be in bounds; a false upstream proof panics on direct indexing.
     pub(crate) fn project(
         &mut self,
         value: Value,
@@ -6059,6 +6069,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Check environment ID, resolve capture source to symbol, then read the field; missing facts
+    /// fail.
     fn project_closure_capture(
         &self,
         value: Value,
@@ -6102,6 +6114,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         Ok(capture_value)
     }
 
+    /// Read aggregate fields; only absent optional struct fields default to `Nil`.
     fn project_field(&self, value: Value, field: Symbol, span: Span) -> Result<Value, RunnerError> {
         match value {
             Value::Struct(def_id, cell) => {
@@ -6141,6 +6154,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Clone a requested variant field, retaining sharing. Absent declared-optional fields yield
+    /// `Nil`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects mismatched variants/carriers or missing non-optional fields.
     pub(crate) fn project_variant_field(
         &self,
         value: Value,
@@ -6153,8 +6172,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 if let Some(value) = cell.borrow().get(&field).cloned() {
                     return Ok(value);
                 }
-                // F-083: optional fields on enum variants fall back to Nil,
-                // matching the Struct projection contract.
                 if self
                     .context
                     .optional_struct_fields
@@ -6174,12 +6191,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
     // PROVIDERS
 
+    /// Dispatch via Host with stable route identity; kernel Processus argv alone is served locally.
     fn eval_provider(&mut self, provider: &MirProvider, span: Span) -> Result<Value, RunnerError> {
         let identity = provider_identity(provider, self.interner);
         if let MirProviderKind::Kernel(module) = provider.kind {
-            // Raw entry args lower to the legacy `processus.argv` provider, but
-            // the runner has no kernel module to dispatch it to. `Host::argumenta`
-            // already carries the script arguments, so serve it there instead.
+            // No kernel module serves argv; Host already owns the script arguments.
             if module == radix_mir::KernelModule::Processus
                 && self.interner.resolve(provider.name) == "argv"
             {
@@ -6188,7 +6204,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .argumenta()
                     .map_err(|error| error.with_provider_identity(&identity))?
                     .iter()
-                    .map(|argument| Value::Str(argument.clone()))
+                    .map(|argument| Value::Str(argument.clone().into()))
                     .collect();
                 return Ok(Value::Array(Rc::new(RefCell::new(argv))));
             }
@@ -6207,6 +6223,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .map_err(|error| error.with_provider_identity(&identity))
     }
 
+    /// Snapshot sets for fresh algebra results or subset/superset tests; do not mutate inputs.
     fn eval_set_algebra(
         &mut self,
         op: MirCollectionOp,
@@ -6256,6 +6273,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
 
 // LOCAL VALUE HELPERS
 
+/// Require a rank-one parameter of the specified extent; use the supplied error message.
 fn require_rank1_extent(
     tensor: &TensorValue,
     extent: usize,
@@ -6268,14 +6286,9 @@ fn require_rank1_extent(
     Ok(())
 }
 
-/// Whether an integer carrier passes an `est` test against a `numerus` family
-/// target (`int`, `int<w>`, `inf`).
-///
-/// The tag law (isint-carrier): `valor est inf` holds for every integer. Any
-/// bounded integer target (`int`, `int<w>`; widths are erased exactly as in
-/// `valor ↦ int<w>`) holds only for an integer inside `i64`, so
-/// `est int` agrees with `↦ int` succeeding and a Rust `Valor::Numerus` tag.
-/// A `u64` carrier above `i64::MAX` and every `Magnus` are beyond it.
+/// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, `UInt`, and Magnus;
+/// bounded Numerus targets accept Int and `UInt` fitting i64, with target widths erased. Noninteger
+/// values/targets return false; aliases must already be resolved by the caller.
 pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
     let unbounded = matches!(
         target,
@@ -6295,11 +6308,12 @@ pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
         }
 }
 
+/// Require an Int/UInt in `0..=255`; other values fail.
 fn byte_from_value(value: &Value, span: Span) -> Result<u8, RunnerError> {
     match value {
         Value::Int(value) => u8::try_from(*value)
             .map_err(|_| RunnerError::internal(span, "list<b8> append byte out of range")),
-        // A `b8` cell holds its unsigned pattern.
+        // Unsigned byte carriers hold the bit pattern without sign extension.
         Value::UInt(value) => u8::try_from(*value)
             .map_err(|_| RunnerError::internal(span, "list<b8> append byte out of range")),
         _ => Err(RunnerError::internal(
@@ -6309,19 +6323,19 @@ fn byte_from_value(value: &Value, span: Span) -> Result<u8, RunnerError> {
     }
 }
 
+/// Allocate a fresh array cell, retaining nested sharing.
 fn array_value(items: Vec<Value>) -> Value {
     Value::Array(Rc::new(RefCell::new(items)))
 }
 
-/// Boxed-storage tensor: the shim for the long tail of construction sites.
+/// Construct boxed storage; callers ensure shape/backing length agreement.
 fn tensor_value(data: Vec<Value>, shape: Vec<i64>, span: Span) -> Result<Value, RunnerError> {
     tensor_value_kind(data, None, shape, span)
 }
 
-/// The single tensor constructor: `kind` is the dense element kind the tensor
-/// is born with. The array is typed only when every cell reads back as the
-/// exact same `Value` (`DenseStorage::from_values_exact`), so a read never
-/// changes; `None` keeps boxed storage.
+/// Construct contiguous storage with a dense hint preserving carriers and finite values; NaN
+/// payloads may change. `None` keeps boxed cells. Rejects negative dimensions/stride overflow,
+/// not shape/backing mismatch. Nested values remain shared.
 fn tensor_value_kind(
     data: Vec<Value>,
     kind: Option<DenseKind>,
@@ -6336,8 +6350,13 @@ fn tensor_value_kind(
     Ok(Value::Tensor(Rc::new(RefCell::new(tensor))))
 }
 
-/// Tensor born typed from its declared element type (`None` or a non-scalar
-/// element stays boxed).
+/// Allocate contiguous backing, using the element's dense kind only when lossless. `None` or a
+/// nondense type keeps boxed cells. IDs belong to `types`; callers apply element store policies
+/// and ensure shape/backing count agreement. Neither obligation is checked here.
+///
+/// # Errors
+///
+/// Rejects negative dimensions or unrepresentable contiguous strides.
 pub(crate) fn tensor_value_typed(
     types: &TypeTable,
     data: Vec<Value>,
@@ -6349,13 +6368,12 @@ pub(crate) fn tensor_value_typed(
     tensor_value_kind(data, kind, shape, span)
 }
 
-/// Dense kind of an existing tensor's backing, for results that keep the
-/// element type of their input.
+/// Get backing kind; boxed/record/vector storage yields `None`.
 fn tensor_kind(tensor: &Rc<RefCell<TensorValue>>) -> Option<DenseKind> {
     tensor.borrow().data.kind()
 }
 
-/// One validated extent of a shape or index `lista`.
+/// Require one non-negative Int extent; other values fail.
 fn shape_element(
     value: &Value,
     span: Span,
@@ -6371,9 +6389,7 @@ fn shape_element(
     }
 }
 
-/// Two non-negative coordinates from an index already validated by
-/// `index_cells_arg` (every cell a non-negative `Value::Int`); `None` for any
-/// other rank, or for a coordinate beyond the `u8` row/column extent.
+/// Decode two Int coordinates fitting u8; wrong rank/carrier/range yields `None`.
 fn matrix_coordinates(index: &[Value]) -> Option<(u8, u8)> {
     let [Value::Int(row), Value::Int(column)] = index else {
         return None;
@@ -6381,8 +6397,7 @@ fn matrix_coordinates(index: &[Value]) -> Option<(u8, u8)> {
     Some((u8::try_from(*row).ok()?, u8::try_from(*column).ok()?))
 }
 
-/// `tensor_flat_offset` over an index already validated by `index_cells_arg`
-/// (every cell a non-negative `Value::Int`), without materialising `Vec<i64>`.
+/// Compute checked row-major offsets; rank/bounds/carrier/product failures yield `None`.
 fn tensor_flat_offset_cells(shape: &[i64], index: &[Value]) -> Option<usize> {
     if shape.len() != index.len() {
         return None;
@@ -6404,11 +6419,12 @@ fn tensor_flat_offset_cells(shape: &[i64], index: &[Value]) -> Option<usize> {
     Some(offset)
 }
 
+/// Encode `(start, end, inclusive)`; stepped forms append field four.
 fn interval_value(start: Value, end: Value, inclusive: bool) -> Value {
     Value::Tuple(vec![start, end, Value::Bool(inclusive)])
 }
 
-/// Three-way interval ordering without rounding integer carriers through `f64`.
+/// Compare Int/UInt/Float exactly for integer pairs; NaN yields `None`, nonnumbers fail.
 fn interval_numeric_ordering(
     left: &Value,
     right: &Value,
@@ -6425,13 +6441,13 @@ fn interval_numeric_ordering(
     Ok(super::exact_int::cmp_numeric(left, right))
 }
 
-/// F-082: whether interval bounds run backwards (`start > end`).
+/// Detect descending same-carrier or Magnus/integer bounds; unhandled pairs return false.
 fn interval_bounds_reversed(start: &Value, end: &Value) -> bool {
     match (start, end) {
         (Value::Int(a), Value::Int(b)) => a > b,
         (Value::UInt(a), Value::UInt(b)) => a > b,
         (Value::Float(a), Value::Float(b)) => a > b,
-        // `inf` bounds beyond the 64-bit carriers: exact order.
+        // Compare large integer bounds without a float round-trip.
         (Value::Magnus(_), Value::Int(_) | Value::UInt(_) | Value::Magnus(_))
         | (Value::Int(_) | Value::UInt(_), Value::Magnus(_)) => {
             super::exact_int::cmp_numeric(start, end).is_some_and(std::cmp::Ordering::is_gt)
@@ -6440,10 +6456,7 @@ fn interval_bounds_reversed(start: &Value, end: &Value) -> bool {
     }
 }
 
-/// The positive step of a stored interval construct: `1` when the aggregate
-/// carries no step, the stored fourth field otherwise. The direction of a
-/// stepped range comes from its bounds, so a zero or negative step dies rather
-/// than flipping the walk.
+/// Require positive signed-range Int/UInt steps; absent means one. Invalid steps use a named issue.
 fn interval_step(step: Option<&Value>, span: Span) -> Result<i64, RunnerError> {
     let Some(step) = step else {
         return Ok(1);
@@ -6462,9 +6475,8 @@ fn interval_step(step: Option<&Value>, span: Span) -> Result<i64, RunnerError> {
     })
 }
 
-/// How many members a stepped interval holds. The span is the distance
-/// between the bounds, so it is direction-blind and never negative; the step
-/// is the stride, so an exclusive end contributes only whole strides.
+/// Count with positive stride, saturating at `i64::MAX`; zero/negative steps violate caller
+/// invariants.
 fn interval_member_count(start: i64, end: i64, inclusive: bool, step: i64) -> i64 {
     let span = (i128::from(end) - i128::from(start)).unsigned_abs();
     let stride = u128::try_from(step).unwrap_or(1);
@@ -6476,11 +6488,7 @@ fn interval_member_count(start: i64, end: i64, inclusive: bool, step: i64) -> i6
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
-/// Whether `item` lands on a stride of the interval beginning at `start`.
-/// Direction comes from the bounds, so a descending span negates the offset
-/// before the remainder test. An on-step floating member is an exact
-/// remainder-zero hit, matching the carrier's arithmetic; the zero comparison
-/// is a literal, so `clippy::float_cmp` stays quiet.
+/// Test positive-stride alignment: i128 for Int pairs, zero f64 remainder for other numbers.
 fn interval_on_step(
     start: &Value,
     item: &Value,
@@ -6503,9 +6511,7 @@ fn interval_on_step(
     Ok(offset.rem_euclid(step as f64) == 0.0)
 }
 
-/// The members a stepped interval lists, from `start` toward `end`. The count
-/// is fixed first, so an arithmetic overflow on the stride is a length error
-/// rather than a silently dropped final member (F-087).
+/// Materialize directed Int members; callers supply positive steps. Stride overflow fails.
 fn interval_members(
     start: i64,
     end: i64,
@@ -6532,8 +6538,7 @@ fn interval_members(
     Ok(members)
 }
 
-/// The positive stride of a range index: `1` for an unstepped window, the
-/// `per` step of `s[a‥b per n]` otherwise. A zero or negative step dies.
+/// Require a positive usize step in tuple field four; absent/non-tuple means one.
 fn window_step(index: &Value, span: Span) -> Result<usize, RunnerError> {
     let Value::Tuple(parts) = index else {
         return Ok(1);
@@ -6555,10 +6560,7 @@ fn window_step(index: &Value, span: Span) -> Result<usize, RunnerError> {
     })
 }
 
-/// The `[start, end)` window a range index selects, or `None` when `index`
-/// is not a range. An inclusive range ending at `usize::MAX` reports `overflow`.
-/// Attach the structured facts of an out-of-bounds window read (`start`, `end`,
-/// `len`) so a caller keys on the numbers, never on the rendered message.
+/// Attach window `start`, `end`, `len` facts, preserving diagnostic identity.
 fn window_failure(mut error: RunnerError, start: i128, end: i128, len: usize) -> RunnerError {
     error.args.extend([
         ("start".to_owned(), start.to_string()),
@@ -6568,8 +6570,7 @@ fn window_failure(mut error: RunnerError, start: i128, end: i128, len: usize) ->
     error
 }
 
-/// Attach the structured facts of an out-of-bounds scalar index read (`index`,
-/// `len`).
+/// Attach `index` and `len` facts, preserving identity.
 fn index_failure(mut error: RunnerError, index: usize, len: usize) -> RunnerError {
     error.args.extend([
         ("index".to_owned(), index.to_string()),
@@ -6578,6 +6579,7 @@ fn index_failure(mut error: RunnerError, index: usize, len: usize) -> RunnerErro
     error
 }
 
+/// Decode interval tuples, cloning bounds/optional step; other carriers/shapes fail.
 fn interval_parts(
     value: &Value,
     span: Span,
@@ -6601,6 +6603,7 @@ fn interval_parts(
     ))
 }
 
+/// Intersect numeric bounds; empty or unordered result bounds yield `None`. Ignore steps.
 fn interval_intersection(
     left: &Value,
     right: &Value,
@@ -6628,6 +6631,7 @@ fn interval_intersection(
     .then(|| interval_value(start, end, inclusive)))
 }
 
+/// Merge numeric bounds; gaps yield `None`. Combine inclusivity, ignore steps.
 fn interval_union_value(
     left: &Value,
     right: &Value,
@@ -6672,6 +6676,7 @@ fn interval_union_value(
     Ok(Some(interval_value(start, end, inclusive)))
 }
 
+/// Require literal scalar/tuple dimensions; symbolic/oversized extents fail.
 fn literal_sparse_shape(
     types: &TypeTable,
     shape: IndexId,
@@ -6699,6 +6704,7 @@ fn literal_sparse_shape(
     }
 }
 
+/// Peel aliases to choose numeric Int/Float zero; other types fail.
 fn sparse_zero_value(
     types: &TypeTable,
     mut element: TypeId,
@@ -6723,6 +6729,7 @@ fn sparse_zero_value(
     }
 }
 
+/// Require non-negative dimensions and usize product; empty shape has one cell.
 fn tensor_element_count(shape: &[i64], span: Span) -> Result<usize, RunnerError> {
     for dim in shape {
         if !tensor_dim_non_negative(*dim) {
@@ -6736,11 +6743,7 @@ fn tensor_element_count(shape: &[i64], span: Span) -> Result<usize, RunnerError>
         .ok_or_else(|| RunnerError::internal(span, ERR_ELEMENT_COUNT_OVERFLOW))
 }
 
-/// Extract non-negative gradient shape dims from a shape operand.
-///
-/// Accepts a `lista` of dims or a tensor (whose declared shape provides the
-/// dims), and verifies the dim count matches the declared `rank` — mirroring
-/// the host ABI's rank/negative-dim validation before storage allocation.
+/// Read non-negative list/tensor dimensions matching rank; list cells accept Int/UInt.
 fn gradient_shape_dims(
     shape_value: &Value,
     rank: usize,
@@ -6780,6 +6783,7 @@ fn gradient_shape_dims(
     Ok(dims)
 }
 
+/// Require equal lengths, then add at F64 width; earlier writes survive later errors.
 fn accumulate_gradient_data(
     stored: &mut [Value],
     incoming: &[Value],
@@ -6797,6 +6801,7 @@ fn accumulate_gradient_data(
     Ok(())
 }
 
+/// Extract Float cells without coercion; other carriers yield `None`.
 fn extract_f64s(data: &[Value]) -> Option<Vec<f64>> {
     let mut out = Vec::with_capacity(data.len());
     for value in data {
@@ -6808,6 +6813,7 @@ fn extract_f64s(data: &[Value]) -> Option<Vec<f64>> {
     Some(out)
 }
 
+/// Extract Int cells without coercion; other carriers yield `None`.
 fn extract_i64s(data: &[Value]) -> Option<Vec<i64>> {
     let mut out = Vec::with_capacity(data.len());
     for value in data {
@@ -6819,6 +6825,7 @@ fn extract_i64s(data: &[Value]) -> Option<Vec<i64>> {
     Some(out)
 }
 
+/// Extract `UInt` cells without coercion; other carriers yield `None`.
 fn extract_u64s(data: &[Value]) -> Option<Vec<u64>> {
     let mut out = Vec::with_capacity(data.len());
     for value in data {
@@ -6830,6 +6837,7 @@ fn extract_u64s(data: &[Value]) -> Option<Vec<u64>> {
     Some(out)
 }
 
+/// Require usize-representable edge extents.
 fn tensor_extents(shape: &[i64], span: Span) -> Result<Vec<usize>, RunnerError> {
     shape
         .iter()
@@ -6840,6 +6848,7 @@ fn tensor_extents(shape: &[i64], span: Span) -> Result<Vec<usize>, RunnerError> 
         .collect()
 }
 
+/// Widen edge coordinates with checked conversion to i128.
 fn coordinates_as_i128(coordinates: &[usize], span: Span) -> Result<Vec<i128>, RunnerError> {
     coordinates
         .iter()
@@ -6850,12 +6859,14 @@ fn coordinates_as_i128(coordinates: &[usize], span: Span) -> Result<Vec<i128>, R
         .collect()
 }
 
+/// Build a fresh Int Vector for edge callbacks.
 fn vector_of_i64(coordinates: &[i64]) -> Value {
     Value::Vector(Rc::new(RefCell::new(
         coordinates.iter().copied().map(Value::Int).collect(),
     )))
 }
 
+/// Require a callback Vector of Int coordinates.
 fn vector_to_i64(value: &Value, span: Span) -> Result<Vec<i64>, RunnerError> {
     let Value::Vector(values) = value else {
         return Err(RunnerError::internal(
@@ -6876,6 +6887,7 @@ fn vector_to_i64(value: &Value, span: Span) -> Result<Vec<i64>, RunnerError> {
         .collect()
 }
 
+/// Wrap policy errors at span; retain remap/read/transform runner errors.
 fn custom_edge_error(error: CustomEdgeValueError<RunnerError>, span: Span) -> RunnerError {
     match error {
         CustomEdgeValueError::Policy(error) => RunnerError::internal(
@@ -6888,6 +6900,7 @@ fn custom_edge_error(error: CustomEdgeValueError<RunnerError>, span: Span) -> Ru
     }
 }
 
+/// Detect custom-resolved shifts in the lazy edge chain.
 fn tensor_has_custom_edge(tensor: &TensorValue) -> bool {
     tensor.edge_ops.iter().any(|operation| {
         matches!(
@@ -6903,6 +6916,7 @@ fn tensor_has_custom_edge(tensor: &TensorValue) -> bool {
     })
 }
 
+/// Find unresolved/custom edges in supported containers; do not traverse closures/environments.
 fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
     match value {
         Value::Tensor(tensor) => {
@@ -6959,6 +6973,9 @@ fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
     }
 }
 
+/// Evaluate shape expressions against zero-based runtime arguments. Extents are u64; affine steps
+/// must remain non-negative, divisions exact and nonzero, and products representable. Bad field
+/// paths, argument/axis indices, or carriers return internal errors.
 fn shape_expression_value(
     expression: &MirShapeExpr,
     arguments: &[Value],
@@ -7016,6 +7033,7 @@ fn shape_expression_value(
     }
 }
 
+/// Reclassify extent errors with the recoverable shape issue, retaining messages.
 fn recoverable_shape_expression_value(
     expression: &MirShapeExpr,
     arguments: &[Value],
@@ -7026,6 +7044,7 @@ fn recoverable_shape_expression_value(
     })
 }
 
+/// Resolve a zero-based argument with conversion/bounds checks.
 fn shape_argument(arguments: &[Value], argument: u32, span: Span) -> Result<&Value, RunnerError> {
     let index = usize::try_from(argument)
         .map_err(|_| RunnerError::internal(span, "tensor shape argument index overflow"))?;
@@ -7034,6 +7053,7 @@ fn shape_argument(arguments: &[Value], argument: u32, span: Span) -> Result<&Val
     })
 }
 
+/// Read tensor extents or Vector axis-zero length; invalid axes/carriers fail.
 fn shape_axis(value: &Value, axis: u32, span: Span) -> Result<u64, RunnerError> {
     let axis = usize::try_from(axis)
         .map_err(|_| RunnerError::internal(span, "tensor shape axis index overflow"))?;
@@ -7059,6 +7079,7 @@ fn shape_axis(value: &Value, axis: u32, span: Span) -> Result<u64, RunnerError> 
     }
 }
 
+/// Read non-negative Int/UInt extents as u64.
 fn shape_extent(value: &Value, span: Span) -> Result<u64, RunnerError> {
     match value {
         Value::Int(value) => u64::try_from(*value)
@@ -7071,6 +7092,7 @@ fn shape_extent(value: &Value, span: Span) -> Result<u64, RunnerError> {
     }
 }
 
+/// Follow fields through shared cells; missing fields/non-record paths fail.
 fn shape_field_value(value: &Value, field: Symbol, span: Span) -> Result<Value, RunnerError> {
     let fields = match value {
         Value::Record(fields, _) | Value::Struct(_, fields) | Value::EnumVariant(_, fields) => {
@@ -7091,15 +7113,18 @@ fn shape_field_value(value: &Value, field: Symbol, span: Span) -> Result<Value, 
     Ok(fields)
 }
 
+/// Clamp dimensions at zero and cast to usize; callers validate actual layouts.
 fn matmul_dims(m: i64, k: i64, n: i64) -> (usize, usize, usize) {
     (m.max(0) as usize, k.max(0) as usize, n.max(0) as usize)
 }
 
+/// Require a non-negative usize matmul dimension.
 fn dimension_to_usize(dimension: i64, span: Span) -> Result<usize, RunnerError> {
     usize::try_from(dimension)
         .map_err(|_| RunnerError::internal(span, "matmul shape contains a negative dimension"))
 }
 
+/// Check matmul shape product; empty batch axes multiply to one.
 fn shape_product(shape: &[i64], span: Span) -> Result<usize, RunnerError> {
     shape
         .iter()
@@ -7111,6 +7136,7 @@ fn shape_product(shape: &[i64], span: Span) -> Result<usize, RunnerError> {
         .ok_or_else(|| RunnerError::internal(span, "matmul shape overflow"))
 }
 
+/// Multiply in i/k/j order; requires m*k and k*n buffers. Short buffers can panic.
 fn matmul_f64(left: &[f64], right: &[f64], m: i64, k: i64, n: i64) -> Vec<f64> {
     let (m, k, n) = matmul_dims(m, k, n);
     let mut out = vec![0.0; m.saturating_mul(n)];
@@ -7127,10 +7153,9 @@ fn matmul_f64(left: &[f64], right: &[f64], m: i64, k: i64, n: i64) -> Vec<f64> {
     out
 }
 
-/// Exact dot-product accumulation (d11-6 rulings 17 and 19): every partial sum
-/// is held wide and checked only against the 64-bit cap; the finished cell is
-/// then stored under the element width, so a transient excursion outside the
-/// element type does not trap while a cell that does not fit does.
+/// Accumulate integer dots in i128, checking every partial against `EXACT_MIN..=EXACT_MAX`.
+/// Element-width policy is left to the caller. Requires m*k and k*n input cells; short buffers can
+/// panic, while arithmetic/range overflow returns a runner error.
 fn matmul_exact(
     left: &[i128],
     right: &[i128],
@@ -7158,6 +7183,7 @@ fn matmul_exact(
     Ok(out)
 }
 
+/// Compute exact dots then require i64 cells; buffer preconditions match `matmul_exact`.
 fn matmul_i64(
     left: &[i64],
     right: &[i64],
@@ -7174,6 +7200,7 @@ fn matmul_i64(
         .collect()
 }
 
+/// Compute exact dots then require u64 cells; buffer preconditions match `matmul_exact`.
 fn matmul_u64(
     left: &[u64],
     right: &[u64],
@@ -7190,6 +7217,7 @@ fn matmul_u64(
         .collect()
 }
 
+/// Fallback numeric matmul; requires m*k/k*n buffers and can panic on short input.
 fn matmul_values(
     left: &[Value],
     right: &[Value],
@@ -7214,6 +7242,7 @@ fn matmul_values(
     Ok(out)
 }
 
+/// Fold Int/UInt/Float in f64 from zero; other carriers fail, integer precision may be lost.
 fn sum_float_values(
     values: impl IntoIterator<Item = Value>,
     span: Span,
@@ -7229,6 +7258,7 @@ fn sum_float_values(
     })
 }
 
+/// Coerce Int/UInt/Float, possibly losing precision; other carriers fail.
 fn numeric_as_f64(value: &Value, span: Span) -> Result<f64, RunnerError> {
     match value {
         Value::Int(value) => Ok(*value as f64),
@@ -7241,26 +7271,21 @@ fn numeric_as_f64(value: &Value, span: Span) -> Result<f64, RunnerError> {
     }
 }
 
-/// Whether `candidate` replaces the incumbent arg-extremum winner: strict
-/// improvement only (the least index keeps ties — the stated-once law that
-/// is also the parallel-combine order). NaN law pinned to the `f64::max` /
-/// `f64::min` folds: NaN loses to every number and never replaces one;
-/// NaN-vs-NaN keeps the incumbent, so an all-NaN source keeps index 0.
+/// Require strict improvement: exact integer comparisons, numbers beat NaN, ties keep incumbent.
 fn arg_extremum_replaces(
     incumbent: &Value,
     candidate: &Value,
     want_max: bool,
     span: Span,
 ) -> Result<bool, RunnerError> {
-    // Integer pairs compare exactly — never through an f64 round-trip.
+    // Integer pairs must not lose precision through f64.
     if let (Value::Int(best), Value::Int(value)) = (incumbent, candidate) {
         return Ok(if want_max { value > best } else { value < best });
     }
     if let (Value::UInt(best), Value::UInt(value)) = (incumbent, candidate) {
         return Ok(if want_max { value > best } else { value < best });
     }
-    // Any other integer pair (a `lista<inf>` mixes `Int`, `UInt` and `Magnus`
-    // carriers) compares by exact value.
+    // Mixed integer carriers, including Magnus, still compare exactly.
     if let (Some(best), Some(value)) = (
         crate::inf::to_magnus(incumbent),
         crate::inf::to_magnus(candidate),
@@ -7278,14 +7303,9 @@ fn arg_extremum_replaces(
     Ok(if want_max { value > best } else { value < best })
 }
 
-/// Numeric pair dispatch with width-checked integer arithmetic and zero-div guard.
-///
-/// Routes integer operands through `width_checked_*` / `uint_width_checked_*`
-/// so overflow honors `numerus<W>`. Float operands remain width-agnostic
-/// (f32 vs f64 fidelity is a separate gap). Mixed int/float promotes to float.
-///
-/// F-029: replaces raw i64 +/−/*// with width-checked ops; adds `UInt` support
-/// and zero-div guard on the tensor arithmetic path.
+/// Dispatch same-carrier integers through supplied width-aware callbacks; mixed signed/unsigned or
+/// float pairs use f64. This helper itself does not enforce division/domain rules: those belong to
+/// the selected callbacks. Magnus/decimal carriers are not admitted.
 fn numeric_pair(
     left: &Value,
     right: &Value,
@@ -7296,17 +7316,12 @@ fn numeric_pair(
     float_op: impl FnOnce(f64, f64) -> f64,
 ) -> Result<Value, RunnerError> {
     match (left, right) {
-        // Signed integer pair → width-checked.
         (Value::Int(a), Value::Int(b)) => int_op(*a, *b, width, span).map(Value::Int),
-        // Unsigned integer pair → width-checked.
         (Value::UInt(a), Value::UInt(b)) => uint_op(*a, *b, width, span).map(Value::UInt),
-        // Mixed signed/unsigned: promote to float for consistency with the
-        // rest of the runner's non-binop numeric paths (the binop path uses
-        // numeric_binop which has stricter carrier rules).
+        // Mixed signed/unsigned pairs take the float path, unlike `numeric_binop` in value.rs.
         (Value::UInt(a), Value::Int(b)) | (Value::Int(b), Value::UInt(a)) => {
             Ok(Value::Float(float_op(*a as f64, *b as f64)))
         }
-        // Float pair or mixed int/float → promote to float.
         _ => Ok(Value::Float(float_op(
             numeric_as_f64(left, span)?,
             numeric_as_f64(right, span)?,
@@ -7314,6 +7329,7 @@ fn numeric_pair(
     }
 }
 
+/// Add checked integers or f64-promoted pairs; mixed Int/UInt becomes Float.
 fn numeric_add(
     left: &Value,
     right: &Value,
@@ -7331,12 +7347,9 @@ fn numeric_add(
     )
 }
 
-/// One `tensor_sum_axis` output cell. Integer elements fold exact in the
-/// ether (ruling 17): every partial is held in `i128` and checked against
-/// the single 64-bit range `EXACT_MIN..=EXACT_MAX` at every step, so a
-/// transient excursion outside the element width does not trap; only the
-/// finished cell reaches the caller's element-width store. Any non-integer
-/// element keeps the historical width-checked `numeric_add` fold.
+/// Sum one axis result cell. Integer partials use i128 and the exact-carrier range; noninteger
+/// cells fold with I64-width numeric addition. Empty input follows the integer path and yields
+/// integer zero; the caller applies the final element store.
 fn sum_axis_cell(values: &[&Value], width: NumericWidth, span: Span) -> Result<Value, RunnerError> {
     let overflow = || RunnerError::internal(span, NUMERUS_OVERFLOW);
     let ints: Option<Vec<_>> = values
@@ -7366,6 +7379,7 @@ fn sum_axis_cell(values: &[&Value], width: NumericWidth, span: Span) -> Result<V
     Ok(sum)
 }
 
+/// Subtract checked integers or f64-promoted pairs, retaining operand order.
 fn numeric_sub(
     left: &Value,
     right: &Value,
@@ -7383,6 +7397,7 @@ fn numeric_sub(
     )
 }
 
+/// Multiply checked integers or f64-promoted pairs.
 fn numeric_mul(
     left: &Value,
     right: &Value,
@@ -7400,6 +7415,7 @@ fn numeric_mul(
     )
 }
 
+/// Divide checked integers; float/mixed pairs use IEEE f64, including zero division.
 fn numeric_div(
     left: &Value,
     right: &Value,
@@ -7417,6 +7433,7 @@ fn numeric_div(
     )
 }
 
+/// Select integer minima or promoted IEEE float minima.
 fn numeric_min(
     left: &Value,
     right: &Value,
@@ -7434,6 +7451,7 @@ fn numeric_min(
     )
 }
 
+/// Select integer maxima or promoted IEEE float maxima.
 fn numeric_max(
     left: &Value,
     right: &Value,
@@ -7451,10 +7469,13 @@ fn numeric_max(
     )
 }
 
-/// Render one value for `value ¶ "spec"` (D2.1) through the shared reference
-/// renderer. Typecheck already validated the spec against the value's type,
-/// so a spec that does not parse here, or a value family `¶` does not
-/// admit, is an internal error, never a user-facing failure (D2.4).
+/// Render an admitted scalar via the shared spec renderer without I/O. Width distinguishes stored
+/// decimal Ints and controls float display; `None` supplies no static width.
+///
+/// # Errors
+///
+/// Rejects unparsable specs/unsupported pairs as internal errors. Callers supply the spec/type
+/// pairing validated by semantic analysis.
 pub(crate) fn format_value(
     value: &Value,
     spec: &str,
@@ -7468,8 +7489,7 @@ pub(crate) fn format_value(
     let parsed = parse_format_spec(spec)
         .map_err(|_| RunnerError::internal(span, "format_value spec did not parse"))?;
     match (value, parsed) {
-        // A stored `d64` is a scale-8 carrier; only the operand's static type
-        // tells it from an integer. An unstored intermediate carries its scale.
+        // Static width distinguishes a stored scale-8 decimal from an ordinary Int.
         (Value::Int(v), FormatSpec::Layout(layout))
             if float_width.is_some_and(radix_types::NumericWidth::is_decimal) =>
         {
@@ -7484,8 +7504,7 @@ pub(crate) fn format_value(
         }
         (Value::Int(v), FormatSpec::Layout(layout)) => Ok(render_integer(i128::from(*v), &layout)),
         (Value::UInt(v), FormatSpec::Layout(layout)) => Ok(render_integer(i128::from(*v), &layout)),
-        // Ruling 42: an `inf` beyond the 64-bit carriers takes the integer
-        // specs over the exact digits.
+        // Render arbitrary-precision integer digits without rounding.
         (Value::Magnus(v), FormatSpec::Layout(layout)) => {
             Ok(radix_types::format_spec::render_magnus(v, &layout))
         }
@@ -7505,9 +7524,7 @@ pub(crate) fn format_value(
     }
 }
 
-/// The scalar IEEE function behind one math function (scalar or lifted). Float `abs` is
-/// the sign-bit clear; the rest are the libm functions, so `sqrt(-x)` is NaN,
-/// `ln(0)` is `-inf`, and `exp` overflows to `+inf`.
+/// Apply host f64 math; abs clears the sign bit, domain/overflow retains NaN/infinity behavior.
 fn apply_math_function(function: MirMathFunction, value: f64) -> f64 {
     match function {
         MirMathFunction::Abs => value.abs(),
@@ -7529,7 +7546,7 @@ mod runtime_index_test;
 #[path = "runtime_test.rs"]
 mod runtime_test;
 
-/// Operation label of one elementwise list operator in runner diagnostics.
+/// Choose a list diagnostic label; remaining variants use negation.
 fn lista_label(op: MirLiftOp) -> &'static str {
     match op {
         MirLiftOp::Add => "lista add",

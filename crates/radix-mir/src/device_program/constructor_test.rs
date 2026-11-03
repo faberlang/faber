@@ -1,12 +1,13 @@
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
 use super::build_device_program;
+use super::constructor::cycle_from;
 use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
 use crate::device::MirCompanionMap;
 use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
 use crate::device_program::{
     BufferId, BufferLifetime, BufferRole, DeviceGradientLink, DeviceProgram, DeviceProgramLifetime,
-    DeviceTrainableParam, DeviceTrainingFacts, ObservationCadence,
+    DeviceTrainableParam, DeviceTrainingFacts, LaunchId, ObservationCadence,
 };
 use crate::device_semantics::{
     DeviceSemantics, LosslessMirCompanionEntry, MirCompanionSelectedInput,
@@ -24,7 +25,7 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn f32(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
@@ -797,6 +798,75 @@ fn constructor_decomposes_a_runtime_shaped_elementwise_tail() {
             .any(|resource| resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT),
         "the matmul resources carry the runtime marker"
     );
+    let emitted_resource_names: std::collections::BTreeSet<_> = matmul_kernel
+        .resources
+        .iter()
+        .map(|resource| resource.buffer.name.as_str())
+        .collect();
+    assert!(
+        ["a", "b", "m"]
+            .into_iter()
+            .all(|name| emitted_resource_names.contains(name)),
+        "the decomposed matmul keeps each operand/output resource identity: {emitted_resource_names:?}"
+    );
+    assert!(
+        matmul_kernel.resources.iter().all(|resource| {
+            resource.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
+                && resource.version.shape.is_none()
+        }),
+        "every emitted matmul storage resource remains run-time shaped"
+    );
+
+    // The emission signature carries each runtime axis separately, even
+    // though the device-program storage buffers retain only the flattened
+    // launch-time marker.
+    let source = &validated.program().functions[0];
+    let runtime_parameters = |ty: MirType| {
+        let Type::Tensor(_, shape) = types.get(ty.semantic_id()) else {
+            panic!("expected tensor type")
+        };
+        let IndexExpr::Tuple(dims) = types.get_index(*shape) else {
+            panic!("expected rank-two tuple shape")
+        };
+        dims.iter()
+            .map(|&dim| match types.get_index(dim) {
+                IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter { parameter }) => {
+                    *parameter
+                }
+                other => panic!("expected runtime scalar parameter axis, got {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(runtime_parameters(source.params[0].ty), vec![0, 1]);
+    assert_eq!(runtime_parameters(source.params[1].ty), vec![1, 2]);
+    assert_eq!(runtime_parameters(source.locals[3].ty), vec![0, 2]);
+    let decomposition =
+        crate::kernel_decomposition::decompose_kernel_function(source, validated.validation())
+            .expect("the runtime fixture decomposes into recipe subchains");
+    let first_subchain = &decomposition.subchains[0];
+    let subchain = decomposition.subchain_function(source, 0, &types);
+    let contract = crate::abi::collection_op_contract(&subchain, validated.validation())
+        .expect("the decomposed matmul contract resolves")
+        .expect("the subchain has a matmul contract");
+    let signature = crate::device_program_plans::subchain_signature_for_emission_with_source(
+        &subchain,
+        &contract,
+        validated.validation(),
+        &first_subchain.outputs,
+        Some(source),
+    )
+    .expect("the runtime matmul subchain emission signature resolves");
+    let runtime_axes: Vec<_> = signature
+        .resources()
+        .filter_map(|resource| match resource.kind {
+            MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding,
+                axis,
+            } => Some((tensor_binding, axis)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runtime_axes, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
 
     let tail = program
         .kernels
@@ -1292,6 +1362,214 @@ fn build_in_place_update(
     .map(|(program, semantics, _)| (program, semantics))
 }
 
+/// A reader writes an unrelated result, then a later writer replaces its
+/// input. The writer is declared first so only host call order can put the
+/// read before the overwrite; no data-flow edge connects the two launches.
+fn independent_reuse_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    writer_output_local: u32,
+) -> Vec<MirFunction> {
+    let r4 = rank1_tensor_ty(types, 4);
+    let vacuum = vacuum_ty(types);
+    let writer = device_function(
+        1,
+        interner,
+        "writer",
+        &[(0, "replacement", r4), (1, "next", r4)],
+        &[0],
+        vec![collection_statement(
+            MirCollectionOp::TensorAdd,
+            &[0, 0],
+            1,
+            r4,
+        )],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        Vec::new(),
+        r4,
+        true,
+    );
+    let reader = device_function(
+        2,
+        interner,
+        "reader",
+        &[(0, "old", r4), (1, "stage", r4)],
+        &[0],
+        vec![collection_statement(
+            MirCollectionOp::TensorAdd,
+            &[0, 0],
+            1,
+            r4,
+        )],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        Vec::new(),
+        r4,
+        true,
+    );
+    let main = device_function(
+        3,
+        interner,
+        "main",
+        &[
+            (20, "old", r4),
+            (21, "replacement", r4),
+            (22, "stage", r4),
+            (23, "new", r4),
+        ],
+        &[],
+        vec![
+            host_call_into(2, &[20], 22),
+            host_call_into(1, &[21], writer_output_local),
+        ],
+        None,
+        Vec::new(),
+        vacuum,
+        false,
+    );
+    vec![writer, reader, main]
+}
+
+fn build_independent_reuse()
+-> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = independent_reuse_functions(&mut types, &mut interner, 20);
+    let validated = validated(&types, functions);
+    build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+fn build_disjoint_host_order()
+-> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = independent_reuse_functions(&mut types, &mut interner, 23);
+    let validated = validated(&types, functions);
+    build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+/// A host read remains ahead of a later overwrite even when no generated
+/// value edge connects the two calls.
+#[test]
+fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
+    let (program, semantics) =
+        build_independent_reuse().expect("independent calls preserve their host order");
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(2, 1), (1, 0)],
+        "reader runs before the writer despite the reversed declaration order"
+    );
+    assert!(
+        semantics.dependencies.is_empty(),
+        "call ordering does not invent a value dependency"
+    );
+    assert_eq!(
+        semantics.roots,
+        vec![
+            crate::device_program::LaunchId(2),
+            crate::device_program::LaunchId(1),
+        ],
+        "independent roots retain the ordered launch sequence"
+    );
+    let reader = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("reader kernel");
+    let old = reader
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("reader consumes old")
+        .buffer
+        .id;
+    assert_eq!(
+        semantics
+            .initializations
+            .iter()
+            .find(|fact| fact.buffer == old)
+            .map(|fact| fact.policy),
+        Some(crate::device_semantics::InitializationPolicy::HostProvided),
+        "the initial read is uploaded before the later write"
+    );
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the ordered roots and their initialization validate together");
+}
+
+#[test]
+fn host_order_candidates_require_a_shared_buffer_with_a_write() {
+    let (mut program, _) = build_independent_reuse().expect("shared-buffer fixture builds");
+    assert_eq!(
+        super::constructor::host_order_candidate_pairs(&program),
+        BTreeSet::from([(LaunchId(1), LaunchId(2)), (LaunchId(2), LaunchId(1))]),
+        "shared read/write access is a host-order candidate"
+    );
+
+    let reader = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("reader kernel");
+    let shared_buffer = reader
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("reader consumes old")
+        .buffer
+        .id;
+    let writer = program
+        .kernels
+        .iter_mut()
+        .find(|kernel| kernel.function == MirFunctionId(1))
+        .expect("writer kernel");
+    writer
+        .resources
+        .iter_mut()
+        .find(|resource| resource.buffer.id == shared_buffer)
+        .expect("writer overwrites old")
+        .access = MirKernelResourceAccess::Read;
+    assert!(
+        super::constructor::host_order_candidate_pairs(&program).is_empty(),
+        "read/read sharing is not an overwrite hazard"
+    );
+}
+
+#[test]
+fn host_call_order_does_not_order_disjoint_buffers() {
+    let (program, _) = build_disjoint_host_order().expect("disjoint calls build");
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(1, 0), (2, 1)],
+        "disjoint calls retain deterministic declaration order, not host-call order"
+    );
+}
+
 /// `fwd(w, y)` then `upd(y, w)` in a host loop: `fwd` reads the `w` that `upd`
 /// wrote one iteration earlier. That edge is the loop carry, so the launch
 /// sequence is the call order (`fwd` before `upd`), although `upd` is declared
@@ -1325,14 +1603,286 @@ fn an_in_place_update_in_a_host_loop_is_a_loop_carry_not_a_cycle() {
         .expect("the loop-carried program passes the shared semantic gate");
 }
 
-/// The same two calls run once, with no loop, carry nothing: the `w` edge is
-/// not a loop carry and the cycle still fails closed.
+/// An unrelated caller's mutually exclusive branch arms have an RPO order opposite to the
+/// loop body. That rank must not borrow reachability from the loop and manufacture a cycle.
 #[test]
-fn the_same_calls_outside_a_loop_still_fail_as_a_cycle() {
-    let error = build_in_place_update(false).expect_err("straight-line code has no carry");
+fn caller_order_witnesses_remain_scoped_during_construction() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut functions = in_place_update_functions(&mut types, &mut interner, true);
+    let mut branch_host = functions[2].clone();
+    branch_host.id = MirFunctionId(4);
+    branch_host.name = Some(interner.intern("branch_host"));
+    let block = |id, statements, kind| MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: MirTerminator { kind, span: span() },
+        span: span(),
+    };
+    branch_host.blocks = vec![
+        block(
+            0,
+            Vec::new(),
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(crate::MirConstant::Bool(true)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+        ),
+        block(
+            1,
+            vec![host_call_into(2, &[20], 21)],
+            MirTerminatorKind::Return(None),
+        ),
+        block(
+            2,
+            vec![host_call_into(1, &[21], 20)],
+            MirTerminatorKind::Return(None),
+        ),
+    ];
+    functions.push(branch_host);
+    let validated = validated(&types, functions);
+    let (program, semantics, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("a branch-only caller cannot turn the other caller's loop carry into a cycle");
+
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| launch.id)
+            .collect::<Vec<_>>(),
+        vec![LaunchId(2), LaunchId(1)]
+    );
+    assert_eq!(
+        semantics
+            .dependencies
+            .iter()
+            .map(|edge| (edge.producer, edge.consumer))
+            .collect::<Vec<_>>(),
+        vec![(LaunchId(2), LaunchId(1))],
+        "the within-iteration value flow remains; only the loop carry is omitted"
+    );
+    assert_eq!(semantics.roots, vec![LaunchId(2)]);
+    program
+        .validate_with_semantics(&semantics)
+        .expect("caller-scoped ordering and value dependencies validate together");
+}
+
+/// `fwd(w, y)` then `upd(y, w)` is an ordinary sequential reuse: `fwd` consumes
+/// the caller's initial `w`, then `upd` overwrites it. Only the `y` generation
+/// produced by `fwd` orders the second launch.
+#[test]
+fn sequential_buffer_reuse_preserves_initial_generation_and_call_order() {
+    let (program, semantics) =
+        build_in_place_update(false).expect("a later write does not precede the initial read");
+    let fwd = program
+        .kernels
+        .iter()
+        .find(|kernel| kernel.function == MirFunctionId(2))
+        .expect("fwd kernel");
+    let old = fwd
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Read)
+        .expect("fwd reads old")
+        .buffer
+        .id;
+    let stage = fwd
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Write)
+        .expect("fwd writes stage")
+        .buffer
+        .id;
+
+    assert_eq!(
+        program
+            .launches
+            .iter()
+            .map(|launch| (launch.id.0, launch.kernel_index))
+            .collect::<Vec<_>>(),
+        vec![(2, 1), (1, 0)],
+        "host call order puts fwd before upd"
+    );
+    assert_eq!(
+        semantics
+            .dependencies
+            .iter()
+            .map(|edge| (edge.producer, edge.consumer, edge.buffer))
+            .collect::<Vec<_>>(),
+        vec![(
+            crate::device_program::LaunchId(2),
+            crate::device_program::LaunchId(1),
+            stage,
+        )],
+        "the stage generation orders upd; the later old write is not a producer of fwd's input"
+    );
+    assert_eq!(
+        semantics
+            .initializations
+            .iter()
+            .find(|fact| fact.buffer == old)
+            .map(|fact| fact.policy),
+        Some(crate::device_semantics::InitializationPolicy::HostProvided),
+        "old starts from its caller-provided value"
+    );
+    assert_eq!(
+        semantics
+            .initializations
+            .iter()
+            .find(|fact| fact.buffer == stage)
+            .map(|fact| fact.policy),
+        Some(crate::device_semantics::InitializationPolicy::KernelInitialized),
+        "stage is first defined by fwd"
+    );
+    let old_value = semantics
+        .bindings
+        .iter()
+        .find(|binding| binding.buffer == old)
+        .expect("old value binding")
+        .value;
+    let stage_value = semantics
+        .bindings
+        .iter()
+        .find(|binding| binding.buffer == stage)
+        .expect("stage value binding")
+        .value;
+    assert_eq!(
+        semantics
+            .generations
+            .iter()
+            .filter(|generation| generation.value == old_value)
+            .map(|generation| (generation.generation, generation.produced_by))
+            .collect::<Vec<_>>(),
+        vec![(1, crate::device_program::LaunchId(1))],
+        "upd produces old generation 1 after fwd consumes its initial generation"
+    );
+    assert_eq!(
+        semantics
+            .generations
+            .iter()
+            .filter(|generation| generation.value == stage_value)
+            .map(|generation| (generation.generation, generation.produced_by))
+            .collect::<Vec<_>>(),
+        vec![(1, crate::device_program::LaunchId(2))],
+        "fwd produces the stage generation consumed by upd"
+    );
+    program
+        .validate_with_semantics(&semantics)
+        .expect("initialization, generations and dependencies validate together");
+}
+
+/// The two-kernel mutual-overwrite cycle: `react` reads `old` and writes
+/// `stage`, `finish` reads `stage` and writes `old`, and the host calls
+/// `react`, `finish`, `react` again — the second `react` consumes the `old`
+/// `finish` overwrote, while `finish` consumes `stage` from `react`: neither
+/// call can go first.
+fn mutual_overwrite_cycle_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+) -> Vec<MirFunction> {
+    let r4 = rank1_tensor_ty(types, 4);
+    let kernel = |interner: &mut Interner,
+                  id: u32,
+                  name: &str,
+                  input: &'static str,
+                  output: &'static str| {
+        device_function(
+            id,
+            interner,
+            name,
+            &[(0, input, r4), (1, output, r4)],
+            &[0],
+            vec![collection_statement(
+                MirCollectionOp::TensorAdd,
+                &[0, 0],
+                1,
+                r4,
+            )],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            Vec::new(),
+            r4,
+            true,
+        )
+    };
+    let react = kernel(interner, 1, "react", "old_in", "stage_out");
+    let finish = kernel(interner, 2, "finish", "stage_in", "old_out");
+    let main = device_function(
+        3,
+        interner,
+        "main",
+        &[(20, "old", r4), (21, "stage", r4)],
+        &[],
+        vec![
+            host_call_into(1, &[20], 21),
+            host_call_into(2, &[21], 20),
+            host_call_into(1, &[20], 21),
+        ],
+        None,
+        Vec::new(),
+        vacuum_ty(types),
+        false,
+    );
+    vec![react, finish, main]
+}
+
+/// A genuine mutual-overwrite cycle fails construction with a witness that
+/// names the buffer and the writing and reading kernel calls — not a bare
+/// graph sentence.
+#[test]
+fn a_mutual_overwrite_cycle_names_buffer_and_both_calls() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let functions = mutual_overwrite_cycle_functions(&mut types, &mut interner);
+    let validated = validated(&types, functions);
+    let error = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect_err("a mutual overwrite cycle cannot be ordered");
+    let super::DeviceProgramBuildError::LaunchOrder { witness } = error else {
+        panic!("expected a launch-order cycle, got {error:?}");
+    };
+    // The fixture's kernels are built from bare collection statements (no
+    // param-linked source local), so the buffer keeps the role-based
+    // fallback name; a source-level kernel names its parameter instead
+    // (proved end to end in the faber device tests).
+    assert_eq!(
+        witness.buffer.as_ref().map(|(_, name)| name.as_str()),
+        Some("output_1"),
+        "the witness names the buffer that closes the loop: {witness:?}"
+    );
+    assert_eq!(witness.writer.function_name.as_deref(), Some("react"));
+    assert_eq!(witness.reader.function_name.as_deref(), Some("finish"));
+    assert_eq!(witness.writer.function, MirFunctionId(1));
+    assert_eq!(witness.reader.function, MirFunctionId(2));
+    // The host calls live in `main`, the package entry: the spans are
+    // entry-file provenanced and a route may qualify them with file and
+    // line. Kernels declared before `main` keep their first host call.
     assert!(
-        error.to_string().contains("contains a cycle"),
-        "named refusal: {error}"
+        witness
+            .writer
+            .host_call
+            .is_some_and(|call| call.in_entry_function && call.host == MirFunctionId(3))
+    );
+    assert!(
+        witness
+            .reader
+            .host_call
+            .is_some_and(|call| call.in_entry_function && call.host == MirFunctionId(3))
     );
 }
 
@@ -3044,4 +3594,52 @@ fn renaming_every_kernel_parameter_changes_only_names() {
     );
     // The chain is real in both: the medius buffer has one edge.
     assert_eq!(semantics_a.dependencies.len(), 1);
+}
+
+fn cycle_launch(id: u32) -> LaunchId {
+    LaunchId(id)
+}
+
+/// A long acyclic chain completes without recursion or quadratic path scans.
+#[test]
+fn a_long_acyclic_launch_chain_walks_without_recursing() {
+    const LENGTH: u32 = 100_000;
+    let mut dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = BTreeMap::new();
+    for id in 0..LENGTH - 1 {
+        dependents.insert(
+            cycle_launch(id),
+            [cycle_launch(id + 1)].into_iter().collect(),
+        );
+    }
+    let mut visited = BTreeSet::new();
+    let mut path = Vec::new();
+    assert_eq!(
+        cycle_from(cycle_launch(0), &dependents, &mut visited, &mut path),
+        None
+    );
+    assert!(path.is_empty(), "the walk unwinds its path: {path:?}");
+}
+
+/// A back edge in a long chain returns precisely the closed cycle slice.
+#[test]
+fn a_back_edge_over_a_long_chain_closes_the_exact_cycle() {
+    const LENGTH: u32 = 50_000;
+    const CYCLE_START: u32 = LENGTH - 10;
+    let mut dependents: BTreeMap<LaunchId, BTreeSet<LaunchId>> = BTreeMap::new();
+    for id in 0..LENGTH - 1 {
+        dependents.insert(
+            cycle_launch(id),
+            [cycle_launch(id + 1)].into_iter().collect(),
+        );
+    }
+    dependents
+        .entry(cycle_launch(LENGTH - 1))
+        .or_default()
+        .insert(cycle_launch(CYCLE_START));
+    let mut visited = BTreeSet::new();
+    let mut path = Vec::new();
+    let cycle =
+        cycle_from(cycle_launch(0), &dependents, &mut visited, &mut path).unwrap_or_default();
+    let expected: Vec<LaunchId> = (CYCLE_START..LENGTH).map(cycle_launch).collect();
+    assert_eq!(cycle, expected);
 }

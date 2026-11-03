@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Pure-module proof for norma:time civil conversions (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 

@@ -11,8 +11,8 @@
 use super::*;
 use crate::exact_int::{cmp_numeric, exact_bitnot, exact_int_binop, exact_neg};
 use crate::inf::{
-    RUNNER_INF_BIT_CEILING, RUNNER_ISSUE_INF_SIZE_EXHAUSTED, clamp_to_width, cmp_magnus_float,
-    from_magnus, to_float, to_magnus, wrap_to_width,
+    RUNNER_INF_BIT_CEILING, RUNNER_INF_PARSE_DIGIT_CEILING, RUNNER_ISSUE_INF_SIZE_EXHAUSTED,
+    clamp_to_width, cmp_magnus_float, from_magnus, to_float, to_magnus, wrap_to_width,
 };
 use crate::value::{Value, compare_sort_values, compare_values, values_equal};
 use handroll::Magnus;
@@ -20,7 +20,8 @@ use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirBinOp, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
-    MirFunctionId, MirOperand, MirProgram, MirType, MirValidationContext,
+    MirFunctionId, MirOperand, MirProgram, MirSwitchCase, MirTerminator, MirTerminatorKind,
+    MirType, MirValidationContext,
 };
 use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 use std::cmp::Ordering;
@@ -299,6 +300,167 @@ fn a_multiplication_past_the_work_ceiling_is_refused_before_it_runs() {
     let error = op(MirBinOp::Mul, &wide, &wide).expect_err("work ceiling");
     assert_eq!(error.issue, RUNNER_ISSUE_INF_SIZE_EXHAUSTED);
     assert_eq!(error.arg("operation"), Some("multiplication"));
+}
+
+/// Run a one-function program whose entry block switches on a constant subject. Case targets
+/// return distinct `Int` markers and the default block a third, so the taken edge — or the
+/// refusal — is observable in the runner's result state.
+fn run_switch(
+    subject: MirConstant,
+    cases: Vec<MirSwitchCase>,
+) -> (Option<Value>, Vec<RunnerError>) {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&types);
+    let span = Span::default();
+    let block = |id: u32, kind: MirTerminatorKind| MirBlock {
+        id: MirBlockId(id),
+        statements: vec![],
+        terminator: MirTerminator { kind, span },
+        span,
+    };
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![
+            block(
+                0,
+                MirTerminatorKind::Switch {
+                    value: MirOperand::Constant(subject),
+                    cases,
+                    default: MirBlockId(3),
+                },
+            ),
+            block(
+                1,
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(1)))),
+            ),
+            block(
+                2,
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(2)))),
+            ),
+            block(
+                3,
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(3)))),
+            ),
+        ],
+        return_ty: MirType::semantic(types.primitive(Primitive::Numerus)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    runner.run_until_depth(0);
+    (runner.return_value.clone(), runner.errors.clone())
+}
+
+#[test]
+fn an_oversized_magnus_constant_is_refused_before_parsing() {
+    with_runner(
+        |types| vec![types.primitive(Primitive::Vacuum)],
+        |runner, _, _| {
+            let digits = "1".repeat(RUNNER_INF_PARSE_DIGIT_CEILING + 1);
+            let error = runner
+                .eval_constant(&MirConstant::Magnus(digits), Span::default())
+                .expect_err("an over-ceiling constant is refused before parsing");
+            assert_eq!(error.issue, RUNNER_ISSUE_INF_SIZE_EXHAUSTED);
+            assert_eq!(error.arg("operation"), Some("magnus constant"));
+            // The sign is not a digit; the signed token is held to the same bound.
+            let signed = format!("-{}", "1".repeat(RUNNER_INF_PARSE_DIGIT_CEILING + 1));
+            let error = runner
+                .eval_constant(&MirConstant::Magnus(signed), Span::default())
+                .expect_err("an over-ceiling signed constant is refused");
+            assert_eq!(error.issue, RUNNER_ISSUE_INF_SIZE_EXHAUSTED);
+        },
+    )
+}
+
+#[test]
+fn an_in_limit_magnus_constant_evaluates_through_the_canonical_carrier() {
+    with_runner(
+        |types| vec![types.primitive(Primitive::Vacuum)],
+        |runner, _, _| {
+            let beyond = runner
+                .eval_constant(
+                    &MirConstant::Magnus("18446744073709551616".to_owned()),
+                    Span::default(),
+                )
+                .expect("an in-limit constant parses");
+            assert_eq!(beyond, big("18446744073709551616"));
+            let long = format!("1{}", "0".repeat(999));
+            let value = runner
+                .eval_constant(&MirConstant::Magnus(long.clone()), Span::default())
+                .expect("a 1000-digit constant parses in full");
+            assert_eq!(value, big(&long));
+        },
+    )
+}
+
+#[test]
+fn an_oversized_magnus_switch_case_is_a_resource_fault() {
+    // The subject is a `Magnus` carrier, so the oversized case reaches the
+    // comparison path rather than being dismissed by a carrier mismatch.
+    let (value, errors) = run_switch(
+        MirConstant::Magnus("18446744073709551616".to_owned()),
+        vec![
+            MirSwitchCase {
+                value: MirConstant::Magnus("1".repeat(RUNNER_INF_PARSE_DIGIT_CEILING + 1)),
+                target: MirBlockId(1),
+            },
+            MirSwitchCase {
+                value: MirConstant::Magnus("17".to_owned()),
+                target: MirBlockId(2),
+            },
+        ],
+    );
+    assert!(
+        value.is_none(),
+        "the run must fail, not fall through to a later case or the default: {value:?}"
+    );
+    let [error] = &errors[..] else {
+        panic!("exactly one resource fault, got {errors:?}");
+    };
+    assert_eq!(error.issue, RUNNER_ISSUE_INF_SIZE_EXHAUSTED);
+    assert_eq!(error.arg("operation"), Some("magnus constant"));
+}
+
+#[test]
+fn an_in_limit_magnus_switch_case_matches_and_falls_through() {
+    // A matching case takes its own edge even after an earlier non-match.
+    let (value, errors) = run_switch(
+        MirConstant::Magnus("18446744073709551616".to_owned()),
+        vec![
+            MirSwitchCase {
+                value: MirConstant::Magnus("17".to_owned()),
+                target: MirBlockId(2),
+            },
+            MirSwitchCase {
+                value: MirConstant::Magnus("18446744073709551616".to_owned()),
+                target: MirBlockId(1),
+            },
+        ],
+    );
+    assert_eq!(value, Some(Value::Int(1)));
+    assert!(errors.is_empty(), "{errors:?}");
+    // An unmatched in-limit case simply does not match: the default runs.
+    let (value, errors) = run_switch(
+        MirConstant::Magnus("17".to_owned()),
+        vec![MirSwitchCase {
+            value: MirConstant::Magnus("18446744073709551616".to_owned()),
+            target: MirBlockId(1),
+        }],
+    );
+    assert_eq!(value, Some(Value::Int(3)));
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -738,8 +900,9 @@ fn floats_into_inf_truncate_and_nan_and_infinity_fail() {
 #[test]
 fn text_parses_any_length_in_every_radix_and_formats_back() {
     let textus = Type::Primitive(Primitive::Textus);
-    let parse =
-        |text: &str, params: &[&str]| into_inf(textus.clone(), Value::Str(text.to_owned()), params);
+    let parse = |text: &str, params: &[&str]| {
+        into_inf(textus.clone(), Value::Str(text.to_owned().into()), params)
+    };
     assert_eq!(
         digits(&parse("123456789012345678901234567890", &[]).expect("digits")),
         "123456789012345678901234567890"
@@ -763,7 +926,7 @@ fn text_parses_any_length_in_every_radix_and_formats_back() {
     }
     assert_eq!(
         from_inf(textus_type(), big("-18446744073709551616")).expect("text"),
-        Value::Str("-18446744073709551616".to_owned())
+        Value::Str("-18446744073709551616".into())
     );
 }
 
@@ -875,11 +1038,11 @@ fn ascii_pack_renders_inf_digits_with_the_fits_n_check() {
     let beyond = big("18446744073709551616");
     assert_eq!(
         convert_pack(17, beyond.clone()).expect("fits"),
-        Value::Str("10000000000000000".to_owned())
+        Value::Str("10000000000000000".into())
     );
     assert_eq!(
         convert_pack(20, beyond.clone()).expect("padded"),
-        Value::Str("00010000000000000000".to_owned())
+        Value::Str("00010000000000000000".into())
     );
     assert_eq!(
         convert_pack(16, beyond.clone())
@@ -1041,11 +1204,7 @@ fn est_integer_tags_follow_the_carrier_law() {
             "inf {value:?}"
         );
     }
-    for value in [
-        Value::Float(1.5),
-        Value::Str("7".to_owned()),
-        Value::Bool(true),
-    ] {
+    for value in [Value::Float(1.5), Value::Str("7".into()), Value::Bool(true)] {
         assert!(!integer_tag_matches(&value, &int), "{value:?}");
         assert!(!integer_tag_matches(&value, &inf), "{value:?}");
     }
@@ -1067,11 +1226,7 @@ fn valor_to_inf_extracts_every_integer_carrier_and_nothing_else() {
         );
     }
     // The Rust `Magnus::from_valor` accepts only the integer variants.
-    for value in [
-        Value::Float(1.0),
-        Value::Str("7".to_owned()),
-        Value::Bool(true),
-    ] {
+    for value in [Value::Float(1.0), Value::Str("7".into()), Value::Bool(true)] {
         let err = convert(valor_type(), inf_type(), value, &[], None).expect_err("not integer");
         assert_valor_to_numerus_failure(&err);
     }
