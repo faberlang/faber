@@ -487,9 +487,9 @@ impl<'a> DeviceSafeClassifier<'a> {
             && crate::is_d64_type(conversion.target_ty, self.types)
     }
 
-    /// Recognize numeric scalar conversions with one argument, no store site, recovery, or
-    /// parameters. This enables the shared lane cast path, not a guarantee that a target supports
-    /// the scalar pair.
+    /// Recognize plain scalar conversions with one argument, no store site, recovery, or
+    /// parameters. Bits values are admitted here so target emitters can validate their supported
+    /// reinterpretation pairs; this shared predicate does not guarantee a target supports the pair.
     fn is_plain_scalar_conversion(&self, call: &MirRuntimeCall) -> bool {
         let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
             return false;
@@ -499,6 +499,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 self.types.get(ty.semantic_id()),
                 Type::Primitive(Primitive::Numerus | Primitive::Fractus)
                     | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+                    | Type::Bits(_)
             )
         };
         conversion.store.is_none()
