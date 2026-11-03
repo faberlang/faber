@@ -12,8 +12,10 @@
 //! return the semantic pipeline's partial result. Assertions panic on unmet expectations;
 //! parsing helpers also panic if a diagnostic-free result unexpectedly lacks a program.
 //! No helper invokes the driver, backend, or target tools, including helpers whose historical
-//! names contain `compile`. End-to-end emission proofs
-//! belong at the module/codegen boundary rather than here.
+//! names contain `compile`. End-to-end emission proofs belong at the module/codegen boundary
+//! rather than here. Diagnostic assertions compare named facts, not localized rendered prose;
+//! issue-only rejection checks deliberately allow unrelated diagnostics to coexist. Use exact
+//! argument assertions when argument order and the complete payload are part of the proof.
 //!
 //! `_la` variants load the built-in Latin reader pack from the workspace on each call and
 //! panic if it cannot be loaded; other variants use a caller-configured pack or the lexer's
@@ -44,6 +46,8 @@ const TEST_NAME: &str = "test.fab";
 /// unwrap a successful analysis or check its status. Public fields permit mutation but do not
 /// enforce coherence after construction; callers must not resolve result symbols with an
 /// unrelated interner. The fixture retains no source buffer, so spans need the caller's text.
+/// Diagnostics alone can be cloned for assertions, but HIR/type inspection should keep the
+/// whole fixture alive so that definition, type, and symbol identities stay together.
 pub struct AnalyzedFixture {
     /// Semantic output, possibly partial after failure; inspect `success` before using HIR.
     pub result: SemanticResult,
@@ -126,6 +130,9 @@ pub fn analyze_source(source: &str) -> AnalyzedFixture {
 /// The wrapper does not peel frontmatter or resolve imports from files. Supplied import and
 /// inclusion contracts are consumed from `config`, not discovered through the module driver.
 /// Non-fatal lexer advisories are not copied through the parser into these diagnostics.
+/// Parsing errors are a stricter boundary here than in a recovery-oriented driver: even when
+/// parsing supplies a recovered program, any error prevents `crate::analyze` from running.
+/// No partially analyzed program is synthesized to make a rejection assertion pass.
 ///
 /// # Panics
 /// Panics if parsing reports no errors but supplies no program, an expected parser invariant.
@@ -204,6 +211,9 @@ pub fn analyze_ok(source: &str) -> AnalyzedFixture {
 ///
 /// Skips nonlocals and locals without `Some(ty)`; does not descend into nested blocks. IDs
 /// belong to the fixture's type table, so an empty vector need not mean there are no locals.
+/// This reads the local statement's type slot, not its initializer expression's type, and
+/// does not require `result.success()`. Tests inspecting recovered HIR must check diagnostics
+/// separately before treating those IDs as successful inferred types.
 ///
 /// # Panics
 /// Panics if the fixture has no HIR or no executable entry block.
@@ -254,7 +264,8 @@ pub fn test_span() -> Span {
 }
 
 /// Construct a half-open byte span `start..end` for a hand-built fixture.
-/// Callers supply offsets into their source; this helper does not inspect source text.
+/// Callers supply offsets into their source; this helper does not inspect source text,
+/// enforce UTF-8 boundaries, or attach file identity. Equal offsets are valid insertion spans.
 ///
 /// # Panics
 /// Panics in debug builds if `start > end`, through `Span::new`'s assertion.
@@ -263,7 +274,7 @@ pub fn test_span_between(start: u32, end: u32) -> Span {
     Span::new(start, end)
 }
 
-/// Assert analysis succeeds (no error diagnostics).
+/// Assert default-config analysis provides HIR and access facts without error diagnostics.
 ///
 /// # Panics
 /// Panics unless analysis succeeds; warning diagnostics are permitted.
@@ -284,6 +295,10 @@ pub fn assert_accepts_for_target(source: &str, target: Target) {
 }
 
 /// Assert analysis fails for `target` with an error diagnostic carrying `issue`.
+///
+/// One matching diagnostic suffices; this does not constrain other diagnostics, their order,
+/// or their code/kind beyond error severity. It does not apply `semantic_error_has_issue`'s
+/// separate legacy-message check.
 ///
 /// # Panics
 /// Panics unless analysis fails and an error diagnostic has the requested first `issue`.
@@ -482,7 +497,7 @@ pub fn analyze_ok_la(source: &str) -> AnalyzedFixture {
     result
 }
 
-/// Assert `la` analysis succeeds (no error diagnostics).
+/// Assert `la` analysis provides HIR and access facts without error diagnostics.
 ///
 /// # Panics
 /// Panics unless Latin analysis succeeds; warning diagnostics are permitted.

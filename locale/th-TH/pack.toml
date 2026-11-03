@@ -2017,6 +2017,10 @@ help = "ทำให้ชนิดของนิพจน์ตรงกับ
 message = "รูปร่างดัชนีเข้ากันไม่ได้"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "extent ของ tensor ขณะทำงานไม่สามารถตรงกับ extent คงที่ของพารามิเตอร์การเรียกได้"
+help = "ประกาศ callee ด้วยพารามิเตอร์ generic `<size N>` และใช้ `tf32[N]` หรือส่ง tensor ที่มี extent ตามตัวอักษร เช่น `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "การแปลงชนิดไม่ถูกต้อง"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"

@@ -1,71 +1,30 @@
 //! Host/device membership and serializable prepared-region records for validated MIR.
 //!
-//! This module projects the shared `device_program` constructor's output into host function IDs,
-//! device kernel IDs, and boundary calls. The constructor owns launch admission, shape folding,
-//! ABI synthesis, decomposition, resource wiring, and device-program validation; `boundary_abi`
-//! owns cross-boundary value checks. Neither emitted text nor source naming decides membership.
+//! This module projects the shared `device_program` constructor's kernel rows into function
+//! membership, then checks recognized host-to-kernel calls through `boundary_abi`. Launch
+//! admission, static-shape folding, ABI synthesis, decomposition, buffer wiring, and program
+//! validation belong to the constructor; this module neither repeats them nor emits device code.
 //!
-//! Given one analyzed and validated MIR program, this surface partitions the
-//! package into the **host side** (ordinary functions that become the native
-//! executable) and the **device side** (explicit device kernels — functions
-//! whose `shader_stage` is `MirKernelShaderStage::Compute`, the `@ nucleum`
-//! entry surface), and derives one **typed, target-neutral
-//! [`DeviceProgram`]** for the device side from typed facts only (NGAB0
-//! §Partition/§Abi: identity/type/lifetime facts are never reconstructed from
-//! emitted LLVM/MSL/PTX text or naming conventions).
+//! Inputs are one `ValidatedMir` snapshot, its symbol interner, and explicit function metadata.
+//! Compute stage alone is not admission: the constructor requires a metadata row, and private
+//! synthetic closures also need a qualifying host call. The metadata-free wrappers pass an empty
+//! carrier and therefore select no device entries. The resulting host list is the complement of
+//! constructed kernel function IDs, not an independent proof that every remaining body can run
+//! on a CPU. Decomposition can produce repeated device function IDs.
 //!
-//! # What is derived and why it is typed
+//! A `HostPartition` owns the target-neutral `DeviceProgram` and boundary-call groups. Nonempty
+//! constructor output passes program-plus-semantics validation, but only the program is retained
+//! here; an empty payload denotes no admitted entry. Boundary discovery groups ordinary `Call`
+//! statements per host, in vector scan order, without following runtime control flow or `TryCall`
+//! exits. `PartitionRecord` adds snapshot-local coordinates and caller-supplied effect accounting.
+//! Its serializable public fields are data, not a validation token or a portable identity scheme.
 //!
-//! - **Device kernels**: the functions a package declares as device
-//!   computation. Identity is the MIR function id plus the logical entry name
-//!   (the function's source name) — a carried fact, never a text-derived
-//!   symbol.
-//! - **Resources**: one typed storage-buffer slot per ABI kernel resource
-//!   (`MirKernelResource` → `DeviceResource` via the shared ABI synthesis
-//!   `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`).
-//!   Every slot carries its element type, element count, binding indices,
-//!   role, and access as typed facts.
-//! - **Launches**: the ordered launch sequence over the device kernels.
-//! - **Lifetimes**: program lifetime [`DeviceProgramLifetime::SingleRun`];
-//!   per-buffer lifetime `PerProgram` (one-shot boundary call, host copies
-//!   in/out around the single run).
-//! - **Observations**: an explicit `ResultBuffer` row for each output-role
-//!   buffer, read back at `ObservationCadence::EndOfRun`.
-//! - **Boundary calls**: the declared cross-boundary calls — one host
-//!   function invokes one prepared submission region containing one or more
-//!   kernels ([`BoundaryCall`], NGAB0-R1 granularity). This is the NGAB0
-//!   §Partition "one host call → one prepared region" surface, derived from
-//!   MIR call statements (typed), never from emitted text. Every boundary
-//!   call passes the versioned call-ABI gate
-//!   ([`validate_boundary_abi`](crate::boundary_abi::validate_boundary_abi));
-//!   invalid cross-boundary values fail at compile time with typed
-//!   diagnostics (NGAB1-U2).
-//!
-//! The derived program is validated through the shared schema
-//! ([`DeviceProgram::validate`]) before it is returned — a derived program
-//! that violates the schema rules fails closed with the shared typed error
-//! instead of reaching a consumer.
-//!
-//! # Shared hot-path serialization list (NGAB1-U3)
-//!
-//! The NGAB1 phase respects the accepted serialization list — **one named
-//! owner per revision**, no parallel fork:
-//!
-//! | Surface | Named owner | Revision ratchet |
-//! | --- | --- | --- |
-//! | `DeviceProgram` (shared schema) | `radix-mir::device_program` — the single-writer schema authority | schema `validate` gates the derived program |
-//! | FMIR wire (`WireDeviceProgram`) | `radix-mir-fmir::schema::wire` — the field-for-field wire mirror | `WIRE_DEVICE_PROGRAM_VERSION` |
-//! | Materializer | `faber::package::device` — the constructor + host descriptor consumer | `DEVICE_RUN_PLAN_VERSION` (seam-asserted == wire) |
-//!
-//! This surface is a **producer** of the shared `DeviceProgram`: it composes
-//! the schema from typed facts and hands the result to the shared validation
-//! gate. It never forks the schema, the wire, or the materializer, and it
-//! never parses emitted MSL/PTX text for identity/lifetime/mutation/
-//! observation facts. The versioned call-ABI ratchet
-//! (`HOST_CALL_ABI_VERSION`) rides the accepted wire version; the faber wire
-//! seam asserts `HOST_CALL_ABI_VERSION == DEVICE_RUN_PLAN_VERSION`, so one
-//! revision moves the schema, its wire mirror, the materializer, and the ABI
-//! ratchet in lockstep under their named owners.
+//! Construction and boundary failures return `HostPartitionError` without partial output or
+//! emitted diagnostics. Supplied hostile-effect facts reject record derivation; an empty fact
+//! table does not prove the bodies effect-free. Inputs are not mutated, and no files, processes,
+//! or device work are produced. See `boundary_abi` for call descriptors and check coverage,
+//! `device_program` for the payload schema, and `radix-module`'s `partition_record_json` for the
+//! source-to-record adapter.
 
 use crate::boundary_abi::{
     BoundaryAbiError, BoundaryCall, derive_boundary_calls, validate_boundary_abi,
@@ -89,21 +48,22 @@ use std::fmt;
 ///
 /// ABI, plan, role, and schema errors retain their specific variants when converted from
 /// `DeviceProgramBuildError`; other constructor failures remain in `Constructor`. These are
-/// returned errors, not diagnostics emitted by this module.
+/// returned errors, not diagnostics emitted by this module. `Display` is explanatory text;
+/// consumers should match variants and fields rather than parse its wording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostPartitionError {
     /// A device kernel's storage-buffer ABI signature could not be synthesized.
     KernelAbi {
         /// The offending kernel's MIR function id.
         function: MirFunctionId,
-        /// The ABI synthesis detail.
+        /// The ABI synthesis explanation; human-readable, not a stable diagnostic key.
         detail: String,
     },
     /// A device kernel's algorithmic plan could not be resolved.
     KernelPlan {
         /// The offending kernel's MIR function id.
         function: MirFunctionId,
-        /// The plan-resolution detail.
+        /// The plan-resolution explanation; human-readable, not a stable diagnostic key.
         detail: String,
     },
     /// An ABI slot has no coherent program buffer role.
@@ -117,7 +77,8 @@ pub enum HostPartitionError {
         /// The ABI access of the slot.
         access: String,
     },
-    /// The derived device program violates the shared schema rules.
+    /// The derived program violates the shared schema or associated semantic checks.
+    /// The payload retains the constructor's structured validation reason.
     Program(DeviceProgramError),
     /// A constructor failure without a dedicated partition-error variant, such as shape folding,
     /// decomposition, missing companion facts, or resource/launch reconciliation.
@@ -156,6 +117,8 @@ impl std::error::Error for HostPartitionError {}
 
 impl From<DeviceProgramBuildError> for HostPartitionError {
     fn from(error: DeviceProgramBuildError) -> Self {
+        // Preserve established partition categories for callers matching the public error type,
+        // but retain all other constructor detail rather than flattening it into a string.
         match error {
             DeviceProgramBuildError::KernelAbi { function, detail } => {
                 Self::KernelAbi { function, detail }
@@ -184,16 +147,17 @@ impl From<DeviceProgramBuildError> for HostPartitionError {
 ///
 /// Device IDs follow constructor kernel order and can repeat when one source function decomposes
 /// into several kernels. Host IDs are the input functions absent from that list, in program
-/// order. Boundary calls group direct call statements by host function, rather than representing
-/// a runtime execution trace. Public fields can be edited, so the type alone is not a proof
-/// token.
+/// order. Boundary calls group ordinary `Call` statements by host function, rather than
+/// representing a runtime execution trace. Public fields can be edited, so the type alone is
+/// not a proof token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPartition {
     /// Function IDs from constructed kernel rows, in constructor order; may contain duplicates.
     pub device_kernels: Vec<MirFunctionId>,
     /// Input function IDs not represented in `device_kernels`, in program order.
     pub host_functions: Vec<MirFunctionId>,
-    /// Validated target-neutral device payload; empty when no compute candidate was admitted.
+    /// Target-neutral device payload, checked with its semantic sidecar when nonempty.
+    /// Empty means no compute candidate was admitted, not a runnable empty device program.
     pub device_program: DeviceProgram,
     /// One prepared region per host with matching `Call` statements; empty if none match.
     pub boundary_calls: Vec<BoundaryCall>,
@@ -209,40 +173,24 @@ impl HostPartition {
     }
 }
 
-/// Derive the host/device partition of a validated MIR program.
+/// Derive a partition using an empty function-metadata carrier.
 ///
-/// The device side is every function whose `shader_stage` is
-/// `MirKernelShaderStage::Compute` (the `@ nucleum` entry surface); the host
-/// side is every other function. A package with no compute kernels yields an
-/// empty partition (`has_device() == false`) — no device payload.
+/// This is not a compute-stage discovery fallback. The shared constructor requires an explicit
+/// metadata row for every admitted entry, so this wrapper currently returns no device kernels,
+/// no boundary calls, and all input function IDs as hosts, even for named compute functions.
+/// It still delegates to the constructor and does not bypass its folding/error path.
 ///
-/// Source-less synthetic kernel closures are invisible to this entry point:
-/// callers that lower kernel closures pass their explicit metadata carrier
-/// through [`derive_host_partition_with_metadata`].
-///
-/// The typed [`DeviceProgram`] is composed from the shared ABI synthesis, the
-/// shared plan pass, and the shared schema — never from emitted text:
-///
-/// - per kernel: `MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry`
-///   (typed storage-buffer slots), `kernel_plan_for_function` (the typed
-///   `MirCollectionOp → CollectionKernelPlan` bridge; a body with no recipe
-///   op resolves to `CollectionKernelPlan::Elementwise`), and
-///   `KernelLaunchPlan::from_signature_and_function` (the shared
-///   workgroup/dispatch/launch derivation);
-/// - resources: `DeviceResource::from_kernel_resource` maps each ABI
-///   storage-buffer resource onto a typed device-program slot (role from
-///   `BufferRole::from_abi_role`, element type/count carried from the
-///   resource);
-/// - observations: one `ResultBuffer` per declared observation-point
-///   buffer, produced by its kernel's launch at
-///   `ObservationCadence::PerStep` (a single-run program's per-execution
-///   readback);
-/// - the composed program passes [`DeviceProgram::validate`] or derivation
-///   fails closed.
+/// Use [`derive_host_partition_with_metadata`] with the lowering-carried metadata to derive a
+/// nonempty device payload. `interner` must belong to the validated MIR snapshot. No input is
+/// mutated and no target runtime is selected.
 ///
 /// # Errors
 ///
 /// Propagates construction and boundary-ABI failures from the metadata-aware entry point.
+///
+/// # Panics
+///
+/// Inherits the coherent-input requirements of [`derive_host_partition_with_metadata`].
 pub fn derive_host_partition(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -257,14 +205,23 @@ pub fn derive_host_partition(
 /// Derive a host/device view using explicit launchability metadata for the same MIR snapshot.
 ///
 /// The shared constructor receives no companions or training facts, `SingleRun` lifetime, and
-/// zero declared steps. It admits compute candidates using the metadata carrier; a missing row is
-/// not a launch. Private synthetic closures additionally require a remaining direct call from a
-/// non-device-stage host function, as checked by the constructor.
+/// zero declared steps. It considers compute-stage functions only, subject to explicit metadata
+/// admission. Missing rows admit nothing; ordinary rows must expose a kernel entry, and inferred
+/// entries must carry the kernel role. Private synthetic closures additionally require a direct
+/// function or function-constant `Call` from a caller without a shader stage. Closure/definition
+/// callees and `TryCall` terminators do not supply that launch fact.
 ///
 /// The returned device IDs come from constructed kernel rows, including decomposed rows; all
 /// other input function IDs form the host list. `derive_boundary_calls` groups targeted kernels
-/// per host in block/statement scan order, deduplicating each region's kernel IDs. Boundary ABI
-/// validation runs before this view is returned. Neither input MIR nor metadata is mutated.
+/// per host in block/statement scan order, deduplicating each region's kernel IDs. This discovery
+/// scan recognizes more callee forms than the constructor's private-closure launch scan; the
+/// subsequent ABI gate rejects unsupported discovered forms. It does not analyze unresolved
+/// dynamic callees, transitive calls, or runtime execution order.
+///
+/// Boundary ABI validation runs against the original MIR before this view is returned. The
+/// constructor's semantic sidecar and effective step count are discarded. Buffer lifetimes and
+/// observation cadence remain constructor-derived facts, not a blanket copy-in/readback promise.
+/// Neither input MIR nor metadata is mutated; success does not establish device availability.
 ///
 /// # Errors
 ///
@@ -290,6 +247,8 @@ pub fn derive_host_partition_with_metadata(
         device_function_metadata,
     )
     .map_err(HostPartitionError::from)?;
+    // Membership must follow actual constructor output, not shader-stage flags: a compute
+    // helper can be unadmitted, and several constructed kernels can retain one source ID.
     let program = validated.program();
     let device_kernels: Vec<MirFunctionId> = device_program
         .kernels
@@ -391,7 +350,7 @@ pub struct CallsiteRecord {
 /// rows. The serializable type can still represent them when constructed by other callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectBoundaryRecord {
-    /// The launch whose kernel carries the effect.
+    /// The program-local launch number whose kernel carries the effect, not a function ID.
     pub launch: u32,
     /// The recorded device-hostile effect kind.
     pub kind: DeviceEffectBoundaryKind,
@@ -426,7 +385,12 @@ pub struct PartitionRecord {
 /// # Errors
 ///
 /// Returns [`HostPartitionError`] for base-partition failures, an effect fact naming an absent
-/// launch, or a device-hostile effect on a present launch.
+/// launch, or a device-hostile effect on a present launch. With this wrapper's empty launch set,
+/// any nonempty legality input rejects derivation.
+///
+/// # Panics
+///
+/// Inherits the coherent-input requirements of [`derive_partition_record_with_metadata`].
 pub fn derive_partition_record(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
@@ -455,6 +419,11 @@ pub fn derive_partition_record(
 /// membership function leaves its entry `None`. Region and statement conversions saturate to
 /// `u32::MAX` on overflow rather than returning an error. No runtime control-flow ordering is
 /// inferred.
+///
+/// This function only builds an owned record; serde serialization and file output belong to the
+/// caller. The compiler entry spellings identify source functions and do not distinguish several
+/// constructed kernels from one decomposition. No wire-format version or execution descriptor is
+/// inferred from the record's module label or positional region numbers.
 ///
 /// # Errors
 ///

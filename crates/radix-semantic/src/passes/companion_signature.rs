@@ -9,13 +9,16 @@
 //! residual bundle, and the primal return type as upstream cotangent; the result is a tuple with
 //! one slot per differentiable tensor parameter. An absent HIR return type selects the empty tuple
 //! here, distinct from the residual's vacuum primitive. The shared ABI predicate, rather than a
-//! second local tensor test, determines the gradient slots.
+//! second local tensor test, determines the gradient slots. Slots retain the original parameter
+//! types, even when classification peels an alias or access marker; scalar parameters are forwarded
+//! but contribute no slot. This describes positional call types, not differentiability of a body.
 //!
 //! The returned map feeds typecheck's function table. Resolver symbols, when present, also receive
 //! an interned function type; the type arena may grow, but HIR and companion identities do not
-//! change. Keeping signatures separate from bodyless HIR stubs avoids sending generated companions
-//! through ordinary item lowering before their bodies exist. Body generation is a later transform,
-//! not proof supplied by this map.
+//! change. Reattaching replaces those symbol types without verifying their previous kind or type.
+//! Keeping signatures separate from bodyless HIR stubs avoids sending generated companions through
+//! ordinary item lowering before their bodies exist. Body generation is a later transform, not
+//! proof supplied by this map.
 //!
 //! This pass emits no diagnostics, reads no files, and runs no tools. Missing resolver symbols do
 //! not prevent a signature from being returned; callers must retain coherent HIR, metadata, and
@@ -34,7 +37,8 @@ use radix_types::BackwardCompanionAbi;
 #[derive(Debug, Clone, Default)]
 pub struct CompanionSignatures {
     /// Existing companion definition IDs mapped to their call signatures.
-    /// Empty means no metadata entry had a matching top-level primal HIR function.
+    /// Empty means no metadata entry had a matching top-level primal HIR function, including when
+    /// there were no backward entries. Hash iteration order is not declaration or parameter order.
     pub functions: FxHashMap<DefId, FuncSig>,
 }
 
@@ -44,12 +48,20 @@ pub struct CompanionSignatures {
 /// from that analysis. Existing companion IDs are reused, never allocated here. Primal type
 /// parameters are retained; every generated parameter is required and owned, and companions have
 /// neither an error channel nor async/generator posture. `selected_params` metadata does not filter
-/// this ABI.
+/// this ABI. Gradient slots follow primal parameter order, while primal generic descriptors are
+/// copied for call-site substitution rather than specialized to concrete shapes here.
 ///
 /// Missing primal functions are skipped without a diagnostic. A missing companion resolver symbol
 /// is left absent while its signature still enters the returned map. The type table interns tuple
 /// and function types; HIR is borrowed unchanged. `_interner` is currently unused. There is no
-/// explicit panic or fallible result for missing entries; arena IDs must still be valid.
+/// fallible result for missing entries and no validation that companion IDs are unique across
+/// metadata rows; callers must maintain that identity invariant.
+///
+/// # Panics
+///
+/// Panics if a parameter type or a traversed alias/access payload is outside `types`, through the
+/// shared ABI classifier. Alias chains must terminate. The primal result is forwarded as a type
+/// handle, not independently validated by this pass.
 pub fn attach_signatures(
     hir: &radix_hir::HirModule,
     radix_lanes: &RadixLaneMetadata,
@@ -72,6 +84,8 @@ pub fn attach_signatures(
     for (primal_def_id, backward) in radix_lanes.iter_backward() {
         let companion_def_id = backward.companion_def_id;
 
+        // Only top-level HIR functions participate; methods with a matching-looking identity are
+        // not a fallback for absent primal items.
         let Some(primal) = functions_by_def.get(&primal_def_id).copied() else {
             continue;
         };

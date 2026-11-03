@@ -1,39 +1,30 @@
-//! The body half of kernel legality: expression, call and effect rules walked
-//! over typed HIR, plus the host-side rule that only public kernels are
-//! launched from host code.
+//! Typed-HIR body checks shared by kernel legality and ordinary-helper eligibility.
 //!
-//! `super::kernel_legality` owns the pass boundary — it collects the
-//! module-level facts (which definitions are kernels, host functions, struct
-//! methods, struct and enum members), drives these walks, and folds the
-//! results into the report and the kernel call graph. This file supplies the
-//! walks themselves:
+//! `kernel_legality` supplies local callable/member facts, resolver metadata, type/index arenas,
+//! interner, resolved tensor-edge policies, and a diagnostic sink from the same analysis. This
+//! file classifies signatures, selected value-type sites, effects, and statically recognized
+//! calls. It does not infer helper eligibility, decide target capability, or lower device code.
+//! `kernel_legality_types` classifies nested value families; fragment definitions and additional
+//! device-region restrictions have separate owners.
 //!
-//! - `check_kernel_function`: the full device-body rules over one
-//!   `@ nucleum` function — signature, lane ABI and body;
-//! - `check_policy_callback`: the same body rules over an exact custom
-//!   tensor-edge-policy method, which is device code without a kernel
-//!   signature;
-//! - `check_region_body`: the body rules over a `fac machina` region block,
-//!   where imported callees must be launchable (public) kernels;
-//! - `check_fragment_lane_ids`: only the raw-lane-id rule over a
-//!   `@ nucleum fragment` body — its full device-safety contract is owned by
-//!   the fragment-definition check;
-//! - `check_host_function` and `check_host_block`: host code, checked only
-//!   for calls to private kernels.
+//! Entry kernels receive signature and lane-ABI checks. Callbacks and admitted helpers receive
+//! the same device rules without the launch ABI. Region views receive body checks only, with
+//! imported namespace calls treated as launches; fragment bodies receive only a raw-lane scan.
+//! Host walks check recognized calls to local private entry kernels, not arbitrary host effects
+//! or imported namespace visibility. The coordinator normally runs legality only while earlier
+//! diagnostics are error-free; these routines themselves do not establish that precondition.
 //!
-//! Boundary: read-only HIR traversal. Every violation is reported through the
-//! shared sink, which keeps one diagnostic per (issue, span, arguments) so a
-//! construct reached twice is reported once. No arena is mutated and no
-//! diagnostic is built outside the sink.
+//! All walks borrow HIR and companion tables without mutation. Violations accumulate through
+//! the shared deduplicating sink rather than stopping traversal globally. Optional expression
+//! and local types are inspected only where present and requested by a rule; missing types do
+//! not produce diagnostics here. Explicitly refused async/read forms can stop at their node,
+//! so these scans are not exhaustive call inventories below every rejected expression.
 //!
-//! Entry invariant: the walks run on typed HIR after typecheck succeeded (the
-//! coordinator skips kernel legality when earlier diagnostics are errors), so
-//! a recorded expression or local type can be trusted; where typecheck
-//! recorded none there is nothing for the value-type rules to inspect.
-//!
-//! Exit: the kernel and callback walks additionally return the kernels each
-//! body calls, so the coordinator can build the kernel-to-kernel call graph
-//! that carries recursion to the requirement inference.
+//! Function walks return recognized local device callees and exact custom-policy callbacks in
+//! visit order, including duplicates, for the coordinator's graph and requirement inference.
+//! Region and host walks return no graph facts. Function parameter defaults are not walked by
+//! the shared function-body path. No files are accessed, tools launched, or device work executed;
+//! later target admission, composition, and MIR validation must still succeed.
 
 use super::fragment_definition::struct_def_from_type;
 use super::kernel_legality::{
@@ -62,11 +53,11 @@ use radix_types::MirKernelBuiltin;
 /// posture, parameter and return types, the error channel), the lane ABI, and
 /// the body rules over the whole function body.
 ///
-/// Returns the definition ids of the kernels this body calls directly — path
-/// calls, struct-method calls, and exact policy-callback members — in visit
-/// order; the coordinator adds them as call-graph edges and derives the
-/// recursion facts. Violations go through `sink`; there is no failure return
-/// and no panic.
+/// Returns recognized local kernel/helper calls and exact policy callbacks in visit order,
+/// including duplicates. Imported namespace contracts are checked without adding local graph
+/// edges. Violations go through `sink`, not a failure return. A missing body still receives
+/// signature checks; defaults are not visited. The borrowed tables must satisfy `Env`'s identity
+/// and arena preconditions; corrupt handles may panic in their accessors.
 pub(super) fn check_kernel_function(
     env: &Env<'_>,
     sink: &mut Sink,
@@ -82,9 +73,10 @@ pub(super) fn check_kernel_function(
 /// Such a method is ordinary source — not marked `@ nucleum` — but the policy
 /// machinery runs it as device code, so its body must satisfy the same
 /// host-free rules as a kernel body. It has no kernel launch ABI, so the
-/// positional-lane and builtin-name checks are skipped. Returns its direct
-/// callees like `check_kernel_function`; the coordinator reaches these bodies
-/// only through an exact policy reference.
+/// positional-lane and builtin-parameter-name checks are skipped, but raw builtin calls are
+/// still refused. Returns recognized callees like `check_kernel_function`. The eligibility pass
+/// also uses this entry point for ordinary candidates, and the legality coordinator uses it for
+/// supplied helpers; the caller, not this routine, selects which definition to inspect.
 pub(super) fn check_policy_callback(
     env: &Env<'_>,
     sink: &mut Sink,
@@ -94,7 +86,7 @@ pub(super) fn check_policy_callback(
     walk_kernel_body(env, sink, function, span, false)
 }
 
-/// Run the device-body rules over `function` and collect the kernels it calls.
+/// Run signature/body rules and collect recognized device callees, without parameter defaults.
 /// Policy callbacks pass `check_lane_abi: false`: they share the body, type and
 /// effect checks but not the kernel launch ABI. A function without a body (a
 /// signature-only surface) has only its signature checked.
@@ -127,11 +119,10 @@ fn walk_kernel_body(
 /// The block is kernel code by definition, but it is not a function: no
 /// signature and no lane ABI apply, so the walk starts at the statements
 /// directly. In region mode an imported-namespace callee must be a public
-/// kernel (the call is a launch), while a local kernel callee composes into
-/// the region exactly as a kernel-to-kernel call does, and fragments are not
-/// callable. Call facts gathered by the walk are dropped on purpose: a region
-/// is not a kernel and contributes no edges to the kernel call graph; launch
-/// counting is the device-region pass's own scan.
+/// kernel (the call is a launch), while local kernel/helper calls use the same membership
+/// check as function bodies. The local check does not distinguish entry and fragment roles;
+/// namespace fragment contracts are refused in region mode. Call facts are dropped because a
+/// region contributes no kernel-graph root; launch counting is the device-region pass's own scan.
 pub(super) fn check_region_body(
     env: &Env<'_>,
     sink: &mut Sink,
@@ -206,9 +197,8 @@ struct KernelWalk<'a, 'e> {
     /// Callback candidates use device body rules but have no kernel launch
     /// ABI, so positional-lane and builtin-name checks do not apply.
     check_lane_abi: bool,
-    /// The walk covers a `fac machina` region (host code that is checked as
-    /// kernel code): an imported callee must be a launchable public kernel,
-    /// and fragments are not callable.
+    /// The walk covers a `fac machina` region: namespace contracts must describe public entry
+    /// kernels. Local calls retain the ordinary device-body membership check.
     region: bool,
 }
 
@@ -262,8 +252,8 @@ impl KernelWalk<'_, '_> {
     /// another spelling — the name alone selects the builtin in the device
     /// ABI — and is rejected. A positional trailing `u32` of any other name is
     /// still the compiler-bound lane id of the `(inputs…, output, index)`
-    /// kernel ABI in `radix-mir`, so it draws a warning: the call works, but
-    /// the positional form is retired in favor of `filum` loops.
+    /// kernel ABI in `radix-mir`, so this signature heuristic draws a warning recommending `filum`.
+    /// It does not verify that an earlier parameter actually serves as the output.
     fn check_lane_parameters(&mut self, function: &HirFunction) {
         for param in &function.params {
             let name = self.env.interner.resolve(param.name);
@@ -366,16 +356,17 @@ impl KernelWalk<'_, '_> {
             .report(ISSUE_RECOVERY, span, &[("construct", construct)]);
     }
 
-    /// Walk the children of `expr` with value-type checks suppressed.
+    /// Suppress value-type checks, not effect/call checks, while walking children.
+    /// Nesting uses a depth counter so an inner quiet operation cannot re-enable outer checks.
     fn walk_quiet(&mut self, expr: &HirExpression) {
         self.quiet += 1;
         walk_expr(self, expr);
         self.quiet -= 1;
     }
 
-    /// Classify one call in a device body: a path callee is either the raw
-    /// lane id (a thread-id builtin), a kernel (recorded as a callee edge), a
-    /// host function (refused), or something this walk leaves to other rules.
+    /// Classify path calls as raw builtins, local kernels/proven helpers, or local host functions.
+    /// Other path IDs are left to closure/import checks elsewhere and add no edge here.
+    /// Non-path calls must be recognized namespace fields or are refused as dynamic dispatch.
     fn check_call(&mut self, expr: &HirExpression, callee: &HirExpression) {
         let HirExpressionKind::Path(def_id) = &callee.kind else {
             let namespace_member = match &callee.kind {
@@ -419,9 +410,9 @@ impl KernelWalk<'_, '_> {
     ///
     /// The imported `@ nucleum` contract carried by the resolver's
     /// file-interface table decides the member's device role. Outside a
-    /// region (a kernel or policy-callback body) a kernel or fragment member
-    /// is callable: composition inlines the callee's device body, which the
-    /// contract's body channel supplies. In a region the call site is a
+    /// region (a kernel or policy-callback body) a kernel or fragment role is accepted here.
+    /// Body availability and composition are checked elsewhere; this routine does not load or
+    /// validate the imported body. In a region the call site is a
     /// launch, so only a public kernel is accepted: a private kernel is
     /// refused as a private host call, and a fragment is not a launchable
     /// stage at all. A member with no device contract is a host call.
@@ -512,7 +503,7 @@ impl KernelWalk<'_, '_> {
     }
 
     /// Refuse a call to a named definition that is not a kernel: a device body
-    /// may call kernels and approved intrinsics only.
+    /// may call kernels, independently proven helpers, and approved intrinsics.
     fn not_a_kernel(&mut self, span: Span, callee: DefId) {
         let name = callee_name(self.env, callee);
         self.sink.report(
@@ -609,9 +600,8 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.recovery(expr.span, "capta");
                 walk_expr(self, expr);
             }
-            // `call ⊥ default` and `n ↦ T ⊥ default` select a value and
-            // never unwind — a device lowers them as compare-plus-select —
-            // and they install no handler, so they are not recovery.
+            // Default-value selection installs no recovery boundary in this HIR form, so
+            // inspect its children without reporting the handler-installation issue.
             HirExpressionKind::CallDefault { .. } => walk_expr(self, expr),
             // The payload of a throw, panic or assertion is diagnostic text,
             // not a stored device value (a kernel's only error channel is
@@ -628,9 +618,9 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.visit_expr(receiver);
                 self.walk_args(args);
             }
-            // Only an array literal allocates. A text literal is a
-            // compile-time constant (a swizzle selector, an error message);
-            // where it becomes a value its declared type is checked.
+            // This branch explicitly checks array value types, including inferred unbounded
+            // arrays. Other expression kinds are not given a blanket `check_value` call here;
+            // parameter, return, and local types are checked at their own sites.
             HirExpressionKind::Array(_) => {
                 self.check_value(expr);
                 walk_expr(self, expr);
@@ -652,6 +642,7 @@ impl KernelWalk<'_, '_> {
         self.walk_args(args);
     }
 
+    /// Arguments remain executable expressions even when their enclosing callee is refused.
     fn walk_args(&mut self, args: &[HirCallArg]) {
         for arg in args {
             self.visit_expr(&arg.expr);

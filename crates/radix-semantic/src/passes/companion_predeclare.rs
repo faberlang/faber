@@ -7,19 +7,17 @@
 //! identities, and `companion_signature` attaches types after HIR lowering.
 //!
 //! Companion IDs use the high-bit namespace (`0x8000_0000 | index`) shared with
-//! `RadixLaneMetadata`; they are local semantic identities, not persistent source IDs. The primal
-//! must already be visible in the resolver's current scope; an absent primal is silently skipped.
-//! Annotation-parser findings are discarded here so the later metadata collection owns those
-//! diagnostics.
+//! `RadixLaneMetadata`; they are local semantic identities, not persistent source IDs. Allocation
+//! starts at index zero on each call, without consulting the resolver's ordinary-ID allocator.
+//! Callers must keep the synthetic range unused and indices below `0x7fff_ffff` (which would encode
+//! `DefId::INVALID`); the wrapping counter neither checks collisions by ID nor rejects exhaustion.
+//! The primal name must already be visible; an absent name is silently skipped, without checking
+//! its symbol kind.
 //!
-//! INVARIANTS
-//! ==========
-//! - Companion `DefId`s use the `0x8000_0000` high-bit scheme shared with
-//!   `RadixLaneMetadata::allocate_companion_def_id`.
-//! - Only functions that carry **both** `@ radix lane "air"` and
-//!   `@ radix backward "name"` are pre-registered.
-//! - This pass does **not** emit diagnostics for malformed `@ radix`
-//!   annotations — `radix_lane::collect` owns all error reporting for those.
+//! Annotation-parser findings are discarded so `radix_lane::collect` owns their diagnostics. Name
+//! insertion failures accumulate as structured errors with default spans. Successful insertions
+//! remain in the resolver even on failure, but the partial side table is not returned. There is no
+//! rollback, file access, process execution, or body generation.
 
 use crate::radix_lane;
 use crate::{Resolver, SemanticError, SemanticErrorKind, Symbol, SymbolKind};
@@ -37,9 +35,10 @@ pub struct CompanionPredeclarations {
     /// Successfully registered companion names mapped to their synthetic function identities.
     /// An empty map means no companion name was registered, not that annotations were validated.
     pub by_name: FxHashMap<LexSymbol, DefId>,
-    /// Highest attempted allocation index, before the high-bit tag, or zero for an empty batch.
-    /// The consumer seeds its next index with this value plus one; failed name insertions still
-    /// consume an index. This is not a count of entries in `by_name`.
+    /// On an unexhausted allocation range, the highest attempted index before the high-bit tag;
+    /// zero also represents an empty batch. The consumer seeds its next index with this value plus
+    /// one, so an empty batch still seeds index one. This is not a count of entries in `by_name`.
+    /// Failed name insertions consume indices, though an error prevents returning the table.
     pub max_companion_index: u32,
 }
 
@@ -55,11 +54,17 @@ pub struct CompanionPredeclarations {
 ///
 /// # Errors
 ///
-/// Returns `DefinitionDuplicate` findings with issue `companion_name_collision` for names already
-/// defined in the current scope. Earlier successful insertions remain in `resolver`, but no partial
+/// Returns `DefinitionDuplicate` findings with issue `companion_name_collision` when resolver
+/// insertion refuses a name in the current scope. The resolver's function-over-locale-type-alias
+/// exception still applies. Earlier successful insertions remain in `resolver`, but no partial
 /// table is returned. Annotation-parser findings are ignored here; `radix_lane::collect` reports
 /// them. A parsed lane/backward pair may therefore be registered before later validation rejects
-/// it.
+/// it. Allocation does not advance the resolver's ordinary definition counter.
+///
+/// # Panics
+///
+/// May panic when annotation parsing or collision reporting resolves a symbol outside `interner`.
+/// The caller must supply symbols from this analysis; this is not source-error recovery.
 pub fn predeclare(
     program: &Program,
     resolver: &mut Resolver,
@@ -97,8 +102,9 @@ pub fn predeclare(
             continue;
         }
 
-        // The primal function was registered during `passes::collect` — its
-        // DefId must be in scope.
+        // This is only a name-availability guard, not a second validation of the primal's kind.
+        // Normal callers already collected the function in this scope; diagnostics for a bad
+        // declaration remain with collection/resolution.
         let Some(_primal_def_id) = resolver.lookup(decl.name.name) else {
             // Should not happen: collect already registered this name.
             continue;

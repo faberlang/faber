@@ -5,6 +5,9 @@
 //! the matching type arena and interner, and the complete `json_structs` set.
 //! Nested genera are accepted by identity, not recursively expanded, so forward
 //! references and recursive nominal declarations do not depend on check order.
+//! Membership marks a declaration for JSON use; it does not certify that its
+//! fields passed validation. Each local declaration is checked independently,
+//! and imported declarations are not revalidated by this module.
 //!
 //! Checks append `AnnotationInvalid` diagnostics without changing HIR or the
 //! JSON identity set; type resolution may compress checker substitutions.
@@ -19,6 +22,8 @@
 use super::*;
 use radix_hir::{HirAnnotation, HirAnnotationValue, HirExpressionKind, HirField, HirLiteral};
 
+// Declaration eligibility, field representation, and naming failures stay distinct
+// so diagnostics can explain which part of the JSON contract was refused.
 const ISSUE_JSON_ANNOTATION_UNSUPPORTED_SITE: &str = "json_annotation_unsupported_site";
 const ISSUE_JSON_FIELD_ANNOTATION_OUTSIDE_JSON_GENUS: &str =
     "json_field_annotation_outside_json_genus";
@@ -74,8 +79,11 @@ impl TypeChecker<'_> {
     /// own annotation errors first.
     ///
     /// Errors accumulate at field or annotation spans without removing the
-    /// declaration. Names fall back to authored field names when no valid rename
-    /// is returned, so an invalid rename can also expose a duplicate name.
+    /// declaration or withdrawing its JSON identity. Static fields are refused
+    /// before value-type and collision checks and do not enter the name table.
+    /// Names fall back to authored field names when no valid rename is returned,
+    /// so an invalid rename can also expose a duplicate name. This does not check
+    /// field defaults or generate serialization metadata; `item.rs` checks defaults.
     pub fn check_json_struct_contract(&mut self, def_id: DefId, strukt: &HirStruct) {
         let is_json = self.json_structs.contains(&def_id);
         let mut output_names = FxHashMap::default();
@@ -131,6 +139,8 @@ impl TypeChecker<'_> {
     /// map keys must resolve to bare `textus`. Nominal leaves require membership
     /// in `json_structs`, leaving their own fields to declaration checking.
     /// `Error` and `Infer` leaves deliberately produce no additional diagnostic.
+    /// References, applied generic nominals, bounded strings, and collection
+    /// kinds not matched below are refused rather than inferred to be JSON-safe.
     fn check_json_safe_type(&mut self, ty: TypeId, span: radix_lexer::Span) {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
@@ -185,8 +195,9 @@ impl TypeChecker<'_> {
     /// Admit a union only when exactly one non-`nihil` constituent remains.
     ///
     /// This accepts the nullable-union subset without requiring a null member
-    /// to be present. The survivor must independently satisfy the JSON field
-    /// rules; arbitrary tagged alternatives have no representation admitted here.
+    /// to be present. Entries are counted, not deduplicated or recursively
+    /// flattened; the survivor must independently satisfy the JSON field rules.
+    /// Arbitrary tagged alternatives have no representation admitted here.
     fn check_json_union(&mut self, members: Vec<TypeId>, span: radix_lexer::Span) {
         let nihil = self.types.primitive(Primitive::Nihil);
         let mut non_nil = Vec::new();
@@ -213,6 +224,8 @@ impl TypeChecker<'_> {
     /// `None` means absent or invalid, not necessarily undiagnosed: malformed
     /// options append diagnostics here. Only the first matching annotation is
     /// inspected, and the returned symbol belongs to the current interner.
+    /// The stored string is used as the output name, without constant evaluation
+    /// or additional normalization. Invalid annotations do not hide later fields.
     fn json_field_nomen(&mut self, field: &HirField) -> Option<Symbol> {
         let annotation = field
             .annotations

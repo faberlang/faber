@@ -1,30 +1,30 @@
-//! Placement execution contract for multi-host device placements.
+//! Host interface for copying, dispatching, and observing placement buffers.
 //!
-//! The [`PlacementHost`] trait is the canonical Rust definition of the
-//! placement execution contract. Every host runtime must implement these
-//! four operations — `copy_in`, `dispatch`, `sync`, `readback` — with
-//! identical ordering guarantees and error semantics, so a placement
-//! consumer can drive any host through the same calls. The per-method docs
-//! state the ordering constraints; `sync` is an optional device-side barrier,
-//! not a mandatory step between dispatch and readback.
+//! This module owns the ordering/error vocabulary, not buffer allocation, kernel compilation,
+//! binding reflection, or a device queue. `crate::device_program` describes planned launches;
+//! a host-specific consumer supplies the resources and implements [`PlacementHost`]. Resource
+//! compatibility is a caller/implementation contract: the associated types alone do not prove
+//! that buffers, bindings, and kernels belong to one host or have matching layouts.
 //!
-//! The trait is host-agnostic: it names the operations every host provides
-//! without referencing any specific backend, runtime, or hardware target.
-//! The in-tree LLVM host runtime implements it, and its compliance test pins
-//! that implementation against this definition.
-//!
-//! Boundary and failure policy: the trait moves data only between its
-//! associated buffer, kernel, and binding types and performs no I/O of its
-//! own — an implementation owns the device queues behind them. Every
-//! operation is fallible ([`PlacementError`]); placement is failable, not
-//! fatal, and the caller decides whether an error is recoverable.
+//! Calls borrow existing resources and return [`PlacementError`] on failure. No method has a
+//! default implementation; this file performs no copies, launches, I/O, or diagnostics itself.
+//! Implementations own those effects and must preserve copy-in/dispatch/readback ordering.
+//! [`PlacementHost::sync`] is a device-local barrier, not a prerequisite for host readback:
+//! readback itself waits for completion. The trait defines no rollback or automatic retry on
+//! error, and implementing it is not evidence of physical device execution.
 
 /// Placement execution contract: every host must implement these four
-/// operations with identical ordering guarantees and error semantics.
+/// operations with the ordering guarantees and error categories below.
 ///
-/// The contract is host-agnostic — it does not reference any specific
-/// backend, runtime, or hardware target. Hosts implement the trait; the
-/// trait does not know about host details.
+/// Allocation, compilation, and resource ownership are implementation-specific. Callers must
+/// use compatible resources from the intended host, with binding slots, layouts, and access
+/// modes matching the kernel signature. An empty binding slice is meaningful only for a
+/// kernel requiring no bindings; an empty buffer is not an absent-resource sentinel.
+///
+/// Implementations must not retain borrowed Rust references beyond a call. Deferred work must
+/// instead retain its own valid resources and satisfy the documented visibility guarantees.
+/// `Err` does not promise unchanged buffers: in particular, a failed dispatch can have written
+/// partial output. Recovery/recreation policy belongs to the caller and host implementation.
 ///
 /// # Associated types
 ///
@@ -37,16 +37,20 @@
 /// | `CompiledKernel`   | A kernel that has been compiled and is ready to run |
 /// | `BufferBinding`    | A binding from a buffer slot to a concrete buffer   |
 pub trait PlacementHost {
-    /// The type modeling host-accessible buffers.
+    /// Host-accessible storage, including the implementation's size/type description.
+    /// Its contents are the source of `copy_in` and destination of `readback`.
     type HostBuffer;
 
-    /// The type modeling device-accessible buffers.
+    /// Storage accessible to the execution device; it need not use a separate address space.
+    /// Allocation and lifetime management are outside this trait.
     type DeviceBuffer;
 
-    /// The type modeling a compiled, dispatchable kernel.
+    /// Kernel reference and signature information used for dispatch.
+    /// Compilation is external to this trait; an unresolved reference may yield `KernelNotFound`.
     type CompiledKernel;
 
-    /// The type modeling a buffer-to-slot binding for kernel dispatch.
+    /// A concrete buffer and the kernel slot/access description that binds it.
+    /// The host must be able to access writable outputs through a mutable binding borrow.
     type BufferBinding;
 
     /// Copy data from a host buffer to a device buffer.
@@ -88,9 +92,11 @@ pub trait PlacementHost {
     ///
     /// # Preconditions
     ///
-    /// * All input buffers referenced by `bindings` have been copied in via
-    ///   [`copy_in`](Self::copy_in).
+    /// * All input buffers referenced by `bindings` have been initialized by
+    ///   [`copy_in`](Self::copy_in) before use.
     /// * `kernel` has been compiled and is ready to execute.
+    /// * Bindings cover the required slots with compatible sizes, element layouts,
+    ///   and access modes; output buffers remain valid for the operation.
     ///
     /// # Postconditions
     ///
@@ -110,7 +116,7 @@ pub trait PlacementHost {
     /// * [`PlacementError::BindingMismatch`] if `bindings` do not match the
     ///   compiled kernel's signature.
     /// * [`PlacementError::RuntimeFailure`] if the kernel reports a
-    ///   runtime execution failure.
+    ///   runtime execution failure. Output buffers may already be partially modified.
     /// * [`PlacementError::DeviceLost`] if the device is no longer available.
     fn dispatch(
         &mut self,
@@ -124,8 +130,8 @@ pub trait PlacementHost {
     ///
     /// * `device_buffer` holds post-kernel data (or data written by another
     ///   device-side writer).
-    /// * `host_buffer` has capacity at least equal to the device buffer's
-    ///   size.
+    /// * `host_buffer` is materialized with a logical size and element layout matching
+    ///   `device_buffer`. Spare allocation capacity alone does not establish a size match.
     ///
     /// # Postconditions
     ///
@@ -135,8 +141,8 @@ pub trait PlacementHost {
     /// # Ordering
     ///
     /// Implicitly waits for device-side completion before making data
-    /// visible to the host. This is a data-moving operation, not merely an
-    /// ordering barrier.
+    /// visible to the host; a separate [`sync`](Self::sync) is not required.
+    /// This is a data-moving operation, not merely an ordering barrier.
     ///
     /// # Errors
     ///
@@ -153,7 +159,8 @@ pub trait PlacementHost {
     ///
     /// # Preconditions
     ///
-    /// * All prior queue submissions for the device's work are complete.
+    /// * Prior work to be ordered has already been submitted to this host's device queue.
+    ///   Submission need not mean that the device has finished executing that work.
     ///
     /// # Postconditions
     ///
@@ -178,7 +185,8 @@ pub trait PlacementHost {
 ///
 /// Placement is failable, not fatal: every placement operation returns a
 /// `Result<(), PlacementError>`. The caller decides whether an error is
-/// recoverable.
+/// recoverable. The enum carries categories only, not driver messages or retry state;
+/// it implements neither automatic recovery nor rollback of partially completed operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlacementError {
     /// The device was lost or disconnected. No placement operation is valid
@@ -196,12 +204,13 @@ pub enum PlacementError {
     /// compiled kernel's signature (wrong count, wrong types, or wrong
     /// access modes).
     BindingMismatch,
-    /// The kernel reported a runtime execution failure via non-zero status
-    /// code. This is distinct from `BindingMismatch`, which is detected
+    /// The kernel reported a runtime execution failure, for example a nonzero
+    /// status code. This is distinct from `BindingMismatch`, which is detected
     /// before dispatch, and from `KernelNotFound`, which means the kernel
     /// was never compiled. The exact failure reason is host-specific.
     RuntimeFailure,
     /// A sync operation timed out before the barrier was acknowledged.
-    /// Retry with a longer timeout or check device health.
+    /// Timeout configuration and whether retry is safe are host-specific; this
+    /// trait does not expose a timeout parameter or cancel submitted work.
     SyncTimeout,
 }

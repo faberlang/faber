@@ -978,7 +978,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             && self.is_lane_region(expr)
             && let Some(lowered) = self.lower_grid_reduce_store(source, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         self.lower_conversio(source, target, params, recovery, implicit, expr)
     }

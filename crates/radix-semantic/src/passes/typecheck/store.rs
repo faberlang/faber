@@ -1,35 +1,30 @@
-//! Checked stores: every position where a value lands in a typed slot.
+//! Acquisition policy at typed storage boundaries in HIR typechecking.
 //!
-//! Every store position applies the slot's policy. Integer expressions are
-//! typed by the range rule, so a store into a type that contains the
-//! expression's type never fails and needs no node. A store into a narrower
-//! integer slot of the same policy family gets an
-//! **implicit store node** (`Conversio` with `implicit: Some(site)`), carrying
-//! the slot as its target type: a trapping slot traps, a `wrapping` slot
-//! reduces, a `saturating` slot clamps. Crossing policy families still needs
-//! an authored `↦`. An indexed container (`tensor`, `vector`, `matrix`,
-//! `sparsa`) takes its element's scalar store rule, wrapped once against the
-//! slot container.
+//! Declarations, assignments, arguments, returns, fields, and elements call these helpers with
+//! a destination `TypeId` and `StoreSite`. All types, names, spans, and HIR identities must come
+//! from the checker's matching analysis. `check_store_expr` supplies an expected type and a
+//! one-node pending-store marker consumed by `expr.rs`; `check_store_by_type` synthesizes first,
+//! preserving union members; `coerce_store` handles a value already checked. A mere expected
+//! type used to shape an operand is not, by itself, a storage boundary.
 //!
-//! A value known at compile time is checked at compile time: a constant that
-//! certainly traps in a trapping slot is a compile error, a constant in an `=`
-//! position (`generis`, field default, enum member) must fit whatever the
-//! policy, and a constant stored with `←` into a `wrapping` or `saturating`
-//! slot follows the slot's policy (`saturating<u8> w ← 300` is 255).
+//! Constants can be resolved here before ordinary typing. A constant outside a trapping slot,
+//! or outside any integer slot marked compile-time, is diagnosed. Runtime stores may instead
+//! introduce `Conversio { implicit: Some(site), .. }` for numeric narrowing, exact arithmetic
+//! landing in word/decimal/trapping-float cells, and selected native-import scalar conversions.
+//! Compatible indexed containers use their element's narrowing rule with one outer conversion.
+//! Optional-to-plain refusals protect against silent unwraps; general mismatch checking remains
+//! in expression/caller unification. A union with several candidate numeric members provides
+//! no unique implicit target. Open inference slots bind instead of acting as declared cells.
 //!
-//! INVARIANTS
-//! ==========
-//! - Only positions that call [`TypeChecker::check_store_expr`] are stores;
-//!   an expected type passed as a mere hint (operand shaping) never narrows.
-//! - Type-argument positions never come through here: invariance stands.
-//! - A union slot with several numeric members takes no implicit narrowing;
-//!   with exactly one it narrows into that member.
-//!
-//! FAILURE POLICY
-//! ==============
-//! Every refusal is a named diagnostic; the store then takes the slot's type
-//! (or the error type) so checking continues. Beyond rewriting HIR nodes and
-//! quoting the source text for trap messages, this module has no effects.
+//! These helpers may intern types, update inference and the `word_ring` side table, replace
+//! constant HIR, and allocate synthetic expression IDs seeded by `check_program`. An implicit
+//! store preserves the old node as its source and allocates a fresh outer ID. Returned types
+//! describe the store-facing result, which need not equal the child's recorded type. Named
+//! diagnostics accumulate and some refusals recover as the slot type; no return value alone
+//! proves acceptance. `ops.rs` and `integer_range.rs` own arithmetic typing and exact ranges;
+//! `expr.rs` applies the closing store check, and downstream HIR/MIR consumers lower its node.
+//! Source snippets for traps are sliced from already supplied text; this module performs no
+//! file/process I/O or runtime conversion.
 
 // Named issues raised here. Diagnostics are identified by `code` + `issue`;
 // their message text lives in the locale packs.
@@ -42,26 +37,32 @@ use super::*;
 use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_types::numeric_range::IntRange;
 
+/// A known integer cannot inhabit the slot under compile-time/trapping rules.
 const STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
+/// An optional payload would silently unwrap on acquisition into a nonnullable slot.
 const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
+/// A native-import aggregate needs an authored conversion, not implicit scalar trust.
 const IMPORT_CONVERSION_REQUIRED: &str = "import_conversion_required";
 
 /// One store position as the checker sees it: the syntactic kind of slot a
 /// value lands in, plus the facts a trap message or diagnostic needs. Built
 /// incrementally with the `named`/`optional_slot`/`inferred_from`/
-/// `compile_time` builders.
+/// `compile_time` builders. This checker-only record does not prove assignability or perform
+/// a store; `hir_store_site` exports only the diagnostic/runtime provenance needed by HIR.
 #[derive(Clone, Copy)]
 pub(super) struct StoreSite {
     /// The syntactic position: declaration, assignment, call argument,
-    /// return, field, element, and so on. Selects which implicit-store rules
-    /// apply (an `=` position checks constants at compile time; an optional
-    /// slot accepts an optional value).
+    /// return, field, element, and so on. Used by store checks and retained in HIR for trap
+    /// attribution; compile-time and optionality decisions use the separate flags below.
     pub(super) kind: HirStoreKind,
-    /// Name of the receiving binding, field or parameter, when it has one.
+    /// Name of the receiving binding, field or parameter in the checker's interner.
+    /// `None` denotes an unnamed site; it does not mean a missing binding lookup.
     pub(super) slot: Option<Symbol>,
-    /// For an inferred (`_`) slot: the expression its type came from.
+    /// Span of the expression from which a receiving slot's type was inferred.
+    /// `None` means no inference-origin span was supplied; it is independent of `slot`.
     pub(super) inferred_from: Option<radix_lexer::Span>,
-    /// An `=` position states a compile-time fact: a constant must fit.
+    /// Require a known integer constant to fit even for wrapping/saturating policy.
+    /// This flag does not by itself prove that the expression is a compile-time constant.
     pub(super) compile_time: bool,
     /// The receiving slot is a `sponte` parameter or field: it is an optional
     /// target, so an optional value stored into it is not an unwrap.
@@ -69,7 +70,8 @@ pub(super) struct StoreSite {
 }
 
 impl StoreSite {
-    /// A site of `kind` with no name and no flags.
+    /// Construct an unnamed site of `kind`, without an inference origin or policy flags.
+    /// Callers must attach optionality and compile-time posture explicitly when applicable.
     pub(super) fn new(kind: HirStoreKind) -> Self {
         Self {
             kind,
@@ -86,14 +88,16 @@ impl StoreSite {
         self
     }
 
-    /// Mark a `sponte` parameter or field slot, which holds an absent value.
+    /// Set whether the destination is a `sponte` parameter or field accepting absence.
+    /// `false` clears the flag; the slot's type and kind are not changed.
     pub(super) fn optional_slot(mut self, optional: bool) -> Self {
         self.optional_slot = optional;
         self
     }
 
     /// Attach the span of the expression an inferred (`_`) slot's type came
-    /// from, so a later trap can quote it.
+    /// from, so a later trap can quote it. `None` clears any previously attached span;
+    /// extracting source text is deferred until `hir_store_site`.
     pub(super) fn inferred_from(mut self, from: Option<radix_lexer::Span>) -> Self {
         self.inferred_from = from;
         self
@@ -107,7 +111,10 @@ impl StoreSite {
     }
 }
 
-/// The store position of one call argument, named when written `name: value`.
+/// Construct an argument site, named only when written `name: value`.
+///
+/// `None` is a positional argument, not the absence of an argument. This helper sets no
+/// optional-slot flag; call checking attaches that from the chosen parameter's contract.
 pub(super) fn argument_site(name: Option<Symbol>) -> StoreSite {
     let site = StoreSite::new(HirStoreKind::Argument);
     match name {
@@ -127,7 +134,8 @@ pub(super) struct IntSlot {
     /// Exact inclusive bounds the slot holds: the width's full range,
     /// narrowed by a `lo‥hi` cell when the slot is ranged.
     range: IntRange,
-    /// The slot is a ranged cell (`policy<W, lo‥hi>`) narrower than its width.
+    /// Whether the type is a ranged cell (`policy<W, lo‥hi>`), even if its bounds happen
+    /// to equal the carrier's full range. Ranged wrapping cells cannot use word-ring marking.
     pub(super) ranged: bool,
 }
 
@@ -163,8 +171,11 @@ impl TypeChecker<'_> {
     /// `Option(T)` into `T` silently; a store into a plain cell is where that
     /// unwrap would trap far from the source of the optional, so it is a named
     /// error here. Returns `true` when it reported, so the caller skips the
-    /// ordinary assignment unification. A flow-narrowed read, a `vel` result
-    /// and an `x!` unwrap already have the payload type and never reach this.
+    /// ordinary assignment unification. An open slot, a slot accepting `nihil`, or an
+    /// incompatible payload returns `false` so ordinary inference/mismatch checking can run.
+    /// This probe handles the outer `Option` form, not every nullable union representation.
+    /// A flow-narrowed read, a `vel` result, and an `x!` unwrap already have the payload
+    /// type and do not trigger this refusal.
     pub(super) fn reject_optional_into_plain_cell(
         &mut self,
         value_ty: TypeId,
@@ -209,7 +220,14 @@ impl TypeChecker<'_> {
     /// expression check, so exactly the stored node — not its operands — is
     /// seen as landing in a slot when `check_expr_with_expected` applies its
     /// closing store rules. Constants are resolved before that, at compile
-    /// time. A still-open slot (`_`) binds instead of narrowing.
+    /// time. A still-open slot (`_`) binds instead of narrowing, except that an assignment
+    /// uses the ordinary pending-store path. Inferred declarations may still gain a node for
+    /// exact word, decimal, trapping-float, or capped integer arithmetic.
+    ///
+    /// Call before checking `expr`: expression checking is not generally idempotent. There
+    /// must be no outer pending site to preserve; the declared-slot path consumes then clears
+    /// `pending_store`, rather than stacking it. Diagnostics and rewrites are retained on
+    /// failure, and the returned store-facing type can differ from `expr.ty`.
     pub(super) fn check_store_expr(
         &mut self,
         expr: &mut HirExpression,
@@ -255,10 +273,13 @@ impl TypeChecker<'_> {
 
     /// Check `expr` on its own type, then apply the store rule: a constant is
     /// checked at compile time, and a narrower integer slot gets an implicit
-    /// store node. Unlike [`Self::check_store_expr`] the slot is never handed to
+    /// store node. Unlike `check_store_expr`, the slot is never handed to
     /// the expression as an expected type, so the expression keeps its own type
     /// (a thrown or yielded member of a union slot stays the member). Any other
-    /// mismatch is left to the caller's assignment check.
+    /// mismatch is left to the caller's assignment check. An open slot is not bound by this
+    /// method: it only synthesizes the expression. For a declared slot, optional refusal
+    /// returns the slot type after diagnosing; widening into `inf` and native-import scalar
+    /// acquisition are also handled before returning an unchanged synthesized type.
     pub(super) fn check_store_by_type(
         &mut self,
         expr: &mut HirExpression,
@@ -290,9 +311,13 @@ impl TypeChecker<'_> {
         self.check_expr(expr)
     }
 
-    /// Land an already-checked value of type `ty` in `slot_ty`: an implicit
-    /// store node when the slot is a narrower integer of the same policy
-    /// family, otherwise the ordinary assignment unification.
+    /// Apply numeric/import acquisition to an already-checked value, then fall back to unification.
+    ///
+    /// `ty` is the expression's synthesized type and `slot_ty` its destination in this table.
+    /// A selected implicit target rewrites the expression and returns that target; a handled
+    /// import case can return the destination without a node. Otherwise `unify_expected`
+    /// decides compatibility and recovery. This does not recheck constants or optional-to-plain
+    /// acquisition: callers own compile-time constant handling and the optional refusal.
     pub(super) fn coerce_store(
         &mut self,
         expr: &mut HirExpression,
@@ -312,11 +337,11 @@ impl TypeChecker<'_> {
     /// The scalar door for target-native imports: an `ignotum`
     /// value observed at a scalar cell converts with implicit syntax but forced
     /// semantics, so the store wraps an implicit node carrying the coercion the
-    /// emitter lowers for the target. Only values arriving through a trusted
-    /// import are admitted, and this opens integer, float, text and bool
-    /// scalar cells plus a `T ∪ none` cell over one of them: the null bridges
-    /// verbatim, and an aggregate slot stays refused by the ordinary
-    /// unification.
+    /// consumer lowers for the target. The gate here is analysis-wide: `trusted_imports`
+    /// must be nonempty and the value must type as `ignotum`; this helper does not inspect
+    /// the expression's own import provenance. Integer, float, text and bool scalar slots
+    /// get nodes. The nullable-scalar branch returns the destination without a node; an
+    /// aggregate is diagnosed by name. `None` leaves ordinary unification responsible.
     fn import_store_door(
         &mut self,
         expr: &mut HirExpression,
@@ -414,9 +439,11 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Whether `slot` is a `T ∪ none` cell whose single non-`nihil` member is
-    /// one of the scalar cells the door admits: only then does a foreign null
-    /// bridge into it. An aggregate member stays refused.
+    /// Recognize an option or union with exactly one non-`nihil` member admitted as a scalar.
+    ///
+    /// This excludes aggregates but does not require a union to contain an explicit `nihil`
+    /// member. The caller uses `true` to accept the destination without a conversion node;
+    /// it is a type-shape predicate, not a runtime null check.
     fn bridges_nullable_scalar_slot(&self, slot: TypeId) -> bool {
         let peel = |ty: TypeId| {
             let ty = self.peel_nominal_aliases(ty);
@@ -467,10 +494,11 @@ impl TypeChecker<'_> {
 
     /// The `wrapping` or `saturating` word whose arithmetic `expr` is, if any:
     /// the first word leaf of a `+ - * / % ∧ ∨ ⊻ ⇐ ⇒` / unary `-` `¬` tree. Such
-    /// an expression computes exactly, so its type is the range rule's plain
-    /// integer type; the word is what a store or an inferred slot reduces or
-    /// clamps it back into — there is no per-operation reduction, only one at
-    /// the store.
+    /// arithmetic normally uses the range rule's plain integer type; the origin word
+    /// identifies the cell a declared or inferred slot reduces/clamps it back into.
+    /// `mark_word_ring` can retain word typing for modular subtrees whose early reduction
+    /// is equivalent to reduction at acquisition. `None` means no origin was found, not a
+    /// type error; callers must separately check operand-family agreement.
     pub(super) fn word_origin(&self, expr: &HirExpression) -> Option<TypeId> {
         if let Some((word, slot)) = expr.ty.and_then(|ty| self.store_int_slot(ty))
             && matches!(slot.family, IntFamily::Saturating | IntFamily::Modular)
@@ -657,18 +685,21 @@ impl TypeChecker<'_> {
         self.decimal_slot_type(slot_ty)
     }
 
-    /// Mark the ring operators of an expression stored into a `wrapping<W>`
-    /// slot: `+ - * ⇐ ∧ ∨ ⊻`, unary `- ¬`, and the operators reached through
-    /// them. Reducing modulo 2^W once at the store equals reducing every step
-    /// for these, so such a tree may keep its per-operation word arithmetic;
-    /// the left operand of `⇒`, `/` and `%` is observable and stays exact
-    /// (numeric-model §8). A shift count joins the ring so it keeps its word.
+    /// Mark operators eligible for word arithmetic under a `wrapping<W>` acquisition.
+    ///
+    /// Modular reduction commutes with addition, subtraction, multiplication, left shift
+    /// at a fixed count, bitwise operators, negation, and complement, so those trees may
+    /// retain word arithmetic.
+    /// Division, remainder, and a right shift's value can observe bits lost by early reduction
+    /// and are not traversed as ring values. Shift-count subtrees are still traversed.
+    /// Marks use HIR IDs; call before expression rewrites change those identities. Only an
+    /// unranged modular destination gets marks; all other targets leave the table unchanged.
     pub(super) fn mark_word_ring(&mut self, expr: &HirExpression, slot_ty: TypeId) {
         let Some((word, slot)) = self.store_int_target(slot_ty) else {
             return;
         };
-        // A ranged ring is not a power of two, so a per-step reduction at the
-        // width would not equal one reduction into the range: it stays exact.
+        // A ranged slot need not span a power of two, and carrier-width reduction need
+        // not equal reduction into its declared interval. Keep all ranged slots exact.
         if slot.family == IntFamily::Modular && !slot.ranged {
             self.mark_word_ring_node(expr, word);
         }
@@ -676,8 +707,9 @@ impl TypeChecker<'_> {
 
     /// Recursion of `mark_word_ring`: record `expr`'s first operand (and
     /// constant leaves) against `word` while walking only the operators whose
-    /// per-step reduction is unobservable. `Shr` walks only its right operand
-    /// (the value), and a shift count on the left of `Shl` joins the ring.
+    /// per-step reduction is unobservable. `Shl` walks both operands; `Shr` leaves its left
+    /// (value) operand exact and walks only its right (count) subtree. Division and remainder
+    /// stop traversal entirely, so their value intermediates are not marked by this walk.
     fn mark_word_ring_node(&mut self, expr: &HirExpression, word: TypeId) {
         use radix_hir::{HirBinOp, HirUnOp};
         match &expr.kind {
@@ -754,10 +786,12 @@ impl TypeChecker<'_> {
             .then_some(dst_ty)
     }
 
-    /// An inferred slot (`_`, or no annotation) initialised from `saturating`
-    /// arithmetic keeps the word: the slot is `saturating<W>` and the exact
-    /// value clamps at the declaration — `saturating` keeps its width. Any
-    /// other initialiser keeps its own type.
+    /// Preserve the acquisition policy of an unannotated or `_` slot's arithmetic origin.
+    ///
+    /// Decimal intermediates acquire a rounding node; wrapping/saturating arithmetic returns
+    /// to its origin word; trapping-float arithmetic returns to its cell; plain capped `i64`
+    /// arithmetic still gets a range check. Otherwise the initializer keeps its own type.
+    /// Call after synthesis with `ty` from the same expression; a selected policy rewrites HIR.
     pub(super) fn word_inferred_slot(
         &mut self,
         init: &mut HirExpression,
@@ -962,7 +996,7 @@ impl TypeChecker<'_> {
     }
 
     /// The type of arithmetic whose operands both come from one `trapping<W>`
-    /// cell (agreement is checked by [`Self::trapping_float_operands_agree`]):
+    /// cell (agreement is checked by `trapping_float_operands_agree`):
     /// the bare float `W`, whichever operand is the leaf cell and whichever is
     /// already bare arithmetic over it. `None` when an operand has no cell.
     pub(super) fn trapping_float_join(
@@ -1029,7 +1063,8 @@ impl TypeChecker<'_> {
         (plain_i64(src) && plain_i64(dst) && self.exceeds_i64(expr, ty)).then_some(dst_ty)
     }
 
-    /// Whether a slot type is declared (no open inference variable at the top).
+    /// Whether the resolved slot has neither an outer inference hole nor an infer-union hole.
+    /// Nested holes do not make this predicate false; this is not a fully-concrete-type proof.
     pub(super) fn is_declared_slot(&self, slot_ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(slot_ty);
         !self.is_infer(resolved) && self.infer_union_var_of(resolved).is_none()
@@ -1085,7 +1120,10 @@ impl TypeChecker<'_> {
     }
 
     /// The type a narrowing store lands in, when a value of type `ty` needs an
-    /// implicit store node to reach `slot_ty`.
+    /// implicit store node to reach `slot_ty`. `None` leaves general assignment checking to
+    /// the caller; it does not prove the value fits. Bounded integers require the same policy
+    /// family and a non-assignable destination; `inf` narrows only to a plain trapping slot.
+    /// Indexed containers must match kind and shape before their elements can narrow.
     pub(super) fn store_narrowing_target(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
         if self.is_inf_type(ty) {
             // An `inf` value into a bounded trapping slot is the
@@ -1143,9 +1181,11 @@ impl TypeChecker<'_> {
 
     /// Compile-time half of the store rule for a constant in an integer slot.
     ///
-    /// `None` means the constant fits (or the slot is not an integer) and the
-    /// ordinary path runs. Otherwise the store is resolved here: a compile
-    /// error, or an implicit store node that reduces or clamps.
+    /// `None` declines to the ordinary path: no exact value/unique integer target, a fitting
+    /// constant not needing a fold, or a big literal whose literal checker owns the refusal.
+    /// `Some` means this store was handled, not necessarily accepted: it may carry a diagnostic,
+    /// an implicit node, or a folded literal typed as the slot. A compile-time site always
+    /// rejects an out-of-range constant instead of applying wrapping/saturating policy.
     fn constant_store(
         &mut self,
         expr: &mut HirExpression,
@@ -1197,8 +1237,12 @@ impl TypeChecker<'_> {
         Some(self.wrap_implicit_store(expr, ty, slot_int_ty, site))
     }
 
-    /// The exact value a `wrapping` slot reduces to, or a `saturating` slot
-    /// clamps to, for a constant of any size.
+    /// Apply a word slot's inclusive range policy to an arbitrary-precision constant.
+    ///
+    /// Call only with a bounded wrapping or saturating slot from `store_int_target`.
+    /// Saturation clamps to either endpoint; wrapping uses a nonnegative remainder of
+    /// `value - lo` modulo the range length, so negative values and signed ranges work too.
+    /// Valid integer carriers have at most 64-bit ranges, whose length fits in `i128`.
     fn apply_slot_policy(value: &radix_types::Magnus, slot: IntSlot) -> i128 {
         use radix_types::Magnus;
         let (lo, hi) = slot.range;
@@ -1244,6 +1288,10 @@ impl TypeChecker<'_> {
     }
 
     /// Replace a constant expression by the literal of `value`, typed as the slot.
+    ///
+    /// `None` means its unsigned magnitude cannot be represented by the HIR `u64` literal;
+    /// the expression is then unchanged. On success the outer ID and span survive, while
+    /// a negative value receives a fresh inner literal ID. `Some(slot_ty)` records handling.
     fn rewrite_as_slot_literal(
         &mut self,
         expr: &mut HirExpression,
@@ -1273,7 +1321,10 @@ impl TypeChecker<'_> {
 
     /// The HIR record of a store position, quoting the inferring expression
     /// when the analysis has the source text, so a trap at the store can name
-    /// the expression the slot's type came from.
+    /// the expression the slot's type came from. No source, no origin, or an invalid byte
+    /// slice yields `inferred_text: None`, while retaining the origin span. Available text is
+    /// whitespace-normalized and limited to 80 characters including an ellipsis. Checker-only
+    /// compile-time/optional flags are not copied into the HIR provenance record.
     pub(super) fn hir_store_site(&self, site: StoreSite) -> HirStoreSite {
         let inferred_text = site.inferred_from.and_then(|from| {
             let text = self
@@ -1302,7 +1353,12 @@ impl TypeChecker<'_> {
     /// span), the node itself gets a fresh id and the target type, and the
     /// site is lowered into the `HirStoreSite` the emitted trap carries.
     /// Returns `target`. The source expression's own type is resolved first,
-    /// so the node never captures an open inference variable.
+    /// so the node stores its current resolved type rather than the supplied hole ID when
+    /// that hole has a substitution. This is not full canonicalization: unresolved/nested holes
+    /// still depend on finalization. The caller must supply an already-checked source, a target
+    /// from this table, and seeded synthetic-ID space; this helper does not validate conversion
+    /// legality. Parameters/recovery/route are empty because this is an implicit acquisition,
+    /// not an authored conversion. It emits no diagnostic by itself.
     pub(super) fn wrap_implicit_store(
         &mut self,
         expr: &mut HirExpression,

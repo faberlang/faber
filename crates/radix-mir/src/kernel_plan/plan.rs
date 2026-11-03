@@ -1,27 +1,27 @@
-//! Backend-neutral data model for collection-kernel bodies and collective scratch layouts.
+//! Backend-neutral recipe data, extent classes, and collective scratch layouts for MIR kernels.
 //!
 //! The ABI contract owns resource counts and launch geometry; these plans add exact operand
 //! extents, shared-memory layouts, barrier phases, and operation-specific facts. `build.rs`
 //! constructs them from coherent MIR functions, kernel signatures, and validation metadata.
 //! `packed.rs` owns packed layout admission; `device_program/constructor.rs` also constructs lane
 //! and grid-reduction plans, and `device_program_plans/subchain_resolution.rs` constructs
-//! prefix-scan plans. Target syntax, resource binding, and execution are deliberately not owned
-//! here.
+//! prefix-scan plans. Target syntax, actual scratch allocation, resource binding, and execution
+//! deliberately live elsewhere.
 //!
-//! All fields are public data, not proof tokens: constructing or cloning a plan does not validate
-//! it. Call `CollectionKernelPlan::validate` before consumption, and retain the matching kernel
-//! signature and MIR context for facts not carried here. Static checks in `validate.rs` cover only
-//! selected structural obligations, not arbitrary kernel code or target limits. Resource indices
-//! are local to binding-ordered storage buffers of the accompanying kernel signature; they are not
-//! persistent IDs. Runtime dimensions require launch-bound shape resources rather than interpreting
-//! a zero placeholder as a real extent.
+//! Public fields are data, not proof tokens: constructing or cloning a plan does not validate it.
+//! Call [`CollectionKernelPlan::validate`] before consumption, and retain the matching kernel
+//! signature and MIR context for facts not carried here. Its checks in `validate.rs` and
+//! `build.rs` establish selected structural obligations, not arbitrary MIR validity or target
+//! limits. Resource indices are ordinals among storage buffers in signature binding order, not
+//! binding numbers or persistent IDs. Captured term-body identities retain their originating MIR
+//! context. Runtime dimensions require call-site shapes, not a numeric-zero default.
 //!
-//! This module performs no I/O, emits no diagnostics, and launches no processes. Admission helpers
-//! return `None` when their optimization is inapplicable; checked size helpers also use `None` for
-//! overflow. `device_program_plans/launch.rs` describes downstream launch facts, and
-//! `device_program/launch_geometry.rs` binds call-site shapes to launch stages. Collective recipes
-//! carry shared-memory algorithms; native lane collectives are implementation choices, not new MIR
-//! semantics or evidence that a particular backend can execute a recipe.
+//! These helpers only construct/read in-memory data: no I/O, diagnostics, or process/device
+//! launches occur. Admission returns `None` when an optimization is inapplicable; checked size
+//! helpers also use `None` for overflow. Arithmetic that is not checked has a caller bound
+//! documented on its API. Continue at `device_program_plans/launch.rs` for downstream launch
+//! facts and `device_program/launch_geometry.rs` for call-site shape binding. A represented
+//! recipe or fast-path class is not evidence that a backend implements it.
 
 use crate::MirScalarLayout;
 #[allow(unused_imports)] // intra-doc links only; the plan pass lives in build.rs
@@ -82,7 +82,7 @@ pub enum CollectionKernelPlan {
     AxisReduction(AxisReductionPlan),
     /// Numerically stable last-axis softmax, optionally batched and masked; see [`RowSoftmaxPlan`].
     RowSoftmax(RowSoftmaxPlan),
-    /// Row mean/variance normalization with explicit affine operands; see
+    /// Row mean/variance normalization with epsilon and optional affine operands; see
     /// [`LayerNormalizationPlan`].
     LayerNormalization(LayerNormalizationPlan),
     /// Select table rows by an id vector, producing `[id_count, table_cols]`; see [`GatherPlan`].
@@ -110,12 +110,28 @@ pub enum CollectionKernelPlan {
     /// Declared distributed sum with captured term-body MIR and coordinate binders. Its
     /// shared-memory tree is the portable fallback; see [`DistributedSumPlan`].
     DistributedSum(DistributedSumPlan),
-    /// One thread per element of an explicit source resource's call-site shape.
+    /// One thread per element of an explicit source resource's call-site shape, unless a nested
+    /// cooperative reduction replaces that launch (see `nested_workgroup`).
     ///
-    /// `source_resource` indexes storage buffers in binding order in the matching signature, not
-    /// the first read buffer by convention. `rank` is that source's axis count. The generic 1D
-    /// launch covers the product of its bound extents; the body carries a `Lane` builtin parameter.
-    LaneGrid { source_resource: usize, rank: u8 },
+    /// The generic 1D launch covers the product of the source's bound extents; the body carries a
+    /// `Lane` builtin parameter. Construction requires a positive rank and a written tensor;
+    /// static plan validation does not recheck either fact.
+    ///
+    /// - `source_resource`: source ordinal among storage buffers in signature binding order,
+    ///   not the first read buffer by convention and not the numeric binding itself.
+    /// - `rank`: number of axes in that source's shape, checked against the call-site shape
+    ///   during launch binding.
+    /// - `nested_workgroup`: lane width of a `filum` reduce nested in the lane region's body.
+    ///   `Some` replaces the one-thread-per-element launch with the nested contract: one
+    ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
+    ///   the reduction's inner extent in chunks of the width. The nested node owns no second
+    ///   stage, launch split, or `Lane` parameter of its own, so the recipe stays in the
+    ///   `LaneGrid` family until a backend emits the cooperative body.
+    LaneGrid {
+        source_resource: usize,
+        rank: u8,
+        nested_workgroup: Option<u32>,
+    },
     /// Sequential kernel with exactly one thread and no `Lane` builtin or over-launch guard. A
     /// tensor written by the body may also be read by that same sequential body.
     SingleLane,
@@ -123,14 +139,17 @@ pub enum CollectionKernelPlan {
     ///
     /// Stage one folds the source into one partial per workgroup and output bucket. Stage two
     /// combines those partials and performs the destination store. The source is the tensor named
-    /// by the MIR reduction node, not an inferred first read buffer.
+    /// by the MIR reduction node, not an inferred first read buffer. Static validation checks
+    /// workgroup width, capacity, and group/slot products; source identity/rank, group extent
+    /// positivity, and summary-layout coherence remain construction/launch obligations.
     GridReduce {
         /// Reduced source tensor index among signature storage buffers in binding order.
         source_resource: usize,
         /// Source tensor axis count, interpreted with that same resource binding.
         rank: u8,
         /// Literal output bucket extents; `None` means one scalar bucket. `Some` must be nonempty
-        /// under validation; the helper product is checked for overflow.
+        /// under validation; the product is checked for overflow, but zero extents are not refused
+        /// by the static plan check.
         group_shape: Option<Vec<u64>>,
         /// Power-of-two lane count shared by both reduction stages.
         workgroup: u32,
@@ -143,7 +162,9 @@ pub enum CollectionKernelPlan {
     ///
     /// Stage one writes chunk-local prefixes and summaries, stage two scans summaries into carries,
     /// and stage three applies carries. The source-resource index belongs to the matching
-    /// signature.
+    /// signature. `scan_layout_for_call` in `device_program/launch_geometry.rs` binds the source
+    /// shape, requires each written tensor to match it, and computes scratch bytes. Active block
+    /// rows may shrink below `blocks_cap`; summary scratch still reserves full capacity.
     Scan {
         /// Scanned source tensor index among signature storage buffers in binding order.
         source_resource: usize,
@@ -155,7 +176,8 @@ pub enum CollectionKernelPlan {
         blocks_cap: u32,
         /// Positive finite group count; ungrouped scans use one.
         group_count: u32,
-        /// Logical summary-record layout used when scanning block carries.
+        /// Logical summary-record layout used when scanning block carries. Its byte width can
+        /// differ from `element_bytes`, for example when an extrema summary carries a `seen` flag.
         partial_layout: GridReducePartialLayout,
         /// Positive byte width of each output prefix value in prefix scratch.
         element_bytes: u32,
@@ -186,9 +208,11 @@ impl CollectionKernelPlan {
 
     /// Return the checked workgroup-by-bucket partial-record capacity of a grid reduction.
     ///
+    /// This is reserved capacity, not the active launch's record count. It is `partials_cap`
+    /// multiplied by [`Self::group_count`]; scan summary capacity is not handled by this helper.
     /// `None` means another recipe, an overflowing bucket product, or an overflowing multiplication
-    /// by `partials_cap`. The value counts records, not bytes, and may be zero on unvalidated
-    /// input.
+    /// by `partials_cap`. The value counts records, not bytes, and may be zero even on a statically
+    /// accepted plan with a zero group extent.
     #[must_use]
     pub fn grid_reduce_partial_slots(&self) -> Option<u64> {
         let CollectionKernelPlan::GridReduce { partials_cap, .. } = self else {
@@ -257,13 +281,18 @@ impl GridReducePartialLayout {
         }
     }
 
-    /// Return the record size in bytes: value rounded up to four, coordinates, then `seen`.
+    /// Return the record size in bytes: value rounded to a multiple of four, coordinates, then
+    /// `seen`.
     ///
-    /// No stronger target alignment is added. Callers must provide a layout whose rounded value
-    /// width plus metadata fits u32; [`Self::for_op`] alone does not enforce this upper bound.
+    /// No stronger target alignment is added. Direct construction with `value_bytes == 0` adds no
+    /// value bytes; this accessor does not impose the four-byte minimum of [`Self::for_op`].
+    /// Callers must ensure the rounded value width plus metadata fits u32 before calling, including
+    /// when static scan validation uses this accessor to compute scratch requirements.
     ///
-    /// # Panics Panics on u32 arithmetic overflow when overflow checks are enabled. Without those
-    /// checks, overflow can wrap, so this is not an overflow-detecting allocation helper.
+    /// # Panics
+    ///
+    /// Panics on u32 arithmetic overflow when overflow checks are enabled. Without those checks,
+    /// overflow can wrap, so this is not an overflow-detecting allocation helper.
     #[must_use]
     pub fn element_bytes(self) -> u32 {
         self.value_bytes.div_ceil(4) * 4
@@ -330,7 +359,7 @@ pub struct RowSoftmaxMask {
     pub count: u64,
 }
 
-/// Last-axis mean/variance normalization with epsilon and affine operands in the MIR call.
+/// Last-axis mean/variance normalization with epsilon and optional affine operands in the MIR call.
 ///
 /// Construction resolves row extents, axis, epsilon, and affine shape agreement. The plan stores no
 /// affine data or resource identity; consumers need the accompanying MIR and signature. Static plan
@@ -640,8 +669,9 @@ pub struct SsmScanPlan {
 ///
 /// `filum` retains the declaration and coordinate binders from lowering, rather than a recognized
 /// source pattern. The term body and its local identities must stay coherent with that metadata.
-/// The constructor derives source length from the signature. Validation checks the tree floor and
-/// lane-width equality, not the captured term's binders or arithmetic.
+/// The constructor receives a caller-supplied source length; it does not inspect a signature.
+/// The caller must derive that length from the corresponding source resource. Validation checks
+/// the tree floor and lane-width equality, not the captured term's binders or arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributedSumPlan {
     /// The filum declaration facts: filum metadata, term-body MIR, and coordinate binders (the
@@ -651,7 +681,7 @@ pub struct DistributedSumPlan {
     pub length: u64,
     /// Workgroup lane count on `x` — equals the filum lane width `W`.
     pub workgroup_x: u32,
-    /// Per-workgroup partial slot count `ceil(length / workgroup_x)`.
+    /// Total partial-record count, one per workgroup: `ceil(length / workgroup_x)`.
     pub partials: u64,
     /// Shared-memory buffer the tree floor reduces through.
     pub shared_memory: SharedMemoryLayout,
@@ -689,9 +719,10 @@ pub struct MatMulShapes {
 /// next load from overwriting tiles still being read. Output stores are guarded by M and N.
 ///
 /// Constructors keep literal dimensions duplicated in `dims` and `m/k/n`; runtime construction uses
-/// zero placeholders in `m/k/n` and a tiled class until shape specialization. Static validation
-/// does not check equality of the duplicated literals. The ordinary workgroup equals the square
-/// tile; a nonbatched one-row plan may instead use `(w, 1)` with a tile-multiple x width up to 64.
+/// zero placeholders in `m/k/n`. Launch binding selects a runtime class without replacing those
+/// placeholders; concrete extents remain in the call-site shapes. Static validation does not check
+/// equality of duplicated literal extents. The ordinary workgroup equals the square tile; a
+/// nonbatched one-row plan may instead use `(w, 1)` with a tile-multiple x width up to 64.
 /// Admission and full target capability checks remain separate from validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatMulPlan {
@@ -751,7 +782,8 @@ pub enum MatMulDims {
 /// `TensorAxisExtent` resource binding from the kernel signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanDim {
-    /// A compile-time extent.
+    /// A compile-time extent. Zero is representable and returned unchanged by [`Self::literal`];
+    /// whether it is admissible depends on the containing recipe's validator.
     Literal(u64),
     /// Bound at launch from a `TensorAxisExtent` resource.
     Runtime,
@@ -769,7 +801,9 @@ impl PlanDim {
         }
     }
 
-    /// Whether this dimension is bound at run time.
+    /// Whether this dimension needs call-site shape binding rather than a literal value.
+    ///
+    /// This only tests the tag; it does not look up or validate a shape resource.
     #[must_use]
     pub const fn is_runtime(self) -> bool {
         matches!(self, Self::Runtime)
@@ -782,13 +816,13 @@ impl PlanDim {
 /// scalar layout, operand binding, workgroup, or target-specific fast-path compatibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatMulClass {
-    /// `M == 1` one-row GEMV.
+    /// `M == 1` one-row matrix-vector body; the selector checks this before `N == 1`.
     OneRow,
-    /// `N == 1` direct GEMV.
+    /// `N == 1` direct matrix-vector body; selected after the one-row case has been excluded.
     Gemv,
-    /// Simdgroup fast path.
+    /// Cooperative SIMD-group matrix body, subject to separate layout and target admission.
     Simdgroup,
-    /// Scalar tiled body.
+    /// Scalar cooperative-tile fallback when no extent-specialized body is selected.
     Tiled,
 }
 
@@ -1044,8 +1078,8 @@ impl OobPaddingPolicy {
     /// Whether `index` lies in the logical padding range for a tensor of `length` elements.
     ///
     /// With [`Self::ZeroFill`], returns `index >= length`, including every index when length is
-    /// zero. `false` denotes a real-element position, not an unsafe physical read; no buffer access
-    /// or dispatch-coverage check occurs.
+    /// zero. `false` denotes a real-element position, not proof that any particular buffer can be
+    /// accessed; no buffer access or dispatch-coverage check occurs.
     #[must_use]
     pub fn covers(&self, index: u64, length: u64) -> bool {
         match self {

@@ -1,28 +1,24 @@
-//! Cartesian `itera ab` range-product admission laws.
+//! Admission and scoped binder facts for Cartesian `IteraRange` products.
 //!
-//! One walk over N >= 2 declared numeric domains with N name binders — a
-//! product, never a zip. The laws, all fail-closed and distinct from the
-//! for-from lockstep family:
+//! `expr.rs` supplies the ordered ranges and name-only binders built by `lower::stmt`. Extents
+//! were lowered outside the loop's binder scope; their `DefId`s still refer to outer bindings.
+//! All IDs, interned names, resolver metadata, and range-flow facts must belong to the same
+//! checker. Lowering selects the multi-source form; this module does not enforce a minimum
+//! source count, reorder the lists, or turn the product into lockstep iteration.
 //!
-//! - N ranges carry N binders — count mismatch is a type error, never a
-//!   partial bind (`itera_range_source_binder_arity_mismatch`).
-//! - No extent/binder shadowing: ranges lower outside the binder scope, so
-//!   a binder spelling that also names an extent reference reads as two
-//!   different bindings and is declined
-//!   (`itera_range_extent_binder_shadowing`).
-//! - Every member must be a range expression — a mixed series such as
-//!   `0‥m, n` is the dedicated mixed-source decline, never the single-range
-//!   `ab` issue and never a zip fallback (`itera_range_mixed_source`).
-//! - Order is structural: the vectors keep source order and the first range
-//!   is the outermost walk (leftmost-outermost; enforced by the node shape,
-//!   not re-derived here).
+//! Each source is checked through `intervallum.rs` with direct steps permitted. Its bound type
+//! becomes the corresponding binder type, recorded with nonmutable checker metadata.
+//! `flow_range_produce.rs` seeds integer interval facts for the body. Ranges and binders must
+//! have equal counts, and a binder spelling must not also name a path in any extent. These rules
+//! diagnose ambiguous or malformed input; they do not prevent the recovery walk from installing
+//! the paired prefix of bindings.
 //!
-//! Input is the lowered `IteraRange` node handed over by the expression
-//! checker in `expr.rs`; output is the statement's `vacuum` type plus any
-//! collected diagnostics. The single-range bound machinery this file reuses
-//! is owned by `intervallum.rs`. `IteraLockstep` and its list laws are
-//! untouched: this checker never consults lengths, and a range product never
-//! reaches `lockstep.rs`.
+//! Returns `vacuum` even after diagnostics. Non-range sources get a numeric recovery binder;
+//! the body is still checked, binder range facts are released, and the temporary scope is popped.
+//! Child checking can annotate HIR and extend type/inference tables; no file or process effects
+//! occur here. Structural leftmost-outermost execution belongs to downstream HIR consumers,
+//! not this checker. Single-source iteration and lockstep collection laws live in `expr.rs`
+//! and `lockstep.rs`, respectively.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -30,7 +26,7 @@ use super::*;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_lexer::Span;
 
-/// Every range member must be a range expression (`0‥m, n` declines here).
+/// Every source must have an interval type; a non-range member diagnoses here.
 const ISSUE_ITERA_RANGE_MIXED_SOURCE: &str = "itera_range_mixed_source";
 /// N ranges bind N binders; a count mismatch never binds partially.
 const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
@@ -38,7 +34,20 @@ const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
 /// A binder spelling may not also name an extent reference.
 const ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING: &str = "itera_range_extent_binder_shadowing";
 
-/// Check one Cartesian range product and produce its (vacuum) statement type.
+/// Check a range product, type its scoped binders and body, and return `vacuum`.
+///
+/// The caller supplies parallel source-ordered lists with analysis-local IDs. Each source is
+/// checked before any product binder is installed, preserving outer extent references. A new
+/// scope holds the paired binders while `check_loop_block` applies loop-entry range invalidation
+/// and prevents body-only facts from escaping. Binder facts are seeded before that body check
+/// and released before scope teardown.
+///
+/// # Diagnostics
+///
+/// Appends count, extent-name collision, and non-range-source errors, plus child diagnostics.
+/// Count mismatch still checks every source and binds only the paired prefix; a non-range
+/// source uses `numerus` as its recovery element type. The returned type is not an admission
+/// certificate: diagnostics, HIR annotations, and inference changes persist after recovery.
 pub(super) fn check_range_product_expr(
     checker: &mut TypeChecker<'_>,
     ranges: &mut [HirExpression],
@@ -46,8 +55,8 @@ pub(super) fn check_range_product_expr(
     body: &mut HirBlock,
     span: Span,
 ) -> TypeId {
-    // Arity law: N ranges, N binders — same never-a-partial-bind stance as
-    // the lockstep series, but a dedicated product identity.
+    // Report the count law before recovering with the paired prefix below. This is
+    // Cartesian-product validation, not the lockstep family's length-equality check.
     if ranges.len() != bindings.len() {
         checker.errors.push(
             SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
@@ -87,10 +96,9 @@ pub(super) fn check_range_product_expr(
         }
     }
 
-    // Membership law: every member is a range expression. Reuse the
-    // single-range bound machinery (step-direct extents included); a
-    // non-range member is the mixed-source decline, not the single-`ab`
-    // issue and not a zip fallback.
+    // Every member must type as an interval. Reuse the single-range bound machinery,
+    // including direct steps; a non-range member gets the product-specific diagnostic
+    // rather than falling back to single-source or lockstep iteration.
     let mut element_tys = Vec::with_capacity(bindings.len());
     for range in ranges.iter_mut() {
         let range_ty = checker.check_expr_allowing_direct_intervallum_step(range);
@@ -124,7 +132,10 @@ pub(super) fn check_range_product_expr(
     checker.vacuum_type()
 }
 
-/// Collects every definition referenced inside one extent expression.
+/// Collect path references throughout an extent for the spelling-based shadowing check.
+///
+/// Uses the general HIR expression walker rather than interpreting only range endpoints, so
+/// paths nested in calls, steps, or child blocks also participate. It does not resolve names.
 #[derive(Default)]
 struct ExtentReferenceCollector {
     /// Every `Path` definition found, in visit order; duplicates are
@@ -133,6 +144,7 @@ struct ExtentReferenceCollector {
 }
 
 impl HirVisitor for ExtentReferenceCollector {
+    /// Retain this path's definition, then descend so nested extent references are not lost.
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Path(def) = &expr.kind {
             self.defs.push(*def);
