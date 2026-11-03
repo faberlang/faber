@@ -503,6 +503,9 @@ impl Emitter<'_> {
             // `ordina`: the in-place counterpart of `ordinata` (`Sort`), which
             // the catalog marks codegen-only (it has no MIR kind).
             _ if name == "ordina" && args.is_empty() => {
+                if elem == Elem::OptionalInt {
+                    return Err(unsupported("sorting a list of optional integers"));
+                }
                 self.support.need(Helper::List(elem, ListOp::At));
                 Ok(Operand::new(
                     format!("faber_list_{}_sort({})", self.elem_suffix(elem)?, list.text),
@@ -704,6 +707,9 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("sorting a list of genus"));
         }
+        if elem == Elem::OptionalInt {
+            return Err(unsupported("sorting a list of optional integers"));
+        }
         self.support.need(Helper::List(elem, ListOp::New));
         let sorted = format!(
             "faber_list_{}_sorted(faber_a, {list_text})",
@@ -737,6 +743,9 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("optional query on a list of genus"));
+        }
+        if elem == Elem::OptionalInt {
+            return Err(unsupported("query on a list of optional integers"));
         }
         // Only the optional reads (an end, an indexed element, a removed
         // end) need the element's optional form; a query that returns the
@@ -1038,6 +1047,10 @@ impl Emitter<'_> {
             return Err(unsupported("display of a list of genus"));
         }
         self.support.need(Helper::List(elem, ListOp::Show));
+        if elem == Elem::OptionalInt {
+            let none = self.text_literal(&self.names.display_tokens().none.clone())?;
+            return Ok(format!("faber_list_opt_i64_show(faber_a, {text}, {none})"));
+        }
         if elem != Elem::Bool {
             return Ok(format!(
                 "faber_list_{}_show(faber_a, {text})",
