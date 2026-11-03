@@ -3,7 +3,7 @@
 //!
 //! The words come from `radix_runtime_contract::trap::text`, shared by both
 //! lanes. Each program here traps through a different collection check; the
-//! test runs it on the runner (`faber run --target runner`) and as a clif
+//! test runs it on the runner (`faber run --device reference`) and as a clif
 //! native binary (`faber build -t clif`, which builds the `runtime/clif`
 //! archive on first use) and compares the two.
 //!
@@ -360,7 +360,7 @@ fn spawn_in_own_group(_command: &mut Command) {}
 fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, String) {
     let output = run_bounded(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--target", "runner"])
+            .args(["run", "--device", "reference"])
             .arg(source),
         case,
         "runner run",
