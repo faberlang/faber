@@ -160,6 +160,63 @@ fn tensor_element_conversio_rejects_cross_family_sized_pair() {
 }
 
 #[test]
+fn lista_bits_sugar_is_interchangeable_with_long_types() {
+    use crate::test_support::analyze_ok_la;
+    for marker in ["b8", "b16", "b32", "b64"] {
+        analyze_ok_la(&format!(
+            "genus Box {{ sit l{marker} data }}\n\
+             functio short(lista<{marker}> x) → l{marker} {{ redde x }}\n\
+             functio long(l{marker} x) → lista<{marker}> {{ redde x }}\n\
+             functio nested(lista<l{marker}> x) → lista<lista<{marker}>> {{ redde x }}\n\
+             functio probe(l{marker} x) {{\n\
+                 sit lista<{marker}> a ← short(x)\n\
+                 sit l{marker} b ← long(a)\n\
+                 sit Box box ← Box {{ data = b }}\n\
+             }}\n"
+        ));
+    }
+}
+
+#[test]
+fn lista_bits_sugar_does_not_reserve_value_identifiers() {
+    use crate::test_support::analyze_ok_la;
+    for name in ["lb8", "lb16", "lb32", "lb64"] {
+        analyze_ok_la(&format!(
+            "functio {name}(numerus x) → numerus {{ redde x }}\n\
+             functio probe(numerus {name}) → numerus {{ redde {name} }}\n\
+             functio indexed(lista<numerus> {name}) → numerus {{ redde {name}[0] }}\n\
+             functio local() → numerus {{\n\
+                 sit lista<numerus> {name} ← [7]\n\
+                 redde indexed({name})\n\
+             }}\n\
+             incipit {{\n\
+                 sit numerus value ← {name}(probe(local()))\n\
+                 nota value\n\
+             }}\n"
+        ));
+    }
+}
+
+#[test]
+fn non_list_bits_prefixes_are_unknown_types() {
+    use crate::SemanticErrorKind;
+    use crate::test_support::analyze_source_la;
+    for prefix in ['t', 's', 'v', 'm'] {
+        for marker in ["b8", "b16", "b32", "b64"] {
+            let result = analyze_source_la(&format!("functio f({prefix}{marker} x) → vacuum {{}}"));
+            assert!(
+                result.diagnostics.iter().any(|error| {
+                    error.kind == SemanticErrorKind::TypeUndefined
+                        && error.issue() == Some("unknown_type")
+                }),
+                "{prefix}{marker}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
 fn bits_markers_resolve_as_bare_markers_and_stay_apart_from_numbers() {
     use crate::test_support::{analyze_ok, analyze_source};
     for marker in ["b8", "b16", "b32", "b64"] {
@@ -181,7 +238,7 @@ fn bits_markers_resolve_as_bare_markers_and_stay_apart_from_numbers() {
             "{param} must not convert to {ret} implicitly"
         );
     }
-    // Prefix sugar families do not extend to bits.
+    // Non-list prefix sugar families do not extend to bits.
     assert!(!is_numeric_width_type_sugar("tb8"));
     assert!(standalone_width_type("b8").is_none());
 }

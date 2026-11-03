@@ -1966,7 +1966,7 @@ fn kernel_abi_admits_64_bit_integer_device_view_elements() {
 fn kernel_abi_rejects_unsupported_scalar_device_view_elements() {
     for (primitive, width, element, expected) in [
         (Primitive::Numerus, NumericWidth::I16, MirScalarLayout::I16, "i16"),
-        (Primitive::Fractus, NumericWidth::F64, MirScalarLayout::F64, "f64"),
+        (Primitive::Fractus, NumericWidth::F16, MirScalarLayout::F16, "f16"),
     ] {
         let mut types = TypeTable::new();
         let tensor_ty = rank1_tensor_type(&mut types, primitive, width);
@@ -1990,6 +1990,38 @@ fn kernel_abi_rejects_unsupported_scalar_device_view_elements() {
 
             assert_eq!(error.issue, "mir_kernel_device_view_element_unsupported");
             assert_eq!(error.detail.as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn kernel_abi_reflects_f64_device_view_elements() {
+    // Shared transport admission is not backend capability: native f64 cells
+    // retain eight bytes, and unsupported targets must refuse them separately.
+    let mut types = TypeTable::new();
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Fractus, NumericWidth::F64);
+    let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
+    let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
+    let index_ty = u32_type(&mut types);
+    let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let validation = validation_with_device_tensor_layouts(&types);
+    for tensor_ty in [tensor_ty, alias, alias_chain] {
+        let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
+        let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect("the shared ABI transports explicit f64 device views through aliases");
+        let reflection = MirKernelReflection::from_signature("identity", &signature, &validation)
+            .expect("f64 device view resources reflect their native cell width");
+        let buffers = reflection
+            .resources
+            .iter()
+            .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
+            .collect::<Vec<_>>();
+        assert_eq!(buffers.len(), 2);
+        for resource in buffers {
+            assert_eq!(resource.element_layout, MirScalarLayout::F64);
+            assert_eq!(resource.element_byte_width, 8);
+            assert_eq!(resource.element_count, 4);
+            assert_eq!(resource.buffer_byte_len, 32);
         }
     }
 }

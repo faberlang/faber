@@ -2,9 +2,12 @@
 //!
 //! `expr.rs` delegates text concatenation and formatted-text HIR here. Operands,
 //! template symbols, and argument expressions must belong to the emitter's analyzed
-//! module, type table, and interner. Results are C expression operands with source
+//! module, type table, and interner. Text operands supplied to runtime builders must
+//! be immutable, NUL-terminated UTF-8 with the count header described in `ty.rs`,
+//! not arbitrary C string pointers. Results are C expression operands with source
 //! call effects propagated; helper requests, literal pooling, temporary names, and
-//! requested aggregate display functions accumulate in the emitter.
+//! requested aggregate display functions accumulate in the emitter. Allocation alone
+//! does not set the operand effect flag; that flag is not a complete trap/effect analysis.
 //!
 //! Concatenation and multi-piece templates use the arena parameter `faber_a`.
 //! Scalar-to-text and aggregate rendering may also allocate; `helpers.rs` records
@@ -12,7 +15,8 @@
 //! `expr.rs`, text methods/indexing in `textops.rs`, and byte storage in
 //! `runtime/c/faber.h`. This module emits source only, with no file or process I/O.
 //! Unsupported displays, missing hole arguments, and delegated emission failures
-//! return `CodegenError`; callers discard failed output rather than execute it.
+//! return `CodegenError`; callers discard failed output and pass state. The empty
+//! template case is an exception to the counted-text output convention: see `template`.
 
 use crate::Emitter;
 use crate::error::unsupported;
@@ -43,8 +47,12 @@ pub(crate) enum Piece {
 ///
 /// Splitting precedes `unescape_faber_text`, so a source escape such as `\u{a7}`
 /// becomes literal `§`, never a hole. No empty literal pieces are added, and an
-/// empty payload returns an empty vector. Escape decoding uses the shared text
-/// utility; this routine neither validates source syntax nor emits diagnostics.
+/// empty payload returns an empty vector.
+///
+/// Escape decoding uses the shared text utility; this routine neither validates
+/// source syntax nor emits diagnostics. It has no emitter, interner, or runtime
+/// support effects. In particular, decoded NUL is still allowed at this boundary;
+/// `text_literal` rejects it when a literal fragment is emitted as C text.
 pub(crate) fn template_pieces(raw: &str) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut literal = String::new();
@@ -82,9 +90,10 @@ pub(crate) fn template_pieces(raw: &str) -> Vec<Piece> {
 
 /// Recognize a bare C identifier, optionally enclosed in one pair of parentheses.
 ///
-/// Template emission may reuse or omit such reads without binding a temporary.
-/// This is a spelling test, not an effect analysis; it relies on the emitter's
-/// operands using plain names only for already-evaluated values.
+/// Template emission leaves such reads inline rather than binding a temporary.
+/// This is a spelling test, not an effect or alias analysis: it recognizes ASCII
+/// identifiers only and does not snapshot a name's value before later arguments'
+/// preludes run. Parenthesized expressions other than a lone name return `false`.
 fn is_name(text: &str) -> bool {
     let bare = text
         .strip_prefix('(')
@@ -102,6 +111,8 @@ impl Emitter<'_> {
     ///
     /// Requests `Helper::Concat` and uses `sequence` to preserve source-call ordering
     /// before the runtime call. This method does not check the operand classes.
+    /// The returned carrier is text with neither a fold nor a stored-cell fact;
+    /// its effect flag is the disjunction of the supplied operand flags.
     ///
     /// # Errors
     /// Returns errors from sequencing operands whose C temporary type cannot be emitted.
@@ -117,17 +128,27 @@ impl Emitter<'_> {
 
     /// Emit formatted text using a raw template symbol and ordered HIR arguments.
     ///
-    /// Nonconstant operands other than plain names are bound before rendering, so
-    /// repeated or unused holes do not duplicate their source expressions. All
-    /// arguments are passed through `show`, including those not selected by holes.
+    /// Nonconstant bindable operands other than plain names are held in argument
+    /// order before rendering, so repeated or unused holes do not repeat those
+    /// source expressions. Names remain inline reads, not snapshots. All arguments
+    /// are passed through `show` at emission time, including unused arguments, so
+    /// an unshowable unused argument can still reject the template. The resulting
+    /// display expressions are not themselves cached: repeated holes can render
+    /// the same held value more than once.
+    ///
     /// Multi-piece output joins in the arena; a single piece reuses its text and
     /// includes the argument prelude. An empty piece list currently emits a bare
     /// `""` directly, without the prelude or a pooled runtime text header. The
-    /// returned effect flag is the union of the argument effects.
+    /// returned text operand has no fold or stored-cell fact and carries the union
+    /// of the argument effect flags. A failure does not undo names, display
+    /// requests, literal pooling, or support requirements.
     ///
     /// # Errors
     /// Returns a named rejection for an out-of-range hole or unsupported display,
     /// or propagates argument, temporary-binding, and literal-emission errors.
+    ///
+    /// # Panics
+    /// Symbol and type lookups can panic for IDs outside the emitter's matching arenas.
     pub(crate) fn template(
         &mut self,
         template: Symbol,
@@ -144,6 +165,8 @@ impl Emitter<'_> {
                 prelude.push_str(&self.bind(operand)?);
             }
         }
+        // Construct display source for every argument before selecting holes:
+        // subset acceptance must not depend on whether an argument is used.
         let shown = operands
             .iter()
             .map(|operand| self.show(operand))
@@ -178,7 +201,11 @@ impl Emitter<'_> {
     /// Text is reused; truth and bare none use the module's display tokens. Numeric
     /// values and supported aggregates request their runtime/generated renderers,
     /// which may allocate. This does not sequence or bind the supplied expression;
-    /// callers arrange single evaluation where needed.
+    /// callers arrange single evaluation where needed. Sets use the same renderer
+    /// as their list storage. Bare none selects its display token without inserting
+    /// `operand.text`, so a caller must separately preserve any evaluation it needs.
+    /// The result is C source, not the rendered UTF-8 string; helper execution and
+    /// any runtime traps occur only in the generated program.
     ///
     /// # Errors
     /// Rejects maps, function values, and void results. Propagates errors from

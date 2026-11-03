@@ -2638,7 +2638,8 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
         kernel.plan,
         CollectionKernelPlan::LaneGrid {
             source_resource: 1,
-            rank: 2
+            rank: 2,
+            nested_workgroup: None
         }
     );
     assert_eq!(kernel.resources[0].buffer.name, "other");

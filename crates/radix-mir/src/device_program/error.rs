@@ -1,14 +1,21 @@
 //! Structured failures for device-program construction and validation consumers.
 //!
-//! This module owns [`DeviceProgramError`] and diagnostic formatting, including readable buffer,
-//! launch, and prepared-region IDs. Checks live in `program.rs`, `helpers.rs`, `device_semantics`,
-//! and `device_program_plans`; ABI/plan construction failures are wrapped separately by
-//! `DeviceProgramBuildError` in `constructor.rs`. The error records the failed invariant and
-//! relevant IDs or conflicting facts, not a source span or a repaired program.
+//! This module owns [`DeviceProgramError`], dependency-cycle witnesses, and diagnostic formatting,
+//! including readable buffer, launch, and prepared-region IDs. Checks live in `program.rs`,
+//! `helpers.rs`, `device_semantics`, and `device_program_plans`; ABI/plan construction failures are
+//! wrapped separately by `DeviceProgramBuildError` in `constructor.rs`. Errors retain failed
+//! invariants and relevant IDs or conflicting facts, not a repaired program. Cycle witnesses also
+//! retain best-effort host-call spans, whose source-file provenance must be handled separately.
+//!
+//! Buffer, launch, and semantic-value IDs belong to one device program; MIR function IDs belong to
+//! its source MIR program. Kernel and result indices address vectors, not these ID namespaces.
+//! Content-version numbers and semantic generations are distinct even when their numbers match.
+//! Optional witness fields preserve missing evidence instead of inventing a source location.
 //!
 //! Validators return these values to stop acceptance; this module performs no validation,
 //! emits no diagnostics, and does no file or process I/O. Callers choose how to report a failure.
-//! `Display` adds human-readable context without changing the structured payload.
+//! `Display` adds human-readable context without changing the structured payload; match variants
+//! and fields rather than rendered prose. See `constructor.rs` for cycle-witness construction.
 
 use super::types::{BufferId, BufferLifetime, BufferRole, LaunchId, ObservationCadence, RegionId};
 use crate::MirFunctionId;
@@ -19,7 +26,11 @@ use radix_hir::DefId;
 use radix_lexer::Span;
 use std::fmt;
 
-/// One host call of a kernel that a dependency-cycle witness names.
+/// One direct host `Call` statement selected as context for a dependency-cycle witness.
+///
+/// This identifies a syntactic occurrence, not a proven execution or the call that caused the
+/// cycle. Construction keeps the first occurrence in MIR function/block/statement vector order,
+/// including entry-unreachable blocks. The entry-function flag controls source qualification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CycleHostCall {
     /// The host function containing the call.
@@ -38,19 +49,22 @@ pub struct CycleHostCall {
 /// One kernel call named by a [`DependencyCycleWitness`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CycleCallSite {
-    /// The kernel function the cycle's launch runs.
+    /// MIR function ID of the kernel the cycle's launch runs. The constructor's defensive
+    /// unresolved-launch fallback uses `MirFunctionId(0)` with both optional fields absent;
+    /// zero alone is not a missing-function sentinel.
     pub function: MirFunctionId,
-    /// The kernel's source name, resolved at construction; `None` only for
-    /// a function that carries no symbol.
+    /// The kernel's source name resolved through the matching interner. `None` means no name is
+    /// carried, including when the defensive fallback cannot resolve the launch to a function.
     pub function_name: Option<String>,
-    /// The first host call of this kernel in program order, when the kernel
-    /// is reached by a direct host `Call` at all.
+    /// First recognized direct host `Call` in MIR traversal order, not necessarily runtime order.
+    /// `None` means no such occurrence was collected, or the launch could not be resolved.
     pub host_call: Option<CycleHostCall>,
 }
 
 /// A deterministic producer/consumer cycle witness: the buffer whose value
 /// flows around the loop (when one edge of the loop names it) and the
-/// writing and reading kernel calls that close the loop.
+/// writing and reading kernel calls on a selected edge of that cycle. This is diagnostic context,
+/// not the complete cycle path or a claim that the two calls alone form a cycle.
 ///
 /// Spans are byte ranges in each defining file's own coordinates. The MIR
 /// carries no multi-file definition→path map, so a span is file-qualified
@@ -58,25 +72,32 @@ pub struct CycleCallSite {
 /// reported without a file rather than guessed onto the entry file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCycleWitness {
-    /// The buffer whose content flows around the cycle, with its logical
-    /// name. `None` when the cycle's edges carry host call order only and
-    /// no single buffer names the loop.
+    /// Buffer ID and logical name on the cycle's first selected data-flow edge. Construction uses
+    /// the numeric buffer ID as text if no registry name is found. `None` means the extracted
+    /// cycle carries host-order constraints only, so no buffer edge supplies a name.
     pub buffer: Option<(BufferId, String)>,
-    /// The launch whose kernel writes the buffer (the cycle's first
-    /// producer when no buffer names it).
+    /// Kernel on the selected edge's producer side; for a host-order-only cycle, the first
+    /// cycle member. Does not imply that this call writes when no buffer edge is available.
     pub writer: CycleCallSite,
-    /// The launch whose kernel reads it.
+    /// Kernel on the selected edge's consumer side; for a host-order-only cycle, the second
+    /// cycle member. Does not imply that this call reads when no buffer edge is available.
     pub reader: CycleCallSite,
 }
 
-/// Device-program validation failure (see `DeviceProgram::validate`).
+/// A rejected device-program schema, semantic side table, prepared region, or device effect.
+///
+/// `DeviceProgram::validate` checks schema facts; `validate_with_semantics` additionally couples
+/// resources and results to `DeviceSemantics`. Semantic and device-legality checks can return the
+/// same enum independently. A variant describes the check that failed, not every defect in the
+/// input: callers normally stop at the first error. No variant on its own qualifies an ID or span
+/// for a different program or source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceProgramError {
     /// The program contains no kernel declarations.
     EmptyKernels,
     /// The program has kernels but no execution sequence.
     EmptyLaunches,
-    /// A kernel entry name is empty.
+    /// A kernel entry name is empty or contains only whitespace.
     ///
     /// - `kernel`: Zero-based index into the program's kernel vector.
     EmptyEntryName { kernel: usize },
@@ -133,7 +154,7 @@ pub enum DeviceProgramError {
     /// - `result`: Zero-based result index.
     /// - `role`: Rejected observation role; accepted roles are output and in-out.
     ResultRole { result: usize, role: BufferRole },
-    /// A result's observation role differs from its repeated buffer identity.
+    /// A result's observation role differs from the role in its buffer identity.
     ResultBufferRoleMismatch {
         /// Zero-based index of the contradictory result row.
         result: usize,
@@ -177,9 +198,10 @@ pub enum DeviceProgramError {
         /// Rendered field value from the conflicting reference.
         second: String,
     },
-    /// References to one buffer/content-version pair disagree on element type, count, or
-    /// reduced projection. A changed shape requires a new content version. This check does not
-    /// compare literal dimension vectors; its rendered descriptions include only type and count.
+    /// References to one buffer/content-version pair disagree on element type, count, or reduced
+    /// projection. A changed shape requires a new content version. This check does not compare
+    /// literal dimension vectors; rendered descriptions show only semantic type ID and count,
+    /// not layout or projection.
     VersionShapeConflict {
         /// Program-local buffer whose version has contradictory facts.
         buffer: BufferId,

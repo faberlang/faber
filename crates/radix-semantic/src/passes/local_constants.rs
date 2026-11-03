@@ -1,20 +1,19 @@
-//! Local compile-time constants: `fixum T x = e` (DECISIONS D5.10).
+//! Validate local compile-time initializers with the module-constant evaluator.
 //!
-//! A local constant is an ordinary immutable local whose initializer is a
-//! compile-time fact. Its initializer must be evaluable by the same evaluator
-//! that folds module constants ([`super::statica::fold_with_imports`]), so
-//! this pass hands that evaluator a scratch module made of the already-folded
-//! module constants plus every local constant, and reports what it rejects
-//! under the same issue names (one condition, one identity). `module.NAME`
-//! references to imported constants resolve through the resolver, exactly as
-//! they do for module constants. The scratch module is
-//! discarded: the local keeps its authored initializer, so every backend and
-//! Faber re-emission see an ordinary immutable local.
+//! After successful typechecking and module-constant folding, `check` reads HIR
+//! and the matching `HirPresentation::compile_time_locals` definition IDs. It
+//! clones marked locals into a scratch module alongside already-folded module
+//! constants, preserving `DefId`s so dependencies use the existing identity
+//! graph. Imported constant values come from the supplied resolver interfaces.
+//! The accepted expression subset and diagnostics belong to `statica`, not a
+//! second evaluator here.
 //!
-//! The evaluable surface is therefore exactly the module constants' surface:
-//! literals, arithmetic on scalars, other constants (module and local), and
-//! collections of those. The value must fit the declared type whatever its
-//! overflow policy (`=` states a compile-time fact).
+//! Scratch folds are discarded: original local initializers, IDs, and
+//! presentation witnesses remain unchanged. Only diagnostics and any newly
+//! interned fold-result text leave the pass. This is admission, not runtime
+//! initialization or a proof that every initializer becomes a literal; the
+//! evaluator can also leave deferred or opaque values. No files are read and
+//! no build-time code or external process is executed here.
 
 use super::statica;
 use crate::{Resolver, SemanticError, TypeTable};
@@ -25,12 +24,26 @@ use radix_hir::{
 };
 use radix_lexer::Interner;
 
-/// Evaluate every local compile-time constant and report the ones that are
-/// not constant or do not fit their type.
+/// Check marked local constants without rewriting the caller's HIR.
 ///
-/// Runs after [`statica::fold`] succeeded, so the module constants copied into the
-/// scratch module are already valid and folded; every error the scratch fold
-/// reports belongs to a local constant.
+/// HIR, presentation, types, interner, and resolver must come from one analysis.
+/// Call only after successful typing and `statica::fold_with_imports`: module
+/// constants copied into scratch must already be valid so new diagnostics can
+/// be attributed to locals. Presentation marks declarations by `DefId`, not by
+/// initializer shape; an empty mark list or no matching locals returns no errors.
+/// A marked local missing an initializer or type is skipped, not repaired here.
+///
+/// Returns the scratch evaluator's structured diagnostics unchanged, including
+/// nonconstant expressions, cycles, overflow, and division by zero. Empty results
+/// mean no reportable fault, not necessarily full materialization of deferred
+/// values. Successful scratch rewriting may extend `interner`, even though the
+/// rewritten scratch HIR is discarded. The resolver is queried, not loaded.
+///
+/// # Panics
+///
+/// Temporary item/node IDs use unchecked `u32` increments and may panic on
+/// exhaustion in overflow-checked builds. Leave ID headroom for scratch items
+/// and folding. Invalid type IDs or symbols can also panic in the evaluator.
 pub fn check(
     hir: &HirModule,
     presentation: &HirPresentation,
@@ -42,6 +55,8 @@ pub fn check(
         return Vec::new();
     }
     let marked: FxHashSet<DefId> = presentation.compile_time_locals.iter().copied().collect();
+    // Only marked module constants belong to the evaluator's dependency
+    // environment; ordinary runtime stores must not become constant leaves.
     let mut scratch = HirModule {
         items: hir
             .items
@@ -64,6 +79,8 @@ pub fn check(
     if collector.found.is_empty() {
         return Vec::new();
     }
+    // New item IDs must not collide with any original expression ID, while
+    // definition IDs stay unchanged so local-to-local references still resolve.
     let mut next_id = statica::max_hir_id(hir) + 1;
     for local in collector.found {
         let (Some(init), Some(ty)) = (local.init, local.ty) else {
@@ -89,6 +106,10 @@ pub fn check(
     statica::fold_with_imports(&mut scratch, types, interner, resolver)
 }
 
+/// Collect owned copies of marked locals across functions, methods, and entry.
+///
+/// Marks are declaration identities from the presentation sidecar; collecting
+/// all of them before evaluation allows dependencies independent of walk order.
 struct Collector<'a> {
     marked: &'a FxHashSet<DefId>,
     found: Vec<HirLocal>,
@@ -99,6 +120,7 @@ impl HirVisitor for Collector<'_> {
         if self.marked.contains(&local.def_id) {
             self.found.push(local.clone());
         }
+        // A marked initializer can itself contain blocks with marked locals.
         walk_local(self, local);
     }
 }

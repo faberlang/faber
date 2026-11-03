@@ -447,7 +447,12 @@ impl Validator<'_, '_> {
                 );
             }
             MirIntrinsic::TensorLimes(policy) => {
-                self.require_arg_count(call.args.len(), 1, span, "tensor limes runtime call");
+                self.require_arg_count(
+                    call.args.len(),
+                    1,
+                    span,
+                    "tensor edge resolution runtime call",
+                );
                 let Some(receiver_ty) = call
                     .args
                     .first()
@@ -455,8 +460,16 @@ impl Validator<'_, '_> {
                 else {
                     return;
                 };
-                self.require_tensor_type(receiver_ty, span, "tensor limes receiver is not tensor");
-                self.require_tensor_type(call.return_ty, span, "tensor limes result is not tensor");
+                self.require_tensor_type(
+                    receiver_ty,
+                    span,
+                    "tensor edge resolution receiver is not tensor",
+                );
+                self.require_tensor_type(
+                    call.return_ty,
+                    span,
+                    "tensor edge resolution result is not tensor",
+                );
                 if let crate::MirEdgePolicy::Custom {
                     policy_def,
                     remap,
@@ -469,14 +482,17 @@ impl Validator<'_, '_> {
                         .get(policy_def)
                         .is_some_and(std::collections::HashMap::is_empty)
                     {
-                        self.error(span, "tensor limes custom policy is not a zero-field class");
+                        self.error(
+                            span,
+                            "tensor edge resolution custom policy is not a zero-field class",
+                        );
                     }
                     // Callback IDs address this MIR program, not the context's source-DefId
                     // signature table. Validate the actual helper declarations carried here.
                     let Some(remap_function) = scope.functions_by_id.get(remap) else {
                         self.error(
                             span,
-                            "tensor limes remap callback does not resolve to a function",
+                            "tensor edge resolution remap callback does not resolve to a function",
                         );
                         return;
                     };
@@ -485,19 +501,22 @@ impl Validator<'_, '_> {
                         {
                             self.error(
                                 span,
-                                "tensor limes remap receiver does not match policy class",
+                                "tensor edge resolution remap receiver does not match policy class",
                             );
                         }
                         if !self.context.types.equals(
                             remap_function.params[1].ty.semantic_id(),
                             remap_function.return_ty.semantic_id(),
                         ) {
-                            self.error(span, "tensor limes remap coordinate type is not preserved");
+                            self.error(
+                                span,
+                                "tensor edge resolution remap coordinate type is not preserved",
+                            );
                         }
                     } else {
                         self.error(
                             span,
-                            "tensor limes remap callback has an invalid receiver/coordinate arity",
+                            "tensor edge resolution remap callback has an invalid receiver/coordinate arity",
                         );
                     }
                     if let Some(transform_id) = transform {
@@ -505,7 +524,7 @@ impl Validator<'_, '_> {
                         else {
                             self.error(
                                 span,
-                                "tensor limes transform callback does not resolve to a function",
+                                "tensor edge resolution transform callback does not resolve to a function",
                             );
                             return;
                         };
@@ -514,7 +533,7 @@ impl Validator<'_, '_> {
                             {
                                 self.error(
                                     span,
-                                    "tensor limes transform receiver does not match policy class",
+                                    "tensor edge resolution transform receiver does not match policy class",
                                 );
                             }
                             if !self.context.types.equals(
@@ -523,7 +542,7 @@ impl Validator<'_, '_> {
                             ) {
                                 self.error(
                                     span,
-                                    "tensor limes transform coordinate type differs from remap",
+                                    "tensor edge resolution transform coordinate type differs from remap",
                                 );
                             }
                             if let Type::Tensor(element_ty, _) = self.type_kind(call.return_ty) {
@@ -532,17 +551,17 @@ impl Validator<'_, '_> {
                                     transform_function.params[2].ty,
                                     element_ty,
                                     span,
-                                    "tensor limes transform value type differs from tensor element",
+                                    "tensor edge resolution transform value type differs from tensor element",
                                 );
                                 self.require_exact(
                                     transform_function.return_ty,
                                     element_ty,
                                     span,
-                                    "tensor limes transform result differs from tensor element",
+                                    "tensor edge resolution transform result differs from tensor element",
                                 );
                             }
                         } else {
-                            self.error(span, "tensor limes transform callback has an invalid receiver/coordinate/value arity");
+                            self.error(span, "tensor edge resolution transform callback has an invalid receiver/coordinate/value arity");
                         }
                     }
                 }

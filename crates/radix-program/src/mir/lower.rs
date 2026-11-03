@@ -1,10 +1,12 @@
 //! Package-level HIR-to-MIR orchestration and identity-preserving MIR merging.
 //!
-//! `driver.rs` supplies a qualified, error-free `AnalyzedProgram`, the selected entry, CLI plans,
-//! and `PackageMirLinks` from `link.rs`. Package-unit namespace calls must already have been
-//! rewritten to linked synthetic definitions; cached libraries are rewritten here. Individual
-//! function/control-flow lowering belongs to `radix_mir_lower::lower::lower_analyzed_unit`, not
-//! this module. Import identity and recursive semantic-type import helpers live in `remap.rs`.
+//! `driver.rs` supplies a qualified, error-free `AnalyzedProgram`, an entry or test remapping
+//! anchor, CLI plans, and `PackageMirLinks` from `link.rs`. Package-unit namespace calls must
+//! already have been rewritten to linked synthetic definitions; cached libraries are rewritten
+//! here. Individual function/control-flow lowering belongs to
+//! `radix_mir_lower::lower::lower_analyzed_unit`, not this module. `cli_plan.rs` owns canonical
+//! nominal lookup and recursive semantic-type import; `sources.rs` rewrites source definitions,
+//! and `remap.rs` translates program text between interners.
 //!
 //! Each source analysis has its own `DefId`, `TypeId`, shape-index, and symbol namespaces. Siblings
 //! and libraries lower before the entry so their types and text can be imported into the entry's
@@ -12,20 +14,24 @@
 //! Program functions, generic templates, and device-metadata rows share a function-ID space;
 //! closure-environment IDs are shifted with functions, while block/local/temp IDs remain
 //! function-local and value IDs remain block-local. Low-level shifts require sums to fit `u32`;
-//! append callers preflight declared IDs and rely on references staying in those checked ranges.
+//! violations panic with overflow checks enabled and wrap otherwise. Append callers preflight
+//! declared IDs and rely on references staying in those checked ranges.
 //!
 //! The result is a `LoweredMirUnit` carrying the merged `ValidatedMir` token and its companion
-//! closure, generic, tensor-edge-policy, device, and display metadata. Libraries are lowered
-//! before reachability pruning; pruning is not a way to avoid unsupported-source diagnostics.
-//! Carrier rewrites consume the old token and validate the replacement program/context together.
-//! The named struct/variant follow-up steps are no-ops: those identities move with the type table.
+//! closure, generic, tensor-edge-policy, device, and display metadata. The token covers executable
+//! MIR and its validation context, not arbitrary future uses of extracted templates or every
+//! companion table. Specialization validates newly executable bodies at the merge boundary.
+//! Libraries are lowered before reachability pruning; pruning is not a way to avoid
+//! unsupported-source diagnostics. Carrier rewrites consume the old token and validate the
+//! replacement program/context together. The named struct/variant follow-up steps are no-ops:
+//! those identities move with the type table.
 //!
 //! Failures return diagnostics with the relevant source path; unsupported transplanted expressions,
-//! missing identity information, ID overflow, and invalid rewritten MIR do not produce a successful
-//! result. Analysis mutation is not transactional: sibling nodes are removed from `package.nodes`,
-//! constants/defaults are transplanted, and cached library analyses are rewritten. Cache misses may
-//! load and analyze library source through `library.rs`; diagnostic conversion in `diag.rs` may
-//! also read source for span context. Type-table replacement and specialization currently leak
+//! missing identity information, checked MIR-ID overflow, and invalid rewritten MIR do not produce
+//! a successful result. Analysis mutation is not transactional: sibling nodes are removed from
+//! `package.nodes`, constants/defaults are transplanted, and cached library analyses are rewritten.
+//! Cache misses may load and analyze library source through `library.rs`; diagnostic conversion in
+//! `diag.rs` may also read source for span context. Type-table replacement and specialization leak
 //! boxed snapshots to keep validation references alive. This module does not write artifacts,
 //! launch processes, or execute the program. Arena and interner lookups assume coherent handles;
 //! violating helper preconditions can panic rather than produce source diagnostics.
@@ -67,7 +73,10 @@ use radix_types::KernelLowering;
 /// This is a supplement, not a complete validation context or a proof token. It retains facts
 /// for linked bodies whose private nominals need not appear in the entry's imported interface.
 /// Populate it with the same maps used for the program, then apply it before revalidation.
-/// Empty maps mean that no supplementary facts were collected for that category.
+/// Empty maps mean that no supplementary facts were collected for that category. Keys alone
+/// carry no source-path qualification: never merge supplements before remapping their definitions
+/// and symbols. `merge` keeps existing scalar entries, whereas `apply` replaces some context
+/// entries; neither operation checks that conflicting facts describe the same declaration.
 #[derive(Clone, Default)]
 pub(super) struct RemappedValidation {
     /// Per-struct named field types; a present empty field map describes no named fields.
@@ -301,6 +310,12 @@ fn union_symbol_sets(
 ///
 /// Preserve established canonical identities. The caller owns the unused synthetic-ID range and
 /// must ensure that incrementing `next_synthetic` cannot overflow; allocation is not checked here.
+/// Encounter order determines newly allocated identities, so callers needing reproducible IDs
+/// must provide a reproducible definition order.
+///
+/// # Panics
+///
+/// Panics on counter overflow in overflow-checking builds; otherwise an exhausted counter wraps.
 fn complete_def_remap(
     remap: &mut HashMap<DefId, DefId>,
     source_defs: impl IntoIterator<Item = DefId>,
@@ -586,6 +601,9 @@ enum MetadataDefKind {
 /// matches a struct can reuse that struct's id. The remap tables are already
 /// separate `(DefId, kind)` domains; preserve that distinction at each
 /// metadata consumer instead of collapsing them with precedence.
+///
+/// Returns an unmapped definition unchanged. That fallback is useful for identities already in
+/// destination space; it is not evidence that a foreign definition is safe to retain.
 fn remap_metadata_def(
     def: DefId,
     kind: MetadataDefKind,
@@ -616,7 +634,8 @@ fn remap_metadata_def(
 
 /// Intern a metadata name's source spelling in the destination table.
 ///
-/// Unlike `remap_symbol`, this requires a genuine source-interner symbol, not an identity token.
+/// Requires a genuine source-interner symbol, just like the program-text `remap_symbol` helper.
+/// Neither helper accepts generated identity tokens as names.
 fn remap_metadata_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
     target.intern(source.resolve(symbol))
 }
@@ -825,15 +844,22 @@ mod tests;
 /// `entry_id` must identify a retained node. The driver must reject analysis errors and rewrite
 /// package-unit namespace uses before calling; `links` and `cli_plan` must come from that same
 /// package. Cached library analyses are rewritten here. CLI record/default metadata and
-/// `kernel_lowering` are forwarded to single-module lowering; `no_fuse` controls backward-bundle
-/// application, not reachability pruning.
+/// `kernel_lowering` are forwarded to single-module lowering; `infer_kernel_helpers` enables its
+/// eligible-helper inference rather than selecting a device backend. `no_fuse` controls
+/// backward-bundle application, not reachability pruning.
 ///
 /// Siblings and libraries contribute imported semantic types, symbols, and validation facts
 /// before the entry lowers. Linked libraries are then pruned by a cross-library reachability
 /// fixpoint. Function IDs are shifted past executable, template, and device-metadata IDs;
 /// package generics are instantiated incrementally and once more after all appends. Success
 /// returns revalidated MIR with the merged companion metadata, optionally replacing the root
-/// CLI entry with the selected zero-argument command call.
+/// CLI entry with the selected zero-argument command call. Package siblings are retained in full;
+/// the reachability pruning here applies only to linked libraries.
+///
+/// The order is significant: transplant bindings/defaults while analyses are borrowable, lower
+/// and rehome non-entry units while the entry arenas can grow, prune libraries, then lower the
+/// entry against those extended arenas. Appending and specialization operate on owned MIR parts,
+/// not on independently mutable validated programs.
 ///
 /// This consumes sibling nodes from `package.nodes` and mutates entry/cache analyses and arenas.
 /// It does not restore those inputs on error or support retrying the same mutated analysis as
@@ -845,6 +871,12 @@ mod tests;
 /// or default transplantation, library loading/analysis, single-module lowering, type snapshots,
 /// ID overflow, generic/device composition, CLI dispatch selection, or rewritten-MIR validation.
 /// No partially merged carrier is returned on failure.
+///
+/// # Panics
+///
+/// Coherent arena handles and a nonexhausted synthetic-definition range are required. Invalid
+/// type/index/symbol handles can panic during lookup or validation; synthetic allocation uses
+/// ordinary addition and can panic on overflow when overflow checks are enabled.
 pub(super) fn lower_package_units<'a>(
     package: &'a mut AnalyzedProgram,
     entry_id: &ModuleId,
@@ -1178,6 +1210,9 @@ pub(super) fn lower_package_units<'a>(
             &source_to_entry_types,
             &mut shared_nominals,
         );
+        // Capture validation facts while their keys still mean source-local definitions and
+        // symbols. The following passes change those domains separately; collecting afterward
+        // would interpret already-rehomed handles through the source maps a second time.
         let validation = collect_remapped_validation(
             lowered.validated.validation(),
             &source_interner,
@@ -1679,6 +1714,10 @@ pub(super) fn lower_package_units<'a>(
         }
         KernelLowering::Host => radix_mir_lower::lower::ImportedDeviceIndex::default(),
     };
+    // Future templates need provisional IDs outside their simulated predecessors before their
+    // executable bodies arrive. Simulate bare-part appends on clones; actual appends reserve
+    // accumulated templates/device rows, not every speculative template offered to specialization.
+    // Speculative IDs must not force the real prefix's next append offset.
     let mut planning_program = merged.validated.program().clone();
     let mut planning_environments = merged.closure_environments.clone();
     let mut planning_reserved_ids =
@@ -2221,8 +2260,8 @@ fn transplant_data_member(
     };
     Ok(HirItem {
         annotations: Vec::new(),
-        // The synthetic def id doubles as a unique item/expression id; no
-        // unit-local HIR id range collides with the package-MIR synthetic range.
+        // Only the synthesized item's identity is new. Nested initializer expression IDs remain
+        // copied from the source; this transplant does not allocate a fresh HIR subtree.
         id: HirId(member.synthetic.0),
         def_id: member.synthetic,
         kind: HirItemKind::Constant(konst),
@@ -2230,8 +2269,14 @@ fn transplant_data_member(
     })
 }
 
-/// Re-intern one text symbol into the target interner. Symbols outside the
-/// source string table are compiler-generated identity tokens and stay as-is.
+/// Re-intern one genuine source text symbol in the target table.
+///
+/// The optional-symbol adapter is always given `Some`, so its fallback does not admit synthetic
+/// tokens outside the source string table. Every caller must supply a resolvable text handle.
+///
+/// # Panics
+///
+/// Panics through `Interner::resolve` when `symbol` is outside `source`.
 fn remap_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
     remap_optional_symbol(Some(symbol), source, target).unwrap_or(symbol)
 }
@@ -2651,8 +2696,8 @@ fn transplant_literal(
         HirLiteral::Int(value) => HirLiteral::Int(*value),
         // Canonical integer digits are owned text, not an interner symbol.
         HirLiteral::BigInt(digits) => HirLiteral::BigInt(digits.clone()),
-        // Decimal digit text crosses the boundary remapped, so the caller's lowering still
-        // derives the exact scaled carrier; the f64 field alone cannot.
+        // Plain floating payloads copy directly. The FloatText case must also re-intern its
+        // decimal digits so lowering can derive the exact scaled carrier, not only an f64.
         HirLiteral::Float(value) => HirLiteral::Float(*value),
         HirLiteral::FloatText { value, text } => HirLiteral::FloatText {
             value: *value,
@@ -2706,7 +2751,12 @@ pub(super) fn selected_cli_dispatch_function(
 /// package identities. `None` means no nominal context is supplied. Equal-ID substitutions are
 /// omitted by `push_type_rewrite`; an empty result means every imported ID retained its number,
 /// not necessarily that the source table was empty. Target interning is the only mutation here;
-/// no MIR validation is performed.
+/// no MIR validation is performed. Rewrites are emitted in source-slot order, with at most one
+/// destination per source; the recursive import cache belongs only to this source/target pair.
+///
+/// # Panics
+///
+/// Invalid type/index handles or incoherent nominal-import maps can panic in arena lookups.
 pub(super) fn import_lowered_semantic_types(
     source: &TypeTable,
     target: &mut TypeTable,
@@ -2877,12 +2927,18 @@ fn sync_context_closure_environments(
 /// must supply complete, mutually consistent maps and already-remapped validation extras.
 /// Unlisted type IDs retain their numbers. Rewritten `MirType`s lose their old layout IDs.
 /// The target table is snapshotted and leaked for the replacement context's borrowed lifetime;
-/// the input target table itself is not mutated. The old proof token is consumed.
+/// the input target table itself is not mutated. The old proof token is consumed. Template bodies
+/// are rewritten but remain outside the executable program checked by the replacement token.
 ///
 /// # Errors
 ///
 /// Returns diagnostics if the target snapshot cannot be reconstructed or the rewritten program
 /// fails validation. No replacement carrier is returned on failure.
+///
+/// # Panics
+///
+/// Invalid arena handles in the input, rewrite destinations, or supplementary facts can panic
+/// during validation; these are caller coherence obligations.
 pub(super) fn rewrite_lowered_type_ids<'a>(
     mut lowered: LoweredMirUnit<'a>,
     rewrites: &[(TypeId, TypeId)],
@@ -3067,7 +3123,9 @@ fn import_shape_size_index(
 /// Use the post-lowering source interner: runtime text may not exist in the analyzed interner.
 /// Record-field names also live in the type arena, so they are remapped in a slot-preserving
 /// snapshot before validation. The context receives an owned destination-interner clone;
-/// `lowered.interner` remains the source for the later template pass.
+/// `lowered.interner` remains the source for the later template pass. This is an intermediate
+/// carrier state: use the validation context's interner for rewritten executable text, not the
+/// still-source `lowered.interner`. Apply the template pass once with that source interner.
 ///
 /// # Errors
 ///
@@ -3264,6 +3322,8 @@ fn remap_templates_text_symbols<'a>(
 /// Source rewrites are path-qualified; nominal rewrites move policy/type identities. Callback
 /// lookup prefers the provided method targets, then source rewrites, then the unchanged ID.
 /// `None` means no method-target lookup is available. No executable MIR or proof token changes.
+/// All maps must describe this unit; callback method lookup uses the policy's nominal identity
+/// after applying `nominal_rewrites`, not its original source-local number.
 fn rewrite_generic_identity<'a>(
     mut lowered: LoweredMirUnit<'a>,
     unit_path: &Path,
@@ -3492,6 +3552,9 @@ fn shift_templates(templates: &mut [MirFunction], offset: u32) {
 /// extra validation facts, when present, are joined with entry-owned struct metadata. Empty
 /// templates only replace the stored template/parameter vectors and return the carrier unchanged.
 /// Otherwise a cloned, extended type table is leaked and a new validated context is built.
+/// Unlike append-time specialization, this final call requires tensor-edge policy providers and
+/// linked callbacks instead of deferring new instances that lack them. This is not a general
+/// unresolved-definition check and does not certify unrelated backend capabilities.
 ///
 /// # Errors
 ///
@@ -3601,7 +3664,8 @@ fn rewrite_function_type_ids(function: &mut MirFunction, rewrites: &[(TypeId, Ty
 /// Apply the first matching semantic type substitution and discard the old layout ID.
 ///
 /// An absent match leaves the entire `MirType` unchanged. The destination semantic ID must be
-/// valid in the table the caller will install; this helper does not validate it.
+/// valid in the table the caller will install; this helper does not validate it. Substitution is
+/// simultaneous, not transitive: a replacement is not looked up again in the same rewrite list.
 pub(super) fn rewrite_type_id(ty: &mut radix_mir::MirType, rewrites: &[(TypeId, TypeId)]) {
     if let Some((_, to)) = rewrites.iter().find(|(from, _)| ty.semantic_id() == *from) {
         *ty = radix_mir::MirType::semantic(*to);
@@ -4019,7 +4083,9 @@ pub(super) fn is_explicit_entry_function(
 /// The driver must supply qualified, error-free analysis. CLI record fields are looked up by
 /// unit path only when a CLI program is present; a missing record entry supplies no fields.
 /// Imported parameter defaults must already belong to this unit's arenas. `kernel_lowering`
-/// selects host/device posture; `no_fuse` is forwarded only to backward-bundle application.
+/// selects host/device posture; `infer_kernel_helpers` forwards eligible-helper inference and
+/// `no_fuse` is forwarded only to backward-bundle application. Helper inference may retain
+/// non-fatal refusal records in the result; it does not establish target executability.
 /// The preparation step can mutate analysis, and the result retains the node borrow's lifetime.
 ///
 /// # Errors
@@ -4100,7 +4166,8 @@ pub(super) fn lower_unit<'a>(
 /// # Errors
 ///
 /// Returns the function-id overflow diagnostic when a shifted key or parent
-/// id exceeds `u32::MAX`.
+/// id exceeds `u32::MAX`. Rows inserted before a later overflowing row are not rolled back;
+/// callers here discard the consumed merge on failure.
 fn merge_shifted_device_function_metadata(
     merged: &mut MirDeviceFunctionMetadataMap,
     incoming: &MirDeviceFunctionMetadataMap,
@@ -4343,7 +4410,9 @@ fn append_function_id_offset(
 ///
 /// The caller must keep all references within the preflighted ranges and ensure shifted closure
 /// environment IDs cannot collide with the prefix. This does not merge other metadata or create
-/// a proof token; the drained program/environment vectors are empty on success.
+/// a proof token; the drained program/environment vectors are empty on success. In particular,
+/// the offset is based on prefix function IDs, not prefix environment IDs: environment
+/// noncollision is a separate precondition, not a result of the arithmetic preflight.
 ///
 /// # Errors
 ///
@@ -4425,6 +4494,11 @@ fn ensure_shift_fits(
 
 /// Add an append offset to a tracked CLI-dispatch function ID without wrapping.
 ///
+/// Zero preserves `id`; otherwise the result belongs to the appended unit's merged function space.
+/// This performs arithmetic only and does not check that the corresponding function exists.
+///
+/// # Errors
+///
 /// Returns the package function-ID overflow diagnostic at `path` when addition exceeds `u32`.
 pub(super) fn checked_shifted_function_id(
     id: MirFunctionId,
@@ -4444,8 +4518,11 @@ fn function_id_overflow_diag(path: &Path, message: &str) -> Diagnostic {
     mir_issue_diag(path, "package_mir_function_id_overflow", message)
 }
 
-/// Remember the defining file's tokens for each printing generic template of
-/// a unit. The tokens are the unit's own file words, never a sibling's.
+/// Remember a defining file's display tokens under each printing template's source definition.
+///
+/// Only direct print/format sites recognized by `holds_print_site` participate. Templates without
+/// a source definition add nothing; duplicate definitions keep the first recorded tokens. Using
+/// the remapped source definition rather than a MIR function ID survives later shifts/compaction.
 fn record_template_display_tokens(
     template_tokens: &mut HashMap<
         DefId,
@@ -4469,7 +4546,8 @@ fn record_template_display_tokens(
 /// Give every monomorphization clone that has no tokens yet the tokens of the
 /// file defining its template. A clone already in the table (a same-file
 /// clone recorded at lowering) keeps its own entry; a clone whose template
-/// has no recorded tokens stays without an id.
+/// has no recorded tokens gets no display-token assignment. This never changes the clone's
+/// function ID; `table.assign` interns the display words and records their token-set ID.
 fn assign_clone_display_tokens(
     table: &mut radix_mir::MirDisplayTokens,
     monomorphizations: &[radix_mir::MirMonomorphization],
@@ -4554,21 +4632,28 @@ pub(super) fn ensure_unique_definition_sources(
     Ok(())
 }
 
-/// Resolve unambiguous, untyped definition callees in ordinary call statements.
+/// Resolve statement definition callees that carry no type arguments.
 ///
 /// A definition with no type arguments becomes `MirCallee::Function` only when exactly one
-/// function in the program has that source definition. Typed, ambiguous, and missing-definition
-/// calls are left unchanged, as are try-call terminators and nested callee positions. This wrapper
-/// delegates to the shared package canonicalizer; it is not a general call-resolution pass or
-/// an assertion that a later backend accepts every remaining call shape.
+/// function in the program has that source definition. Calls with type arguments, ambiguous
+/// sources, or missing definitions stay unchanged, as do try-call terminators and nested callee
+/// positions. This wrapper delegates to the shared package canonicalizer; it is not a general
+/// call-resolution pass or an assertion that a later backend accepts every remaining call shape.
 ///
 /// The input proof token is consumed. Capture metadata is synchronized and the rewritten program
 /// is revalidated before returning the carrier; no source files or external tools are involved.
+/// Other lowering sidecars are preserved. `diagnostic_path` labels failures and need not name an
+/// existing source file; it is not read by this canonicalization wrapper or its delegate.
 ///
 /// # Errors
 ///
 /// Returns MIR-phase diagnostics at `diagnostic_path` if the rewritten program fails validation,
 /// preserving available issue names and spans. The consumed carrier is not returned on error.
+///
+/// # Panics
+///
+/// Malformed type/index/symbol handles in the supplied carrier can panic during revalidation;
+/// callers must preserve the input token's arena coherence and synchronize its sidecars.
 pub fn canonicalize_direct_definition_callees<'a>(
     lowered: LoweredMirUnit<'a>,
     diagnostic_path: &Path,
@@ -4580,7 +4665,9 @@ pub fn canonicalize_direct_definition_callees<'a>(
 ///
 /// The caller must preflight all additions and merge companion metadata with the same offset.
 /// Zero is a no-op. Source definitions, types, symbols, and function-local IDs remain unchanged;
-/// this mutates bare MIR and does not preserve a prior validation token.
+/// this mutates bare MIR and does not preserve a prior validation token. Keep this uniform-shift
+/// walk distinct from pruning compaction: the latter uses an old-to-new function map, leaves
+/// environment IDs unchanged, and traverses a narrower set of embedded references.
 pub(super) fn shift_program_ids(
     program: &mut MirProgram,
     closure_environments: &mut [MirClosureEnvironment],
@@ -5010,6 +5097,8 @@ struct LibraryMirParts {
 /// environments referenced by kept bodies, compact executable IDs, and keep only seeded generic
 /// templates plus their parameter records. Metadata rows outside the executable vector survive
 /// as template rows. This transforms bare parts; append-time validation supplies the next proof.
+/// The seed only grows, and a finite collection of definition edges bounds the fixpoint. Do not
+/// prune per library after one walk: a later library can discover an edge back into an earlier one.
 fn prune_unreachable_library_functions(
     library_parts: &mut [LibraryMirParts],
     reachable_seed: &mut HashSet<DefId>,

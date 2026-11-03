@@ -18,6 +18,9 @@
 //! IDs must be valid in the supplied arenas and field aliases must terminate. Cumulative padded
 //! field arithmetic must fit `u32`; the size ceiling is checked only after packing. The resulting
 //! layout accompanies ABI resource reflection; resolving it alone does not admit a device program.
+//! Device layout admission uses it from `abi/resource.rs`, while record-row serialization lives
+//! in `radix-mir-runner/src/dense.rs` (`RecordLayout`). Neither consumer should infer field order
+//! from a map.
 
 use crate::{
     MirDeviceVectorLayout, MirDeviceViewElement, MirLayoutKind, MirScalarLayout, MirType,
@@ -27,7 +30,8 @@ use radix_lexer::Symbol;
 use radix_types::{IndexExpr, IndexId, Primitive, Type, TypeId};
 use serde::{Deserialize, Serialize};
 
-/// Maximum padded byte size accepted by `resolve_struct_layout`; equality is allowed.
+/// Maximum padded record size in bytes accepted by `resolve_struct_layout`; equality is allowed.
+/// This is this resolver's admission ceiling, not a target's universal buffer or parameter limit.
 pub const MAX_STRUCT_LAYOUT_BYTES: u32 = 4096;
 
 /// One declaration-ordered field in a resolved record's byte layout.
@@ -45,6 +49,8 @@ pub struct MirStructField {
     /// Required byte alignment; nonzero for layouts returned by the resolver.
     pub align: u32,
     /// Scalar or vector carrier; for a bounded scalar array this names the cell, not its count.
+    /// Array length must be recovered from `size` and cell width or from semantic field facts;
+    /// this record has no separate array-capacity tag.
     pub element: MirDeviceViewElement,
 }
 
@@ -52,9 +58,12 @@ pub struct MirStructField {
 ///
 /// Resolver-produced layouts retain declaration order and round the total size to `align`.
 /// They contain at least one field, although zero-capacity array fields can have zero size.
+/// A record consisting solely of zero-capacity arrays can therefore have size zero and a
+/// nonzero alignment. This is a storage description, not proof that every ABI accepts it by value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirStructLayout {
     /// Instance fields in the order supplied by `struct_field_order`, never symbol order.
+    /// Extra field-map entries absent from that order list do not appear in the layout.
     pub fields: Vec<MirStructField>,
     /// Padded record size in bytes; at most `MAX_STRUCT_LAYOUT_BYTES` on successful resolution.
     pub size: u32,
@@ -65,6 +74,8 @@ pub struct MirStructLayout {
 /// Named reason why the shared record-layout resolver cannot supply a byte layout.
 ///
 /// These reasons describe this resolver's admitted subset, not language-level type errors.
+/// Missing arena entries and nonterminating aliases are caller errors, not refusal variants;
+/// a refusal contains neither a field symbol nor a source span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructLayoutRefusal {
     /// The type is not a `genus` (`Type::Struct`).
@@ -99,7 +110,8 @@ pub enum StructLayoutRefusal {
     Nullable,
     /// Text, ASCII, or character fields are not admitted record data.
     Text,
-    /// `vector<_, size 3>`: packed 12 bytes / align 4, not admitted yet.
+    /// A width-three vector field, refused before scalar-element classification. The packed
+    /// 12-byte/align-4 representation is only exercised by the test-only packer.
     Vec3PackedNotYet,
     /// The struct exceeds [`MAX_STRUCT_LAYOUT_BYTES`].
     TooLarge,
@@ -108,7 +120,8 @@ pub enum StructLayoutRefusal {
 }
 
 impl StructLayoutRefusal {
-    /// Stable machine-readable identifier for this refusal.
+    /// Stable machine-readable identifier for this refusal, independent of its prose.
+    /// Never includes a field name, source span, or localized detail.
     #[must_use]
     pub fn identifier(self) -> &'static str {
         match self {
@@ -134,7 +147,8 @@ impl StructLayoutRefusal {
         }
     }
 
-    /// Stable lowercase reason string.
+    /// Fixed lowercase explanation used by `Display`; no record or field identity is included.
+    /// Prefer [`Self::identifier`] when a consumer needs a machine-readable category.
     #[must_use]
     pub fn reason(self) -> &'static str {
         match self {
@@ -185,6 +199,10 @@ struct FieldSpec {
 /// The result owns its rows and borrows nothing from `ctx`; the context is unchanged.
 /// Callers must keep cumulative padded field arithmetic within `u32`; this is not checked
 /// incrementally by the packer, even though the final size has a much smaller ceiling.
+/// `struct_field_order` must list each instance field exactly once, with matching map entries;
+/// duplicate names are packed repeatedly and extra map entries are ignored rather than
+/// diagnosed. An absent generic-parameter row is treated like an empty one. The resolver does
+/// not require an interner lookup or attach the returned layout to the context's layout table.
 ///
 /// # Errors
 /// Returns a whole-record refusal for a non-struct, opaque/generic/empty record, or missing
@@ -226,6 +244,9 @@ pub fn resolve_struct_layout(
         return Err(StructLayoutRefusal::EmptyGenus);
     }
     let mut specs = Vec::with_capacity(order.len());
+    // Declaration order is part of the ABI: map iteration could silently change both field
+    // offsets and the layout used by host codecs. Nullable flags must be checked before the
+    // base field type, which otherwise looks like an ordinary admitted scalar.
     for name in order {
         let Some(field_ty) = fields.get(name) else {
             return Err(StructLayoutRefusal::UnknownFields);
@@ -395,6 +416,8 @@ fn pack_fields(specs: &[FieldSpec]) -> Result<MirStructLayout, StructLayoutRefus
         offset = at + spec.size;
         struct_align = struct_align.max(spec.align);
     }
+    // Tail padding makes adjacent array cells preserve every field's alignment. The same
+    // padding counts toward the ceiling, even when the last field's payload ends below it.
     let size = offset.next_multiple_of(struct_align);
     if size > MAX_STRUCT_LAYOUT_BYTES {
         return Err(StructLayoutRefusal::TooLarge);

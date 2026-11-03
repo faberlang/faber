@@ -459,7 +459,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         RunnerError::unsupported(span, "intrinsic FilumReduce(grid, sum)")
                     })?,
                 MirReduceOp::Count => match term_value {
-                    Value::Bool(true) => count_one(previous).ok_or_else(|| {
+                    Value::Bool(true) => count_one(&previous).ok_or_else(|| {
                         RunnerError::unsupported(span, "intrinsic FilumReduce(grid, count)")
                     })?,
                     Value::Bool(false) => previous,
@@ -518,7 +518,7 @@ fn reduction_zero(
 /// Increment a bounded integer bucket; `None` means overflow or an unsupported carrier.
 /// This checks the runner carrier's range, not a narrower semantic destination width. The caller
 /// must already have checked a boolean count term; this helper never tests the term itself.
-fn count_one(value: Value) -> Option<Value> {
+fn count_one(value: &Value) -> Option<Value> {
     match value {
         Value::Int(value) => Some(Value::Int(value.checked_add(1)?)),
         Value::UInt(value) => Some(Value::UInt(value.checked_add(1)?)),

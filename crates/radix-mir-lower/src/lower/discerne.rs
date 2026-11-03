@@ -22,7 +22,12 @@
 //! tests executed by the compiler. `lower.rs` rejects recorded errors and validates MIR
 //! before handing it to interpreter, image, or native consumers.
 
-use super::*;
+use super::{
+    DefId, FunctionBuilder, HirCasuArm, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirLiteral,
+    HirPattern, HirStatementKind, LocalBinding, MirBlockId, MirConstant, MirError, MirGenericBindings, MirIntrinsic,
+    MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirProjection, MirSwitchCase, MirTerminatorKind, MirType,
+    MirTypeCheckOp, Primitive, Span, Symbol, Type, TypeId, instantiate_existing_generic_type, type_contains_param,
+};
 
 /// Recognize a block containing a direct return statement for result-slot selection.
 ///

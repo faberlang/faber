@@ -1,20 +1,26 @@
-//! Semantic eligibility checks for map/ledger keys and set elements.
+//! Declaration-time eligibility checks for map/ledger keys and set elements.
 //!
-//! Declaration checking in `item.rs` and local checking in `stmt.rs` pass a
-//! type from this checker's arena and a diagnostic span. This module finds
-//! collections in the structural forms handled below and appends `TypeMismatch`
-//! diagnostics when a key or element fails the recursive eligibility predicate.
-//! It does not implement hashing, select a target representation, or rewrite HIR.
+//! Function parameters and struct fields in `item.rs`, and explicitly typed locals
+//! in `stmt.rs`, supply an arena type and a diagnostic span. This module searches
+//! selected structural forms for collections, then tests each key or element with
+//! a separate recursive predicate. Violations append `TypeMismatch` diagnostics;
+//! traversal continues to find violations inside nested collections. The outer
+//! search does not expand nominal definitions: struct fields are checked at their
+//! declarations, while the key predicate reads struct and enum payload metadata.
 //!
-//! Nominal key checks require the collected struct and enum-field side tables.
-//! Cycles, missing nominal metadata, generic parameters, inference holes, and
-//! other unmatched type forms are admitted, not evidence of a concrete hashing
-//! implementation. In particular this is not a finalizer for generic instances.
-//! Callers check nominal field declarations separately rather than searching
-//! nominal definitions for nested collection declarations in this traversal.
-//! Only diagnostics are mutated; there is no I/O or process execution. Arena
-//! IDs must be valid for this analysis. Later semantic passes and consumers
-//! must still reject an error-bearing analyzed module.
+//! This is a negative semantic screen, not a finalizer for generic instances or a
+//! proof of runtime hashing support. Cycles, missing nominal metadata, unresolved
+//! witnesses, and unmatched forms are admitted. Collection discovery and key
+//! eligibility have different traversal coverage, documented by their helpers.
+//! These checks neither resolve inference nor substitute applied arguments into
+//! nominal fields.
+//!
+//! IDs must belong to this checker's arena; meaningful nominal checks need the
+//! collected `structs`, `variant_parent`, and `variant_fields` tables. Invalid IDs
+//! can panic in arena accessors. Only diagnostics are mutated: no HIR/type rewrite,
+//! hashing implementation, file access, or process execution occurs here. Later
+//! semantic passes may continue, but an error-bearing analysis must not be handed
+//! to HIR emission or MIR lowering as a successfully analyzed module.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -34,7 +40,10 @@ impl TypeChecker<'_> {
     /// most one issue; several issues may share the supplied span. No issues
     /// means this traversal found no violation, not that every generic or
     /// unhandled type is concretely hashable. Does not resolve inference,
-    /// mutate types/HIR, or stop declaration checking.
+    /// mutate types/HIR, or stop declaration checking. Deduplication is local to
+    /// this invocation; checking the same type at another declaration can emit
+    /// the same issue again. A rejected key does not suppress discovery of
+    /// collection violations nested in that key or in its associated value.
     pub(super) fn check_hashable_keys(&mut self, ty: TypeId, span: Span) {
         let mut found = Vec::new();
         self.collect_key_violations(ty, &mut FxHashSet::default(), &mut found);
@@ -45,10 +54,12 @@ impl TypeChecker<'_> {
 
     /// Collect violations through the structural constructors matched below.
     ///
-    /// Nominal fields' own collection declarations are checked at the field,
-    /// not expanded by this walk. `seen` is global to the traversal, so shared
-    /// child types do not duplicate diagnostics; `found` preserves traversal
-    /// order but may contain the same issue for distinct collection types.
+    /// Nominal definitions are not expanded by this walk; struct fields' own
+    /// collection declarations are checked at the field by `item.rs`. `seen` is
+    /// global to the traversal, so shared child types do not duplicate diagnostics;
+    /// `found` preserves traversal order but may contain the same issue for
+    /// distinct collection types. This search does not enter records, intersections,
+    /// function signatures, tensor elements, or the two-channel async forms.
     fn collect_key_violations(
         &self,
         ty: TypeId,
@@ -105,11 +116,15 @@ impl TypeChecker<'_> {
     /// listed collection, callable, atomic, async/iterator forms are refused.
     /// Options, references, aliases, tuples, unions, nominal fields, and applied
     /// type arguments recurse; applied size arguments do not affect this test.
-    /// Every unmatched type form is accepted, including unresolved witnesses.
+    /// Every unmatched type form is accepted, including unresolved witnesses,
+    /// records, and intersections; it is not enough to add a constructor only
+    /// to the collection-discovery traversal to change key eligibility.
     ///
     /// `seen` is shared across branches: a recursive nominal cycle succeeds
     /// provisionally, while other reachable fields can still reject the root.
     /// This reads declared fields, not fields specialized with applied args.
+    /// For an applied nominal, both its unspecialized base and every type argument
+    /// must pass, even when a particular type argument is unused by its fields.
     fn is_hashable(&self, ty: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
         if !seen.insert(ty) {
             return true;
@@ -158,6 +173,8 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(_) => true,
                     })
             }
+            // The fallback admits unknown witnesses as well as unmatched concrete
+            // constructors; it is not a closed catalog of runtime hashing support.
             _ => true,
         }
     }
@@ -177,6 +194,7 @@ impl TypeChecker<'_> {
     /// Require every registered payload field of this enum's variants to pass.
     /// Variants without field rows are skipped. No registered variants or no
     /// payload fields succeeds; the caller relies on earlier metadata collection.
+    /// Every variant participates, not just a currently constructed variant.
     fn variant_fields_hashable(&self, enum_def: DefId, seen: &mut FxHashSet<TypeId>) -> bool {
         self.variant_parent
             .iter()

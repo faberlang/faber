@@ -1,8 +1,10 @@
 //! Carrier and index-list recognition shared by coordinate-bracket consumers.
 //!
 //! These read-only predicates classify HIR types/expressions; they do not establish integer
-//! element types, coordinate arity, or bounds. Callers must supply IDs from the accompanying
-//! type table, with acyclic aliases. Out-of-range type IDs panic through arena lookup.
+//! element types, coordinate arity, or bounds. A positive receiver result and a positive index-list
+//! result are independent facts, not proof that those two values can be indexed together.
+//! Callers must supply IDs from the accompanying type table, with acyclic aliases. Out-of-range
+//! type IDs panic through arena lookup.
 //!
 //! `passes::typecheck::access` validates index types and refuses scalar tensor indexes when
 //! rank is known and not one; `passes::typecheck::tensor_index` owns literal-bound and slice
@@ -57,9 +59,11 @@ pub fn is_coordinate_bracket_receiver(types: &TypeTable, ty: TypeId) -> bool {
 
 /// Recognize unbounded, bounded, and ranged arrays, recursively following aliases.
 ///
-/// This checks only list shape, not that the elements are integers. Access-marker wrappers
-/// are not peeled here; callers needing that normalization must perform it first. `ty` and
-/// its alias targets must be valid in `types`, and aliases must be acyclic.
+/// This checks only list shape, not that the elements are integers. Empty/bounded capacity
+/// and range details do not change recognition. Access-marker wrappers are not peeled here;
+/// unlike receiver normalization, even a single reference around a list returns `false`.
+/// Callers needing that normalization must perform it first. `ty` and its alias targets must
+/// be valid in `types`, and aliases must be acyclic.
 ///
 /// # Panics
 /// Panics on an out-of-range type ID encountered while following aliases.
@@ -79,12 +83,16 @@ pub fn is_bracket_index_list_type(types: &TypeTable, ty: TypeId) -> bool {
 /// Other expressions qualify only when their `Some(ty)` is list-shaped according to
 /// `is_bracket_index_list_type`; `None` returns `false` for those expressions. Any present type
 /// inspected here must belong to `types`. Integer elements, rank, and scalar wrapping are
-/// responsibilities of the caller, not effects of this predicate.
+/// responsibilities of the caller, not effects of this predicate. In particular, `false`
+/// does not establish a legal scalar coordinate: it also covers missing types and unsupported
+/// non-list carriers.
 ///
 /// # Panics
 /// Panics if a non-array-literal expression's inspected type or alias target is out of range.
 #[must_use]
 pub fn is_bracket_index_list_expr(expr: &HirExpression, types: &TypeTable) -> bool {
+    // Literal syntax must be recognized before its type is available. Lowering can therefore
+    // use the same list/scalar distinction without making this predicate a typechecker.
     matches!(expr.kind, HirExpressionKind::Array(_))
         || expr
             .ty
