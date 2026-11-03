@@ -1,3 +1,5 @@
+//! Tests for call-shape launch geometry and structured refusals at the device-program boundary.
+
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
 use super::*;
@@ -495,28 +497,26 @@ fn rms_normalization_generic_body_has_flat_output_geometry() {
 #[test]
 fn uncovered_plan_is_a_named_error() {
     use MirKernelResourceAccess::{Read, Write};
-    // AxisReduction deliberately has no geometry arm; keep its fall-through diagnostic named.
-    let plan = CollectionKernelPlan::AxisReduction(crate::kernel_plan::AxisReductionPlan {
-        op: ReduceOp::Sum,
-        axis: 1,
-        projection: crate::abi::ReducedProjection {
-            axis_extent: 37,
-            inner_stride: 1,
-        },
+    // Keep this fixture on a plan without a geometry arm so it guards the named fall-through.
+    let plan = CollectionKernelPlan::Rope(crate::kernel_plan::RopePlan {
+        pos: 0,
+        dim: 4,
+        width: 4,
+        per_row: true,
+        rows: 3,
+        rotate_half: false,
     });
     let unit = unit(
         plan,
         vec![
-            resource(0, Read, Some(vec![3, 37])),
-            resource(1, Write, Some(vec![3, 1])),
+            resource(0, Read, Some(vec![3, 4])),
+            resource(1, Read, Some(vec![3, 2, 3])),
+            resource(2, Write, Some(vec![3, 4])),
         ],
     );
     assert_eq!(
-        geometry_for_call(&unit, &[vec![3, 37], vec![3, 1]]),
-        Err(error(
-            GEOMETRY_PLAN_NOT_COVERED,
-            &[("plan", "AxisReduction")]
-        ))
+        geometry_for_call(&unit, &[vec![3, 4], vec![3, 2, 3], vec![3, 4]]),
+        Err(error(GEOMETRY_PLAN_NOT_COVERED, &[("plan", "Rope")]))
     );
 }
 
