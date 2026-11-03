@@ -1,26 +1,30 @@
-//! Stable analysis diagnostic codes and English issue-specific help.
+//! Stable analysis diagnostic codes and English remediation for semantic findings.
 //!
-//! Semantic passes supply a typed `SemanticErrorKind` (including wrapped `WarningKind` values)
-//! and named `DiagnosticArg` facts. This catalog returns static code/default-help pairs or an
-//! owned help string; it does not analyze AST or HIR, resolve names, or require semantic arenas
-//! or side tables. A code identifies a category, while an `issue` argument refines its cause.
+//! Semantic passes own detection and supply a typed `SemanticErrorKind` (including wrapped
+//! `WarningKind` values) plus named `DiagnosticArg` facts. This module maps kinds to static
+//! code/default-help pairs and selected issues to owned help text. It does not analyze AST or
+//! HIR, resolve names, or require the producing analysis's arenas or side tables. A code names
+//! a category; an `issue` argument refines the cause without assigning another code.
 //!
-//! Keep code assignments independent of enum order. The inventories below feed
-//! [`crate::all_diagnostic_specs`] for locale-pack validation; adding an enum variant also
-//! requires maintaining its inventory. `semantic_help` is independent of [`semantic_spec`]:
-//! it neither supplies the spec's default on a miss nor constructs a diagnostic.
+//! Code assignments are explicit and independent of enum order. The inventories below feed
+//! [`crate::all_diagnostic_specs`] for locale-pack validation and default template construction.
+//! Exhaustive matches require a mapping for each kind, but do not enforce inventory completeness
+//! or uniqueness: maintain those lists alongside the enums. [`semantic_spec`] and
+//! [`semantic_help`] are independent lookups, not stages of a fallback chain.
 //!
+//! Help callers must keep the kind and arguments from the same finding; this is not checked.
 //! Argument lookup uses the first exact name match. Values are opaque strings: empty values
-//! count as present, and no type/name lookup, locale binding, or terminal escaping is performed.
-//! Missing required facts and unrecognized issues normally yield `None`; some helpers instead
-//! provide an explicit generic recommendation. There are no deliberate panic paths, diagnostic
-//! emissions, file accesses, process launches, or mutations of caller state.
+//! count as present, and no type/name lookup, locale binding, or output escaping is performed.
+//! Missing required facts and unrecognized issues normally yield `None`; documented exceptions
+//! supply generic advice. Neither result validates the finding or establishes that a suggested
+//! repair will pass analysis. These lookups have no deliberate panic paths, diagnostic emissions,
+//! file accesses, process launches, or mutations of caller state.
 //!
-//! `catalog` owns shared argument access, and `catalog_syntax` owns lexer/parser mappings.
-//! Localized message/help templates belong to the reader packs and `locale` rendering code.
-//! The next boundary is diagnostic conversion in `radix-module/src/diagnostics/convert.rs`,
-//! which preserves typed kinds and attaches codes; terminal rendering lives beside it in
-//! `render.rs`. Those paths do not automatically attach the English help returned here.
+//! `catalog` owns shared argument access; `catalog_syntax` owns lexer/parser mappings. Message
+//! and localized help templates belong to locale packs and the rendering code in `locale`.
+//! Diagnostic conversion in `radix-module/src/diagnostics/convert.rs` preserves typed kinds and
+//! attaches codes, but does not attach either form of help from this module. Its neighbouring
+//! `render.rs` selects display text using the diagnostic and optional pack, not `semantic_help`.
 
 use super::catalog::{DiagnosticSpec, arg_value};
 use crate::numeric_width::WidthLowerIssue;
@@ -33,7 +37,9 @@ use radix_diagnostics::DiagnosticArg;
 ///
 /// Keep every non-wrapper `SemanticErrorKind` exactly once. Warnings are listed separately to
 /// avoid representing a whole warning family by a single `SemanticErrorKind::Warning` value.
-/// This is catalog enumeration order, not a code-number or semantic-pass ordering.
+/// This is catalog enumeration order, not a code-number or semantic-pass ordering. The consumer
+/// appends these rows without sorting or deduplication; a missing entry hides its code from
+/// catalog-based membership checks even though `semantic_spec` can still return it.
 pub(crate) const SEMANTIC_ERROR_KINDS: &[SemanticErrorKind] = &[
     SemanticErrorKind::VariableUndefined,
     SemanticErrorKind::TypeUndefined,
@@ -86,8 +92,10 @@ pub(crate) const SEMANTIC_ERROR_KINDS: &[SemanticErrorKind] = &[
 
 /// Warning categories enumerated by `all_diagnostic_specs` through the semantic warning wrapper.
 ///
-/// Keep every `WarningKind` exactly once so pack validation sees every warning code. Membership
-/// does not enable a lint, assign severity, or apply a warnings-as-errors policy.
+/// Keep every `WarningKind` exactly once so pack validation sees every warning code. The
+/// consumer wraps each entry with `SemanticErrorKind::Warning` after the non-warning rows;
+/// the list order does not imply code order. Membership does not enable a lint, assign severity,
+/// or apply a warnings-as-errors policy, and omission is not enforced by an exhaustive match.
 pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::UnusedVariable,
     WarningKind::UnusedImport,
@@ -129,12 +137,22 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
 /// Every kind has an explicit mapping; `SemanticErrorKind::Warning` selects a `WARN` code rather
 /// than a `SEM` code. The returned [`DiagnosticSpec`] borrows static strings, requires no
 /// arguments or arenas, and does not allocate or decide whether compilation may continue.
-/// Every current row supplies generic help, not a diagnostic message or localized template.
+/// Every current row supplies `Some` generic help, not a diagnostic message or localized template.
+/// The lookup is total over the enum, including kinds absent from a particular source program or
+/// disabled by pass configuration; it has no unknown-code sentinel or deliberate panic path.
 ///
 /// Issue-specific remediation is available separately through [`semantic_help`]; this lookup
-/// does not merge it. Codes cover resolution, AST-to-HIR lowering, typechecking, and later
-/// analyses, not just fully typed HIR. Preserve existing assignments and gaps when adding rows;
-/// neither enum position nor the order of semantic passes determines a code's number.
+/// does not merge it. Generic help lacks the finding's facts and may omit restrictions that
+/// specialized help observes, such as which ownership repairs are legal for a parameter.
+/// A caller choosing a fallback must do so explicitly; conversion to diagnostic transport only
+/// uses the code, while `locale` can use the generic help to construct default templates.
+///
+/// # Code stability
+///
+/// Codes cover resolution, AST-to-HIR lowering, typechecking, and later analyses, not just fully
+/// typed HIR. Preserve existing assignments and gaps when adding rows; neither enum position nor
+/// the order of semantic passes determines a code's number. Adding a match arm does not add its
+/// kind to the inventories used by [`crate::all_diagnostic_specs`].
 #[must_use]
 pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
     match kind {
@@ -343,14 +361,35 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
 /// Render optional issue-specific English remediation from a semantic category and named facts.
 ///
 /// Pass the kind and argument slice from the same finding. Most arms select on the `issue`
-/// argument and may require additional facts; some recommendations depend only on `kind`.
-/// Argument names and values are matched exactly, the first duplicate name wins, and empty
-/// strings count as supplied values. Arguments are interpolated without escaping or validation.
+/// argument and may require additional facts; this function does not check that the issue or
+/// other facts are valid for the kind. Extra facts are ignored. Names and values are matched
+/// exactly, the first duplicate name wins, and empty strings count as supplied values.
 ///
 /// `Some` owns only the help text. `None` means this helper has no recommendation for the kind,
 /// issue, or supplied facts, including a missing required argument; it does not suppress or
-/// invalidate the finding. This function does not fall back to [`semantic_spec`]'s help, bind a
-/// locale pack, change severity, or emit a diagnostic. Message rendering is a separate concern.
+/// invalidate the finding. Unlike [`semantic_spec`], this lookup is intentionally partial.
+/// There is no fallback to the spec's generic help, no locale-pack binding, no severity change,
+/// and no diagnostic emission. Missing facts and unrecognized text do not deliberately panic.
+///
+/// # Argument contract
+///
+/// An empty slice still yields help for `ConstSharedIntoVar`, `CopyNonduplicable`, and warnings
+/// `EmptyMarkerShadowing`, `UnboundedTextusIndex`, and `TypeTestMemberAbsent`. These handlers
+/// provide category-level advice without requiring an issue. Other current categories need a
+/// recognized `issue`; supplying an issue alone is not always sufficient:
+///
+/// - Target-bound imports need `target`; output-statement misuse needs `spelling`; suggested
+///   identifiers need `suggestion`; reserved visibility needs both `publica` and `privata`.
+/// - AIR method findings need `method`, even though their shared help does not display it.
+/// - Fragment type/effect findings need a recognized `reason`; expansion findings need `kind`
+///   or, if absent, `reason`. Context and cycle findings have generic defaults without these facts.
+/// - The `value_literal_shadowing` issue needs `keyword`; other issues in its warning category
+///   receive generic marker-shadowing advice instead.
+///
+/// Optional `source`, `head`, `caller`, `cycle`/`chain`, and `op` facts specialize selected
+/// recommendations. Defaults are local to each handler, not a validation of the supplied facts.
+/// Interpolated values are not escaped for terminals or markup; callers presenting this text
+/// must apply their destination's output policy. Message rendering is a separate concern.
 #[must_use]
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     // TypeMismatch spans independent rules; issue-specific advice keeps ordinary
@@ -1046,8 +1085,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
 
 /// Explain an invalid fragment call context from optional `caller` and `reason` facts.
 ///
-/// Known reasons distinguish entry dispatch, graphics stages, and host calls. Unrecognized or
-/// absent facts still receive the generic fragment-only calling recommendation, never `None`.
+/// Known reasons distinguish entry dispatch, graphics stages, and host calls. `caller` refines
+/// graphics-stage and host-call advice; an absent or unrecognized caller uses those reasons'
+/// fragment-body defaults. An absent or unrecognized `reason` selects the generic fragment-only
+/// calling recommendation. All paths return text, even with no facts.
 fn nucleum_fragment_context_help(args: &[DiagnosticArg]) -> String {
     let caller = arg_value(args, "caller");
     match (caller, arg_value(args, "reason")) {
@@ -1123,8 +1164,10 @@ fn nucleum_fragment_cycle_help(args: &[DiagnosticArg]) -> String {
 
 /// Explain a fragment-composition limit or a call that survived composition.
 ///
-/// `kind` takes precedence over `reason`; absence of both returns `None`. An unrecognized
-/// supplied value receives generic expansion-budget advice rather than a guessed limit.
+/// `kind` takes precedence over `reason`, including an empty or unrecognized `kind`; it is not
+/// the outer `SemanticErrorKind`. Absence of both facts returns `None`. An unrecognized supplied
+/// value receives generic expansion-budget advice rather than a guessed limit, and does not
+/// cause a retry using `reason`.
 fn nucleum_fragment_expansion_help(args: &[DiagnosticArg]) -> Option<String> {
     Some(
         match arg_value(args, "kind").or_else(|| arg_value(args, "reason"))? {
@@ -1295,11 +1338,10 @@ fn semantic_undefined_member_help(args: &[DiagnosticArg]) -> Option<String> {
 
 /// Help for SEM065 `const_shared_into_var`.
 ///
-/// `source` is `parameter` when the read-only root is a `ref`/unmarked
-/// parameter, and `constant` otherwise (a `const` local or module constant).
-/// `← own x` of a read-only parameter is itself SEM057
-/// `own_argument_unmarked_parameter`, so the parameter help must name only
-/// `← copy x`.
+/// The typechecker's `reject_read_only_share_into_var` supplies `source = parameter` for a
+/// read-only parameter root, and `source = constant` for a read-only local or module constant.
+/// The borrow checker's `own_argument` rejects taking over a read-only parameter as SEM057
+/// `own_argument_unmarked_parameter`, so the parameter recommendation offers only `← copy x`.
 ///
 /// Missing or unrecognized `source` values use the constant-source recommendation. The caller
 /// dispatches by kind, so this helper does not require or inspect an `issue` argument.
@@ -1335,10 +1377,11 @@ const AIR_PURITY_HELP: &str = "keep the v1 AIR subset pure: immutable locals, pu
 
 /// Identify AIR-purity issues with the shared baseline help.
 ///
-/// Specific rejection messages live in the reader-locale pack; this catalog
-/// only needs to recognize their issue slugs. The two method issues require a
-/// method argument because their localized message templates interpolate it.
-/// Only presence is checked: an empty `method` is accepted, and unrelated facts are ignored.
+/// Specific rejection messages live in locale packs; this catalog only needs to recognize
+/// their issue slugs. The two method issues require a `method` argument because their English
+/// message templates interpolate it, although this help does not. This is not full template
+/// validation: `lane` is not required here. Only presence is checked for `method`, so an empty
+/// value is accepted; unrelated facts are ignored and unknown or absent issues return false.
 fn has_air_purity_help(args: &[DiagnosticArg]) -> bool {
     match arg_value(args, "issue") {
         Some(
@@ -1666,6 +1709,8 @@ fn semantic_union_hole_solved_monomorphically_help(args: &[DiagnosticArg]) -> Op
 /// Distinguish a union with no common members from one with incompatible method signatures.
 ///
 /// The recognized `issue` alone selects the advice; missing or other issues return `None`.
+/// Both union-warning kinds dispatch here, so this helper does not verify that the supplied
+/// issue belongs to the warning kind. Keep them paired when forwarding a finding.
 fn semantic_union_guardrail_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "union_no_common_members" => Some(
