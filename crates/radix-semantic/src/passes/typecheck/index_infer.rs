@@ -39,6 +39,8 @@ use super::*;
 
 /// Issue for strict/broadcast contradictions and incompatible boundary shapes.
 pub(super) const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
+/// Issue for runtime extents passed to parameters with fixed call-boundary shapes.
+pub(super) const ISSUE_RUNTIME_EXTENT_FIXED_CALL: &str = "runtime_extent_fixed_call_unsupported";
 
 /// Issue for signature extents that name a value parameter without a size lift.
 /// The diagnostic names the value parameter so the caller can express a size
@@ -387,6 +389,23 @@ impl TypeChecker<'_> {
                     }
                     unified_dims.push(self.types.intern_index(IndexExpr::Literal(left)));
                     continue;
+                }
+
+                // A runtime-sized argument cannot satisfy a fixed call signature:
+                // retaining an equality here would leave a runtime shape guard
+                // where MIR requires a statically matching call argument type.
+                // Ask the caller to make the callee generic over the extent or
+                // pass a value whose extent is statically fixed instead.
+                if boundary == ShapeRelationBoundary::Call
+                    && actual_static.is_none()
+                    && expected_static.is_some()
+                {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_RUNTIME_EXTENT_FIXED_CALL,
+                        span,
+                    );
+                    return Some(Err(()));
                 }
 
                 let (runtime_actual, _) = self.runtime_boundary_axis(axis)?;

@@ -1,3 +1,5 @@
+//! Tests for call-shape launch geometry and structured refusals at the device-program boundary.
+
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
 use super::*;
@@ -495,28 +497,26 @@ fn rms_normalization_generic_body_has_flat_output_geometry() {
 #[test]
 fn uncovered_plan_is_a_named_error() {
     use MirKernelResourceAccess::{Read, Write};
-    // AxisReduction deliberately has no geometry arm; keep its fall-through diagnostic named.
-    let plan = CollectionKernelPlan::AxisReduction(crate::kernel_plan::AxisReductionPlan {
-        op: ReduceOp::Sum,
-        axis: 1,
-        projection: crate::abi::ReducedProjection {
-            axis_extent: 37,
-            inner_stride: 1,
-        },
+    // Keep this fixture on a plan without a geometry arm so it guards the named fall-through.
+    let plan = CollectionKernelPlan::Rope(crate::kernel_plan::RopePlan {
+        pos: 0,
+        dim: 4,
+        width: 4,
+        per_row: true,
+        rows: 3,
+        rotate_half: false,
     });
     let unit = unit(
         plan,
         vec![
-            resource(0, Read, Some(vec![3, 37])),
-            resource(1, Write, Some(vec![3, 1])),
+            resource(0, Read, Some(vec![3, 4])),
+            resource(1, Read, Some(vec![3, 2, 3])),
+            resource(2, Write, Some(vec![3, 4])),
         ],
     );
     assert_eq!(
-        geometry_for_call(&unit, &[vec![3, 37], vec![3, 1]]),
-        Err(error(
-            GEOMETRY_PLAN_NOT_COVERED,
-            &[("plan", "AxisReduction")]
-        ))
+        geometry_for_call(&unit, &[vec![3, 4], vec![3, 2, 3], vec![3, 4]]),
+        Err(error(GEOMETRY_PLAN_NOT_COVERED, &[("plan", "Rope")]))
     );
 }
 
@@ -577,6 +577,19 @@ fn lane_grid(rank: u8) -> KernelUnit {
         CollectionKernelPlan::LaneGrid {
             source_resource: 0,
             rank,
+            nested_workgroup: None,
+        },
+        vec![resource(0, Read, None), resource(1, Write, None)],
+    )
+}
+
+fn nested_lane_grid(rank: u8, workgroup: u32) -> KernelUnit {
+    use MirKernelResourceAccess::{Read, Write};
+    unit(
+        CollectionKernelPlan::LaneGrid {
+            source_resource: 0,
+            rank,
+            nested_workgroup: Some(workgroup),
         },
         vec![resource(0, Read, None), resource(1, Write, None)],
     )
@@ -648,12 +661,70 @@ fn lane_grid_is_not_admitted_to_the_generic_1d_list() {
     assert!(!crate::device_program::is_generic_1d_plan(
         &CollectionKernelPlan::LaneGrid {
             source_resource: 0,
-            rank: 2
+            rank: 2,
+            nested_workgroup: None,
         }
     ));
     assert!(crate::device_program::is_generic_1d_plan(
         &CollectionKernelPlan::Elementwise
     ));
+}
+
+#[test]
+fn nested_lane_grid_geometry_is_one_workgroup_per_outer_coordinate() {
+    // (shape, width, grid x): the outer count is the product of the source
+    // shape, the block is the width itself, and every coordinate owns one
+    // whole workgroup — no rounded-up tail to guard.
+    let table: [(Vec<u64>, u32, u32); 4] = [
+        (vec![7, 5], 256, 35),
+        (vec![1, 1], 256, 1),
+        (vec![1024, 3], 64, 3072),
+        (vec![1 << 20, 1], 256, 1 << 20),
+    ];
+    for (shape, width, grid_x) in table {
+        let got = geometry_for_call(&nested_lane_grid(2, width), &[shape.clone(), shape.clone()])
+            .unwrap_or_else(|error| panic!("{shape:?}: {error:?}"));
+        assert_eq!(
+            got,
+            CallGeometry {
+                grid: [grid_x, 1, 1],
+                block: [width, 1, 1]
+            },
+            "{shape:?}"
+        );
+    }
+}
+
+#[test]
+fn nested_lane_grid_geometry_names_its_failures() {
+    let unit = nested_lane_grid(2, 256);
+    let ok = vec![7, 5];
+    // The shared shape and rank checks still run ahead of the nested route.
+    assert_eq!(
+        geometry_for_call(&unit, &[vec![35], ok.clone()]),
+        Err(error(
+            GEOMETRY_RANK_MISMATCH,
+            &[("resource", "0"), ("expected", "2"), ("actual", "1")]
+        ))
+    );
+    // A zero width cannot cover any dispatch; the launch is refused, not floored.
+    assert_eq!(
+        geometry_for_call(&nested_lane_grid(2, 0), &[ok.clone(), ok.clone()]),
+        Err(error(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            &[("reason", "zero workgroup")]
+        ))
+    );
+    // The thread dispatch (outer count times width) must fit its carriers.
+    assert_eq!(
+        geometry_for_call(&unit, &[vec![u64::MAX, 1], ok.clone()]),
+        Err(error(
+            GEOMETRY_EXTENT_OVERFLOW,
+            &[("reason", "nested reduce dispatch overflows")]
+        ))
+    );
+    let wide = geometry_for_call(&nested_lane_grid(2, 2), &[vec![1 << 32, 1], ok]).unwrap_err();
+    assert_eq!(wide.code, GEOMETRY_EXTENT_OVERFLOW);
 }
 
 fn grid_reduce_unit() -> KernelUnit {

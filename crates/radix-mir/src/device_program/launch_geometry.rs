@@ -133,8 +133,10 @@ impl GeometryError {
 ///
 /// Elementwise, gather, and unbatched row softmax use the first non-read resource's element count.
 /// Lane grids use the plan's named source; transpose uses the first strictly read-only resource;
-/// single-lane plans use one thread. Tree reduction uses the plan's partial count and workgroup,
-/// independent of the call's source count. Other plans without an explicit route are refused.
+/// single-lane plans use one thread. A lane grid with a nested reduce instead launches one
+/// cooperative workgroup per outer-coordinate element at the plan's lane width. Tree reduction
+/// uses the plan's partial count and workgroup, independent of the call's source count. Other
+/// plans without an explicit route are refused.
 ///
 /// Matmul expects its two operand shapes first and returns tile counts, not thread counts.
 /// Causal softmax validates its rank-2 input/output shape and uses one workgroup per row only for
@@ -226,6 +228,7 @@ pub fn geometry_for_call(
         CollectionKernelPlan::LaneGrid {
             source_resource,
             rank,
+            nested_workgroup,
         } => {
             // The lowering-carried source resource defines the lane domain; choosing the first
             // read or written buffer instead can dispatch the wrong number of lanes.
@@ -241,6 +244,33 @@ pub fn geometry_for_call(
                     usize::from(*rank),
                     shape.len(),
                 ));
+            }
+            if let Some(workgroup) = nested_workgroup {
+                // Nested `filum` reduce: one workgroup per outer-coordinate element, whose lanes
+                // stride the inner extent in chunks of the width. The dispatch is the thread
+                // count, so the shared ceil rule lands on exactly one workgroup per coordinate;
+                // unlike the generic policy there is no tail to guard, because every coordinate
+                // owns a whole workgroup.
+                let dispatch = counts[*source_resource]
+                    .checked_mul(u64::from(*workgroup))
+                    .ok_or_else(|| {
+                        GeometryError::new(
+                            GEOMETRY_EXTENT_OVERFLOW,
+                            vec![("reason", "nested reduce dispatch overflows".to_owned())],
+                        )
+                    })?;
+                return finish(
+                    MirKernelDispatchSize {
+                        x: dispatch,
+                        y: 1,
+                        z: 1,
+                    },
+                    MirWorkgroupSize {
+                        x: *workgroup,
+                        y: 1,
+                        z: 1,
+                    },
+                );
             }
             generic_1d(unit, counts[*source_resource])
         }

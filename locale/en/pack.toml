@@ -2852,6 +2852,10 @@ help = "Use the same numeric type for the value and both range bounds; convert t
 message = "index shapes are incompatible"
 help = "Match the tensor ranks and their corresponding dimensions"
 
+[diagnostics.SEM010.issues.runtime_extent_fixed_call_unsupported]
+message = "a runtime tensor extent cannot satisfy a fixed call parameter extent"
+help = "Declare the callee with a `<size N>` generic parameter and use `tf32[N]`, or pass a tensor with a literal extent such as `tf32[4]`"
+
 [diagnostics.SEM010.issues.invalid_cast]
 message = "invalid cast"
 help = "Use `↦` for a runtime conversion; `∷` only asserts a type the expression already has"
