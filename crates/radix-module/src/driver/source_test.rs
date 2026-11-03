@@ -2,8 +2,9 @@
 //!
 //! Contract: `SourceFile` preserves raw content while exposing a body that excludes frontmatter.
 
-use super::{SourceFile, SourceLoadError, source_load_diagnostic};
+use super::{SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
 use crate::diagnostics::DiagnosticPhase;
+use crate::driver::TextSectionKind;
 use std::path::PathBuf;
 
 #[test]
@@ -33,18 +34,37 @@ fn peels_frontmatter_into_body_and_metadata() {
     assert_eq!(source.content, "functio ping() → vacuum {}\n");
     assert_eq!(source.raw_content, raw);
     assert_eq!(source.frontmatter.as_ref().and_then(|fm| fm.sectio()), Some("smoke"));
-    assert_eq!(&source.raw_content[source.body_byte_offset as usize..], source.content.as_str());
+    assert_eq!(
+        &source.raw_content[source.body_byte_offset as usize..source.body_byte_offset as usize + source.content.len()],
+        source.content.as_str()
+    );
 }
 
 #[test]
-fn frontmatter_only_file_has_empty_body() {
+fn frontmatter_without_a_nonempty_program_is_rejected() {
     let raw = "+++\nsectio = \"meta\"\n+++\n";
-    let source = SourceFile::inline("meta.fab", raw.to_owned()).expect("source");
-
-    assert_eq!(source.content, "");
-    assert_eq!(source.frontmatter.as_ref().and_then(|fm| fm.sectio()), Some("meta"));
+    let err = SourceFile::inline("meta.fab", raw.to_owned()).expect_err("empty legacy program");
+    assert!(matches!(err, SourceLoadError::Frontmatter(_)));
+    assert!(err.to_string().contains("empty_faber_section"));
 }
 
+#[test]
+fn peeled_source_exposes_sections_and_bounded_program_offsets() {
+    let raw = "+++ text stdin\ninput\n+++ faber\nmain {}\n+++ text stderr\nwarning\n";
+    let peeled = peel_raw_source("fixture.fab", raw).expect("split source");
+    assert_eq!(peeled.body, "main {}\n");
+    assert_eq!(peeled.body_byte_offset as usize, raw.find("main").unwrap());
+    assert_eq!(peeled.sections.len(), 2);
+    assert_eq!(peeled.sections[0].kind, TextSectionKind::Stdin);
+    assert_eq!(peeled.sections[0].content, "input\n");
+    assert_eq!(peeled.sections[1].kind, TextSectionKind::Stderr);
+    assert_eq!(peeled.sections[1].content, "warning\n");
+
+    let source_file = SourceFile::inline("fixture.fab", raw.to_owned()).expect("owned source");
+    let stderr_range = source_file.sections[1];
+    assert_eq!(stderr_range.kind, TextSectionKind::Stderr);
+    assert_eq!(&source_file.raw_content[stderr_range.start..stderr_range.end], "warning\n");
+}
 #[test]
 fn source_load_diagnostic_uses_parse052_contract() {
     let err = SourceLoadError::Toml("demo.fab: expected string".to_owned());
@@ -57,7 +77,7 @@ fn source_load_diagnostic_uses_parse052_contract() {
 
 #[test]
 fn invalid_frontmatter_toml_is_rejected() {
-    let raw = "+++\nsectio = \n+++\n";
+    let raw = "+++\nsectio = \n+++\nmain {}\n";
     let err = SourceFile::inline("bad.fab", raw.to_owned()).expect_err("invalid toml");
     assert!(matches!(err, SourceLoadError::Toml(_)));
 }
