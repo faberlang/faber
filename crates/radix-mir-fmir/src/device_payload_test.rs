@@ -3606,6 +3606,7 @@ fn lane_grid_plan_round_trips_on_the_wire() {
     let plan = WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
         source_resource: 0,
         rank: 2,
+        nested_workgroup: None,
     });
     let mut program = sample_wire_program();
     program.kernels[0].plan = plan.clone();

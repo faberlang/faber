@@ -268,6 +268,9 @@ fn a_nested_reduce_plans_one_cooperative_workgroup_per_outer_coordinate() {
             nested_workgroup: Some(radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP),
         }
     );
+    let launch = &program.kernels[0].launch;
+    assert_eq!(launch.workgroup.x, 256);
+    assert_eq!(launch.workgroup_count.x, launch.dispatch_size.x);
 }
 
 #[test]
