@@ -41,13 +41,15 @@ pub(crate) const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
 
 /// Read axis-ordered extents of a direct tensor type without evaluating index expressions.
 ///
-/// A top-level literal is rank one; a tuple supplies its entries in order, including an empty
-/// tuple for rank zero. Every nonliteral tuple entry becomes `Dim::Runtime`. Literal zero
-/// and large values are retained: this reader alone proves neither positivity nor count fit.
+/// A top-level literal or runtime extent is rank one; a tuple supplies its entries in order,
+/// including an empty tuple for rank zero. Every nonliteral tuple entry becomes `Dim::Runtime`.
+/// Literal zero and large values are retained: this reader alone proves neither positivity nor
+/// count fit.
 ///
 /// # Errors
 /// Returns a stable message for a non-tensor type or a top-level shape that is neither a
-/// literal nor a tuple. A top-level runtime expression is rejected rather than assumed rank one.
+/// literal, runtime extent, nor tuple. A top-level runtime extent is a rank-one dimension;
+/// other symbolic expressions are not assumed to have a known rank.
 ///
 /// # Panics
 /// Panics when a type or referenced index ID is outside the supplied validation arenas.
@@ -60,6 +62,7 @@ pub(crate) fn tensor_dims(
     };
     match validation.types.get_index(*shape) {
         IndexExpr::Literal(count) => Ok(vec![Dim::Literal(*count)]),
+        IndexExpr::Runtime(_) => Ok(vec![Dim::Runtime]),
         IndexExpr::Tuple(dims) => Ok(dims
             .iter()
             .map(|&dim| match validation.types.get_index(dim) {

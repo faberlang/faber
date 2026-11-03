@@ -971,6 +971,8 @@ pub enum FileInterfaceError {
     ErrorTypeUnsupported,
     /// A field default contains an expression form outside the definition-free transport subset.
     FieldDefaultUnsupported,
+    /// A field-default snapshot has more local type/text entries than its `u32` slot namespace.
+    FieldDefaultSlotOverflow,
     /// An index is still inferring or has a runtime origin local to its producer HIR.
     IndexInferenceUnsupported,
     /// An export builder cannot express a tensor edge-policy requirement; type conversion here

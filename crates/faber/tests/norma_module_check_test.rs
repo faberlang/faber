@@ -49,6 +49,26 @@ main {
 }
 "#;
 
+/// An aliased namespace must not become part of an imported method's provider identity. Exercise
+/// both forms against separate Norma collectors and compare their observable buffers.
+const ALIASED_COLLECTOR_OPERATOR_PROBE: &str = r#"+++
+locale = "en"
++++
+
+import from "norma:sink" snk
+
+main {
+    mut snk.Collector via_operator ← snk.Collector { received = [] }
+    mut snk.Collector via_method ← snk.Collector { received = [] }
+    via_operator ⇜ "one"
+    via_method.sink("one")
+    print via_operator.to_list()
+    print via_method.to_list()
+}
+"#;
+
+const ALIASED_COLLECTOR_OPERATOR_STDOUT: &str = "[\"one\"]\n[\"one\"]\n";
+
 /// The Collector probe's stdout, in the probe's own code locale.
 const COLLECTOR_PROBE_STDOUT: &str = concat!(
     "[\"one\", \"two\"]\n",
@@ -138,6 +158,31 @@ fn norma_modules_pass_faber_check_individually() {
         failures.is_empty(),
         "Norma modules failing individual `faber check`:\n{}",
         failures.join("\n")
+    );
+}
+
+#[test]
+fn norma_sink_collector_operator_matches_method_on_runner() {
+    let dir = tempfile::tempdir().expect("create the aliased Collector probe directory");
+    let probe = dir.path().join("aliased-collector.fab");
+    fs::write(&probe, ALIASED_COLLECTOR_OPERATOR_PROBE).expect("write the aliased Collector probe");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("run")
+        .arg(&probe)
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn faber run");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the aliased norma:sink Collector operator probe should run:\n{stderr}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        ALIASED_COLLECTOR_OPERATOR_STDOUT,
+        "the operator and method forms should collect the same item"
     );
 }
 

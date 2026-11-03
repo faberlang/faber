@@ -371,7 +371,7 @@ pub use bits_gate::{
 /// Identifier and bounded-name policies, owned by [`ident`].
 pub use ident::{
     SCALAR_LOOP_CANDIDATES, SCALAR_LOOP_FALLBACK, VALUE_JOIN_CANDIDATES, VALUE_JOIN_FALLBACK,
-    output_resource_name, sanitize_ident, sanitize_rust_module_ident, unclaimed_name,
+    sanitize_ident, sanitize_rust_module_ident, unclaimed_name,
 };
 /// Native leaf route collection and rejection, owned by [`leaf_gate`].
 pub use leaf_gate::{collect_ad_routes, reject_unsupported_leaf};

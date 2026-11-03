@@ -4536,3 +4536,7 @@ help = "只使用有界的标量 evm_entry 子集；这个实验性目标没有�
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "此目标尚未实现原生资源租约"
 help = "用 runner 或生成的 Rust 执行资源作用域"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "无法证明同步遍历的张量源形状相等"
+help = "使用已知秩相同且每个轴的长度均已证明相等的张量源；仅元素总数相同并不足够。"

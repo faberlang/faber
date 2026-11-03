@@ -5,14 +5,15 @@
 //! its geometry from the shapes of the actual call arguments.
 //! `geometry_for_call` is that pure derivation. Generic one-dimensional sizing uses
 //! [`generic_1d_workgroup`] (with its [`GENERIC_1D_MAX_ELEMENTS`] bound), the per-axis grid is the
-//! shared `ceil(dispatch / workgroup)` rule, matmul launches its tile grid verbatim, and row normalization
-//! selects either its flat domain or the admitted workgroup-per-row contract. A missing fact fails
-//! closed with a `GeometryError`; no dimensions are guessed.
+//! shared `ceil(dispatch / workgroup)` rule, matmul launches its tile grid verbatim, and RMS
+//! normalization selects either its flat domain or the admitted workgroup-per-row contract. A
+//! missing fact fails closed with a `GeometryError`; no dimensions are guessed.
 //!
 //! Single-launch coverage is deliberately bounded: elementwise, gather, and unbatched row softmax
-//! use output element counts; normalization follows its selected flat or one-workgroup-per-row
-//! body; lane grids use their named source; transpose uses the first read resource; tree reductions
-//! use plan partials; single-lane bodies use one lane; matmul uses the call's tile grid.
+//! use output element counts; LayerNormalization uses its flat output domain; RMS normalization
+//! follows its selected flat or one-workgroup-per-row body; lane grids use their named source;
+//! transpose uses the first read resource; tree reductions use plan partials; single-lane bodies use
+//! one lane; matmul uses the call's tile grid.
 //! `launch_stages_for_call` adds two-stage whole-grid reduction and three-stage scan. Other plans
 //! return `GEOMETRY_PLAN_NOT_COVERED` instead of guessed dimensions.
 //!
@@ -121,11 +122,12 @@ impl GeometryError {
 ///
 /// Plan-specific domains follow the module's coverage list. Matmul expects its two operand shapes
 /// first; generic output selection uses the first non-read resource. Stored dispatch dimensions are
-/// never reused. For `LayerNormalization` and `RmsNormalization`, the stored workgroup size is
-/// consulted only to distinguish the compile-time body family (generic or cooperative row
-/// reduction); their grids are still derived from call-site shapes. The caller must establish all
-/// remaining call/plan relationships, including buffer sizes and output-shape correctness. Use
-/// [`launch_stages_for_call`]
+/// never reused. `LayerNormalization` always uses its flat output-element domain: its Metal body
+/// is per-element or internally row-mapped, neither of which is a cooperative workgroup reduction.
+/// For `RmsNormalization`, the stored workgroup size distinguishes the generic body from its
+/// cooperative row-reduction body; grids are still derived from call-site shapes. The caller must
+/// establish all remaining call/plan relationships, including buffer sizes and output-shape
+/// correctness. Use [`launch_stages_for_call`]
 /// for reductions/scans requiring companion launches; a tree-reduction geometry only covers its
 /// partial-producing pass.
 ///
@@ -152,16 +154,12 @@ pub fn geometry_for_call(
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
         }
-        CollectionKernelPlan::LayerNormalization(plan) => row_normalization_geometry(
-            unit,
-            plan.dims,
-            None,
-            shapes,
-            &counts,
-            crate::kernel_plan::layernorm_row_reduction_admission,
-            "layer norm",
-        ),
-        CollectionKernelPlan::RmsNormalization(plan) => row_normalization_geometry(
+        CollectionKernelPlan::LayerNormalization(_) => {
+            // The Metal body is per-element or serially row-mapped; neither body assigns a row to
+            // a cooperative workgroup, so even a stale 32-lane signature uses the flat domain.
+            generic_1d(unit, output_count(unit, &counts)?)
+        }
+        CollectionKernelPlan::RmsNormalization(plan) => rms_normalization_geometry(
             unit,
             plan.dims,
             (plan.width > 0).then_some(plan.width),
@@ -256,11 +254,11 @@ pub fn geometry_for_call(
     }
 }
 
-/// Derive normalization geometry from call-site row dimensions while honoring the selected body.
-/// A 32-thread workgroup marks the cooperative one-group-per-row body; all other admitted
+/// Derive RMS-normalization geometry from call-site row dimensions while honoring the selected
+/// body. A 32-thread workgroup marks the cooperative one-group-per-row body; all other admitted
 /// signatures retain the generic flattened launch. Dispatch is recomputed from the runtime output
 /// shape rather than copied from the stored launch descriptor.
-fn row_normalization_geometry(
+fn rms_normalization_geometry(
     unit: &KernelUnit,
     dims: RowOpDims,
     planned_width: Option<u64>,
@@ -302,7 +300,7 @@ fn row_normalization_geometry(
         ));
     }
     let rows = count / width;
-    if !admission(rows, width).is_some_and(|facts| facts.workgroup_x == row_workgroup.x) {
+    if admission(rows, width).is_none_or(|facts| facts.workgroup_x != row_workgroup.x) {
         // A stale or externally supplied row workgroup does not force a body the actual shape
         // cannot use; retain the generic flat launch whenever admission fails.
         return generic_1d(unit, count);

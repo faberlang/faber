@@ -132,8 +132,8 @@ use radix_mir::{
     MirAggregateFields, MirAggregateItem, MirBinOp, MirBlock, MirBlockId, MirCallee,
     MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirFunctionIndex,
     MirKernelShaderStage, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
-    MirProjection, MirStatement, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
-    MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
+    MirProjection, MirStatement, MirStatementKind, MirSwitchCase, MirTempId, MirTerminatorKind,
+    MirType, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::text as trap_text;
@@ -1382,6 +1382,9 @@ fn holds_bits(ty: TypeId, types: &TypeTable, depth: u8) -> Option<radix_types::B
     }
     match types.get(ty) {
         Type::Bits(width) => Some(*width),
+        // A bounded byte buffer is `list<b8, N>`: the b8 element is implied by
+        // the carrier itself, so its values take the bit-token display.
+        Type::BoundedOcteti { .. } => Some(radix_types::BitsWidth::B8),
         _ => holds_bits(wrapped_element(ty, types)?, types, depth + 1),
     }
 }
@@ -2270,18 +2273,22 @@ fn f16_round_f32(x: f32) -> f32 {
     half_to_f32(f32_to_f16_rn(x))
 }
 
+/// Compute the runner's deliberate IEEE binary32 rounding of its f64 value carrier.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // WHY: narrow-float operations require this exact IEEE binary64-to-binary32 rounding.
+pub(crate) fn round_f64_to_f32(value: f64) -> f32 {
+    value as f32
+}
+
 /// The half-precision round trip applied to the runner's f64 value carrier
 /// (round through f32/f16 and widen back to f64 — the IEEE conversion is
 /// inherently a narrowing cast).
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 pub(crate) fn f16_round_f64(v: f64) -> f64 {
-    f64::from(f16_round_f32(v as f32))
+    f64::from(f16_round_f32(round_f64_to_f32(v)))
 }
 
 /// Round the runner's f64 carrier to bfloat16 using round-to-nearest-even.
 pub(crate) fn bf16_round_f64(v: f64) -> f64 {
-    // cast: bfloat16 rounding is defined through an intermediate binary32 value.
-    let bits = (v as f32).to_bits();
+    let bits = round_f64_to_f32(v).to_bits();
     let rounded = if v.is_nan() {
         (bits >> 16) | 0x0040
     } else {
@@ -2392,6 +2399,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         self.new_frame_from(function_id, entry_block, Vec::new(), Vec::new())
     }
 
+    /// Start a frame using empty buffers returned by completed frames when available.
+    fn new_frame_from_pool(
+        &mut self,
+        function_id: MirFunctionId,
+        entry_block: MirBlockId,
+    ) -> Frame {
+        // recycle_frame pushes locals then temps, so pop in reverse to preserve each
+        // allocation's intended slot layout and avoid a resize/reallocation on reuse.
+        let temps = self.slot_pool.pop().unwrap_or_default();
+        let locals = self.slot_pool.pop().unwrap_or_default();
+        self.new_frame_from(function_id, entry_block, locals, temps)
+    }
+
     /// [`Self::new_frame`] over recycled (empty) slot buffers, so a call
     /// reuses the allocations of a frame that already returned.
     fn new_frame_from(
@@ -2495,6 +2515,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Suspended generator frames owned by surviving cursors are not on this stack.
     fn close_all_frames(&mut self) {
         while self.pop_frame().is_some() {}
+    }
+
+    /// Tear down active frames and retain their emptied slot buffers for reuse.
+    fn close_all_frames_and_recycle(&mut self) {
+        while let Some(frame) = self.pop_frame() {
+            self.recycle_frame(frame);
+        }
     }
 
     /// Consume the optional collector once, yielding a final snapshot or `None` if unmetered.
@@ -2630,6 +2657,31 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 .errors
                 .push(RunnerError::internal(span, "no active frame")),
         }
+    }
+
+    /// Resolve a switch to its target block, scanning cases in order.
+    ///
+    /// Comparison goes through [`constant_equals_value`]; an `inf` case constant past the parse
+    /// ceiling is a resource fault rather than a non-match, so the run fails instead of silently
+    /// falling through to the default block. A case reached after a match is never inspected.
+    fn switch_target(
+        &self,
+        cases: &[MirSwitchCase],
+        value: &Value,
+        default: MirBlockId,
+        span: Span,
+    ) -> Result<MirBlockId, RunnerError> {
+        for case in cases {
+            if let MirConstant::Magnus(digits) = &case.value
+                && let Some(error) = magnus_digits_exhausted(digits, span)
+            {
+                return Err(error);
+            }
+            if constant_equals_value(&case.value, value, self.interner) {
+                return Ok(case.target);
+            }
+        }
+        Ok(default)
     }
 
     /// Interval (in steps) between cooperative wall-clock deadline checks in
@@ -2952,13 +3004,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     default,
                 } => match self.eval_operand(value, terminator.span) {
                     Ok(switch_value) => {
-                        let target = cases
-                            .iter()
-                            .find(|case| {
-                                constant_equals_value(&case.value, &switch_value, self.interner)
-                            })
-                            .map_or(*default, |case| case.target);
-                        self.set_active_block(target, terminator.span);
+                        match self.switch_target(cases, &switch_value, *default, terminator.span) {
+                            Ok(target) => self.set_active_block(target, terminator.span),
+                            Err(error) => {
+                                self.fail(error);
+                            }
+                        }
                     }
                     Err(error) => {
                         self.fail(error);
@@ -3746,8 +3797,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         Value::Float(v)
                             if callee_slots.is_some_and(|slots| slots.local_is_f32(local)) =>
                         {
-                            // cast: assignment to a bare f32 parameter must round to binary32.
-                            Value::Float(f64::from(v as f32))
+                            // A bare f32 parameter must round to binary32.
+                            Value::Float(f64::from(round_f64_to_f32(v)))
                         }
                         other => other.copied_register_class(),
                     };
@@ -4165,7 +4216,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
 
     /// Materialize a MIR constant using this run's interner/type context. Text is decoded once
     /// per symbol, regexes compiled once per pattern/flag pair, and exact integer constants are
-    /// parsed without narrowing. Malformed constants and unresolved runtime shapes return errors.
+    /// parsed without narrowing. Malformed constants and unresolved runtime shapes return
+    /// errors; an `inf` constant's digits are measured against the parse ceiling first, so an
+    /// over-ceiling token returns the parse resource fault before any parse work.
     #[allow(clippy::unnecessary_wraps)]
     fn eval_constant(&self, constant: &MirConstant, span: Span) -> Result<Value, RunnerError> {
         Ok(match constant {
@@ -4186,13 +4239,20 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirConstant::Octeti(bytes) => Value::Octeti(bytes.clone()),
             MirConstant::Function(id) => Value::Function(*id),
             // An exact `inf` literal (canonical decimal digits); read back
-            // through the canonical carrier.
-            MirConstant::Magnus(digits) => match handroll::Magnus::parse_decimal(digits) {
-                Ok(value) => inf::from_magnus(value),
-                Err(_) => {
-                    return Err(RunnerError::internal(span, "malformed bignum constant"));
+            // through the canonical carrier. The digits carry no bound of
+            // their own, so they are measured against the parse ceiling
+            // before parsing, exactly like the text conversion path.
+            MirConstant::Magnus(digits) => {
+                if let Some(error) = magnus_digits_exhausted(digits, span) {
+                    return Err(error);
                 }
-            },
+                match handroll::Magnus::parse_decimal(digits) {
+                    Ok(value) => inf::from_magnus(value),
+                    Err(_) => {
+                        return Err(RunnerError::internal(span, "malformed bignum constant"));
+                    }
+                }
+            }
             MirConstant::ShapeSize { shape, axis } => {
                 #[allow(clippy::cast_precision_loss)] // shape sizes are far below 2^53
                 {
@@ -4590,8 +4650,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             };
         let value = match value {
             Value::Float(v) if narrows_to_f32 => {
-                // cast: storing in an f32 cell must round to binary32.
-                Value::Float(f64::from(v as f32))
+                // Storing in an f32 cell must round to binary32.
+                Value::Float(f64::from(round_f64_to_f32(v)))
             }
             other => other,
         };
@@ -5428,9 +5488,37 @@ fn decode_ascii_payload(raw: &str) -> String {
     radix_lexer::ascii_literal::decode_ascii_literal(raw).unwrap_or_else(|_| raw.to_owned())
 }
 
+/// Build the parse-length resource fault for a `Magnus` constant digit token over the ceiling.
+///
+/// MIR big-integer digit strings arrive from lowering or MIR text without a bound of their own,
+/// so literal evaluation and switch-case comparison both measure the sign-stripped digits against
+/// [`inf::RUNNER_INF_PARSE_DIGIT_CEILING`] before any parse work, like the `textus ↦ inf`
+/// conversion: decimal parsing is quadratic in the digit count. Returns `None` for an in-bounds
+/// token; the caller still parses it.
+fn magnus_digits_exhausted(digits: &str, span: Span) -> Option<RunnerError> {
+    const OPERATION: &str = "magnus constant";
+    let unsigned = digits.strip_prefix(['-', '+']).unwrap_or(digits);
+    (unsigned.len() > inf::RUNNER_INF_PARSE_DIGIT_CEILING).then(|| {
+        let mut error = RunnerError::internal_with_issue(
+            span,
+            format!(
+                "inf size exhausted in {OPERATION}: the digit token exceeds the runner ceiling of \
+                 {} digits",
+                inf::RUNNER_INF_PARSE_DIGIT_CEILING
+            ),
+            inf::RUNNER_ISSUE_INF_SIZE_EXHAUSTED,
+        );
+        error
+            .args
+            .push(("operation".to_owned(), OPERATION.to_owned()));
+        error
+    })
+}
+
 /// Match a switch constant against its runtime carrier, decoding text/regex spelling through
 /// the same paths as literal evaluation. Signed/unsigned nonnegative integers compare by value;
-/// unsupported carrier pairs and malformed exact integer constants simply do not match.
+/// unsupported carrier pairs and malformed exact integer constants simply do not match. An
+/// over-ceiling `Magnus` case never reaches this function: the switch scan refuses it first.
 fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Interner) -> bool {
     match (constant, value) {
         (MirConstant::Int(left), Value::Int(right)) => left == right,

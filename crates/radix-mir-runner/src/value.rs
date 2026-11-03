@@ -1817,7 +1817,10 @@ impl Value {
     /// This is directional: only `self` is traversed, and tensors, matrices, sets, and
     /// immutable handles are not identity matches here. Visited aggregate identities
     /// prevent cycles from repeating. The frame's implicit-value cache uses this to
-    /// discard copies retaining a released lexical resource graph.
+    /// discard copies retaining a released lexical resource graph. A cached aggregate
+    /// that merely contains the released storage is deliberately kept: its own root
+    /// may back a different, still-live slot whose value ID can be read again, and the
+    /// lease it retains ends when the frame's value cache clears.
     pub(crate) fn shares_storage(&self, candidate: &Value) -> bool {
         // Conversations compare their underlying resource identity, not just view handles;
         // ordinary supported aggregates compare their shared outer cell.
@@ -2262,7 +2265,23 @@ impl Value {
             Value::Char(ch) => display_char(*ch),
             Value::Nil => order.tokens.none.clone(),
             Value::Unit => String::new(),
-            Value::Octeti(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            // A bounded byte buffer is `list<b8, N>` when the operand's static type says
+            // so: the bits hint renders the initialized prefix as the same bit-token list
+            // an unbounded `list<b8>` value prints. Without the hint this is the `octeti`
+            // byte carrier and keeps the lossy text rendering.
+            Value::Octeti(bytes) => match order.bits {
+                Some(_) => display_list(
+                    &bytes
+                        .iter()
+                        .map(|byte| Value::UInt(u64::from(*byte)))
+                        .collect::<Vec<_>>(),
+                    interner,
+                    order,
+                    span,
+                    float_width,
+                )?,
+                None => String::from_utf8_lossy(bytes).into_owned(),
+            },
             Value::Instans(value) => value.to_rfc3339(),
             Value::Regex(program) => program.pattern().to_owned(),
             Value::Match(found) => found.text.clone(),
