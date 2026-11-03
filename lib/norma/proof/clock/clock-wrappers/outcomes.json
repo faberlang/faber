@@ -25,10 +25,7 @@
       "reason": "The python target has no port of the clock leaf, so the leaf gate refuses the program by name (leaf_unsupported_on_target)."
     },
     "go": {
-      "outcome": "known-fail",
-      "phase": "run",
-      "diagnostic_contains": "panic: parsing time",
-      "reason": "The generated Go wrapper parses a raw tempus:nunc frame as RFC3339 and panics instead of producing an instant; the proof expects the wrapper to return a valid clock value."
+      "outcome": "pass"
     }
   }
 }

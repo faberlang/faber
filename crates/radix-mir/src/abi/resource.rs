@@ -965,9 +965,9 @@ pub(crate) fn device_view_element_type(
 ///
 /// Requires device-handle/device-locus storage, or host-owned/host-locus storage with explicit
 /// entry opt-in; sparse storage is always refused first. Views must be row-major, contiguous,
-/// zero-offset, and rank one through four. Scalar/vector lanes must be admitted device-view
-/// elements; shared scalar-ABI `f64` support does not establish `f64` view storage. Record
-/// elements require a resolvable, nonempty struct layout with a byte size that fits `u16`.
+/// zero-offset, and rank one through four. Scalar/vector lanes must use an admitted transport
+/// layout; backend capability checks remain separate. Record cells require a resolvable, nonempty
+/// struct layout with a byte size that fits `u16`.
 ///
 /// Vector width legality is assumed from layout construction, not rechecked here. The view's
 /// dimension product and target-specific support are separate obligations. Failures return named
