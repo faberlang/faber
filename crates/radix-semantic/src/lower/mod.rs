@@ -106,8 +106,9 @@ use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     HirAnnotation, HirBlock, HirBlockEnd, HirExpression, HirId, HirItem, HirModule, HirModuleEnd,
     HirOwnerRef, HirParamMode, HirPresentation, HirRegion, HirSourceAnchorId, HirStatement,
-    HirStatementKind, HirTestMetadata, HirTestModifier, HirTrivia, HirTriviaAttachment,
-    HirTriviaOwner, HirTriviaOwnerKind, HirTypeFormArg, HirVariantPath,
+    HirStatementKind, HirTestBodyBoundary, HirTestHook, HirTestHookKind, HirTestMetadata,
+    HirTestModifier, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
+    HirTypeFormArg, HirVariantPath,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_syntax::{
@@ -361,6 +362,7 @@ impl<'a> Lowerer<'a> {
                 insere_exprs: Vec::new(),
                 function_modifier_bindings: Vec::new(),
                 kernel_head_defs: Vec::new(),
+                test_hooks: Vec::new(),
                 region: None,
             },
             local_variant_path_indices: Vec::new(),
@@ -1114,10 +1116,9 @@ impl<'a> Lowerer<'a> {
 
     /// Flatten one `probandum` suite and its nested suites into test items.
     ///
-    /// Setup blocks inherited by this suite run for its own cases in source
-    /// order; only `omnia` hooks also flow into nested suites. Modifiers
-    /// accumulate down the nesting chain, and the suite path grows by one
-    /// segment per level, so each case item records where it came from.
+    /// Hook declarations are retained once as suite-level presentation facts;
+    /// the original setup blocks still lower independently into each case for
+    /// semantic analysis. Only `omnia` hooks flow into nested suites.
     fn lower_probandum_items(
         &mut self,
         suite: &ProbandumDecl,
@@ -1126,9 +1127,35 @@ impl<'a> Lowerer<'a> {
         suite_path: &[Symbol],
         out: &mut Vec<HirItem>,
     ) {
-        // Every hook declared on this suite runs for this suite's own cases, in
-        // source order after the inherited ones. Only `omnia` hooks also flow
-        // into nested suites; a local hook stays with the suite that wrote it.
+        let mut combined_suite_path = suite_path.to_vec();
+        combined_suite_path.push(suite.name);
+
+        // Keep one presentation copy of each authored hook at suite scope. Test
+        // functions still lower their own hook statements independently below,
+        // so local definitions keep function-local identities in semantic HIR.
+        let suite_hooks: Vec<_> = suite
+            .body
+            .setup
+            .iter()
+            .map(|setup| HirTestHook {
+                suite_path: combined_suite_path.clone(),
+                kind: match setup.kind {
+                    PraeparaKind::Praepara => HirTestHookKind::Praepara,
+                    PraeparaKind::Praeparabit => HirTestHookKind::Praeparabit,
+                    PraeparaKind::Postpara => HirTestHookKind::Postpara,
+                    PraeparaKind::Postparabit => HirTestHookKind::Postparabit,
+                },
+                all: setup.all,
+                body: self.lower_block(&setup.body),
+                span: setup.span,
+            })
+            .collect();
+        self.presentation
+            .test_hooks
+            .extend(suite_hooks.iter().cloned());
+
+        // Semantic hook expansion remains per-test so locals in different
+        // test functions retain independent definition identities.
         let mut case_setup = inherited_setup.to_vec();
         let mut nested_setup = inherited_setup.to_vec();
         for setup in &suite.body.setup {
@@ -1137,9 +1164,6 @@ impl<'a> Lowerer<'a> {
                 nested_setup.push(setup);
             }
         }
-
-        let mut combined_suite_path = suite_path.to_vec();
-        combined_suite_path.push(suite.name);
 
         let mut combined_modifiers = inherited_modifiers.to_vec();
         combined_modifiers.extend(suite.modifiers.iter().cloned());
@@ -1166,14 +1190,11 @@ impl<'a> Lowerer<'a> {
 
     /// Lower one test case into a zero-argument HIR function.
     ///
-    /// Inherited setup blocks are spliced before the case body and teardown
-    /// blocks after it, so typecheck and codegen see an ordinary function;
-    /// `HirTestMetadata` carries the selection facts (name, suite path,
-    /// modifiers) the test harness reads later. The merged body keeps the case
-    /// body's structural end. Hook blocks contribute only statements: their ends
-    /// and any end-trivia records remain in presentation, not in the merged tree.
-    /// Teardown is ordinary trailing code, not a finally construct; this lowering
-    /// does not arrange cleanup on early returns or alternate exits.
+    /// Hook statements are spliced around the case body so typecheck and codegen
+    /// see an ordinary function. The metadata boundary lets source emission keep
+    /// only the authored case body in `proba` and render suite hooks once at
+    /// their declarations. Teardown is ordinary trailing code, not a finally
+    /// construct; cleanup is not arranged on early returns or alternate exits.
     fn lower_proba_item(
         &mut self,
         case: &ProbaCase,
@@ -1186,8 +1207,7 @@ impl<'a> Lowerer<'a> {
 
         // Test cases become ordinary zero-argument HIR functions with metadata.
         // Setup and teardown blocks are spliced into the function body here so
-        // typecheck and codegen can use the normal function path instead of a
-        // separate test-body AST model.
+        // typecheck and codegen can use the normal function path.
         let mut stmts = Vec::new();
         for setup in inherited_setup {
             if matches!(
@@ -1197,11 +1217,13 @@ impl<'a> Lowerer<'a> {
                 stmts.extend(self.lower_block(&setup.body).statements);
             }
         }
-        // Retain the case's authored boundary on the synthetic function body;
-        // constructing a simple block would otherwise discard even that end.
+        let case_body_start =
+            u32::try_from(stmts.len()).expect("test hook expansion exceeds u32 statement indices");
         let case_block = self.lower_block(&case.body);
         let case_end = case_block.end;
         stmts.extend(case_block.statements);
+        let case_body_end =
+            u32::try_from(stmts.len()).expect("test body exceeds u32 statement indices");
         for setup in inherited_setup {
             if matches!(
                 setup.kind,
@@ -1242,6 +1264,10 @@ impl<'a> Lowerer<'a> {
                     name: case.name,
                     suite_path: suite_path.to_vec(),
                     modifiers: Self::lower_test_modifiers(&modifiers),
+                    case_body: Some(HirTestBodyBoundary {
+                        start: case_body_start,
+                        end: case_body_end,
+                    }),
                     span: case.span,
                 }),
             })),

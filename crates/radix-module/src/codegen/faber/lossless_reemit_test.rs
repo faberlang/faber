@@ -110,6 +110,53 @@ fn field_annotation_with_payload_survives_format() {
     );
 }
 
+#[test]
+fn hooks_reemit_roundtrip() {
+    let source = format!(
+        "{EN}describe \"outer\" {{\n\
+            setup omnia {{\n\
+                let string prepared ← \"outer setup\"\n\
+                print prepared\n\
+            }}\n\
+            async_setup {{ print \"outer async setup\" }}\n\
+            teardown omnia {{ print \"outer teardown\" }}\n\
+            async_teardown {{ print \"outer async teardown\" }}\n\
+            test \"outer case\" {{ print \"outer case body\" }}\n\
+            describe \"inner\" {{\n\
+                setup {{ print \"inner local setup\" }}\n\
+                test \"inner case\" {{ print \"inner case body\" }}\n\
+                describe \"leaf\" {{ test \"leaf case\" {{ print \"leaf case body\" }} }}\n\
+            }}\n\
+        }}\n"
+    );
+    let emitted = reemit(&source, "en");
+
+    for text in [
+        "outer setup",
+        "outer async setup",
+        "outer teardown",
+        "outer async teardown",
+        "inner local setup",
+        "outer case body",
+        "inner case body",
+        "leaf case body",
+    ] {
+        assert_eq!(emitted.matches(text).count(), 1, "{text} duplicated or lost:\n{emitted}");
+    }
+    assert!(emitted.contains("setup omnia {"), "omnia setup scope must survive:\n{emitted}");
+    assert!(
+        emitted.contains("teardown omnia {"),
+        "omnia teardown scope must survive:\n{emitted}"
+    );
+    assert!(emitted.contains("async_setup {"), "local async setup must survive:\n{emitted}");
+    assert!(
+        emitted.contains("async_teardown {"),
+        "local async teardown must survive:\n{emitted}"
+    );
+    assert!(emitted.contains("describe \"leaf\" {"), "nested suite must survive:\n{emitted}");
+    assert_fixed_point(&emitted, "en");
+}
+
 const SUITE: &str = "describe \"outer\" {\n    test \"first\" {\n        assert true\n    }\n\n    describe \"inner\" {\n        test \"second\" {\n            assert true\n        }\n    }\n}\n";
 
 #[test]
