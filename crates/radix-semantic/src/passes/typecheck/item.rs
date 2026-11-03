@@ -9,14 +9,16 @@
 //! Checking annotates bodies and initializers, records global types in `consts`, and
 //! fills omitted function return types in HIR and the callable table. Function-local
 //! scopes and active return, error, async, device, generic, and shape-source contexts
-//! are restored on normal return. Collected diagnostics and analysis facts persist.
+//! are restored on normal return. Binding-name and read-only-root records, collected
+//! diagnostics, and analysis facts persist under module-unique definition IDs.
 //! An omitted named-function return annotation disables inferred `redde` results and
 //! finalizes to `vacuum`; field defaults keep the declared field type even on error.
 //!
 //! Errors accumulate in the checker rather than aborting item traversal; annotated
 //! recovery HIR is not proof of success. No files are read or written and no processes
-//! are launched. `check_program` later calls `finalize`; return-path and purity analyses
-//! supply checks beyond the body typing performed here.
+//! are launched. `check_program` later calls `finalize_hir` in `finalize`; the sibling
+//! `return_path` and `praefixum` passes own return completeness and build-time initializer
+//! eligibility beyond the body typing performed here.
 
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
@@ -24,6 +26,8 @@ use super::store::StoreSite;
 use super::*;
 use radix_hir::HirStoreKind;
 
+// Keep mismatch issues specific to the declaration boundary: these sites preserve
+// their declared type after reporting an incompatible initializer or default.
 const ISSUE_PARAMETER_DEFAULT_TYPE_MISMATCH: &str = "parameter_default_type_mismatch";
 const ISSUE_CONSTANT_ANNOTATION_MISMATCH: &str = "constant_annotation_mismatch";
 const ISSUE_FIELD_DEFAULT_TYPE_MISMATCH: &str = "field_default_type_mismatch";
@@ -35,7 +39,10 @@ impl TypeChecker<'_> {
     /// belong to that declaration. `genus_type_params` names an enclosing struct's
     /// parameters for a method, or is empty for a free function. Defaults are
     /// checked before their own parameter is bound, so only earlier parameters
-    /// are visible through this function scope. CLI arguments join that scope.
+    /// are visible through this function scope. CLI arguments join that scope
+    /// after the ordinary parameters; an empty parameter list still opens a scope.
+    /// Generic context is installed before defaults, whereas the declared body's
+    /// return/error and async/device contexts are installed afterward.
     ///
     /// Installs the declared normal and alternate-exit channels, generic bounds,
     /// shape sources, and async/device posture while checking the body. An absent
@@ -45,7 +52,9 @@ impl TypeChecker<'_> {
     /// Explicit return annotations are retained, not inferred from a block tail.
     ///
     /// Restores the enclosing scope and active contexts on normal return, while
-    /// retaining body annotations and analysis facts. Errors append diagnostics;
+    /// retaining body annotations and analysis facts. Parameter spelling and
+    /// read-only-root records outlive the scope for subsequent checks; IDs must
+    /// therefore remain unique across declarations. Errors append diagnostics;
     /// this method does not certify return-path completeness or stop on failure.
     pub fn check_function(
         &mut self,
@@ -170,6 +179,9 @@ impl TypeChecker<'_> {
             self.check_block(body, None);
         }
 
+        // Declaration metadata uses body channels in HIR, but callers consume a
+        // promise/cursor boundary for async/generator functions. Update both views
+        // only when the authored return annotation was absent.
         let inferred = self.inferred_return.take();
         if func.ret_ty.is_none() {
             let ret_ty = inferred.unwrap_or(self.vacuum_type());
@@ -215,10 +227,13 @@ impl TypeChecker<'_> {
     /// also carries top-level variable forms. An annotation supplies the store
     /// expectation and remains the declared type even after a mismatch diagnostic.
     /// Without one, the expression synthesizes the type. Both `const_item.ty` and
-    /// `consts[def_id]` receive the result for later path lookup and finalization.
+    /// `consts[def_id]` receive the result, including any recovery/error type,
+    /// for later path lookup and finalization. This does not install a lexical
+    /// binding for ordinary initializers or prove compile-time evaluability.
     ///
     /// A present `statica` marks an annotated initializer's store site as
-    /// compile-time; this routine does not evaluate it. Conversion-directed
+    /// compile-time; this routine does not execute the initializer. Store checking
+    /// can fold constants or insert implicit store expressions. Conversion-directed
     /// initialization temporarily exposes the target binding in a local scope.
     /// All expression and store errors accumulate without withholding the type.
     pub fn check_const(&mut self, def_id: DefId, const_item: &mut radix_hir::HirConst) {
@@ -275,8 +290,11 @@ impl TypeChecker<'_> {
     ///
     /// The block has a fresh scope with no alternate-exit sink, generator mode,
     /// await permission, or main frame; the previous contexts are restored on
-    /// normal return. Purity is checked elsewhere. A non-block recovery input
-    /// delegates to ordinary expression checking without using `expected`.
+    /// normal return. Other enclosing metadata, including device and generic
+    /// context, is not cleared here. The `praefixum` pass checks purity and capture
+    /// eligibility separately; a fresh lexical scope is not proof of isolation.
+    /// A non-block recovery input delegates to ordinary expression checking
+    /// without using `expected`. All supplied type IDs must belong to this checker.
     pub fn check_praefixum(
         &mut self,
         inner: &mut radix_hir::HirExpression,
@@ -301,6 +319,8 @@ impl TypeChecker<'_> {
         self.inferred_return = None;
         self.allow_inferred_return = expected.is_none();
         self.push_scope();
+        // This is a statement-return initializer, not an expression-bodied closure:
+        // checking the tail must not silently make it the initializer's result.
         self.check_block(body, None);
         self.pop_scope();
         let inferred = self.inferred_return.take();
@@ -325,9 +345,11 @@ impl TypeChecker<'_> {
     /// compile-time store sites and never replace their declared field types.
     /// The enclosing member owner is restored after the struct.
     ///
-    /// Other item kinds are unchanged here; this is not a structural validator
-    /// for every declaration. Diagnostics accumulate and mutations are retained
-    /// for the program-level traversal to finalize.
+    /// Other item kinds are unchanged here; aliases, enums, interfaces, and imports
+    /// rely on collection/resolution and their dedicated checks. This is not a
+    /// structural validator for every declaration. Item and child definition IDs,
+    /// type IDs, and symbols must match the checker's collected module. Diagnostics
+    /// accumulate and mutations are retained for program-level finalization.
     pub fn check_item(&mut self, item: &mut HirItem) {
         match &mut item.kind {
             HirItemKind::Function(func) => {
