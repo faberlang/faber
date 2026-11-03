@@ -514,6 +514,13 @@ impl Emitter<'_> {
             {
                 self.none_test(*positive, subject)
             }
+            // For an optional statically stored payload, a type test asks whether
+            // the optional contains that payload. `none_test` owns the none case.
+            HirExpressionKind::TypeCheck {
+                positive,
+                expr: subject,
+                ty,
+            } => self.payload_type_test(*positive, subject, *ty),
             HirExpressionKind::Field(base, name) => self.field_read(base, *name),
             HirExpressionKind::Call(callee, type_args, args, arm) => {
                 if !type_args.is_empty() || arm.is_some() {
@@ -1421,7 +1428,7 @@ impl Emitter<'_> {
             return Err(unsupported("membership on a list of genus"));
         }
         if list_elem == Elem::OptionalInt {
-            return Err(unsupported("membership on a list of optional integers"));
+            return Err(unsupported("membership on a list of optionals"));
         }
         self.need_class(Ty::List(list_elem));
         let call = format!(
