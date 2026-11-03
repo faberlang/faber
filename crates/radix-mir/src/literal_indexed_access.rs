@@ -1,10 +1,20 @@
-//! Exact literal-coordinate tensor access facts for device kernels.
+//! Literal-coordinate storage facts for device-kernel admission.
 //!
-//! A literal index list is a compile-time coordinate carrier, not a runtime
-//! `lista` value. This analysis admits that carrier only when every use is the
-//! index operand of `TensorGet`/`TensorSet`, every coordinate is in bounds,
-//! optional get results are consumed only by `Coalesce`, and indexed writes
-//! cover the returned tensor completely.
+//! Given a MIR function and its companion type arena, build an optional side table identifying
+//! literal coordinate arrays, direct slot aliases, tensor-get option slots, and one returned
+//! tensor. Recognized accesses have statically in-bounds row-major offsets; the collected writes
+//! must cover every offset of the returned tensor. [`crate::device`] uses these facts to exempt
+//! recognized list/option carriers from ordinary runtime-value admission. This is not lowering
+//! or general MIR validation, and it does not itself materialize lists or emit device code.
+//!
+//! Slot IDs are scoped to the input function. Types/indices must be valid and alias/index graphs
+//! acyclic; malformed visited arena IDs can panic. Queries otherwise fail with `None`/`false`,
+//! without diagnostics, MIR mutation, or I/O. Plans must be rebuilt after function/type changes.
+//!
+//! Alias and write collection scan stored blocks, not execution paths: they do not prove
+//! reaching definitions, dominance, or complete writes on every return path. Operand-use checks
+//! track storage bases rather than following `MirOperand::Value` definitions. Consumers must
+//! establish the required control-flow and definition-order properties separately.
 
 use crate::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirConstant,
@@ -15,13 +25,23 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_types::{Type, TypeTable};
 
+/// Identity of a whole local or temporary storage slot in one MIR function.
+///
+/// This is not a projected place or computed value ID. Carry the owning function with it;
+/// identical numeric IDs in another function identify unrelated storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MirSlot {
+    /// Local storage, including a parameter bound to a local ID.
     Local(MirLocalId),
+    /// Compiler-created temporary storage in the same function.
     Temp(MirTempId),
 }
 
 impl MirSlot {
+    /// Extract a whole storage base, or `None` if any projection is present.
+    ///
+    /// Does not check declaration existence or follow aliases. Rejecting projections keeps
+    /// a coordinate list or option carrier distinct from a read of one of its components.
     #[must_use]
     pub fn from_place(place: &MirPlace) -> Option<Self> {
         if !place.projections.is_empty() {
@@ -33,6 +53,10 @@ impl MirSlot {
         })
     }
 
+    /// Extract an unprojected place base or a direct temporary operand.
+    ///
+    /// Computed value IDs, constants, and projected places return `None`; no declaration
+    /// or alias lookup is performed.
     #[must_use]
     pub fn from_operand(operand: &MirOperand) -> Option<Self> {
         match operand {
@@ -43,16 +67,51 @@ impl MirSlot {
     }
 }
 
+/// Cached literal-index analysis for an unchanged function and its type arena.
+///
+/// Construction checks the structural subset documented by `for_function`; this is not a
+/// validation token or a path-sensitive proof. All stored slots are function-scoped, and
+/// coordinate vectors/element counts use logical cells, not byte offsets or layout strides.
 #[derive(Debug, Clone)]
 pub struct LiteralIndexedAccessPlan {
+    /// Last direct copy seen for each destination, before transitive resolution.
     aliases: FxHashMap<MirSlot, MirSlot>,
+    /// Literal coordinate vectors keyed by resolved construction destination.
     indices: FxHashMap<MirSlot, Vec<u64>>,
+    /// Resolved destinations of recognized tensor gets, whether read later or not.
     get_results: FxHashSet<MirSlot>,
+    /// One alias-resolved slot shared by all value-bearing returns.
     returned_output: MirSlot,
+    /// Checked product of the returned tensor's concrete dimensions.
     output_elements: u64,
 }
 
 impl LiteralIndexedAccessPlan {
+    /// Analyze literal arrays and tensor get/set calls throughout the stored block sequence.
+    ///
+    /// Every array construction must be an unprojected destination with ordered, nonnegative
+    /// integer constants and no spreads. Every tensor get/set must have a literal coordinate
+    /// carrier of matching rank, a concrete tensor receiver, and an in-bounds offset fitting
+    /// `u64`. Gets need whole-slot destinations; sets must address the returned output.
+    /// Value-bearing returns must resolve to one tensor slot. At least one get/set is required,
+    /// and distinct collected set offsets must fill the output's checked shape product.
+    /// Repeated writes are allowed; this does not require each carrier/get result to be used.
+    ///
+    /// Inspected operand-base reads of index carriers are limited to copies and index argument
+    /// position one of get/set calls. Get-result reads are limited to copies and the value side
+    /// of `Coalesce`, not its fallback. Use checking does not follow value IDs, recursively
+    /// inspect projection-index operands, or establish execution paths. Direct copies use the
+    /// last mapping encountered, regardless of other slot definitions.
+    /// `Return(None)` and non-return terminators do not select an output.
+    ///
+    /// Returns `None` for a failed check, missing required declaration/shape/output, traversed
+    /// alias cycle, or arithmetic/host-size overflow. An unrelated nonliteral array also refuses
+    /// the plan.
+    /// No diagnostic distinguishes these causes; callers retain their ordinary refusal path.
+    ///
+    /// # Panics
+    /// Panics on out-of-range visited type/index IDs in `types`. Type/index alias graphs must
+    /// be acyclic, and the function must use that arena. This does not validate arbitrary MIR.
     #[must_use]
     pub fn for_function(function: &MirFunction, types: &TypeTable) -> Option<Self> {
         let aliases = direct_slot_aliases(function);
@@ -69,6 +128,8 @@ impl LiteralIndexedAccessPlan {
                 if !matches!(aggregate.kind, MirAggregateKind::Array) {
                     continue;
                 }
+                // Treat every array as a prospective coordinate carrier: an unsupported list
+                // cannot silently survive as an untracked runtime value on this admission path.
                 let slot = MirSlot::from_place(destination)?;
                 let values = literal_array_values(&aggregate.fields)?;
                 indices.insert(resolve_slot(slot, &aliases)?, values);
@@ -100,7 +161,8 @@ impl LiteralIndexedAccessPlan {
                     let destination = MirSlot::from_place(destination.as_ref()?)?;
                     get_results.insert(resolve_slot(destination, &aliases)?);
                 } else {
-                    // `TensorSet`: the let-else above admits only Get and Set.
+                    // Only writes to the returned carrier can establish its output coverage;
+                    // a write to a separate tensor must not contribute an offset.
                     let receiver =
                         resolve_slot(MirSlot::from_operand(call.args.first()?)?, &aliases)?;
                     if receiver != returned_output || offset >= output_elements {
@@ -110,6 +172,8 @@ impl LiteralIndexedAccessPlan {
                 }
             }
         }
+        // Deduplication permits overwrites but not holes. This compares the union of stored
+        // writes, not the writes executed on each control-flow path.
         if access_count == 0
             || set_offsets.len() != usize::try_from(output_elements).ok()?
             || !(0..output_elements).all(|offset| set_offsets.contains(&offset))
@@ -130,11 +194,19 @@ impl LiteralIndexedAccessPlan {
         })
     }
 
+    /// Follow the collected direct-copy chain to its final storage slot.
+    ///
+    /// Unmapped IDs resolve to themselves, even if undeclared; `None` means an alias cycle.
+    /// Resolution is not a reaching-definition query and does not observe assignment order.
     #[must_use]
     pub fn resolve_slot(&self, slot: MirSlot) -> Option<MirSlot> {
         resolve_slot(slot, &self.aliases)
     }
 
+    /// Whether a whole place resolves to a collected literal coordinate-array slot.
+    ///
+    /// Projections, cyclic aliases, and unrecorded slots return `false`. This classifies a
+    /// carrier, not whether it has the right rank for any particular access.
     #[must_use]
     pub fn is_index_slot(&self, place: &MirPlace) -> bool {
         MirSlot::from_place(place)
@@ -142,12 +214,27 @@ impl LiteralIndexedAccessPlan {
             .is_some_and(|slot| self.indices.contains_key(&slot))
     }
 
+    /// Whether a slot resolves to a recognized tensor-get destination.
+    ///
+    /// Copies share the classification; unknown slots and cyclic aliases return `false`.
+    /// No particular get, payload type, or later coalesce is identified by this predicate.
     #[must_use]
     pub fn is_get_slot(&self, slot: MirSlot) -> bool {
         self.resolve_slot(slot)
             .is_some_and(|slot| self.get_results.contains(&slot))
     }
 
+    /// Recompute a checked row-major element offset from the call's first two arguments.
+    ///
+    /// `function` and `types` must be the unchanged inputs used to build this plan. The receiver
+    /// must resolve to a concrete tensor and argument one to a recorded coordinate carrier.
+    /// Returns `None` for missing arguments/declarations, unsupported shapes/carriers, cyclic
+    /// aliases, rank mismatch, out-of-bounds coordinates, or `u64` arithmetic overflow.
+    /// The intrinsic tag, remaining arguments, and membership in the scanned calls are not
+    /// checked here; callers must ensure this is a tensor get/set call they intend to lower.
+    ///
+    /// # Panics
+    /// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic.
     #[must_use]
     pub fn literal_offset(
         &self,
@@ -158,17 +245,26 @@ impl LiteralIndexedAccessPlan {
         literal_call_offset(function, call, types, &self.aliases, &self.indices)
     }
 
+    /// Return the resolved tensor slot common to the analyzed value-bearing returns.
+    ///
+    /// The ID belongs to the original function; this does not prove that every path returns it.
     #[must_use]
     pub fn returned_output(&self) -> MirSlot {
         self.returned_output
     }
 
+    /// Return the output shape's checked product in logical elements, not bytes.
+    ///
+    /// Rank zero has product one; a zero extent yields zero. This is a static shape fact,
+    /// not a count of writes guaranteed to execute on every path.
     #[must_use]
     pub fn output_elements(&self) -> u64 {
         self.output_elements
     }
 }
 
+/// Accept only ordered integer operands: evaluating expressions or spreads would turn a
+/// compile-time coordinate carrier into an unsupported runtime list. Empty rank-zero lists pass.
 fn literal_array_values(fields: &MirAggregateFields) -> Option<Vec<u64>> {
     let MirAggregateFields::Ordered(items) = fields else {
         return None;
@@ -187,6 +283,8 @@ fn literal_array_values(fields: &MirAggregateFields) -> Option<Vec<u64>> {
         .collect()
 }
 
+/// Collect whole-slot operand copies, with the last stored copy winning per destination.
+/// Noncopy writes do not kill mappings; this is a structural shortcut, not dataflow analysis.
 fn direct_slot_aliases(function: &MirFunction) -> FxHashMap<MirSlot, MirSlot> {
     let mut aliases = FxHashMap::default();
     for block in &function.blocks {
@@ -209,6 +307,8 @@ fn direct_slot_aliases(function: &MirFunction) -> FxHashMap<MirSlot, MirSlot> {
     aliases
 }
 
+/// Bound transitive traversal with a visited set so self-copies and longer cycles refuse
+/// rather than hang. No declaration lookup is needed to resolve an unmapped terminal slot.
 fn resolve_slot(mut slot: MirSlot, aliases: &FxHashMap<MirSlot, MirSlot>) -> Option<MirSlot> {
     let mut seen = FxHashSet::default();
     while let Some(next) = aliases.get(&slot).copied() {
@@ -220,6 +320,8 @@ fn resolve_slot(mut slot: MirSlot, aliases: &FxHashMap<MirSlot, MirSlot>) -> Opt
     Some(slot)
 }
 
+/// Find a slot declaration by ID, preferring parameters over locals; sparse IDs are not indices.
+/// Missing declarations refuse the plan rather than selecting a tensor type by guesswork.
 fn slot_ty(function: &MirFunction, slot: MirSlot) -> Option<MirType> {
     match slot {
         MirSlot::Local(local) => function
@@ -242,6 +344,8 @@ fn slot_ty(function: &MirFunction, slot: MirSlot) -> Option<MirType> {
     }
 }
 
+/// Peel type aliases and require concrete nonnegative dimensions fitting the shared `i64`
+/// shape representation, then convert to unsigned coordinates. This imposes no positive-rank rule.
 fn tensor_shape(ty: MirType, types: &TypeTable) -> Option<Vec<u64>> {
     let mut semantic = ty.semantic_id();
     loop {
@@ -259,6 +363,8 @@ fn tensor_shape(ty: MirType, types: &TypeTable) -> Option<Vec<u64>> {
     }
 }
 
+/// Require at least one value-bearing return, all naming the same alias-resolved tensor.
+/// Other terminators are ignored here; neither reachability nor return-type agreement is proved.
 fn returned_tensor_slot(
     function: &MirFunction,
     types: &TypeTable,
@@ -278,6 +384,8 @@ fn returned_tensor_slot(
     returned
 }
 
+/// Use logical row-major recurrence, checking each axis before multiplying/adding. Matching
+/// rank prevents partial coordinates from being mistaken for a complete tensor element access.
 fn literal_call_offset(
     function: &MirFunction,
     call: &MirRuntimeCall,
@@ -304,6 +412,8 @@ fn literal_call_offset(
         })
 }
 
+/// Restrict observed index-slot reads to alias copies and argument one of tensor get/set.
+/// Projected reads still count as base-slot reads so a carrier cannot escape by projection.
 fn index_uses_are_exact(
     function: &MirFunction,
     aliases: &FxHashMap<MirSlot, MirSlot>,
@@ -338,6 +448,8 @@ fn index_uses_are_exact(
     })
 }
 
+/// Permit get-result copies and coalescing only on the optional-value side. A get in the
+/// fallback would still need a runtime option representation, which this subset cannot provide.
 fn get_uses_are_exact(
     function: &MirFunction,
     aliases: &FxHashMap<MirSlot, MirSlot>,
@@ -370,6 +482,8 @@ fn get_uses_are_exact(
     })
 }
 
+/// Inspect storage-bearing operands of a value without chasing other value IDs. This relies
+/// on MIR value ordering being checked separately; it is not an expression dependency closure.
 fn value_reads_slots(
     value: &MirValueKind,
     aliases: &FxHashMap<MirSlot, MirSlot>,
@@ -402,6 +516,8 @@ fn value_reads_slots(
     }
 }
 
+/// Include projected places in escape detection, unlike whole-carrier construction/extraction.
+/// Constants and computed value IDs have no storage base directly visible to this query.
 fn operand_base_slot(operand: &MirOperand) -> Option<MirSlot> {
     match operand {
         MirOperand::Place(place) => Some(match place.base {
@@ -413,6 +529,8 @@ fn operand_base_slot(operand: &MirOperand) -> Option<MirSlot> {
     }
 }
 
+/// Test a directly visible storage base against an alias-normalized tracked set.
+/// Cyclic aliases cannot establish membership and are treated as an unrecognized read.
 fn operand_resolves_into(
     operand: &MirOperand,
     aliases: &FxHashMap<MirSlot, MirSlot>,
@@ -423,6 +541,8 @@ fn operand_resolves_into(
         .is_some_and(|slot| slots.contains(&slot))
 }
 
+/// Prevent tracked carriers from becoming return values, branch selectors, or try-call
+/// arguments. Destinations and control-flow targets are writes/edges, not reads in this check.
 fn terminator_reads_set(
     terminator: &MirTerminatorKind,
     aliases: &FxHashMap<MirSlot, MirSlot>,
