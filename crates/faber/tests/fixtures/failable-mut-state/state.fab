@@ -1,0 +1,23 @@
++++
+locale = "en"
++++
+# Explicit mutable parameters preserve their writes on either return channel.
+@ public
+class State {
+    mut int steps
+    mut float charge
+}
+
+@ public
+fn advance(bool fail, mut State state) → void ⇥ string {
+    state.steps ← 7
+    state.charge ← 0.75
+    if fail {
+        throw "stopped"
+    }
+}
+
+@ public
+fn forward(bool fail, mut State state) → void ⇥ string {
+    advance(fail, mut state)
+}

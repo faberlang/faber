@@ -3,8 +3,10 @@
 //! Given a MIR program and its matching [`MirDeviceContext`], report every standalone function with
 //! the `Fragment` composition role and every direct device-to-device `Call` or `TryCall` from a
 //! function with a `Kernel` or `Fragment` role. The caller must supply roles for helpers as well as
-//! entries, including explicit facts for source-less functions. Missing roles disable detection for
-//! the affected functions; an entirely empty context deliberately produces no survivors.
+//! entries, including explicit facts for source-less functions. Supply composition roles rather
+//! than only launch-entry roles: filtering out private kernels hides their calls from this scan.
+//! Missing roles disable detection for affected functions; an entirely empty context deliberately
+//! produces no survivors.
 //!
 //! Composition and pruning happen in MIR lowering, not here. Role-aware validation in
 //! `crate::validate` turns this scan into validation errors; bare structural validation alone does
@@ -27,10 +29,13 @@ use crate::{
 };
 use radix_lexer::Span;
 
-/// Stable diagnostic identifier for a fragment that survived composition.
+/// Stable diagnostic identifier shared by uncomposed device calls and leftover fragment symbols.
+///
+/// Despite its name, this also identifies kernel-to-kernel calls that survive composition; callers
+/// distinguish the cases with the record's kind, not with a different issue string.
 pub const NUCLEUM_FRAGMENT_SURVIVED: &str = "nucleum_fragment_survived";
 
-/// How a nucleum fragment leaked past composition.
+/// The form of a device-composition violation, independent of target launch visibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FragmentSurvivorKind {
     /// A direct call from a device-role function to another device-role function. Includes
@@ -87,6 +92,8 @@ pub fn surviving_nucleum_fragments(
     }
     let mut survivors = Vec::new();
     for function in &program.functions {
+        // A fragment body must disappear even if nothing calls it; reachability alone would miss
+        // unused symbols that an emitter could still encounter in the stored function vector.
         if device.role_for_function(function) == Some(MirDeviceRole::Fragment) {
             survivors.push(FragmentSurvivor {
                 kind: FragmentSurvivorKind::Symbol,
@@ -197,6 +204,8 @@ fn is_device_callee(callee: &MirCallee, program: &MirProgram, device: &MirDevice
                 )
             }),
         MirCallee::Definition { source, .. } => {
+            // A carried definition role is meaningful even without a local body, as with imports.
+            // The body scan additionally covers explicit roles on concrete instances of a source.
             if matches!(
                 device.role_for_def(*source),
                 Some(MirDeviceRole::Kernel | MirDeviceRole::Fragment)

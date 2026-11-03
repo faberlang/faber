@@ -2,9 +2,10 @@
 //!
 //! Execution in `lib.rs` constructs these values from validated MIR; the public constructors
 //! here do not themselves require or establish validation. Collection/intrinsic execution lives
-//! in `runtime.rs`, and destination-slot policy lives in `store.rs`. This module neither lowers
-//! MIR nor infers types. Definition, function, environment, and symbol identities require the
-//! executing program and its matching arenas/interner; they are not portable identities.
+//! in `runtime.rs`, destination-slot policy in `store.rs`, and the host API in `host.rs`.
+//! This module neither lowers MIR nor infers types. Definition, function, environment, and symbol
+//! identities require the executing program and its matching arenas/interner; they are not
+//! portable identities.
 //!
 //! A carrier is not a complete static type: decimal integers, raw bits, characters, tuples,
 //! and intervals need declared metadata at display or numeric boundaries. [`FieldOrder`]
@@ -13,13 +14,16 @@
 //! or [`RunnerError`] at the supplied span. Errors are returned, not printed. Tensor reads
 //! distinguish unavailable cells (`None`) from optional shifted-edge holes (`Some(Value::Nil)`).
 //!
-//! Ordinary clones share aggregate cells and tensor backing storage. Callers maintain
-//! carrier/type compatibility, non-conflicting cell borrows, and coherent tensor layouts;
-//! constructors check only their documented subset. Explicit copying memoizes supported
-//! container identities, but rendering, equality, and key conversion do not detect cycles.
-//! Violating borrow or recursion preconditions can panic or exhaust the stack rather than
-//! return a runner diagnostic. Numeric results need not fit a narrower destination slot:
-//! the store boundary applies that slot's check, wrap, clamp, or rounding policy.
+//! Ordinary clones share aggregate cells, immutable text bytes, and tensor backing storage;
+//! they are not a general independent-copy boundary. [`Text`] keeps scalar-count and ASCII
+//! metadata with its UTF-8 bytes; declared text types and their bounds remain external. Callers
+//! maintain carrier/type compatibility, non-conflicting cell borrows, and coherent tensor layouts;
+//! constructors check only their documented subset. Explicit copying memoizes supported container
+//! identities, but rendering, equality, and key conversion do not detect cycles. Violating borrow
+//! or recursion preconditions can panic or exhaust the stack rather than return a runner
+//! diagnostic. Numeric results need not fit a narrower destination slot: the store boundary applies
+//! that slot's check, wrap, clamp, or rounding policy. Equality, ordered predicates, sorting, and
+//! hashable key conversion are separate contracts, not interchangeable views of one comparison.
 //!
 //! Most operations only allocate or mutate memory. Map/set rendering can initialize the
 //! process-wide shuffle seed; tensor access can call device-residency hooks; releasing a
@@ -78,7 +82,9 @@ pub type StructFieldOrder = FxHashMap<DefId, Vec<Symbol>>;
 /// Non-f64 float or decimal display width, keyed by `(struct or variant definition, field)`.
 /// Supported collection/option wrappers expose their element width. Decimal widths matter
 /// because stored decimals use integer carriers. Missing entries use an inherited display
-/// width, if any, then carrier defaults.
+/// width, if any, then carrier defaults. `RunnerPrepared` builds this index in `lib.rs` from
+/// the validation context's field types; it omits f64 entries and bounds wrapper traversal.
+/// An absent entry therefore supplies no proof that the field is nonnumeric or untyped.
 pub type FieldFloatWidths = FxHashMap<(DefId, Symbol), NumericWidth>;
 
 /// Construction-literal display name of each `genus` and `discretio` variant
@@ -158,8 +164,14 @@ static NO_DISPLAY_NAMES: std::sync::LazyLock<DisplayNames> =
 
 /// Borrowed display context for a value and aggregates reached while rendering it.
 /// Tables must use the same definition/symbol identities as the value and interner.
-/// Builders replace only the named setting; they do not derive or validate static types.
-/// Empty tables select fallback spellings rather than reporting missing metadata.
+/// Builders consume and return a context, replacing only the named setting without copying
+/// tables, validating values, or deriving static types. Empty tables select fallback spellings
+/// rather than reporting missing metadata. The context and its borrowed tables must outlive
+/// the render, but the resulting string owns its text and retains no table references.
+///
+/// Value-level hints flow through list-like wrappers. Named construction fields replace
+/// character, tuple, and raw-bits hints from field tables; dynamic object display instead
+/// forwards the context and only looks up numeric widths for struct fields.
 #[derive(Clone, Copy)]
 pub struct FieldOrder<'a> {
     /// Struct declaration order; unlisted fields follow in resolved-name order.
@@ -231,8 +243,10 @@ impl<'a> FieldOrder<'a> {
         Self { interval, ..self }
     }
 
-    /// Replace the raw-bits hint; `None` restores ordinary unsigned-integer display.
-    /// Only `UInt` consumes the hint; it pads to the width without checking or masking bits.
+    /// Replace the raw-bits hint; `None` restores the carrier's ordinary display.
+    /// `UInt` pads to the width without checking or masking excess bits. `Octeti` uses the
+    /// hint to render bytes as a bit-token list instead of lossy text; other carriers
+    /// forward it through supported composites or ignore it.
     #[must_use]
     pub fn with_bits(self, bits: Option<radix_types::BitsWidth>) -> Self {
         Self { bits, ..self }
@@ -253,13 +267,15 @@ impl<'a> FieldOrder<'a> {
         Self { tuple, ..self }
     }
 
-    /// The same metadata with construction-literal names attached.
+    /// Replace construction-literal names without changing definition or field-order tables.
+    /// Missing names retain the struct/variant fallbacks documented on [`DisplayNames`].
     #[must_use]
     pub fn with_names(self, names: &'a DisplayNames) -> Self {
         Self { names, ..self }
     }
 
-    /// The same metadata with the output tokens of the printing function.
+    /// Replace the printing function's output tokens without changing value/type hints.
+    /// Tokens are borrowed as supplied; this does not select or load a locale.
     #[must_use]
     pub fn with_tokens(self, tokens: &'a DisplayTokens) -> Self {
         Self { tokens, ..self }
@@ -296,17 +312,32 @@ impl<'a> FieldOrder<'a> {
 
 // Runtime carriers and shared storage
 
-/// Immutable UTF-8 text with character-count metadata computed once at construction.
-///
-/// Clones share the backing allocation, so read-only length and slice operations do not
-/// rescan or copy the complete string. Text mutations produce a fresh value and metadata.
+/// Immutable text allocation and metadata kept together so aliases cannot stale the caches.
+/// Construction establishes both facts; concatenation derives them from its operands.
 #[derive(Debug)]
 struct TextData {
+    /// Original UTF-8 payload, without normalization or an ASCII-only restriction.
     bytes: String,
+    /// Number of Unicode scalars, not bytes or grapheme clusters.
     scalar_len: usize,
+    /// Whether every payload byte is ASCII; true for the empty string.
     ascii: bool,
 }
 
+/// Immutable UTF-8 text shared by [`Value::Str`] carriers within one interpreter thread.
+///
+/// Cloning shares the allocation and its cached Unicode-scalar count and ASCII flag; it
+/// does not copy or rescan the bytes. Construction owns valid UTF-8 through `String`, and
+/// the absence of mutable byte access keeps the caches valid for every alias. Declared
+/// text length bounds and ASCII-only types are enforced elsewhere, not by this carrier.
+///
+/// [`Self::scalar_len`] and [`Self::is_ascii`] are constant-time queries. Dereferencing
+/// gives ordinary `str` behavior: `len()` counts bytes, range indexing uses byte boundaries,
+/// and character iteration still scans UTF-8. Scalar indexing belongs to
+/// [`scalar_text_index`]; character-range slicing lives in `text_slice.rs`.
+/// Equality and ordering compare the text contents, not allocation identity or cached facts,
+/// with Rust's lexical string order and no Unicode normalization. `Display` writes the raw
+/// contents, while `Debug` uses the quoted, escaped string representation.
 #[derive(Clone)]
 pub struct Text {
     data: Rc<TextData>,
@@ -319,11 +350,17 @@ impl std::fmt::Debug for Text {
 }
 
 impl Text {
-    /// Store text and record its scalar count and ASCII status in one byte pass.
+    /// Take ownership of UTF-8 text and cache its scalar count and ASCII status in one pass.
+    ///
+    /// The string's bytes are not copied or normalized. Empty text has scalar count zero
+    /// and is ASCII. This does not check any declared text-length or ASCII-only constraint.
+    /// `From<String>` uses this path; `From<&str>` first copies the borrowed bytes.
     #[must_use]
     pub fn new(text: String) -> Self {
         let mut scalar_len = 0;
         let mut ascii = true;
+        // Valid UTF-8 has exactly one non-continuation byte per scalar. Counting those
+        // bytes computes length alongside ASCII detection without a second scan.
         for byte in text.bytes() {
             ascii &= byte.is_ascii();
             scalar_len += usize::from(byte & 0b1100_0000 != 0b1000_0000);
@@ -337,10 +374,16 @@ impl Text {
         }
     }
 
-    /// Concatenate immutable strings while deriving metadata from the operand metadata.
+    /// Concatenate into a fresh allocation, leaving both operands and their aliases intact.
     ///
-    /// The joined bytes must be copied into their new allocation, but no additional full
-    /// scan is needed to recompute scalar length or ASCII status.
+    /// Bytes are copied in operand order without normalization. Scalar counts add even when
+    /// the join places a combining mark after a base character; these are not grapheme counts.
+    /// ASCII status is the conjunction of the operand flags, so neither cached fact needs a
+    /// further scan. Even an empty operand takes this allocation-and-copy path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the combined byte length exceeds the host's string-capacity limit.
     #[must_use]
     pub fn concat(&self, other: &Self) -> Self {
         let mut bytes = String::with_capacity(self.len() + other.len());
@@ -355,19 +398,22 @@ impl Text {
         }
     }
 
-    /// Unicode scalar count, retained from construction.
+    /// Cached Unicode-scalar count, zero for empty text; not a byte or grapheme count.
+    /// The query does not scan the backing string.
     #[must_use]
     pub fn scalar_len(&self) -> usize {
         self.data.scalar_len
     }
 
-    /// Whether the immutable backing text contains only ASCII bytes.
+    /// Cached test that all payload bytes are ASCII, including `true` for empty text.
+    /// When true, byte and scalar positions coincide; no scan occurs here.
     #[must_use]
     pub fn is_ascii(&self) -> bool {
         self.data.ascii
     }
 
-    /// Borrow the UTF-8 contents without copying.
+    /// Borrow the complete UTF-8 payload for this handle's lifetime, without copying.
+    /// `str` operations on the result retain their ordinary byte-boundary requirements.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.data.bytes
@@ -446,11 +492,17 @@ impl Eq for Text {}
 
 /// Interpreter carrier, not a complete semantic type or serialized representation.
 ///
-/// `Clone` shares `Rc` cells; [`Self::copied_register_class`] and [`Self::deep_copy`]
+/// `Clone` shares `Rc` cells and immutable text; owned byte/tuple vectors are cloned, but
+/// nested shared cells still alias. [`Self::copied_register_class`] and [`Self::deep_copy`]
 /// implement explicit copy boundaries. Definition and MIR IDs require the owning program;
-/// field symbols require its interner. Producers maintain the stated carrier invariants.
+/// field symbols require its interner. Producers maintain the stated carrier invariants;
+/// directly constructing an enum variant does not check its semantic type or payload shape.
+///
 /// Derived `PartialEq` compares representation; use [`values_equal`] for cross-carrier
-/// scalar and supported collection equality rules.
+/// scalar and supported collection equality rules. [`compare_values`] evaluates ordered
+/// predicates, with NaN unordered, whereas list sorting uses a separate float total order.
+/// [`Self::to_key`] admits only hashable carriers and can distinguish values that compare
+/// equal, notably instants with different declared precisions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// Signed integer, or stored `d64` scaled by 10^8 when the static type says decimal.
@@ -484,7 +536,8 @@ pub enum Value {
     Nil,
     /// No-result marker; top-level display is empty and key conversion merges it with `Nil`.
     Unit,
-    /// Owned bytes, not necessarily UTF-8; display replaces invalid UTF-8 lossily.
+    /// Owned bytes, not necessarily UTF-8. Ordinary clones copy the bytes; unhinted display
+    /// replaces invalid UTF-8 lossily, while a raw-bits hint selects list-shaped display.
     Octeti(Vec<u8>),
     /// Absolute timestamp retaining declared precision for comparison and RFC 3339 display.
     Instans(Instans),
@@ -512,7 +565,9 @@ pub enum Value {
     /// Shared tensor descriptor; distinct descriptors can also share its dense allocation
     /// and residency slot. Descriptor cloning does not copy elements; see [`TensorValue`].
     Tensor(Rc<RefCell<TensorValue>>),
-    /// Register-class vector: lane-ordered cells matching `VectorLane(i)`.
+    /// Register-class vector: lane-ordered numeric cells matching `VectorLane(i)`.
+    /// Producers supply the declared lane count; ordinary Rust clones still share the cell,
+    /// while interpreter register stores use [`Value::copied_register_class`].
     Vector(Rc<RefCell<Vec<Value>>>),
     /// Register-class matrix: row-major flat cells matching `MatrixCell { row, column }`.
     Matrix(Rc<RefCell<MatrixValue>>),
@@ -529,7 +584,9 @@ pub enum Value {
     Struct(DefId, Rc<RefCell<FxHashMap<Symbol, Value>>>),
     /// Variant definition, not enclosing enum definition, and its shared payload fields.
     EnumVariant(DefId, Rc<RefCell<FxHashMap<Symbol, Value>>>),
-    /// Owned ordered parts; also carries intervals distinguished by external static metadata.
+    /// Owned ordered parts; empty means no parts, not `Nil` or `Unit`.
+    /// Also carries intervals as `[start, end, Bool(inclusive)]` with an optional fourth
+    /// step value; external static metadata distinguishes interval and tuple display.
     Tuple(Vec<Value>),
     /// Opaque gradient-handle id for in-process gradient accumulation
     /// (`MirIntrinsic::Gradient`). Carries the handle-key into the gradient
@@ -568,7 +625,8 @@ impl MatchValue {
         self.groups.get(index)?.as_deref()
     }
 
-    /// Text of the group named `name`; `None` when unknown or not participating.
+    /// Text of the group named `name`; `None` when unknown, not participating, or mapped
+    /// to an out-of-range group index. Duplicate names select the first stored index.
     #[must_use]
     pub fn named(&self, name: &str) -> Option<&str> {
         let (_, index) = self.names.iter().find(|(known, _)| known == name)?;
@@ -580,10 +638,17 @@ impl MatchValue {
 ///
 /// Strides and origin count elements, not bytes. Valid direct tensors have one stride per
 /// non-negative extent and storage consistent with their logical count; views may cover a
-/// subset or repeat cells with zero strides. Public layout fields allow unchecked edits,
-/// so construction is not a permanent validation token. Clones/views share residency state;
-/// reads and writes may synchronize device data through dispatcher hooks. Accessing `data`
-/// directly bypasses that synchronization and invalidation; callers must preserve coherence.
+/// subset or repeat cells with zero strides. Empty backing is also a runner sentinel, for
+/// which [`Self::logical_len`] reports zero even if nonzero extents are retained. Contiguous
+/// constructors check stride representability, not storage length or semantic element type.
+/// Public layout fields allow unchecked edits, so construction is not a permanent validation token.
+///
+/// Affine-offset helpers describe the current layout without resolving lazy edges or checking
+/// residency. Logical reads reverse view/shift history before accessing the saved base layout;
+/// optional edge holes are successful `Nil` values, not missing storage. Clones/views share
+/// residency state, and reads/writes may synchronize device data through dispatcher hooks.
+/// Accessing `data` directly bypasses that synchronization and invalidation; callers must
+/// preserve coherence. `Arc` ownership does not provide synchronized access to [`DenseCell`].
 ///
 /// Derived equality compares the descriptor and whole backing representation, not logical
 /// view elements. It ignores residency and does not download device data; backing equality
@@ -593,7 +658,8 @@ impl MatchValue {
 ///
 /// Methods accessing shared backing inherit the single-thread borrow discipline of
 /// [`DenseCell`]; conflicting access can panic in debug builds. Release builds omit those
-/// checks rather than making overlapping access safe. Residency-slot access also uses
+/// checks rather than making overlapping access safe. Malformed record storage with zero
+/// row size can panic when querying backing length. Residency-slot access also uses
 /// `RefCell` borrowing, including from methods taking only `&self`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TensorValue {
@@ -693,7 +759,8 @@ impl TensorValue {
     /// Own boxed elements in new row-major storage with zero origin and no residency.
     /// `None` means negative extents or stride/product overflow in `isize`. Does not compare
     /// `data.len()` with the shape product; callers establish that invariant, except for
-    /// the runner's empty-backing sentinel.
+    /// the runner's empty-backing sentinel. Taking the vector does not recursively copy
+    /// elements: nested aggregates retain their existing shared cells.
     #[must_use]
     pub fn try_contiguous(data: Vec<Value>, shape: Vec<i64>) -> Option<Self> {
         Self::try_contiguous_typed(DenseStorage::Values(data), shape)
@@ -735,7 +802,8 @@ impl TensorValue {
         Some(strides)
     }
 
-    /// Share backing, residency, and edge history under a layout that fits the allocation.
+    /// Create a descriptor sharing backing/residency and copying the current edge history.
+    /// The new affine layout must fit the allocation.
     /// `offset` is absolute, not relative to this descriptor's origin. Returns `None` for
     /// rank mismatch, invalid extents/arithmetic, or out-of-backing cells. Empty layouts
     /// may use a one-past-end origin. No lazy inverse is appended: internal callers that
@@ -939,6 +1007,8 @@ impl TensorValue {
 
     /// Record an inverse for edge-backed tensors after installing the output layout.
     /// Plain affine views encode the transform in strides and need no history entry.
+    /// `input_shape` must describe the preceding layout and `inverse` must map this view's
+    /// output coordinates back into it; this append does not validate either contract.
     pub(crate) fn push_edge_view(&mut self, input_shape: Vec<i64>, inverse: TensorInverseMap) {
         if self.edge_base.is_some() {
             self.edge_ops.push(TensorEdgeOp::View {
@@ -952,8 +1022,8 @@ impl TensorValue {
     /// Add broadcast axes or stretch singleton axes without copying storage.
     /// Globally prefer exact extents; ties select rightmost compatible target axes while
     /// preserving source-axis order. Inserted/stretched axes get zero strides. `None` means
-    /// invalid extents/rank, no compatible embedding, or a rejected layout. History and
-    /// residency remain shared.
+    /// invalid extents/rank, no compatible embedding, or a rejected layout. Backing and
+    /// residency remain shared; the view owns its copied and extended edge history.
     ///
     /// # Panics
     ///
@@ -1190,6 +1260,7 @@ impl TensorValue {
     /// host copy also agrees (an upload), rather than being stale (a kernel result).
     /// This only replaces bookkeeping: it neither uploads nor validates storage, and it
     /// discards the previous marker's cached ranges and retained error for all sharing views.
+    /// It does not flush or release a previous token; token lifetime belongs to the dispatcher.
     pub fn mark_device_resident(
         &self,
         token: DeviceToken,
@@ -1208,6 +1279,8 @@ impl TensorValue {
 
     /// Remove and return the last retained download error, if any, for every sharing view.
     /// `None` does not prove a read succeeded: layout failures store no device error.
+    /// A successful retry does not itself clear a retained error; taking it or replacing
+    /// the residency marker does. Taking an error does not change which copy is current.
     #[must_use]
     pub fn take_residency_error(&self) -> Option<RunnerError> {
         self.residency.take_error()
@@ -1530,7 +1603,8 @@ pub struct MatrixValue {
 impl MatrixValue {
     /// Borrow the cell at flat offset `row * columns + column`.
     /// Callers must check `row < rows` and `column < columns`: only the flat offset is
-    /// bounds-checked here. `None` means that offset is absent from `data`.
+    /// bounds-checked here, so an excessive column can otherwise name a later row's cell.
+    /// `None` means that offset is absent from `data`, including short malformed storage.
     #[must_use]
     pub fn cell(&self, row: u8, column: u8) -> Option<&Value> {
         let index = usize::from(row) * usize::from(self.columns) + usize::from(column);
@@ -1554,6 +1628,11 @@ pub use crate::sermo::SermoValue;
 /// direct construction does not. Float, decimal-intermediate, and mutable collection carriers
 /// are unsupported. Snapshotting prevents later instance-field writes from changing a key.
 /// Definition and symbol identities remain local to the executing program/interner.
+///
+/// Derived equality/hash use the complete key representation, not [`values_equal`]. In
+/// particular, instant keys retain precision, and named composite keys compare already-converted
+/// parts. A caller constructing keys directly must preserve these canonical forms for lookups
+/// to agree with keys produced by the interpreter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MapKey {
     /// Negative integers only; non-negative integers canonicalize to `UInt`.
@@ -1568,11 +1647,12 @@ pub enum MapKey {
     Bool(bool),
     /// Owned text key; ASCII and character carriers also canonicalize to this form.
     Str(String),
-    /// One absolute instant (nanoseconds and declared precision).
+    /// One absolute instant: nanoseconds since the Unix epoch and declared precision.
+    /// Producers preserve the instant's precision-truncated nanoseconds. Both fields take
+    /// part in key equality/hash, unlike the coarser-precision equality of [`values_equal`].
     Instans(i64, InstansPraecisio),
-    /// The `none` element of a `set<T ∪ none>` or key of a
-    /// `map<K ∪ none, V>` (reads back as [`Value::Nil`]); a `unit` value keys
-    /// to the same slot, since no collection type holds both.
+    /// Shared absent/no-result key: both `Nil` and `Unit` map here, and iteration reads
+    /// it back as [`Value::Nil`]. Key conversion therefore loses which sentinel was supplied.
     Unit,
     /// Composite `iuncta` key: hashable when every part is.
     Tuple(Vec<MapKey>),
@@ -1815,9 +1895,17 @@ impl PartialEq for LedgerValue {
 impl Value {
     /// Whether a supported cell reachable from `self` is the root cell of `candidate`.
     /// This is directional: only `self` is traversed, and tensors, matrices, sets, and
-    /// immutable handles are not identity matches here. Visited aggregate identities
-    /// prevent cycles from repeating. The frame's implicit-value cache uses this to
-    /// discard copies retaining a released lexical resource graph.
+    /// immutable handles are not identity matches here. Outer cells must have matching
+    /// carrier variants; conversations instead compare their underlying conversation identity.
+    /// Visited aggregate identities prevent cycles from repeating. The frame's implicit-value
+    /// cache uses this to discard copies retaining a released lexical resource graph. A cached
+    /// aggregate that merely contains the released storage is deliberately kept: its own root
+    /// may back a different, still-live slot whose value ID can be read again, and the lease it
+    /// retains ends when the frame's value cache clears.
+    ///
+    /// # Panics
+    ///
+    /// Traversed cells and compared conversation views must not be mutably borrowed.
     pub(crate) fn shares_storage(&self, candidate: &Value) -> bool {
         // Conversations compare their underlying resource identity, not just view handles;
         // ordinary supported aggregates compare their shared outer cell.
@@ -1900,6 +1988,14 @@ impl Value {
     /// transaction rolls back. Uniquely owned supported cells are drained recursively;
     /// aliased cells are left intact, with only temporary direct-sermo clones released.
     /// This can run resource destructors, but does not forcibly invalidate surviving aliases.
+    /// Tensors, matrices, and opaque carriers outside the explicit traversal use ordinary drop,
+    /// not this aggregate-specific ordering. This is distinct from an ordinary Rust `Drop`
+    /// implementation: the frame teardown and lexical release paths call it explicitly.
+    ///
+    /// # Panics
+    ///
+    /// A uniquely owned traversed cell must permit mutable borrowing; aliased inspected cells
+    /// must permit shared borrowing. Panics from resource cleanup are not caught here.
     pub(crate) fn release_storage(self) {
         // Two passes close direct leases before recursively releasing their parent resources,
         // regardless of the source aggregate's field or iteration order.
@@ -2027,8 +2123,10 @@ impl Value {
     /// Arrays, vectors, tensors, maps, ledgers, records, structs, and variants use a memo
     /// to preserve repeated outer-cell references and cycles within that supported graph.
     /// Sets and matrices get fresh cells without memoizing their outer identity. Tuples
-    /// copy their parts. Closures, environments, shared binding cells, conversations,
-    /// cursors, and other opaque carriers follow ordinary clone behavior instead.
+    /// copy their parts, byte buffers copy their bytes, and immutable text stays shared.
+    /// Closures, environments, shared binding cells, conversations, cursors, and other
+    /// opaque carriers follow ordinary clone behavior instead. No semantic type, declared
+    /// collection bound, or numeric destination policy is checked by copying.
     ///
     /// Tensor memoization uses descriptor-cell identity, not dense-allocation identity:
     /// distinct source views sharing one backing need not share their copied backings.
@@ -2375,6 +2473,9 @@ impl Value {
     /// Snapshot a hashable value, canonicalizing integer and text carriers recursively.
     /// Non-negative integers use `UInt`; ASCII/characters use text; `Nil` and `Unit` merge.
     /// Named fields sort by symbol ID, so insertion order and cell allocation do not matter.
+    /// Instant keys retain both epoch nanoseconds and declared precision; no coarser-precision
+    /// normalization is performed. Empty tuples and payload-free named values remain distinct
+    /// composite keys, rather than merging with the `Nil`/`Unit` key.
     ///
     /// # Errors
     ///
@@ -2459,10 +2560,11 @@ impl Value {
 
 /// Render an interval carrier as its construction literal: `[start, end,
 /// Bool(inclusive)]` prints `2‥9` (exclusive) or `2…9` (inclusive), and a
-/// trailing step adds ` per 2`. Each part renders through the scalar display
-/// arms, so it reads exactly as the same value printed bare. The declared
-/// interval type supplies the shape; a carrier that does not match returns
-/// `None`, and the caller falls back to the existing display.
+/// trailing step adds ` per 2`. Parts use bare value display, without inherited numeric
+/// widths or composite text quoting. The declared interval type supplies the hint; a
+/// carrier with another part count or a non-boolean third part returns `Ok(None)` so the
+/// caller can try tuple/debug display. Bound and step types are not validated here;
+/// errors from displaying a selected part propagate instead of triggering that fallback.
 fn display_interval(
     items: &[Value],
     interner: &Interner,
@@ -2897,11 +2999,12 @@ pub fn display_float_at_width(value: f64, width: Option<NumericWidth>) -> String
 // Integer and raw-bits operations
 
 /// Exact `& | ^ ⇐ ⇒` on integer carriers: infinite two's-complement bit
-/// operations and unmasked shifts. Bounded results are checked against the
-/// exact 64-bit range; `inf` uses the unbounded carrier. The store applies
-/// the slot's policy. Callers provide an integer width and bitwise/shift operator;
-/// this wrapper delegates to the exact-integer implementation without restricting the operator
-/// family itself. Its narrow width does not range-check the result against a destination slot.
+/// operations and unmasked shifts. Bounded results are checked against
+/// `[i64::MIN, u64::MAX]`, not just the signed carrier range; `inf` uses the unbounded
+/// carrier. The store applies the slot's policy. Callers provide an integer width and
+/// bitwise/shift operator; this wrapper delegates to the exact-integer implementation
+/// without restricting the operator family itself. Its narrow width does not range-check
+/// the result against a destination slot.
 ///
 /// # Errors
 ///
@@ -3033,6 +3136,8 @@ fn modular_word_bits(width: NumericWidth) -> u32 {
 }
 
 /// Reduce an exact integer into the representatives of `width`.
+/// The caller supplies a bounded integer word width; other widths take the u64 fallback
+/// of `modular_word_range`, not an arbitrary-precision or floating reduction.
 pub(crate) fn modular_word_reduce(value: i128, width: NumericWidth) -> i128 {
     let (lo, hi) = modular_word_range(width);
     let modulus = hi - lo + 1;
@@ -3062,7 +3167,9 @@ pub(crate) fn modular_word_result(value: i128, width: NumericWidth) -> Value {
     word_carrier(modular_word_reduce(value, width), width)
 }
 
-/// The exact representative a wrapping word carries.
+/// The exact representative a wrapping word carries, widened without loss to `i128`.
+/// Only the carrier is checked, not membership in any particular word width; `error` is the
+/// caller's diagnostic detail for other carriers, including `Magnus` and decimal intermediates.
 pub(crate) fn modular_operand(
     value: Value,
     span: Span,
@@ -3379,9 +3486,18 @@ pub(crate) use radix_codegen_shared::decimal::decimal_scale_factor;
 pub(crate) use radix_codegen_shared::decimal::round_half_even_quotient;
 
 /// Delegate exact decimal arithmetic to `crate::decimal::binop`.
-/// Stored `Int` operands have scale 8; `Dec` operands carry their own scale. The supplied
-/// width is unused: destination rounding/range policy belongs to the store boundary.
+/// Stored `Int` operands have scale 8; `Dec` operands carry their own scale. The caller
+/// establishes decimal types and normalizes any ordinary integer operands before this call.
+/// The supplied width is unused: destination rounding/range policy belongs to the store boundary.
+///
+/// # Errors
+///
 /// Returns errors for wrong carriers/operators, zero divisors, or intermediate overflow.
+///
+/// # Panics
+///
+/// Inherits the decimal division preconditions in `decimal.rs`: callers must avoid the
+/// `i128::MIN / -1` intermediate and overflow in the division's scale-exponent arithmetic.
 pub(crate) fn decimal_numeric_binop(
     left: Value,
     right: Value,
@@ -3416,6 +3532,7 @@ fn check_int_width(
 }
 
 /// Negate a signed carrier through i128, then check the declared width and i64 result.
+/// Only the result is range-checked; the input need not already fit `width`.
 ///
 /// # Errors
 ///
@@ -3426,6 +3543,7 @@ pub fn width_checked_neg(v: i64, width: NumericWidth, span: Span) -> Result<i64,
 }
 
 /// Add signed carriers exactly in i128, then check the declared width and i64 result.
+/// Only the result is range-checked; operands need not already fit `width`.
 ///
 /// # Errors
 ///
@@ -3446,6 +3564,7 @@ pub fn width_checked_add(
 }
 
 /// Subtract signed carriers in i128, then check the declared width and i64 result.
+/// Only the result is range-checked; operands need not already fit `width`.
 ///
 /// # Errors
 ///
@@ -3466,6 +3585,7 @@ pub fn width_checked_sub(
 }
 
 /// Multiply signed carriers in i128, then check the declared width and i64 result.
+/// Only the result is range-checked; operands need not already fit `width`.
 ///
 /// # Errors
 ///
@@ -3485,9 +3605,9 @@ pub fn width_checked_mul(
     )
 }
 
-/// Floor division. A zero divisor reports `numerus division
-/// failed`; `MIN / -1` is the exact quotient and is range-checked like any
-/// other result. The returned quotient must also fit the signed i64 carrier.
+/// Floor division of signed carriers, checked against the declared width and i64 carrier.
+/// A zero divisor reports `numerus division failed`; `MIN / -1` is computed exactly in i128
+/// and range-checked like any other quotient. Operand membership in `width` is not checked.
 ///
 /// # Errors
 ///
@@ -3510,7 +3630,8 @@ pub fn width_checked_div(
 }
 
 /// Floor remainder with the divisor's sign, checked against the declared width and i64 carrier.
-/// An exact multiple returns zero, including `i64::MIN` divided by -1.
+/// An exact multiple returns zero, including `i64::MIN` divided by -1. Operand membership
+/// in `width` is not checked, and an out-of-range quotient does not invalidate the remainder.
 ///
 /// # Errors
 ///
@@ -3534,8 +3655,9 @@ pub fn width_checked_rem(
 
 /// Unsigned counterparts of the width-checked ops above. They compute in u128
 /// and range-check against the declared width so `numerus<u64>` upper-half
-/// magnitudes stay exact — never sign-encoded into i64. Callers must supply a bounded
-/// integer width: only the upper limit is checked, and the final conversion assumes u64 fits.
+/// magnitudes stay exact, never sign-encoded into i64. Callers must supply a bounded
+/// integer width: only the upper limit is checked, and it must fit the returned u64.
+/// In particular, `Inf` is not supported here: its i128 sentinel would permit a lossy cast.
 fn check_uint_width(
     result: u128,
     width: NumericWidth,
@@ -3697,9 +3819,10 @@ pub(crate) fn policy_float_cell(
 }
 
 /// Whether storing `value` into a `trapping<width>` cell traps. NaN and
-/// both infinities trap. Bare `f16` and `bf16` slots round at the store via
-/// `round_float_at_slot`, so a trapping store traps exactly when the
-/// slot-rounded value is infinite. Nothing clamps.
+/// both infinities trap. For f16/bf16, finite magnitudes at or beyond the nearest-even
+/// overflow threshold also trap; f32 tests the binary32 cast, and other widths test
+/// finiteness directly. This mirrors slot rounding in `round_float_at_slot` without
+/// changing the value. It neither clamps nor validates that `width` is a float width.
 #[must_use]
 pub(crate) fn trapping_float_store_fails(value: f64, width: NumericWidth) -> bool {
     if value.is_nan() {
@@ -3764,11 +3887,13 @@ fn float_binop(
 /// Numeric binary dispatch. Bounded integer operands compute exactly within
 /// `[i64::MIN, u64::MAX]`; `inf` uses the unbounded carrier. The store into a
 /// slot applies the slot's policy. Scalar float operands and results are
-/// rounded using `round_float` before and after the operation.
+/// rounded using `round_float` before and after the operation: f64 stays f64, while every
+/// other width uses an f32 round trip, including f16/bf16. Narrow slot rounding is separate.
 /// `op` selects integer behavior; `float_op` selects floating behavior and must implement
-/// the same operation. Integer/float mixtures convert bounded integers to f64 first;
-/// arbitrary-precision integer/float mixtures are not handled here. Decimal callers use
-/// the separate decimal dispatch. A floating result may be NaN or infinite without error.
+/// the same operation. The float path does not check `op`. Integer/float mixtures convert
+/// bounded integers to f64 first, which can lose low bits; arbitrary-precision integer/float
+/// mixtures are not handled here. Decimal callers use the separate decimal dispatch.
+/// A floating result may be NaN or infinite without error.
 ///
 /// # Errors
 ///
@@ -3808,13 +3933,19 @@ pub fn numeric_binop(
     }
 }
 
-/// Add numbers, or concatenate two owned text carriers without coercing other text forms.
-/// Decimal widths dispatch before text/numeric matching; other widths use [`numeric_binop`].
+/// Concatenate two full text carriers, or add numbers without coercing other text forms.
+/// Text concatenation creates fresh immutable storage with combined cached metadata; see
+/// [`Text::concat`]. Decimal widths dispatch before text/numeric matching; other widths
+/// use [`numeric_binop`] for every pair other than two `Str` operands.
 ///
 /// # Errors
 ///
 /// Propagates numeric/decimal overflow, resource-limit, or carrier-mismatch errors at `span`.
 /// ASCII and character carriers do not participate in string concatenation here.
+///
+/// # Panics
+///
+/// Text concatenation inherits the capacity limit of [`Text::concat`].
 pub fn add_values(
     left: Value,
     right: Value,
@@ -3830,11 +3961,12 @@ pub fn add_values(
     }
 }
 
-/// Comparator for list sorting: integers compare exactly within their family, float pairs
-/// use IEEE 754 totalOrder, strings compare lexically, and booleans order false before true.
+/// Comparator for list sorting: all integer carrier combinations compare exactly, float
+/// pairs use IEEE 754 totalOrder, strings compare lexically, and booleans order false before true.
 /// Unsupported pairs, including integer/float mixtures and characters, compare lexicographic
 /// debug spellings instead. Callers must not treat that fallback as a heterogeneous ordering
-/// contract; it is not the ordered-predicate semantics of [`compare_values`].
+/// contract; it is not the ordered-predicate semantics of [`compare_values`]. Aggregate debug
+/// formatting can borrow shared cells or recurse, so the fallback is not a validation boundary.
 pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Ordering {
     match (left, right) {
         // `inf` has exact order against any integer carrier.
@@ -3870,13 +4002,13 @@ pub(crate) fn compare_sort_values(left: &Value, right: &Value) -> std::cmp::Orde
     }
 }
 
-/// Three-way compare through the ordering contract.
+/// Three-way compare for the built-in collection ordering intrinsic in `runtime.rs`.
 ///
-/// Integers by value, `fractus` by IEEE 754 totalOrder, text by Unicode code
-/// point, `instans` by point in time, and tuples lexicographically. `None` for
-/// any other operand pair: a genus witness calls its own `compare` and never
-/// reaches this helper. Equal-length tuples recurse; unequal lengths are unsupported.
-/// Instant comparison can also return `None` when coarser-precision comparison fails.
+/// Integer carriers compare by value, float pairs by IEEE 754 totalOrder, strings by Unicode
+/// scalar order, and instants at coarser precision. Equal-length tuples recurse lexicographically,
+/// stopping at the first non-equal part; later unsupported parts are then not visited. `None`
+/// means an unsupported pair, an unsupported visited tuple part, unequal tuple lengths, or a
+/// failed instant comparison. There is no debug-spelling fallback for unsupported pairs here.
 pub(crate) fn contract_compare_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
         (
@@ -3929,7 +4061,9 @@ pub(crate) fn ieee_maximum(a: f64, b: f64) -> f64 {
 /// Numeric mixtures compare exact mathematical values without rounding integers to floats.
 /// NaN makes all four ordered predicates false. Text uses lexical Unicode order; ASCII
 /// and character carriers interoperate by scalar value, booleans order false before true,
-/// and instants compare at coarser precision. Tuples are not accepted by this helper.
+/// and instants compare at coarser precision. Full text does not join character/ASCII
+/// carriers for ordering, unlike equality. Tuples and decimal intermediates are not accepted;
+/// scale-aware decimal comparison is dispatched in `lib.rs` before reaching this helper.
 ///
 /// # Errors
 ///
@@ -3974,10 +4108,12 @@ pub fn compare_values(
 }
 
 /// Test runner equality, including exact mixed integer/float and one-scalar text carriers.
-/// NaN compares unequal; signed float zeros compare equal. Instants use coarser precision.
+/// Scalar NaN compares unequal; signed float zeros compare equal. Instants use coarser precision.
 /// Arrays, vectors, and tuples recursively use this helper; ledgers use order-sensitive
-/// derived entry equality (with an identity shortcut), and other carriers use `PartialEq`.
-/// Consequently cross-carrier normalization is not applied recursively to every aggregate.
+/// derived entry equality, with a same-cell identity shortcut even if entries contain NaN.
+/// Other carriers use derived `PartialEq`, so cross-carrier normalization is not applied
+/// recursively to every aggregate. Scale-aware decimal comparison is dispatched in `lib.rs`;
+/// this helper cannot infer decimal scale from an `Int` alone.
 /// This is exact equality, not the approximate-collection operation.
 ///
 /// # Panics
@@ -4232,6 +4368,12 @@ fn window_interval(value: &Value) -> Option<(Value, Value, bool)> {
 /// index failure, as for a scalar index. Non-integer bounds use that same error.
 /// Does not check bound ordering, collection length, or a fourth step component; callers
 /// apply those independently. i128 bounds retain every u64 endpoint plus the inclusive bump.
+///
+/// # Errors
+///
+/// Returns the negative-index trap at `span` for a recognized interval with a negative or
+/// non-`Int`/`UInt` endpoint. `Ok(None)` only means no interval carrier shape was recognized;
+/// it is not a failed bounds check.
 pub(crate) fn window_bounds(
     index: &Value,
     span: Span,

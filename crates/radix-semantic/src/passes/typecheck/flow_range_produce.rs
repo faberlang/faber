@@ -15,10 +15,12 @@
 //!
 //! Expression queries combine declared/value ranges with symbolic paths, live lengths, size
 //! parameters, min/max, positive-divisor remainder, literal shifts, and finite addition or
-//! multiplication over flow-refined operands. Absolute endpoints
-//! outside the finite envelope below are discarded. Each side retains one endpoint, favoring
-//! an absolute lower floor and a symbolic upper relation for the access consumers. Unknown
-//! forms yield an unbounded interval or `None`, never an invented bound or a diagnostic.
+//! multiplication over flow-refined operands. Declared/value-range endpoints and finite binary
+//! arithmetic use the inclusive `[-2^62, 2^62]` envelope; symbolic literal shifts instead use
+//! checked `i128` arithmetic. This is a precision limit, not a language integer-width rule.
+//! Each side retains one endpoint, favoring an absolute lower floor and a symbolic upper
+//! relation for the access consumers. Unknown forms yield an unbounded interval or `None`,
+//! never an invented bound or a diagnostic.
 //!
 //! Call classification consults the intrinsic registry; unresolved/user calls are not assumed
 //! read-only. Seeding mutates facts and binding-name metadata; axis queries can normalize index
@@ -34,8 +36,9 @@ use super::flow_range::{AxisIdentity, BoundKey, Endpoint, FactValue, IntRange, a
 
 use super::{DefId, IndexExpr, IndexId, Primitive, Symbol, Type, TypeChecker, TypeId};
 
-/// Keep absolute endpoints within the flow-fact envelope; a bare `numerus` is
-/// unbounded for this purpose.
+/// Keep declared/value-range and finite-arithmetic endpoints within `[-2^62, 2^62]`.
+/// Reject an out-of-envelope endpoint without diagnosing overflow or constraining the carrier's
+/// legal range. A bare `numerus` is unbounded for this purpose.
 fn finite(value: i128) -> Option<i128> {
     const LIMIT: i128 = 1 << 62;
     (-LIMIT..=LIMIT).contains(&value).then_some(value)
@@ -93,6 +96,9 @@ pub(super) fn hi_const(range: &IntRange) -> Option<i128> {
 /// Combine finite inclusive integer intervals without overflowing or inventing symbolic relations.
 /// Unknown, contradictory, or out-of-envelope intervals deliberately provide no arithmetic fact.
 /// Multiplication considers all four corners so negative operands cannot reverse an endpoint.
+/// Only `Add` and `Mul` are supported; other operators return `None`. Every endpoint must be
+/// literal, finite, and present after integer strictness normalization. The helper performs no
+/// type/policy check itself: its expression caller excludes value-changing arithmetic policies.
 pub(super) fn finite_arithmetic(op: HirBinOp, a: IntRange, b: IntRange) -> Option<IntRange> {
     let (a, b) = (a.normalized(), b.normalized());
     let (a_lo, a_hi) = (finite(lo_const(&a)?)?, finite(hi_const(&a)?)?);
@@ -204,6 +210,8 @@ impl TypeChecker<'_> {
     /// body is scanned before it is checked) has the family its return kind
     /// names. Returns `None` when that evidence is unavailable. A known type can produce an
     /// empty family vector, which still gives no intrinsic dispatch candidate.
+    /// The untyped-call fallback is intentionally limited to the return kinds matched below;
+    /// failure asks the loop-effect scan to invalidate conservatively rather than guess a type.
     fn builtin_families(&self, expr: &HirExpression) -> Option<Vec<IntrinsicReceiver>> {
         let typed = expr.ty.or_else(|| match &expr.kind {
             HirExpressionKind::Path(def_id) => self.lookup_binding(*def_id).map(|b| b.ty),
@@ -348,9 +356,11 @@ impl TypeChecker<'_> {
     /// Return conservative integer constraints on a checked expression at the current point.
     ///
     /// Non-integer or untyped expressions yield an unbounded interval, not an empty value set.
-    /// Declared cell ranges take precedence over computed value ranges; finite absolute bounds
-    /// are combined with symbolic ones and literal strictness is normalized. This does not
-    /// evaluate effects, mutate the flow table, or establish reachability from contradictions.
+    /// Declared cell ranges take precedence over computed value ranges. Their finite absolute
+    /// endpoints are combined with symbolic ones and literal strictness is normalized. Existing
+    /// flow endpoints and literal shifts are not globally clipped to the finite envelope.
+    /// This does not evaluate effects, mutate the flow table, or establish reachability from
+    /// contradictions; callers must query at the evaluation point where the operands are valid.
     pub(super) fn range_of_expr(&self, expr: &HirExpression) -> IntRange {
         if !self.is_integer_expr(expr) {
             return IntRange::default();
@@ -609,7 +619,9 @@ impl TypeChecker<'_> {
     /// paths, the left is chosen as subject; swapping operands reverses ordered comparisons.
     /// `Some((None, None))` is still a recognized integer comparison, but yields no useful
     /// endpoints. Inequality's non-equal edge supplies no interval because it is disjoint;
-    /// this query never applies the returned binding refinements itself.
+    /// this query never applies the returned binding refinements itself. Compound Boolean
+    /// expressions, short-circuit evaluation, and applying negation belong to `control`, which
+    /// composes these leaf facts in evaluation order.
     pub(super) fn guard_refinement(&self, cond: &HirExpression) -> Option<LeafRefinement> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
@@ -727,6 +739,8 @@ impl TypeChecker<'_> {
     /// tensors/matrices require one per resolved axis. A missing `source` or unrecognized list
     /// path loses only its upper bound; an unresolved individual axis also retains a zero floor.
     /// Unsupported dispatch or rank mismatch seeds nothing, though names are still recorded.
+    /// Coordinates must already have integer types: unlike range-loop seeding, this method
+    /// trusts the iteration/reduction checker and does not inspect each binder's type.
     /// The caller owns scope release and mutation invalidation before entering the body.
     pub(super) fn seed_coordinates(
         &mut self,
@@ -781,6 +795,8 @@ impl TypeChecker<'_> {
     /// that is not a literal or a tuple of dimensions. A scalar literal shape represents one
     /// axis; a bare symbolic shape is not promoted to a one-axis shape here. An empty tuple
     /// produces `Some` of an empty vector. Resolution may mutate index state and intern terms.
+    /// Arithmetic within tuple dimensions is canonicalized by `axis_bound`, not by the root
+    /// shape test. Dimension terms must satisfy that helper's nonzero-divisor precondition.
     pub(super) fn axis_bounds(&mut self, shape: IndexId) -> Option<Vec<Option<BoundKey>>> {
         let shape = self.resolve_index(shape);
         let dims = match self.types.get_index(shape).clone() {

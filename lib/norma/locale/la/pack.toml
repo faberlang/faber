@@ -2286,3 +2286,33 @@ module_path = ["crypto"]
 kind = "function"
 canonical = "digest_file"
 surface = "digerere_archivum"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "hmac"
+surface = "hmac"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "hmac"
+surface = "hmac"

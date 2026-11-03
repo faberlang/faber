@@ -18,6 +18,9 @@
 //! inspect `success`, not merely whether `errors` is empty. Locale loading and
 //! on-disk import discovery may read files; no artifact is written, terminal
 //! output printed, or process exited. Product adapters consume these values.
+//! Reader selection for lex/parse/HIR/CLI inspection honors declared frontmatter
+//! before a configured pack, even an explicit one; the analyzed MIR route uses
+//! the driver's override policy instead. These are distinct observation paths.
 
 use super::json::{
     annotation_json, cli_analysis_json, escape_json, frontmatter_json, leading_trivia_json, presentation_json,
@@ -401,7 +404,12 @@ pub fn hir_inspection_for_source_with_config(
 ///
 /// `errors` are lowering diagnostics from that run. The JSON success flag is
 /// exactly `errors.is_empty()`, not evidence of typecheck or target acceptance.
-/// An empty HIR item list is a valid summary, including for entry-only modules.
+/// An empty HIR item list is a valid summary, including for entry-only modules;
+/// the entry block itself is not dumped. No arena or ID coherence is checked.
+///
+/// # Panics
+///
+/// Panics if a presentation comment symbol is out of range for `interner`.
 #[must_use]
 pub fn hir_inspection_json(
     source_file: &crate::driver::SourceFile,
@@ -484,9 +492,10 @@ pub fn mir_output_for_source(name: &str, raw_source: &str) -> Result<String, Vec
 /// frontmatter `locale` participates in the driver's reader policy).
 ///
 /// The prepared session and import contract travel together into analysis.
-/// Success returns a text dump of validated MIR under default lowering options,
-/// not FMIR bytes or executable output. Analysis warnings are not included in a
-/// successful dump. Locale/import preparation may read files.
+/// Success returns a text dump of validated MIR, not FMIR bytes or executable
+/// output. Lowering options use defaults except that helper inference follows
+/// the prepared session's eligible device mode. Analysis warnings are not included
+/// in a successful dump. Locale/import preparation may read files.
 ///
 /// # Errors
 ///
@@ -660,7 +669,11 @@ fn parser_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::
 ///
 /// Builtins precede collection; imported snapshots install after local
 /// declarations and before resolution so external IDs/types are remapped into
-/// the same arenas. This is intentionally not full driver semantic analysis.
+/// the same arenas. This is intentionally not full driver semantic analysis:
+/// companion predeclaration, locale type registration, CLI context, and the
+/// later analyses are not reproduced here. Only a declared frontmatter pack
+/// is supplied for interface projection; skipped exports are not reported,
+/// while a hard installation error refuses the inspection.
 fn prepare_hir_prerequisites(
     source_file: &crate::driver::SourceFile,
     program: &crate::syntax::Program,
@@ -684,7 +697,9 @@ fn prepare_hir_prerequisites(
         return Err(lines);
     }
     // Import bindings install after collection (as in the full pipeline) and
-    // under the source's own reader locale; an unsupported export is skipped.
+    // with a declared frontmatter reader pack when present. A hard remapping
+    // failure must stop resolution; individual unsupported exports can instead
+    // be omitted by the snapshot installer.
     let pack = crate::program::compile::frontmatter_locale_pack_from_frontmatter(
         locale_config,
         source_file.frontmatter.as_ref(),

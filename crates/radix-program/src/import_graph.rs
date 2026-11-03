@@ -1,22 +1,27 @@
 //! Package import routing, local-cycle diagnostics, and mounted CLI composition.
 //!
-//! `crate::analyze` supplies a discovered `PackageSpec`, parsed `PackageFile` values with their own
-//! interners, and an explicit `LibraryResolver`. Resolution returns a local source path, an owned
-//! library descriptor, an unhandled/missing candidate, or a diagnostic. Loading, parsing, semantic
-//! analysis, library-interface expansion, and the final module graph belong to neighbouring
-//! modules; this file neither analyzes imported bodies nor emits artifacts.
+//! [`crate::analyze`] supplies a discovered [`PackageSpec`], parsed [`PackageFile`] values with
+//! matching interners, and an explicit [`LibraryResolver`]. Routing produces an
+//! [`ImportResolution`] without loading source bodies. Source parsing lives in
+//! [`crate::source_files`], library expansion in [`crate::library`], and dependency ordering and
+//! the final analyzed graph in `analyze`.
 //!
-//! Local keys are lexically normalized, not canonical identities. Callers must use the same path
-//! spelling for loaded files and `spec.entry`. Relative/source-root candidates are checked against
-//! canonical package/template roots; direct template resolution instead guards its suffix against
-//! lexical traversal. Library lookup runs before local lookup, and a provider interface belonging
-//! to this package is routed back into the local graph. Test sources cannot be imported.
+//! Library lookup precedes local lookup; an interface belonging to this package re-enters the local
+//! graph rather than being analyzed again as a library. Kernel-only and test-source imports are
+//! refused. Relative/source-root candidates undergo canonical package/template-root containment;
+//! direct template imports instead guard only their suffix against lexical traversal. Returned
+//! local keys are lexically normalized, not canonical identities: callers must use the same path
+//! spelling for loaded files and `spec.entry`, and keep filesystem layouts stable during loading.
+//!
+//! Cycle detection rebuilds only local edges without a library resolver; it is not validation of
+//! the complete provider graph. CLI composition consumes already loaded local wildcard imports,
+//! producing root dispatch metadata and per-module analysis metadata, not generated dispatch code.
+//! Both operate on parsed syntax before module semantic analysis, with body-relative import spans.
 //!
 //! Filesystem existence, canonicalization, package-root, and library-manifest probes can occur;
-//! this module does not write files, launch processes, or render diagnostics. Resolution errors
-//! return values rather than falling back to another provider. Cycle detection sees only loaded
-//! local edges resolved without the library resolver, not the full provider graph. CLI planning
-//! accumulates mount/collision diagnostics and returns no partial plan if any are errors.
+//! this module writes no files, launches no processes, and neither renders nor reports diagnostics.
+//! Routing distinguishes unhandled/missing candidates from hard failures; a library error never
+//! falls back to local lookup. CLI diagnostics accumulate, but any error suppresses the whole plan.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,12 +39,17 @@ use radix_module::diagnostics::DiagnosticConvert;
 
 /// CLI metadata to install on the root and mounted modules during package analysis.
 ///
-/// This is a composition plan over parsed sources, not emitted command-dispatch code.
+/// This is a composition plan over parsed sources, not emitted command-dispatch code. Package
+/// analysis supplies each mounted program to its module's semantic analysis and installs the
+/// composed root program on the analyzed entry. It does not merge the modules' symbol arenas.
+/// `MountPlan::default()` represents no root CLI and no mounted programs.
 #[derive(Default)]
 pub struct MountPlan {
     /// Root CLI including mounted commands; `None` means no entry/root CLI was available.
     pub root_cli: Option<radix_module::cli::CliProgram>,
     /// Mounted CLI programs keyed by loaded module path, with root globals inherited.
+    /// Command spans still refer to the mounted file; only command clones in `root_cli` receive
+    /// module-path identities. Map iteration is path-ordered, not mount-ordered.
     /// Empty means no mounted program was retained. Repeated mounts of a path replace this entry,
     /// although their commands have each been appended to `root_cli`.
     pub module_cli: BTreeMap<PathBuf, radix_module::cli::CliProgram>,
@@ -54,16 +64,18 @@ struct MountSpec {
 
 /// Compose the entry CLI with modules mounted through root `@ imperia` annotations.
 ///
-/// `files` must contain successfully parsed programs and matching interners, using normalized
+/// `files` must contain successfully parsed programs and matching interners, with unique normalized
 /// paths consistent with `spec`. Mounts refer only to loaded package-local wildcard aliases;
-/// this function does not load new sources or consult a library resolver. Root globals are copied
-/// into mounted programs, while root-facing command clones receive the target module's identity.
-/// Any nonempty resulting command list selects subcommand mode.
+/// this function does not load new sources or consult a library resolver. Provider-qualified
+/// self-imports therefore do not supply mount aliases, even if package loading routes them locally.
+/// Root globals are copied into mounted programs, while root-facing command clones receive the
+/// target module's identity. Any nonempty resulting command list selects subcommand mode.
 ///
 /// If the entry is absent, or CLI analysis yields no root program and no error, returns an empty
-/// plan. Otherwise mount order follows the root statements/annotations and command order follows
-/// the CLI analyzer. Local alias resolution performs filesystem probes; source text is only read
-/// from the supplied records, which are not mutated.
+/// plan without collecting mounts. Otherwise mount order follows the root statements/annotations
+/// and command order follows the CLI analyzer. Modules with no commands contribute no program.
+/// Local alias resolution performs filesystem probes; source text is only read from the supplied
+/// records, which are not mutated. Non-error diagnostics are not retained in a successful plan.
 ///
 /// # Errors
 ///
@@ -155,6 +167,8 @@ pub fn build_mount_plan(
             &module_file.path,
         ));
 
+        // Keep the per-module plan in its own source/identity context. Only root dispatch needs
+        // the module path to distinguish mounted commands from locally declared commands.
         for command in &mut mounted_cli.commands {
             let mut root_command = command.clone();
             root_command.module_path = Some(module_file.module_segments.clone());
@@ -237,6 +251,8 @@ struct ImportAliases {
 
 /// Index untargeted local imports with the same candidate resolver used for local graph edges.
 /// Missing candidates and resolution errors are ignored here; package loading diagnoses them.
+/// Repeated wildcard aliases replace their previous target. Selective member imports create no
+/// namespace alias. This deliberately omits provider resolution, including provider self-imports.
 fn import_aliases(spec: &PackageSpec, file: &PackageFile) -> ImportAliases {
     let mut aliases = ImportAliases::default();
     for stmt in &file.program.statements {
@@ -460,15 +476,18 @@ fn validate_mounted_global_collisions(
 
 /// Report back edges in the resolvable local import graph over `files`.
 ///
-/// Paths must already use the same normalized spelling as resolved candidates, and each program
+/// Paths must be unique and use the same normalized spelling as resolved candidates; each program
 /// must retain its matching interner. Untargeted top-level imports become edges only when local
 /// resolution succeeds. Missing candidates, containment failures, and library/provider resolution
-/// are not diagnosed here; loading and `resolve_import` own those checks. Edges to unloaded paths
+/// are not diagnosed here; loading and [`resolve_import`] own those checks. Provider-qualified
+/// self-imports are not reconstructed as edges by this resolver-less walk. Edges to unloaded paths
 /// are not traversed. Candidate resolution performs filesystem probes.
 ///
-/// An empty vector means no cycle was found in that restricted graph, not that every package
-/// import is valid. Each reported active-stack back edge carries `package_import_cycle` at its
-/// closing import span; this is not an enumeration of every possible cycle.
+/// Roots follow `files` order and each adjacency list follows declaration order, so callers control
+/// diagnostic order. An empty vector means no cycle was found in that restricted graph, not that
+/// every package import is valid. Each reported active-stack back edge carries
+/// `package_import_cycle` at its closing import span; this is not an enumeration of every possible
+/// cycle. No loaded source or import binding is modified.
 ///
 /// # Panics
 ///
@@ -494,6 +513,8 @@ pub fn detect_import_cycles(spec: &PackageSpec, files: &[PackageFile]) -> Vec<Di
     }
 
     let mut diagnostics = Vec::new();
+    // The sets have different meanings: reusing a completed dependency is ordinary sharing,
+    // whereas reaching an active ancestor closes a cycle and must retain that edge's span.
     let mut visiting = BTreeSet::new();
     let mut visited = BTreeSet::new();
     let mut stack = Vec::<PathBuf>::new();
@@ -511,6 +532,10 @@ pub fn detect_import_cycles(spec: &PackageSpec, files: &[PackageFile]) -> Vec<Di
 }
 
 /// Routing result for one import specifier, before source loading or interface analysis.
+///
+/// This is not a backend-selection result. Callers enqueue `Local` paths, build library bindings
+/// for `Library`, and diagnose `Unsupported` rather than treating it as an optional import. Neither
+/// successful variant establishes that the source parses or has an admissible export surface.
 #[derive(Debug)]
 pub enum ImportResolution {
     /// Existing local candidate, lexically normalized; not necessarily a regular or canonical file.
@@ -519,7 +544,8 @@ pub enum ImportResolution {
     /// Resolved external library source descriptor, not a compiled artifact or analyzed interface.
     Library(ResolvedLibraryModule),
     /// No candidate was handled, including missing files or invalid template suffixes.
-    /// The caller must diagnose an unsupported import rather than silently skip it.
+    /// The caller must diagnose an unsupported import rather than silently skip it. This can also
+    /// represent a filesystem-probe failure hidden by the candidate's boolean `exists` check.
     Unsupported,
     /// A forbidden import or resolution failure, already labeled with the importing file.
     /// Callers with parsed source should attach declaration source context before rendering.
@@ -531,14 +557,18 @@ pub enum ImportResolution {
 /// `spec` and `from_file` must refer to the same discovered path context. Local forms are
 /// `§name/rest` under declared templates, dot-prefixed paths relative to the importer, and bare
 /// paths relative to the source root. An explicit extension selects only that candidate; otherwise
-/// precedence is `name.fab`, `name/main.fab`, then `name/mod.fab`. No source contents are loaded.
-/// Library resolution may inspect installed directories/manifests. Results are not memoized here.
+/// precedence is `name.fab`, `name/main.fab`, then `name/mod.fab`. A found candidate is committed
+/// before containment: a rejected `name.fab` does not permit retrying `name/main.fab`. Existence
+/// does not require a regular file. No source contents are loaded; library resolution may inspect
+/// installed directories/manifests. Results are not memoized here.
 ///
 /// Kernel-only imports and explicit/resolved `.proba` paths are refused before entering analysis.
 /// Library lookup failures stop resolution rather than falling back to local files. A library
 /// interface under this source root is local only if its nearest package root matches this package
 /// or is absent. Relative/bare targets undergo canonical containment checks; template suffixes
 /// undergo lexical traversal checks instead. A successful route is not a source-validity proof.
+/// These path checks do not hold an open file handle or prevent changes between lookup and loading;
+/// callers must not treat them as a sandbox against concurrent filesystem changes.
 ///
 /// # Errors
 ///
@@ -716,7 +746,8 @@ fn resolve_local_import(
 /// a legal in-package `../` import keeps resolving and a module reached through
 /// a `§template` base keeps resolving its own siblings, while a `..` escape or
 /// a symlink pointing outside every declared root is rejected before the
-/// target is read.
+/// target is read. The canonical path is used only for the check; the returned key keeps the
+/// candidate's normalized spelling so it still matches the loader's path-indexed tables.
 fn contain_local_import(
     spec: &PackageSpec,
     from_file: &Path,
@@ -812,6 +843,8 @@ fn resolve_module_candidates(base: &Path) -> Option<PathBuf> {
         candidates.push(base.join("main.fab"));
         candidates.push(base.join("mod.fab"));
     }
+    // Resolution precedence must be settled before the caller's containment check. A forbidden
+    // first candidate is an error, not permission to select a different module with the same name.
     candidates
         .into_iter()
         .find(|candidate| candidate.exists())
@@ -827,7 +860,8 @@ fn resolve_module_candidates(base: &Path) -> Option<PathBuf> {
 ///
 /// `None` means the module has no final segment or the aliased named form fails that check. The
 /// result preserves visibility and the declaration's body-relative span, takes ownership of
-/// `module`, and performs no I/O or source mutation.
+/// `module`, and performs no I/O or source mutation. Default-name discovery and any region-name
+/// rebinding belong to the loader; this helper preserves the supplied declaration's names.
 ///
 /// # Panics
 ///
@@ -876,7 +910,9 @@ pub fn library_import_binding(
 ///
 /// Consumes `err` without further filesystem lookup. Most cases use `PKG001`; a missing library
 /// home deliberately uses an uncoded analysis diagnostic so its setup hint remains visible.
-/// No source span is available here: callers with a declaration must attach source context.
+/// No source span is available here: callers with a declaration must attach source context using
+/// the originating body and adjust physical lines for frontmatter when applicable. The file path
+/// is only a label. Neither this function nor its diagnostic helpers verify that it exists.
 #[must_use]
 pub fn library_resolve_diagnostic(file: &Path, err: LibraryResolveError) -> Diagnostic {
     match err {
@@ -1047,7 +1083,8 @@ fn installed_manifest_invalid_diagnostic(
 ///
 /// The message suggests provider syntax using `norma:…`; this helper does not itself restrict
 /// providers or retry resolution. `decl` supplies a body-relative span and `file` the label.
-/// Returns a `PKG001` diagnostic without rendering it or reading the file.
+/// Returns a `PKG001` diagnostic without a more specific issue argument, without rendering it or
+/// reading the file. The caller must ensure `decl` and the displayed specifier belong to `file`.
 #[must_use]
 pub fn inner_library_import_unresolved_diagnostic(
     file: &Path,
@@ -1063,9 +1100,10 @@ pub fn inner_library_import_unresolved_diagnostic(
 
 /// Report that a resolved library import cannot form an accepted module binding.
 ///
-/// Used when `library_import_binding` returns `None`; the message requests a module alias.
-/// Carries `PKG001`, `file`, and the declaration's body-relative span, with no additional lookup
-/// or rendering. The caller must supply a declaration belonging to the labeled file.
+/// Used when [`library_import_binding`] returns `None`; the message requests a module alias.
+/// Carries `PKG001`, `file`, and the declaration's body-relative span, but no more specific issue
+/// argument. No additional lookup or rendering occurs. The caller must supply a declaration and
+/// displayed specifier belonging to the labeled file.
 #[must_use]
 pub fn library_import_kind_diagnostic(
     file: &Path,

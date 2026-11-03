@@ -1,14 +1,22 @@
-//! Shared wording of the implicit-store trap message.
+//! Static message fragments for implicit-store range traps.
 //!
-//! The MIR runner reports `<value> does not fit in `<ty>` (<position>)` with an
-//! optional inference note. Backends that emit the same trap format the value
-//! at run time and append this static suffix, so every backend words the
-//! message like the runner.
+//! Callers supply an analyzed `HirStoreSite`, a slot name resolved with its interner, and the
+//! destination type's display spelling. This module produces the English suffix appended after
+//! a runtime-formatted value; it does not test the value's range, resolve symbols, or raise a
+//! trap. Inference-origin wording comes from `HirStoreSite::inferred_origin`.
+//!
+//! The runner constructs its structured store error in `radix-mir-runner/src/store.rs`;
+//! `radix-mir-clif/src/lower.rs` uses this suffix for native runtime traps. Returning a string
+//! has no diagnostic or I/O effects and does not attach an error code or source span.
 
 use crate::text::push_fmt;
 use radix_hir::{HirStoreKind, HirStoreSite};
 
-/// The store position phrase used when the site names no slot.
+/// Return the fixed English store-position phrase for an unnamed site.
+///
+/// All `HirStoreKind` variants have a phrase; this does not consult a locale or allocate a
+/// string. Named declaration, assignment, argument, field, and await-binding forms are added
+/// by [`store_trap_suffix`] instead.
 #[must_use]
 pub fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
     match kind {
@@ -27,14 +35,18 @@ pub fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
     }
 }
 
-/// The message after the formatted value: ` does not fit in `<ty>` (<position>)`
-/// plus the inference note, and (when `negative_unsigned`) the note that a
-/// negative value cannot be stored in an unsigned slot.
+/// Build the message suffix after the runtime-formatted value, beginning with one space.
 ///
-/// `slot` names the destination when the site carries one (a declared local,
-/// an argument, a field); `None` falls back to the bare kind phrase and to
-/// "the slot" in the inference note. The returned string begins with a
-/// space: it is appended directly after the runtime-formatted value.
+/// The suffix names `ty` in backticks and describes the store position. `slot` must be resolved
+/// by the caller from the site's interner; `site.slot` itself is not read. `Some` names only
+/// declaration, assignment, argument, field, and await-binding positions; other kinds keep the
+/// bare phrase. `None` uses that phrase and names `the slot` in any inference note.
+///
+/// An inference note appears only when `site.inferred_from` is present: quoted source text wins
+/// over a byte-range description, as defined by `HirStoreSite::inferred_origin`. The caller sets
+/// `negative_unsigned` only when a negative value is being stored in an unsigned destination;
+/// the flag appends an explanation but performs no signedness or range check. Names and type
+/// spellings are inserted verbatim, without escaping, and no trap or diagnostic is emitted.
 #[must_use]
 pub fn store_trap_suffix(
     site: &HirStoreSite,

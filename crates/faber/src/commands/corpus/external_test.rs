@@ -170,6 +170,49 @@ fn stale_build_pin_reports_the_run_phase_outcome() {
 }
 
 #[test]
+fn stale_emit_pin_requires_a_matching_run_oracle() {
+    let dir = tempfile::tempdir().expect("temporary golden directory");
+    let stdout = dir.path().join("stdout.golden");
+    let stderr = dir.path().join("stderr.golden");
+    std::fs::write(&stdout, b"right\n").expect("write stdout golden");
+    std::fs::write(&stderr, b"warning\n").expect("write stderr golden");
+    let mut pinned = case(Outcome::KnownFail, Some("emit"));
+    let (_, reason) = super::judge_stale_emit_pin(&pinned, &run_output(0, "", ""));
+    assert!(
+        reason
+            .expect("missing oracle fails")
+            .contains("run phase failed")
+    );
+    pinned.expect = Some(Expected {
+        exit: 7,
+        exit_nonzero: false,
+        stdout: Some(stdout),
+        stderr: Some(stderr),
+        stdout_contains: Some("right".to_owned()),
+        stderr_contains: Some("warning".to_owned()),
+        check_only: false,
+    });
+    for output in [
+        run_output(0, "right\n", "warning\n"),
+        run_output(7, "wrong\n", "warning\n"),
+        run_output(7, "right\n", "different\n"),
+    ] {
+        let (status, reason) = super::judge_stale_emit_pin(&pinned, &output);
+        assert_eq!(status, "fail");
+        let reason = reason.expect("mismatch has a reason");
+        assert!(reason.contains("emit pin is stale") && reason.contains("run phase failed"));
+        assert!(!reason.starts_with("unexpected pass"));
+    }
+    assert_eq!(
+        super::judge_stale_emit_pin(&pinned, &run_output(7, "right\r\n\n", "warning\n")),
+        (
+            "fail",
+            Some("unexpected pass; update target expectation".to_owned())
+        )
+    );
+}
+
+#[test]
 fn run_output_compares_normalized_stdout_and_exact_stderr() {
     let dir = tempfile::tempdir().expect("temporary golden directory");
     let stdout = dir.path().join("stdout.golden");
@@ -270,6 +313,36 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
 
     let uncoded = radix::Diagnostic::error("plain message");
     assert_eq!(super::emit_diagnostic_summary(&uncoded), "plain message");
+}
+
+#[test]
+fn emitted_diagnostic_summaries_put_errors_before_warnings() {
+    let warning = radix::Diagnostic::error("advisory")
+        .with_code("WARN013")
+        .with_arg("issue", "unnecessary_varia")
+        .with_severity(radix::module::diagnostics::Severity::Warning);
+    let refusal = radix::Diagnostic::error("target refusal")
+        .with_code("CODEGEN001")
+        .with_arg("issue", "mir_wasm_unsupported");
+
+    let summary = super::emit_diagnostic_summaries(&[warning, refusal]);
+
+    let identities = summary
+        .split(" | ")
+        .map(|entry| {
+            entry
+                .split_once(": ")
+                .expect("summary identity and message")
+                .0
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        identities,
+        [
+            "CODEGEN001:mir_wasm_unsupported",
+            "WARN013:unnecessary_varia"
+        ]
+    );
 }
 
 #[test]
@@ -480,6 +553,172 @@ fn stdout_line_replacements_preserve_unmapped_lines_and_invalid_bytes() {
     output.stdout = invalid.clone();
     super::normalize_stdout_lines(&mut output, &replacements);
     assert_eq!(output.stdout, invalid);
+}
+
+#[test]
+fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (route, mode, rejects) in [
+        ("child", "external", false),
+        ("source", "external", false),
+        ("linked", "external", false),
+        ("child", "emit", false),
+        ("child", "external", true),
+    ] {
+        for (emit_ok, build_ok, run, phase, reason) in [
+            (true, true, "printf 'right\\n'", "run", "unexpected pass"),
+            (
+                true,
+                true,
+                "printf 'wrong\\n'",
+                "run",
+                "stdout diagnostic mismatch",
+            ),
+            (true, true, "exit 3", "run", "exit mismatch"),
+            (
+                true,
+                false,
+                "printf 'right\\n'",
+                "build",
+                "build phase failed",
+            ),
+            (false, true, "printf 'right\\n'", "emit", ""),
+        ] {
+            if route == "linked" && !build_ok {
+                continue; // A linked product skips the recipe build.
+            }
+            let dir = tempfile::tempdir().expect("temporary external target");
+            let faber = dir.path().join("fake-faber");
+            let script = if !emit_ok {
+                "#!/bin/sh\nprintf fragment >&2\nexit 1\n".to_owned()
+            } else if route == "linked" {
+                format!(
+                    "#!/bin/sh\ncat > program <<'PROGRAM'\n#!/bin/sh\n{run}\nPROGRAM\nchmod +x program\nprintf '%s/program\\n' \"$PWD\"\n"
+                )
+            } else if route == "source" {
+                // A product build may emit source instead of a linked artifact.
+                "#!/bin/sh\nprintf emit > main.src\nprintf '%s/main.src\\n' \"$PWD\"\n".to_owned()
+            } else {
+                "#!/bin/sh\nprintf emit\n".to_owned()
+            };
+            std::fs::write(&faber, script).expect("write stand-in faber");
+            std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+                .expect("mark stand-in faber executable");
+            let mut pinned = case(Outcome::KnownFail, Some("emit"));
+            pinned.target.rejects = rejects;
+            pinned.dir = dir.path().to_path_buf();
+            pinned.input = dir.path().join("input.fab");
+            pinned.expect = Some(Expected {
+                exit: 0,
+                exit_nonzero: false,
+                stdout: None,
+                stderr: None,
+                stdout_contains: Some("right".to_owned()),
+                stderr_contains: None,
+                check_only: false,
+            });
+            let mut recipe = external_recipe();
+            recipe.product = route != "child";
+            recipe.build = vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                if build_ok {
+                    "true"
+                } else {
+                    "echo broken >&2; exit 1"
+                }
+                .to_owned(),
+            ];
+            recipe.run = if route == "linked" {
+                vec!["{artifact}".to_owned()]
+            } else {
+                vec!["sh".to_owned(), "-c".to_owned(), run.to_owned()]
+            };
+            let mut build_ms = 0.0;
+            let row = super::run_case(
+                &pinned,
+                0,
+                "custom",
+                mode,
+                &recipe,
+                &faber,
+                dir.path(),
+                &dir.path().join("workspace"),
+                std::time::Instant::now(),
+                &mut build_ms,
+            );
+            if emit_ok && (mode == "emit" || rejects) {
+                assert_eq!(row["phase"], "emit", "{row}");
+                assert_eq!(row["status"], "fail", "{row}");
+                assert_eq!(row["reason"], "unexpected pass; update target expectation");
+                assert!(
+                    row.get("build_command").is_none(),
+                    "build must not start: {row}"
+                );
+                continue;
+            }
+            assert_eq!(row["phase"], phase, "{row}");
+            if !emit_ok {
+                assert_eq!(row["status"], "expected-fail", "{row}");
+                assert!(row["reason"].is_null(), "{row}");
+            } else {
+                assert_eq!(row["status"], "fail", "{row}");
+                let actual_reason = row["reason"].as_str().expect("failure reason");
+                assert!(actual_reason.contains(reason), "{row}");
+                assert_eq!(
+                    actual_reason.starts_with("unexpected pass"),
+                    reason == "unexpected pass"
+                );
+                if phase == "build" {
+                    assert!(actual_reason.contains("broken"), "{row}");
+                    assert!(row["command"].is_null(), "run must not start: {row}");
+                } else {
+                    assert!(row["command"]["argv"].is_array(), "run must start: {row}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "hir-go")]
+#[test]
+fn stale_emit_pin_runs_after_api_emission() {
+    let dir = tempfile::tempdir().expect("temporary API target");
+    let mut pinned = case(Outcome::KnownFail, Some("emit"));
+    pinned.dir = dir.path().to_path_buf();
+    pinned.input = dir.path().join("input.fab");
+    std::fs::write(&pinned.input, "main { print 1 }").expect("write source fixture");
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: Some("right".to_owned()),
+        stderr_contains: None,
+        check_only: false,
+    });
+    // Only emission uses the compiler here; the recipe isolates control flow from Go tools.
+    let mut recipe = external_recipe();
+    recipe.run = vec!["printf".to_owned(), "right".to_owned()];
+    let mut build_ms = 0.0;
+    let row = super::run_case(
+        &pinned,
+        0,
+        "go",
+        "external",
+        &recipe,
+        &dir.path().join("unused-faber"),
+        dir.path(),
+        &dir.path().join("workspace"),
+        std::time::Instant::now(),
+        &mut build_ms,
+    );
+    assert_eq!(row["phase"], "run", "{row}");
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["reason"], "unexpected pass; update target expectation");
+    assert_eq!(row["emit_command"]["api_target"], "go");
+    assert!(row["command"]["argv"].is_array(), "{row}");
 }
 
 #[test]

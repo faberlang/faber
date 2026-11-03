@@ -1,22 +1,24 @@
 //! Recognition of compiler-owned contract roles on Norma interfaces.
 //!
-//! Ordinary interface names are not compiler identity. An `implendum` can carry
-//! `@ radix contract "ordering"`, `"closing"`, or `"sinking"` so its role survives
-//! renaming and import through a file interface. This module parses that marker
-//! from AST tokens and lowered HIR annotations using their matching interner.
+//! An interface's source name is not its compiler role. This module recognizes statement
+//! markers such as `@ radix contract "ordering"` and returns a `RadixContractRole`, preserving
+//! the role across renaming and import through a file interface. AST and lowered-HIR readers
+//! require symbols from the supplied interner; they neither resolve names nor register roles.
 //!
-//! `radix_lane` calls declaration validation for syntax and placement; it appends
-//! structured annotation diagnostics without rewriting the AST. HIR lookup is
-//! deliberately non-diagnostic: malformed markers are ignored there, so lookup
-//! is not a substitute for AST validation. Signature shape, duplicate role claims,
-//! conformance, and operator behavior belong to typecheck's `ordering`, `closing`,
-//! and `sinking` modules, not to this parser. No files or processes are touched.
+//! `radix_lane` delegates statement-level syntax and placement validation here before lowering.
+//! Recognized malformed AST markers append structured `AnnotationInvalid` diagnostics, while
+//! unrelated annotations are left to their own validators. HIR lookup instead skips malformed
+//! markers and returns the first valid role: it assumes validation was performed upstream and
+//! is not a second admission gate. Invalid interner handles can panic as internal misuse.
 //!
-//! The marker is compiler-owned metadata, not an application annotation API.
-//! This module does not authenticate a marker's source as Norma. Recognition compares canonical
-//! `radix`, `contract`, and role strings, not localized display text. Symbols must be valid in
-//! the supplied interner; invalid handles can panic, while well-formed unknown role strings
-//! follow the AST error or HIR skip policy above.
+//! Local signature validation, duplicate role claims, conformance, and operator dispatch live
+//! in `passes::typecheck::{ordering,closing,sinking}`. Imported roles also travel as resolver
+//! metadata rather than requiring consumers to parse source again. This parser authenticates
+//! neither Norma ownership nor imported signatures. It performs no I/O or shared-state mutation.
+//!
+//! These markers are distinct from user annotation contracts in `annotation_contract` and
+//! from the class-level `contract` profile in `evm_contract`. Canonical family, directive, role,
+//! and method strings are compiler metadata, not localized diagnostic prose.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::HirAnnotation;
@@ -54,8 +56,10 @@ pub enum RadixContractRole {
     /// `close() → bivalens ⇥ textus`, used for explicit resource closing.
     /// Signature and built-in `sermo` conformance checks live in typecheck.
     Closing,
-    /// `sink(T item) → vacuum ⇥ E` and `flush() → vacuum ⇥ E`.
-    /// Typecheck validates the interface shape for sink dispatch.
+    /// `sink(T item) → vacuum ⇥ E` and `flush() → vacuum ⇥ E` for sink dispatch.
+    ///
+    /// Each method must have an alternate exit, but typecheck permits their error types to
+    /// differ. Recognition here checks only the `sinking` payload, not either signature.
     Sinking,
 }
 
@@ -89,7 +93,9 @@ impl RadixContractRole {
 ///
 /// `interner` must own the annotation's symbols. Only statement annotations
 /// whose family is `radix` and whose first argument is the identifier `contract`
-/// are recognized; all other forms return `None` without diagnostics.
+/// are recognized; all other forms return `None` without diagnostics. In particular,
+/// braced fields do not substitute for the statement payload, and missing or non-identifier
+/// directives are not claimed by this reader.
 ///
 /// `Some(Ok(role))` recognizes exactly two arguments: the directive and a known
 /// string payload. It does not check placement, source ownership, or signature.
@@ -133,6 +139,8 @@ fn role_from_stmt(
     if interner.resolve(word) != CONTRACT_DIRECTIVE {
         return None;
     }
+    // An extra token invalidates the whole directive, not just a suffix to ignore. Use the
+    // annotation span for arity because no single payload token accounts for that failure.
     let (Some(value), 2) = (stmt.args.get(1), stmt.args.len()) else {
         return Some(Err(contract_error(span, "radix_contract_role_missing")));
     };
@@ -156,6 +164,9 @@ fn role_from_stmt(
 /// if a later annotation is valid. No placement, uniqueness, or signature checks
 /// are performed; callers requiring validation must retain the AST diagnostics. If several
 /// valid markers occur, annotation order selects one role; this is not a uniqueness check.
+/// Only `family` and `raw_args` participate: normalized fields and resolved annotation-contract
+/// identities are not consulted. Local typecheck registration reads this result; file-interface
+/// imports can carry the already extracted role separately in resolver metadata.
 ///
 /// # Panics
 ///
@@ -192,7 +203,9 @@ pub fn role_from_hir(
 /// declaration are not compared. Typecheck owns interface signatures and conflicting
 /// declarations claiming a role. Unrelated annotations are ignored. A malformed
 /// marker contributes its parse diagnostic rather than an additional placement diagnostic;
-/// placement is meaningful only once a role has been recognized successfully.
+/// placement is meaningful only once a role has been recognized successfully. This helper
+/// checks only the supplied carrier list, so callers must choose which declaration and member
+/// lists to submit; it does not walk their owners or bodies.
 pub(crate) fn validate_declaration(
     annotations: &[Annotation],
     on_implendum: bool,

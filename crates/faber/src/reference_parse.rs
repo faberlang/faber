@@ -1,24 +1,24 @@
-//! Extract reference-entry metadata, prose, and examples from exempla `.fab` source strings.
+//! Content extraction for the exempla-backed `faber explain` reference.
 //!
-//! `crate::reference` supplies a source and an exact term from its ownership table; this module
-//! constructs an owned [`crate::explain::Entry`]. One source can supply several entries, but only
-//! the entry matching its primary `term` receives its aliases. Ownership-table construction and
-//! locale projection live in `crate::reference`; `crate::explain` indexes the resulting entries
-//! and validates their replacement and related keys. No compiler arenas or side tables are used.
-//! Redirect construction takes a parsed target and reuses its syntax and first example without
-//! checking that target's identity or canonical flag.
+//! `crate::reference` establishes term ownership, then calls these constructors with UTF-8
+//! source strings or a redirect and its parsed target. They return owned [`Entry`] values;
+//! public callers reach them through `crate::reference`'s re-exports. This module does not load
+//! the corpus, project reader spellings, or build lookup indexes. `crate::explain` owns registry
+//! validation after all entries are assembled. No compiler arenas or semantic side tables enter
+//! this path: reference content is not analyzed HIR or validated MIR.
 //!
-//! Inputs are a path label for errors, UTF-8 source with first-line `+++` frontmatter, and a
-//! selected term. Delimiter, TOML, required-field, kind, and local content-shape failures return
-//! `ExplainError`, never a partial entry. Success establishes nonempty syntax/summary/body text
-//! and a recognizable `fab` fence, not nonempty summary prose or valid example code. Unknown
-//! frontmatter keys, including `explains`, are ignored; callers establish term ownership.
+//! Exempla require first-line `+++` frontmatter and explicit kind/category/summary/syntax fields.
+//! The selected term comes from the caller, not from `term` or `explains` in that frontmatter.
+//! Delimiter, TOML, kind, and local shape failures return `ExplainError`, never a partial entry.
+//! Success establishes nonempty syntax/summary/body text and a recognizable `fab` fence, not
+//! meaningful summary prose or compiler acceptance. Redirects receive the same local checks;
+//! their target identity and canonical flag are the caller's responsibility.
 //!
-//! This is not a Faber parser or Markdown validator. Leading blank/`#` lines become prose and
-//! the remaining trimmed text becomes a fenced example. Reassembly discards source offsets and
-//! normalizes line endings. Locale text and embedded fences are not escaped, grammar IDs are
-//! unchecked, and registry references are left for the next phase. These operations only construct
-//! in-memory data: they open no files, print no diagnostics, and compile or execute no examples.
+//! Extraction turns leading blank/`#` lines into prose and the remaining trimmed text into one
+//! fenced example, discarding offsets and normalizing line endings. Unknown metadata keys are
+//! ignored; locale strings, Markdown fences, and grammar IDs are not validated or escaped.
+//! Replacement/related keys are checked only when building the registry. These functions perform
+//! no file I/O, diagnostic printing, locale loading, compilation, or execution.
 
 use crate::explain::{Entry, ExplainError, Kind};
 use radix::module::driver::split_frontmatter;
@@ -75,10 +75,11 @@ struct ExemplaFrontmatter {
 /// when the primary `term` equals the override, so parsing one source for several terms does not
 /// duplicate its aliases across entries. `path_label` supplies error context, never a file to read.
 ///
-/// The `+++` opener must occupy the first line, without a BOM or leading blank lines. Leading
-/// blank/`#` lines after frontmatter become prose; remaining text becomes one fenced example.
-/// An absent or exactly `en` locale adds no example frontmatter; any other locale string is
-/// inserted literally, without loading a reader pack or validating its spelling.
+/// The `+++` opener must occupy the first line, without a BOM or leading blank lines; delimiter
+/// lines cannot contain padding. LF and CRLF endings are accepted. Leading blank/`#` lines after
+/// frontmatter become prose; remaining text becomes one fenced example. An absent or exactly
+/// `en` locale adds no example frontmatter; any other locale string is inserted literally,
+/// without loading a reader pack or validating its spelling.
 ///
 /// `canonical` defaults to true; absent alias/grammar/related lists are empty; absent
 /// `canonical_term` remains `None`, even for a non-canonical entry. Structured `examples` and
@@ -171,6 +172,8 @@ pub fn entry_from_exempla(
 /// alias/grammar/structured-example/legacy lists. Inputs are not mutated, and the returned entry
 /// owns its copied strings independently of the canonical entry. Redirect guidance is normalized
 /// into the summary, while the body uses a fixed replacement notice rather than that message.
+/// Only the first recognizable example is reused, not every example in the target's body; its
+/// existing locale marker is retained without translating the example or copying target aliases.
 ///
 /// # Errors
 ///
@@ -208,11 +211,11 @@ pub fn legacy_entry_from_redirect(
     Ok(entry)
 }
 
-/// Assemble the entry body: the prose from the comment header, then the
-/// example source as a fenced `fab` block. Either part may be absent; the
-/// entry validator later refuses a body that is empty or has no recognizable example fence.
-/// The example is trimmed before fencing; the prose converter drops blank header lines. Neither
-/// route preserves source byte offsets or trivia suitable for compiler presentation side tables.
+/// Assemble display prose followed by a single fenced source example.
+///
+/// Either part may be absent; the entry validator later refuses a body that is empty or has no
+/// recognizable example fence. The example is trimmed before fencing, while the prose converter
+/// drops blank header lines. This is not a lossless transform and carries no source offsets.
 fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>) -> String {
     let mut body = String::new();
     let prose = comment_header_to_prose(comment_header);
@@ -230,9 +233,8 @@ fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>
     body
 }
 
-/// Prefix the example with a source frontmatter when the exemplum declares a
-/// non-en reader locale, so the extracted block is a complete file that
-/// selects its own reader locale from frontmatter instead of parsing as en.
+/// Preserve an example's non-default reader selection when extracting it as a standalone file.
+///
 /// `None` leaves the text unchanged. The caller has already filtered out `en`; this helper
 /// interpolates any supplied locale literally, without TOML escaping or locale validation.
 fn with_source_locale_frontmatter(source: &str, locale: Option<&str>) -> String {
@@ -314,10 +316,10 @@ fn comment_header_to_prose(header: &str) -> String {
     lines.join("\n")
 }
 
-/// The trimmed code inside the first fenced `fab` block of `body`, or `None`
-/// when the opening marker, following newline, or closing marker is missing. Used both to
-/// extract examples and to check their presence. This is a substring search, not Markdown
-/// parsing: it accepts fence-tag prefixes and does not require nonempty code.
+/// The trimmed code inside the first fenced `fab` block of `body`, or `None` when its opening
+/// marker, following newline, or closing marker is missing. `Some("")` is a recognized empty
+/// block, not absence. Both extraction and presence validation use this substring search: it
+/// accepts fence-tag prefixes and does not require line-aligned Markdown delimiters.
 fn first_fab_block(body: &str) -> Option<&str> {
     let start = body.find("```fab")?;
     let code_start = body[start..].find('\n')? + start + 1;

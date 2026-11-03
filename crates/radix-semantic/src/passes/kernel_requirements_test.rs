@@ -40,18 +40,6 @@ fn target_row<'a>(
         .unwrap_or_else(|| panic!("missing {target:?} row for {name}"))
 }
 
-fn requires_i64_lane(row: &KernelTargetRequirement) -> bool {
-    row.failures.iter().any(|failure| {
-        matches!(
-            failure,
-            KernelRequirementFailure::UnsupportedIntegerWidth {
-                width: NumericWidth::I64,
-                ..
-            }
-        )
-    })
-}
-
 fn params_interface(
     whole: Option<crate::file_interface::InterfaceConstValue>,
     frac: Option<crate::file_interface::InterfaceConstValue>,
@@ -307,8 +295,11 @@ main {}
 
 #[test]
 fn wrapping_word_intermediates_observed_before_store_live_in_the_64_bit_range() {
-    // Exact word values exceed the 32-bit envelope. Metal has a native 64-bit
-    // lane and admits them; narrower targets refuse by name without a check error.
+    // Ruling 2026-10-28: a wrapping word reduces once, at the store; the exact
+    // value an observer reads lives in the host's 64-bit intermediate range.
+    // Beyond the portable 32-bit envelope it needs a 64-bit lane, which no
+    // device emitter computes yet: every target row refuses it by name, and it
+    // is never a check error.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -354,25 +345,22 @@ main {}
     ] {
         for target in Target::DEVICE_TARGETS {
             let report = target_row(&fixture, name, target);
-            if target == Target::MirMetal {
-                assert!(
-                    report.admitted,
-                    "{target:?} should evaluate the typed 64-bit result: {:?}",
-                    report.failures
-                );
-            } else {
-                assert!(
-                    report.failures.iter().any(|failure| matches!(
-                        failure,
-                        KernelRequirementFailure::UnsupportedIntegerWidth {
-                            width: NumericWidth::I64,
-                            ..
-                        }
-                    )),
-                    "{target:?} must refuse {name} by naming the 64-bit lane: {:?}",
-                    report.failures
-                );
-            }
+            assert!(
+                !report.admitted,
+                "{target:?} admitted {name}: {:?}",
+                report.failures
+            );
+            assert!(
+                report.failures.iter().any(|failure| matches!(
+                    failure,
+                    KernelRequirementFailure::UnsupportedIntegerWidth {
+                        width: NumericWidth::I64,
+                        ..
+                    }
+                )),
+                "{target:?} must refuse {name} by naming the 64-bit lane: {:?}",
+                report.failures
+            );
         }
     }
 }
@@ -1250,8 +1238,9 @@ main {}
 
 #[test]
 fn exact_intermediate_beyond_32_bits_is_a_per_target_fact() {
-    // `(left + right) / 2` over wrapping<i32> has an exact 64-bit value.
-    // Metal evaluates that native lane; narrower targets refuse it by name.
+    // `(left + right) / 2` over wrapping<i32> is 33 bits wide: exact in the
+    // ether (ruling 17), so legal Faber; it needs a 64-bit lane, which every
+    // target row refuses by name until its emitter computes one.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -1265,21 +1254,17 @@ main {}
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     for target in Target::DEVICE_TARGETS {
         let row = target_row(&fixture, "half", target);
-        if target == Target::MirMetal {
-            assert!(row.admitted, "{target:?}: {:?}", row.failures);
-        } else {
-            assert!(
-                row.failures.iter().any(|failure| matches!(
-                    failure,
-                    KernelRequirementFailure::UnsupportedIntegerWidth {
-                        width: NumericWidth::I64,
-                        ..
-                    }
-                )),
-                "{target:?}: {:?}",
-                row.failures
-            );
-        }
+        assert!(
+            row.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::UnsupportedIntegerWidth {
+                    width: NumericWidth::I64,
+                    ..
+                }
+            )),
+            "{target:?}: {:?}",
+            row.failures
+        );
     }
 }
 
@@ -1311,11 +1296,10 @@ main {}
         let row = target_row(&fixture, "sum", target);
         assert!(!row.admitted, "{target:?} admitted a 64-bit lane");
     }
-    // The masked product is 48 bits, but the final value fits u32. Metal
-    // computes the typed i64 intermediate natively; narrower targets refuse it.
-    for target in [Target::MirWgsl, Target::MirAmd] {
+    // A narrow expression holding a 48-bit intermediate needs a widening no
+    // emitter performs: every row, Metal included, refuses it by name.
+    for target in Target::DEVICE_TARGETS {
         let row = target_row(&fixture, "narrow", target);
-        assert!(!row.admitted, "{target:?} admitted a 64-bit lane");
         assert!(
             row.failures.iter().any(|failure| matches!(
                 failure,
@@ -1325,7 +1309,6 @@ main {}
             row.failures
         );
     }
-    assert!(target_row(&fixture, "narrow", Target::MirMetal).admitted);
 }
 
 #[test]
@@ -1452,6 +1435,10 @@ fn bad(i32 x) → i32 {
             .iter()
             .any(|failure| matches!(failure, KernelRequirementFailure::StoreOutOfRange { .. }))
     );
+    assert!(bad.failures.iter().any(|failure| matches!(
+        failure,
+        KernelRequirementFailure::UnsupportedIntegerWidth { .. }
+    )));
     assert!(!bad.failures.iter().any(|failure| matches!(
         failure,
         KernelRequirementFailure::IntermediateOutOfRange { .. }
@@ -1534,7 +1521,7 @@ fn control_kernel(i32 j, i32 k) → i32 {
 }
 
 #[test]
-fn division_by_a_positive_size_class_parameter_proves_divisor_sign() {
+fn division_by_a_positive_size_class_parameter_is_provable() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -1553,19 +1540,8 @@ fn control_kernel(i32 j, i32 k) → i32 {
     );
 
     let proven = target_row(&fixture, "div_kernel", Target::MirWgsl);
-    assert!(
-        !proven.admitted,
-        "the exact result needs an i64 lane: {proven:?}"
-    );
-    assert!(requires_i64_lane(proven), "{proven:?}");
-    assert!(
-        !proven.failures.iter().any(|failure| matches!(
-            failure,
-            KernelRequirementFailure::DivideByZeroPossible { .. }
-        )),
-        "the divisor remains proven positive: {:?}",
-        proven.failures
-    );
+    assert!(proven.admitted, "{:?}", proven.failures);
+    assert!(proven.failures.is_empty(), "{:?}", proven.failures);
     assert_eq!(proven.extent_conditions.len(), 1, "{proven:?}");
     let condition = &proven.extent_conditions[0];
     assert_eq!(condition.minimum, 1, "{condition:?}");
@@ -1646,7 +1622,7 @@ main {}
 }
 
 #[test]
-fn constant_argument_calls_do_not_narrow_private_kernel_arithmetic() {
+fn constant_arguments_seed_a_private_kernel_callee() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -1662,13 +1638,9 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
 ",
     );
     let helper = target_row(&fixture, "helper", Target::MirWgsl);
-    assert!(
-        !helper.admitted,
-        "wide exact index arithmetic needs i64: {helper:?}"
-    );
-    assert!(requires_i64_lane(helper), "{helper:?}");
+    assert!(helper.admitted, "{:?}", helper.failures);
     let caller = target_row(&fixture, "caller", Target::MirWgsl);
-    assert!(!caller.admitted, "{caller:?}");
+    assert!(caller.admitted, "{:?}", caller.failures);
 
     let dynamic = analyze_en(
         r"
@@ -1697,7 +1669,7 @@ fn caller(tensor<f32, [24]> clock, i32 base) → vector<f32, size 3> {
 }
 
 #[test]
-fn imported_constant_arguments_do_not_narrow_private_kernel_arithmetic() {
+fn imported_const_call_argument_seeds_a_private_kernel_callee() {
     let fixture = analyze_en_with_params(
         r#"
 import from "./params" params
@@ -1717,13 +1689,9 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
         Some(crate::file_interface::InterfaceConstValue::Int(1)),
     );
     let helper = target_row(&fixture, "helper", Target::MirWgsl);
-    assert!(
-        !helper.admitted,
-        "wide exact index arithmetic needs i64: {helper:?}"
-    );
-    assert!(requires_i64_lane(helper), "{helper:?}");
+    assert!(helper.admitted, "{:?}", helper.failures);
     let caller = target_row(&fixture, "caller", Target::MirWgsl);
-    assert!(!caller.admitted, "{caller:?}");
+    assert!(caller.admitted, "{:?}", caller.failures);
 
     let unfolded = analyze_en_with_params(
         r#"
@@ -1756,7 +1724,7 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
 }
 
 #[test]
-fn module_constant_arguments_do_not_narrow_private_kernel_arithmetic() {
+fn module_const_call_argument_seeds_a_private_kernel_callee() {
     let fixture = analyze_en(
         r"
 const i32 K = 4
@@ -1774,17 +1742,13 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
 ",
     );
     let helper = target_row(&fixture, "helper", Target::MirWgsl);
-    assert!(
-        !helper.admitted,
-        "wide exact index arithmetic needs i64: {helper:?}"
-    );
-    assert!(requires_i64_lane(helper), "{helper:?}");
+    assert!(helper.admitted, "{:?}", helper.failures);
     let caller = target_row(&fixture, "caller", Target::MirWgsl);
-    assert!(!caller.admitted, "{caller:?}");
+    assert!(caller.admitted, "{:?}", caller.failures);
 }
 
 #[test]
-fn disagreeing_constant_call_sites_keep_the_i64_requirement() {
+fn disagreeing_call_sites_merge_into_one_admitted_row() {
     let fixture = analyze_en_with_params(
         r#"
 import from "./params" params
@@ -1810,10 +1774,10 @@ fn caller_frac(tensor<f32, [24]> clock) → vector<f32, size 3> {
         Some(crate::file_interface::InterfaceConstValue::Int(1)),
     );
     let helper = target_row(&fixture, "helper", Target::MirWgsl);
-    assert!(requires_i64_lane(helper), "{helper:?}");
     assert!(
-        !helper.admitted,
-        "wide exact index arithmetic needs i64: {helper:?}"
+        helper.admitted,
+        "distinct constant tuples merge into one admitted row: {:?}",
+        helper.failures
     );
 }
 
@@ -1978,7 +1942,7 @@ fn caller_b(tensor<f32, [24]> clock) → f32 {
 }
 
 #[test]
-fn distinct_constant_call_sites_keep_the_i64_requirement() {
+fn distinct_constant_tuples_merge_into_one_admitted_callee_row() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -2000,14 +1964,10 @@ fn caller_al(tensor<f32, [24]> clock) → vector<f32, size 3> {
 ",
     );
     let helper = target_row(&fixture, "helper", Target::MirWgsl);
-    assert!(
-        !helper.admitted,
-        "wide exact index arithmetic needs i64: {helper:?}"
-    );
-    assert!(requires_i64_lane(helper), "{helper:?}");
+    assert!(helper.admitted, "{:?}", helper.failures);
     for caller in ["caller_om", "caller_al"] {
         let row = target_row(&fixture, caller, Target::MirWgsl);
-        assert!(!row.admitted, "{caller}: {row:?}");
+        assert!(row.admitted, "{caller}: {:?}", row.failures);
     }
 }
 
@@ -2046,11 +2006,10 @@ fn caller_dynamic(tensor<f32, [24]> clock, i32 base) → vector<f32, size 3> {
 }
 
 #[test]
-fn size_name_arithmetic_tracks_integer_value_ranges() {
-    // A size name is a device integer value, so arithmetic on it can have a
-    // wider result than its `i32` lane carrier. The coordinate is explicitly
-    // widened for the exact comparison; tensor indices and stores keep their
-    // separate device-range checks.
+fn size_name_read_in_a_kernel_is_an_i32_extent_not_a_wide_integer() {
+    // A size name read in a kernel body is in the lane-coordinate carrier
+    // (`i32`), bounded by the launch extent: it composes with the lane
+    // binders in a guard, in arithmetic stored to an `i32`, and as a float.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -2059,7 +2018,7 @@ fn edges<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) �
     for from src at [i, j] thread lane let c {
         mut f32 r ← c
         if j ≥ W - 2 then r ← r + 1000.0
-        if i ↦ i64 ≡ H - 1 then r ← r + 10.0
+        if i ≡ H - 1 then r ← r + 10.0
         let i32 q ← (j * 3) ⤓ (W - 2)
         dst[[i, j]] ← r + (q ↦ f32) + (W ↦ f32)
     }
@@ -2070,8 +2029,8 @@ main {}
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     let row = target_row(&fixture, "edges", Target::MirWgsl);
     assert!(
-        !row.admitted,
-        "integer value ranges require an i64 lane: {row:?}"
+        row.admitted,
+        "a size read is no 64-bit value, so even a 32-bit target admits it: {:?}",
+        row.failures
     );
-    assert!(requires_i64_lane(row), "{row:?}");
 }

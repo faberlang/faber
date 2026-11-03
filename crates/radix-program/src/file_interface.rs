@@ -4,19 +4,25 @@
 //! its public export names, and optional library identity. The HIR, resolver, type arena, interner,
 //! annotation registry, and function-policy tables must all belong to that same analysis. This
 //! module snapshots signatures, nominal declarations, defaults, and route metadata into owned
-//! `FileInterface` values; the portable schema and type conversion live in
-//! `radix_module::file_interface`, while import binding and re-export expansion live elsewhere.
+//! `FileInterface` values. The portable schema and type conversion are exposed through
+//! `radix_module::file_interface`; import binding and re-export expansion live elsewhere.
 //!
-//! Export names select declarations; this module does not determine source visibility. Routes
-//! are collected independently of that selection, and synthetic backward companions are read
-//! from resolver metadata because they have no HIR item. Ordinary bodies are not copied into
-//! these interfaces. `extract_callable_contracts` additionally retains module-local definition
-//! IDs and source spans for binding consumers, so that result is not wholly portable.
+//! Export names select declarations; this module does not enforce visibility annotations itself.
+//! Package analysis and library caching supply that selection from their export surfaces. Routes
+//! are collected independently, and synthetic backward companions come from resolver metadata
+//! because they have no HIR item. Function bodies are not copied: body-channel and eligibility
+//! records describe availability/proofs, not executable payloads. Struct field defaults are the
+//! exception to signature-only data: their restricted HIR uses snapshot-local type/text slots
+//! while retaining producer node IDs and spans. `extract_callable_contracts` also retains each
+//! free function's module-local definition ID and span for binding consumers.
 //!
-//! Extraction borrows analysis without mutation or filesystem/process effects. Unrepresentable
-//! selected exports fail with an analysis diagnostic and no returned interface. Missing synthetic
-//! companion signatures are skipped, and unsupported implemented-contract references are omitted
-//! rather than invented; neither omission proves that all analyzed metadata was exportable.
+//! Snapshotting requires finite type/index graphs and matching arenas; it is not a second
+//! typecheck or an ID-ownership validator. Extraction borrows analysis without filesystem/process
+//! effects or rewriting HIR. Unrepresentable selected exports fail with an analysis diagnostic and
+//! no returned interface. Missing synthetic companion signatures are skipped, and unsupported
+//! implemented-contract references are omitted rather than invented. Consumers install successful
+//! snapshots through the resolver's file-interface import APIs with their own arenas; retained
+//! HIR IDs/spans must not be treated as consumer-local identities.
 
 use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix_module::driver::AnalyzedModule;
@@ -43,6 +49,8 @@ use std::collections::BTreeSet;
 ///
 /// Importers compare provider/package/module/export identities rather than module-local `DefId`
 /// values. Extraction copies these strings as supplied; it does not validate or discover them.
+/// The context qualifies home-module references when the resolver supplies no imported identity;
+/// it does not rewrite an imported nominal's existing provider identity or add import aliases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportIdentityContext {
     /// Identity domain, such as `package`, used by the interface's qualified references.
@@ -56,7 +64,9 @@ pub struct ExportIdentityContext {
 /// An exported top-level function's portable signature together with its source-analysis identity.
 ///
 /// The callable is owned, but `def_id` and `span` must still be interpreted in the originating
-/// module. This record does not carry executable code or establish target support.
+/// module. Consumers that inspect or lower the definition must keep that analysis available;
+/// the signature cannot reconstruct its resolver/type tables. This record does not carry
+/// executable code or establish target support.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnalyzedCallableContract {
     /// Definition in the originating analysis's resolver, not a cross-module identifier.
@@ -65,7 +75,8 @@ pub struct AnalyzedCallableContract {
     pub span: radix_module::lexer::Span,
     /// Export spelling resolved with the originating interner.
     pub name: String,
-    /// Owned signature and attached device/tensor-policy metadata, without a function body.
+    /// Owned signature with axis, device, tensor-policy, and any closed scalar-f32 proof facts.
+    /// Body channels record availability only; this snapshot contains no function body.
     pub callable: radix_module::file_interface::InterfaceCallable,
     /// Whether the source HIR contains a body; `false` is a declaration, not an extraction error.
     pub has_body: bool,
@@ -79,7 +90,10 @@ pub struct AnalyzedCallableContract {
 /// supplies the visibility decision: duplicate names have no extra effect, unmatched names and
 /// non-functions are ignored, and an empty selection yields an empty vector. Synthetic backward
 /// companions are not included because they have no HIR function item. No export identity context
-/// is supplied to signature snapshotting. `file_label` labels diagnostics only; no file is opened.
+/// is supplied to signature snapshotting, though the resolver can still supply identities for
+/// imported nominals. `file_label` labels diagnostics only; no file is opened. Function parameter
+/// order, access modes, optionality, generic descriptors, and exits are preserved; value-parameter
+/// names and default expressions are not part of the constructed semantic `FuncSig`.
 ///
 /// # Errors
 ///
@@ -89,8 +103,9 @@ pub struct AnalyzedCallableContract {
 ///
 /// # Panics
 ///
-/// Panics if a visited symbol or type ID is out of range in the analysis's companion arena.
-/// Coherent analyzed state is a caller precondition; these IDs are not independently validated.
+/// Panics if a visited symbol, type ID, or type-level index ID is out of range in its companion
+/// arena. Coherent, finite analyzed state is a caller precondition; foreign but in-range IDs
+/// cannot be detected by these lookups and may produce an unrelated snapshot.
 pub fn extract_callable_contracts(
     analysis: &AnalyzedModule,
     export_names: &[String],
@@ -143,6 +158,9 @@ pub fn extract_callable_contracts(
 ///
 /// The caller supplies coherent analyzed state and the names already judged public. Duplicate
 /// selection names have no extra effect; unmatched names, imports, and schemas add no export.
+/// Naming a private declaration explicitly still selects it: visibility filtering is the caller's
+/// responsibility, not a check performed here. Exports are keyed by name in a `BTreeMap`, so
+/// iteration is lexical rather than HIR declaration order.
 /// `export_identity` qualifies locally defined types and annotation contracts; `None` leaves out
 /// that supplied provenance rather than inferring a package. `file_label` is diagnostic text only.
 /// An empty selection can still return routes and, when supplied, a library identity.
@@ -152,6 +170,11 @@ pub fn extract_callable_contracts(
 /// filtered out here. Re-export namespaces are added later by package/library orchestration.
 /// Constants retain a type even when no portable folded value is available; that value is `None`,
 /// not an extraction error or permission to use the constant in compile-time evaluation.
+/// No free-function or method body is included. Struct default expressions retain producer
+/// HIR IDs/spans but replace admitted arena references with portable snapshots; consumers must
+/// use `InterfaceFieldDefault::import`, not insert producer references into their own arenas.
+/// Axis bits are restored for declared callables, but device, scalar-body eligibility, and
+/// tensor-policy requirements are attached only by the free-function snapshot path.
 ///
 /// # Errors
 ///
@@ -163,8 +186,9 @@ pub fn extract_callable_contracts(
 ///
 /// # Panics
 ///
-/// Panics if a visited symbol or type ID is out of range in the analysis's companion arena.
-/// Coherent analyzed state is a caller precondition; these IDs are not independently validated.
+/// Panics if a visited symbol, type ID, or type-level index ID is out of range in its companion
+/// arena. Coherent, finite analyzed state is a caller precondition; foreign but in-range IDs
+/// cannot be detected by these lookups and may produce an unrelated snapshot.
 pub fn extract_file_interface_with_identity(
     analysis: &AnalyzedModule,
     export_names: &[String],
@@ -247,7 +271,9 @@ fn insert_file_export_items(
     file_label: &str,
     interface: &mut FileInterface,
 ) -> Result<(), Diagnostic> {
-    // Project the proof domain once for the whole export surface.
+    // The portable proof is narrower than general kernel eligibility. Project
+    // and close local helper dependencies once so individual exports cannot
+    // claim a proof merely from a positive row for a broader function shape.
     let scalar_helpers = radix_module::semantic::passes::kernel_eligibility::scalar_f32_helpers(
         &analysis.hir,
         &analysis.types,
@@ -570,6 +596,8 @@ fn snapshot_interface_method(
 /// Preserve struct construction and member contracts, including non-public members' visibility.
 /// A `sponte` field is optional; otherwise a field is required only if it has no initializer.
 /// Default snapshot errors fail extraction, while unrepresentable `implements` entries are dropped.
+/// Defaults are restricted to definition-free HIR by `InterfaceFieldDefault::snapshot`; this
+/// does not serialize arbitrary initializer code or evaluate it. Member declaration order survives.
 fn snapshot_struct(
     strukt: &HirStruct,
     annotations: &[radix_module::hir::HirAnnotation],
@@ -845,6 +873,8 @@ fn snapshot_function(
             callable.eligibility = None;
         }
     }
+    // FuncSig alone has no body-policy obligations. Carry these analyzed facts
+    // explicitly so an importer cannot accept a signature while losing a required policy slot.
     callable.tensor_edge_policy_requirements = analysis
         .tensor_edge_policies
         .function_requirements

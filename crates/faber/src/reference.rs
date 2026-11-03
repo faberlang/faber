@@ -9,6 +9,8 @@
 //! Construction rejects repeated terms/redirects and missing redirect targets, returning
 //! `ReferenceError` instead of partial state. This proves ownership-table integrity only: an
 //! exact table identity is not necessarily a canonical entry, alias, or accepted source spelling.
+//! Source path labels must be unique for distinct contents; the retained source map overwrites
+//! repeated labels rather than rejecting them. Terms refer to that map, not to copies per record.
 //! `reference_parse` extracts content into owned `Entry` values; `explain` then indexes aliases
 //! and checks replacement/related keys. The localized route projects fresh entries before that
 //! indexing step, so displayed names and indexes agree. Errors propagate to the explain caller;
@@ -46,7 +48,8 @@ pub struct TermRecord {
 /// familiar spelling that resolves to a canonical term.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyRedirect {
-    /// The spelling being redirected away from; the query a user may type.
+    /// The exact historical query key, matched without trimming or case folding. A constructed
+    /// pack enforces uniqueness among redirects, but not separation from term-table keys.
     pub term: String,
     /// The canonical term the redirect resolves to. Guaranteed to exist in
     /// the term table by [`ReferencePack::from_sources`]. That check establishes existence,
@@ -71,7 +74,8 @@ pub enum ResolvedTerm<'a> {
     Legacy {
         /// The matched redirect row.
         redirect: &'a LegacyRedirect,
-        /// The canonical term the redirect points at.
+        /// The ownership record targeted by the redirect, borrowed from the same pack. Its
+        /// eventual entry's canonical flag is not established by this lookup.
         canonical: &'a TermRecord,
     },
 }
@@ -113,6 +117,7 @@ pub struct ReferenceError {
 }
 
 impl std::fmt::Display for ReferenceError {
+    /// Render the stored message verbatim, without appending a newline or corpus context.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
@@ -132,6 +137,7 @@ impl ReferenceError {
 // Reference failures surface through the error type the explain command
 // already reports, so callers need no second handling path.
 impl From<ReferenceError> for ExplainError {
+    /// Transfer the reference failure's message into the explain command's error channel.
     fn from(error: ReferenceError) -> Self {
         ExplainError::new(error.message)
     }
@@ -322,8 +328,10 @@ impl ReferencePack {
     ///
     /// # Errors
     ///
-    /// Returns an error if an exempla entry or a legacy redirect entry fails to
-    /// build, or if the assembled registry fails validation.
+    /// Returns an error if an exempla entry or a legacy redirect entry fails to build, or if the
+    /// assembled registry has duplicate term/alias keys, missing related keys, or replacement
+    /// targets that are absent or non-canonical. A redirect to another redirect is not followed
+    /// as a chain: registry validation requires its immediate target entry to be canonical.
     pub fn build_registry(&self) -> Result<Registry, ExplainError> {
         Registry::from_entries(self.build_entries()?)
     }
@@ -340,7 +348,8 @@ impl ReferencePack {
     ///
     /// Returns an error if an entry fails to build, or if the projected
     /// registry fails validation (for example a projected spelling that
-    /// collides with a legacy redirect).
+    /// collides with a legacy redirect). Missing locale rows are not an error by themselves;
+    /// projection keeps the identity spelling unless collision qualification changes it.
     pub fn build_registry_for(&self, pack: &LocalePack) -> Result<Registry, ExplainError> {
         let mut entries = self.build_entries()?;
         let projection = Projection::new(&entries, pack);

@@ -4,7 +4,9 @@
 //! and a checker-local substitution map. IDs, variables, and parameter symbols
 //! must belong to that arena and its interner; the supplied map and term graph
 //! must be acyclic. Successful operations return a representative index ID and
-//! retain bindings, path compression, and any newly interned terms.
+//! retain bindings, path compression, and any newly interned terms. Returned
+//! representatives need not have substituted children throughout; recursive
+//! canonicalization and hole rejection belong to `index_infer`.
 //!
 //! Strict unification matches tuple ranks and dimensions without stretching.
 //! Broadcast unification aligns tuple shapes at the trailing edge, pads missing
@@ -37,8 +39,13 @@ pub enum IndexUnifyError {
 /// Operations can allocate index terms and mutate bindings on both success and
 /// failure; dropping this value does not undo either effect. The occurs-check
 /// cache is private to this borrow, not shared across independent unifiers.
+/// Resolution only follows root bindings. Neither unification mode promises
+/// algebraic normalization: distinct stored terms with equal concrete values
+/// may still mismatch unless one of the supported structural rules applies.
 pub struct IndexUnifier<'a> {
+    /// Arena for interpreting inputs and interning reconstructed representatives.
     types: &'a mut TypeTable,
+    /// Authoritative bindings, lent by the checker and retained after this borrow.
     substitutions: &'a mut FxHashMap<IndexVar, IndexId>,
     /// Memoized occurs checks by variable and resolved node; binding a new
     /// variable invalidates the cache because reachability may have changed.
@@ -119,6 +126,8 @@ impl<'a> IndexUnifier<'a> {
     /// matches itself or binds a hole, but is not a wildcard in strict matching.
     /// Supported arithmetic equations may bind holes through checked inverses.
     /// Equal IDs are accepted only after checking stored arithmetic validity.
+    /// That check does not substitute compound children first; arithmetic made
+    /// invalid by a nested binding can be detected later during finalization.
     ///
     /// # Errors
     ///
@@ -223,6 +232,8 @@ impl<'a> IndexUnifier<'a> {
     /// `Unspecified` accepts the other term, while root holes bind normally.
     /// Stretching applies inside tuple axes, not to unequal standalone literals
     /// or a tuple/literal pair. Other terms fall back to strict unification.
+    /// A stored literal one is the stretching case; arithmetic that merely
+    /// evaluates to one is not normalized into that case here.
     ///
     /// # Errors
     ///
@@ -289,6 +300,7 @@ impl<'a> IndexUnifier<'a> {
 
     /// Axis-level stretching prefers binding a hole over discarding it beside
     /// a one; equal symbolic or runtime terms otherwise use strict matching.
+    /// The enclosing shape call has already rejected invalid stored arithmetic.
     fn unify_dim_broadcast(&mut self, a: IndexId, b: IndexId) -> Result<IndexId, IndexUnifyError> {
         let a = self.resolve(a);
         let b = self.resolve(b);
@@ -326,6 +338,8 @@ impl<'a> IndexUnifier<'a> {
         if self.occurs_in(var, target) {
             return Err(IndexUnifyError::Occurs);
         }
+        // Compression changes only paths, not reachability, so cached occurs
+        // results survive resolve(). A new binding can change reachability.
         self.occurs_cache.clear();
         self.substitutions.insert(var, target);
         Ok(target)
@@ -373,7 +387,8 @@ impl<'a> IndexUnifier<'a> {
     }
 
     /// Solve `numerator / divisor = value` for `numerator`, requiring a nonzero
-    /// divisor and an exact product.
+    /// divisor and a product representable in `u64`. Exact division makes this
+    /// inverse unique; truncating division would not justify the same binding.
     fn unify_divide_inverse(
         &mut self,
         numerator: IndexId,

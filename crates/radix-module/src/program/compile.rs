@@ -14,21 +14,28 @@
 //! the explicitly named preparation/analysis helpers test whether such a name is a real file. The
 //! module driver owns authoritative source diagnostics, semantic analysis, target qualification,
 //! and emission. Syntax-built interfaces here are discovery inputs, not proof of successful
-//! analysis.
+//! analysis or a complete account of every export: unsupported snapshots can be omitted.
 //!
 //! Preparation rejects an unresolvable declared consumer locale, an unparseable readable import, or
 //! an unresolved provider-qualified import. Unresolved relative/template edges and any unreadable
-//! resolved target install no surface. Provider analysis errors travel as failure markers rather
-//! than becoming consumer diagnostics. A failed consumer pre-parse supplies an empty contract so
-//! the driver can diagnose the source itself; successful preparation does not certify valid source.
+//! resolved target install no surface. Provider discovery/analysis refusals travel as failure
+//! markers, not consumer diagnostics; analyzed providers also retain diagnostics for emission to
+//! gate. A failed consumer pre-parse supplies an empty contract so the driver can diagnose the
+//! source itself; successful preparation does not certify valid source.
 //!
 //! Discovery reads sources, package manifests, and locale data and mutates session-scoped memos.
-//! Cache keys use the reader-pack ID and target path, with raw/canonical aliases where available;
-//! callers should not change pack contents under the same ID during a run. A parsed entry is
-//! published before recursive provider analysis to break cycles, then enriched with semantic facts.
+//! Import-target entries use the consumer's reader-pack ID plus raw/canonical path aliases;
+//! namespace parses use the supplied pack ID plus a lexically normalized path. Provider analyses
+//! instead use the effective provider pack ID, raw/peeled source form, and canonical path when
+//! available. None of these keys hashes source text or all configuration: keep source, pack
+//! contents, and other cache-affecting policy stable within a run, or start a fresh session.
+//! A parsed import target is published before recursive provider analysis to break cycles, then
+//! enriched with semantic facts; an in-progress clone need not contain provider carriage.
+//!
 //! This module writes no artifacts and launches no external processes. See `export_surface` for
 //! visibility policy, `default_import` for binding rewrites, and `crate::file_interface` for the
-//! portable schema consumed by semantic resolution.
+//! portable schema consumed by semantic resolution. The driver and `crate::codegen` own the
+//! analyzed-module handoff to HIR emission or validated MIR lowering.
 
 use super::export_surface::{import_binding, program_declaration_surface, program_export_surface};
 use crate::file_interface::{
@@ -731,7 +738,8 @@ pub fn compile_prepared_program_path(
 /// The fields are public, so callers assembling this type themselves must preserve their agreement.
 pub struct PreparedProgramModule {
     /// Module-specific reader/binding configuration sharing the originating session's memo cells.
-    /// A resolved reader pack is installed explicitly so driver lexing uses the discovered surface.
+    /// Any selected reader pack is installed explicitly so driver lexing uses the discovered
+    /// surface; if no pack was selected, the driver retains its normal reader-selection policy.
     pub session: crate::driver::Session,
     /// Binding-keyed visibility and portable type facts, including default import-name rewrites.
     pub contract: crate::driver::ModuleImportContract,
@@ -906,7 +914,8 @@ pub fn prepare_program_module_for_name(
 ///
 /// Returns a one-element diagnostic vector on preparation failure, or the driver's analysis
 /// diagnostics on source/semantic/admission failure. A failed provider can remain in carriage on
-/// a successful consumer analysis; success is not a promise of eventual backend support.
+/// a successful consumer analysis; success is not a promise of eventual backend support. Inspect
+/// retained diagnostics as well: the driver can append errors after its semantic success check.
 pub fn analyze_prepared_program_path(
     session: &crate::driver::Session,
     path: &Path,
@@ -940,7 +949,8 @@ pub fn analyze_prepared_program_path(
 /// # Errors
 ///
 /// Returns preparation failure as a one-element diagnostic vector, otherwise the driver's analysis
-/// diagnostics. Successful analysis can still carry failed provider results for emission to reject.
+/// diagnostics. Successful analysis can still carry failed provider results for emission to reject,
+/// and retained driver diagnostics must be inspected as on [`analyze_prepared_program_path`].
 pub fn analyze_prepared_program_name(
     session: &crate::driver::Session,
     name: &str,
@@ -986,7 +996,8 @@ fn cached_import_target(
     code_pack: ReaderPackRef<'_>,
     templates: Option<&BTreeMap<String, String>>,
 ) -> ImportTargetLookup {
-    // Cache entries are owned clones, so no RefCell borrow survives a recursive discovery call.
+    /// Preserve the memo's parsed/failure distinction; a missing entry must continue resolution.
+    /// Owned clones keep any cache borrow from surviving into recursive discovery.
     fn serve(entry: Option<CachedImportTargetEntry>) -> Option<ImportTargetLookup> {
         entry.map(|entry| match entry {
             CachedImportTargetEntry::Parsed(target) => ImportTargetLookup::Parsed(target),
@@ -1271,10 +1282,17 @@ fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider
 /// session memos.
 ///
 /// Returns [`crate::driver::CarriedProviderUnit::Unit`] on successful contract discovery and driver
-/// analysis, retaining HIR, types, interner, resolver, tensor facts, diagnostics, and nested
-/// carriage together. Shared ownership permits consumers to reuse those arenas for emission. The
-/// run-scoped memo distinguishes canonical path, effective reader-pack id, and raw-versus-peeled
-/// source form, so callers with different analysis inputs do not reuse one another's result.
+/// analysis, retaining HIR, types, interner, resolver, tensor/shape facts, diagnostics, and nested
+/// carriage together. Shared ownership permits consumers to reuse those arenas for emission. This
+/// is a reduced emission carrier, not a complete analyzed-module/application view for arbitrary
+/// MIR lowering. Retained diagnostics still require emission-time gating, including errors the
+/// driver can append after semantic success.
+///
+/// The run-scoped memo distinguishes effective reader-pack ID, raw-versus-peeled source form, and
+/// canonical path (lexically normalized spelling if canonicalization fails). Clones share analyzed
+/// arenas; failures are memoized too. The key omits source contents and other analysis policy,
+/// including target and import templates. Callers must keep those inputs compatible within a run
+/// and start a fresh session when they change; re-wrapping a session does not invalidate results.
 ///
 /// Discovery or analysis failure returns [`crate::driver::CarriedProviderUnit::Failed`] with a
 /// summary message, not consumer diagnostics or a partial analyzed unit. Consumers must refuse
@@ -1292,9 +1310,16 @@ pub fn provider_unit_for_target(
 
 /// Analyze an interface body already peeled from its raw source file.
 ///
-/// The body has no source frontmatter; its effective reader therefore comes from the provider's
-/// package fallback or the calling session. It shares the provider analysis memo with raw inputs
-/// only when path, reader-pack id, and source form all match.
+/// `target_path` still anchors diagnostics, imports, and package-reader lookup, but `target_source`
+/// must contain only the body. With no frontmatter left to select a reader, the provider's package
+/// fallback or calling session supplies it. Source handling, effects, retained diagnostics, and
+/// failure markers otherwise follow [`provider_unit_for_target`]. Diagnostic locations refer to
+/// this supplied body; the removed frontmatter offset is not reconstructed.
+///
+/// Raw and peeled calls use disjoint memo entries even at the same path with the same reader pack.
+/// The source-form tag does not alter the analysis pipeline; it prevents a peeled result from
+/// being substituted for a raw-source result. Keep source contents and other cache-affecting policy
+/// stable within the shared session as required by [`provider_unit_for_target`].
 #[must_use]
 pub fn provider_unit_for_peeled_target(
     session: &crate::driver::Session,
@@ -1304,13 +1329,25 @@ pub fn provider_unit_for_peeled_target(
     provider_unit_for_target_with_form(session, target_path, target_source, ProviderSourceForm::Peeled)
 }
 
-/// Provenance of the source string used to analyze a provider.
+/// Provenance discriminator in the provider-analysis memo, not a request to transform source.
+///
+/// Both forms enter the same preparation/analysis path. Separating them prevents package-loaded
+/// interface bodies from reusing raw-file results whose reader selection and locations can differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ProviderSourceForm {
+    /// Caller supplies the whole file, including any reader-declaring frontmatter.
     Raw,
+    /// Caller already removed frontmatter; no original-prefix offset accompanies the body.
     Peeled,
 }
 
+/// Select the provider reader identity before memo lookup, then cache either analysis outcome.
+///
+/// Reader probing deliberately discards locale errors: on a miss, full preparation diagnoses an
+/// invalid declaration and converts it to a failure marker. No source read validates a cache hit;
+/// the caller supplies source and must preserve the run's snapshot. The provider memo is filled
+/// only after analysis returns; recursive cycle breaking belongs to the provisional import-target
+/// surface in `cached_import_target`, not an in-progress provider entry.
 fn provider_unit_for_target_with_form(
     session: &crate::driver::Session,
     target_path: &Path,
@@ -1356,15 +1393,24 @@ fn provider_analysis_config(session: &crate::driver::Session, target_path: &Path
     config
 }
 
-/// Lexically normalized path for memo keys: drops `.` components and duplicate
-/// separators so one file has one key under every spelling. Keeps `..` and
-/// the leading root; only a real canonicalization can resolve those.
+/// Normalize memo-key spellings by dropping `.` components and duplicate separators.
+///
+/// Keeps `..` and any root/prefix; does not make a path absolute or resolve symlinks. Different
+/// spellings of one filesystem object can therefore still have different lexical keys. Only
+/// successful filesystem canonicalization, where separately requested, unifies those aliases.
 fn lexical_normalized_path(path: &Path) -> PathBuf {
     path.components()
         .filter(|component| !matches!(component, std::path::Component::CurDir))
         .collect()
 }
 
+/// Prepare and analyze one provider on a memo miss using the already-derived provider config.
+///
+/// Re-wraps the session to share discovery memos, then reduces the analyzed module to emission
+/// facts without mixing provider-local arenas with the consumer's. Preparation and analysis
+/// refusals become summary-only `Failed` markers; their structured diagnostic bundles are not
+/// returned to the consumer. Package identity facts are discarded, while nested provider carriage
+/// is retained. This path performs no emission and publishes no provider-memo entry itself.
 fn provider_unit_for_target_inner(
     session: &crate::driver::Session,
     target_path: &Path,
@@ -1373,8 +1419,8 @@ fn provider_unit_for_target_inner(
 ) -> crate::driver::CarriedProviderUnit {
     use crate::driver::CarriedProviderUnit;
 
-    // The config was derived before memo lookup so its effective reader identity
-    // exactly matches the reader used by this analysis.
+    // The config was derived before memo lookup so the same provider policy drives key selection
+    // and preparation. Preparation still resolves library reader fragments after that probe.
     // Per-provider re-wrap: the provider's analysis session carries its own
     // contract config but shares the driver run's memo identity, so the
     // provider's contract walk reuses the run's parse-once cells.
@@ -1812,11 +1858,17 @@ pub(crate) fn frontmatter_locale_pack_from_source(
 
 /// Resolve the frontmatter `locale` reader pack from already-peeled metadata.
 ///
-/// Shared by the tool surfaces that hold a [`crate::driver::SourceFile`] (whose
-/// `content` is already frontmatter-stripped) and by source-level callers that
-/// re-peel first. Returns `Ok(None)` when no locale is declared; a declared
-/// locale that cannot be loaded from `config`'s pack sources returns its
-/// diagnostic (the same identity the analysis driver reports).
+/// Shared by tool surfaces holding a [`crate::driver::SourceFile`] whose `content` has no
+/// frontmatter and by raw-source probes that peel first. `None` metadata or an absent key returns
+/// `Ok(None)`; a present key must be a string and resolve through `config`'s root/loader. This
+/// helper does not choose fallback packs or check the session's explicit-reader override: callers
+/// must decide whether to consult the declaration at all.
+///
+/// # Errors
+///
+/// Returns `LOCALE003` for a non-string, invalid, or unloadable locale declaration, matching the
+/// analysis driver's diagnostic identity. Resolution may read locale files or invoke the configured
+/// loader; no diagnostic is emitted automatically.
 pub(crate) fn frontmatter_locale_pack_from_frontmatter(
     config: &crate::driver::Config,
     frontmatter: Option<&crate::driver::FileFrontmatter>,
@@ -3286,18 +3338,32 @@ fn nominal_snapshot_qualified(
     })
 }
 
-/// Shared, read-only namespace-scan parse (see [`namespace_parse_for_file`]).
+/// Shared syntax-only parse and its owning symbol arena for namespace/interface discovery.
+///
+/// Both values come from one successful discovery parse; neither proves semantic validity. Cache
+/// users borrow them together and must not rewrite bindings in the shared AST. Spans are relative
+/// to the peeled body, and this cell carries no raw-source prefix offset or parse diagnostics.
 pub(crate) struct NamespaceParseCell {
+    /// Untyped syntax used for export surfaces and transitive-import scanning.
     pub(crate) program: Program,
+    /// Owner of every symbol in `program`; symbols from another cell are not interchangeable.
     pub(crate) interner: crate::lexer::Interner,
 }
 
-/// Parse-once cell for namespace-export scans: import-target discovery and
-/// the transitive interface walk parse the same files, so both share one
-/// parse per file per driver run. Keyed by the file's effective reader pack
-/// (its own declaration, else the consumer fallback) and normalized path —
-/// the pack rides the key because an undeclared target inherits the
-/// consumer's pack.
+/// Reuse a discovery parse, including a cached failure, within one session's memo scope.
+///
+/// `source` is caller-supplied raw text; no file is read at `path`. Callers select `code_pack`
+/// before entering here, including any target frontmatter/package fallback policy. `None` asks the
+/// parser probe to load English from development-default configuration, not the session's loader,
+/// and remains a distinct memo key from a supplied English pack ID.
+///
+/// Import-target discovery and the transitive-interface walk share the same `Rc` for a successful
+/// `(supplied pack ID, lexically normalized path)` key. There is no canonical-path alias here and
+/// no source/configuration hash. A hit ignores the new `source` argument, so source, pack contents,
+/// and default lookup policy must stay stable within the run. Returns and memoizes `None` on peel,
+/// default-pack load, lex, or parse failure; a later call does not retry that key. Callers decide
+/// whether failure becomes an import-site diagnostic or an omitted transitive interface; this
+/// probe emits none.
 pub(crate) fn namespace_parse_for_file(
     session: &crate::driver::Session,
     path: &Path,
@@ -3318,6 +3384,18 @@ pub(crate) fn namespace_parse_for_file(
     parsed
 }
 
+/// Peel and parse a raw source string solely for discovery, discarding detailed diagnostics.
+///
+/// `name` labels peeling errors, but does not trigger source I/O. Frontmatter is removed, not used
+/// for reader selection here: the caller supplies a resolved pack. With no pack, this probe loads
+/// the driver's English default through a fresh `Config::default()`, independently of any caller
+/// session's locale root/loader. An already-peeled body with no frontmatter is also accepted.
+///
+/// Returns matching untyped AST/interner state only when lexing and parsing report success and a
+/// program exists; an empty program is valid. Peel/default-pack/lex/parse failure returns `None`.
+/// Recovered error-bearing trees are deliberately rejected rather than published as usable
+/// import surfaces. No diagnostics or frontmatter offsets are carried to the caller; semantic
+/// analysis and the driver's raw-file location adjustment remain separate.
 fn parse_program_for_namespace_exports(
     name: &str,
     source: &str,

@@ -598,6 +598,66 @@ fn optional_union_over_function_alias_keeps_the_alias_spelling() {
     assert_eq!(emit(&first), first, "optional alias output must be idempotent");
 }
 
+/// The corpus roundtrip leg's own contract on the four union and optional-chain
+/// repro corpus files: one re-emission must succeed (which includes the emitted
+/// text's re-validation) and a second re-emission must be byte-identical. The
+/// corpus re-emit gate audits a single emission; stabilization is the leg's
+/// extra claim, pinned here on the exact repro files so a regression fails a
+/// unit test before it fails the corpus leg.
+#[test]
+fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
+    let repros = [
+        "optionalis/optional-call-flatten.fab",
+        "optionalis/optional-call-mut.fab",
+        "optionalis/optional-call-order.fab",
+        "lista/find-optional-element.fab",
+    ];
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    // Mirror the roundtrip lane: a default session for the authored source, a
+    // Latin-resolved session for the re-emitted text, one shared Latin emit pack.
+    let first_session = Session::new(Config::default());
+    let emit_pack = crate::locale::latin_locale_pack();
+    let second_session = Session::new(Config::default().with_resolved_locale_pack(emit_pack.clone()));
+    for repro in repros {
+        let path = corpus.join(repro);
+        let source = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read corpus {repro}: {err}"));
+        assert!(!source.trim().is_empty(), "corpus {repro} must not be empty");
+        let name = path.display().to_string();
+        let first = reemit_faber(&first_session, &emit_pack, &name, &source);
+        assert!(
+            first.success(),
+            "{repro} first Faber compile failed: {:?}",
+            first
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .collect::<Vec<_>>()
+        );
+        let first_code = first
+            .output
+            .expect("successful first emit carries output")
+            .code;
+        let second = reemit_faber(&second_session, &emit_pack, &name, &first_code);
+        assert!(
+            second.success(),
+            "{repro} second Faber compile failed: {:?}",
+            second
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            second
+                .output
+                .expect("successful second emit carries output")
+                .code,
+            first_code,
+            "{repro} must stabilize after one round-trip"
+        );
+    }
+}
+
 #[test]
 fn canonical_revalidation_rejects_analysis_errors() {
     let latin = crate::locale::latin_locale_pack();

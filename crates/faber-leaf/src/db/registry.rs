@@ -9,7 +9,8 @@
 //! Registry locks protect lookup/insertion/removal: no callback, blocking send, or join runs under
 //! that lock. Shared cancellation interrupts current SQLite work and makes subsequent dequeue
 //! checks refuse work. Cancel detaches immediately; reset detaches the table, then sends shutdowns
-//! and joins.
+//! and joins. Sender clones can outlive removal: neither detachment nor the final queue drain is
+//! an admission barrier. Hosts must quiesce requests when they require complete reset/teardown.
 //! Poisoned mutexes are recovered, worker panics on join are ignored, and callback panics are not
 //! isolated. A separate bounded, persistent responder delivers facade refusals off the caller.
 
@@ -70,7 +71,8 @@ impl SessionState {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Publish the worker identity before it can invoke callbacks or accept requests.
+    /// Publish the worker identity before it processes requests or invokes callbacks.
+    /// Queue admission can already occur while the thread is starting.
     pub(crate) fn set_owner(&self, owner: ThreadId) {
         *self
             .owner
@@ -206,11 +208,13 @@ pub(crate) fn session_owned_by_current_thread(handle: i64) -> bool {
         .is_some_and(|entry| entry.state.is_owner(current))
 }
 
-/// Nonblocking cancellation primitive for a bridge that has already lost its
-/// frame response. The entry is removed before interruption and the shared
-/// cancellation flag is set, so the owner refuses to run anything still
-/// queued; the join handle is detached, so this function is safe when called
-/// from a session callback.
+/// Nonblocking invalidation for a bridge that can no longer deliver its frame response.
+///
+/// Remove the entry, set the sticky flag, interrupt running SQL, and attempt a shutdown marker.
+/// Dequeued work can race cancellation; queued work is refused when next checked. Detaching the
+/// join handle permits calls from a session callback. Success acknowledges invalidation, not
+/// rollback completion or callback delivery. An absent, allocated-range handle is idempotent;
+/// other absent handles return a `Closed` database fault under `db:cancel`.
 pub(crate) fn cancel(handle: i64) -> Result<(), super::LeafError> {
     let Some(entry) = ({
         let mut handles = lock_handles();
@@ -225,6 +229,8 @@ pub(crate) fn cancel(handle: i64) -> Result<(), super::LeafError> {
             )))
         };
     };
+    // Cancellation must remain sticky after the interrupt: SQLite's interrupt handle does not
+    // refuse statements that start later, especially queued commits on a still-live owner.
     entry.state.cancel();
     entry.interrupt.interrupt();
     if entry.sender.try_send(SessionCommand::Shutdown).is_err() {
@@ -307,7 +313,9 @@ pub(crate) fn is_closed_handle(handle: i64) -> bool {
 
 /// One owned completion waiting on the deferred responder rather than a SQLite owner.
 struct DeferredResult {
+    /// Callback transferred from facade admission; never invoked by the enqueueing thread.
     reply: ReplyCallback,
+    /// Already-decided result; the responder does not consult SQLite or retry the request.
     result: Result<crate::value::Reply, crate::error::LeafError>,
 }
 

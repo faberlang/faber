@@ -6,6 +6,12 @@
 //! error-bearing output and rebuild validation after success. This test-only adapter adds no
 //! remapping or validation: its re-exports supply the companion tests' scope. Package linking
 //! and final validation are coordinated by the `mir` module in `radix-program`.
+//!
+//! An empty template map bypasses specialization and composition rather than certifying the
+//! existing program. Retained templates, generic declaration order, and imported device routes
+//! are companion facts, not recoverable from source IDs alone. Successful instance records also
+//! leave unrelated signatures and runtime shape obligations to their own checks; no helper here
+//! executes the program or writes an artifact.
 
 /// Forward the implementation surface owned by `radix_mir_lower::lower::package_instantiate`.
 pub use radix_mir_lower::lower::package_instantiate::*;

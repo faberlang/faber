@@ -279,7 +279,8 @@ struct TargetExpectation {
     outcome: Outcome,
     /// Where the pinned behavior is observed: `emit`, `build`, `run`, or
     /// `format` on the `canonical` lane. `None` means the executor's default
-    /// phase (the run, for the in-memory lanes).
+    /// phase (the run, for the in-memory lanes; lint for canonical). A passing canonical
+    /// pin must explicitly select `run` to build an executable and compare runtime output.
     phase: Option<String>,
     /// What oracle a `known-fail` pin has: `diagnostic` (the default), `stdout-mismatch`,
     /// `nonzero-exit`, or `exit-mismatch`. The last three judge run output/status; `runner` and
@@ -1559,10 +1560,7 @@ fn check_executor_support(
             "failure_kind {kind}; only diagnostic is supported"
         )),
         ("canonical", Outcome::KnownFail) if phase == Some("run") => {
-            unsupported("a known failure in the run phase; it never runs the program")
-        }
-        ("canonical", Outcome::Pass) if phase == Some("run") => {
-            unsupported("a passing case in the run phase; it never runs the program")
+            unsupported("a known failure in the run phase; only passing run pins are supported")
         }
         ("gpu", Outcome::KnownFail) if phase != Some("emit") => {
             unsupported("a known failure outside the emit phase")
@@ -1643,17 +1641,14 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// Explicit `--target runner` prevents the default run route from selecting another engine.
-/// `--device reference` pins sequential device execution independently of host capabilities.
+/// `--device reference` pins sequential MIR execution independently of host capabilities.
 /// Program arguments, when nonempty, follow `--` so they cannot become faber options.
 fn runner_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
-        "--target".to_owned(),
-        "runner".to_owned(),
-        case.input.display().to_string(),
         "--device".to_owned(),
         "reference".to_owned(),
+        case.input.display().to_string(),
     ];
     if !case.args.is_empty() {
         args.push("--".to_owned());
@@ -1662,7 +1657,7 @@ fn runner_run_args(case: &Case) -> Vec<String> {
     args
 }
 
-/// Execute one case through a `faber run --target runner` child and judge it.
+/// Execute one case through a `faber run --device reference` child and judge it.
 ///
 /// Reads goldens and stdin before launching the child with `Case::dir` as cwd and the run bound;
 /// unreadable fixtures produce a `fail` row, not a suite-load error. Not-applicable pins skip

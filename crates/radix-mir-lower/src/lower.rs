@@ -117,6 +117,13 @@ pub use tensor_edge::{
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
+/// Failure after a specialized lowering path was selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LoweringFailure;
+
+/// A specialization may be inapplicable, fail after selection, or produce a value.
+type LoweringProbe<T> = Option<Result<T, LoweringFailure>>;
+
 /// A lowering or MIR-validation failure, before caller-owned diagnostic rendering.
 ///
 /// Carries unsupported constructs, missing semantic facts, construction errors, and validation
@@ -1581,7 +1588,7 @@ impl<'a> MirLowerer<'a> {
         } else {
             self.errors.push(MirError::unsupported(
                 Span::default(),
-                "tensor limes callback queue was poisoned during lowering",
+                "tensor edge resolution callback queue was poisoned during lowering",
             ));
             return;
         };
@@ -1604,7 +1611,7 @@ impl<'a> MirLowerer<'a> {
             let Some(remap) = functions_by_source.get(&remap_def).copied() else {
                 self.errors.push(MirError::unsupported(
                     pending.span,
-                    "custom tensor limes remap callback has no lowered function",
+                    "custom tensor edge resolution remap callback has no lowered function",
                 ));
                 continue;
             };
@@ -1615,7 +1622,7 @@ impl<'a> MirLowerer<'a> {
                     } else {
                         self.errors.push(MirError::unsupported(
                             pending.span,
-                            "custom tensor limes transform callback has no lowered function",
+                            "custom tensor edge resolution transform callback has no lowered function",
                         ));
                         continue;
                     }
@@ -1629,7 +1636,7 @@ impl<'a> MirLowerer<'a> {
             else {
                 self.errors.push(MirError::unsupported(
                     pending.span,
-                    "custom tensor limes call has no containing function",
+                    "custom tensor edge resolution call has no containing function",
                 ));
                 continue;
             };
@@ -1647,7 +1654,7 @@ impl<'a> MirLowerer<'a> {
             let Some(statement) = statement else {
                 self.errors.push(MirError::unsupported(
                     pending.span,
-                    "custom tensor limes placeholder was not found in its lowered function",
+                    "custom tensor edge resolution placeholder was not found in its lowered function",
                 ));
                 continue;
             };
@@ -1922,13 +1929,16 @@ impl<'a> MirLowerer<'a> {
             }
         }
         builder.bound_methods = self.bound_method_targets(&callable.type_params);
+        let mut lane_form_failed = false;
         let (body, cli_args) = match &config.target {
             CallableLoweringTarget::Function(function) => {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
                 if let Some(body) = function.body.as_ref() {
+                    let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body);
+                    lane_form_failed = builder.errors.len() > errors_before;
                 }
                 if function.nucleum_fragment {
                     for (def_id, name, ty, span) in inherited_lane_binding_locals(function, self.unit.resolver) {
@@ -1943,13 +1953,18 @@ impl<'a> MirLowerer<'a> {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
                 if let Some(body) = method.func.body.as_ref() {
+                    let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body);
+                    lane_form_failed = builder.errors.len() > errors_before;
                 }
                 (method.func.body.as_ref(), None)
             }
         };
 
+        // A rejected lane form is already the actionable body error. Do not lower its unusable
+        // region into MIR and append secondary missing-carrier diagnostics.
         let blocks = match body {
+            Some(_) if lane_form_failed => Vec::new(),
             Some(body) => builder.lower_body_with_cli_args(body, cli_args),
             None => Vec::new(),
         };
@@ -3469,7 +3484,7 @@ impl<'a> FunctionBuilder<'a> {
             return Some(result);
         }
         if let Some(result) = self.lower_union_field_assign(lhs, rhs, expr.span) {
-            return result;
+            return result.ok();
         }
 
         let fallback_ty = self.expr_ty(rhs)?;
@@ -4120,17 +4135,17 @@ impl<'a> FunctionBuilder<'a> {
         if op == HirUnOp::Neg
             && let Some(lowered) = self.lower_register_negate(operand, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         if op == HirUnOp::Not
             && let Some(lowered) = self.lower_register_not(operand, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         if matches!(op, HirUnOp::Neg | HirUnOp::Not)
             && let Some(lowered) = self.lower_lista_negate(op, operand, expr)
         {
-            return lowered;
+            return lowered.ok();
         }
         let mir_op = mir_un_op(op);
         // `-9223372036854775808`: the magnitude 2^63 has no `Int(i64)` form, but its negation is
@@ -4215,7 +4230,7 @@ impl<'a> FunctionBuilder<'a> {
         }
         // A scalar operator against a register vector or matrix unrolls per lane.
         if let Some(lowered) = self.lower_register_lift_binary(op, lhs, rhs, expr) {
-            return lowered;
+            return lowered.ok();
         }
         // List `% ÷ ⊙ ⊘` are elementwise collection ops, not scalar or glyph products.
         if matches!(

@@ -7,8 +7,10 @@
 //!
 //! The line index always begins with zero, including for empty input. It indexes the peeled
 //! body in bytes, and lookup returns one-based, byte-based lines/columns rather than display
-//! cell or Unicode scalar columns. Raw-file line adjustment belongs to the driver. Keeping
-//! the index coherent requires callers not to mutate `content` after construction.
+//! cell or Unicode scalar columns. Raw-file line adjustment belongs to the driver. Pass body
+//! offsets to lookup without adding `body_byte_offset`: that offset translates a body byte
+//! position to the raw document, not a line number. Keeping the index coherent requires callers
+//! not to mutate `content` after construction.
 //!
 //! Malformed frontmatter and unrepresentable recorded offsets return `SourceLoadError`; no
 //! diagnostic is emitted automatically. `source_load_diagnostic` supplies the driver's parse
@@ -45,7 +47,10 @@ impl std::fmt::Display for SourceLoadError {
 impl std::error::Error for SourceLoadError {}
 
 /// Borrowed Faber body plus owned frontmatter metadata from a single raw document.
-/// The body borrows the caller's raw text; peeling does not normalize its bytes.
+///
+/// Results from `peel_raw_source` borrow an unchanged suffix of the caller's raw text: peeling
+/// does not normalize bytes or resolve a reader locale. Public fields allow manual construction,
+/// so callers constructing this carrier themselves must preserve the body/offset relationship.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PeeledSource<'a> {
     /// Exact source slice after the closing delimiter, or all raw text when no block exists.
@@ -60,6 +65,8 @@ pub struct PeeledSource<'a> {
 ///
 /// Uses the same `invalid_frontmatter` issue and delimiter/TOML help for every variant,
 /// including `TooLarge`. No span or line is attached; the source label is preserved verbatim.
+/// `file` labels the diagnostic independently of any name already present in the error string;
+/// pass matching labels to avoid attributing one document's load failure to another.
 #[must_use]
 pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic {
     Diagnostic::error(error.to_string())
@@ -78,7 +85,9 @@ pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic
 /// Peel optional frontmatter from raw source without constructing a [`SourceFile`].
 ///
 /// `name` labels errors only. This performs no file or locale lookup, builds no line index,
-/// and accepts an empty body. Success preserves the body's byte positions within `raw`.
+/// and accepts an empty body. Success preserves the body's byte positions within `raw`:
+/// `body == &raw[body_byte_offset as usize..]`. Frontmatter is parsed as TOML, not checked
+/// against a compiler schema; metadata with an invalid locale type can fail in a later phase.
 ///
 /// # Errors
 ///
@@ -105,7 +114,8 @@ pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>,
 /// same document for callers that translate positions back to raw source.
 #[derive(Debug)]
 pub struct SourceFile {
-    /// Filesystem origin for disk-backed sources; empty for inline sources.
+    /// Filesystem origin supplied by the caller; empty for inline sources.
+    /// This is provenance only: constructors do not establish that the path exists.
     pub path: PathBuf,
 
     /// User-facing name used in diagnostics.
@@ -118,6 +128,7 @@ pub struct SourceFile {
     pub raw_content: String,
 
     /// Parsed frontmatter when a `+++` block was present on line 1.
+    /// `None` means no block; an explicitly empty block yields `Some` with an empty table.
     pub frontmatter: Option<FileFrontmatter>,
 
     /// Byte offset in `raw_content` where `content` begins; zero when no frontmatter was peeled.
@@ -172,6 +183,8 @@ impl SourceFile {
         let peeled = peel_raw_source(&name, &raw_content)?;
         let body_byte_offset = peeled.body_byte_offset;
         let frontmatter = peeled.frontmatter;
+        // Own both views: diagnostics and source-preserving consumers need the raw document,
+        // while lexer spans and this line index must share the unchanged peeled body.
         let content = peeled.body.to_owned();
         let line_starts = compute_line_starts(&content)
             .ok_or_else(|| SourceLoadError::TooLarge(format!("{name}: source exceeds the 4 GB size limit")))?;
@@ -183,7 +196,8 @@ impl SourceFile {
     ///
     /// Offsets past EOF are not rejected or clamped: they extend the last recorded line's
     /// column. Offsets inside a UTF-8 sequence are also accepted because columns count bytes.
-    /// Empty input maps offset zero to `(1, 1)`.
+    /// Empty input maps offset zero to `(1, 1)`. A newline byte belongs to the preceding
+    /// line; the byte immediately after it begins the next line at column one.
     ///
     /// # Panics
     ///
@@ -191,6 +205,8 @@ impl SourceFile {
     /// overflow with overflow checks enabled, notably column `u32::MAX + 1` for a far-out offset.
     #[must_use]
     pub fn offset_to_line_col(&self, offset: u32) -> (u32, u32) {
+        // Equality belongs to the new line, including the empty line after a trailing newline.
+        // The index always contains zero, so saturating subtraction also covers empty input.
         let line = self
             .line_starts
             .partition_point(|&start| start <= offset)
@@ -214,8 +230,9 @@ impl SourceFile {
     ///
     /// # Panics
     ///
-    /// Panics if internal line-start offsets are inconsistent with the peeled
-    /// body length (an invariant violation; should not occur in normal use).
+    /// Panics if stored line-start offsets no longer delimit valid UTF-8 slices of `content`,
+    /// including offsets beyond its length. Constructors establish this invariant, but direct
+    /// mutation of the public body string can invalidate it without updating the index.
     #[must_use]
     pub fn line_content(&self, line: u32) -> Option<&str> {
         let line_idx = line.checked_sub(1)? as usize;
@@ -231,7 +248,7 @@ impl SourceFile {
 
 /// Compute byte offsets of each line start for binary-search lookup.
 ///
-/// EDGE: `\r\n` input records the byte after `\n`; any preceding `\r` remains
+/// CRLF input records the byte after `\n`; any preceding `\r` remains
 /// part of the line slice because display trimming only removes the line feed.
 ///
 /// Returns `None` when a recorded line start exceeds `u32::MAX`. The scan does not check

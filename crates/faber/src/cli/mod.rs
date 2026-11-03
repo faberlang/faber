@@ -953,16 +953,12 @@ pub struct ReplArgs {
 }
 
 /// Engines `faber run --target` selects. Most build the package for a
-/// compiled target and run the result; `runner` names the interpreted route
-/// that a plain `faber run` falls back to when the default clif-jit lane
-/// declines the program.
+/// compiled target and run the result; the retired `runner` spelling is kept
+/// hidden only so dispatch can provide migration guidance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum RunTarget {
-    /// Run on the MIR runner, the interpreted route: what a plain `faber run`
-    /// executes when the default clif-jit lane declines the program, and the
-    /// engine of every device run. Named so an explicit engine choice is
-    /// possible.
-    #[value(name = "runner")]
+    /// Retired spelling retained only to provide a clear migration error.
+    #[value(name = "runner", hide = true)]
     Runner,
     /// Build the package as a Node project and run it with `node`.
     #[value(name = "ts")]
@@ -983,14 +979,15 @@ pub enum RunTarget {
 ///
 /// With no explicit target, eligible inputs attempt Cranelift JIT when compiled in. A compile-time
 /// decline returns to the interpreter before any program execution; traps or nonzero exits after
-/// execution starts are never retried. Device requests, archives, statistics, shuffle seeds, and
-/// other interpreter-only input shapes skip that attempt.
+/// execution starts are never retried. Kernel-program device requests, archives, statistics,
+/// shuffle seeds, and other interpreter-only input shapes skip that attempt.
 ///
-/// Explicit `runner` selects interpretation; explicit `clif-jit` requires the JIT rather than
-/// falling back. Other targets build and launch their package product. Parseable engine names do
-/// not establish compiled-in support. `commands/run.rs` owns source discovery, locale/device
-/// policy, program arguments and streams, statistics writes, and process exit handling.
-/// Constructing this record starts none of those effects.
+/// An explicit `clif-jit` target requires the JIT rather than falling back. Other targets build
+/// and launch their package product. `--device reference` selects the MIR runner; other device
+/// selections apply to kernel programs, while kernel-free programs use the ordinary host route.
+/// Parseable engine names do not establish compiled-in support. `commands/run.rs` owns source
+/// discovery, locale/device policy, program arguments and streams, statistics writes, and process
+/// exit handling. Constructing this record starts none of those effects.
 #[derive(clap::Args, Debug)]
 pub struct RunArgs {
     /// Explicit worker placement and budgets for the logical device
@@ -1027,27 +1024,26 @@ pub struct RunArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection for device-capable packages: `auto`, `reference`,
-    /// `cpu`, `metal`, or `cuda`. When omitted, the
-    /// manifest `[device] device` wins; otherwise the default `auto` applies.
-    /// Precedence: CLI > manifest > `auto`. An explicit device request never
+    /// Device selection for programs with kernels: `auto`, `reference`,
+    /// `cpu`, `metal`, or `cuda`. When omitted, the manifest `[device] device`
+    /// wins; otherwise the default `auto` applies. Precedence: CLI > manifest
+    /// > `auto`. An explicit device request for a kernel program never
     /// silently falls back: it fails closed before launch
     /// (`E_DEVICE_UNAVAILABLE` when this machine has no runtime for it,
-    /// `E_DEVICE_NONE_ADMITTED` when the runtime finds no usable device), and
-    /// a package with no device program fails closed ("package has no device
-    /// program"). `reference` is plain sequential code on the
+    /// `E_DEVICE_NONE_ADMITTED` when the runtime finds no usable device).
+    /// Kernel-free programs do not open a device: `reference` uses the MIR
+    /// runner; explicit `cpu`, `metal`, or `cuda` selections use the ordinary
+    /// default host engine. `auto` retains its automatic device policy.
+    /// `reference` on a program with kernels is plain sequential code on the
     /// MIR runner, the oracle device results are checked against: it lowers
-    /// `@ kernel` functions as ordinary functions and runs them
-    /// single-threaded. `cpu` is processor cores as one device: the kernels go
-    /// through the same device session as `metal` and `cuda`, run by
-    /// `--threads` workers shared across `--partitions` logical partitions, and the result is
-    /// the same at any worker or partition count; a
-    /// package without kernels runs on the reference route. `auto` never picks
-    /// `cpu`, and without an explicit `reference` or `cpu` a program that calls
-    /// a kernel on a machine with no GPU is refused. `metal` and `cuda` run
-    /// kernels in process: Metal on Apple GPUs, CUDA through the NVIDIA driver
-    /// with a PTX image built at run time (`clang` with the NVPTX target on
-    /// `PATH`).
+    /// `@ kernel` functions as ordinary functions and runs them single-threaded.
+    /// `cpu` runs kernels through the same device session as `metal` and
+    /// `cuda`, using `--threads` workers shared across `--partitions` logical
+    /// partitions. `auto` never picks `cpu`, and without an explicit
+    /// `reference` or `cpu` a program that calls a kernel on a machine with no
+    /// GPU is refused. `metal` and `cuda` run kernels in process: Metal on
+    /// Apple GPUs, CUDA through the NVIDIA driver with a PTX image built at
+    /// run time (`clang` with the NVPTX target on `PATH`).
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 

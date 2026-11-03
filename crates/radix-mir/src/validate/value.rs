@@ -1,29 +1,29 @@
-//! Value, option-operation, operand, place, callee, and call-argument checks
-//! of the MIR validator.
+//! Computation, operand, projection, and call-signature checks for MIR validation.
 //!
-//! This module owns the computation-level checks of validation: what a
-//! [`MirValue`] may compute, what an operand may read, what a place may
-//! project onto, which signature a callee resolves to, and how call arguments
-//! are accepted against a formal signature. Statement structure, call and
-//! terminator destinations, and CFG shape are validated in `stmt.rs`; type
-//! validity, assignability, and projection typing live in `type.rs`;
-//! aggregates and closure values in `aggregate.rs`; runtime intrinsics in
-//! `intrinsic.rs`.
+//! `stmt.rs` supplies the statement ordering, destinations, returns, and CFG checks; this
+//! module checks the computations and readable inputs within that walk. Projection typing
+//! and assignability live in `type.rs`, aggregate/closure construction in `aggregate.rs`,
+//! and runtime-intrinsic contracts in `intrinsic.rs`. These checks do not repeat semantic
+//! analysis or establish target support.
 //!
-//! Boundary: every entry point takes the shared [`Validator`] state - the
-//! caller-supplied validation context (type table, function signatures,
-//! closure-environment and field metadata) plus the per-function
-//! [`FunctionScope`] maps the statement walk builds. Results are types
-//! (`Option<MirType>`, `None` once a defect is reported) and diagnostics
-//! appended to the validator's error vector. Nothing else is mutated, and
-//! nothing here reads files or runs tools.
+//! Inputs share one `Validator` and its immutable program/context: semantic type and index
+//! IDs must belong to the context's arenas, with function signatures, field maps, layouts,
+//! and closure metadata from the same program. Arena bounds and acyclic alias chains are
+//! assumed, not established here. `FunctionScope` supplies function-local storage types and
+//! the assignments already visited in the current block. `stmt.rs` clears its value map at
+//! each block boundary, so value IDs cannot carry results across CFG edges.
 //!
-//! Invariants: checks accumulate rather than abort, and a check whose input
-//! type is `None` (already reported) is skipped instead of repeating the
-//! diagnostic. A value id is visible only inside its defining block (the
-//! scope's value map is cleared per block), so operand validation rejects
-//! cross-block value references. Places resolve through context metadata; a
-//! missing map entry is a diagnostic, never a guessed type.
+//! Checks append in-memory diagnostics and keep examining independent inputs; a missing
+//! operand type suppresses only dependent checks. A returned `Some` type/signature may
+//! accompany errors and is not a validation proof. `None` usually means no usable answer;
+//! unresolved definition callees may defer signature checks without a diagnostic. Shape
+//! predicates instead return `false` silently so their callers can try ordinary typing.
+//!
+//! Program nodes and arena structure are not rewritten. Call checks accumulate caller-owned
+//! type/shape bindings, and generic instantiation lazily caches existing-type lookups; type
+//! comparisons may also populate arena caches. There is no file, process, or execution I/O.
+//! The public validation entry points in `validator.rs` collect these failures before
+//! constructing `ValidatedMir` for downstream consumers.
 
 use super::{
     FunctionScope, GenericTypeBindings, MirFunctionSignature, Validator, signature_from_func_sig,
@@ -42,15 +42,17 @@ use radix_types::{
 };
 
 impl Validator<'_, '_> {
-    /// Validate one [`MirValue`] against the semantic type table.
+    /// Check a computation's declared type and the constraints specific to its kind.
     ///
-    /// The value's own type is first checked for unresolved forms, then each
-    /// kind's contract is enforced: operand and result types for unary and
-    /// binary operators, the nullable rules for option operations, closure
-    /// environments (checked by the aggregate module), and the tensor-extent
-    /// rule. When an operand's type is `None` the operand itself was already
-    /// reported; only the checks that would repeat that diagnostic are
-    /// skipped, and the value's result type is still checked.
+    /// The result type is checked for unresolved forms before reading operands. This does
+    /// not establish a complete input/result type equation: an `Operand` value only checks
+    /// that its input can be read; arithmetic and bitwise binaries check operand categories;
+    /// comparisons require a boolean result without comparing operand types. Unary operators
+    /// and option operations have their own checks below. Assignment to the destination is
+    /// checked separately by `stmt.rs` against the value's declared type.
+    ///
+    /// Unknown operand types skip dependent tests, not the remaining result checks. This
+    /// method appends errors but neither publishes the value ID nor mutates the computation.
     pub(crate) fn validate_value(&mut self, scope: &FunctionScope<'_, '_>, value: &MirValue) {
         self.validate_mir_type(value.ty, value.span);
         match &value.kind {
@@ -120,12 +122,9 @@ impl Validator<'_, '_> {
                     | MirUnOp::Exp
                     | MirUnOp::Log
                     | MirUnOp::F16Round => {
-                        // These operators run element-wise on tensors as well as
-                        // on scalars: the AIR-to-MIR bridge lowers lifted
-                        // element-wise tensor gelu/tanh/exp/log/relu/sqrt into
-                        // these `MirUnOp` variants over `tensor<fractus, …>`
-                        // operands, so the accepted operand is a float scalar or
-                        // a tensor of float, not a float scalar alone.
+                        // Lifted tensor operations use the same unary variants as scalars.
+                        // Requiring a scalar here would reject an otherwise supported tensor
+                        // of floating-point elements; shape equality is not checked here.
                         if let Some(operand_ty) = operand_ty
                             && !self.is_float_operand_type(operand_ty)
                         {
@@ -205,8 +204,9 @@ impl Validator<'_, '_> {
                         );
                     }
                     MirBinOp::Coalesce => {
-                        // Coalesce: operands are individually validated; result type
-                        // is checked by the caller via require_assignable.
+                        // This binary form has no additional type relation here.
+                        // The statement walk compares the declared result to its destination;
+                        // payload/fallback relations belong to `MirOptionOp::Coalesce`.
                     }
                     MirBinOp::BitAnd
                     | MirBinOp::BitOr
@@ -233,8 +233,11 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// `TensorExtent`: a tensor-typed operand, an axis inside its rank, and a
-    /// `numerus` result. Device-legal by construction (a scalar read).
+    /// Require a direct tensor operand and a bare or sized `numerus` result.
+    ///
+    /// When `static_tensor_rank` can recover the rank, `axis` must be below it. An inferred
+    /// or unspecified shape leaves that bound unchecked. No extent is evaluated, and these
+    /// type checks do not prove that a particular device accepts the operation.
     fn validate_tensor_extent(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -244,8 +247,8 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let tensor_ty = self.validate_operand(scope, tensor, span);
-        // `numerus` family: a kernel unit types the extent at a device-legal
-        // width (i32/u32), the host at bare `numerus`.
+        // Permit the sized result used by device lowering as well as the host's bare
+        // `numerus`; this test does not restrict which integer width a target supports.
         if !matches!(
             self.type_kind(result_ty),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
@@ -267,16 +270,19 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Validate one nullable-value operation against its result type.
+    /// Validate the type constraints of one option operation, appending failures.
     ///
-    /// Contracts: a `None` result must be nullable; a `Some` payload must be
-    /// assignable to the option's inner type; `IsNil`/`IsNotNil` results must
-    /// be `bivalens`; an `Unwrap` operand must be nullable with its inner type
-    /// assignable to the result (the assert/assume mode is an execution
-    /// policy, not a type fact, and is not consulted here); a `Coalesce` value
-    /// side is the option inner, a bare `nil`, or directly assignable, and its
-    /// fallback may additionally be a fitting constant; a `Chain` result must
-    /// be nullable.
+    /// Construction (`None`/`Some`) and `Chain` require a direct `Type::Option` result;
+    /// a `Some` payload must be assignable to its inner type. `IsNil`/`IsNotNil` require a
+    /// `bivalens` result but do not require a nullable input. `Unwrap` uses `nullable_inner_ty`
+    /// (including its alias/union handling) and requires the inner type to be assignable to
+    /// the result; assert/assume mode is an execution policy and is not consulted here.
+    ///
+    /// `Coalesce` checks a direct option's payload against the result, accepts bare `nil`
+    /// without a payload check, and otherwise requires the value's type to be assignable.
+    /// Its fallback also admits context-typed constant exceptions. A chain validates its
+    /// base and link operands without deriving the link's output type or requiring the
+    /// base to be nullable; result nullability alone is not a proof of full chain typing.
     pub(crate) fn validate_option_op(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -344,8 +350,8 @@ impl Validator<'_, '_> {
                         }
                         Type::Primitive(Primitive::Nihil) => {}
                         _ => {
-                            // A bare `nil` value carries no payload side to
-                            // check; the fallback governs the result.
+                            // A non-option, non-nil value still needs a result-compatible
+                            // type. The bare-nil case above deliberately has no payload.
                             self.require_assignable(
                                 value_ty,
                                 result_ty,
@@ -356,12 +362,9 @@ impl Validator<'_, '_> {
                     }
                 }
                 if let Some(fallback_ty) = fallback_ty {
-                    // A numeric fallback literal is typed `numerus` in MIR
-                    // while the coalesce result may be a sized cell (a host
-                    // lowered reduce identity stored into an `i32` tensor, a
-                    // `list<u8>` element). Semantic analysis already
-                    // range-checked the literal under the inner type, so the
-                    // fitting-constant rule applies here too.
+                    // Literal operands keep their default MIR type. Apply the same
+                    // context-typed constant exceptions as a store, rather than rejecting
+                    // a fitting literal solely because the result has a sized type.
                     self.require_assignable_or_fitting_constant(
                         fallback,
                         fallback_ty,
@@ -386,9 +389,10 @@ impl Validator<'_, '_> {
     /// Field and variant-field links carry no operands - their type effect is
     /// a lowering fact this validator does not re-derive, and the chain result
     /// is only required to be nullable by `validate_option_op`. An index link
-    /// validates its index operand; a call link resolves its callee through
-    /// `validate_option_chain_call_callee` and checks its arguments exactly
-    /// like an ordinary call.
+    /// validates its index operand, without checking indexability or the index's type here.
+    /// A call link resolves its callee through `validate_option_chain_call_callee` and checks
+    /// arguments using fresh generic/shape bindings and no preceding shape-check witness.
+    /// Those bindings are not used to relate the call's return type to the chain result.
     pub(crate) fn validate_option_chain_link(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -419,12 +423,12 @@ impl Validator<'_, '_> {
 
     /// Resolve the callable signature for a `?.` chain `Call` link.
     ///
-    /// A `Value` callee sits behind optionality: `f?(3)` on
-    /// `(int) → int ∪ none` lowers to a value callee whose operand type is
-    /// `Option<Func>`, so the callable signature comes from the nullable inner
-    /// type rather than the operand type itself. A `Definition` callee that
-    /// names a genus method keeps its self-first signature: lowering passes the
-    /// chain base as argument 0, so `args` carries the receiver.
+    /// A value callee may have an optional function type: try its nullable inner type
+    /// before deriving a callable signature, or use the operand type when no inner exists.
+    /// An unreadable operand or non-callable value returns `None` with a diagnostic. Other
+    /// callee forms delegate to ordinary resolution, including its unresolved-definition
+    /// exception. Definition callees keep the self-first signature; lowering includes the
+    /// chain receiver as argument zero rather than having this helper insert it.
     fn validate_option_chain_call_callee(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -458,12 +462,13 @@ impl Validator<'_, '_> {
     /// lowered from that definition; a `Value` callee must have a callable
     /// type.
     ///
-    /// Returns `None` when no signature could be produced; the cause is
-    /// already recorded as a diagnostic, except for the cursor-settle case:
-    /// with `cursor_settle` set, an array-typed value callee with no arguments
-    /// in a `TryCall` is accepted without a signature (see
-    /// `is_cursor_settle_callee`). With `cursor_settle` clear, such a callee
-    /// is reported as not callable.
+    /// `None` means no signature is available, not necessarily an error. A definition absent
+    /// from both context metadata and the program is left unresolved without a diagnostic;
+    /// later linking or consumption must supply it. An array-typed value may also return
+    /// `None` silently when `cursor_settle` is set. The caller must first establish the
+    /// zero-argument `TryCall` shape with `is_cursor_settle_callee`; this helper only tests
+    /// the array type. Missing direct functions and non-callable values are diagnosed.
+    /// A returned closure signature can still accompany environment-coherence errors.
     pub(crate) fn validate_callee(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -479,10 +484,8 @@ impl Validator<'_, '_> {
                 };
                 Some(signature_from_function(function))
             }
-            // Two resolution sources, most specific first: the context's
-            // semantic signature (the function is not a MIR function of this
-            // program - cross-module, external, or package-linker synthetic),
-            // then a function of this program lowered from that definition.
+            // Context signatures take precedence so an external declaration need not have
+            // a local body. A miss in both sources deliberately leaves resolution deferred.
             MirCallee::Definition { source: def_id, .. } => self
                 .context
                 .functions
@@ -505,11 +508,13 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// The lowering shape for a stepped-cursor settle: `mark_stepped_cursor_stream`
-    /// retypes the cursor-stream temp to its array type, so the `TryCall`
-    /// invokes a `lista<T>` value with no arguments. The cursor runtime carries
-    /// the failable contract; there is no callee signature to check. A plain
-    /// `Call` on the same value is still not callable.
+    /// Recognize the zero-argument, array-typed value call used for cursor settling.
+    ///
+    /// The `TryCall` validator uses this predicate to permit the runtime's failable settle
+    /// contract without a callable signature. This is only a type/operand-shape test: it
+    /// does not prove that the value originated from a cursor. Constants, projected places,
+    /// aliases of arrays, and unresolved operands do not match the direct lookup here.
+    /// A plain statement `Call` does not enable this exception.
     pub(crate) fn is_cursor_settle_callee(
         &self,
         scope: &FunctionScope<'_, '_>,
@@ -525,8 +530,7 @@ impl Validator<'_, '_> {
         direct_operand_type(scope, operand).is_some_and(|ty| self.is_array_semantic_type(ty))
     }
 
-    /// Whether the type resolves to `lista<...>` (`Type::Array`); the
-    /// type shape a stepped-cursor settle invokes.
+    /// Test for a direct `Type::Array` row; aliases and access wrappers are not peeled.
     fn is_array_semantic_type(&self, ty: MirType) -> bool {
         matches!(self.type_kind(ty), Type::Array(_))
     }
@@ -537,8 +541,9 @@ impl Validator<'_, '_> {
     ///
     /// The environment operand is validated even when the metadata lookup
     /// failed, so a malformed environment place still gets its own
-    /// diagnostics. Returns the function's signature, or `None` after
-    /// reporting.
+    /// diagnostics. Returns `None` only for missing metadata or a missing function; a
+    /// metadata/function mismatch still returns the function's signature after reporting.
+    /// The environment operand's type is not compared with an expected environment type.
     pub(crate) fn validate_closure_callee(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -621,7 +626,8 @@ impl Validator<'_, '_> {
     /// Follows aliases; a `Type::Func` yields its signature with parameter
     /// access `Ref` wrappers stripped (MIR carries access intent in the
     /// parameter mode, not the type; see `strip_param_ref_wrappers`). Any
-    /// other type is not callable and yields `None`.
+    /// other type is not callable and yields `None` without reporting. The alias chain
+    /// must be acyclic and all IDs must belong to the context's type table.
     pub(crate) fn signature_from_semantic_callable_type(
         &self,
         ty: TypeId,
@@ -637,7 +643,7 @@ impl Validator<'_, '_> {
 
     /// Check a call's arguments against a resolved signature.
     ///
-    /// With `sig` `None` (the callee was already reported) the operands are
+    /// With `sig` `None` (unresolved or already diagnosed), the operands are
     /// still validated, but no arity or type comparison happens. Otherwise
     /// the count must lie in `required..=params.len()`, where `required`
     /// counts the non-optional parameters; arguments beyond the parameter
@@ -654,7 +660,10 @@ impl Validator<'_, '_> {
     ///
     /// `generic_bindings` and `shape_bindings` accumulate across arguments
     /// and outlive this call: the statement walk reuses them for the
-    /// destination and error-place checks that follow.
+    /// destination and error-place checks that follow. There is no rollback of bindings on
+    /// error; partial bindings exist only for diagnostic recovery. `shape_check` must be
+    /// the adjacent runtime check whose argument prefix matches this call, as selected by
+    /// `preceding_tensor_shape_check` in `stmt.rs`; `None` disables that acceptance path.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn validate_call_args(
         &mut self,
@@ -785,7 +794,9 @@ impl Validator<'_, '_> {
     /// type and rank satisfies. Axes that are not the parameter's own formal
     /// axis must equal the corresponding actual argument axis. This arm is a
     /// static judgement about the formal's shape; unlike the shape-check arm
-    /// it requires no recorded runtime witness.
+    /// it requires no recorded runtime witness. Generic formal types, missing carriers, or
+    /// unequal concrete axes return `false`. So do wholly index-equal shapes: only a match
+    /// needing at least one formal-axis substitution bypasses ordinary assignability.
     fn call_argument_matches_parameter_axes(
         &self,
         scope: &FunctionScope<'_, '_>,
@@ -972,7 +983,9 @@ impl Validator<'_, '_> {
     /// argument of the same formal type.
     ///
     /// Returns `true` only when at least one axis was mapped; otherwise the
-    /// caller falls through to the ordinary destination check.
+    /// caller falls through to the ordinary destination check. Missing destination, return
+    /// type, or check also returns `false`, as do projected/unresolvable destination places.
+    /// This is a diagnostic-free predicate; a match bypasses ordinary destination typing.
     pub(crate) fn call_destination_matches_shape_check(
         &self,
         scope: &FunctionScope<'_, '_>,
@@ -1042,7 +1055,8 @@ impl Validator<'_, '_> {
     /// binding (contract conformance is `assignable`'s job). Otherwise the
     /// generic witness binder records the substitution in
     /// `generic_bindings`/`shape_bindings`. When neither holds, `message` is
-    /// reported as the mismatch.
+    /// reported as the mismatch. Binding failures need not undo partial substitutions;
+    /// callers must reject accumulated errors rather than treating bindings as a proof.
     pub(crate) fn bind_generic_type_witness(
         &mut self,
         expected: MirType,
@@ -1072,8 +1086,16 @@ impl Validator<'_, '_> {
         self.error(span, message);
     }
 
-    /// Read-only instantiation against the context's type table, sharing one
-    /// [`crate::generic::ExistingTypeIndex`] across the whole validation run.
+    /// Substitute bindings using only types/indexes already present in the context's arena.
+    ///
+    /// Lazily shares one `ExistingTypeIndex` throughout the validation run. The immutable
+    /// arena borrow keeps that index coherent; lookup/comparison caches may be populated,
+    /// but no semantic nodes are allocated. Success returns a semantic-only `MirType`.
+    ///
+    /// # Errors
+    /// Returns `MirGenericError` at `span` for missing bindings, missing reconstructed
+    /// metadata, or invalid concrete index arithmetic. This helper does not append it to
+    /// the validator's diagnostics; `instantiate_generic_type` is the reporting wrapper.
     pub(crate) fn instantiate_existing(
         &self,
         ty: MirType,
@@ -1119,7 +1141,9 @@ impl Validator<'_, '_> {
     /// Places walk their projections; a temp must exist in the function's
     /// temp table; a value id must have been defined earlier in this block
     /// (the scope's value map is per block); a constant is typed by its
-    /// literal form. `None` means an unknown id was reported.
+    /// literal form. `None` means a missing storage/value ID or failed projection prevented
+    /// type recovery. `Some` does not prove initialization, and a projected place may still
+    /// have reported an index or representation error while yielding a type.
     pub(crate) fn validate_operand(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -1160,8 +1184,10 @@ impl Validator<'_, '_> {
     /// type-preserving `SharedCell`, the physical-representation contract of
     /// the projected base is re-checked: a closure-capture slot's type comes
     /// from closure-environment metadata rather than the projected base type,
-    /// so the layout walk does not apply to it. `None` means the base or a
-    /// projection was reported.
+    /// so the layout walk does not apply to it. Empty projections return the base type;
+    /// `None` means the base or a projection could not be typed. Index and representation
+    /// checks can report errors while still returning `Some`. `ProvenIndex` receives the
+    /// same type checks as `Index`; no runtime bounds proof is reconstructed here.
     pub(crate) fn validate_place(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -1267,8 +1293,9 @@ fn direct_operand_type(scope: &FunctionScope<'_, '_>, operand: &MirOperand) -> O
 
 /// Peel aliases and access markers to a tensor type and split it into its
 /// element and per-axis dimension indexes: a tuple shape contributes one
-/// index per axis, any other shape is rank one. `None` for non-tensors and
-/// for shapes that are not yet specified.
+/// index per axis (an empty tuple is rank zero), any other shape is rank one. The element
+/// ID and dimension IDs still belong to `types`; no extent is evaluated. `None` means a
+/// non-tensor or an unspecified shape. Alias/reference chains must be acyclic and IDs valid.
 pub(super) fn tensor_type_dims(
     types: &TypeTable,
     mut ty: TypeId,

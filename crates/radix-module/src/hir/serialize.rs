@@ -1,8 +1,22 @@
-//! HIR artifact serialization from analyzed units.
+//! Snapshot one coherent analyzed module into the FHIR wire model.
 //!
-//! Public constructor for creating a [`radix_hir_fhir::HirArtifact`]
-//! from an analyzed unit. Serialization into `postcard` bytes and writing
-//! to disk happen at the call site.
+//! This adapter copies HIR, its type/symbol/resolver arenas, presentation, and carried analysis
+//! facts into an owned `HirArtifact`. It reconciles authored witnesses against finalized HIR and
+//! fills missing size arguments on named forms. Schema, byte codecs, and integrity validation
+//! belong to `radix_hir_fhir`; reconstruction is the inverse adapter in `crate::hir::artifact`.
+//!
+//! All IDs retain their analysis-local namespaces: the accompanying snapshots must travel with
+//! the tree. Source identity strings are caller assertions, not recomputed hashes or checked
+//! paths. Snapshotting preserves optional/empty facts rather than inferring missing analysis.
+//! Some hash-backed tables are sorted explicitly below; no global byte-canonicalization promise
+//! is made, and the live analysis stamp is retained for the package assembler to normalize.
+//!
+//! Construction has no error return and does not certify artifact validity. Invalid visited type
+//! IDs can panic. Carried providers are locked recursively while copied, recovering poisoned
+//! guards without repairing their contents; callers must supply an acyclic provider view and
+//! avoid holding those locks. Only a presentation clone is normalized. No diagnostics are emitted,
+//! files accessed, processes launched, or source analysis rerun; encoding and persistence belong
+//! to callers such as `crate::hir::package`.
 
 use crate::driver::AnalyzedModule;
 use crate::hir::presentation_witness::normalize_presentation_witnesses;
@@ -22,19 +36,32 @@ use std::collections::BTreeMap;
 
 // ── Entry point ───────────────────────────────────────────────────────────
 
-/// Build a [`HirArtifact`] from a fully analyzed unit.
+/// Build an owned [`HirArtifact`] snapshot without reanalyzing or encoding the module.
 ///
-/// Populates all serializable fields: HIR program, type table snapshot,
-/// interner table, resolver snapshot, CLI program (F18), function facts,
-/// resolved uses, analysis stamp, and GPU builtins.
+/// `unit` must come from a successful analysis with matching HIR, presentation, arenas, and side
+/// tables. `content_hash` should be the hex SHA-256 of the original source bytes; `relative_path`
+/// should be canonical and project-root-relative. Both strings are copied verbatim, without
+/// reading source, computing a digest, or validating the path.
 ///
-/// The `content_hash` should be a hex-encoded SHA-256 of the source bytes.
-/// The `relative_path` should be a path relative to the project root.
+/// The artifact carries the current schema/shape identity and the module's live analysis stamp.
+/// Presentation is reconciled on a clone; the original module is unchanged. Optional CLI/entry
+/// facts remain absent when absent in the input. Diagnostics and driver-only state such as
+/// annotation contracts and qualified identities are not serialized by this adapter. Completion
+/// does not prove that the resulting record passes the format crate's integrity checks.
+///
+/// Provider carriage is copied under mutex guards, including nested providers and retained failure
+/// markers. Do not hold those guards or supply cycles: recursive copying is not a reentrant-lock
+/// or cycle-detection mechanism. Shared providers are copied per edge, not encoded by handle
+/// identity, and different provider snapshots are not taken under one graph-wide lock.
+///
+/// # Panics
+///
+/// Panics if a type ID followed during witness or named-size reconciliation is outside the
+/// module's arena.
 pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &str) -> HirArtifact {
-    // HIR finalization may canonicalize a compound witness or add an access
-    // marker to a local without rewriting the presentation sidecar. Reconcile
-    // the sidecar at the artifact boundary so schema-v9 validation sees the
-    // same finalized witnesses as HIR while retaining authored source shape.
+    // HIR finalization can change type witnesses without rewriting presentation. Reconcile first,
+    // then restore named size arguments against those final witnesses, so the validator and the
+    // source re-emitter see the same types without losing the authored child forms.
     let mut presentation = unit.presentation.clone();
     normalize_presentation_witnesses(&unit.hir, &mut presentation, &unit.types);
     record_named_size_args(&mut presentation, &unit.types);
@@ -142,7 +169,8 @@ fn record_named_size_args_in_form(form: &mut radix_hir::HirTypeForm, types: &rad
 /// Insert the witness's size arguments into a `Named` form's authored argument
 /// list at their declaration positions, leaving the authored type children in
 /// order. A size argument the producer already recorded is kept as authored, so
-/// repeated serialization is idempotent.
+/// repeated serialization is idempotent. Excess children are retained; malformed argument lists
+/// are left to wire validation rather than silently truncated.
 fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_types::AppliedArg]) {
     let mut authored = std::mem::take(&mut form.args).into_iter().peekable();
     let mut rebuilt = Vec::with_capacity(applied.len());
@@ -168,6 +196,7 @@ fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_typ
     form.args = rebuilt;
 }
 
+/// Preserve builtin, resolved-provider, and deferred policy decisions without resolving them again.
 fn resolved_tensor_edge_policy_wire(policy: radix_hir::ResolvedTensorEdgePolicy) -> ResolvedTensorEdgePolicyWire {
     match policy {
         radix_hir::ResolvedTensorEdgePolicy::Builtin(policy) => ResolvedTensorEdgePolicyWire::Builtin(policy),
@@ -180,10 +209,14 @@ fn resolved_tensor_edge_policy_wire(policy: radix_hir::ResolvedTensorEdgePolicy)
     }
 }
 
+/// Carry the original shape index and shift-expression identity in their existing namespaces.
 fn tensor_shift_context_wire(context: radix_hir::TensorShiftContext) -> TensorShiftContextWire {
     TensorShiftContextWire { source_shape: context.source_shape, shift_expression: context.shift_expression }
 }
 
+/// Convert policy lookups to ordered wire rows without rediscovering requirements or providers.
+/// Hash-backed keys are sorted for repeatable row order; each function's requirement list and
+/// each ordering-comparison row retain their producer order. Empty collections remain empty.
 fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> TensorEdgePolicyTableWire {
     let mut calls: Vec<_> = table
         .calls
@@ -265,6 +298,9 @@ fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> Tensor
     }
 }
 
+/// Copy kernel admission reports, width policies, range conditions, stores, and failure facts.
+/// Kernel/report order is retained. Targets and width primitives without a wire mapping are
+/// omitted by `filter_map`, not rejected or approximated; no target qualification is rerun here.
 fn kernel_requirements_wire(
     requirements: &crate::semantic::passes::kernel_requirements::KernelRequirementsReport,
 ) -> KernelRequirementsWire {
@@ -329,9 +365,8 @@ fn kernel_requirements_wire(
     }
 }
 
-/// Wire encoding of a kernel report target. Only device targets have one: the
-/// kernel-requirements analysis records device targets alone, so any other
-/// target has no row on the wire.
+/// Wire encoding of a kernel report target; `None` omits targets outside the device wire enum.
+/// This mapping describes stored reports, not compiled-in backend availability.
 fn kernel_target_wire(target: crate::codegen::Target) -> Option<KernelTargetWire> {
     match target {
         crate::codegen::Target::MirAmd => Some(KernelTargetWire::MirAmd),
@@ -341,8 +376,7 @@ fn kernel_target_wire(target: crate::codegen::Target) -> Option<KernelTargetWire
     }
 }
 
-/// Wire encoding of a kernel width primitive. Only the numeric primitives have
-/// one; the analysis reports no width for any other primitive.
+/// Encode the numeric primitives supported by width reports; `None` omits any other primitive.
 fn kernel_primitive_wire(primitive: crate::semantic::Primitive) -> Option<KernelPrimitiveWire> {
     match primitive {
         crate::semantic::Primitive::Numerus => Some(KernelPrimitiveWire::Numerus),
@@ -351,6 +385,7 @@ fn kernel_primitive_wire(primitive: crate::semantic::Primitive) -> Option<Kernel
     }
 }
 
+/// Preserve symbolic lower and upper bounds rather than evaluating them against a new shape arena.
 fn kernel_value_range_wire(
     range: &crate::semantic::passes::kernel_requirements::KernelValueRange,
 ) -> KernelValueRangeWire {
@@ -360,6 +395,8 @@ fn kernel_value_range_wire(
     }
 }
 
+/// Rebuild the range-expression tree, retaining shape/parameter IDs and arithmetic structure.
+/// Constants are copied as recorded; serialization neither folds expressions nor checks overflow.
 fn kernel_range_expr_wire(
     expression: &crate::semantic::passes::kernel_requirements::KernelRangeExpr,
 ) -> KernelRangeExprWire {
@@ -390,6 +427,7 @@ fn kernel_range_expr_wire(
     }
 }
 
+/// Keep structured refusal categories, spans, and dependency identities, not localized messages.
 fn kernel_requirement_failure_wire(
     failure: &crate::semantic::passes::kernel_requirements::KernelRequirementFailure,
 ) -> KernelRequirementFailureWire {
@@ -426,6 +464,8 @@ fn kernel_requirement_failure_wire(
     }
 }
 
+/// Snapshot discovered contract roles and sort binding sets by definition ID.
+/// Missing role options stay absent: the serializer does not rediscover contracts from names.
 fn contract_roles_wire(types: &radix_types::TypeTable) -> radix_hir_fhir::ContractRolesWire {
     let sorted = |set: &handroll::FxHashSet<crate::hir::DefId>| {
         let mut defs: Vec<_> = set.iter().copied().collect();
@@ -441,6 +481,9 @@ fn contract_roles_wire(types: &radix_types::TypeTable) -> radix_hir_fhir::Contra
     }
 }
 
+/// Serialize runtime shape relations and size bindings while retaining their boundary categories.
+/// Top-level lookup rows and proven-index IDs sort by key; relations and binding vectors preserve
+/// analysis order. An empty table carries no obligations or proofs, not inferred shape equality.
 fn shape_obligations_wire(
     obligations: &crate::semantic::ShapeObligationTable,
 ) -> radix_hir_fhir::ShapeObligationTableWire {
@@ -527,14 +570,16 @@ fn shape_obligations_wire(
     ShapeObligationTableWire { calls, call_size_bindings, functions, stores, function_size_bindings, proven_indexes }
 }
 
-// ── Provider carriage (ARCH-U4 / schema v14) ───────────────────────────────
+// ── Provider snapshots retain nested import carriage ──────────────────────
 
-/// Map one analyzed unit's carried provider view onto the wire, recursing
-/// through each provider's nested view so the loaded surface can re-emit
-/// nested namespace imports as sibling modules exactly as the direct surface
-/// does. Diagnostics are not wire facts: a carried unit's diagnostics are
-/// warnings-only by construction (analysis errors travel as `Failed`
-/// markers), so the wire omits them.
+/// Copy provider carriage by import-path spelling, recursively retaining nested views.
+///
+/// The `BTreeMap` preserves path-key order. Failure messages remain explicit failure markers, not
+/// missing entries or signature-only providers. Provider diagnostics are omitted; successful
+/// carriage is expected to contain no errors, and warnings are not persisted as wire facts.
+/// Each unit's own arenas and shape/policy tables stay together rather than being remapped into
+/// the importer's namespace. Locks are held through nested copying, so callers must avoid cycles
+/// and existing guards. A poisoned lock yields its contents rather than a serialization error.
 fn provider_units_wire(
     view: &crate::driver::ProviderUnitView,
 ) -> BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire> {
@@ -566,8 +611,9 @@ fn provider_units_wire(
         .collect()
 }
 
-// ── Capability provenance wire conversions (SCR-04) ───────────────────────
+// ── Capability provenance wire conversions ────────────────────────────────
 
+/// Preserve a non-borrow return or a borrow originating from a parameter or another definition.
 fn returned_borrow_to_wire(p: crate::semantic::ReturnedBorrowProvenance) -> ReturnedBorrowWire {
     match p {
         crate::semantic::ReturnedBorrowProvenance::None => ReturnedBorrowWire::None,
@@ -576,6 +622,8 @@ fn returned_borrow_to_wire(p: crate::semantic::ReturnedBorrowProvenance) -> Retu
     }
 }
 
+/// Copy returned-borrow, region-relation, and last-use facts in the table's iteration order.
+/// Embedded definitions and use-site IDs still refer to the same analyzed module.
 fn provenance_table_to_wire(table: &crate::semantic::FunctionProvenanceTable) -> FunctionProvenanceTableWire {
     FunctionProvenanceTableWire {
         functions: table
@@ -600,6 +648,7 @@ fn provenance_table_to_wire(table: &crate::semantic::FunctionProvenanceTable) ->
 
 // ── Wire-conversion helpers ───────────────────────────────────────────────
 
+/// Carry the captured definition and its already-computed strongest access demand.
 fn capture_fact_to_wire(fact: &crate::semantic::CaptureFact) -> CaptureFactWire {
     CaptureFactWire {
         def_id: fact.def_id,
@@ -611,6 +660,8 @@ fn capture_fact_to_wire(fact: &crate::semantic::CaptureFact) -> CaptureFactWire 
     }
 }
 
+/// Copy one effect/capture row without recomputing transitive failure or closure capture demands.
+/// Call-edge sets and parameter-mode maps retain iterator order; absent error types stay absent.
 fn function_fact_to_wire(fact: &crate::semantic::FunctionFact) -> FunctionFactWire {
     FunctionFactWire {
         has_direct_failure: fact.direct_failure,
@@ -625,6 +676,8 @@ fn function_fact_to_wire(fact: &crate::semantic::FunctionFact) -> FunctionFactWi
     }
 }
 
+/// Keep definition-keyed rows separate from the optional synthetic entry row.
+/// This conversion retains hash-map iteration order; an absent entry is not synthesized.
 fn function_fact_table_to_wire(ft: &crate::semantic::FunctionFactTable) -> FunctionFactTableWire {
     FunctionFactTableWire {
         entries: ft
@@ -635,6 +688,8 @@ fn function_fact_table_to_wire(ft: &crate::semantic::FunctionFactTable) -> Funct
     }
 }
 
+/// Preserve local versus portable import keys and the recorded use category and enclosing owner.
+/// No path resolution or provider loading is performed to reinterpret these identities.
 fn resolved_use_to_wire(u: &crate::semantic::ResolvedUse) -> ResolvedUseWire {
     ResolvedUseWire {
         key: match &u.key {
@@ -653,6 +708,7 @@ fn resolved_use_to_wire(u: &crate::semantic::ResolvedUse) -> ResolvedUseWire {
     }
 }
 
+/// Retain the analyzed kernel builtin identity rather than parsing its authored annotation again.
 fn gpu_builtin_to_wire(b: radix_types::MirKernelBuiltin) -> GpuBuiltinWire {
     match b {
         radix_types::MirKernelBuiltin::GlobalInvocationX => GpuBuiltinWire::GlobalInvocationX,
@@ -673,8 +729,9 @@ fn gpu_builtin_to_wire(b: radix_types::MirKernelBuiltin) -> GpuBuiltinWire {
     }
 }
 
-// ── CLI wire conversions (F18 Shape B — forward mapping) ─────────────────
+// ── Analyzed CLI schema to wire records ───────────────────────────────────
 
+/// Preserve the analyzed CLI value category; this does not parse an argument or check a default.
 fn cli_type_wire(ty: &crate::cli::CliType) -> CliTypeWire {
     match ty {
         crate::cli::CliType::Textus => CliTypeWire::Textus,
@@ -688,6 +745,7 @@ fn cli_type_wire(ty: &crate::cli::CliType) -> CliTypeWire {
     }
 }
 
+/// Copy literal defaults and retained expression text without evaluating expression defaults.
 fn cli_default_wire(d: &crate::cli::CliDefault) -> CliDefaultWire {
     match d {
         crate::cli::CliDefault::Text(s) => CliDefaultWire::Text(s.clone()),
@@ -699,6 +757,8 @@ fn cli_default_wire(d: &crate::cli::CliDefault) -> CliDefaultWire {
     }
 }
 
+/// Preserve fixed, binding-based, field-based, and unsupported exit policies distinctly.
+/// `Unsupported` remains explicit rather than being replaced by a successful default exit code.
 fn cli_exit_wire(e: &crate::cli::CliExit) -> CliExitWire {
     match e {
         crate::cli::CliExit::Fixed(v) => CliExitWire::Fixed(*v),
@@ -710,6 +770,8 @@ fn cli_exit_wire(e: &crate::cli::CliExit) -> CliExitWire {
     }
 }
 
+/// Copy an option's binding identity, spellings, flag posture, and optional default.
+/// `None` remains no recorded default; the wire adapter does not choose one from the value type.
 fn cli_option_wire(o: &crate::cli::CliOption) -> CliOptionWire {
     CliOptionWire {
         binding: o.binding.clone(),
@@ -724,6 +786,7 @@ fn cli_option_wire(o: &crate::cli::CliOption) -> CliOptionWire {
     }
 }
 
+/// Copy one positional operand, retaining rest/global posture and absent defaults.
 fn cli_operand_wire(o: &crate::cli::CliOperand) -> CliOperandWire {
     CliOperandWire {
         binding: o.binding.clone(),
@@ -736,6 +799,8 @@ fn cli_operand_wire(o: &crate::cli::CliOperand) -> CliOperandWire {
     }
 }
 
+/// Keep a subcommand's path, callable identity, aliases, options, and operands in analyzed order.
+/// Interned symbols remain references into the accompanying interner snapshot.
 fn cli_command_wire(c: &crate::cli::CliCommand) -> CliCommandWire {
     CliCommandWire {
         path: c.path.clone(),
@@ -750,6 +815,7 @@ fn cli_command_wire(c: &crate::cli::CliCommand) -> CliCommandWire {
     }
 }
 
+/// Preserve non-CLI, single-command, and subcommand modes without inferring mode from list sizes.
 fn cli_mode_wire(m: crate::cli::CliMode) -> CliModeWire {
     match m {
         crate::cli::CliMode::NotCli => CliModeWire::NotCli,
@@ -758,6 +824,9 @@ fn cli_mode_wire(m: crate::cli::CliMode) -> CliModeWire {
     }
 }
 
+/// Copy the analyzed CLI schema; this is metadata, not a generated argument-parser entry point.
+/// Option/operand/command order and empty collections survive unchanged. An absent exit policy
+/// stays absent rather than acquiring a target-specific fallback during artifact construction.
 fn cli_program_wire(p: &crate::cli::CliProgram) -> CliProgramWire {
     CliProgramWire {
         name: p.name.clone(),
@@ -778,7 +847,9 @@ fn cli_program_wire(p: &crate::cli::CliProgram) -> CliProgramWire {
 #[path = "serialize_test.rs"]
 mod tests;
 
-/// Portable proof facts retain stable diagnostic identity, never rendered text.
+/// Carry eligibility status, dependencies, and structured refusal reasons sorted by function ID.
+/// Diagnostic reasons keep code, issue, span, and arguments, never localized rendered text.
+/// Empty or unproven rows are not promoted to proof of eligibility; no analysis runs here.
 pub(crate) fn kernel_eligibility_wire(
     report: &crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
 ) -> radix_hir_fhir::KernelEligibilityWire {

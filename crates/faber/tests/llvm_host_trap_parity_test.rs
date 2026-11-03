@@ -100,7 +100,7 @@ fn llvm_host_traps_and_exits_match_the_runner() {
         .expect("write parity source");
         let runner = output(
             Command::new(env!("CARGO_BIN_EXE_faber"))
-                .args(["run", "--target", "runner"])
+                .args(["run", "--device", "reference"])
                 .arg(&source)
                 .current_dir(dir.path()),
         );

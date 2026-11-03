@@ -9,11 +9,12 @@
 //!   the runner refuses it with `TARGETLANE001`);
 //! * a program the lowering declines at compile time (the named capability
 //!   refusals) falls back to the runner, byte-identical to
-//!   `--target runner` on stdout, stderr and exit status, while the explicit
+//!   `--device reference` on stdout, stderr and exit status, while the explicit
 //!   `--target clif-jit` still refuses it;
 //! * the fallback is decided only from the compile-time result: a program
 //!   that traps on clif-jit owns its process there and is never re-run;
-//! * device runs keep the runner as their host engine.
+//! * explicit `--device reference` selects the MIR runner, while kernel device sessions keep
+//!   their host MIR execution route;
 
 #![cfg(all(feature = "runner", feature = "mir-clif"))]
 
@@ -80,7 +81,7 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let source = air_exemplar();
     let plain = outcome(faber().arg("run").arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    let runner = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(!jit.stdout.is_empty(), "the exemplar prints its answer");
     // The plain route is the JIT lane, byte for byte.
@@ -94,7 +95,7 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
 }
 
 /// A program the Cranelift lowering declines at compile time: the plain run
-/// executes on the runner and is byte-identical to `--target runner`, while
+/// executes on the runner and is byte-identical to `--device reference`, while
 /// the explicit `--target clif-jit` keeps refusing it by name. Fixtures are
 /// the regression set of `clif_jit_parity_regression_test.rs`: one corpus
 /// exemplar and two small sources.
@@ -121,7 +122,7 @@ fn plain_run_of_a_refused_program_falls_back_to_the_runner() {
     }
     for (name, source) in sources {
         let plain = outcome(faber().arg("run").arg(&source));
-        let runner = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
+        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         // The fallback is the runner route, byte for byte.
         assert_eq!(plain.status, runner.status, "{name}: exit status");
@@ -174,12 +175,9 @@ fn a_program_that_traps_on_clif_jit_is_not_rerun() {
     assert_eq!(trap_line(&plain.stderr), trap_line(&jit.stderr));
 }
 
-/// Device runs keep their current host engine: a `--device reference` run
-/// goes through the interpreter whatever the default engine is, so its
-/// streams match `--target runner --device reference` exactly (no
-/// compile-lane warnings appear).
+/// Device runs with `reference` stay on the interpreter regardless of the default engine.
 #[test]
-fn device_runs_keep_the_runner_as_their_host_engine() {
+fn device_reference_runs_on_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = dir.path().join("trap.fab");
     fs::write(
@@ -187,24 +185,55 @@ fn device_runs_keep_the_runner_as_their_host_engine() {
         "main {\n    let list<int> xs ← [10, 20, 30]\n    mut int n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
     )
     .expect("fixture");
-    let plain = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
-    let runner = outcome(
-        faber()
-            .args(["run", "--target", "runner", "--device", "reference"])
-            .arg(&source),
-    );
-    assert_eq!(plain.status, Some(70));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
-    assert_eq!(plain.stderr, runner.stderr);
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(reference.status, Some(70));
+    assert_eq!(reference.stdout, b"before\n");
     assert!(
-        !plain
+        !reference
             .stderr
             .lines()
             .any(|line| line.starts_with("warning[")),
         "the reference route prints no compile-lane warnings: {}",
-        plain.stderr
+        reference.stderr
     );
+}
+
+#[test]
+fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source_text = "main {\n    print \"host path\"\n}\n";
+    let file = dir.path().join("single.fab");
+    fs::write(&file, source_text).expect("single-file source");
+
+    let package = dir.path().join("package");
+    let source_dir = package.join("src");
+    fs::create_dir_all(&source_dir).expect("package source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"kernel-free\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("package manifest");
+    fs::write(source_dir.join("main.fab"), source_text).expect("package entry");
+
+    for input in [&file, &package] {
+        let reference = outcome(faber().args(["run", "--device", "reference"]).arg(input));
+        assert_eq!(reference.status, Some(0), "reference: {}", reference.stderr);
+        assert_eq!(reference.stdout, b"host path\n");
+        for device in ["cpu", "metal", "cuda"] {
+            let result = outcome(
+                faber()
+                    .args(["run", "--debug", "--device", device])
+                    .arg(input),
+            );
+            assert_eq!(result.status, Some(0), "{device}: {}", result.stderr);
+            assert_eq!(result.stdout, reference.stdout, "{device} stdout");
+            assert!(
+                result.stderr.contains("debug: engine: clif-jit (default)"),
+                "{device} uses the default host engine without opening a device: {}",
+                result.stderr
+            );
+        }
+    }
 }
 
 /// A kernel-declaring input keeps the `auto` device route (the in-process

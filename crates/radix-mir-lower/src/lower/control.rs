@@ -925,7 +925,7 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Outer `None` declines this specialization so the caller can try ordinary
-    /// lowering. `Some(None)` means it was selected but emission failed; `Some(Some)`
+    /// lowering. `Some(Err(_))` means it was selected but emission failed; `Some(Ok(_))`
     /// contains the read result or the unit store result. Emission errors accumulate.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_kernel_checked_tensor_access(
@@ -937,7 +937,7 @@ impl FunctionBuilder<'_> {
         args: &[radix_hir::HirCallArg],
         expr_ty: MirType,
         span: Span,
-    ) -> Option<Option<MirOperand>> {
+    ) -> LoweringProbe<MirOperand> {
         if self.device_role.is_none() || !self.handlers.is_empty() || !self.traps.is_empty() {
             return None;
         }
@@ -969,16 +969,19 @@ impl FunctionBuilder<'_> {
         if rank == 0 || tensor_rank != rank {
             return None;
         }
-        Some(self.emit_kernel_checked_tensor_access(
-            is_set,
-            lowered_receiver,
-            MirType::semantic(receiver_ty),
-            args,
-            &coordinates,
-            literal.as_deref(),
-            expr_ty,
-            span,
-        ))
+        Some(
+            self.emit_kernel_checked_tensor_access(
+                is_set,
+                lowered_receiver,
+                MirType::semantic(receiver_ty),
+                args,
+                &coordinates,
+                literal.as_deref(),
+                expr_ty,
+                span,
+            )
+            .ok_or(LoweringFailure),
+        )
     }
 
     /// Emit bounds/error edges, evaluating coordinates and store arguments before branching.
@@ -4242,7 +4245,7 @@ impl FunctionBuilder<'_> {
             if self.is_device_lowering() {
                 return self.lower_bounded_array_itera_kernel_reduction(
                     iter,
-                    iteration_place,
+                    &iteration_place,
                     binding_ty,
                     *capacity,
                     text,
@@ -4420,7 +4423,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(after_id);
         if let Some((operand, err_ty)) = settle {
             let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
-            self.lower_failable_call(MirCallee::Value(operand), Vec::new(), unit, err_ty, None, iter.span)?;
+            self.lower_failable_call(MirCallee::Value(operand), Vec::new(), unit, err_ty, None, iter.span);
         }
         Some(())
     }
@@ -4948,7 +4951,7 @@ impl FunctionBuilder<'_> {
     fn lower_bounded_array_itera_kernel_reduction(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
-        collection: MirPlace,
+        collection: &MirPlace,
         binding_ty: MirType,
         capacity: i64,
         text: bool,

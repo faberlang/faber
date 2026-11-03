@@ -1,25 +1,27 @@
 //! Package emission routing over the shared analysis graph.
 //!
-//! Public source entry points take `Config`, an already resolved package input,
-//! and explicit product callbacks. The ordinary route applies locale policy,
-//! discovers the package, constructs its library resolver, analyzes once, and
-//! checks contract execution targets before choosing assembly. `analyze` owns
-//! coherent HIR and companion arenas; leaf emitters must not reconstruct those
-//! facts from generated text. Rust assembly lives in `rust_target`, Python in
-//! `python`, Wasm in `wasm`; Go and TypeScript assembly enter through callbacks.
+//! Source entry points take `Config`, a resolved package input, and product
+//! callbacks. The ordinary route prepares reader configuration, discovers the
+//! package, constructs its library resolver, analyzes the graph, and checks
+//! contract execution targets before dispatch. `analyze` owns coherent HIR and
+//! companion arenas: each node's IDs remain local to that analysis. Rust assembly
+//! lives in `rust_target`, Wasm in `wasm`; Go, TypeScript, and Python assembly
+//! enter through callbacks over the same borrowed graph, not fresh analysis.
 //!
 //! [`crate::artifact_plan::plan_package`] support, backend feature availability,
 //! and an implemented assembly route are separate gates. This dispatcher does not
 //! fall back to compiling only the entry file. `compile_package_clif` is a separate
 //! merged, validated MIR route through `mir`, not an arm of ordinary source assembly.
 //!
-//! Failures are carried as diagnostics with no primary output. Ordinary compile
-//! wrappers apply warning policy after assembly and clear the primary output on
-//! any resulting error; they do not clear already collected sibling files.
-//! Results carry those files explicitly, without shared output state. Source
-//! analysis and metadata planning read files, the Wasm builder writes its unit
-//! set, and callbacks control their own effects. This module does not invoke
-//! external toolchains or execute emitted programs; product consumers own that.
+//! Ordinary compile wrappers apply warning policy after assembly and clear the
+//! primary output on any error; they do not clear collected sibling files.
+//! Consumers must withhold the entire artifact set when the primary result fails.
+//! Results carry files explicitly, without shared output state. Analysis can read
+//! source/library files and evaluate compile-time initializers; Wasm assembly
+//! writes its module set, and callbacks control their own effects and panics.
+//! The separate native route can allocate a JIT image but does not call it.
+//! Output publication, external toolchains, and entry execution belong to product
+//! consumers. Neither callback failures nor filesystem writes are rolled back.
 
 use std::path::Path;
 
@@ -51,24 +53,38 @@ pub struct PackageCompileResult {
     /// Normally non-entry units; empty on other routes and on `compile_failure`.
     #[cfg(feature = "hir-go")]
     pub go_modules: Vec<(String, String)>,
-    /// Python package files `(relative path, file body)` for units that reached
-    /// codegen. This output is explicit, never hidden thread-local state.
+    /// Python companion `(relative output path, file body)` pairs, excluding
+    /// the entry and including any shared runtime source supplied by assembly.
+    /// Paths are relative to the consumer's generated package root. Empty on
+    /// non-Python routes; a nonempty set is not permission to emit after failure.
     pub python_modules: Vec<(String, String)>,
 }
 
-/// Target-neutral envelope for a multi-module package emission: the entry's
-/// compile result plus the sibling files `(relative path, file body)`. The
-/// dispatch wraps it into [`PackageCompileResult`]; the single-stream emit
-/// path refuses sibling collections by name instead of folding them (see
-/// `fold_python_modules_into_output`).
+/// Target-neutral result of assembling an entry and its companion source files.
+///
+/// The Python callback returns this envelope; dispatch moves its files unchanged
+/// into [`PackageCompileResult::python_modules`]. The single-stream Python route
+/// refuses a nonempty collection because separate module namespaces cannot be
+/// preserved by concatenating source. Constructing this value validates neither
+/// paths nor consistency between diagnostics and output; the assembler owns that.
 pub struct PackageModuleEmission {
+    /// Entry output and diagnostics. Assemblers must return no output on refusal;
+    /// the outer compile wrapper additionally enforces warning/error policy.
     pub compile_result: CompileResult,
+    /// Companion `(relative output path, file body)` pairs in assembler order,
+    /// excluding the entry. Paths use the consumer's generated package root.
+    /// Empty means no companions, not success. Dispatch does not sanitize paths
+    /// or check collisions before returning them.
     pub modules: Vec<(String, String)>,
 }
 
-/// Go package-emission seam: faber's `generate_package_go_result` (uses the
-/// product `go_build` module). `None`-free under `hir-go`; the seam is the
-/// explicit toolchain-bound input.
+/// Product callback for assembling an already analyzed Go package.
+///
+/// Receives the coherent graph after contract, feature, and plan gates; `Path`
+/// is the original input for diagnostic attribution. Return the entry output,
+/// diagnostics, and separate Go sources in [`PackageCompileResult`], with no
+/// primary output on refusal. The single-stream wrapper may merge these sources;
+/// multi-file consumers retain them. The callback owns any I/O and panics.
 #[cfg(feature = "hir-go")]
 pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
 
@@ -76,18 +92,22 @@ pub type GoPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageCompileResult;
 ///
 /// Called after feature/plan gates with the graph and original diagnostic input.
 /// Assembly must fit in one `CompileResult`: this seam carries no sibling files.
-/// Report refusals as diagnostics without output. The callback owns any I/O.
+/// Report refusals as diagnostics without output. The callback owns any I/O and
+/// panics. Outer wrappers enforce final warning policy after the callback returns.
 #[cfg(feature = "hir-ts")]
 pub type TsPackageEmit = fn(&AnalyzedProgram, &Path) -> CompileResult;
 
-/// Python package-emission seam: faber's Python package assembly
-/// (`python_build`). Python is a multi-module target like Go; the seam returns
-/// the target-neutral [`PackageModuleEmission`] envelope and the dispatch
-/// folds it into [`PackageCompileResult`].
+/// Product callback for assembling an analyzed package as separate Python modules.
+///
+/// Receives the coherent graph after contract, feature, and plan gates and the
+/// original input path for diagnostics. Return the entry and companion files in
+/// [`PackageModuleEmission`], with no output on refusal. Dispatch preserves module
+/// boundaries rather than merging Python source. The callback owns any I/O and
+/// panics; it must reject unsafe output paths and filename collisions itself.
 #[cfg(feature = "hir-python")]
 pub type PythonPackageEmit = fn(&AnalyzedProgram, &Path) -> PackageModuleEmission;
 
-/// Faber-supplied package-emission seams (RP4).
+/// Product-supplied analysis policy and feature-enabled package assemblers.
 ///
 /// All enabled callback fields are required, even if the selected target will
 /// not call them. Analysis callbacks supply locale, manifest, and library policy;
@@ -103,6 +123,7 @@ pub struct EmissionSeams {
     /// Product TypeScript assembler, called only for the TypeScript route.
     #[cfg(feature = "hir-ts")]
     pub emit_ts: TsPackageEmit,
+    /// Product Python assembler, returning the entry and its companion module set.
     #[cfg(feature = "hir-python")]
     pub emit_python: PythonPackageEmit,
 }
@@ -155,15 +176,24 @@ fn unsupported_plan_failure(plan: ArtifactPlan, input: &Path) -> PackageCompileR
 ///
 /// Uses `compile_package_result`, then merges Go siblings into the entry source
 /// for single-stream consumers. A Go merge failure adds `package_go_merge_shape`
-/// and leaves no output. Python siblings are not folded and are discarded by
-/// this wrapper: use `compile_package_result` for a complete Python file set.
-/// Wasm returns entry text after its builder writes all package modules.
+/// and leaves no output. A nonempty Python sibling collection instead suppresses
+/// output with `package_python_single_stream_unsupported`: concatenation would
+/// destroy import namespaces. Use `compile_package_result` for the complete
+/// Python file set. Wasm returns entry text after writing all package modules.
 ///
-/// Supply an already resolved, preferably absolute input and the matching product
-/// callbacks. Discovery, analysis, unavailable features, unsupported plans or
-/// assembly routes, and codegen refusals return diagnostics rather than falling
-/// back to entry-only compilation. Warning policy can suppress otherwise emitted
-/// output. No external compiler or emitted program is launched here.
+/// Supply an absolute source-file, package-directory, or `faber.toml` path and
+/// matching product callbacks. Paths are not made absolute here; relative probes
+/// use the process working directory. Dispatch itself launches no external compiler
+/// or emitted program; callbacks own their effects. Analysis may evaluate compile-time
+/// initializers, and Wasm or callback writes can survive a later failure, including
+/// warning promotion.
+///
+/// # Errors
+///
+/// Discovery, analysis, contract qualification, unavailable features, unsupported
+/// plans or assembly routes, codegen, and single-stream refusals return diagnostics
+/// with no primary output rather than falling back to entry-only compilation.
+/// Warning policy can also suppress otherwise emitted output.
 #[must_use]
 pub fn compile_package(config: &Config, input: &Path, seams: &EmissionSeams) -> CompileResult {
     let mut result = compile_package_result(config, input, seams);
@@ -251,7 +281,15 @@ fn fold_go_modules_into_output(_result: &mut PackageCompileResult) {}
 /// Applies `config.warn_policy` to returned diagnostics and suppresses the
 /// primary output on error. Sibling files are not cleared after warning
 /// promotion; consumers must check primary success before using them. Inputs,
-/// callbacks, and effects follow `compile_package`, but Go files are not merged.
+/// callbacks, and effects follow `compile_package`, but no siblings are folded.
+/// The returned paths and ordering are those of the assembler; dispatch does not
+/// write Go/Python files or independently validate their names.
+///
+/// # Errors
+///
+/// Returns diagnostics for the setup, qualification, feature/route, and assembly
+/// failures described by `compile_package`, without single-stream merge/refusal
+/// checks. Any error after warning policy clears only the primary output.
 #[must_use]
 pub fn compile_package_result(
     config: &Config,
@@ -272,6 +310,11 @@ pub fn compile_package_result(
 /// warning policy, without folding or returning sibling files. This is the Rust
 /// source-harness route, not the product's MIR test executor. Failures are
 /// diagnostics with no primary output; effects follow `compile_package`.
+///
+/// # Errors
+///
+/// Returns the diagnostics from `compile_package_with_test_options`, including
+/// test-source loading and analysis refusals. No partial primary output is returned.
 #[must_use]
 pub fn compile_package_with_test_selection(
     config: &Config,
@@ -289,7 +332,17 @@ pub fn compile_package_with_test_selection(
 /// even if `test_selection` is `None`. Selection affects Rust codegen, while the
 /// path filter affects analysis for any selected route. Applies warning policy,
 /// returns only the primary output/diagnostics, and discards sibling collections
-/// without merging Go files. Failures and effects follow `compile_package`.
+/// without merging Go files or applying the Python single-stream refusal. Callers
+/// selecting a multi-file target through this API therefore lose its companion
+/// files; use `compile_package_result` for ordinary multi-file builds instead.
+/// Effects follow `compile_package`.
+///
+/// # Errors
+///
+/// Setup, test-source loading/filtering, graph analysis, contract/target gates,
+/// and assembly refusals return diagnostics with no primary output. Promoted
+/// warnings also remove output. A path filter does not bypass semantic checks
+/// for production sources or dependencies needed by selected tests.
 #[must_use]
 pub fn compile_package_with_test_options(
     config: &Config,
@@ -310,9 +363,12 @@ pub fn compile_package_with_test_options(
 /// `R` is the product's plan type; the callback borrows the same resolver used
 /// for this analysis. No test sources are included. This helper neither emits
 /// code nor executes the plan, and does not apply the compile wrappers' final
-/// warning policy. Source/metadata reads and supplied callbacks determine I/O.
+/// warning policy. Source/metadata reads, compile-time evaluation, and callbacks
+/// determine effects. The callback cannot return borrows of the temporary graph
+/// or resolver; both are dropped on return. Callback panics propagate.
 ///
 /// # Errors
+///
 /// Returns locale, discovery, resolver, or package-analysis diagnostics. A planner
 /// callback failure is converted from one boxed diagnostic into a one-element
 /// vector; no partially constructed plan is returned.
@@ -501,6 +557,8 @@ fn compile_package_ts(
     }
 }
 
+/// Gate Python assembly, then move its module set into the common result without
+/// folding namespaces or writing files. The public wrapper owns warning policy.
 fn compile_package_python(
     package: &AnalyzedProgram,
     input: &Path,
@@ -554,18 +612,37 @@ fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Opt
         })
 }
 
-/// Compile a package `.fab` entry to a native object through the interpreted
-/// merged package MIR.
+/// Emit a native object or JIT image from linked, validated package MIR.
 ///
-/// The configured [`radix_module::ClifEngine`] picks the object (for the linker)
-/// or the in-memory image (`clif-jit`); both run the same lowering.
-/// [`radix_mir_clif::emit_object`] runs the CLIF capability classifier itself,
-/// so a package shape outside the CLIF subset fails here with its named gap —
-/// the caller never classifies again.
+/// Supply an absolute source-file, package-directory, or `faber.toml` input and
+/// native-target configuration. Preparation uses the interpreted consumer's
+/// effective-target policy and library-body linking, not interpreter execution.
+/// Local and external library definitions are merged with their arenas and
+/// lowering metadata before the backend sees the `ValidatedMir` token.
+///
+/// [`radix_module::ClifEngine`] selects object bytes for later linking or an
+/// in-memory JIT program using the configured runtime symbols. Both routes run
+/// the native-effect leaf gate, then backend capability checks; a named subset
+/// decline is a refusal, never an interpreter fallback. A JIT image is constructed
+/// but not called. Preparation reads sources/libraries and can evaluate compile-time
+/// initializers; this adapter writes no object file and invokes no linker.
+///
+/// Success returns exactly one primary output, no sibling files, and an empty
+/// diagnostic vector. Unlike the source wrappers, this adapter does not retain
+/// analysis warnings or run a final warning-policy pass over the result.
 ///
 /// # Errors
-/// Returns no output and the decline diagnostics when the package-MIR link or
-/// the CLIF lowering fails.
+///
+/// Returns no output and preparation, CLI-planning, contract, linking, lowering,
+/// validation, leaf-capability, or native-emission diagnostics on failure. CLI
+/// preparation receives no runtime arguments, so required operands can reject
+/// emission before codegen.
+///
+/// # Panics
+///
+/// Seam and Cranelift panics propagate, including dependency invariant failures
+/// and JIT profiling-map setup failures. The result channel covers reported
+/// compilation refusals, not panics in callbacks or the native backend.
 #[cfg(feature = "mir-clif")]
 #[must_use]
 pub fn compile_package_clif(

@@ -1,16 +1,18 @@
 //! Integer receiver-method emission, separate from operators in `expr.rs` and floats in `float.rs`.
 //!
 //! `expr.rs` supplies a lowered integer receiver, its analyzed `TypeId`, and method/argument HIR
-//! from the same type table and interner. The shared intrinsic catalog selects absolute value,
-//! sign, minimum, and maximum; power is selected by the `potentia` spelling after catalog lookup.
-//! This module returns exact-form C operands and records nonallocating integer-helper support.
-//! Narrowing belongs to a later store, not to the receiver's declared width.
+//! from the same type table and interner. Its dispatch admits ordinary and sized integers here,
+//! not modular words, saturating words, raw bits, or decimals. The shared intrinsic catalog selects
+//! absolute value, sign, minimum, and maximum; power is selected by the `potentia` spelling after
+//! catalog lookup. This module returns exact-form C operands and records nonallocating
+//! integer-helper support. Narrowing belongs to a later store, not the receiver's declared width.
 //!
 //! `runtime/c/faber.h` computes these operations in `faber_i128` within the exact representation
 //! window `[-2^63, 2^64 - 1]`: absolute value of `i64::MIN` can therefore produce `2^63`.
 //! Power uses checked repeated squaring; negative exponents abort and overflow traps in the
 //! generated program. Unsupported methods, argument forms, or noninteger operands return
-//! `CodegenError` during emission. This module performs no constant folding, file I/O, or tool
+//! `CodegenError` during emission. Helper requests and temporary claims are pass-local and are not
+//! rolled back after a later error. This module performs no constant folding, file I/O, or tool
 //! execution. `lib.rs` assembles the returned expressions with the selected runtime header.
 
 use crate::Emitter;
@@ -28,7 +30,10 @@ impl Emitter<'_> {
     /// `receiver_ty` and `method` must belong to this emitter's type table and symbol catalog,
     /// and describe the supplied operand. Requires an integer read form and positional,
     /// unspread, unmarked arguments. Results are exact intermediates, not stored cells;
-    /// binary methods sequence receiver and argument effects before the helper call.
+    /// binary methods sequence receiver and argument effects before the helper call. Even sign
+    /// returns `Value::Exact` although its mathematical range is only -1 through 1; the result
+    /// carries no constant-fold or stored-width proof. Method spelling is the resolved intrinsic
+    /// symbol, not a reader-locale keyword to translate here.
     ///
     /// # Errors
     /// Rejects catalog misses, noninteger receivers, unsupported methods, argument modifiers,
@@ -56,6 +61,8 @@ impl Emitter<'_> {
             return Err(unsupported("named, spread, or marked argument"));
         }
         let effect = receiver.effect;
+        // Catalog admission still applies to power: the spelling fallback is not permission
+        // to emit an unknown method merely because it has an integer receiver.
         match entry.mir_kind {
             IntrinsicMirKind::Collection(MirCollectionOp::Absolute) => {
                 self.support.need(Helper::IntMethod);
@@ -86,6 +93,8 @@ impl Emitter<'_> {
     /// Requires exactly one integer argument; failures in lowering or class/arity checks return
     /// `CodegenError`. The receiver must already be an integer and `effect` its effect flag.
     /// Sequencing is necessary even though min/max are pure, because their arguments may call.
+    /// Equal inputs yield that same integer value; selecting a minimum/maximum does not constrain
+    /// the result to the receiver's original cell width.
     fn int_binary_method(
         &mut self,
         receiver: Operand,
@@ -119,8 +128,10 @@ impl Emitter<'_> {
     /// Emit integer power with one integer exponent and an already-checked integer receiver.
     /// `effect` carries the receiver's flag; exponent effects are combined after sequencing.
     /// Bad arity or a noninteger exponent rejects during emission. Generated `faber_pow`
-    /// returns one for exponent zero, aborts for negative exponents, and traps with
-    /// `numerus overflow` if a checked multiplication leaves the representation window.
+    /// returns one for exponent zero (including zero to the zero power), aborts for negative
+    /// exponents, and traps with `numerus overflow` if a checked multiplication leaves the
+    /// representation window. Repeated squaring is implemented in the runtime rather than emitted
+    /// here, and the final unused square is skipped so it cannot introduce an unnecessary trap.
     fn int_power(
         &mut self,
         receiver: Operand,

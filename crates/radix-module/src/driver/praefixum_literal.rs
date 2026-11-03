@@ -5,6 +5,9 @@
 //! into the initializer slot; those live in `praefixum_run` and `praefixum` respectively.
 //! Scalars, escaped text/byte payloads, arrays, tuples, maps, and local non-generic structs have
 //! reconstruction paths. Unsupported type/value pairs return `praefixum_result_not_literal`.
+//! This is reconstruction, not typechecking: numeric width/range compatibility and an acyclic
+//! runtime aggregate graph are caller obligations. Non-nil options reconstruct at their inner
+//! type, so the root type need not equal the requested option type.
 //!
 //! New expression IDs start above the live module's maximum, and every node carries a type and
 //! the site span. The type arena and interner can grow, including before a later error; existing
@@ -38,7 +41,13 @@ pub(super) struct LiteralBuilder<'u> {
 
 impl<'u> LiteralBuilder<'u> {
     /// Reserve an ID sequence above the live HIR without modifying its initializer.
-    /// The caller must leave enough `u32` ID space for the complete reconstructed tree.
+    /// The caller must leave enough `u32` ID space for the complete reconstructed tree. The
+    /// maximum scan excludes authored-body/presentation sidecars; these IDs belong to live HIR.
+    ///
+    /// # Panics
+    ///
+    /// With overflow checks enabled, panics if the live maximum is already `u32::MAX`.
+    /// Without those checks the arithmetic wraps; this function is not an exhaustion check.
     pub(super) fn new(unit: &'u mut AnalyzedModule, span: Span) -> Self {
         let next_id = crate::semantic::passes::statica::max_hir_id(&unit.hir) + 1;
         Self { unit, span, next_id }
@@ -77,9 +86,15 @@ impl<'u> LiteralBuilder<'u> {
 
     /// Build a literal tree using `ty` from this module's type arena.
     ///
+    /// The caller supplies a type-compatible, finite value graph. This matches supported
+    /// shapes but does not check numeric ranges or insert narrowing conversions. Shared array,
+    /// map, and struct cells are read through runtime borrows; reconstruction does not mutate
+    /// them. Repeated references are materialized independently, not as shared HIR nodes.
+    ///
     /// Non-nil option values are rebuilt at the option's inner type. Struct fields follow
-    /// declaration order; absent runtime cells are omitted rather than synthesized. Float
-    /// reconstruction accepts finite values only and currently normalizes negative zero.
+    /// declaration order; absent runtime cells are omitted rather than synthesized, and cells
+    /// absent from the declaration are ignored. Float reconstruction accepts finite values only
+    /// and currently normalizes negative zero to positive zero.
     ///
     /// # Errors
     ///
@@ -89,8 +104,9 @@ impl<'u> LiteralBuilder<'u> {
     ///
     /// # Panics
     ///
-    /// Invalid arena IDs or runtime borrow conflicts can panic. The unchecked ID sequence can
-    /// overflow when the caller's required ID headroom is exhausted.
+    /// Invalid arena IDs or runtime borrow conflicts can panic. With overflow checks enabled,
+    /// the ID sequence panics on exhaustion; otherwise it wraps and violates uniqueness. Alias
+    /// cycles do not terminate, and cyclic/deep runtime aggregates have no recursion-depth guard.
     pub(super) fn build(&mut self, value: &Value, ty: TypeId) -> Result<HirExpression, SemanticError> {
         let resolved = self.resolve(ty);
         match (self.unit.types.get(resolved).clone(), value) {
@@ -130,6 +146,8 @@ impl<'u> LiteralBuilder<'u> {
                 Ok(self.literal(HirLiteral::Octeti(payload), ty))
             }
             (Type::Option(_) | Type::Union(_), Value::Nil) => Ok(self.literal(HirLiteral::Nil, ty)),
+            // Runtime option payloads are unwrapped values, not HIR wrapper constructors.
+            // Preserve the inner type here rather than attaching an option type to its scalar.
             (Type::Option(inner), value) => self.build(value, inner),
             (Type::Array(element), Value::Array(cells)) => {
                 let cells = cells.borrow().clone();
@@ -190,8 +208,9 @@ impl<'u> LiteralBuilder<'u> {
         }
     }
 
-    /// Typed construction `T { … }`: the placeholder-source `Verte` that
-    /// lowering produces for an authored object literal.
+    /// Typed construction `T { … }`, represented as the `Verte` form produced by lowering.
+    /// The empty unit-tuple source is a placeholder, not another runtime aggregate to convert;
+    /// the target type and explicit entries carry the reconstructed object's contents.
     fn construction(&mut self, entries: Vec<HirObjectField>, ty: TypeId) -> HirExpression {
         let unit_ty = self.unit.types.intern(Type::Tuple(Vec::new()));
         let placeholder = self.node(HirExpressionKind::Tuple(Vec::new(), None), unit_ty);
@@ -229,6 +248,8 @@ impl<'u> LiteralBuilder<'u> {
 /// runtime keys. Local non-generic struct keys can still reconstruct, retaining iteration order
 /// among ties; instant and enum values have no reconstruction arm in `build`.
 fn map_key_order(a: &MapKey, b: &MapKey) -> std::cmp::Ordering {
+    /// Group unrelated key kinds without comparing their runtime identity or display text.
+    /// Equal ranks still need a payload comparison below to distinguish individual keys.
     fn rank(key: &MapKey) -> u8 {
         match key {
             MapKey::Int(_) | MapKey::UInt(_) | MapKey::Magnus(_) => 0,
@@ -247,7 +268,7 @@ fn map_key_order(a: &MapKey, b: &MapKey) -> std::cmp::Ordering {
         (MapKey::Int(_), MapKey::UInt(_)) => std::cmp::Ordering::Less,
         (MapKey::UInt(_), MapKey::Int(_)) => std::cmp::Ordering::Greater,
         (MapKey::UInt(x), MapKey::UInt(y)) => x.cmp(y),
-        // `inf` keys beyond the 64-bit carriers: exact order by value.
+        // Compare arbitrary-precision payloads without narrowing to a machine integer.
         (MapKey::Magnus(x), MapKey::Magnus(y)) => x.cmp(y),
         (MapKey::Magnus(x), MapKey::Int(_) | MapKey::UInt(_)) => {
             if x.is_negative() {
