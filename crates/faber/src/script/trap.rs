@@ -1,20 +1,23 @@
 #![cfg(feature = "runner")]
 
-//! Convert nonreturning interpreter host exit/abort calls into returned process-style statuses.
+//! Unwind boundary for returning interpreted exit/abort requests to the script caller.
 //!
-//! `TrapHost` borrows a caller-owned host and forwards ordinary methods, but raises a private
-//! `HostTrap` payload for exit/abort. Native routes use the shared dispatcher on the wrapper,
-//! not the inner host's route override, so route-based exit also reaches interception. Other
-//! native routes can affect real resources independently of the host's buffered/virtual state.
-//! Abort attempts a host stderr scribe before unwinding; returned write errors are ignored.
+//! `TrapHost` borrows the caller's host, forwarding ordinary operations but replacing its
+//! nonreturning exit/abort methods with a private `HostTrap` payload. Raw native routes use the
+//! shared dispatcher on the wrapper so route-based exit reaches interception too; the inner
+//! host's custom route policy is bypassed. Other native routes can affect real resources.
+//! Abort attempts a host stderr scribe first and ignores returned write errors.
 //!
-//! `run_trapped` takes an `AssertUnwindSafe` unit-returning closure and returns an `ExitCode` for
-//! completion or these exact payloads. An unrelated panic is returned intact for `script` to
-//! resume. Exit normalizes to the low eight bits; abort uses the runtime reason classifier.
-//! No compiler IR or side tables cross this boundary. Catching requires unwinding, does not
-//! restore host state, and cannot intercept process abort or arbitrary native termination. This
-//! module owns no files, execution budget, or subprocess orchestration; host/native effects
-//! remain possible during the call.
+//! `run_trapped` executes one `AssertUnwindSafe` unit closure. Completion yields success; only
+//! the exact trap type becomes an `ExitCode`. Exit keeps the low eight bits, while abort uses
+//! the runtime reason classifier. Foreign panic payloads return intact for the parent `script`
+//! module to resume. Expected traps use `resume_unwind` and do not invoke the panic hook; foreign
+//! panics keep their usual hook behavior. The adapter never changes the process-wide hook.
+//!
+//! No compiler IR, side tables, files, or execution limits are owned here. Interception requires
+//! unwinding and runs stack destructors, but does not undo host effects or make partially changed
+//! state safe to reuse. Process abort, termination without unwinding, and a panic during unwind
+//! cannot be converted to returned script statuses. This is control-flow adaptation, not isolation.
 
 use radix::module::mir::{Host, MirDiagnosticKind, MirProvider, RunnerError, Value, serve_route};
 use std::any::Any;
@@ -25,26 +28,29 @@ use std::process::ExitCode;
 ///
 /// Produced with `resume_unwind` so ordinary exits do not invoke the panic hook. Only the script
 /// catch boundary recognizes it; no caller should interpret arbitrary host panics as statuses.
+/// The owned abort string survives destruction of the runner's frames and temporary source data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HostTrap {
     /// Requested signed status before eight-bit normalization; zero means success, not absence.
     Exit(i32),
     /// Abort reason retained for runtime exit-class selection after `TrapHost::abort` attempted
-    /// to report it. A returned host write failure does not prevent this trap.
+    /// to report it. A returned host write failure does not prevent this trap. An empty string
+    /// is still an abort and receives the ordinary program-logic exit class.
     Abort(String),
 }
 
-/// Wraps a [`Host`] so script runners can return an [`ExitCode`] instead of
-/// terminating the process. Every method forwards to the inner host
-/// unchanged except `abort`, `exit`, and `sermo_route`: the first two raise
-/// the trap, and route serving must stay on the wrapper so an interpreted
-/// `processus:exi` reaches the trap rather than the inner host's process
-/// exit. The inner host's custom `sermo_route` implementation is not called, even for
-/// non-exit routes: the shared route dispatcher decides support instead. The wrapper borrows
-/// state only for the run and does not undo I/O, environment, or working-directory changes.
-/// Native route effects can bypass the inner host's virtual state, so a buffering or refusing
-/// host does not sandbox this adapter. Forwarded results preserve the inner method's `None`,
-/// empty-value, and error meanings; route results instead follow `serve_route`'s contract.
+/// Borrow a [`Host`] while converting its nonreturning control operations to private unwinds.
+///
+/// All host methods except `abort`, `exit`, and `sermo_route` forward unchanged. The first two
+/// raise a trap; shared route serving must stay on the wrapper so `processus:exi` cannot invoke
+/// the inner host's process exit. The inner host's custom route implementation is not called,
+/// even for non-exit routes: the shared dispatcher decides support instead. Native effects can
+/// bypass buffered or virtual host state, so a restrictive host does not sandbox this adapter.
+/// Forwarded results preserve the inner method's `None`, empty-value, and error meanings; route
+/// results follow `serve_route`'s contract. Mutations and external effects are never rolled back.
+///
+/// Call exit/abort only beneath `run_trapped` when a returned status is required. Outside that
+/// boundary the private payload unwinds to the embedding caller, not a `RunnerError` result.
 pub(crate) struct TrapHost<'a> {
     /// Exclusively borrowed host for direct operations during a run; no ownership is taken.
     /// Its exit/abort and custom route methods are bypassed, but abort reporting uses its scribe.
@@ -80,8 +86,11 @@ impl Host for TrapHost<'_> {
         self.inner.provider(provider)
     }
 
-    /// Serve raw native routes through the wrapper rather than the inner host's override.
-    /// Unrecognized routes remain `None`; leaf errors remain error-terminal data, not traps.
+    /// Serve raw native routes on the wrapper, bypassing the inner host's route override.
+    ///
+    /// `None` means unserved. `Some(Ok(items))` contains ordered reply items (possibly none), and
+    /// `Some(Err(data))` is an error terminal's payload, not a runner error or an abort trap.
+    /// A valid `processus:exi` request unwinds instead of returning any of those results.
     fn sermo_route(
         &mut self,
         route: &str,
@@ -162,13 +171,14 @@ fn panic_trap(trap: HostTrap) -> ! {
     std::panic::resume_unwind(Box::new(trap));
 }
 
-/// An [`ExitCode`] from an interpreted program's status. The eight-bit mask
-/// matches how a Unix shell reports an exit: statuses 0 and 256 are the same
-/// exit, and so is every multiple of 256. Negative inputs wrap by the same mask (`-1` is 255),
-/// not by saturating or rejecting the request. This helper neither prints nor terminates.
+/// Convert a signed host status to an eight-bit [`ExitCode`], without printing or terminating.
+///
+/// Zero and every multiple of 256 become success. Negative inputs wrap by the same mask (`-1`
+/// becomes 255), rather than saturating or failing. This is the adapter's explicit status policy,
+/// not a claim about how every operating system represents a native process status.
 pub(crate) fn exit_code_from_i32(code: i32) -> ExitCode {
-    // Preserve only the process status byte, bounding negative and oversized inputs to u8
-    // before narrowing rather than letting Rust's signedness conversion define the policy.
+    // Apply the script status policy before narrowing; the cast cannot discard any remaining
+    // high bits or change a negative value after this mask.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let low = (code & 0xff) as u8;
     ExitCode::from(low)
@@ -221,6 +231,7 @@ fn trap_from_payload(payload: &(dyn Any + Send)) -> Option<HostTrap> {
 /// Returns the original foreign panic payload when the closure unwinds with any type other than
 /// `HostTrap`. The caller must resume it rather than silently treating an internal/host panic as
 /// program success. This catcher prints nothing and does not invoke the panic hook again.
+/// A host panic during abort reporting is foreign too: the abort payload has not yet been raised.
 pub(crate) fn run_trapped<F>(run: AssertUnwindSafe<F>) -> Result<ExitCode, Box<dyn Any + Send>>
 where
     F: FnOnce(),
