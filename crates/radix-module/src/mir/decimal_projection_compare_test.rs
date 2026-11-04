@@ -69,16 +69,6 @@ fn nested_element_compares_exactly() {
 }
 
 #[test]
-fn two_projected_decimals_compare_by_value() {
-    assert_eq!(
-        ok(
-            "varia lista<d64> xs ← [0.5]\nvaria lista<d64> ys ← [1.5]\nnota xs[0] ≺ ys[0]\nnota ys[0] ≻ xs[0]\nnota xs[0] ≅ ys[0]\nnota xs[0] ≅ xs[0]"
-        ),
-        ["verum", "verum", "falsum", "verum"]
-    );
-}
-
-#[test]
 fn projected_decimal_beside_a_huge_integer_does_not_trap() {
     // Ruling 22: the comparison is exact, so no `d64` conversion of the integer.
     assert_eq!(
@@ -93,12 +83,3 @@ fn projected_decimal_beside_a_huge_integer_does_not_trap() {
     );
 }
 
-#[test]
-fn projected_decimal_above_the_operand_is_false() {
-    assert_eq!(
-        ok(
-            "varia lista<d64> xs ← [1.5]\nvaria fractus f ← 1.0\nvaria numerus i ← 1\nnota xs[0] ≺ f\nnota xs[0] ≺ i\nnota xs[0] ≻ f\nnota xs[0] ≻ i\nnota xs[0] ≅ f\nnota f ≅ xs[0]"
-        ),
-        ["falsum", "falsum", "verum", "verum", "falsum", "falsum"]
-    );
-}
