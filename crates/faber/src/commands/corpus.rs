@@ -9,9 +9,12 @@
 //! A case's stdin and its stdout and stderr oracles live only in its input file, as
 //! `+++ text|json|jsonl|base64 stdin|stdout|stderr` sections (a package input uses its entry
 //! unit's file). A stream with no section is not fed or not compared: a case with no sections
-//! passes when it compiles and exits cleanly. There are no `.expected` sidecars, no `--expected`
-//! flag, and no file-path keys in `case.toml`; `stdout_contains`, `stderr_contains`, `exit`,
-//! `exit_nonzero` and `check_only` stay.
+//! passes when it compiles and exits cleanly. A present-but-empty `text` section is an oracle
+//! too (operator decision 2026-11-04): it expects the stream to be exactly empty at run — empty
+//! after the section whitespace rule, so whitespace-only output passes and any visible character
+//! fails — while a missing section stays unchecked. There are no `.expected` sidecars, no
+//! `--expected` flag, and no file-path keys in `case.toml`; `stdout_contains`, `stderr_contains`,
+//! `exit`, `exit_nonzero` and `check_only` stay.
 //!
 //! A suite holds two kinds of case. A directory with a `case.toml` is a case (`input`, pins and
 //! oracle options in the manifest). Any other `.fab` file under the cases directory is a

@@ -4,10 +4,16 @@
 //! lives in its input file, so a fixture is always one section of that file, read at load time.
 //! A stream the file has no section for is not fed or not compared.
 //!
+//! A present-but-empty `text` section is an oracle, not an absence (operator decision 2026-11-04):
+//! it expects the stream to be exactly empty at run — empty *after* the section whitespace rule
+//! below, so output that is nothing but trailing spaces and tabs, blank lines and line endings
+//! still passes, while any visible character fails. A missing section stays unchecked.
+//!
 //! A section golden compares by its format, the same way on both sides:
 //! - `text`: the section whitespace rule (`normalize_section_text`): CRLF reads as LF, trailing
 //!   spaces and tabs, edge blank lines and the final newline are ignored; indentation, interior
 //!   spacing, interior blank lines and every other character count. No Unicode normalization.
+//!   An empty golden means the normalized actual output must be the empty string.
 //! - `json`: one document, compared by value (`handroll::json`): key order and whitespace are
 //!   ignored, arrays keep their order, numbers compare by exact decimal value.
 //! - `jsonl`: one document per non-blank line, compared line by line by value.

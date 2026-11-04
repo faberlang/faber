@@ -668,6 +668,59 @@ fn a_missing_section_is_not_compared_whatever_the_program_prints() {
     assert_eq!(judged, ("fail", Some("stderr mismatch".to_owned())));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_empty_text_section_expects_an_exactly_empty_stream_on_both_streams() {
+    // A present-but-empty text section asserts its stream is exactly empty at run
+    // (operator decision 2026-11-04): empty AFTER the section whitespace rule, so
+    // whitespace-only output passes and any visible character fails — on either
+    // stream, independently of the other.
+    use std::os::unix::process::ExitStatusExt;
+    let mut empty = case(&[]);
+    empty.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("")),
+        stderr: Some(Fixture::text("")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let output = |stdout: &str, stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(0),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let expected = empty.expect.as_ref().expect("oracle");
+    let stdout = expected.stdout.as_ref().map(Fixture::read);
+    let stderr = expected.stderr.as_ref().map(Fixture::read);
+    // Empty streams satisfy both empty sections.
+    assert_eq!(
+        judge_pass(&empty, stdout.as_ref(), stderr.as_ref(), &output("", "")).0,
+        "pass"
+    );
+    // Whitespace-only output normalizes to empty, so it satisfies them too.
+    assert_eq!(
+        judge_pass(
+            &empty,
+            stdout.as_ref(),
+            stderr.as_ref(),
+            &output("  \r\n\n", "\t\n")
+        )
+        .0,
+        "pass"
+    );
+    // Any visible character on either stream fails that stream's section.
+    assert_eq!(
+        judge_pass(&empty, stdout.as_ref(), stderr.as_ref(), &output("x", "")),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
+    assert_eq!(
+        judge_pass(&empty, stdout.as_ref(), stderr.as_ref(), &output("", "cave")),
+        ("fail", Some("stderr mismatch".to_owned()))
+    );
+}
+
 /// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
 /// single-file case — for `load_suite` probes. Returns the tempdir holding it.
 fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {

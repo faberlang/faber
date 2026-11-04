@@ -85,6 +85,24 @@ fn section_stderr_uses_the_same_whitespace_rule_as_stdout() {
 }
 
 #[test]
+fn an_empty_text_golden_expects_an_exactly_empty_stream_on_both_streams() {
+    // Present-but-empty is an oracle, not an absence (operator decision 2026-11-04):
+    // the stream must normalize to empty under the section whitespace rule. So
+    // whitespace-only output — trailing spaces and tabs, blank lines, CRLF — passes,
+    // and any visible character on either stream fails.
+    let stdout = section("").read();
+    assert!(stdout.stdout_matches(b""));
+    assert!(stdout.stdout_matches(b"  \n\t\n\r\n"));
+    assert!(!stdout.stdout_matches(b"x"));
+    assert!(!stdout.stdout_matches(b"\nx"));
+    let stderr = section("").read();
+    assert!(stderr.stderr_matches(b""));
+    assert!(stderr.stderr_matches(b"\r\n \t \n\n"));
+    assert!(!stderr.stderr_matches(b"cave"));
+    assert!(!stderr.stderr_matches(b" \ncave"));
+}
+
+#[test]
 fn stdin_text_has_one_final_newline_or_is_empty() {
     assert_eq!(
         normalize_section_stdin("10\r\nforty  \n32\n\n\n"),
