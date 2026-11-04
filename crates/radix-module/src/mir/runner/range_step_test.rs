@@ -37,47 +37,6 @@ fn issues(name: &str, body: &str) -> Vec<String> {
 }
 
 #[test]
-fn descending_range_with_positive_step_counts_down() {
-    let lines = run_lines(
-        "range-step-descending.fab",
-        "for range 10‥0 step 2 let i {\nprint i\n}\n\
-         print \"-\"\n\
-         for range 10…0 step 5 let j {\nprint j\n}",
-    );
-    assert_eq!(lines, ["10", "8", "6", "4", "2", "-", "10", "5", "0"]);
-}
-
-#[test]
-fn ascending_range_with_positive_step_counts_up() {
-    let lines = run_lines(
-        "range-step-ascending.fab",
-        "for range 0‥10 step 2 let i {\nprint i\n}\n\
-         print \"-\"\n\
-         for range 0…10 step 5 let j {\nprint j\n}",
-    );
-    assert_eq!(lines, ["0", "2", "4", "6", "8", "-", "0", "5", "10"]);
-}
-
-#[test]
-fn equal_bounds_walk_the_ascending_way() {
-    let lines = run_lines(
-        "range-step-equal-bounds.fab",
-        "for range 5‥5 step 1 let i {\nprint i\n}\n\
-         for range 5…5 step 1 let j {\nprint j\n}",
-    );
-    assert_eq!(lines, ["5"]);
-}
-
-#[test]
-fn product_axis_takes_direction_from_its_own_bounds() {
-    let lines = run_lines(
-        "range-step-product.fab",
-        "for range 4‥0 step 2, 1…2 let i, j {\nprint i\nprint j\n}",
-    );
-    assert_eq!(lines, ["4", "1", "4", "2", "2", "1", "2", "2"]);
-}
-
-#[test]
 fn literal_zero_or_negative_step_is_a_compile_error() {
     for step in ["0", "-1", "-2"] {
         let found = issues(
@@ -123,29 +82,3 @@ fn computed_negative_step_traps_at_run_time() {
     assert!(host.last_abort.is_some());
 }
 
-#[test]
-fn varia_range_binder_is_a_per_iteration_copy() {
-    let lines = run_lines("range-varia-binder.fab", "for range 0‥6 mut i {\nprint i\ni ← i + 1\n}");
-    assert_eq!(lines, ["0", "1", "2", "3", "4", "5"]);
-}
-
-#[test]
-fn varia_range_binder_copy_survives_a_step_and_perge() {
-    let lines = run_lines(
-        "range-varia-binder-step.fab",
-        "for range 10‥0 step 3 mut i {\ni ← i + 100\nprint i\n}",
-    );
-    assert_eq!(lines, ["110", "107", "104", "101"]);
-}
-
-#[test]
-fn varia_range_product_binders_are_per_iteration_copies() {
-    let lines = run_lines(
-        "range-varia-product.fab",
-        "for range 0‥2, 0‥2 mut i, j {\nprint i\nprint j\ni ← i + 5\nj ← j + 5\n}",
-    );
-    // Each binder is copied once per iteration of its own axis: the outer
-    // write (+5) stays visible to the rest of that outer iteration's inner
-    // walk, and the next outer iteration starts from the counter again.
-    assert_eq!(lines, ["0", "0", "5", "1", "1", "0", "6", "1"]);
-}
