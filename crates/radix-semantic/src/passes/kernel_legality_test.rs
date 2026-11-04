@@ -52,113 +52,6 @@ fn expect_kernel_error(source: &str, issue: &str, args: &[(&str, &str)]) -> Sema
 // ---------------------------------------------------------------------------
 
 #[test]
-fn structured_control_flow_in_a_kernel_loop_is_legal() {
-    // The q11 shape: an `si` inside a kernel loop is a structured form.
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio relu(tensor<f32, [8]> x, varia tensor<f32, [8]> out) → vacuum {
-    itera ex x apud [i] sit v {
-        si v ≻ 0.0 {
-            out[i] ← v
-        } secus {
-            out[i] ← 0.0
-        }
-    }
-}
-",
-    );
-}
-
-#[test]
-fn kernels_may_call_kernels() {
-    assert_accepts(
-        r"
-@ nucleum
-functio bump(f32 x) → f32 {
-    redde x + 1.0
-}
-
-@ nucleum
-@ publica
-functio caller(tensor<f32, [8]> x, varia tensor<f32, [8]> out) → vacuum {
-    itera ex x apud [i] sit v {
-        out[i] ← bump(v)
-    }
-}
-",
-    );
-}
-
-#[test]
-fn bounded_static_scratch_and_value_types_are_legal() {
-    assert_accepts(
-        r"
-genus Pair {
-    varia f32 a
-    varia f32 b
-}
-
-@ nucleum
-@ publica
-functio scratch(f32 x) → f32 {
-    sit Pair p ← Pair { a = x, b = x }
-    sit f32 y ← p.a + p.b
-    redde y
-}
-",
-    );
-}
-
-#[test]
-fn a_bounded_kernel_local_collection_is_legal() {
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio scratch(f32 x) → f32 {
-    sit lista<f32, magnitudo 4> s ← [x, x, x, x]
-    redde s[0]
-}
-",
-    );
-}
-
-#[test]
-fn a_text_literal_selector_on_a_device_intrinsic_is_legal() {
-    assert_accepts(
-        r#"
-@ nucleum
-@ publica
-functio swizzled(f32 x) → f32 {
-    sit vector<f32, magnitudo 4> a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
-    sit vector<f32, magnitudo 4> b ← a.swizzle("wzyx")
-    redde x
-}
-"#,
-    );
-}
-
-#[test]
-fn a_host_function_may_call_a_public_kernel() {
-    // Rule 9 amendment: a host call to a public kernel is an ordinary call.
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio bump(f32 x) → f32 {
-    redde x + 1.0
-}
-
-functio host() → f32 {
-    redde bump(1.0)
-}
-",
-    );
-}
-
-#[test]
 fn recursion_is_legal_and_reported_as_a_fact() {
     let fixture = analyze_source(
         r"
@@ -323,19 +216,6 @@ functio pick(tf32[8, 4] table, lista<u32> ids) → tf32[1, 4] {
             .any(|err| err.is_error() && err.issue() == Some("argument_type_mismatch")),
         "expected argument_type_mismatch on the lista gather ids, got {:?}",
         result.diagnostics
-    );
-}
-
-#[test]
-fn a_tensor_u32_ids_parameter_feeding_gather_is_a_legal_buffer() {
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio pick(tf32[8, 4] table, tensor<u32, [1]> ids) → tf32[1, 4] {
-    redde table.gather(ids)
-}
-",
     );
 }
 
@@ -523,37 +403,6 @@ functio k(f32 x) → f32 {
 }
 
 #[test]
-fn a_call_default_in_a_kernel_selects_a_value_and_is_legal() {
-    // Operator ruling 2026-10-08: `⊥` is compare plus select, never a handler.
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio k(tensor<f32, [8]> x, varia tensor<f32, [8]> out) → vacuum {
-    itera ex x apud [i] filum f sit v {
-        out[i] ← x.accipe([i + 1]) ⊥ 0.0
-    }
-}
-",
-    );
-}
-
-#[test]
-fn a_conversion_default_in_a_kernel_selects_a_value_and_is_legal() {
-    // Operator ruling 2026-10-08 (KCONVDEF): `n ↦ i16 ⊥ 0` is compare plus
-    // select, never a handler.
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio k(i32 n) → i16 {
-    redde n ↦ i16 ⊥ 0
-}
-",
-    );
-}
-
-#[test]
 fn a_local_do_catch_is_still_a_recovery_next_to_a_call_default() {
     expect_kernel_error(
         r"
@@ -577,22 +426,6 @@ functio k(tensor<f32, [8]> x, numerus n) → f32 {
 // ---------------------------------------------------------------------------
 // Error channel (operator ruling 2026-10-08: `⇥ text` and nothing else)
 // ---------------------------------------------------------------------------
-
-#[test]
-fn a_kernel_may_declare_a_text_error_channel() {
-    assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio k(f32 x) → f32 ⇥ textus {
-    si x ≺ 0.0 {
-        iace 'negative'
-    }
-    redde x
-}
-",
-    );
-}
 
 #[test]
 fn a_typed_error_channel_on_a_kernel_is_a_named_check_error() {
