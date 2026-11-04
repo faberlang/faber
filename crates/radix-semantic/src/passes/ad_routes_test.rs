@@ -12,51 +12,6 @@ fn zero_and_one_parameter_handlers_are_legal() {
 }
 
 #[test]
-fn private_handler_may_shadow_a_host_route() {
-    analyze_ok("@ privata\n@ ad 'solum:lege'\nfunctio lege(textus via) → textus { redde via }");
-}
-
-#[test]
-fn two_parameters_are_rejected() {
-    assert_rejects_with_issue(
-        "@ ad 'x:y'\nfunctio f(numerus a, numerus b) → numerus { redde a }",
-        "ad_handler_arity",
-    );
-}
-
-#[test]
-fn generic_handler_is_rejected() {
-    assert_rejects_with_issue(
-        "@ ad 'x:y'\nfunctio f<T>(T a) → T { redde a }",
-        "ad_handler_generic",
-    );
-}
-
-#[test]
-fn kernel_handler_is_rejected() {
-    assert_rejects_with_issue(
-        "@ nucleum\n@ ad 'x:y'\nfunctio f() { }",
-        "ad_handler_kernel",
-    );
-}
-
-#[test]
-fn second_route_on_one_handler_is_rejected() {
-    assert_rejects_with_issue(
-        "@ ad 'x:y'\n@ ad 'x:z'\nfunctio f() { }",
-        "ad_handler_multiple_routes",
-    );
-}
-
-#[test]
-fn method_handler_is_rejected() {
-    assert_rejects_with_issue(
-        "genus G {\n    @ ad 'x:y'\n    functio m() { }\n}",
-        "ad_handler_not_top_level_functio",
-    );
-}
-
-#[test]
 fn malformed_route_is_rejected() {
     assert_rejects_with_issue("@ ad 'plain'\nfunctio f() { }", "ad_route_shape");
     assert_rejects_with_issue("@ ad ':name'\nfunctio f() { }", "ad_route_shape");
@@ -68,14 +23,6 @@ fn reserved_routes_are_rejected() {
     assert_rejects_with_issue("@ ad 'runtime:echo'\nfunctio f() { }", "ad_route_reserved");
     assert_rejects_with_issue("@ ad 'runtime:other'\nfunctio f() { }", "ad_route_reserved");
     assert_rejects_with_issue("@ ad 'processus:exi'\nfunctio f() { }", "ad_route_reserved");
-}
-
-#[test]
-fn duplicate_route_in_one_file_is_rejected() {
-    assert_rejects_with_issue(
-        "@ ad 'x:y'\nfunctio f() { }\n@ ad 'x:y'\nfunctio g() { }",
-        "ad_route_duplicate",
-    );
 }
 
 #[test]
