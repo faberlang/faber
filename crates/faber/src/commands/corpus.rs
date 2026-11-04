@@ -24,7 +24,10 @@
 //!
 //! Target dispatch is separate from compiler target availability. `runner` executes here;
 //! feature-gated `rust`, `canonical`, `gpu`, and `clif-jit` executors live in sibling files under
-//! `corpus/`. Other names use `external.rs` and a suite recipe. `selection.rs` owns selectors and
+//! `corpus/`. Other names use `external.rs` and a recipe: the suite's `[targets.<name>]` table
+//! when it declares one, else the harness default for a standard target (`standard_targets.rs`)
+//! — targets are invocation-scoped, so a suite need not pin the target list it runs on.
+//! `selection.rs` owns selectors and
 //! domain/category validation; product compilation/execution lives in `faber_cli::package`.
 //!
 //! Loader invariants: manifest versions and known keys are checked, every selected target has a
@@ -65,6 +68,10 @@ mod selection;
 #[cfg(test)]
 #[path = "corpus/selection_test.rs"]
 mod selection_test;
+mod standard_targets;
+#[cfg(test)]
+#[path = "corpus/standard_targets_test.rs"]
+mod standard_targets_test;
 
 use crate::cli::CorpusArgs;
 use faber_cli::exit_status;
@@ -115,7 +122,9 @@ struct SuiteManifest {
     #[serde(default)]
     embedded_only: bool,
     /// The `[targets.<name>]` recipe table. Only the selected target's recipe
-    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none.
+    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none, and
+    /// a standard target the table does not name falls back to the harness
+    /// default recipe (`standard_targets.rs`), so this table is overrides only.
     #[serde(default)]
     targets: BTreeMap<String, SuiteTarget>,
     /// Named input directories (`[roots]`), which may be outside the suite. A case selects one
@@ -1089,7 +1098,8 @@ fn single_file_spec(
 /// # Errors
 ///
 /// Returns `SuiteError` before any case runs: unreadable manifest/tree/runtime resolution uses
-/// `NO_INPUT`, a missing target recipe uses `USAGE`, an unavailable embedded runtime uses
+/// `NO_INPUT`, a target with neither a suite recipe nor a harness default uses `USAGE` (as does a
+/// standard default that cannot be served here), an unavailable embedded runtime uses
 /// `UNAVAILABLE`, and invalid versions, manifests, cases, domains, or missing runtime directories
 /// use `CONFIG`. External command-template validation remains in the external executor.
 /// Unrooted input existence is deliberately not checked here.
@@ -1106,11 +1116,16 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     if suite.version != 1 {
         return Err(format!("unsupported corpus.toml version {}", suite.version).into());
     }
-    // A target the suite declares no recipe for is a bad invocation of a valid
-    // suite, found before any case is read: every other target needs a recipe.
-    // The `clif-jit` lane, like `runner`, is a built-in executor that needs no
-    // recipe — it runs each case through this faber's own JIT.
-    if !matches!(target, "runner" | "clif-jit") && !suite.targets.contains_key(target) {
+    // A target neither the suite nor the harness's standard set can serve is a
+    // bad invocation of a valid suite, found before any case is read. The
+    // built-in executors (`runner`, `clif-jit`) need no recipe; a standard
+    // target the suite declares no table for resolves to a harness default
+    // recipe later in this load (targets are invocation-scoped, not
+    // suite-scoped, so a suite need not pin the target list it runs on).
+    if !matches!(target, "runner" | "clif-jit")
+        && !suite.targets.contains_key(target)
+        && !standard_targets::has_default(target)
+    {
         return Err(SuiteError::with_status(
             exit_status::USAGE,
             format!("suite has no [targets.{target}] recipe"),
@@ -1150,16 +1165,28 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         }
     }
     selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
+    // A suite table overrides the harness default whole (no field merge); the
+    // default exists so a suite need not duplicate recipes for standard
+    // targets. `runner` and `clif-jit` stay recipe-less built-in executors.
+    let suite_recipe = suite.targets.get(target);
+    // A recipe from the harness defaults is not a suite configuration: an
+    // embedded_only suite may still substitute the embedded runtime for it.
+    let from_default = !matches!(target, "runner" | "clif-jit") && suite_recipe.is_none();
     let recipe = if matches!(target, "runner" | "clif-jit") {
         None
     } else {
-        Some(
-            suite
-                .targets
-                .get(target)
-                .ok_or_else(|| format!("suite has no [targets.{target}] recipe"))?
-                .clone(),
-        )
+        match suite_recipe {
+            Some(recipe) => Some(recipe.clone()),
+            None => match standard_targets::default_recipe(target)? {
+                Some(recipe) => Some(recipe),
+                None => {
+                    return Err(SuiteError::with_status(
+                        exit_status::USAGE,
+                        format!("suite has no [targets.{target}] recipe"),
+                    ));
+                }
+            },
+        }
     };
     let recipe = if let Some(mut recipe) = recipe {
         // The gpu lane is not recipe-driven in the external sense; its mode
@@ -1173,7 +1200,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         // compiled into this binary (a self-contained checkout): it must not
         // also name a runtime path, and the embedded one must actually exist.
         if matches!(target, "rust" | "canonical") && suite.embedded_only {
-            if recipe.runtime.is_some() {
+            if recipe.runtime.is_some() && !from_default {
                 return Err(format!(
                     "embedded_only suite must not set [targets.{target}] runtime in corpus.toml"
                 )

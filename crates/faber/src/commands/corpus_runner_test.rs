@@ -667,3 +667,79 @@ fn a_missing_section_is_not_compared_whatever_the_program_prints() {
     let judged = judge_pass(&unchecked, None, stderr.as_ref(), &output("", "noise"));
     assert_eq!(judged, ("fail", Some("stderr mismatch".to_owned())));
 }
+
+/// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
+/// single-file case — for `load_suite` probes. Returns the tempdir holding it.
+fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases = dir.path().join("cases");
+    fs::create_dir_all(&cases).expect("case directory");
+    fs::write(
+        dir.path().join("corpus.toml"),
+        format!("version = 1\ncases_dir = \"cases\"\n{manifest_extra}"),
+    )
+    .expect("write suite manifest");
+    fs::write(cases.join("probe.fab"), "main {\n}\n").expect("write case");
+    dir
+}
+
+#[test]
+fn a_suite_without_target_tables_serves_every_standard_target() {
+    // Targets are invocation-scoped: `go` resolves without a `[targets.go]`
+    // table, through the harness default recipe, and its runtime is the
+    // build checkout's (this test binary was built from one).
+    let suite = targetless_suite("");
+    let loaded = super::load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("go resolves by default: {error}"));
+    let recipe = loaded.recipe.expect("go is recipe-driven");
+    assert_eq!(recipe.emit.as_deref(), Some("go"));
+    assert_eq!(recipe.extension.as_deref(), Some("go"));
+    let runtime = recipe.runtime.expect("default go runtime");
+    assert!(runtime.is_dir(), "runtime exists: {}", runtime.display());
+    assert!(
+        runtime.ends_with("runtime/go"),
+        "checkout runtime, not a suite path: {}",
+        runtime.display()
+    );
+    assert!(recipe.files.contains_key(&PathBuf::from("go.mod")));
+    assert_eq!(loaded.cases.len(), 1);
+    assert_eq!(loaded.cases[0].id, "probe.fab");
+
+    // The Rust lanes resolve their runtime the same way, and the built-in
+    // executors stay recipe-less.
+    let loaded = super::load_suite(suite.path(), "rust")
+        .unwrap_or_else(|error| panic!("rust resolves by default: {error}"));
+    let runtime = loaded
+        .recipe
+        .as_ref()
+        .and_then(|recipe| recipe.runtime.as_deref())
+        .expect("default rust runtime");
+    assert!(runtime.join("Cargo.toml").is_file());
+    let loaded = super::load_suite(suite.path(), "runner")
+        .unwrap_or_else(|error| panic!("runner always loads: {error}"));
+    assert!(loaded.recipe.is_none());
+
+    // A name with neither a suite table nor a harness default is still usage.
+    let Err(error) = super::load_suite(suite.path(), "native") else {
+        panic!("non-standard target refused");
+    };
+    assert!(error.message.contains("no [targets.native] recipe"));
+}
+
+#[test]
+fn a_suite_target_table_overrides_the_harness_default_whole() {
+    // The suite's `[targets.go]` wins outright: its commands run, and the
+    // default's go.mod staging does not leak in.
+    let suite = targetless_suite(
+        "\n[targets.go]\nemit = \"go\"\nextension = \"go\"\nbuild = [\"true\"]\nrun = [\"true\"]\n",
+    );
+    let loaded = super::load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("suite table loads: {error}"));
+    let recipe = loaded.recipe.expect("go recipe");
+    assert_eq!(recipe.build, ["true".to_owned()]);
+    assert_eq!(recipe.run, ["true".to_owned()]);
+    assert!(
+        recipe.files.is_empty(),
+        "no default file merged over the table"
+    );
+}
