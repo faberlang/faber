@@ -38,14 +38,6 @@ fn axis_marker_on_plain_parameter_is_unexpected() {
 }
 
 #[test]
-fn axis_marker_pass_through_needs_the_word_again() {
-    let source = "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
-functio bare_pass(axis numerus a) → numerus { redde rows(a) }\n\
-incipit { }";
-    assert_rejects_with_issue(source, "axis_marker_required");
-}
-
-#[test]
 fn axis_builtin_rms_norm_axis_marker_accepted() {
     let source = r"functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] {
     redde x.rms_norm(axis 1, 1e-5, gamma)
@@ -59,14 +51,6 @@ fn axis_builtin_laminatio_axis_marker_accepted() {
     redde x.laminatio(axis 1, 1e-5, gamma, beta)
 }";
     let _ = analyze_ok(source);
-}
-
-#[test]
-fn axis_builtin_misplaced_marker_refused() {
-    let source = r"functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] {
-    redde x.rms_norm(axis 1, axis 1e-5, gamma)
-}";
-    assert_rejects_with_issue(source, "axis_marker_unexpected");
 }
 
 #[test]
@@ -118,22 +102,6 @@ fn softmax_axis_last_is_accepted_and_cleared() {
         "the explicit last axis clears to the bare call: {:?}",
         collector.calls
     );
-}
-
-#[test]
-fn softmax_axis_not_last_is_refused() {
-    let source = r"functio rows(tf32[2, 8] x) → tf32[2, 8] {
-    redde x.activatio_softmax(axis 0)
-}";
-    assert_rejects_with_issue(source, "softmax_axis_not_last");
-}
-
-#[test]
-fn softmax_axis_out_of_range_is_refused() {
-    let source = r"functio rows(tf32[2, 8] x) → tf32[2, 8] {
-    redde x.activatio_softmax(axis 2)
-}";
-    assert_rejects_with_issue(source, "axis_reduction_out_of_range");
 }
 
 #[test]

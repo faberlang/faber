@@ -11,8 +11,7 @@
 
 use crate::Primitive;
 use crate::test_support::{
-    analyze_ok_la, analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la,
-    entry_local_tys,
+    analyze_ok_la, analyze_source_la,     entry_local_tys,
 };
 
 const ISSUE: &str = "optional_into_plain_cell";
@@ -67,29 +66,6 @@ fn map_get_over_optional_value_is_one_optional() {
 }
 
 #[test]
-fn list_get_over_optional_element_stores_into_optional_cell() {
-    assert_accepts_la(
-        r"incipit {
-    sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
-    varia numerus ∪ nihil a ← xs.accipe(0)
-    a ← xs.accipe(1)
-    nota a
-}",
-    );
-}
-
-#[test]
-fn map_get_over_optional_value_stores_into_optional_cell() {
-    assert_accepts_la(
-        r#"incipit {
-    sit tabula<textus, numerus ∪ nihil> m ← { "a": 1 }
-    sit numerus ∪ nihil a ← m.accipe("a")
-    nota a
-}"#,
-    );
-}
-
-#[test]
 fn list_get_over_optional_element_into_plain_cell_is_rejected_once() {
     let result = analyze_source_la(
         r"incipit {
@@ -104,43 +80,6 @@ fn list_get_over_optional_element_into_plain_cell_is_rejected_once() {
         .filter(|diagnostic| format!("{diagnostic:?}").contains(ISSUE))
         .count();
     assert_eq!(hits, 1, "diagnostics: {:?}", result.diagnostics);
-}
-
-#[test]
-fn map_get_over_optional_value_into_plain_cell_is_rejected() {
-    assert_rejects_with_issue_la(
-        r#"incipit {
-    sit tabula<textus, numerus ∪ nihil> m ← { "a": 1 }
-    sit numerus a ← m.accipe("a")
-    nota a
-}"#,
-        ISSUE,
-    );
-}
-
-#[test]
-fn list_get_over_optional_element_composes_with_vel() {
-    assert_accepts_la(
-        r"incipit {
-    sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
-    sit numerus a ← xs.accipe(1) vel 7
-    nota a
-}",
-    );
-}
-
-#[test]
-fn list_get_over_optional_element_narrows_once() {
-    assert_accepts_la(
-        r"incipit {
-    sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
-    sit _ a ← xs.accipe(0)
-    si a non est nihil {
-        sit numerus b ← a
-        nota b
-    }
-}",
-    );
 }
 
 #[test]

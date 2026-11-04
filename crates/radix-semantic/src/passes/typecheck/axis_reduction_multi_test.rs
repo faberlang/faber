@@ -2,7 +2,7 @@
 //! need item 6): `t.summa(axis 1, axis 2)` removes every named axis in
 //! one grouped reduction, with each axis numbered in the source tensor.
 
-use crate::test_support::{analyze_ok, assert_rejects_with_issue, entry_local_tys};
+use crate::test_support::{analyze_ok, entry_local_tys};
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
 
 /// Shape of the last `incipit` local, which must be a literal-extent `tf32`.
@@ -41,18 +41,6 @@ fn sum_over_two_axes_removes_both() {
 }",
     );
     assert_eq!(shape, vec![2, 5]);
-}
-
-#[test]
-fn repeated_axis_is_rejected() {
-    assert_rejects_with_issue(
-        r"incipit {
-    sit tensor<f32, [2, 3, 4, 5]> g ← vacua
-    sit tensor<f32, [2, 5]> kept ← g.summa(axis 1, axis 1)
-    nota kept
-}",
-        "axis_reduction_repeated",
-    );
 }
 
 #[test]

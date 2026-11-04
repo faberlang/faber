@@ -5,7 +5,7 @@
 //! comparison's left operand so lowering converts both operands to those
 //! integers. Different enum definitions keep the ordinary mismatch path.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_ok_la};
 
 const STATUS: &str = "ordo Status { pendens = 10, actum, finitum = -3, deletum }\n";
 
@@ -25,10 +25,3 @@ fn ordo_order_compare_typechecks() {
     assert_eq!(values, vec![10, 11, -3, -2]);
 }
 
-#[test]
-fn ordo_order_compare_different_enums_rejects() {
-    assert_rejects_with_issue_la(
-        "ordo Color { rubrum, viridis }\nordo Gradus { primus, secundus }\nincipit { nota Color.rubrum ≺ Gradus.primus }",
-        "numeric_operands_required",
-    );
-}

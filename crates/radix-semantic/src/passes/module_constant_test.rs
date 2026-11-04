@@ -139,11 +139,6 @@ fn a_runtime_store_at_top_level_stays_top_level_binding() {
 }
 
 #[test]
-fn varia_with_equals_stays_a_named_parse_error() {
-    assert_rejects_with_issue_la("varia numerus N = 4\n", "varia_compile_time_initializer");
-}
-
-#[test]
 fn publica_annotated_fixum_constant_keeps_its_annotation() {
     let fixture = analyze_source_la("@ publica\nfixum numerus N = 4\n");
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);

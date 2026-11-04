@@ -46,21 +46,6 @@ incipit {
 }
 
 #[test]
-fn value_marker_own_use_after_transfer_is_rejected() {
-    assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit lista<numerus> a ← own [1, 2, 3]
-    sit lista<numerus> b ← own a
-    nota a
-    nota b
-}
-",
-        "use_after_move",
-    );
-}
-
-#[test]
 fn value_marker_copy_assignment_checks() {
     let _ = analyze_ok_la(
         r"

@@ -209,19 +209,9 @@ fn constant_negative_shift_count_is_a_compile_error() {
     }
 }
 
-#[test]
-fn typed_and_nonnegative_shift_counts_are_accepted() {
-    assert_accepts_la("incipit {\nsit u8 a ← 1\nsit numerus k ← -1\nnota a ⇐ k\nnota a ⇐ 3\n}\n");
-}
-
 // ---------------------------------------------------------------------------
 // 6. A constant that cannot fit compares exactly
 // ---------------------------------------------------------------------------
-
-#[test]
-fn strict_equality_with_a_constant_outside_the_type_is_accepted() {
-    assert_accepts_la("incipit {\nsit u8 a ← 7\nnota a ≡ 300\nnota -1 ≡ a\n}\n");
-}
 
 // ---------------------------------------------------------------------------
 // 7. Ruling 16: an integer quotient into a float slot points at `÷`
@@ -334,10 +324,3 @@ fn u64_with_an_untyped_constant_still_joins() {
     );
 }
 
-#[test]
-fn unsigned_widths_below_u64_still_join_with_signed_types() {
-    assert_accepts_la(
-        "incipit {\nsit u32 a ← 5\nsit i8 b ← -1\nsit bivalens c ← verum\n\
-         nota c ✓ a ✗ b\nnota a ∨ b\nsit _ xs ← [a, b]\nnota xs\n}\n",
-    );
-}

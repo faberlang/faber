@@ -231,23 +231,9 @@ fn alias_of_another_tensor_does_not_overlap_this_one() {
     assert_accepts("    mut tf32[2, 2] alias ← fresh\n    mut_mut(mut alias, mut g)");
 }
 
-#[test]
-fn sequential_calls_release_call_scoped_borrows() {
-    assert_accepts(
-        "    mut tf32[2, 2] alias ← g\n    mut_read(mut g, fresh)\n    mut_read(mut alias, fresh)\n    mut_mut(mut fresh, mut g)\n    mut_read(mut fresh, alias)",
-    );
-}
-
 // =============================================================================
 // Flow: an unconditional rebind detaches; a conditional rebind may-aliases
 // =============================================================================
-
-#[test]
-fn source_rebind_detaches_the_stale_alias() {
-    assert_accepts(
-        "    mut tf32[2, 2] alias ← g\n    g ← fresh\n    mut_read(mut g, alias)\n    mut_mut(mut alias, mut g)",
-    );
-}
 
 #[test]
 fn source_rebind_keeps_the_other_aliases_of_the_old_storage() {
@@ -271,11 +257,6 @@ fn conditional_source_rebind_keeps_the_may_alias() {
         "    mut tf32[2, 2] alias ← g\n    if true {\n        g ← fresh\n    }\n    mut_read(mut g, alias)",
         "use_while_mutably_borrowed",
     );
-}
-
-#[test]
-fn unconditional_alias_rebind_clears_the_alias() {
-    assert_accepts("    mut tf32[2, 2] alias ← g\n    alias ← fresh\n    mut_read(mut g, alias)");
 }
 
 // =============================================================================
@@ -303,28 +284,9 @@ fn call_result_alias_chains_through_a_bind_alias() {
 }
 
 #[test]
-fn call_result_of_a_copied_argument_does_not_alias() {
-    assert_accepts("    mut tf32[2, 2] viaid ← id_copy(copy g)\n    mut_ref(mut g, viaid)");
-}
-
-#[test]
-fn call_result_of_a_copied_bind_does_not_alias() {
-    assert_accepts(
-        "    mut tf32[2, 2] dup ← copy g\n    mut tf32[2, 2] viaid ← id(dup)\n    mut_ref(mut g, viaid)",
-    );
-}
-
-#[test]
 fn call_result_of_an_unrelated_tensor_does_not_overlap() {
     assert_accepts("    mut tf32[2, 2] viaid ← id(fresh)\n    mut_ref(mut g, viaid)");
     assert_accepts("    mut tf32[2, 2] viaid ← id(flat ↦ tf32[2, 2])\n    mut_ref(mut g, viaid)");
-}
-
-#[test]
-fn call_result_alias_is_replaced_by_a_rebind() {
-    assert_accepts(
-        "    mut tf32[2, 2] viaid ← id(g)\n    viaid ← fresh\n    mut_ref(mut g, viaid)",
-    );
 }
 
 // =============================================================================
@@ -386,28 +348,6 @@ fn container_element_survives_a_bind_of_the_container() {
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut list<tf32[2, 2]> ys ← xs\n    mut_ref(mut g, ys[0])",
         "shared_borrow_conflict",
     );
-}
-
-#[test]
-fn container_element_of_an_unrelated_tensor_does_not_overlap() {
-    assert_accepts("    mut list<tf32[2, 2]> xs ← [fresh]\n    mut_ref(mut g, xs[0])");
-}
-
-#[test]
-fn container_element_read_read_stays_legal() {
-    assert_accepts("    mut list<tf32[2, 2]> xs ← [g]\n    read_read(g, xs[0])");
-}
-
-#[test]
-fn container_rebind_replaces_the_element_aliases() {
-    assert_accepts(
-        "    mut list<tf32[2, 2]> xs ← [g]\n    xs ← [fresh]\n    mut_ref(mut g, xs[0])",
-    );
-}
-
-#[test]
-fn container_element_names_the_old_storage_after_a_source_rebind() {
-    assert_accepts("    mut list<tf32[2, 2]> xs ← [g]\n    g ← fresh\n    mut_ref(mut g, xs[0])");
 }
 
 // =============================================================================

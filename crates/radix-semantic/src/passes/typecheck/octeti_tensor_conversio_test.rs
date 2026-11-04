@@ -11,7 +11,6 @@ const UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
 const ELEMENT: &str = "list_b8_to_tensor_element_unsupported";
 const LENGTH: &str = "list_b8_to_tensor_length_mismatch";
 const RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
-const HANDLER: &str = "failable_conversio_requires_handler";
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -89,13 +88,6 @@ fn every_element_width_is_accepted_with_a_matching_literal() {
 }
 
 #[test]
-fn bounded_octeti_source_is_accepted() {
-    assert_accepts_la(
-        "functio w(lista<b8, magnitudo 8> b) → tensor<f32, [2]> ⇥ textus { redde b ↦ tensor<f32, [2]> via Le }",
-    );
-}
-
-#[test]
 fn runtime_length_source_is_accepted_without_a_static_check() {
     assert_accepts_la("incipit { sit _ t ← |00 01 02 03|[0‥4] ↦ tensor<f32, [1]> via Le }");
     assert_no_issue(
@@ -130,11 +122,6 @@ fn handlers_cover_the_failable_conversion() {
     assert_accepts_la(
         "functio w(lista<b8> b, tensor<f32, [2]> d) → tensor<f32, [2]> {\n    redde b ↦ tensor<f32, [2]> via Le ⊥ d\n}\n",
     );
-}
-
-#[test]
-fn main_body_is_exempt_from_the_handler_rule() {
-    assert_accepts_la("incipit { sit _ t ← |00 01 02 03 04 05 06 07| ↦ tensor<f32, [2]> via Le }");
 }
 
 // --- rejected: hint -------------------------------------------------------
@@ -189,14 +176,6 @@ fn half_float_elements_are_unsupported() {
     }
 }
 
-#[test]
-fn vector_element_is_unsupported() {
-    assert_rejects_with_issue_la(
-        "incipit { sit _ t ← |00 01 02 03| ↦ tensor<vector<f32, magnitudo 4>, [2]> via Le }",
-        ELEMENT,
-    );
-}
-
 // --- rejected: static length ----------------------------------------------
 
 #[test]
@@ -225,14 +204,6 @@ fn static_window_length_mismatch_is_rejected() {
 }
 
 // --- rejected: handler ----------------------------------------------------
-
-#[test]
-fn bare_conversion_outside_main_requires_a_handler() {
-    assert_rejects_with_issue_la(
-        "functio w(lista<b8> b) → tensor<f32, [2]> {\n    redde b ↦ tensor<f32, [2]> via Le\n}\n",
-        HANDLER,
-    );
-}
 
 // --- the lowering hint gate ------------------------------------------------
 

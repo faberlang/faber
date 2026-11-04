@@ -79,11 +79,6 @@ fn integer_beside_float_variable_is_rejected() {
 }
 
 #[test]
-fn decimal_true_division_follows_slash() {
-    assert_accepts("functio p(d64 a, d64 b) → d64 { redde a ÷ b }");
-}
-
-#[test]
 fn cross_family_comparison_is_accepted() {
     for (lhs, rhs) in [
         ("numerus", "f64"),

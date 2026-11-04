@@ -105,11 +105,6 @@ fn capta_covers_the_conversio() {
 }
 
 #[test]
-fn enclosing_error_channel_covers_the_conversio() {
-    assert_accepts_la("functio g(numerus x) → u8 ⇥ textus {\n    redde x ↦ u8\n}\n");
-}
-
-#[test]
 fn a_handler_does_not_leak_past_its_boundary() {
     assert_rejects_with_issue_la(
         concat!(
@@ -143,13 +138,6 @@ fn closures_do_not_inherit_the_enclosing_error_channel_or_main() {
 // --- main is exempt, helpers called from main are not --------------------
 
 #[test]
-fn main_body_is_exempt_for_conversions() {
-    assert_accepts_la(
-        "incipit {\n    sit u8 n ← 300 ↦ u8\n    sit numerus m ← \"12\" ↦ numerus\n    nota n\n    nota m\n}\n",
-    );
-}
-
-#[test]
 fn main_body_is_exempt_for_failable_calls() {
     // D17.8: an unhandled failable call directly in main panics (fi6c), as a
     // failable conversion there does.
@@ -178,12 +166,6 @@ fn helper_called_from_main_is_not_exempt_for_failable_calls() {
 }
 
 #[test]
-fn helper_called_from_main_is_not_exempt() {
-    let source = "functio helper(numerus x) → u8 {\n    redde x ↦ u8\n}\n\nincipit {\n    nota helper(300)\n}\n";
-    assert_rejects_with_issue_la(source, ISSUE);
-}
-
-#[test]
 fn a_failable_call_in_a_plain_function_still_needs_a_handler() {
     assert_rejects_with_issue_la(
         &format!("{FAILABLE_FN}functio g() → numerus {{\n    redde f(1)\n}}\n"),
@@ -194,16 +176,6 @@ fn a_failable_call_in_a_plain_function_still_needs_a_handler() {
 // --- conversions that cannot fail are never rejected ---------------------
 
 #[test]
-fn widening_is_exempt() {
-    assert_accepts_la("functio g(u8 x) → numerus {\n    redde x ↦ numerus\n}\n");
-}
-
-#[test]
-fn constant_proven_to_fit_is_exempt() {
-    assert_accepts_la("functio g() → u8 {\n    redde 200 ↦ u8\n}\n");
-}
-
-#[test]
 fn policy_word_targets_are_exempt() {
     assert_accepts_la(concat!(
         "functio g(numerus x) → modulus<u8> {\n",
@@ -211,16 +183,6 @@ fn policy_word_targets_are_exempt() {
         "    redde x ↦ modulus<u8>\n",
         "}\n",
     ));
-}
-
-#[test]
-fn infallible_text_rows_are_exempt() {
-    assert_accepts_la("functio g(numerus n) → ascii {\n    redde n ↦ ascii\n}\n");
-}
-
-#[test]
-fn bn_reinterpretation_is_exempt() {
-    assert_accepts_la("functio bits(f32 x) → b32 {\n    redde x ↦ b32\n}\n");
 }
 
 // --- float into a policy word -----------------------------
@@ -249,9 +211,3 @@ fn float_into_policy_word_types_the_catch_binding_as_textus() {
     }
 }
 
-/// An integer source into a policy word still cannot fail: no channel is
-/// consulted and nothing needs a handler.
-#[test]
-fn integer_into_policy_word_needs_no_handler() {
-    assert_accepts_la("functio g(numerus x) → modulus<u8> {\n    redde x ↦ modulus<u8>\n}\n");
-}

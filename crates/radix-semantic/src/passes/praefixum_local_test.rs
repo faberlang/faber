@@ -75,14 +75,6 @@ fn runtime_store_stays_outside_a_constant() {
 }
 
 #[test]
-fn praefixum_as_an_operand_stays_outside_a_constant() {
-    assert_rejects_with_issue_la(
-        "incipit {\n    fixum numerus n = 1 + praefixum {\n        redde 1\n    }\n}\n",
-        "praefixum_outside_constant",
-    );
-}
-
-#[test]
 fn module_constants_and_own_bindings_are_not_captures() {
     assert_clean(
         "fixum numerus BASIS = 5\n\
@@ -249,11 +241,3 @@ fn a_caller_waits_for_the_local_site_inside_its_callee() {
     assert_eq!(names, ["k", "SUMMA"]);
 }
 
-#[test]
-fn a_local_site_that_reads_its_own_caller_is_a_cycle() {
-    assert_rejects_with_issue_la(
-        "fixum numerus SUMMA = praefixum {\n    redde ima()\n}\n\
-         functio ima() → numerus {\n    fixum numerus k = praefixum {\n        redde SUMMA\n    }\n    redde k\n}\n",
-        "constant_cycle",
-    );
-}

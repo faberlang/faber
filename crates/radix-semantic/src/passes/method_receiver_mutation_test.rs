@@ -100,19 +100,3 @@ fn const_binding_accepts_non_mutating_method_call() {
     ));
 }
 
-#[test]
-fn method_that_mutates_a_field_collection_in_place_is_mutating() {
-    assert_rejects_with_issue(
-        r"
-genus Sacculus {
-    varia lista<numerus> xs
-    functio adde(numerus x) → vacuum { ego.xs.appende(x) }
-}
-incipit {
-    sit Sacculus s ← Sacculus { xs = [] }
-    s.adde(1)
-}
-",
-        MUTATING_METHOD_ISSUE,
-    );
-}

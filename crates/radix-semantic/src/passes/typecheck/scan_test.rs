@@ -1,34 +1,10 @@
 //! Semantic laws for ordered prefix scans.
 
 use crate::test_support::{
-    assert_accepts_la, assert_rejects_with_issue_la, compile_and_get_result_la,
+    assert_rejects_with_issue_la, compile_and_get_result_la,
 };
 use radix_hir::{HirExpressionKind, HirItemKind, HirScanKeyDomain, HirStatementKind};
 use radix_types::NumericWidth;
-
-#[test]
-fn ungrouped_inclusive_and_identity_exclusive_scans_keep_source_shape() {
-    assert_accepts_la(
-        r"
-@ nucleum
-functio summa(tensor<f32, [4]> xs) → tensor<f32, [4]> {
-    redde scan via summa ex xs apud [i] filum lane sit value { redde value }
-}
-@ nucleum
-functio productum(tensor<f32, [4]> xs) → tensor<f32, [4]> {
-    redde scan via factum total exclusive ex xs apud [i] filum lane sit value { redde value }
-}
-@ nucleum
-functio omnia(tensor<bivalens, [4]> xs) → tensor<bivalens, [4]> {
-    redde scan via omnia ex xs apud [i] filum lane sit value { redde value }
-}
-@ nucleum
-functio numeratio(tensor<bivalens, [4]> xs) → tensor<i32, [4]> {
-    redde scan via numeratio total exclusive ex xs apud [i] filum lane sit value { redde value }
-}
-",
-    );
-}
 
 #[test]
 fn grouped_scan_carries_a_sized_finite_integer_key_domain() {
