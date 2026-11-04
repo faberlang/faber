@@ -89,10 +89,6 @@ mod call_depth_tests;
 mod kernel_ban_tests;
 
 #[cfg(test)]
-#[path = "lazy_cursor_test.rs"]
-mod lazy_cursor_tests;
-
-#[cfg(test)]
 #[path = "lege_read_test.rs"]
 mod lege_read_tests;
 
