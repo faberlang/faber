@@ -13,7 +13,7 @@
 # the three tiny-run constants of the reduced-grid crosscheck (20 steps, a
 # 1.5 h flip with a 0.5 h core) replace the 109,185-step reference values, and
 # are the only lines that differ from the acceptance program's params. The
-# full 109,185-step profile stays with `acceptance/a2-flood`.
+# full 109,185-step profile stays with `corpus/acceptance/a2-flood`.
 
 import from "norma:math" math
 

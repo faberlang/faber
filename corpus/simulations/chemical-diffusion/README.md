@@ -7,7 +7,7 @@ complete five-point diffusion stage, with one output writer per cell.
 Run from the repository root:
 
 ```sh
-target/debug/faber run --device cpu --threads 2 corpus-simulations/chemical-diffusion -- coupled 40 0.1 medium
+target/debug/faber run --device cpu --threads 2 corpus/simulations/chemical-diffusion -- coupled 40 0.1 medium
 ```
 
 Arguments are `CASE STEPS DT SHAPE`. Defaults are `coupled 40 0.1 medium`.

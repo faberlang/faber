@@ -3,12 +3,12 @@
 
 Lineage: the donor TypeScript/WebGPU solver's kernel math (shader.ts) was
 ported to binary64 JavaScript for the reduced-grid crosscheck
-(`acceptance/a2-flood/crosscheck/ref.js`, kept with the acceptance program);
+(`corpus/acceptance/a2-flood/crosscheck/ref.js`, kept with the acceptance program);
 this is the Python port of that same binary64 reference, self-contained so
 the public simulation member carries its own oracle. It shares no code with
 the Faber package and no Faber output feeds it.
 
-It runs the corpus-size configuration of `corpus-simulations/a2-flood`: the
+It runs the corpus-size configuration of `corpus/simulations/a2-flood`: the
 synthetic 8 x 8 grid of the crosscheck recipe (ocean sloping to -200 m in the
 west, land rising in the east, one bump island), 2000 m cells, the 2 x 2 geo
 lattice copied from the real inputs, 20 adaptive steps, and the tiny-run flip

@@ -22,7 +22,7 @@ fn checksum(tf32[4] values) → f32 {
 }
 
 main {
-    let string fixture ← fs.read_file("corpus-simulations/fusion-containment/fixtures/magna-256.args") ⊥ ""
+    let string fixture ← fs.read_file("corpus/simulations/fusion-containment/fixtures/magna-256.args") ⊥ ""
     let list<string> values ← fixture.trim().split(" ")
     if values.length() ≢ 3 then panic "invalid magna-256.args fixture"
     let int particles ← values[0] ↦ int

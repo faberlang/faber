@@ -13,18 +13,18 @@ No `--device metal` or `--device cuda` route is involved.
 From the repository root, use the released Faber binary:
 
 ```sh
-faber build --target rust --release corpus-simulations/h264-encoder
+faber build --target rust --release corpus/simulations/h264-encoder
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-corpus-simulations/h264-encoder/target/release/h264-encoder \
-  corpus-simulations/h264-encoder/fixtures/translation-16x16-2.yuv \
+corpus/simulations/h264-encoder/target/release/h264-encoder \
+  corpus/simulations/h264-encoder/fixtures/translation-16x16-2.yuv \
   "$work/translation.264" "$work/reconstruction.yuv" \
   16 16 2 28 4
 cmp "$work/translation.264" \
-  corpus-simulations/h264-encoder/expected/translation-16x16-2.264
+  corpus/simulations/h264-encoder/expected/translation-16x16-2.264
 cmp "$work/reconstruction.yuv" \
-  corpus-simulations/h264-encoder/expected/translation-16x16-2-reconstruction.yuv
+  corpus/simulations/h264-encoder/expected/translation-16x16-2-reconstruction.yuv
 ```
 
 The checked-in fixture is a deterministic synthetic 16×16 YUV420 clip with two
@@ -41,8 +41,8 @@ it is not a substitute for running the encoder shown above. Run from the
 repository root:
 
 ```sh
-target/debug/faber run --device reference corpus-simulations/h264-encoder/smoke
-target/debug/faber run --device cpu --threads 2 corpus-simulations/h264-encoder/smoke
+target/debug/faber run --device reference corpus/simulations/h264-encoder/smoke
+target/debug/faber run --device cpu --threads 2 corpus/simulations/h264-encoder/smoke
 ```
 
 Both routes print `h264 fixture luma checksum 1140.0`.
@@ -70,13 +70,13 @@ encode FPS uses only the encoder's reported encode interval.
 | 18 | 24.90 | 25.87 | native CPU |
 
 The retained source-side receipt is
-`acceptance/h264-encoder/results/2026-10-30-cpu-scaling.json`; methodology and
-scope are in `acceptance/h264-encoder/RESULTS.md`. The small published fixture
+`corpus/acceptance/h264-encoder/results/2026-10-30-cpu-scaling.json`; methodology and
+scope are in `corpus/acceptance/h264-encoder/RESULTS.md`. The small published fixture
 was checked with FFmpeg's H.264 decoder: stream dimensions, frame count, I/P
 slices and the fixed progressive 30-fps SPS contract passed, and decoded pixels
 matched the expected reconstruction exactly. Its hash-bound checker receipt is
-`acceptance/h264-encoder/results/public-fixture-2026-10-30.json` in the full
+`corpus/acceptance/h264-encoder/results/public-fixture-2026-10-30.json` in the full
 repository. Acceptance harnesses, large benchmark data and receipts remain in
-`acceptance/` and are not exported with this package.
+`corpus/acceptance/` and are not exported with this package.
 
 See [`PROVENANCE.md`](PROVENANCE.md) for the source and fixture review.

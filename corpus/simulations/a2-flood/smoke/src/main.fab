@@ -69,13 +69,13 @@ a2-flood,final-dt-centiseconds,1731
 +++ faber
 # Route smoke for the a2-flood simulation member: the corpus-size run through
 # the package's own modules, reached over the manifest template base, so the
-# suite case, the route check and `faber run corpus-simulations/a2-flood` all
+# suite case, the route check and `faber run corpus/simulations/a2-flood` all
 # execute the same solver sources. See `../src/main.fab` for the launch graph
 # and `../reference/flood_reference.py` for the independent binary64 reference
 # the pinned golden derives from.
 #
-#   faber run --device reference corpus-simulations/a2-flood/smoke
-#   faber run --device cpu --threads 2 corpus-simulations/a2-flood/smoke
+#   faber run --device reference corpus/simulations/a2-flood/smoke
+#   faber run --device cpu --threads 2 corpus/simulations/a2-flood/smoke
 
 import from "norma:process" process
 

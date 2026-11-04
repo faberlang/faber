@@ -937,7 +937,7 @@ import from "§q1d/q1d" q1d
 
 main {
     let case_data.Case input_case ← case_data.load_case(
-        "corpus-simulations/rocket-nozzle-flow/fixtures/p89.json"
+        "corpus/simulations/rocket-nozzle-flow/fixtures/p89.json"
     )
     q1d.run_case(input_case, "", 1, "")
 }

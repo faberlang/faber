@@ -2,7 +2,7 @@
 # with phase 2, the whole decision step (`decide_prey`, `decide_pred`), as `@ kernel` lane
 # loops (`decide_prey`, `decide_pred` below). Phases 1, 3, 4, 5 and the hash stay on the host.
 #
-#   faber run --device cpu|metal corpus-simulations/swarm-decimal/device
+#   faber run --device cpu|metal corpus/simulations/swarm-decimal/device
 #
 # Every number is a d64. Each `let`/`mut`/field/element assignment below is a
 # STORE (rounded half-even to scale 8 once, trapping outside the i64 range); the

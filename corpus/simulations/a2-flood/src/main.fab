@@ -1,8 +1,8 @@
 # A2 flood solver: the corpus-size run (the launch graph).
 #
-#   faber run --device reference corpus-simulations/a2-flood
-#   faber run --device cpu --threads 2 corpus-simulations/a2-flood
-#   faber run --device metal corpus-simulations/a2-flood
+#   faber run --device reference corpus/simulations/a2-flood
+#   faber run --device cpu --threads 2 corpus/simulations/a2-flood
+#   faber run --device metal corpus/simulations/a2-flood
 #
 # The synthetic 8 x 8 grid is built on the host (no input files), the 20-step
 # solve is exactly the acceptance program's launch graph with this member's

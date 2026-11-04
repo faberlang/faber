@@ -36,7 +36,7 @@ fn oracle(cells: usize, steps: usize) -> String {
 
 fn run(device: &str, partitions: &str, cells: usize, steps: usize) -> String {
     let package =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus-product/kernel-cluster-diffusion");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/kernel-cluster-diffusion");
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     command.arg("run").arg(package).args(["--device", device]);
     if device == "cpu" {
@@ -72,7 +72,7 @@ fn scalar_oracle_matches_committed_fixture() {
     assert_eq!(
         oracle(1031, 24),
         radix::module::driver::stream_section_text(
-            include_str!("../../../corpus-product/kernel-cluster-diffusion/src/main.fab"),
+            include_str!("../../../corpus/product/kernel-cluster-diffusion/src/main.fab"),
             radix::module::driver::SectionStream::Stdout
         )
         .expect("the entry carries a +++ stdout section")

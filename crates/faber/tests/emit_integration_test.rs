@@ -46,11 +46,11 @@ fn corpus_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
 }
 
-/// Radix-authored reader-locale sample package under `corpus-product/`.
+/// Radix-authored reader-locale sample package under `corpus/product/`.
 fn reader_locale_example_root(locale: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale")
+        .join("corpus/product/reader-locale")
         .join(locale)
 }
 
@@ -671,7 +671,7 @@ fn emit_faber_target_localizes_reader_locale() {
 fn tensor_fragment_package_emit_failures_name_their_issue() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/tensor-fragment/tiny-linear");
+        .join("corpus/product/tensor-fragment/tiny-linear");
     let package = package.to_str().expect("package path");
 
     for target in ["go", "ts", "sexp"] {

@@ -168,7 +168,7 @@ fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_director
         hello_with_stdout("Salve, Munde!\n"),
     )
     .expect("write input");
-    let product_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus-product");
+    let product_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product");
     fs::write(
         suite.join("corpus.toml"),
         format!(

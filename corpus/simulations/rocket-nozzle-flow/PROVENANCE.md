@@ -12,7 +12,7 @@
   The ambient temperature, plume envelope, uniform-static initial-condition
   steady-start margins and time horizon are authored schema inputs, not NASA
   measurements. The copy exists so the public smoke does not depend on the
-  unexported `acceptance/` tree; it must stay byte-identical to the checked
+  unexported `corpus/acceptance/` tree; it must stay byte-identical to the checked
   case.
 - `smoke/` is new with this inventory entry: a small route smoke that runs
   the package's own loader, geometry builder and host solver through the
@@ -25,4 +25,4 @@
   refinement and multidimensional stages. No completed steady/horizon result,
   `result.v1`, converged multidimensional solution or GPU performance claim is
   made here. Verification drivers, oracles and receipts remain under
-  `acceptance/rocket-nozzle-flow/` and are not part of the public export.
+  `corpus/acceptance/rocket-nozzle-flow/` and are not part of the public export.

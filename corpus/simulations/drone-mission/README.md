@@ -19,19 +19,19 @@ runs a small launch of the 972-scenario grid; mode `1` runs the batched
 bisection. The small smoke can instead be used to check expected output quickly:
 
 ```sh
-faber check corpus-simulations/drone-mission
-faber run --device reference corpus-simulations/drone-mission/smoke
-faber run --device cpu --threads 2 corpus-simulations/drone-mission/smoke
+faber check corpus/simulations/drone-mission
+faber run --device reference corpus/simulations/drone-mission/smoke
+faber run --device cpu --threads 2 corpus/simulations/drone-mission/smoke
 ```
 
 For the measured sweep, repeat the same source and arguments for each route:
 
 | Route | Command |
 | --- | --- |
-| Reference | `faber run --device reference corpus-simulations/drone-mission/src/sweep.fab -- 0 1` |
-| CPU (2 workers) | `faber run --device cpu --threads 2 corpus-simulations/drone-mission/src/sweep.fab -- 0 1` |
-| Metal | `faber run --device metal corpus-simulations/drone-mission/src/sweep.fab -- 0 1` |
-| CUDA | `faber run --device cuda corpus-simulations/drone-mission/src/sweep.fab -- 0 1` |
+| Reference | `faber run --device reference corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
+| CPU (2 workers) | `faber run --device cpu --threads 2 corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
+| Metal | `faber run --device metal corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
+| CUDA | `faber run --device cuda corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
 
 The sweep uses whole-tensor kernels, so Metal and CUDA are supported by the
 released device implementation. These runs have been compared against the
@@ -47,13 +47,13 @@ device route and does not need the released binary.
 
 Median of five warm repeats for the same sweep workload (grid and 12-search
 bisection); first-launch costs are excluded. These are receipt values, not
-benchmarks from this checkout. The receipts remain in `acceptance/` and are not
+benchmarks from this checkout. The receipts remain in `corpus/acceptance/` and are not
 part of the public export.
 
 | Route | Grid | Bisection | Date and hardware | Receipt |
 | --- | ---: | ---: | --- | --- |
-| CUDA, Faber | 5.361 ms | 36.657 ms | 2026-10-28, RunPod NVIDIA RTX 4090 | `acceptance/drone-mission/receipts/bench-2026-10-28/cuda-a/receipt.md` |
-| Metal, Faber | 7.364 ms | 49.645 ms | 2026-10-30, Apple M5 Max (32 GPU cores) | `acceptance/drone-mission/receipts/bench-2026-10-30/metal/receipt.md` |
+| CUDA, Faber | 5.361 ms | 36.657 ms | 2026-10-28, RunPod NVIDIA RTX 4090 | `corpus/acceptance/drone-mission/receipts/bench-2026-10-28/cuda-a/receipt.md` |
+| Metal, Faber | 7.364 ms | 49.645 ms | 2026-10-30, Apple M5 Max (32 GPU cores) | `corpus/acceptance/drone-mission/receipts/bench-2026-10-30/metal/receipt.md` |
 
 The receipts do not preserve comparable reference or CPU timer samples, so no
 timing is stated for those routes.
@@ -61,11 +61,11 @@ timing is stated for those routes.
 ## Checks and expected output
 
 ```sh
-python3 -m unittest discover -s corpus-simulations/drone-mission/reference
-python3 corpus-simulations/drone-mission/compare.py --faber /path/to/faber --targets runner --variants package
+python3 -m unittest discover -s corpus/simulations/drone-mission/reference
+python3 corpus/simulations/drone-mission/compare.py --faber /path/to/faber --targets runner --variants package
 ```
 
 The package's `main.fab` produces the full trace, payload/range summary, and
 rule table. `compare.py` compares those sections byte for byte with the moved
 oracles. The GPU sweep driver is `sweep_compare.py`; its timing harnesses and
-receipts remain in `acceptance/drone-mission/`.
+receipts remain in `corpus/acceptance/drone-mission/`.

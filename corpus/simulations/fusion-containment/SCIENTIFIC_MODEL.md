@@ -3,7 +3,7 @@
 `src/experimentum.fab` follows monoenergetic alpha test particles in one fixed,
 analytic axisymmetric equilibrium. Sampling, field construction, interpolation,
 orbit following and impact calculation are native Latin Faber. The Python
-programs under `acceptance/fusion-containment/` independently check them.
+programs under `corpus/acceptance/fusion-containment/` independently check them.
 
 This is a specified collisionless model. It does not predict an actual device's
 confinement, plasma heating or wall power density. Published-equilibrium import,
@@ -118,8 +118,8 @@ always fails.
 From the repository root:
 
 ```sh
-python3 acceptance/fusion-containment/run_experiment.py --particles 32 --steps 1000 --field-mt 500 --output /private/tmp/fusion-alpha-proof
-python3 acceptance/fusion-containment/experiment_study.py --output /private/tmp/fusion-alpha-refinement.json
+python3 corpus/acceptance/fusion-containment/run_experiment.py --particles 32 --steps 1000 --field-mt 500 --output /private/tmp/fusion-alpha-proof
+python3 corpus/acceptance/fusion-containment/experiment_study.py --output /private/tmp/fusion-alpha-refinement.json
 ```
 
 Use a new output path. The run driver retains commands, source and binary
@@ -129,7 +129,7 @@ equal-weight source-sampling uncertainty only; they do not measure numerical
 or physical-model error.
 
 Retained evidence is in
-`acceptance/fusion-containment/receipts/scientific-2026-10-31/`. The numerical
+`corpus/acceptance/fusion-containment/receipts/scientific-2026-10-31/`. The numerical
 study separately measures timestep, spatial representation, table rounding
 and launch rounding for four fixed IDs over a common physical horizon.
 It does not establish an application-wide accuracy target or a generally

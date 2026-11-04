@@ -1,7 +1,7 @@
 # Drone mission step 3: device sweep. Each lane of `sweep_kernel.fly_scenarios`
 # flies one scenario (nominal plus motor-out mission) and judges the rules.
 #
-#   faber run --device cpu|reference|metal|cuda corpus-simulations/drone-mission/src/sweep.fab -- <mode> <reps>
+#   faber run --device cpu|reference|metal|cuda corpus/simulations/drone-mission/src/sweep.fab -- <mode> <reps>
 #
 #   mode 0  the payload x distance x aircraft grid (payload 0..16 step 0.5 at 1/2/3 km) plus
 #           the range grid (distance 0..6400 step 50 at 1/2/3 kg): 972 scenarios, one

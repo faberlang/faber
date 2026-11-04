@@ -37,15 +37,15 @@ Metal segment:
 ```sh
 cargo build -p faber
 
-target/debug/faber run --device metal corpus-simulations/rocket-nozzle-flow -- \
-  corpus-simulations/rocket-nozzle-flow/fixtures/p89.json --segment-steps 1000
+target/debug/faber run --device metal corpus/simulations/rocket-nozzle-flow -- \
+  corpus/simulations/rocket-nozzle-flow/fixtures/p89.json --segment-steps 1000
 ```
 
 The existing initial-state gas controls remain available explicitly:
 
 ```sh
-target/debug/faber run --device reference corpus-simulations/rocket-nozzle-flow -- \
-  --mode gas corpus-simulations/rocket-nozzle-flow/fixtures/p89.json
+target/debug/faber run --device reference corpus/simulations/rocket-nozzle-flow -- \
+  --mode gas corpus/simulations/rocket-nozzle-flow/fixtures/p89.json
 ```
 
 ### Repository receipt runner
@@ -56,10 +56,10 @@ The script requires Python 3.10 or newer. On the project Mac, use the Homebrew
 interpreter at `/opt/homebrew/bin/python3`.
 
 ```sh
-/opt/homebrew/bin/python3 acceptance/rocket-nozzle-flow/receipts/public-metal-case-20261031/run_case.py \
-  --case corpus-simulations/rocket-nozzle-flow/fixtures/p89.json \
+/opt/homebrew/bin/python3 corpus/acceptance/rocket-nozzle-flow/receipts/public-metal-case-20261031/run_case.py \
+  --case corpus/simulations/rocket-nozzle-flow/fixtures/p89.json \
   --segment-steps 1000 \
-  --output-dir corpus-simulations/rocket-nozzle-flow/target/nozzle-demo-run
+  --output-dir corpus/simulations/rocket-nozzle-flow/target/nozzle-demo-run
 ```
 
 After a segment receipt reports `continue_with_next_segment: true`, resume
@@ -68,11 +68,11 @@ the first segment; use the checkpoint path from the latest receipt on later
 steps.
 
 ```sh
-/opt/homebrew/bin/python3 acceptance/rocket-nozzle-flow/receipts/public-metal-case-20261031/run_case.py \
-  --case corpus-simulations/rocket-nozzle-flow/fixtures/p89.json \
+/opt/homebrew/bin/python3 corpus/acceptance/rocket-nozzle-flow/receipts/public-metal-case-20261031/run_case.py \
+  --case corpus/simulations/rocket-nozzle-flow/fixtures/p89.json \
   --segment-steps 1000 \
-  --resume corpus-simulations/rocket-nozzle-flow/target/nozzle-demo-run/segment-0001.checkpoint.json \
-  --output-dir corpus-simulations/rocket-nozzle-flow/target/nozzle-demo-run
+  --resume corpus/simulations/rocket-nozzle-flow/target/nozzle-demo-run/segment-0001.checkpoint.json \
+  --output-dir corpus/simulations/rocket-nozzle-flow/target/nozzle-demo-run
 ```
 
 Each invocation runs one segment and retains its stdout, stderr, device stats,
@@ -88,8 +88,8 @@ then checks a short SSP-RK2 horizon. The reference and multicore CPU routes
 print the same expected bytes:
 
 ```sh
-target/debug/faber run --device reference corpus-simulations/rocket-nozzle-flow/smoke
-target/debug/faber run --device cpu --threads 2 corpus-simulations/rocket-nozzle-flow/smoke
+target/debug/faber run --device reference corpus/simulations/rocket-nozzle-flow/smoke
+target/debug/faber run --device cpu --threads 2 corpus/simulations/rocket-nozzle-flow/smoke
 ```
 
 This smoke is short correctness coverage. It does not establish CPU
@@ -103,7 +103,7 @@ of its 0.1 s horizon. Pressure, Mach, mass-flow and conservation checks pass,
 but the steady residual and trailing-window criteria fail. It has not reached
 steady flow or the configured horizon; full-case scientific acceptance remains
 incomplete. The partial report is retained under the repository-only
-`acceptance/rocket-nozzle-flow/receipts/public-metal-case-20261031/`. The
+`corpus/acceptance/rocket-nozzle-flow/receipts/public-metal-case-20261031/`. The
 focused public-entry checks cover a short Metal segment, an exact 2-step plus
 resume equivalence check, and a bounded horizon classification.
 
@@ -121,5 +121,5 @@ rarefied flow. Overexpanded inviscid results must not be interpreted as a
 viscous separation prediction or a real-propellant model.
 
 Verification drivers and oracles remain under
-`acceptance/rocket-nozzle-flow/`; they are repository tooling, not part of the
+`corpus/acceptance/rocket-nozzle-flow/`; they are repository tooling, not part of the
 public package export.

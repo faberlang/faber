@@ -2,8 +2,8 @@
 
 Complete Faber workloads with small, self-contained smokes and the compact
 reference oracles used to check their outputs. Benchmark harnesses, receipts and
-larger reference data stay under `acceptance/` and are not part of the public
-export.
+larger reference data stay under `corpus/acceptance/` and are not part of the
+public export.
 
 | Simulation | Distinctive work | Routes shown |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Drone mission acceptance workload: host port of reference/drone.py.
 #
-#   faber run corpus-simulations/drone-mission
+#   faber run corpus/simulations/drone-mission
 #
 # Prints three sections, each opened by a marker line, so one run feeds all
 # three comparisons (compare.py splits them; no arguments or process leaf, so

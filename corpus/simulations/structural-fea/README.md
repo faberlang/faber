@@ -22,9 +22,9 @@ From the repository root, build the local compiler and the native host package:
 
 ```sh
 cargo build -p faber
-target/debug/faber check corpus-simulations/structural-fea --deny-warnings
-target/debug/faber build corpus-simulations/structural-fea --target rust
-corpus-simulations/structural-fea/target/debug/structural-fea
+target/debug/faber check corpus/simulations/structural-fea --deny-warnings
+target/debug/faber build corpus/simulations/structural-fea --target rust
+corpus/simulations/structural-fea/target/debug/structural-fea
 ```
 
 The default is a 1 m × 0.1 m × 0.1 m cantilever, 4×1×1 elements, E=70 GPa,
@@ -42,7 +42,7 @@ Lengths are metres, E/stress are Pa, forces are N, displacement is metres and
 energy/compliance are J. Counts are element counts. Example:
 
 ```sh
-corpus-simulations/structural-fea/target/debug/structural-fea \
+corpus/simulations/structural-fea/target/debug/structural-fea \
   beam 16 4 4 1 .1 .1 7e10 .3 0 0 -1000 1e-10 3000 > beam.csv
 ```
 
@@ -55,7 +55,7 @@ boundary work; its applied-force compliance is zero.
 For a small interpreted check, explicitly select the MIR reference route:
 
 ```sh
-target/debug/faber run corpus-simulations/structural-fea --device reference
+target/debug/faber run corpus/simulations/structural-fea --device reference
 ```
 
 The commands above run the native Rust or interpreted host F64 solver. The
@@ -105,12 +105,12 @@ element; the affine patch checks constant stress at every sample.
 
 ```sh
 uv venv target/fea-venv
-uv pip install --python target/fea-venv/bin/python -r acceptance/structural-fea/requirements.txt
+uv pip install --python target/fea-venv/bin/python -r corpus/acceptance/structural-fea/requirements.txt
 OPENBLAS_NUM_THREADS=1 target/fea-venv/bin/python -m unittest discover \
-  -s acceptance/structural-fea -p 'test_*.py'
-OPENBLAS_NUM_THREADS=1 target/fea-venv/bin/python acceptance/structural-fea/compare.py \
-  --binary corpus-simulations/structural-fea/target/debug/structural-fea \
-  --output-dir acceptance/structural-fea/receipts/gauss-first
+  -s corpus/acceptance/structural-fea -p 'test_*.py'
+OPENBLAS_NUM_THREADS=1 target/fea-venv/bin/python corpus/acceptance/structural-fea/compare.py \
+  --binary corpus/simulations/structural-fea/target/debug/structural-fea \
+  --output-dir corpus/acceptance/structural-fea/receipts/gauss-first
 ```
 
 Receipts include commands, times, input/output/source hashes, and failures.
@@ -122,9 +122,9 @@ The earlier `receipts/host-first` evidence is retained unchanged.
 To generate the optional static figure:
 
 ```sh
-target/fea-venv/bin/python acceptance/structural-fea/plot.py \
-  acceptance/structural-fea/receipts/gauss-first/beam-fine.stdout.txt \
-  acceptance/structural-fea/receipts/gauss-first/beam-fine.png
+target/fea-venv/bin/python corpus/acceptance/structural-fea/plot.py \
+  corpus/acceptance/structural-fea/receipts/gauss-first/beam-fine.stdout.txt \
+  corpus/acceptance/structural-fea/receipts/gauss-first/beam-fine.png
 ```
 
 The figure colors each cell by its maximum sampled Gauss von Mises stress and

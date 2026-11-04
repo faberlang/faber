@@ -1,7 +1,7 @@
 # Provenance and review
 
 Reviewed 2026-10-30 for publication. The Faber package and its Latin source
-files originated in this repository's `acceptance/fusion-containment/` project
+files originated in this repository's `corpus/acceptance/fusion-containment/` project
 and were moved here without duplicated copies. The Faber implementation is
 project-authored; no third-party program source or external dataset is included.
 The prescribed magnetic field and Boris integration are described in the
@@ -11,7 +11,7 @@ reproduced.
 `fixtures/magna-256.args` records the deterministic package arguments, and
 `fixtures/magna-256.expected` is the reference-route stdout from the same Faber
 source. The private Python oracle and route receipts remain under
-`acceptance/fusion-containment/`; no oracle implementation or benchmark harness
+`corpus/acceptance/fusion-containment/`; no oracle implementation or benchmark harness
 is shipped here. Receipt paths and hashes are cited in the README.
 
 The Latin package sources remain primary. `english/canonical.fab` is the

@@ -17,7 +17,7 @@ fn lege_corpus_still_checks() {
 #[test]
 fn th_th_sample_still_checks_without_locale002_advisories() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus-product/reader-locale/th-TH/src/main.fab");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/reader-locale/th-TH/src/main.fab");
     let source = std::fs::read_to_string(&path).expect("th-TH example");
     let pack_path = crate::locale::workspace_locale_pack_path("th-TH");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed th-TH pack should load");

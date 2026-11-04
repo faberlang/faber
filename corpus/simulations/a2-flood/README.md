@@ -2,9 +2,9 @@
 
 `src/` is the crust-flip regional flood solver of the GPU-reset campaign's
 second acceptance program, at **corpus size**: the same device kernels as
-`acceptance/a2-flood` (moved here unchanged), driven on a synthetic 8 x 8
+`corpus/acceptance/a2-flood` (moved here unchanged), driven on a synthetic 8 x 8
 grid for 20 adaptive steps with a 1.5 h / 0.5 h flip profile instead of the
-109,185-step data-gulf-2000 run, which stays in `acceptance/` with its real
+109,185-step data-gulf-2000 run, which stays in `corpus/acceptance/` with its real
 1227 x 1132 inputs, wall-clock ledger and receipts.
 
 ## What it simulates
@@ -39,7 +39,7 @@ run exercises all of it on every route:
 
 `smoke/` is the suite case: the same run through the package's own modules,
 reached over the manifest template base, so the suite case, the route check
-and `faber run corpus-simulations/a2-flood` execute the same solver sources.
+and `faber run corpus/simulations/a2-flood` execute the same solver sources.
 It prints the grid shape, every cell's depth quantized to whole metres, and
 the final device-chosen time step in centiseconds.
 
@@ -61,15 +61,15 @@ fast everywhere else. From the repository root:
 
 ```sh
 cargo build -p faber
-target/debug/faber check corpus-simulations/a2-flood
-target/debug/faber run --device reference corpus-simulations/a2-flood
-target/debug/faber run --device cpu --threads 2 corpus-simulations/a2-flood
+target/debug/faber check corpus/simulations/a2-flood
+target/debug/faber run --device reference corpus/simulations/a2-flood
+target/debug/faber run --device cpu --threads 2 corpus/simulations/a2-flood
 target/debug/faber corpus corpus-suites/full --target runner --case sim/a2-flood
 ```
 
 The `metal` and `cuda` device routes run the same source on a physical device;
 this member claims no device measurement (the performance campaign and its
-receipts stay in `acceptance/a2-flood`). The kernels are the acceptance
+receipts stay in `corpus/acceptance/a2-flood`). The kernels are the acceptance
 program's current forms: a `faber` older than the 2026-10-30 tree rejects
 them (the value-sharing rules changed), so check this member with a current
 build.
@@ -80,5 +80,5 @@ The solver is complete for this profile and checks clean; the corpus member
 is the seconds-scale validation and showcase configuration, not the
 performance workload. The full 109,185-step run, its reference depth field,
 its wall-clock ledger, the gap history (`GAPS.md`), the compiler rungs
-(`acceptance/a2-flood-rungs`, `acceptance/a2-flood-stencil`) and the hardware
-tests remain under `acceptance/` and are not part of the public export.
+(`corpus/acceptance/a2-flood-rungs`, `corpus/acceptance/a2-flood-stencil`) and the hardware
+tests remain under `corpus/acceptance/` and are not part of the public export.

@@ -1,15 +1,15 @@
 # Provenance and review
 
 Reviewed 2026-10-30 for publication. `faber.toml` and `src/` are the original
-project-authored Faber package, moved from `acceptance/h264-encoder/`; there is
-no duplicate shipping copy under `acceptance/`. The implementation was written
+project-authored Faber package, moved from `corpus/acceptance/h264-encoder/`; there is
+no duplicate shipping copy under `corpus/acceptance/`. The implementation was written
 for this repository and does not include copied third-party encoder code.
 Source comments and the private engineering notes cite the ITU-T H.264
 recommendation for syntax/equations, but do not reproduce its text. The package
 contains no dependency on the private acceptance benchmark tools at runtime.
 
 `fixtures/translation-16x16-2.yuv` is a deterministic synthetic test clip
-created by the repository's `acceptance/h264-encoder/common.py` fixture
+created by the repository's `corpus/acceptance/h264-encoder/common.py` fixture
 producer (`translation`, 16×16, two frames, seed 20261030). It is not captured
 or derived from third-party footage. SHA-256:
 
@@ -21,6 +21,6 @@ The expected stream and reconstruction were emitted by the Faber encoder from
 this source at QP 28 with four workers. FFmpeg independently decoded the stream;
 the stream metadata, I/P picture sequence, 30-fps SPS timing, decoded pixel
 count, and exact decoded-to-reconstruction comparison passed. The hash-bound
-receipt is retained in `acceptance/h264-encoder/results/public-fixture-2026-10-30.json`.
+receipt is retained in `corpus/acceptance/h264-encoder/results/public-fixture-2026-10-30.json`.
 Benchmark harnesses, large comparison inputs and raw receipts stay under
-`acceptance/h264-encoder/` and are not published in this directory.
+`corpus/acceptance/h264-encoder/` and are not published in this directory.

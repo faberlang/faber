@@ -1,6 +1,6 @@
 # H.264 encoder acceptance entry point.
 #
-#   faber run corpus-simulations/h264-encoder -- input.yuv output.h264 recon.yuv width height frames qp workers
+#   faber run corpus/simulations/h264-encoder -- input.yuv output.h264 recon.yuv width height frames qp workers
 #
 # Workers bound simultaneous native conversation jobs. Slices are assembled
 # in macroblock order so worker count does not change the coded stream.

@@ -24,6 +24,6 @@ their expected output. Pure single-file keyword programs live in
 ## Run
 
 ```bash
-faber run corpus-product/regio
-faber test corpus-product/proba-canary
+faber run corpus/product/regio
+faber test corpus/product/proba-canary
 ```

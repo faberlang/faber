@@ -94,7 +94,7 @@ within absolute error `2e-4` of this solution at `T=4`.
 ## Frozen comparison contract
 
 The Python standard-library reference at
-`acceptance/chemical-diffusion/reference/model.py` uses binary64 scalar lists,
+`corpus/acceptance/chemical-diffusion/reference/model.py` uses binary64 scalar lists,
 with row-major flattening. Its API is:
 
 ```python

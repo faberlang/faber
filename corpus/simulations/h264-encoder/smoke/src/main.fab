@@ -22,7 +22,7 @@ fn checksum(tf32[4] values) → f32 {
 }
 
 main {
-    let list<b8> bytes ← fs.read_bytes("corpus-simulations/h264-encoder/fixtures/translation-16x16-2.yuv") ⊥ empty
+    let list<b8> bytes ← fs.read_bytes("corpus/simulations/h264-encoder/fixtures/translation-16x16-2.yuv") ⊥ empty
     if bytes.length() ≢ 768 then panic "expected the checked 16x16 two-frame YUV420 fixture"
     let list<f32> samples ← [((bytes[0] ↦ u8) ↦ int) ↦ f32,
                              ((bytes[1] ↦ u8) ↦ int) ↦ f32,

@@ -59,8 +59,8 @@ Run the native program with the vendored input and its deterministic default
 set:
 
 ```sh
-target/debug/faber run corpus-simulations/fusion-containment/src/campus_publicus.fab \
-  --device metal -- corpus-simulations/fusion-containment/fixtures/sparc-vv/equilibrium.geqdsk
+target/debug/faber run corpus/simulations/fusion-containment/src/campus_publicus.fab \
+  --device metal -- corpus/simulations/fusion-containment/fixtures/sparc-vv/equilibrium.geqdsk
 ```
 
 The raw arguments are an input path followed by zero or more R,Z pairs. With no
@@ -90,24 +90,24 @@ of the raw stdout, stderr, and stats files. Each run requires a new output
 directory. The timestamped example below uses a fresh path:
 
 ```sh
-out="acceptance/fusion-containment/receipts/published-field-2026-10-31/native-rerun-$(date +%Y%m%d-%H%M%S)"
-python3 acceptance/fusion-containment/run_published_field.py \
+out="corpus/acceptance/fusion-containment/receipts/published-field-2026-10-31/native-rerun-$(date +%Y%m%d-%H%M%S)"
+python3 corpus/acceptance/fusion-containment/run_published_field.py \
   --output "$out"
 ```
 
 Existing output directories are refused. The root receipt, root-level raw
 artifacts, and axis, Ampere, and ASCOT diagnostics in
-[`acceptance/fusion-containment/receipts/published-field-2026-10-31/`](../../acceptance/fusion-containment/receipts/published-field-2026-10-31/)
+[`corpus/acceptance/fusion-containment/receipts/published-field-2026-10-31/`](../../corpus/acceptance/fusion-containment/receipts/published-field-2026-10-31/)
 are immutable historical eq-3.2 records. `native-final/` is also historical.
 The latest completed native field run before the axis metadata cross-check is
-[`native-tidy/`](../../acceptance/fusion-containment/receipts/published-field-2026-10-31/native-tidy/).
+[`native-tidy/`](../../corpus/acceptance/fusion-containment/receipts/published-field-2026-10-31/native-tidy/).
 Its receipt and raw artifacts describe the tidied source snapshot, including
 the document version present at that run. The subsequent 16-point CPU/Metal
 run in
-[`native-metadata/`](../../acceptance/fusion-containment/receipts/published-field-2026-10-31/native-metadata/)
+[`native-metadata/`](../../corpus/acceptance/fusion-containment/receipts/published-field-2026-10-31/native-metadata/)
 binds this revision of this document without changing the numerical method.
 The separate two-point axis metadata cross-check is retained under
-[`axis-crosscheck-2026-10-31/`](../../acceptance/fusion-containment/receipts/axis-crosscheck-2026-10-31/);
+[`axis-crosscheck-2026-10-31/`](../../corpus/acceptance/fusion-containment/receipts/axis-crosscheck-2026-10-31/);
 it does not replace the 16-point field run.
 
 ## Metadata interpretation and numerical observations
@@ -120,7 +120,7 @@ physical magnetic axis. Independent spline degrees and the project's Hermite
 interpolant place their stationary points near R=1.87559–1.87560 m; the exact
 coordinates depend on the interpolant. The distinction and cross-check
 evidence are documented in
-[`acceptance/fusion-containment/AXIS_METADATA.md`](../../acceptance/fusion-containment/AXIS_METADATA.md).
+[`corpus/acceptance/fusion-containment/AXIS_METADATA.md`](../../corpus/acceptance/fusion-containment/AXIS_METADATA.md).
 
 For this specific difference, the independent raw decoder, FreeQDSK and Faber
 agree on the parsed numeric values, and CPU/Metal agree with the rounded-node

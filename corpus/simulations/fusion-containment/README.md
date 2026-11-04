@@ -17,7 +17,7 @@ derivatives on the host, and evaluates the magnetic field on CPU or Metal.
 [`PUBLISHED_EQUILIBRIUM.md`](PUBLISHED_EQUILIBRIUM.md) records the source,
 coordinate and sign conventions, interpolation method, predeclared parity
 limits, and stored-axis discrepancy. Run
-[`acceptance/fusion-containment/run_published_field.py`](../../acceptance/fusion-containment/run_published_field.py)
+[`corpus/acceptance/fusion-containment/run_published_field.py`](../../corpus/acceptance/fusion-containment/run_published_field.py)
 for hash-bound CPU/Metal probe receipts. These checks compare two
 implementations of the same rounded-node field model; orbit accuracy and
 ASCOT benchmark claims remain future work.
@@ -33,8 +33,8 @@ For example, these runs observe the same source IDs for approximately 2.07
 microseconds at two field strengths:
 
 ```sh
-target/debug/faber run corpus-simulations/fusion-containment/src/experimentum.fab --device metal -- 32 33 50000 10000 5000 0
-target/debug/faber run corpus-simulations/fusion-containment/src/experimentum.fab --device metal -- 32 33 50000 1000 500 0
+target/debug/faber run corpus/simulations/fusion-containment/src/experimentum.fab --device metal -- 32 33 50000 10000 5000 0
+target/debug/faber run corpus/simulations/fusion-containment/src/experimentum.fab --device metal -- 32 33 50000 1000 500 0
 ```
 
 The six operands are particle count, grid size, normalized timestep in
@@ -54,14 +54,14 @@ binary64 oracle.
 ```sh
 cargo build -p faber
 
-target/debug/faber run --device reference corpus-simulations/fusion-containment/src/magna.fab -- 256 1 0
-target/debug/faber run --device cpu --threads 4 corpus-simulations/fusion-containment/src/magna.fab -- 256 1 0
-target/debug/faber run --device metal corpus-simulations/fusion-containment/src/magna.fab -- 256 1 0
+target/debug/faber run --device reference corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
+target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
+target/debug/faber run --device metal corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 
-python3 acceptance/fusion-containment/smoke_routes.py --require-metal \
-  --output acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30
-python3 acceptance/fusion-containment/run_partitions.py \
-  --output acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30
+python3 corpus/acceptance/fusion-containment/smoke_routes.py --require-metal \
+  --output corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30
+python3 corpus/acceptance/fusion-containment/run_partitions.py \
+  --output corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30
 ```
 
 `--device reference` is the plain sequential oracle route. The CPU and Metal
@@ -81,13 +81,13 @@ partition driver retained stdout, stderr, stats and a hash-bound receipt.
 
 | Route | Threads / partitions | Input | Process wall time (s) | Retained evidence |
 | --- | ---: | --- | ---: | --- |
-| `--device reference` | sequential | 256 particles | 2.960 | [release smoke receipt](../../acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
-| `--device cpu` | 4 threads | 256 particles | 1.218 | [release smoke receipt](../../acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
-| `--device metal` | 1 device | 256 particles | 0.271 | [release smoke receipt](../../acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
-| `run_partitions.py`, CPU p1 | 4 threads / 1 partition | 1,024 particles | 5.818 | [partition receipt](../../acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
-| `run_partitions.py`, CPU p2 | 4 threads / 2 partitions | 1,024 particles | 5.760 | [partition receipt](../../acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
-| `run_partitions.py`, CPU p4 | 4 threads / 4 partitions | 1,024 particles | 5.874 | [partition receipt](../../acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
-| `run_partitions.py`, Metal control | 1 device / 1 partition | 1,024 particles | 0.211 | [partition receipt](../../acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
+| `--device reference` | sequential | 256 particles | 2.960 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
+| `--device cpu` | 4 threads | 256 particles | 1.218 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
+| `--device metal` | 1 device | 256 particles | 0.271 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
+| `run_partitions.py`, CPU p1 | 4 threads / 1 partition | 1,024 particles | 5.818 | [partition receipt](../../corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
+| `run_partitions.py`, CPU p2 | 4 threads / 2 partitions | 1,024 particles | 5.760 | [partition receipt](../../corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
+| `run_partitions.py`, CPU p4 | 4 threads / 4 partitions | 1,024 particles | 5.874 | [partition receipt](../../corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
+| `run_partitions.py`, Metal control | 1 device / 1 partition | 1,024 particles | 0.211 | [partition receipt](../../corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
 
 `run_partitions.py`'s measured runs and population checks passed, but its overall
 readiness verdict remains **blocked**: the receipt does not establish physical
@@ -103,10 +103,10 @@ rendering of the canonical-momentum diagnostic, converted from
 [`english/canonical.fab`](english/canonical.fab). It is kept outside `src/` so
 the package continues to compile its Latin sources as the primary program; it
 was generated with `faber convert --from la --to en --stdout
-corpus-simulations/fusion-containment/src/canonical.fab`. The main package entry
+corpus/simulations/fusion-containment/src/canonical.fab`. The main package entry
 `src/main.fab` still cannot be converted by the current converter:
 `faber convert --from la --to en --stdout
-corpus-simulations/fusion-containment/src/main.fab` reports
+corpus/simulations/fusion-containment/src/main.fab` reports
 `SEM057.call_marker_on_read_only` at its mutable output arguments. No hand
 translation was substituted for that blocked conversion; this converter gap
 needs compiler-tooling follow-up, not a Faber language change.
@@ -119,9 +119,9 @@ the reference, CPU, and Metal routes; the full 256-particle integration remains
 covered by the commands above. Run these from the repository root:
 
 ```sh
-target/debug/faber run --device reference corpus-simulations/fusion-containment/smoke
-target/debug/faber run --device cpu --threads 4 corpus-simulations/fusion-containment/smoke
-target/debug/faber run --device metal corpus-simulations/fusion-containment/smoke
+target/debug/faber run --device reference corpus/simulations/fusion-containment/smoke
+target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/smoke
+target/debug/faber run --device metal corpus/simulations/fusion-containment/smoke
 ```
 
 All routes print `fusion fixture workload checksum 258.2`.
@@ -162,9 +162,9 @@ Ex radice repositorii:
 
 ```sh
 cargo build -p faber
-target/debug/faber check corpus-simulations/fusion-containment --device metal
-target/debug/faber run corpus-simulations/fusion-containment --device metal
-python3 acceptance/fusion-containment/run_spike.py --output /private/tmp/fusion-orbit-proof
+target/debug/faber check corpus/simulations/fusion-containment --device metal
+target/debug/faber run corpus/simulations/fusion-containment --device metal
+python3 corpus/acceptance/fusion-containment/run_spike.py --output /private/tmp/fusion-orbit-proof
 ```
 
 Via `--device metal` GPU expresse postulat. Via `--device cpu --threads 4`
@@ -174,8 +174,8 @@ Directorium exitus novum esse debet. Optio `--build` compilatorem aedificat.
 ## Experimentum maius
 
 ```sh
-target/debug/faber run corpus-simulations/fusion-containment/src/magna.fab --device metal -- 1048576 1 0
-python3 acceptance/fusion-containment/run_scale.py --output /private/tmp/fusion-orbitae-magnae
+target/debug/faber run corpus/simulations/fusion-containment/src/magna.fab --device metal -- 1048576 1 0
+python3 corpus/acceptance/fusion-containment/run_scale.py --output /private/tmp/fusion-orbitae-magnae
 ```
 
 Argumenta sunt particulae per gregem, numerus gregum, et primus numerus
@@ -196,9 +196,9 @@ independenter. Exitus et mensurae cuiusque vocationis in directorio servato sunt
 ## Eadem programma in CPU
 
 ```sh
-target/debug/faber run corpus-simulations/fusion-containment/src/magna.fab --device cpu --threads 8 -- 1024 1 0
-python3 acceptance/fusion-containment/run_scale.py --device cpu --threads 8 --particles 1024 --output /private/tmp/fusion-cpu
-python3 acceptance/fusion-containment/run_cpu.py --workers 1 2 4 8 --particles 1024 --output /private/tmp/fusion-cpu-probatio
+target/debug/faber run corpus/simulations/fusion-containment/src/magna.fab --device cpu --threads 8 -- 1024 1 0
+python3 corpus/acceptance/fusion-containment/run_scale.py --device cpu --threads 8 --particles 1024 --output /private/tmp/fusion-cpu
+python3 corpus/acceptance/fusion-containment/run_cpu.py --workers 1 2 4 8 --particles 1024 --output /private/tmp/fusion-cpu-probatio
 ```
 
 Codex Faber idem manet. `--device cpu` eligit CPU; `--threads` numerum
@@ -219,8 +219,8 @@ probatio Metal duarum partitionum logicarum ut metadata `device.runtime.span`
 reperiatur. Ex radice repositorii, post `cargo build -p faber`:
 
 ```sh
-python3 acceptance/fusion-containment/run_partitions.py \\
-  --output acceptance/fusion-containment/receipts/partition-audit-YYYY-MM-DD
+python3 corpus/acceptance/fusion-containment/run_partitions.py \\
+  --output corpus/acceptance/fusion-containment/receipts/partition-audit-YYYY-MM-DD
 ```
 
 Directorium novum continet stdout, stderr, mensuras cuiusque vocationis et
@@ -268,7 +268,7 @@ reductionem dimidiae magnitudinis) definit.
 Usus a radice repositorii; directorium exitus novum esse debet:
 
 ```sh
-python3 acceptance/fusion-containment/run_convergence.py --output /private/tmp/fusion-convergence
+python3 corpus/acceptance/fusion-containment/run_convergence.py --output /private/tmp/fusion-convergence
 ```
 
 `receipt.json` continet hashes fontium et cuiusque exitus, horizontes, errores
@@ -308,7 +308,7 @@ datus ex familia exata est), physica muri non mutatur, neque exempla
 Usus a radice repositorii; directorium exitus novum esse debet:
 
 ```sh
-python3 acceptance/fusion-containment/run_equilibrium.py --output /private/tmp/fusion-aequilibrium-proof
+python3 corpus/acceptance/fusion-containment/run_equilibrium.py --output /private/tmp/fusion-aequilibrium-proof
 ```
 
 Directorium novum retinet imperia, identitates backend, hashes fontium et

@@ -5,19 +5,19 @@
   kernels, `solver.ts` host driver) for its data-gulf-2000 crust-flip
   profile. No donor source is included; the donor is not public.
 - `src/kernels.fab` is a byte-identical copy of the acceptance program's
-  `acceptance/a2-flood/src/kernels.fab` (project-authored in this
+  `corpus/acceptance/a2-flood/src/kernels.fab` (project-authored in this
   repository). `src/params.fab` is the same module with exactly the three
   tiny-run constants of the reduced-grid crosscheck rewritten (20 steps, a
   1.5 h flip duration, a 0.5 h flip core — the change `oracle.sh` makes in
   its scratch copy); the comment block naming the corpus-size configuration
   is the only other edit. `src/grid.fab` and `src/main.fab` are new with this
   member: the synthetic grid builders reuse the crosscheck recipe
-  (`acceptance/a2-flood/crosscheck/mkgrid.py`) and the geo-lattice build of
+  (`corpus/acceptance/a2-flood/crosscheck/mkgrid.py`) and the geo-lattice build of
   the acceptance loader, and the launch graph is the acceptance program's.
 - `reference/flood_reference.py` is the independent binary64 reference the
   golden derives from: the Python port of the acceptance crosscheck's
   independent binary64 JavaScript port of the donor kernels
-  (`acceptance/a2-flood/crosscheck/ref.js`). It shares no code with the
+  (`corpus/acceptance/a2-flood/crosscheck/ref.js`). It shares no code with the
   Faber package, and no Faber output feeds it. On the corpus-size
   configuration the Python and JavaScript references agree to 7e-6 m
   (checked against the recorded reduced-grid reference values of the
@@ -33,5 +33,5 @@
   inputs they come from, not third-party data.
 - The full 109,185-step workload, its reference depth field and receipts,
   the wall-clock ledger, `GAPS.md`, the compiler rungs and the hardware
-  device tests remain under `acceptance/a2-flood*` and are not part of the
+  device tests remain under `corpus/acceptance/a2-flood*` and are not part of the
   public export. Nothing here claims a device measurement.

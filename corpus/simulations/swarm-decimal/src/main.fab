@@ -1,6 +1,6 @@
 # Swarm acceptance workload: host port of reference/swarm.py and reference/d64.py.
 #
-#   faber run corpus-simulations/swarm-decimal
+#   faber run corpus/simulations/swarm-decimal
 #
 # Every number is a d64. Each `let`/`mut`/field/element assignment below is a
 # STORE (rounded half-even to scale 8 once, trapping outside the i64 range); the

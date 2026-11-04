@@ -239,11 +239,11 @@ fn a_project_recipe_override_changes_only_its_key() {
 // corpus packages through that whole route with the real tools — not the
 // emit-only fast path and not a tool-missing early exit.
 
-/// Path of one `corpus-product` package, e.g. `contract-import`.
+/// Path of one `corpus/product` package, e.g. `contract-import`.
 fn corpus_product(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product")
+        .join("corpus/product")
         .join(name)
 }
 
