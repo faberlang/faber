@@ -271,9 +271,12 @@ pub fn without_following_annotation(trivia: &[HirTrivia]) -> &[HirTrivia] {
 ///
 /// Every render slot is preceded by the emitter's own statement/construct
 /// newline, so the first stored boundary `Newline` would double the line break
-/// and is dropped. Remaining newlines are intentional blank lines. A comment's
-/// own terminating newline is written with the comment and absorbed, so a
-/// following stored `Newline` does not add a second line break.
+/// and is dropped. Remaining newlines are intentional blank lines. A run of
+/// them before a comment collapses to one blank line, matching the statement
+/// blank-line convention; blank lines after the final comment (before the
+/// owning construct) are reproduced as written. A comment's own terminating
+/// newline is written with the comment and absorbed, so a following stored
+/// `Newline` does not add a second line break.
 ///
 /// `CommentLine` payloads exclude the `#` prefix and must use `interner` from the same source
 /// analysis. The writer adds `#` and a terminating newline at its current indentation. Pending
@@ -296,7 +299,8 @@ pub fn write_leading_trivia(trivia: &[HirTrivia], interner: &Interner, writer: &
     for item in trivia {
         match item {
             HirTrivia::CommentLine { text, .. } => {
-                for _ in 0..pending_blank_lines {
+                // A run of authored blank lines before a comment normalizes to one.
+                if pending_blank_lines > 0 {
                     writer.newline();
                 }
                 pending_blank_lines = 0;

@@ -1,6 +1,8 @@
 //! `faber format` keeps the blank lines the author wrote between statements and
 //! between top-level items, collapses a run of them to one, and writes none at
 //! the start of a block, at the start of the program, or before a closing brace.
+//! A run of blank lines before a comment also collapses to one; blank lines
+//! after the final comment of a run stay as written.
 //!
 //! These run the exact in-process canonical pipeline (`format_session` +
 //! `reemit_faber` + `formatted_source_for_write`), so they need no built binary.
@@ -269,4 +271,87 @@ incipit {
 #[test]
 fn latin_locale_keeps_authored_blank_lines_too() {
     assert_eq!(format_idempotent(LA_PROBE), LA_PROBE_FORMATTED);
+}
+
+#[test]
+fn blank_line_runs_before_comments_collapse_to_one() {
+    let source = "main {
+    let int x ← 1
+
+
+    # two blanks before this comment
+    let int y ← 2
+
+
+
+    # three blanks before this one
+    print x + y
+}
+";
+    let expected = "main {
+    let int x ← 1
+
+    # two blanks before this comment
+    let int y ← 2
+
+    # three blanks before this one
+    print x + y
+}
+";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn one_blank_before_a_comment_is_kept_and_none_stays_none() {
+    let source = "main {
+    let int x ← 1
+
+    # one blank before this comment
+    let int y ← 2
+    # no blank before this one
+    print x + y
+}
+";
+    assert_eq!(format_idempotent(source), source);
+}
+
+#[test]
+fn blank_run_before_a_block_end_comment_collapses_to_one() {
+    let source = "fn f() → int {
+    return 1
+
+
+
+    # three blanks then the closing brace
+}
+
+main {
+    print f()
+}
+";
+    let expected = "fn f() → int {
+    return 1
+
+    # three blanks then the closing brace
+}
+
+main {
+    print f()
+}
+";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn blank_lines_after_the_last_comment_stay_as_written() {
+    // Blank lines between a comment and its owning statement are the
+    // statement-blank-line domain, not the before-comment cap.
+    let source = "main {
+    # lead
+
+
+    print 1
+}
+";
+    assert_eq!(format_idempotent(source), source);
 }
