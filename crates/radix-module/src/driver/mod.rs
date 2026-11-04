@@ -63,7 +63,8 @@ pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
-    FrontmatterError, SplitFrontmatter, TextSection, TextSectionKind, normalize_section_text, split_frontmatter,
+    BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SplitFrontmatter,
+    StreamSection, normalize_section_text, split_frontmatter,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "runner")]
@@ -74,7 +75,8 @@ pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify
 pub use radix_types::KernelLowering;
 pub use session::{Config, DeviceMode, LocalePackLoader, Session, SessionMemos, WarnPolicy};
 pub use source::{
-    PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, source_load_diagnostic,
+    PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, section_warning_diagnostics,
+    source_load_diagnostic,
 };
 /// Caller-resolved target binding contracts implemented in `target_bindings`.
 pub use target_bindings::TargetBindings;
@@ -4277,6 +4279,7 @@ pub fn analyze_source_with_kernel_template_admissions(
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
     let body_byte_offset = peeled.body_byte_offset;
+    let section_warnings = section_warning_diagnostics(name, &peeled.warnings);
     // Reader-locale suggestions wait here until the analysis result is known:
     // an edit-distance guess is shown only where an error sits at its span.
     let mut locale_candidates = Vec::new();
@@ -4292,12 +4295,15 @@ pub fn analyze_source_with_kernel_template_admissions(
         Ok(mut analysis) => {
             push_filtered_locale_suggestions(&mut analysis.diagnostics, locale_candidates);
             adjust_diagnostic_lines_for_body(&mut analysis.diagnostics, source, body_byte_offset);
+            // Section warnings already carry physical lines; append them after the adjustment.
+            analysis.diagnostics.extend(section_warnings);
             Ok(analysis)
         }
         Err(mut diagnostics) => {
             push_filtered_locale_suggestions(&mut diagnostics, locale_candidates);
             note_other_locale_reading(session, name, &peeled, &mut diagnostics);
             adjust_diagnostic_lines_for_body(&mut diagnostics, source, body_byte_offset);
+            diagnostics.extend(section_warnings);
             Err(diagnostics)
         }
     }

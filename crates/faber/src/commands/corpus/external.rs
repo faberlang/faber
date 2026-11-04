@@ -1390,13 +1390,13 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
                     return ("fail", Some(format!("cannot read {name} golden: {error}")));
                 }
             };
-            let matches = if name == "stdout" {
-                golden.stdout_matches(actual)
+            let mismatch = if name == "stdout" {
+                golden.stdout_mismatch(actual)
             } else {
-                golden.stderr_matches(actual)
+                golden.stderr_mismatch(actual)
             };
-            if !matches {
-                return ("fail", Some(format!("{name} mismatch")));
+            if let Some(reason) = mismatch {
+                return ("fail", Some(reason));
             }
         }
     }

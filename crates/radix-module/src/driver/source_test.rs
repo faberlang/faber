@@ -4,7 +4,7 @@
 
 use super::{SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
 use crate::diagnostics::DiagnosticPhase;
-use crate::driver::{FrontmatterError, TextSectionKind};
+use crate::driver::{FrontmatterError, SectionStream};
 use std::path::PathBuf;
 
 #[test]
@@ -57,14 +57,14 @@ fn peeled_source_exposes_sections_and_bounded_program_offsets() {
     assert_eq!(peeled.body, "main {}\n");
     assert_eq!(peeled.body_byte_offset as usize, raw.find("main").unwrap());
     assert_eq!(peeled.sections.len(), 2);
-    assert_eq!(peeled.sections[0].kind, TextSectionKind::Stdin);
+    assert_eq!(peeled.sections[0].stream, SectionStream::Stdin);
     assert_eq!(peeled.sections[0].content, "input\n");
-    assert_eq!(peeled.sections[1].kind, TextSectionKind::Stderr);
+    assert_eq!(peeled.sections[1].stream, SectionStream::Stderr);
     assert_eq!(peeled.sections[1].content, "warning\n");
 
     let source_file = SourceFile::inline("fixture.fab", raw.to_owned()).expect("owned source");
     let stderr_range = source_file.sections[1];
-    assert_eq!(stderr_range.kind, TextSectionKind::Stderr);
+    assert_eq!(stderr_range.stream, SectionStream::Stderr);
     assert_eq!(&source_file.raw_content[stderr_range.start..stderr_range.end], "warning\n");
 }
 

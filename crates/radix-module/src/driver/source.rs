@@ -19,7 +19,9 @@
 //! positions for `u32` representability, not the length of a final line with no newline.
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
-use super::frontmatter::{FrontmatterError, TextSection, TextSectionKind, split_frontmatter};
+use super::frontmatter::{
+    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, split_frontmatter,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;
 
@@ -62,14 +64,18 @@ pub struct PeeledSource<'a> {
     /// Program start in the raw document, in bytes; zero when no prefix is peeled.
     pub body_byte_offset: u32,
     /// Validated borrowed stdin/stdout/stderr sections in their original order.
-    pub sections: Vec<TextSection<'a>>,
+    pub sections: Vec<StreamSection<'a>>,
+    /// Non-fatal section findings; see [`section_warning_diagnostics`].
+    pub warnings: Vec<SectionWarning>,
 }
 
 /// Byte range of a validated text-section payload in [`SourceFile::raw_content`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceSectionRange {
-    /// Section channel name.
-    pub kind: TextSectionKind,
+    /// How the payload is written.
+    pub format: SectionFormat,
+    /// Which stream it describes.
+    pub stream: SectionStream,
     /// Inclusive payload start in the raw file.
     pub start: usize,
     /// Exclusive payload end in the raw file.
@@ -103,6 +109,25 @@ pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic
     diagnostic
 }
 
+/// Section warnings as parse-phase `PARSE052` warning diagnostics for `file`, each with its issue,
+/// physical line and help. They never stop compilation.
+#[must_use]
+pub fn section_warning_diagnostics(file: &str, warnings: &[SectionWarning]) -> Vec<Diagnostic> {
+    warnings
+        .iter()
+        .map(|warning| {
+            let mut diagnostic = Diagnostic::warning(format!("{file}: {warning}"))
+                .with_phase(DiagnosticPhase::Parse)
+                .with_code("PARSE052")
+                .with_file(file.to_owned())
+                .with_arg("issue", warning.issue())
+                .with_help(warning.help());
+            diagnostic.line = u32::try_from(warning.line()).ok();
+            diagnostic
+        })
+        .collect()
+}
+
 /// Peel optional frontmatter from raw source without constructing a [`SourceFile`].
 ///
 /// `name` labels errors only. This performs no file or locale lookup and builds no line index.
@@ -129,6 +154,7 @@ pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>,
         frontmatter,
         body_byte_offset: split.body_byte_offset,
         sections: split.sections,
+        warnings: split.warnings,
     })
 }
 
@@ -219,7 +245,12 @@ impl SourceFile {
             .iter()
             .map(|section| {
                 let start = section.byte_offset as usize;
-                SourceSectionRange { kind: section.kind, start, end: start + section.content.len() }
+                SourceSectionRange {
+                    format: section.format,
+                    stream: section.stream,
+                    start,
+                    end: start + section.content.len(),
+                }
             })
             .collect();
         let content = peeled.body.to_owned();

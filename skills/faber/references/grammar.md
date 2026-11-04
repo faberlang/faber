@@ -65,13 +65,15 @@ Major statement families include:
 
 ## File Header and Sections
 
-A file may label parts of itself with whole-line markers `+++ <format> [<name>]` (single spaces). The driver peels them before lexing; they are not token grammar.
+A file may label parts of itself with whole-line markers `+++ <format> [<name>] [hash]` (single spaces). The driver peels them before lexing; they are not token grammar.
 
 | Marker | Section |
 | --- | --- |
 | `+++ toml` | TOML header, line 1 only |
 | `+++ faber` | the program |
-| `+++ text stdin` / `stdout` / `stderr` | input and expected output, read by `faber corpus` |
+| `+++ <format> stdin` / `stdout` / `stderr` | input and expected output, read by `faber corpus` |
+
+Stream formats: `text` (whitespace rule below), `json` (one document, compared by value: key order ignored, numbers by exact decimal), `jsonl` (one document per non-blank line), `base64` (exact bytes, MIME-wrapped at 76 characters, marker ends `sha256:<hex of decoded bytes>`). A missing or wrong digest is `PARSE052 base64_hash_missing` / `base64_hash_mismatch`, and its help prints the right digest. Over 64 KiB decoded, or lines over 76 characters, is a `PARSE052` warning. Use `base64` when a test must see exact bytes (trailing spaces, no final newline).
 
 - No markers: the whole file is the program (most files).
 - Code before the first marker is the program; sections may follow it.
@@ -79,7 +81,7 @@ A file may label parts of itself with whole-line markers `+++ <format> [<name>]`
 - The legacy bare pair `+++` … `+++` on line 1 is exactly `+++ toml` … `+++ faber` and stays valid. A bare `+++` anywhere else is an error, including after `+++ toml` (close it with `+++ faber`).
 - Any other line starting with `+++` is `PARSE052` with a named issue (`malformed_section_marker`, `unknown_section_format`, `duplicate_section`, `toml_not_first_line`, `missing_faber_section`, `empty_faber_section`, …). A multi-line string line starting with `+++` splits the file too: build it with a template hole.
 - `check`/`run`/`build` compile the program only; `format` rewrites the program only and keeps the other sections byte for byte, in order. Programs cannot read sections.
-- `faber corpus` feeds `text stdin` (normalized, then closed) and compares `text stdout`/`text stderr`, ignoring trailing spaces, edge blank lines, CRLF and the final newline on both sides. A stream given both as a section and as a sidecar, `case.toml` key or `--expected` is an error.
+- `faber corpus` feeds a stdin section (text formats normalized, `base64` byte for byte, then closed) and compares stdout/stderr sections by format; `text` ignores trailing spaces, edge blank lines, CRLF and the final newline on both sides, and output that is not valid JSON against `json`/`jsonl` is its own failure. One stream has one section, whatever its format; a stream given both as a section and as a sidecar, `case.toml` key or `--expected` is an error.
 
 ```fab
 +++

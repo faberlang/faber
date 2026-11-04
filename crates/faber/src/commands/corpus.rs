@@ -1874,27 +1874,30 @@ fn judge_output_expectations(
     expected_stdout: Option<&Golden>,
     expected_stderr: Option<&Golden>,
     output: &Output,
-) -> Option<&'static str> {
-    if expected_stdout.is_some_and(|golden| !golden.stdout_matches(&output.stdout)) {
-        Some("stdout mismatch")
-    } else if expected.stderr.is_some()
-        && !expected_stderr.map_or(output.stderr.is_empty(), |golden| {
-            golden.stderr_matches(&output.stderr)
-        })
+) -> Option<String> {
+    if let Some(reason) = expected_stdout.and_then(|golden| golden.stdout_mismatch(&output.stdout))
     {
-        Some("stderr mismatch")
+        return Some(reason);
+    }
+    let stderr_reason = match expected_stderr {
+        Some(golden) => golden.stderr_mismatch(&output.stderr),
+        None => (expected.stderr.is_some() && !output.stderr.is_empty())
+            .then(|| "stderr mismatch".to_owned()),
+    };
+    if stderr_reason.is_some() {
+        stderr_reason
     } else if expected
         .stdout_contains
         .as_ref()
         .is_some_and(|fragment| !String::from_utf8_lossy(&output.stdout).contains(fragment))
     {
-        Some("stdout diagnostic mismatch")
+        Some("stdout diagnostic mismatch".to_owned())
     } else if expected
         .stderr_contains
         .as_ref()
         .is_some_and(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
     {
-        Some("stderr diagnostic mismatch")
+        Some("stderr diagnostic mismatch".to_owned())
     } else {
         None
     }
@@ -1925,7 +1928,7 @@ fn judge_pass(
     } else if let Some(reason) =
         judge_output_expectations(expected, expected_stdout, expected_stderr, output)
     {
-        ("fail", Some(reason.to_owned()))
+        ("fail", Some(reason))
     } else {
         ("pass", None)
     }
@@ -2084,7 +2087,7 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
             if let Some(reason) =
                 judge_output_expectations(expected, stdout.as_ref(), stderr.as_ref(), output)
             {
-                return Some(("fail", Some(reason.to_owned())));
+                return Some(("fail", Some(reason)));
             }
             Some(("expected-fail", None))
         }

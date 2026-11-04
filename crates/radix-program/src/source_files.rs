@@ -41,7 +41,8 @@ pub const MAX_PACKAGE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{
-    Config, FileFrontmatter, peel_raw_source, source_load_diagnostic, source_reads_as_other_locale,
+    Config, FileFrontmatter, peel_raw_source, section_warning_diagnostics, source_load_diagnostic,
+    source_reads_as_other_locale,
 };
 use radix_module::lexer::Interner;
 use radix_module::syntax::Program;
@@ -334,6 +335,8 @@ pub fn load_package_source(
             return None;
         }
     };
+    // Section warnings carry physical lines, so they go in before the body-relative adjustment range.
+    diagnostics.extend(section_warning_diagnostics(&display_name, &peeled.warnings));
     if let Some(manifest) = manifest
         && let Some(diagnostic) =
             validate_frontmatter_against_manifest(path, peeled.frontmatter.as_ref(), manifest)
