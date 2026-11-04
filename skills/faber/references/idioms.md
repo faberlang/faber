@@ -109,7 +109,7 @@ Package-aware work uses:
 - optional `+++` frontmatter on `.fab` files for `locale`, `group`, `sectio`, `[probanda]`, and package-facing metadata
 - `faber init`, `faber build`, `faber check`, `faber run`, `faber test`
 
-Do not invent package manifest keys. Read a working package first, for example `lib/norma/exempla/error-conversio/` (`faber check` on the directory), the fixtures under `corpus-product/`, and `crates/faber/src/package/`.
+Do not invent package manifest keys. Read a working package first, for example `lib/norma/exempla/error-conversio/` (`faber check` on the directory), the fixtures under `corpus/product/`, and `crates/faber/src/package/`.
 
 ## Stdlib Style
 

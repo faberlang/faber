@@ -42,7 +42,7 @@ members alike.
 Faber looks like other languages often enough to trigger wrong priors, and it
 is mechanically different often enough that those priors fail. The escape is
 always the same loop: check the construct in `grammar/EBNF.md` (generated
-from `grammar/sources/source.fg`), mirror a `corpus/` exemplar, and
+from `grammar/sources/source.fg`), mirror a `corpus/reference/` exemplar, and
 confirm with `faber check`. Diagnostics teach
 the actual error; guessing the next spelling teaches nothing.
 
@@ -301,7 +301,7 @@ diagnostics with the real file line when frontmatter is present.
    emitting syntax.
 2. Read the relevant grammar section in `grammar/EBNF.md` — quote it, don't
    recall it.
-3. Read at least one nearby exemplar under `corpus/` (find it by its
+3. Read at least one nearby exemplar under `corpus/reference/` (find it by its
    frontmatter `explains`), including its frontmatter locale, and mirror its
    keyword order and spelling.
 4. For `norma:*`, inspect `lib/norma/src/`; for any other library, inspect that
@@ -314,7 +314,7 @@ diagnostics with the real file line when frontmatter is present.
 In order:
 
 1. `grammar/EBNF.md` — formal grammar (generated; source `grammar/sources/source.fg` + `prose.en.md`)
-2. `corpus/` — reference programs
+2. `corpus/reference/` — reference programs
 3. `crates/faber/` — CLI behavior (`--help` is live truth)
 4. `lib/norma/src/` — Norma library APIs
 5. `faber targets` — target/package/run capability
