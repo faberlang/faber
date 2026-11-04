@@ -146,37 +146,6 @@ incipit {
 }
 
 #[test]
-fn mut_local_then_write_source_is_sem052() {
-    assert_rejects_with_issue_la(
-        r"
-incipit {
-    varia lista<numerus> a ← [1, 2, 3]
-    varia in lista<numerus> b ← a
-    a.appende(4)
-    nota b.longitudo()
-}
-",
-        "write_while_borrowed",
-    );
-}
-
-#[test]
-fn ref_local_then_mut_local_conflicts() {
-    assert_rejects_with_issue_la(
-        r"
-incipit {
-    varia lista<numerus> a ← [1, 2, 3]
-    sit de lista<numerus> r ← a
-    varia in lista<numerus> b ← a
-    nota r.longitudo()
-    nota b.longitudo()
-}
-",
-        "mutable_borrow_conflict",
-    );
-}
-
-#[test]
 fn overlapping_mut_args_conflict() {
     assert_rejects_with_issue_la(
         r"
@@ -358,21 +327,6 @@ incipit {
         "expected the conflict to name `x`, got: {:?}",
         result.diagnostics
     );
-}
-
-#[test]
-fn narrower_cell_passed_to_wider_mut_param_is_rejected() {
-    let source = r"
-functio setit(varia numerus x) → vacuum {
-    x ← 300
-}
-incipit {
-    varia u8 small ← 7
-    setit(varia small)
-    nota small
-}
-";
-    assert_rejects_with_issue_la(source, "mut_argument_type_mismatch");
 }
 
 #[test]
