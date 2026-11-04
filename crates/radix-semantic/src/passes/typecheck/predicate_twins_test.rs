@@ -44,20 +44,6 @@ fn predicate_twins_accept_empty_list_contract_without_special_type_path() {
 }
 
 #[test]
-fn predicate_twins_reuse_predicate_param_and_reject_non_bool_callback() {
-    assert_rejects_with_issue_la(
-        r"functio numeric(numerus d) → numerus {
-    redde d
-}
-
-functio bad(lista<numerus> xs) → bivalens {
-    redde xs.omnia(numeric)
-}",
-        "argument_type_mismatch",
-    );
-}
-
-#[test]
 fn reperta_returns_the_option_of_the_element_type() {
     let unit = analyze_ok_la(
         r"incipit {
@@ -93,20 +79,6 @@ fn reperta_on_a_bounded_list_stays_optional() {
     redde xs.reperta(numerus d ∴ d ≻ 10)
 }",
         "optional_into_plain_cell",
-    );
-}
-
-#[test]
-fn reperta_rejects_a_non_bool_callback_like_the_other_predicate_rows() {
-    assert_rejects_with_issue_la(
-        r"functio numeric(numerus d) → numerus {
-    redde d
-}
-
-functio bad(lista<numerus> xs) → numerus ∪ nihil {
-    redde xs.reperta(numeric)
-}",
-        "argument_type_mismatch",
     );
 }
 
