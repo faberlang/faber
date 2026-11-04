@@ -17,6 +17,7 @@
 mod fixture_test;
 
 use super::normalize_stdout;
+pub(super) use radix::module::driver::normalize_section_text;
 use radix::module::driver::{TextSectionKind, split_frontmatter};
 use std::fs;
 use std::io::{self, Seek, Write};
@@ -130,25 +131,6 @@ impl Golden {
 /// harness's own stdin.
 pub(super) fn stdin_stream(fixture: Option<&Fixture>) -> io::Result<Stdio> {
     fixture.map_or_else(|| Ok(Stdio::null()), Fixture::open_stdin)
-}
-
-/// Apply the section whitespace rule: CRLF as LF, no trailing spaces or tabs per line, no blank
-/// lines at either edge, and no final newline. Interior structure is untouched.
-pub(super) fn normalize_section_text(text: &str) -> String {
-    let unified = text.replace("\r\n", "\n");
-    let lines: Vec<&str> = unified
-        .split('\n')
-        .map(|line| line.trim_end_matches([' ', '\t']))
-        .collect();
-    let start = lines
-        .iter()
-        .position(|line| !line.is_empty())
-        .unwrap_or(lines.len());
-    let end = lines
-        .iter()
-        .rposition(|line| !line.is_empty())
-        .map_or(start, |index| index + 1);
-    lines[start..end].join("\n")
 }
 
 /// Section text as fed to stdin: the normalized text with exactly one final newline, or nothing

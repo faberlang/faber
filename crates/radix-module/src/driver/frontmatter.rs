@@ -228,6 +228,30 @@ impl std::fmt::Display for FrontmatterError {
 
 impl std::error::Error for FrontmatterError {}
 
+/// Apply the section whitespace rule used to compare `text` sections with real output.
+///
+/// WHY: visible whitespace counts, invisible whitespace does not. CRLF reads as LF; trailing
+/// spaces and tabs on every line, blank lines at either edge, and the final newline are dropped.
+/// Indentation, spacing inside a line, interior blank lines, and every other character are kept
+/// exactly; there is no Unicode normalization. Apply it to both sides of a comparison.
+#[must_use]
+pub fn normalize_section_text(text: &str) -> String {
+    let unified = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = unified
+        .split('\n')
+        .map(|line| line.trim_end_matches([' ', '\t']))
+        .collect();
+    let start = lines
+        .iter()
+        .position(|line| !line.is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(start, |index| index + 1);
+    lines[start..end].join("\n")
+}
+
 /// What one marker line opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MarkerKind {

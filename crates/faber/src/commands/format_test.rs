@@ -1954,3 +1954,26 @@ fn format_cli_still_refuses_read_only_imported_argument() {
         "a refused format must leave the file byte-identical"
     );
 }
+
+#[test]
+fn format_reindents_a_program_section_and_keeps_every_other_section() {
+    // Shape of a program extracted from an embedded Rust test: indented code after `+++ faber`.
+    let header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n\n";
+    let source = format!(
+        "{header}+++ faber\n\n    functio f(numerus x) → numerus {{\n        redde x\n    }}\n\n    incipit {{\n        nota f(1)\n    }}\n"
+    );
+    let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &source);
+    assert!(success, "{stderr}");
+    assert_eq!(
+        stdout,
+        format!(
+            "{header}+++ faber\nfunctio f(numerus x) → numerus {{\n    redde x\n}}\n\nincipit {{\n    nota f(1)\n}}\n"
+        )
+    );
+    let (again, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &stdout);
+    assert!(success, "{stderr}");
+    assert_eq!(
+        again, stdout,
+        "formatting a sectioned file is a fixed point"
+    );
+}

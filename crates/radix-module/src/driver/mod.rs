@@ -62,7 +62,9 @@ pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
 /// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
-pub use frontmatter::{FrontmatterError, SplitFrontmatter, TextSection, TextSectionKind, split_frontmatter};
+pub use frontmatter::{
+    FrontmatterError, SplitFrontmatter, TextSection, TextSectionKind, normalize_section_text, split_frontmatter,
+};
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "runner")]
 pub use praefixum::{evaluate_deferred, run_linked_function};

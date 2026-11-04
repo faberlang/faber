@@ -79,11 +79,13 @@ def load_terms(
         if excluded is not None and excluded(rel):
             continue
         text = path.read_text(encoding="utf-8")
-        if not text.startswith("+++\n"):
+        # The header is the line-1 bare `+++` pair or a `+++ toml` section.
+        if not text.startswith(("+++\n", "+++ toml\n")):
             continue
+        start = text.find("\n") + 1
         kind = "unspecified"
         explains: list[str] = []
-        for line in text[4 : text.find("\n+++", 4)].splitlines():
+        for line in text[start : text.find("\n+++", start - 1)].splitlines():
             if line.startswith("term = "):
                 by_term.setdefault(json.loads(line[len("term = ") :]), set()).add(rel)
             elif line.startswith("kind = "):
