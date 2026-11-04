@@ -21,9 +21,12 @@
 //! single-file case: it is its own input, its id is its path relative to the cases directory, and
 //! its optional `[case]` table in the file header (`+++ toml`, or the legacy pair) carries the
 //! options `case.toml` would: `group`, `category`, `domain`, `args`, `[case.expect]`,
-//! `[case.targets.<name>]` and `[case.default]` (a pin for any target it does not name). Other
-//! header keys belong to the corpus and the compiler and are ignored. A bare input is judged the
-//! same way as a single-file case.
+//! `[case.targets.<name>]` and `[case.default]` (a pin for any target it does not name). A
+//! single-file header may also carry the corpus reject oracle `diagnostics = ["CODE:issue", ...]`
+//! (operator decision 2026-11-04): the case is then refused with every token present on any
+//! target it runs on — the same key `scripta/grammar-reject-harness` enforces on exempla — and
+//! an explicit pin still overrides it. Other header keys belong to the corpus and the compiler
+//! and are ignored. A bare input is judged the same way as a single-file case.
 //!
 //! Target dispatch is separate from compiler target availability. `runner` executes here;
 //! feature-gated `rust`, `canonical`, `gpu`, and `clif-jit` executors live in sibling files under
@@ -118,6 +121,9 @@ struct SuiteManifest {
     version: u32,
     /// Directory, relative to the suite root, searched recursively for cases
     /// (`find_cases` looks for `case.toml` markers and single-file `.fab` cases inside it).
+    /// Like `[roots]` it is trusted configuration and may traverse upwards
+    /// (`../../corpus-behavior`) to serve a case container outside the suite; only an
+    /// absolute path is refused.
     cases_dir: PathBuf,
     /// True when the `rust` and `canonical` lanes must run against the runtime
     /// embedded in this binary rather than a path the suite configures; the
@@ -305,6 +311,9 @@ struct CaseSpec {
     targets: BTreeMap<String, TargetExpectation>,
     /// See `CaseHeader::default`; always `None` for a `case.toml` case.
     default: Option<TargetExpectation>,
+    /// Reject-oracle tokens from a single-file header's top-level `diagnostics`
+    /// key, in the written order; empty when the header carries no key.
+    diagnostics: Vec<String>,
     /// The streams the input file declares.
     sections: InputSections,
 }
@@ -397,6 +406,13 @@ struct TargetExpectation {
     /// reports under its own label (`relabel_expected_fail`).
     #[serde(skip)]
     rejects: bool,
+    /// The reject-oracle tokens a single-file case's header `diagnostics` key
+    /// declares (operator decision 2026-11-04): the case must be refused with
+    /// every `CODE:issue` token present. Empty for every written pin — this is
+    /// the synthesized header oracle, not pin schema — so the tokens ride along
+    /// the expectation they created and the judges read them off the `Case`.
+    #[serde(skip)]
+    reject_tokens: Vec<String>,
 }
 
 impl TargetExpectation {
@@ -415,6 +431,7 @@ impl TargetExpectation {
             timeout_secs: None,
             known_fail_why: None,
             rejects: false,
+            reject_tokens: Vec::new(),
         }
     }
 }
@@ -1048,23 +1065,29 @@ fn discover_entry(input: &Path) -> Result<PathBuf, SuiteError> {
 }
 
 /// Build the spec of a case that is its own input: the `[case]` table of the input's header (none
-/// is an all-default case), with the sections already read from the same input.
+/// is an all-default case) and its top-level `diagnostics` reject oracle, with the sections
+/// already read from the same input.
 fn single_file_spec(
     id: String,
     input: PathBuf,
     dir: PathBuf,
     sections: InputSections,
 ) -> Result<CaseSpec, String> {
-    let header = match sections.header.as_deref() {
-        None => None,
+    let (header, diagnostics) = match sections.header.as_deref() {
+        None => (None, Vec::new()),
         Some(text) => {
-            let mut table: toml::Table = toml::from_str(text)
-                .map_err(|error| format!("{id}: invalid header in {}: {error}", input.display()))?;
-            table
+            let mut table: toml::Table = toml::from_str(text).map_err(|error| {
+                format!("{id}: invalid header in {}: {error}", input.display())
+            })?;
+            let diagnostics = header_diagnostics(&table).map_err(|reason| {
+                format!("{id}: {reason} in {}", input.display())
+            })?;
+            let header = table
                 .remove("case")
                 .map(toml::Value::try_into::<CaseHeader>)
                 .transpose()
-                .map_err(|error| format!("{id}: invalid [case] in {}: {error}", input.display()))?
+                .map_err(|error| format!("{id}: invalid [case] in {}: {error}", input.display()))?;
+            (header, diagnostics)
         }
     };
     let header = header.unwrap_or(CaseHeader {
@@ -1089,8 +1112,57 @@ fn single_file_spec(
         expect: header.expect,
         targets: header.targets,
         default: header.default,
+        diagnostics,
         sections,
     })
+}
+
+/// The reject-oracle tokens of a single-file header's top-level `diagnostics` key: the same
+/// `["CODE:issue", ...]` oracle the corpus reject exempla carry and `scripta/grammar-reject-harness`
+/// enforces (operator decision 2026-11-04). Storage is canonical — the wrapped and dotted shapes
+/// the retired sidecars wrote are refused here rather than normalized — and the tokens must be
+/// unique; `Err` names the file-level problem for the caller to prefix with the case id.
+fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
+    let Some(value) = table.get("diagnostics") else {
+        return Ok(Vec::new());
+    };
+    let raw = value
+        .as_array()
+        .ok_or_else(|| "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned())?;
+    if raw.is_empty() {
+        return Err("diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned());
+    }
+    let mut tokens = Vec::new();
+    for entry in raw {
+        let text = entry
+            .as_str()
+            .ok_or_else(|| format!("diagnostics entries must be strings, got {entry}"))?;
+        // `CODE` is uppercase letters with optional digits (SEM010, PARSE001, CODEGEN001…),
+        // and the issue is the identifier after the colon; anything else — including the
+        // sidecar wrappers `error[…]` and the dotted `CODE.issue` — is refused so the key
+        // stores one canonical shape.
+        let Some((code, issue)) = text.split_once(':') else {
+            return Err(format!(
+                "diagnostics entries must be \"CODE:issue\" tokens, got {text:?}"
+            ));
+        };
+        let shaped = !code.is_empty()
+            && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+            && !issue.is_empty()
+            && issue
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+        if !shaped {
+            return Err(format!(
+                "diagnostics entries must be \"CODE:issue\" tokens, got {text:?}"
+            ));
+        }
+        if !tokens.iter().any(|token| token == text) {
+            tokens.push(text.to_owned());
+        }
+    }
+    Ok(tokens)
 }
 
 /// Read `corpus.toml` at an absolute suite `root`, discover every case for `target`, and resolve
@@ -1135,7 +1207,19 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         ));
     }
     let roots = resolve_suite_roots(root, suite.roots)?;
-    let cases_root = relative_path(root, &suite.cases_dir)?;
+    // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
+    // upwards (`../../corpus-behavior`) so a suite can serve a case container that
+    // lives outside the suite directory, with no generated copies. Only absolute
+    // paths are refused, keeping a suite portable; a case's own `input` inside a
+    // manifest still goes through the strict `relative_path` check.
+    if suite.cases_dir.is_absolute() {
+        return Err(format!(
+            "cases_dir must stay relative: {}",
+            suite.cases_dir.display()
+        )
+        .into());
+    }
+    let cases_root = root.join(&suite.cases_dir);
     if !cases_root.is_dir() {
         return Err(format!("cases directory is missing: {}", cases_root.display()).into());
     }
@@ -1514,6 +1598,7 @@ fn parse_case(
             expect: manifest.expect.take(),
             targets: manifest.targets,
             default: None,
+            diagnostics: Vec::new(),
             sections,
         },
         target,
@@ -1524,11 +1609,12 @@ fn parse_case(
 /// Choose the pin for `target`, merge the oracle, validate the pin, and build the `Case`.
 ///
 /// Pin precedence is the case's own target pin, its `runner` pin for `clif-jit`, its default pin
-/// (single-file cases only), the group's target pin, then the group's runner pin for `clif-jit`.
-/// Pins are chosen whole, not merged; only base and target `expect` tables merge field by field.
-/// A single-file case with no pin at all is an ordinary `pass`. The input's sections supply
-/// stdin and the stdout/stderr oracles; a stream with no section is not compared, so a pass with
-/// no sections needs only a clean exit.
+/// (single-file cases only), the header `diagnostics` reject oracle (single-file cases only), the
+/// group's target pin, then the group's runner pin for `clif-jit`. Pins are chosen whole, not
+/// merged; only base and target `expect` tables merge field by field. A single-file case with no
+/// pin and no `diagnostics` key is an ordinary `pass`. The input's sections supply stdin and the
+/// stdout/stderr oracles; a stream with no section is not compared, so a pass with no sections
+/// needs only a clean exit.
 ///
 /// # Errors
 ///
@@ -1552,6 +1638,7 @@ fn resolve_case(
         expect: base_expect,
         mut targets,
         default,
+        diagnostics,
         sections,
     } = spec;
     let expectation = targets
@@ -1564,6 +1651,27 @@ fn resolve_case(
                 .flatten()
         })
         .or(default)
+        .or_else(|| {
+            // A single-file case whose header declares a `diagnostics` reject
+            // oracle carries its expectation in the file itself (operator
+            // decision 2026-11-04): refused with every token is the only pass.
+            // An explicit pin above still wins, so the key is the case's default
+            // rather than an override.
+            (!diagnostics.is_empty()).then(|| TargetExpectation {
+                outcome: Outcome::KnownFail,
+                phase: Some("run".to_owned()),
+                failure_kind: None,
+                observed_exit: None,
+                args: None,
+                diagnostic_contains: None,
+                reason: None,
+                expect: None,
+                timeout_secs: None,
+                known_fail_why: None,
+                rejects: true,
+                reject_tokens: diagnostics.clone(),
+            })
+        })
         .or_else(|| {
             group
                 .as_deref()
@@ -1651,6 +1759,12 @@ fn resolve_case(
         ));
     }
     match expectation.outcome {
+        Outcome::KnownFail if !expectation.reject_tokens.is_empty() => {
+            // The synthesized header `diagnostics` oracle: its tokens are the
+            // oracle (judged by `judge_reject_tokens`), so the fragment
+            // requirement written pins must satisfy does not apply. The pin is
+            // built here, not read, so its shape needs no further admission.
+        }
         Outcome::KnownFail
             if !(matches!(expectation.phase.as_deref(), Some("emit" | "build" | "run"))
                 || (target == "canonical" && expectation.phase.as_deref() == Some("format")))
@@ -1786,6 +1900,10 @@ fn check_executor_support(
     let unsupported = |what: &str| Err(format!("{id}: target {target} cannot judge {what}"));
     match (target, expectation.outcome) {
         (_, Outcome::NotApplicable) => Ok(()),
+        // The header `diagnostics` oracle is not a written pin: it applies to every
+        // target the invocation names (targets are invocation-scoped), so the
+        // per-lane phase restrictions written pins satisfy do not gate it here.
+        (_, Outcome::KnownFail) if !expectation.reject_tokens.is_empty() => Ok(()),
         ("runner" | "clif-jit", Outcome::KnownFail)
             if matches!(kind, "nonzero-exit" | "exit-mismatch") =>
         {
@@ -2048,6 +2166,50 @@ fn judge_pass(
     }
 }
 
+/// Judge a case whose header declares a `diagnostics` reject oracle (its tokens ride the
+/// expectation as `reject_tokens`): the child must be refused with every token present — the
+/// same oracle `scripta/grammar-reject-harness` enforces on corpus exempla. A clean exit, or a
+/// refusal missing a token, fails; a matching refusal reports through the `rejects` label
+/// (`rejected`). `None` when the case carries no such oracle, leaving the caller's own judge
+/// in charge. Tokens are searched in stderr and stdout concatenated, the same combined view
+/// the grammar harness checks, because lanes differ in where diagnostics land.
+pub(super) fn judge_reject_tokens(
+    case: &Case,
+    output: &Output,
+) -> Option<(&'static str, Option<String>)> {
+    let tokens = &case.target.reject_tokens;
+    if tokens.is_empty() {
+        return None;
+    }
+    if output.status.success() {
+        return Some((
+            "fail",
+            Some("unexpected pass; the diagnostics oracle was not rejected".to_owned()),
+        ));
+    }
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let missing: Vec<&str> = tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|token| !combined.contains(*token))
+        .collect();
+    if missing.is_empty() {
+        Some((case.relabel_expected_fail("expected-fail"), None))
+    } else {
+        Some((
+            "fail",
+            Some(format!(
+                "reject diagnostic token(s) missing: {}",
+                missing.join(", ")
+            )),
+        ))
+    }
+}
+
 /// Judge a known-fail or rejects pin on a lane whose child is this same
 /// faber binary (`runner`, `clif-jit` — the kinds those lanes refuse at load
 /// leave only two shapes here): either the run's own stdout oracle
@@ -2060,6 +2222,9 @@ fn judge_known_fail(
     expected_stdout: Option<&Golden>,
     output: &Output,
 ) -> (&'static str, Option<String>) {
+    if let Some(judged) = judge_reject_tokens(case, output) {
+        return judged;
+    }
     if case.target.failure_kind.as_deref() == Some("stdout-mismatch") {
         let expected = match case.expected() {
             Ok(expected) => expected,
@@ -2110,6 +2275,9 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
     let stderr = String::from_utf8_lossy(&output.stderr);
     if sanitizer_report(&stderr) {
         return Some(("fail", Some("sanitizer report on stderr".to_owned())));
+    }
+    if let Some(judged) = judge_reject_tokens(case, output) {
+        return Some(judged);
     }
     if let Some(expected_exit) = case.target.observed_exit {
         if output.status.code() != Some(expected_exit) {

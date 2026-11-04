@@ -33,6 +33,7 @@ fn case(args: &[&str]) -> Case {
             timeout_secs: None,
             known_fail_why: None,
             rejects: false,
+            reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
     }
@@ -503,11 +504,11 @@ fn a_single_file_case_header_carries_the_case_options() {
 
 #[test]
 fn the_rest_of_the_header_is_ignored_and_an_unknown_case_key_is_refused() {
-    // The corpus/compiler half of the header — including a reject exemplum's
-    // `diagnostics` oracle (folded there from its `.expected` sidecar) — is not
-    // case schema; only the `[case]` table is.
+    // The corpus/compiler half of the header is not case schema; only the `[case]`
+    // table and the reject-oracle `diagnostics` key are. `diagnostics` has its own
+    // tests below.
     let ignored = "+++ toml\ncategory = \"c\"\nkind = \"k\"\nexplains = [\"a\"]\n\
-diagnostics = [\"SEM010:axis_reduction_out_of_range\"]\n+++ faber\nmain {\n}\n";
+term = \"axis\"\n+++ faber\nmain {\n}\n";
     assert!(load_source(ignored, "runner").is_ok());
 
     let unknown = "+++ toml\n[case]\ncatagory = \"typo\"\n+++ faber\nmain {\n}\n";
@@ -524,6 +525,71 @@ diagnostics = [\"SEM010:axis_reduction_out_of_range\"]\n+++ faber\nmain {\n}\n";
     let path_key = "+++ toml\n[case.expect]\nstdout = \"out.expected\"\n+++ faber\nmain {\n}\n";
     let error = load_source(path_key, "runner").err().expect("path key");
     assert!(error.contains("`stdout`"), "{error}");
+}
+
+#[test]
+fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
+    let source = "+++ toml\ndiagnostics = [\"SEM005:ad_route_duplicate\"]\n+++ faber\n\
+@ ad 'x:y'\n";
+    for target in ["runner", "clif-jit", "go"] {
+        let case = load_source(source, target).expect("the header oracle loads");
+        assert!(case.target.rejects, "{target}: refusal is the tested behavior");
+        assert_eq!(
+            case.target.reject_tokens, ["SEM005:ad_route_duplicate"],
+            "{target}: the tokens ride the synthesized pin"
+        );
+        assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
+    }
+    // No key and no pin: the ordinary pass default, unchanged.
+    let plain = load_source("+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n", "runner")
+        .expect("a header without the key is ordinary");
+    assert!(plain.target.reject_tokens.is_empty());
+    assert!(matches!(plain.target.outcome, Outcome::Pass));
+}
+
+#[test]
+fn an_explicit_pin_overrides_the_header_diagnostics_oracle() {
+    let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n\
+[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"named\"\n+++ faber\nmain {\n}\n";
+    let case = load_source(source, "runner").expect("the pin wins");
+    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
+    assert_eq!(case.target.reason.as_deref(), Some("named"));
+    // A group pin does not beat the header oracle: the file's own declared
+    // rejection outranks a suite-level default, like `[case.default]` would.
+    // Only the case's own `[case.targets]`/`[case.default]` tables override it.
+    let grouped = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case]\ngroup = \"language\"\n\
++++ faber\nmain {\n}\n";
+    let (_dir, cases, file) = source_in_suite("g", "probe.fab", grouped);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([("go".to_owned(), TargetExpectation::pass())]),
+    )]);
+    let case =
+        parse_source_case(&file, &cases, "go", &groups).expect("the header key still applies");
+    assert!(!case.target.reject_tokens.is_empty(), "group does not beat it");
+}
+
+#[test]
+fn a_malformed_header_diagnostics_key_is_a_load_error() {
+    for bad in [
+        "diagnostics = \"SEM005:x\"",
+        "diagnostics = []",
+        "diagnostics = [7]",
+        "diagnostics = [\"SEM005.x\"]",
+        "diagnostics = [\"error[SEM005:x]\"]",
+        "diagnostics = [\"sem005:x\"]",
+        "diagnostics = [\":x\"]",
+        "diagnostics = [\"SEM005:\"]",
+    ] {
+        let source = format!("+++ toml\n{bad}\n+++ faber\nmain {{\n}}\n");
+        let error = load_source(&source, "runner").err().expect(bad);
+        assert!(error.contains("diagnostics"), "{bad}: {error}");
+        assert!(error.contains("group/probe.fab"), "{bad}: {error}");
+    }
+    // A duplicate token is collapsed, not refused: the oracle is the set of tokens.
+    let twin = "+++ toml\ndiagnostics = [\"SEM005:x\", \"SEM005:x\"]\n+++ faber\nmain {\n}\n";
+    let case = load_source(twin, "runner").expect("duplicates collapse");
+    assert_eq!(case.target.reject_tokens, ["SEM005:x"]);
 }
 
 #[test]
@@ -600,6 +666,76 @@ fn a_single_file_pin_still_goes_through_the_shared_validation() {
         .expect("known-fail needs an oracle");
     assert!(error.contains("known-fail requires"), "{error}");
     assert!(error.contains("group/probe.fab"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_header_reject_oracle_judges_by_its_tokens() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut reject = case(&[]);
+    reject.target.outcome = Outcome::KnownFail;
+    reject.target.rejects = true;
+    reject.target.reject_tokens = vec!["SEM005:x".to_owned(), "SEM010:y".to_owned()];
+    let output = |code: i32, stdout: &str, stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(code),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    use super::judge_reject_tokens;
+    // Refused with every token, on either stream: the rejection is the oracle.
+    let (status, reason) =
+        judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\nerror[SEM010:y]\n"))
+            .expect("judged");
+    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    let (status, reason) =
+        judge_reject_tokens(&reject, &output(1, "error[SEM005:x] error[SEM010:y]", ""))
+            .expect("judged");
+    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    // A clean exit is an unexpected pass; a refusal missing a token names it.
+    assert_eq!(
+        judge_reject_tokens(&reject, &output(0, "", ""))
+            .expect("judged")
+            .0,
+        "fail"
+    );
+    let (status, reason) =
+        judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\n")).expect("judged");
+    assert_eq!(status, "fail");
+    assert!(reason.expect("names the token").contains("SEM010:y"));
+    // No tokens: the oracle is absent and the caller's own judge applies.
+    let mut plain = case(&[]);
+    plain.target.reject_tokens = Vec::new();
+    assert!(judge_reject_tokens(&plain, &output(1, "", "")).is_none());
+}
+
+#[test]
+fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let container = dir.path().join("container").join("borrow-alias");
+    fs::create_dir_all(&container).expect("container group");
+    fs::write(container.join("probe.fab"), "main {\n}\n").expect("case");
+    let suite = dir.path().join("suite");
+    fs::create_dir(&suite).expect("suite dir");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \"../container\"\n",
+    )
+    .expect("suite manifest");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("the suite serves the container");
+    assert_eq!(loaded.cases.len(), 1);
+    assert_eq!(loaded.cases[0].id, "borrow-alias/probe.fab");
+    // An absolute cases_dir stays refused: a suite manifest remains portable.
+    fs::write(
+        suite.join("corpus.toml"),
+        format!(
+            "version = 1\ncases_dir = {:?}\n",
+            dir.path().join("container").display().to_string()
+        ),
+    )
+    .expect("rewrite");
+    assert!(super::load_suite(&suite, "runner").map(|_| ()).is_err());
 }
 
 #[cfg(unix)]
