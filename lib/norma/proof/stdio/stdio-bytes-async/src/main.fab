@@ -1,6 +1,11 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+bytes-async
+stdio-bytes-async-ok
+
++++ faber
 # console.write_bytes_async (consolum:funde through the async wrapper): raw
 # bytes reach stdout unchanged, in order, with no added framing.
 import from "norma:console" console

@@ -65,6 +65,11 @@ class DiffcheckTest(unittest.TestCase):
         (self.here / "tests/fixtures/run").mkdir(parents=True)
         self.script = self.here / "scripta/diffcheck"
         shutil.copyfile(HERE / "scripta/diffcheck", self.script)
+        scripta = self.root / "scripta"
+        scripta.mkdir()
+        for name in ("fab-section", "fab_sections.py"):
+            shutil.copyfile(HERE.parents[1] / "scripta" / name, scripta / name)
+        (scripta / "fab-section").chmod(0o755)
         self.manifest = self.here / "tests/genus-list-corpus.txt"
         shutil.copyfile(HERE / "tests/genus-list-corpus.txt", self.manifest)
         self.sources = [
@@ -74,8 +79,7 @@ class DiffcheckTest(unittest.TestCase):
         for relative in self.sources:
             source = self.root / relative
             source.parent.mkdir(parents=True, exist_ok=True)
-            source.touch()
-            source.with_suffix(".expected").write_text("ok\n")
+            source.write_text("+++ text stdout\nok\n\n+++ faber\nprint 1\n")
         (self.here / "tests/fixtures/run/genus_list_storage.fab").touch()
         tools = self.root / "tools"
         tools.mkdir()
@@ -143,7 +147,7 @@ class DiffcheckTest(unittest.TestCase):
         self.assertIn("diffcheck: 1 matched, 6 differ", result.stdout)
 
     def test_matching_output_must_also_match_the_corpus_golden(self):
-        (self.root / self.sources[0]).with_suffix(".expected").write_text("different\n")
+        (self.root / self.sources[0]).write_text("+++ text stdout\ndifferent\n\n+++ faber\nprint 1\n")
         result = self.run_diffcheck("--genus-lists")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("diffcheck: 6 matched, 1 differ", result.stdout)

@@ -1247,8 +1247,8 @@ of the section, and the final newline are ignored. Indentation, spacing inside a
 line, blank lines in the middle of a section and every other character are
 compared exactly. A `text`, `json` or `jsonl` stdin is fed in that normalized
 form, with a final newline; a `base64` stdin is fed byte for byte.
-A stream given both as a section and elsewhere (a `.expected` sidecar, a
-`case.toml` key, or `--expected`) is an error naming both places.
+Expectations come only from a file's sections; a stream with no section is not
+checked.
 
 Example, in spec order: input, expected output, then the program.
 

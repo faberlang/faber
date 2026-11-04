@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+norma/fs/fs-read-write-async ok
+
++++ faber
 # fs read/write leaf routes through the async-posture Norma wrappers.
 #
 # Covers: solum:scribet (write_file_async), solum:apponet (append_async),

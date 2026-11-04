@@ -219,7 +219,7 @@ pub enum Command {
     #[command(override_usage = "faber build [OPTIONS] <INPUT>")]
     Build(BuildArgs),
 
-    /// Verify a corpus case or suite against its expected output
+    /// Verify a corpus case or suite against the sections in its input files
     Corpus(CorpusArgs),
 
     /// Show supported targets and current capability notes
@@ -640,20 +640,23 @@ pub struct BuildArgs {
 
 /// Corpus verification request; target names and case selection are interpreted by the harness.
 ///
+/// Every expectation comes from the input file's own `+++ <format> stdin|stdout|stderr` sections;
+/// a stream with no section is not compared, so a file with no sections passes when it compiles
+/// and exits cleanly. A suite is a directory with a `corpus.toml`: each `case.toml` directory is
+/// a case, and so is each other `.fab` file under its cases directory (options in an optional
+/// `[case]` table of the file header).
+///
 /// Empty selector lists request its default case set; nonempty selectors are unioned, not
 /// intersected. Clap parses comma lists but does not load a suite or validate its case inventory.
 #[derive(clap::Args, Debug)]
 pub struct CorpusArgs {
-    /// Faber source, package directory, or suite directory containing corpus.toml
+    /// Faber source, package directory, or suite directory containing corpus.toml. The
+    /// expected output is read from the input's own sections (`+++ text stdout`, ...)
     pub input: PathBuf,
 
     /// Target to verify (runner, rust, or a target named in corpus.toml)
     #[arg(long, default_value = "runner")]
     pub target: String,
-
-    /// Golden stdout file for a single input (defaults to its .expected sidecar)
-    #[arg(long, value_name = "PATH")]
-    pub expected: Option<PathBuf>,
 
     /// Only run suite cases whose id contains this substring. Selectors
     /// --domain, --category, --case and --filter all add up: a case runs when

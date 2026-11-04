@@ -5,7 +5,7 @@
 
 use super::{
     BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SplitFrontmatter,
-    split_frontmatter,
+    split_frontmatter, stream_section_text,
 };
 
 /// The program slice must be exactly the bytes its offset addresses.
@@ -378,4 +378,20 @@ fn oversized_and_unwrapped_base64_warn_but_split() {
     );
     let split = split_frontmatter(&source).expect("unwrapped still splits");
     assert_eq!(split.warnings, [SectionWarning::Base64LineTooLong { line: 2 }]);
+}
+
+#[test]
+fn stream_section_text_returns_the_canonical_payload() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ text stdin\nin  \n\n+++ text stdout\n\nout\n\n\n+++ text stderr\n\n+++ faber\nmain {}\n";
+    assert_eq!(stream_section_text(source, SectionStream::Stdout).as_deref(), Some("out\n"));
+    assert_eq!(stream_section_text(source, SectionStream::Stdin).as_deref(), Some("in\n"));
+    assert_eq!(stream_section_text(source, SectionStream::Stderr).as_deref(), Some(""));
+    assert_eq!(stream_section_text("main {}\n", SectionStream::Stdout), None);
+    assert_eq!(stream_section_text("+++ text stdout\n+++ bogus\n", SectionStream::Stdout), None);
+}
+
+#[test]
+fn stream_section_text_decodes_base64_exactly() {
+    let source = format!("{}\n+++ faber\nmain {{}}\n", base64_section("stdout", b"a\n\n"));
+    assert_eq!(stream_section_text(&source, SectionStream::Stdout).as_deref(), Some("a\n\n"));
 }

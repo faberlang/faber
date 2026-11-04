@@ -1,6 +1,16 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+2
+key = 1
+body line
+
+missing opening delimiter
+missing closing delimiter
+empty delimiter
+
++++ faber
 # Pure-module proof for text.split_frontmatter: a fenced document splits into
 # its metadata and body wires; a missing or unclosed fence fails on the error
 # channel. Output must match under `faber run` and a `faber build` Rust binary.

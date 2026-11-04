@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+process-spawn-ok
+
++++ faber
 # Spawn/wait, kill/wait, and detach through native processus routes.
 
 main {

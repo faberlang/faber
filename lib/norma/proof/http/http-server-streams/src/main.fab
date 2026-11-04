@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+http-server-streams-ok
+
++++ faber
 # http-server-streams: the server's streaming and listener-construction
 # surface over live loopback exchanges on one thread. Each client exchange is
 # split (open_pending writes the request, finish_pending reads the head) so

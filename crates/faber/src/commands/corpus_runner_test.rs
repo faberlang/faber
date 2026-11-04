@@ -1,9 +1,9 @@
 use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    judge_pass, parse_case, run_bounded, run_case, runner_lower_args, runner_run_args, single_case,
+    judge_pass, parse_case, parse_source_case, run_bounded, run_case, runner_lower_args,
+    runner_run_args, single_case,
 };
-use radix::module::driver::SectionFormat;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -314,10 +314,7 @@ fn load(source: &str, manifest: &str) -> Result<Case, String> {
 }
 
 fn section_text(fixture: Option<&Fixture>) -> Option<&str> {
-    match fixture {
-        Some(Fixture::Section { bytes, .. }) => std::str::from_utf8(bytes).ok(),
-        _ => None,
-    }
+    fixture.and_then(|item| std::str::from_utf8(&item.bytes).ok())
 }
 
 const SECTIONED: &str =
@@ -339,6 +336,15 @@ fn a_section_only_case_is_a_valid_pass_case() {
 }
 
 #[test]
+fn a_stderr_only_case_leaves_stdout_unchecked() {
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let case = load("main {\n}\n+++ text stderr\n\n", &manifest).expect("stderr is the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert!(expect.stdout.is_none(), "no stdout section: not compared");
+    assert!(expect.stderr.is_some());
+}
+
+#[test]
 fn a_pass_case_without_sections_or_assertions_still_needs_an_oracle() {
     let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
     let error = load("main {\n}\n", &manifest)
@@ -348,44 +354,33 @@ fn a_pass_case_without_sections_or_assertions_still_needs_an_oracle() {
 }
 
 #[test]
-fn a_stream_in_a_section_and_in_the_manifest_is_an_error_naming_both_places() {
+fn a_file_path_key_in_a_manifest_is_refused_naming_the_key() {
     let cases = [
         (
             "version = 1\ninput = \"main.fab\"\nstdin = \"in.txt\"\n",
             "stdin",
-            "in.txt",
         ),
         (
             "version = 1\ninput = \"main.fab\"\n[expect]\nstdout = \"out.expected\"\n",
             "stdout",
-            "out.expected",
         ),
         (
             "version = 1\ninput = \"main.fab\"\n[expect]\nstderr = \"err.expected\"\n",
             "stderr",
-            "err.expected",
         ),
     ];
-    for (head, stream, file) in cases {
+    for (head, key) in cases {
         let manifest = format!("{head}{PASS_PIN}");
         let error = load(SECTIONED, &manifest)
             .err()
-            .expect("two places are refused");
-        assert!(error.contains(&format!("+++ text {stream}")), "{error}");
-        assert!(error.contains(file), "{error}");
-        assert!(
-            error.contains(&format!("{stream} is given in two places")),
-            "{error}"
-        );
+            .expect("a removed key is refused");
+        assert!(error.contains(&format!("`{key}`")), "{error}");
     }
 
-    // A per-target pin counts as a place just like the base table.
+    // A per-target pin's expect table refuses the key too.
     let pinned = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\n[targets.runner.expect]\nstdout = \"t.expected\"\n";
-    let error = load(SECTIONED, pinned).err().expect("target pin conflicts");
-    assert!(
-        error.contains("+++ text stdout") && error.contains("t.expected"),
-        "{error}"
-    );
+    let error = load(SECTIONED, pinned).err().expect("target pin refused");
+    assert!(error.contains("`stdout`"), "{error}");
 }
 
 #[test]
@@ -403,14 +398,14 @@ fn bare_input(source: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, input)
 }
 
-fn single(input: &Path, explicit: Option<&Path>) -> Result<Case, String> {
-    single_case(input, explicit).map_err(|error| error.message)
+fn single(input: &Path) -> Result<Case, String> {
+    single_case(input, "runner").map_err(|error| error.message)
 }
 
 #[test]
-fn a_bare_input_with_a_stdout_section_uses_it_and_needs_no_sidecar() {
+fn a_bare_input_with_sections_uses_them() {
     let (_dir, input) = bare_input(SECTIONED);
-    let case = single(&input, None).expect("section is the oracle");
+    let case = single(&input).expect("sections are the oracle");
     let expect = case.expect.as_ref().expect("oracle");
     assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
     assert_eq!(section_text(expect.stderr.as_ref()), Some("err\n"));
@@ -418,48 +413,190 @@ fn a_bare_input_with_a_stdout_section_uses_it_and_needs_no_sidecar() {
 }
 
 #[test]
-fn a_bare_input_without_sections_keeps_the_default_sidecar_even_when_missing() {
-    let (_dir, input) = bare_input("main {\n}\n");
-    let case = single(&input, None).expect("missing sidecar is not a load error");
+fn a_bare_input_without_sections_asserts_only_a_clean_exit() {
+    let (dir, input) = bare_input("main {\n}\n");
+    // A sidecar beside the input is not an oracle any more: it is not read.
+    fs::write(input.with_extension("expected"), "x\n").expect("write sidecar");
+    let case = single(&input).expect("a bare input needs no oracle");
+    let expect = case.expect.as_ref().expect("default oracle");
+    assert_eq!((expect.exit, expect.exit_nonzero), (0, false));
+    assert!(expect.stdout.is_none() && expect.stderr.is_none());
+    assert!(case.stdin.is_none());
+    assert_eq!(case.dir, dir.path());
+    assert!(matches!(case.target.outcome, Outcome::Pass));
+}
+
+#[test]
+fn a_bare_input_with_only_a_stderr_section_does_not_compare_stdout() {
+    let (_dir, input) = bare_input("main {\n}\n+++ text stderr\n\n");
+    let case = single(&input).expect("stderr is the oracle");
     let expect = case.expect.as_ref().expect("oracle");
-    assert_eq!(
-        expect.stdout,
-        Some(Fixture::File(input.with_extension("expected")))
-    );
+    assert!(expect.stdout.is_none());
+    assert!(expect.stderr.is_some());
 }
 
 #[test]
-fn a_stdout_section_and_a_sidecar_or_explicit_golden_are_two_places() {
-    let (dir, input) = bare_input(SECTIONED);
-    fs::write(input.with_extension("expected"), "x\n").expect("write sidecar");
-    let error = single(&input, None).err().expect("sidecar conflicts");
-    assert!(
-        error.contains("+++ text stdout") && error.contains("main.expected"),
-        "{error}"
-    );
-
-    let explicit = dir.path().join("other.golden");
-    let error = single(&input, Some(&explicit))
-        .err()
-        .expect("explicit golden conflicts");
-    assert!(
-        error.contains("+++ text stdout") && error.contains("other.golden"),
-        "{error}"
-    );
-    assert!(error.contains("--expected"), "{error}");
+fn a_bare_input_header_pins_its_runner_expectation() {
+    let source = "+++ toml\n[case.targets.runner]\noutcome = \"rejects\"\nphase = \"run\"\ndiagnostic_contains = \"frag\"\n+++ faber\nmain {\n}\n";
+    let (_dir, input) = bare_input(source);
+    let case = single(&input).expect("header is read for a bare input");
+    assert!(case.target.rejects);
 }
 
 #[test]
-fn a_sidecar_beside_a_stdin_or_stderr_only_section_file_is_not_a_conflict() {
-    let (_dir, input) = bare_input("main {\n}\n+++ text stdin\nin\n");
-    fs::write(input.with_extension("expected"), "x\n").expect("write sidecar");
-    let case = single(&input, None).expect("stdin section does not claim stdout");
+fn a_missing_bare_input_is_a_load_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert!(single(&dir.path().join("missing.fab")).is_err());
+}
+
+/// A suite-shaped tree holding one file `cases/<sub>/<name>.fab`: returns the temp dir, the cases
+/// root, and the file, which `parse_source_case` takes.
+fn source_in_suite(sub: &str, name: &str, source: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases = dir.path().join("cases");
+    let folder = cases.join(sub);
+    fs::create_dir_all(&folder).expect("case folder");
+    let file = folder.join(name);
+    fs::write(&file, source).expect("write source");
+    (dir, cases, file)
+}
+
+fn load_source(source: &str, target: &str) -> Result<Case, String> {
+    let (_dir, cases, file) = source_in_suite("group", "probe.fab", source);
+    parse_source_case(&file, &cases, target, &BTreeMap::new())
+}
+
+#[test]
+fn a_single_file_case_is_its_own_input_and_pins_an_ordinary_pass() {
+    let (_dir, cases, file) = source_in_suite("group/nested", "probe.fab", SECTIONED);
+    let case = parse_source_case(&file, &cases, "runner", &BTreeMap::new()).expect("loads");
+    assert_eq!(case.id, "group/nested/probe.fab");
+    assert_eq!(case.input, file);
+    assert_eq!(case.dir, file.parent().expect("parent"));
+    assert!(matches!(case.target.outcome, Outcome::Pass));
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
     assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+
+    // No sections and no header: only a clean exit is asked, and that loads without check_only.
+    let plain = load_source("main {\n}\n", "runner").expect("a bare file is a case");
+    let expect = plain.expect.as_ref().expect("default oracle");
+    assert!(expect.stdout.is_none() && expect.stderr.is_none() && !expect.check_only);
+}
+
+#[test]
+fn a_single_file_case_header_carries_the_case_options() {
+    let source = "+++ toml\nlocale = \"en\"\ncategory = \"corpus-category\"\nkind = \"keyword\"\n[case]\ngroup = \"language\"\ncategory = \"numbers\"\ndomain = \"core\"\nargs = [\"one\", \"two\"]\n[case.expect]\nexit = 3\nstdout_contains = \"x\"\n+++ faber\nmain {\n}\n";
+    let (_dir, cases, file) = source_in_suite("g", "probe.fab", source);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([("runner".to_owned(), TargetExpectation::pass())]),
+    )]);
+    let case = parse_source_case(&file, &cases, "runner", &groups).expect("header loads");
+    assert_eq!(case.category.as_deref(), Some("numbers"));
+    assert_eq!(case.domain.as_deref(), Some("core"));
+    assert_eq!(case.args, ["one", "two"]);
     let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(expect.exit, 3);
+    assert_eq!(expect.stdout_contains.as_deref(), Some("x"));
+}
+
+#[test]
+fn the_rest_of_the_header_is_ignored_and_an_unknown_case_key_is_refused() {
+    let ignored =
+        "+++ toml\ncategory = \"c\"\nkind = \"k\"\nexplains = [\"a\"]\n+++ faber\nmain {\n}\n";
+    assert!(load_source(ignored, "runner").is_ok());
+
+    let unknown = "+++ toml\n[case]\ncatagory = \"typo\"\n+++ faber\nmain {\n}\n";
+    let error = load_source(unknown, "runner").err().expect("unknown key");
+    assert!(error.contains("`catagory`"), "{error}");
+    assert!(error.contains("group/probe.fab"), "{error}");
+
+    // The keys that locate a manifest case do not belong to a file that is its own case, and the
+    // file-path keys are gone from the oracle table.
+    for key in ["id = \"x\"", "input = \"y\"", "version = 1"] {
+        let source = format!("+++ toml\n[case]\n{key}\n+++ faber\nmain {{\n}}\n");
+        assert!(load_source(&source, "runner").is_err(), "{key}");
+    }
+    let path_key = "+++ toml\n[case.expect]\nstdout = \"out.expected\"\n+++ faber\nmain {\n}\n";
+    let error = load_source(path_key, "runner").err().expect("path key");
+    assert!(error.contains("`stdout`"), "{error}");
+}
+
+#[test]
+fn the_legacy_header_pair_carries_a_case_table_too() {
+    let source = "+++\n[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"skipped\"\n+++\nmain {\n}\n";
+    let case = load_source(source, "runner").expect("legacy header loads");
+    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
+}
+
+#[test]
+fn a_single_file_target_pin_is_honoured_and_rejects_keeps_its_label() {
+    let source = "+++ toml\n[case.targets.runner]\noutcome = \"rejects\"\nphase = \"run\"\ndiagnostic_contains = \"frag\"\n+++ faber\nmain {\n}\n";
+    let case = load_source(source, "runner").expect("rejects pin loads");
+    assert!(case.target.rejects);
+    assert!(matches!(case.target.outcome, Outcome::KnownFail));
+    assert_eq!(case.target.diagnostic_contains.as_deref(), Some("frag"));
+    // clif-jit falls back to the runner pin before anything else.
+    let jit = load_source(source, "clif-jit").expect("clif-jit uses the runner pin");
+    assert!(jit.target.rejects);
+}
+
+#[test]
+fn a_single_file_default_pin_serves_unnamed_targets_before_the_group() {
+    let source = "+++ toml\n[case]\ngroup = \"language\"\n[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"named\"\n[case.default]\noutcome = \"not-applicable\"\nreason = \"fallback\"\n+++ faber\nmain {\n}\n";
+    let (_dir, cases, file) = source_in_suite("g", "probe.fab", source);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([
+            ("go".to_owned(), TargetExpectation::pass()),
+            ("ts".to_owned(), TargetExpectation::pass()),
+        ]),
+    )]);
+    let reason = |target: &str| {
+        parse_source_case(&file, &cases, target, &groups)
+            .expect("loads")
+            .target
+            .reason
+    };
+    assert_eq!(reason("runner").as_deref(), Some("named"));
     assert_eq!(
-        expect.stdout,
-        Some(Fixture::File(input.with_extension("expected")))
+        reason("go").as_deref(),
+        Some("fallback"),
+        "default beats group"
     );
+    assert_eq!(reason("anything").as_deref(), Some("fallback"));
+}
+
+#[test]
+fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
+    let (_dir, cases, file) = source_in_suite(
+        "g",
+        "probe.fab",
+        "+++ toml\n[case]\ngroup = \"language\"\n+++ faber\nmain {\n}\n",
+    );
+    let mut pin = TargetExpectation::pass();
+    pin.timeout_secs = Some(7);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([("go".to_owned(), pin)]),
+    )]);
+    let case = parse_source_case(&file, &cases, "go", &groups).expect("group pin");
+    assert_eq!(case.timeout, Duration::from_secs(7));
+    // A target the group does not pin falls to the ordinary pass.
+    let case = parse_source_case(&file, &cases, "ts", &groups).expect("ordinary pass");
+    assert_eq!(case.timeout, Duration::from_secs(120));
+}
+
+#[test]
+fn a_single_file_pin_still_goes_through_the_shared_validation() {
+    let source =
+        "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";
+    let error = load_source(source, "runner")
+        .err()
+        .expect("known-fail needs an oracle");
+    assert!(error.contains("known-fail requires"), "{error}");
+    assert!(error.contains("group/probe.fab"), "{error}");
 }
 
 #[cfg(unix)]
@@ -470,16 +607,8 @@ fn section_goldens_are_judged_under_the_section_whitespace_rule() {
     pinned.expect = Some(Expected {
         exit: 0,
         exit_nonzero: false,
-        stdout: Some(Fixture::Section {
-            origin: "c.fab: +++ text stdout".to_owned(),
-            format: SectionFormat::Text,
-            bytes: b"total 42  \n\n".to_vec(),
-        }),
-        stderr: Some(Fixture::Section {
-            origin: "c.fab: +++ text stderr".to_owned(),
-            format: SectionFormat::Text,
-            bytes: b"\nwarn".to_vec(),
-        }),
+        stdout: Some(Fixture::text("total 42  \n\n")),
+        stderr: Some(Fixture::text("\nwarn")),
         stdout_contains: None,
         stderr_contains: None,
         check_only: false,
@@ -491,14 +620,9 @@ fn section_goldens_are_judged_under_the_section_whitespace_rule() {
             stderr: stderr.as_bytes().to_vec(),
         };
         let expected = pinned.expect.as_ref().expect("oracle");
-        let stdout = expected.stdout.as_ref().map(Fixture::read).transpose();
-        let stderr = expected.stderr.as_ref().map(Fixture::read).transpose();
-        judge_pass(
-            &pinned,
-            stdout.expect("section").as_ref(),
-            stderr.expect("section").as_ref(),
-            &output,
-        )
+        let stdout = expected.stdout.as_ref().map(Fixture::read);
+        let stderr = expected.stderr.as_ref().map(Fixture::read);
+        judge_pass(&pinned, stdout.as_ref(), stderr.as_ref(), &output)
     };
     assert_eq!(run("total 42\r\n", "warn\n").0, "pass");
     assert_eq!(
@@ -509,4 +633,37 @@ fn section_goldens_are_judged_under_the_section_whitespace_rule() {
         run("total 42\n", "warn\n\nmore\n"),
         ("fail", Some("stderr mismatch".to_owned()))
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_section_is_not_compared_whatever_the_program_prints() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut unchecked = case(&[]);
+    unchecked.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: Some(Fixture::text("")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let output = |stdout: &str, stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(0),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let stderr = unchecked
+        .expect
+        .as_ref()
+        .and_then(|item| item.stderr.as_ref())
+        .map(Fixture::read);
+    let judged = judge_pass(&unchecked, None, stderr.as_ref(), &output("noise\n", ""));
+    assert_eq!(
+        judged.0, "pass",
+        "stdout has no section, so any stdout passes"
+    );
+    let judged = judge_pass(&unchecked, None, stderr.as_ref(), &output("", "noise"));
+    assert_eq!(judged, ("fail", Some("stderr mismatch".to_owned())));
 }

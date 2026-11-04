@@ -1,6 +1,18 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+true
+["a", "b", "c"]
+[10, 2, 3]
+3
+10
+none
+true
+false
+["a", "c"]
+
++++ faber
 
 # Pure-module proof for norma:sorted_map, the key-ordered collection.
 # Covers emptiness, insertion order vs. key order, overwrite, projections

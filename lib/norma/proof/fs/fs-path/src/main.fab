@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+norma/fs/fs-path ok
+
++++ faber
 # fs path routes: parent (solum:parens), file_name (solum:nomen),
 # extension (solum:suffixum), resolve (solum:absolve) and home (solum:domus).
 #

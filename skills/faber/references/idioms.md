@@ -264,8 +264,8 @@ main {
 
 ## Exempla Comment Headers
 
-Runnable exempla (`corpus/<term>/<name>.fab`, one file each, plus an optional `<name>.expected`
-stdout sidecar) open with `+++` TOML frontmatter and a `#` banner:
+Runnable exempla (`corpus/<term>/<name>.fab`, one file each, with an optional `+++ text stdout`
+section for the expected stdout) open with `+++` TOML frontmatter and a `#` banner:
 
 ```fab
 +++
@@ -295,7 +295,7 @@ locale = "en"
 The frontmatter `term` and `related` values are Latin registry keys, so `itera` is en `for`, `ex` is `from`,
 `de` is `ref`, and `apud` is `at`. The frontmatter also carries `grammar = [...]` (EBNF production names) and feeds `faber explain`; the
 `locale` key is mandatory for a non-default surface. Older files still carry `GRAMMAR:` / `EXPECTED OUTPUT:` /
-`BACKEND:` comment blocks; new exempla use the shape above and put expected stdout in the `.expected` sidecar.
+`BACKEND:` comment blocks; new exempla use the shape above and put expected stdout in a `+++ text stdout` section (add `+++ text stdout` to pin output).
 
 ## Semantic Tone
 

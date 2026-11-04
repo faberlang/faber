@@ -71,7 +71,11 @@ fn run(device: &str, partitions: &str, cells: usize, steps: usize) -> String {
 fn scalar_oracle_matches_committed_fixture() {
     assert_eq!(
         oracle(1031, 24),
-        include_str!("../../../corpus-product/kernel-cluster-diffusion/stdout.expected")
+        radix::module::driver::stream_section_text(
+            include_str!("../../../corpus-product/kernel-cluster-diffusion/src/main.fab"),
+            radix::module::driver::SectionStream::Stdout
+        )
+        .expect("the entry carries a +++ stdout section")
     );
 }
 

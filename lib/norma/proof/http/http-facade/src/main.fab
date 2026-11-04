@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+http-facade-ok
+
++++ faber
 
 # http-facade: the norma:http facade verbs, called through the facade rather
 # than the leaves behind it. Server verbs run a live loopback exchange on one

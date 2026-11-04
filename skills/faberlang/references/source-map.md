@@ -11,7 +11,7 @@ or `rg` before relying on it.
 | `lib/norma/` | the Norma standard library: `src/`, `exempla/`, `locale/`, `proof/`, `faber.toml`, `cista.toml` |
 | `locale/` | language reader packs, one directory per locale, each with `pack.toml` |
 | `grammar/` | generated EBNF files and `sources/` (the editable grammar sources) |
-| `corpus/` | single-file language exempla with `.expected` goldens |
+| `corpus/` | single-file language exempla with `+++ text stdout` goldens |
 | `corpus-product/` | package fixtures with `faber.toml` |
 | `corpus-suites/public/` | the verifier suite: `corpus.toml` and `cases/` |
 | `runtime/c/`, `runtime/clif/` | the C runtime header and the CLIF host runtime crate |

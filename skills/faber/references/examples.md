@@ -160,9 +160,9 @@ Package-shaped proofs live under `corpus-product/`, not in the language tree.
 
 ## Output Contracts
 
-Some exempla ship a `.expected` sidecar next to the `.fab` file.
+Exempla carry their expected stdout in a `+++ text stdout` section of the `.fab` file (add one to pin output).
 
-A single corpus file checks and runs through the product binary (`faber check <file>`, `faber run <file>`; probe: `typi/sized-numerus.fab` output equals its `.expected`). Package fixtures run through `faber`.
+A single corpus file checks and runs through the product binary (`faber check <file>`, `faber run <file>`; probe: `typi/sized-numerus.fab` output equals its stdout section). Package fixtures run through `faber`.
 
 To validate the corpus, run `faber corpus corpus-suites/public --target runner` from the repo root.
 

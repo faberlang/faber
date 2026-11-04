@@ -10,7 +10,7 @@ fn section(text: &str) -> Fixture {
 }
 
 fn section_of(format: SectionFormat, bytes: &[u8]) -> Fixture {
-    Fixture::Section {
+    Fixture {
         origin: format!("case.fab: +++ {} stdout", format.name()),
         format,
         bytes: bytes.to_vec(),
@@ -18,10 +18,7 @@ fn section_of(format: SectionFormat, bytes: &[u8]) -> Fixture {
 }
 
 fn section_matches_stdout(golden: &str, actual: &str) -> bool {
-    section(golden)
-        .read()
-        .expect("sections are in memory")
-        .stdout_matches(actual.as_bytes())
+    section(golden).read().stdout_matches(actual.as_bytes())
 }
 
 #[test]
@@ -80,26 +77,11 @@ fn section_comparison_rejects_significant_differences() {
 }
 
 #[test]
-fn section_stderr_uses_the_same_rule_while_file_stderr_stays_byte_exact() {
-    let golden = section("warn \n").read().expect("section");
+fn section_stderr_uses_the_same_whitespace_rule_as_stdout() {
+    let golden = section("warn \n").read();
     assert!(golden.stderr_matches(b"warn"));
     assert!(golden.stderr_matches(b"\nwarn\r\n"));
     assert!(!golden.stderr_matches(b"warn!"));
-
-    let dir = tempfile::tempdir().expect("temporary directory");
-    let path = dir.path().join("stderr.expected");
-    fs::write(&path, b"warn\n").expect("write golden");
-    let file = Fixture::File(path).read().expect("file golden");
-    assert!(file.stderr_matches(b"warn\n"));
-    assert!(!file.stderr_matches(b"warn"), "a file golden is byte-exact");
-    assert!(
-        file.stdout_matches(b"warn"),
-        "a file stdout golden keeps newline-shape insensitivity"
-    );
-    assert!(
-        !file.stdout_matches(b"warn \n"),
-        "a file stdout golden keeps trailing spaces significant"
-    );
 }
 
 #[test]
@@ -135,20 +117,6 @@ fn absent_stdin_is_empty_and_closed() {
     assert_eq!(output.stdout, b"");
 }
 
-#[cfg(unix)]
-#[test]
-fn file_stdin_is_streamed_as_written_and_a_missing_file_errors() {
-    let dir = tempfile::tempdir().expect("temporary directory");
-    let path = dir.path().join("stdin.txt");
-    fs::write(&path, b"raw \r\n").expect("write stdin");
-    let output = Command::new("cat")
-        .stdin(stdin_stream(Some(&Fixture::File(path))).expect("file stdin"))
-        .output()
-        .expect("cat");
-    assert_eq!(output.stdout, b"raw \r\n");
-    assert!(stdin_stream(Some(&Fixture::File(dir.path().join("missing")))).is_err());
-}
-
 #[test]
 fn input_sections_are_collected_with_their_origin_and_raw_payload() {
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -159,12 +127,12 @@ fn input_sections_are_collected_with_their_origin_and_raw_payload() {
     )
     .expect("write case");
     let sections = read_input_sections(&path).expect("sections split");
-    let Some(Fixture::Section { origin, bytes, .. }) = sections.stdout else {
+    let Some(Fixture { origin, bytes, .. }) = sections.stdout else {
         panic!("stdout section expected");
     };
     assert_eq!(bytes, b"x  \n\n");
     assert_eq!(origin, format!("{}: +++ text stdout", path.display()));
-    let Some(Fixture::Section { bytes, .. }) = sections.stdin else {
+    let Some(Fixture { bytes, .. }) = sections.stdin else {
         panic!("stdin section expected");
     };
     assert_eq!(bytes, b"in\r\n");
@@ -198,9 +166,7 @@ fn a_bad_section_layout_is_an_error_naming_the_file() {
 }
 
 fn golden(format: SectionFormat, bytes: &[u8]) -> super::Golden {
-    section_of(format, bytes)
-        .read()
-        .expect("sections are in memory")
+    section_of(format, bytes).read()
 }
 
 #[test]
@@ -290,19 +256,19 @@ fn sections_of_every_format_load_from_a_fab_input() {
     let sections = read_input_sections(&path).expect("load sections");
     assert!(matches!(
         sections.stdout,
-        Some(Fixture::Section {
+        Some(Fixture {
             format: SectionFormat::Json,
             ..
         })
     ));
     assert!(matches!(
         sections.stderr,
-        Some(Fixture::Section {
+        Some(Fixture {
             format: SectionFormat::Jsonl,
             ..
         })
     ));
-    let Some(Fixture::Section {
+    let Some(Fixture {
         format: SectionFormat::Base64,
         bytes,
         origin,
@@ -316,4 +282,30 @@ fn sections_of_every_format_load_from_a_fab_input() {
     fs::write(&path, "main {}\n+++ json stdout\n{oops}\n").expect("write case");
     let error = read_input_sections(&path).expect_err("invalid JSON golden");
     assert!(error.contains("not valid JSON"), "{error}");
+}
+
+#[test]
+fn the_file_header_text_is_kept_raw_for_a_single_file_case() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("case.fab");
+    fs::write(
+        &path,
+        "+++ toml\nlocale = \"en\"\n[case]\nargs = [\"a\"]\n+++ text stdout\nx\n+++ faber\nmain {}\n",
+    )
+    .expect("write case");
+    let sections = read_input_sections(&path).expect("load sections");
+    let header = sections.header.expect("header text");
+    assert!(
+        header.contains("[case]") && header.contains("locale"),
+        "{header}"
+    );
+
+    let plain = dir.path().join("plain.fab");
+    fs::write(&plain, "main {}\n+++ text stdout\nx\n").expect("write plain");
+    assert!(
+        read_input_sections(&plain)
+            .expect("sections")
+            .header
+            .is_none()
+    );
 }

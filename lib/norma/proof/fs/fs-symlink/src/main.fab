@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+norma/fs/fs-symlink ok
+
++++ faber
 # fs symlink routes: create_link, read_link, and read_link_async.
 import from "norma:fs" fs
 

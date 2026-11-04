@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+websocket-refused-ok
+
++++ faber
 
 # websocket-refused: the WebSocket client's failure surface on one thread:
 # a refused port, a non-ws URL, and the TLS CA path. The listener comes from

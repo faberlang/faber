@@ -1,6 +1,20 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdin
+one
+two
+
++++ text stdout
+async-line
+async-partial
+stdio-async-ok
+
++++ text stderr
+async-warn
+async-debug
+
++++ faber
 # N3 stdio leaf async routes through the Norma console wrappers.
 #
 # Covers consolum:scribet (write_line_async), consolum:dicet

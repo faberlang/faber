@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+process-ok
+
++++ faber
 # Direct processus route conformance for generated and runner targets.
 
 main {

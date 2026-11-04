@@ -178,8 +178,9 @@ fn refusal_reason(output: &Output) -> String {
 
 /// Execute one case and return a schema-1 JSON row without printing it.
 ///
-/// Not-applicable cases touch no fixtures and start no child. Applicable cases read both optional
-/// goldens and open optional stdin before launch; unreadable fixtures produce a failing row. The
+/// Not-applicable cases touch no fixtures and start no child. Applicable cases take both optional
+/// goldens from their sections and open optional stdin before launch; an unreadable stdin fixture
+/// produces a failing row. The
 /// single child runs in `Case::dir` under `Case::timeout`, including compilation time, and absent
 /// stdin becomes a null stream. The row records argv, cwd, optional numeric exit code, and timings
 /// when those stages complete; early harness errors carry total time only.
@@ -197,30 +198,16 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         });
     };
     let reading = Instant::now();
-    let expected_stdout = match case
+    let expected_stdout = case
         .expect
         .as_ref()
         .and_then(|item| item.stdout.as_ref())
-        .map(Fixture::read)
-        .transpose()
-    {
-        Ok(golden) => golden,
-        Err(error) => {
-            return case_error(case, format!("cannot read stdout golden: {error}"), started);
-        }
-    };
-    let expected_stderr = match case
+        .map(Fixture::read);
+    let expected_stderr = case
         .expect
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
-        .map(Fixture::read)
-        .transpose()
-    {
-        Ok(golden) => golden,
-        Err(error) => {
-            return case_error(case, format!("cannot read stderr golden: {error}"), started);
-        }
-    };
+        .map(Fixture::read);
     let stdin = match stdin_stream(case.stdin.as_ref()) {
         Ok(stream) => stream,
         Err(error) => {

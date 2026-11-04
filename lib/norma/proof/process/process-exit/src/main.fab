@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+before-exit
+
++++ faber
 
 # norma:process.exit_process ends the program with the requested status. The
 # line printed before the call reaches stdout; nothing after it runs.

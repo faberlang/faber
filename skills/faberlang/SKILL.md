@@ -202,7 +202,8 @@ English fragments of the message and never add a shim.
 ## Corpus and the public suite
 
 - `corpus/<term>/<name>.fab` are single-file exempla (no `faber.toml`); each has
-  a `<name>.expected` stdout golden. Frontmatter is TOML between `+++` lines
+  a `+++ text stdout` section holding its stdout golden. The TOML header is a
+  `+++ toml` section, or the bare `+++` pair when the file has no other section
   (`term`, `explains`, `kind`, `grammar`, `category`, `summary`, `syntax`,
   `related`, `locale`). A file owns the `faber explain` terms it lists, and each
   term has exactly one owner.
@@ -214,7 +215,7 @@ English fragments of the message and never add a shim.
 target/debug/faber corpus corpus-suites/public --target runner
 target/debug/faber corpus corpus-suites/public --target roundtrip
 target/debug/faber corpus corpus-suites/public --target runner --filter <substring>
-target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its .expected
+target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section
 ```
 
 Targets in `corpus.toml` are `runner`, `roundtrip` and `mir`. A pass is
@@ -223,12 +224,12 @@ parse it, never print it.
 
 Add an exemplar:
 
-1. Write `corpus/<term>/<name>.fab` and its `.expected`.
+1. Write `corpus/<term>/<name>.fab` with a `+++ text stdout` section for its expected stdout.
 2. Add `corpus-suites/public/cases/language/<term>/<name>.fab/case.toml`
    (`id = "corpus/<term>/<name>.fab"`, `group = "language"`,
    `input_root = "corpus"`, `input = "<term>/<name>.fab"`,
-   `[expect] stdout = "stdout.expected"`, `check_only = false`) and a
-   `stdout.expected` identical to the `.expected`.
+   `[expect] check_only = false`). The case manifest names no stream file: the
+   expectation is the exemplar's own stdout section.
 3. A negative exemplar uses `[expect] check_only = true` and a
    `[targets.<name>]` table per target with `outcome = "rejects"`, `phase` and
    `diagnostic_contains = "<CODE>.<issue>"`.
@@ -330,7 +331,7 @@ placement or runtime permission behavior.
 A language change is more than compiler code. Touch, as applicable:
 
 1. `grammar/sources/` (the generated grammar files follow, never by hand).
-2. `corpus/` exempla with `.expected`, negatives for new diagnostics, and the
+2. `corpus/` exempla with a `+++ text stdout` section, negatives for new diagnostics, and the
    matching `corpus-suites/public/cases/` entries.
 3. Locale packs: `en` and `la` together.
 4. The formatter round trip in `radix-hir-faber`, proven by the `roundtrip`
