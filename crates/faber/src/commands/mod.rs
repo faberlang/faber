@@ -49,6 +49,9 @@ mod explain;
 mod field_modifier_codemod;
 mod format;
 #[cfg(test)]
+#[path = "format_blank_lines_test.rs"]
+mod format_blank_lines_test;
+#[cfg(test)]
 #[path = "format_corpus_test.rs"]
 mod format_corpus_test;
 /// Shared formatting fixtures and assertions, compiled only for binary tests.

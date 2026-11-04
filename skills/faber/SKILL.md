@@ -175,6 +175,8 @@ faber format <path> --width 100      # opt-in wrapping (`[format] width = N`); u
 formatted output differs. `--check` explicitly selects the same drift check;
 use `--write` to apply changes or `--stdout` to print the formatted output
 (for exactly one input file).
+Formatting keeps the blank lines you wrote between statements and items (a run
+becomes one) and drops any right after `{`, before `}`, or at the program start.
 
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 
