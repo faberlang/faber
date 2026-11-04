@@ -479,7 +479,7 @@ This repository is the open-source core of Faber:
 - **The corpus** (`corpus/`): about 1,200 small programs, each with its
   expected output or the refusal it must produce, that document and test the
   language, and the suites that run them (`corpus-suites/`).
-- **The simulations** (`corpus-simulations/`): four complete programs (fusion
+- **The simulations** (`corpus/simulations/`): four complete programs (fusion
   containment, drone missions, a decimal swarm and an H.264 encoder), each with
   a README, a small smoke and its provenance. Device routes and the native Rust
   emitter are in the released binary, and each README gives its requirements.

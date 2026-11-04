@@ -122,7 +122,7 @@ struct SuiteManifest {
     /// Directory, relative to the suite root, searched recursively for cases
     /// (`find_cases` looks for `case.toml` markers and single-file `.fab` cases inside it).
     /// Like `[roots]` it is trusted configuration and may traverse upwards
-    /// (`../../corpus-behavior`) to serve a case container outside the suite; only an
+    /// (`../../corpus/behavior`) to serve a case container outside the suite; only an
     /// absolute path is refused.
     cases_dir: PathBuf,
     /// True when the `rust` and `canonical` lanes must run against the runtime
@@ -1208,7 +1208,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     }
     let roots = resolve_suite_roots(root, suite.roots)?;
     // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
-    // upwards (`../../corpus-behavior`) so a suite can serve a case container that
+    // upwards (`../../corpus/behavior`) so a suite can serve a case container that
     // lives outside the suite directory, with no generated copies. Only absolute
     // paths are refused, keeping a suite portable; a case's own `input` inside a
     // manifest still goes through the strict `relative_path` check.

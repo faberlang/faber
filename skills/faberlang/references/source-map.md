@@ -11,8 +11,9 @@ or `rg` before relying on it.
 | `lib/norma/` | the Norma standard library: `src/`, `exempla/`, `locale/`, `proof/`, `faber.toml`, `cista.toml` |
 | `locale/` | language reader packs, one directory per locale, each with `pack.toml` |
 | `grammar/` | generated EBNF files and `sources/` (the editable grammar sources) |
-| `corpus/` | single-file language exempla with `+++ text stdout` goldens |
-| `corpus-product/` | package fixtures with `faber.toml` |
+| `corpus/` | the corpus tree: `reference/` (language exempla), `behavior/`, `product/`, `simulations/`, `acceptance/` — see `corpus/README.md` |
+| `corpus/reference/` | single-file language exempla with `+++ text stdout` goldens |
+| `corpus/product/` | package fixtures with `faber.toml` |
 | `corpus-suites/public/` | the verifier suite: `corpus.toml` and `cases/` |
 | `runtime/c/`, `runtime/clif/` | the C runtime header and the CLIF host runtime crate |
 | `skills/` | the `faber` and `faberlang` skills |
@@ -23,8 +24,8 @@ or `rg` before relying on it.
 | ------- | ---- |
 | Grammar source | `grammar/sources/{source.fg,sidecar.en.toml,prose.en.md}` |
 | Grammar (generated, do not hand-edit) | `grammar/EBNF.md`, `grammar/EBNF.<locale>.md`, `grammar/sources/grammar.jsonl` |
-| Language exempla | `corpus/` (`explains = [...]` frontmatter owns `faber explain` terms) |
-| Package fixtures | `corpus-product/` |
+| Language exempla | `corpus/reference/` (`explains = [...]` frontmatter owns `faber explain` terms) |
+| Package fixtures | `corpus/product/` |
 | Diagnostic catalog | `crates/radix-semantic/src/catalog*.rs` |
 | Diagnostic text | `locale/<id>/pack.toml`, `[diagnostics.CODE.issues.<issue>]` |
 | CLI | `crates/faber/src/` (`cli/mod.rs`, `commands/`, `package/`) |

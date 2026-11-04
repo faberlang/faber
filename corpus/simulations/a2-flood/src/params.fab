@@ -1,0 +1,174 @@
+# A2 flood solver: run parameters and the host-side flip profile.
+#
+# Port of the data-gulf-2000 crust-flip run of the donor solver
+# (flood-regional-sim b00944a: src/solver/solver.ts FLIP + packParams +
+# flipProfile). Only what this profile exercises is carried: second order,
+# open edges, sea start at hour 0, walls on both coasts (so coast forcing,
+# envelopes, the bulge term, order-1 Euler and the wall ghost path are dead).
+#
+# Everything here runs on the host in f64 and is rounded to f32 once, where the
+# donor's Float32Array packing rounds it.
+#
+# This copy carries the corpus-size configuration of the simulation member:
+# the three tiny-run constants of the reduced-grid crosscheck (20 steps, a
+# 1.5 h flip with a 0.5 h core) replace the 109,185-step reference values, and
+# are the only lines that differ from the acceptance program's params. The
+# full 109,185-step profile stays with `corpus/acceptance/a2-flood`.
+
+import from "norma:math" math
+
+# --- Corpus-size run ---------------------------------------------------------
+
+# Steps of the corpus-size run on the synthetic 8 x 8 grid; the independent
+# reference in `reference/` runs exactly this many steps too.
+@ public
+const int STEPS = 20
+
+# Steps between centrifugal-potential updates (donor POTENTIAL_EVERY).
+@ public
+const int POTENTIAL_EVERY = 10
+
+# --- Device clock layout ----------------------------------------------------
+
+# One f32 tensor holds the whole device-resident clock. The `advance` kernel
+# rewrites it each step; `wave_speed` writes the CFL signal into it. Nothing in
+# it is read by the host.
+@ public
+const i32 CLOCK_SIZE = 24
+
+@ public
+const i32 CLK_T_WHOLE = 0
+
+@ public
+const i32 CLK_T_FRAC = 1
+
+@ public
+const i32 CLK_DT = 2
+
+@ public
+const i32 CLK_SPEED = 3
+
+@ public
+const i32 CLK_THETA = 4
+
+@ public
+const i32 CLK_THETA_RATE = 5
+# vec3 slots: frame rotation at step start / end, and its rate of change. A
+# `tensor<vector<f32, size 3>, [4]>` would hold them directly, but a vec3 tensor has
+# no Metal device layout yet (stride and packing undecided), so they stay
+# three-slot runs of this tensor.
+@ public
+const i32 CLK_OM_START = 8
+
+@ public
+const i32 CLK_OM_END = 11
+
+@ public
+const i32 CLK_AL_START = 14
+
+@ public
+const i32 CLK_AL_END = 17
+
+# --- Parameters -------------------------------------------------------------
+
+# The donor's uniform block, reduced to the live fields. Passed by value to
+# every kernel.
+@ public
+class Params {
+    let f32 dx
+    let f32 g
+    let f32 cfl
+    let f32 dt_max
+    let f32 h_dry
+    let f32 manning
+    let f32 ocean_floor
+    let f32 flip_start
+    let f32 flip_duration
+    let f32 flip_power
+    let f32 flip_k
+    let f32 radius
+    let f32 omega0
+    let f32 axis_x
+    let f32 axis_y
+    let f32 axis_z
+    let i32 geo_step
+}
+
+# What the host needs from terrain.json (the rest of the file is provenance).
+@ json { }
+@ public
+class GeoMeta {
+    let int step
+    let int width
+    let int height
+}
+
+@ json { }
+@ public
+class Meta {
+    let int width
+    let int height
+    let int cell
+    let GeoMeta geo
+}
+
+# --- Flip profile (donor flipProfile) ----------------------------------------
+
+@ public
+class FlipProfile {
+    let float axis_x
+    let float axis_y
+    let float axis_z
+    let float power
+    let float k
+}
+
+const float EARTH_RADIUS = 6371000.0
+
+const float EARTH_OMEGA = 0.000072921
+
+# Pole (-13.5, 32) and the corpus-size flip: 1.5 h duration, 0.5 h core, as in
+# the reduced-grid crosscheck recipe (`oracle.sh 8 20 1.5 0.5`).
+const float POLE_LAT = -13.5
+
+const float POLE_LON = 32.0
+
+const float FLIP_START_HOURS = 0.0
+
+const float FLIP_DURATION_HOURS = 1.5
+
+const float FLIP_CORE_HOURS = 0.5
+
+@ public
+fn flip_profile() → FlipProfile {
+    let float rad ← math.PI() / 180.0
+    let float cos_lat ← math.cos(POLE_LAT * rad)
+    let float pole_x ← cos_lat * math.cos(POLE_LON * rad)
+    let float pole_y ← cos_lat * math.sin(POLE_LON * rad)
+    # The crust turns the new pole up to the spin axis: axis = pole x north.
+    let float len ← math.sqrt(pole_y * pole_y + pole_x * pole_x)
+    let float axis_x ← pole_y ÷ len
+    let float axis_y ← -pole_x ÷ len
+    # question: norma:math has no acos. The donor's angle is acos(pole.z) with
+    # pole.z = sin(poleLat); for a latitude in [-90, 90] that equals
+    # pi/2 - poleLat exactly, so the identity is used.
+    let float angle ← math.PI() ÷ 2.0 - POLE_LAT * rad
+    let float duration ← FLIP_DURATION_HOURS * 3600.0
+    let float delta ← (math.PI() * FLIP_CORE_HOURS * 3600.0 ÷ (2.0 * duration)).minimum(math.PI() ÷ 2.0 - 0.000001)
+    let float power ← 0.5.maximum(-math.ln(2.0) ÷ (2.0 * math.ln(math.cos(delta))))
+    # Normalize so the rate integrates to the full angle over the duration.
+    let int n ← 4000
+    mut float integral ← 0.0
+    for range 0 ‥ n let i {
+        let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration
+        integral ← integral + math.sin(math.PI() * s ÷ duration).power(2.0 * power)
+    }
+    let float k ← angle ÷ (integral * duration ÷ (n ↦ float))
+    return FlipProfile { axis_x = axis_x, axis_y = axis_y, axis_z = 0.0, power = power, k = k }
+}
+
+# The donor's packParams for this profile; `dx` is terrain.json `cell`.
+@ public
+fn make_params(Meta meta, FlipProfile flip) → Params {
+    return Params { dx = meta.cell ↦ f32, g = 9.81, cfl = 0.4, dt_max = 60.0, h_dry = 0.01, manning = 0.025, ocean_floor = 10000000.0, flip_start = FLIP_START_HOURS * 3600.0 ↦ f32, flip_duration = FLIP_DURATION_HOURS * 3600.0 ↦ f32, flip_power = flip.power ↦ f32, flip_k = flip.k ↦ f32, radius = EARTH_RADIUS ↦ f32, omega0 = EARTH_OMEGA ↦ f32, axis_x = flip.axis_x ↦ f32, axis_y = flip.axis_y ↦ f32, axis_z = flip.axis_z ↦ f32, geo_step = meta.geo.step ↦ i32 ⊥ 0 }
+}

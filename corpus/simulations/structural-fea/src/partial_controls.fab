@@ -1,0 +1,65 @@
++++
+locale = "en"
++++
+import from "./device_prepare" prepare
+
+import from "./element" element
+
+import from "./mesh" mesh
+
+import from "./partial_kernels" partial
+
+import from "./partial_prepare" partial_prepare
+
+import from "./solve" solve
+
+fn assert_partial(string label, int index, f64 actual, f64 expected) → void ⇥ string {
+    let f64 tolerance ← 1e-5 + 1e-5 * expected.abs()
+    if (actual - expected).abs() ≻ tolerance {
+        throw "partial control §0 mismatch at §1: got §2, expected §3"(label, index, actual,
+            expected)
+    }
+}
+
+fn run_controls() → void ⇥ string {
+    let mesh.Problem problem ← mesh.Problem { mode = "beam", nx = 4, ny = 1, nz = 1, lx = 1.0,
+        ly = 0.1, lz = 0.1, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0,
+        tolerance = 1e-8, max_iterations = 100 }
+    let mesh.Mesh model ← mesh.make(problem)
+    let list<f64> stiffness64 ← element.stiffness(model.hx, model.hy, model.hz, problem.young,
+        problem.poisson)
+    let int physical ← prepare.physical_dofs(problem)
+    let int padded ← prepare.padded_dofs(physical)
+    let int cells ← partial_prepare.physical_cells(problem)
+    let int samples ← partial_prepare.physical_samples(problem)
+    let int padded_samples ← partial_prepare.padded_samples(samples)
+    let tensor<f32, [9, 8, 3]> gradients ← partial_prepare.gradient_tensor(model)
+    let list<f32> material ← partial_prepare.material_parameters(model)
+    let list<f32> displacement_values ← prepare.probe_values(physical, padded)
+    let tensor<f32, [size padded]> u ← displacement_values ↦ tensor<f32, [size padded]>
+    let tensor<f32, [size padded_samples]> sample_domain ← prepare.zero_values(padded_samples) ↦
+        tensor<f32, [size padded_samples]>
+    let tensor<f32, [6]> component_domain ← partial_prepare.component_domain()
+    mut tensor<f32, [size padded_samples, 6]> strain ← prepare.zero_values(6 * padded_samples) ↦
+        tensor<f32, [size padded_samples, 6]>
+    mut tensor<f32, [size padded_samples, 6]> stress ← prepare.zero_values(6 * padded_samples) ↦
+        tensor<f32, [size padded_samples, 6]>
+    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1],
+        material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
+    mut tensor<f32, [size padded]> actual ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
+    partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32,
+        cells, material[3], 0, mut actual)
+    mut list<f64> displacement64 ← []
+    for range 0 ‥ physical let dof {
+        displacement64.append(((dof * 7 % 37 - 18) ↦ f64) / 37.0)
+    }
+    let list<f64> expected ← solve.apply(model, stiffness64, displacement64)
+    for range 0 ‥ physical let dof {
+        assert_partial("factored action red-first", dof, actual[dof] ↦ f64, expected[dof])
+    }
+}
+
+main {
+    run_controls()
+    print "partial controls passed"
+}

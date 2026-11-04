@@ -26,9 +26,9 @@ to ask for.
 Package fixtures and format goldens (`faber.toml` packages such as `regio/`,
 `contract-import/`, `proba-canary/`; `format/*.fab` with `*.format.expected`):
 
-- `corpus-product`
+- `corpus/product`
 
-Package fixtures live in `corpus-product/`; there is no `faber/corpus/` home
+Package fixtures live in `corpus/product/`; there is no `faber/corpus/` home
 for them.
 
 Norma exempla live in `lib/norma/exempla/`; libraries outside this repo keep
@@ -37,7 +37,7 @@ trusting it; library modules get renamed.
 
 Locale surfaces: `locale/<id>/exemplars/salve-munde.<id>.fab` (the pack's
 `[llm]` exemplar, one per shipped pack) and the per-locale packages under
-`corpus-product/reader-locale/<id>/` (`src/` programs plus `faults/` reject
+`corpus/product/reader-locale/<id>/` (`src/` programs plus `faults/` reject
 cases).
 
 ## Layout Rule
@@ -83,7 +83,7 @@ from the keyword's own directory.
 3. If the term is user-facing, try `faber explain <term>` in the spelling of
    the code locale you are reading (`faber explain fn` in en).
 4. For legacy spellings, check `corpus/reference/legacy-redirects.toml`.
-5. For package-shaped proofs, search `corpus-product/`.
+5. For package-shaped proofs, search `corpus/product/`.
 
 Example lookup (the key is the Latin identity; `discerne` is `match` in en):
 
@@ -114,7 +114,7 @@ Paths are under `corpus/` unless noted.
 | failure / exit | `keyword/iace/`, `keyword/mori/`, `keyword/fac/`, `annotation/cape/`, `keyword/exitus/` |
 | async / streams | `keyword/fiet/`, `keyword/fiunt/`, `keyword/fient/` |
 | tests | `keyword/proba/`, `keyword/probandum/` |
-| package frontmatter | `annotation/annotation/directiva.fab`; package fixtures under `corpus-product/` |
+| package frontmatter | `annotation/annotation/directiva.fab`; package fixtures under `corpus/product/` |
 | collection intrinsics | the intrinsic family terms (`keyword/copia/`, `concept/vacua/`, …) |
 | tensors / device types | `type/tensor/`, `type/vector/`, `type/sparsa/`, `type/` device families |
 | kernels | `kernel/` |
@@ -159,7 +159,7 @@ Paths are under `corpus/` unless noted.
 | `literalia/` | literal forms including JSON |
 | `meta/` | compiler metadata directives (`throws`, `require`, `reject`, `unstable`, `nondum-function` and `nondum-method` for bodiless unavailable functions and class methods, `versio`, `targets`; the `meta/` file names are the Latin `iacit`, `requirit`, `reice`, `nondum`) |
 
-Package-shaped proofs live under `corpus-product/`, not in the language tree.
+Package-shaped proofs live under `corpus/product/`, not in the language tree.
 
 ## Output Contracts
 

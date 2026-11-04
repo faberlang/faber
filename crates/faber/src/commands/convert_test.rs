@@ -251,7 +251,7 @@ fn convert_resolves_imports_in_corpus_fixture() {
 fn convert_thai_localizes_surface() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale/th-TH");
+        .join("corpus/product/reader-locale/th-TH");
     let thai = root.join("src/main.fab");
     let latin = root.join("twins/main.la.fab");
 
@@ -864,7 +864,7 @@ fn convert_localizes() {
     // localized surface.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale/th-TH");
+        .join("corpus/product/reader-locale/th-TH");
     let thai = root.join("src/main.fab");
 
     let output = Command::new(faber_binary())

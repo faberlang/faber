@@ -1,0 +1,156 @@
++++
+locale = "en"
++++
+
+import from "norma:fs" fs
+import from "norma:process" process
+import from "./case" case_data
+import from "./gas" gas
+import from "./q1d" q1d
+
+main {
+    let list<string> args ← process.argv()
+    mut bool gas_mode ← false
+    mut string case_path ← ""
+    mut string resume_path ← ""
+    mut int segment_steps ← 0
+    mut int cursor ← 0
+
+    if args.length() ≻ 0 and (args.get(0) coalesce "") ≡ "--mode" {
+        if args.length() ≺ 3 or (args.get(1) coalesce "") ≢ "gas" {
+            print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- --mode gas <case.json>"
+            process.exit_process(2)
+        }
+        gas_mode ← true
+        case_path ← args.get(2) coalesce ""
+        cursor ← 3
+    } else {
+        if args.length() ≡ 0 {
+            print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
+            process.exit_process(2)
+        }
+        case_path ← args.get(0) coalesce ""
+        cursor ← 1
+    }
+
+    while cursor ≺ args.length() {
+        let string option ← args.get(cursor) coalesce ""
+        if option ≡ "--segment-steps" {
+            if cursor + 1 ≥ args.length() or segment_steps ≢ 0 {
+                print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
+                process.exit_process(2)
+            }
+            let int parsed_steps ← (args.get(cursor + 1) coalesce "") ↦ int ⊥ 0
+            if parsed_steps ≤ 0 {
+                print "rocket-nozzle-flow: invalid --segment-steps"
+                process.exit_process(2)
+            }
+            segment_steps ← parsed_steps
+            cursor ← cursor + 2
+        } elif option ≡ "--resume" {
+            if cursor + 1 ≥ args.length() or resume_path ≢ "" {
+                print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
+                process.exit_process(2)
+            }
+            resume_path ← args.get(cursor + 1) coalesce ""
+            if resume_path ≡ "" {
+                print "rocket-nozzle-flow: empty --resume path"
+                process.exit_process(2)
+            }
+            cursor ← cursor + 2
+        } else {
+            print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
+            process.exit_process(2)
+        }
+    }
+
+    if gas_mode and (segment_steps ≢ 0 or resume_path ≢ "") {
+        print "rocket-nozzle-flow: --segment-steps and --resume require the q1D case mode"
+        process.exit_process(2)
+    }
+
+    mut string case_content ← ""
+    if resume_path ≢ "" {
+        do {
+            case_content ← fs.read_file<string>(case_path)
+        }
+        catch err {
+            print "rocket-nozzle-flow: Q1D checkpoint case read failed: §"(err)
+            process.exit_process(1)
+        }
+    }
+
+    do {
+        let case_data.Case input_case ← case_data.load_case(case_path)
+        if gas_mode {
+            run_gas_case(input_case)
+        } else {
+            q1d.run_case(input_case, case_content, segment_steps, resume_path)
+        }
+    }
+    catch err {
+        print "rocket-nozzle-flow: §"(err)
+        process.exit_process(1)
+    }
+}
+
+fn run_gas_case(case_data.Case input_case) → void ⇥ string {
+    if input_case.initial_condition.velocity_m_s[1] ≢ 0.0 {
+        throw "Q1D001 radial_velocity_unsupported"
+    }
+    let f64 density ← input_case.initial_condition.pressure_Pa
+        / (input_case.model.Rgas_J_kg_K * input_case.initial_condition.temperature_K)
+    let gas.PrimitiveState initial ← gas.PrimitiveState {
+        density = density,
+        velocity_x = input_case.initial_condition.velocity_m_s[0],
+        velocity_r = input_case.initial_condition.velocity_m_s[1],
+        pressure = input_case.initial_condition.pressure_Pa
+    }
+    let gas.ConservedState conserved ← gas.primitive_to_conserved_f64(initial, input_case.model.gamma)
+    let gas.PrimitiveState recovered ← gas.conserved_to_primitive_f64(conserved, input_case.model.gamma)
+    let f64 host_sound ← gas.sound_speed_f64(initial.density, initial.pressure, input_case.model.gamma)
+    let f64 host_enthalpy ← gas.total_enthalpy_f64(initial, input_case.model.gamma)
+
+    const size N ← 1
+    mut tensor<f32, [N]> density_lane ← tf32[N] {}
+    mut tensor<f32, [N]> momentum_x_lane ← tf32[N] {}
+    mut tensor<f32, [N]> total_energy_lane ← tf32[N] {}
+    mut tensor<f32, [N]> pressure_lane ← tf32[N] {}
+    mut tensor<f32, [N]> sound_speed_lane ← tf32[N] {}
+    let f32 density_device ← gas.positive_device_f32(conserved.density)
+    let f32 momentum_x_device ← gas.narrow_device_f32(conserved.momentum_x)
+    let f32 total_energy_device ← gas.positive_device_f32(conserved.total_energy)
+    let f32 gamma32 ← gas.positive_device_f32(input_case.model.gamma)
+    density_lane[[0]] ← density_device
+    momentum_x_lane[[0]] ← momentum_x_device
+    total_energy_lane[[0]] ← total_energy_device
+    gas.pressure_lanes(density_lane, momentum_x_lane, total_energy_lane, gamma32, mut pressure_lane)
+    gas.sound_speed_lanes(density_lane, pressure_lane, gamma32, mut sound_speed_lane)
+    let f32 device_pressure ← gas.require_device_positive_f32(
+        pressure_lane[[0]],
+        "gas.device_pressure_nonfinite",
+        "gas.device_pressure_nonpositive"
+    )
+    let f32 device_sound_speed ← gas.require_device_positive_f32(
+        sound_speed_lane[[0]],
+        "gas.device_sound_nonfinite",
+        "gas.device_sound_nonpositive"
+    )
+
+    print "case_id,§"(input_case.case_id)
+    print "host_conserved,initial,§,§,§,§"(
+        conserved.density,
+        conserved.momentum_x,
+        conserved.momentum_r,
+        conserved.total_energy
+    )
+    print "host_primitive,§,§,§,§"(
+        recovered.density,
+        recovered.velocity_x,
+        recovered.velocity_r,
+        recovered.pressure
+    )
+    print "host_thermodynamics,§,§"(host_sound, host_enthalpy)
+    print "device_thermodynamics,§,§"(device_pressure, device_sound_speed)
+    return
+}

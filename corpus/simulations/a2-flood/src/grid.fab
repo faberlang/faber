@@ -1,0 +1,75 @@
+# A2 flood solver: the synthetic corpus grid (host side).
+#
+# The reduced-grid terrain of the crosscheck recipe (`mkgrid.py 8`): an 8 x 8
+# grid of 2000 m cells, ocean sloping down to -200 m in the west, land rising
+# in the east, one bump island, and the 2 x 2 geo lattice copied from the first
+# corner nodes of the real geo.f32. The same numbers the acceptance crosscheck
+# writes as input files are computed here in host f64 and rounded to f32 once,
+# where the files would round them, so the corpus-size run needs no input
+# files and no working directory.
+
+import from "norma:math" math
+
+import from "./params" params
+
+# The grid is a fixed 8 x 8; the extent still flows through Meta as runtime
+# values, exactly as the file-driven program's terrain.json would carry them.
+const int GRID = 8
+
+@ public
+fn meta() → params.Meta {
+    return params.Meta {
+        width = GRID,
+        height = GRID,
+        cell = 2000,
+        geo = params.GeoMeta { step = 16, width = 2, height = 2 }
+    }
+}
+
+# Bed elevation of cell (x, y): west ocean sloping to -200 m, east land
+# rising, and a bump island around (0.3 N, 0.5 N).
+@ public
+fn terrain_z(int x, int y) → float {
+    let float n ← GRID ↦ float
+    let float fx ← x ↦ float
+    let float fy ← y ↦ float
+    mut float z ← 5.0 + 40.0 * (fx - n * 0.6)
+    if fx ≺ n * 0.6 {
+        z ← -200.0 + 6.0 * fx * (200.0 ÷ n)
+    }
+    if (fx - n * 0.3) * (fx - n * 0.3) + (fy - n * 0.5) * (fy - n * 0.5) ≺ 4.0 {
+        z ← 8.0
+    }
+    return z
+}
+
+# The 2 x 2 geo lattice: (lat, lon, gamma, unused) per node, the first corner
+# nodes of the real geo.f32 as mkgrid.py copies them, turned into the donor's
+# vectorLattice — 3 vec4 per node — by the same host f64 trig as
+# `load.load_geo`, rounded to f32 once.
+@ public
+fn geo_nodes() → list<vector<f32, size 4>> {
+    let list<float> data ← [0.6596887707710266, -1.7507414817810059, 0.11520528048276901, 0.0, 0.6602523326873779, -1.7445014715194702, 0.11224568635225296, 0.0, 0.654640257358551, -1.750038504600525, 0.1146523505449295, 0.0, 0.6552016139030457, -1.7438163757324219, 0.11170578002929688, 0.0]
+    mut list<vector<f32, size 4>> nodes ← []
+    for range 0 ‥ 4 let k {
+        let float lat ← (data[4 * k] ↦ f32) ↦ float
+        let float lon ← (data[4 * k + 1] ↦ f32) ↦ float
+        let float gamma ← (data[4 * k + 2] ↦ f32) ↦ float
+        let float cl ← math.cos(lat)
+        let float sl ← math.sin(lat)
+        let float co ← math.cos(lon)
+        let float so ← math.sin(lon)
+        let float cg ← math.cos(gamma)
+        let float sg ← math.sin(gamma)
+        let float ex_x ← cg * -so + sg * (-sl * co)
+        let float ex_y ← cg * co + sg * (-sl * so)
+        let float ex_z ← cg * 0.0 + sg * cl
+        let float ey_x ← sg * -so - cg * (-sl * co)
+        let float ey_y ← sg * co - cg * (-sl * so)
+        let float ey_z ← sg * 0.0 - cg * cl
+        nodes.append([cl * co ↦ f32, cl * so ↦ f32, sl ↦ f32, sl ÷ cl ↦ f32] ↦ vector<f32, size 4>)
+        nodes.append([ex_x ↦ f32, ex_y ↦ f32, ex_z ↦ f32, cg ↦ f32] ↦ vector<f32, size 4>)
+        nodes.append([ey_x ↦ f32, ey_y ↦ f32, ey_z ↦ f32, sg ↦ f32] ↦ vector<f32, size 4>)
+    }
+    return nodes
+}

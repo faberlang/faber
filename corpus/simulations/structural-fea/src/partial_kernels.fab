@@ -1,0 +1,301 @@
++++
+locale = "en"
++++
+@ kernel
+fn paired_derivative<size P>(tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> gradients,
+    wrapping<i64> cell_x, wrapping<i64> cell_y, wrapping<i64> cell_z, wrapping<i64> nx_extent,
+    wrapping<i64> ny_extent, i64 sample, i64 component, i64 axis) → f32 ⇥ string {
+    mut f32 derivative ← 0.0
+    for range 0 ‥ 4 let pair {
+        let i64 pair_z ← pair / 2
+        let i64 pair_bit ← pair % 2
+        mut i64 plus ← 0
+        mut i64 minus ← 0
+        mut i64 plus_x ← 0
+        mut i64 plus_y ← 0
+        mut i64 plus_z ← 0
+        mut i64 minus_x ← 0
+        mut i64 minus_y ← 0
+        mut i64 minus_z ← 0
+        if axis ≡ 0 {
+            plus ← 4 * pair_z + 1 + pair_bit
+            minus ← 4 * pair_z + 3 * pair_bit
+            plus_x ← 1
+            plus_y ← pair_bit
+            plus_z ← pair_z
+            minus_x ← 0
+            minus_y ← pair_bit
+            minus_z ← pair_z
+        }
+        elif axis ≡ 1 {
+            plus ← 4 * pair_z + 2 + pair_bit
+            minus ← 4 * pair_z + 1 - pair_bit
+            plus_x ← 1 - pair_bit
+            plus_y ← 1
+            plus_z ← pair_z
+            minus_x ← 1 - pair_bit
+            minus_y ← 0
+            minus_z ← pair_z
+        }
+        else {
+            let i64 pair_y ← pair / 2
+            let i64 pair_x ← (pair + pair_y) % 2
+            plus ← 4 + pair
+            minus ← pair
+            plus_x ← pair_x
+            plus_y ← pair_y
+            plus_z ← 1
+            minus_x ← pair_x
+            minus_y ← pair_y
+            minus_z ← 0
+        }
+        let wrapping<i64> plus_node ← cell_x + (plus_x ↦ wrapping<i64>) + nx_extent * (cell_y +
+            (plus_y ↦ wrapping<i64>) + ny_extent * (cell_z + (plus_z ↦ wrapping<i64>)))
+        let wrapping<i64> minus_node ← cell_x + (minus_x ↦ wrapping<i64>) + nx_extent * (cell_y +
+            (minus_y ↦ wrapping<i64>) + ny_extent * (cell_z + (minus_z ↦ wrapping<i64>)))
+        let i64 plus_dof ← (3 * plus_node + (component ↦ wrapping<i64>)) ↦ i64
+        let i64 minus_dof ← (3 * minus_node + (component ↦ wrapping<i64>)) ↦ i64
+        let f32 gradient ← gradients.get([sample, plus, axis])
+        let f32 positive ← u.get([plus_dof])
+        let f32 negative ← u.get([minus_dof])
+        derivative ← derivative + (positive - negative) * gradient
+    }
+    return derivative
+}
+
+@ kernel
+@ public
+fn partial_samples<size P, size Q>(tensor<f32, [Q]> sample_domain, tensor<f32,
+    [6]> component_domain, tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> gradients, f32 normal,
+    f32 lambda_modulus, f32 mu, i32 nx, i32 ny, i32 nz, i32 physical_cells, i32 include_centers,
+    mut tensor<f32, [Q, 6]> strain, mut tensor<f32, [Q, 6]> stress) → void ⇥ string {
+    for from sample_domain at [s] thread lane let lane_value {
+        let i64 sample ← s
+        let i64 physical_samples ← physical_cells * 9
+        let i64 point ← sample % 9
+        mut f32 exx ← 0.0
+        mut f32 eyy ← 0.0
+        mut f32 ezz ← 0.0
+        mut f32 gxy ← 0.0
+        mut f32 gyz ← 0.0
+        mut f32 gxz ← 0.0
+        mut f32 sxx ← 0.0
+        mut f32 syy ← 0.0
+        mut f32 szz ← 0.0
+        mut f32 sxy ← 0.0
+        mut f32 syz ← 0.0
+        mut f32 sxz ← 0.0
+        if sample ≺ physical_samples and (point ≢ 8 or include_centers ≡ 1) {
+            let i64 cell ← sample / 9
+            let i64 nx64 ← nx
+            let i64 ny64 ← ny
+            let i64 nz64 ← nz
+            let i64 safe_nx ← nx64.maximum(1)
+            let i64 safe_ny ← ny64.maximum(1)
+            let i64 safe_nz ← nz64.maximum(1)
+            let i64 cell_x ← cell % safe_nx
+            let i64 cell_y ← cell / safe_nx % safe_ny
+            let i64 cell_z ← cell / (safe_nx * safe_ny) % safe_nz
+            let wrapping<i64> cell_x64 ← cell_x ↦ wrapping<i64>
+            let wrapping<i64> cell_y64 ← cell_y ↦ wrapping<i64>
+            let wrapping<i64> cell_z64 ← cell_z ↦ wrapping<i64>
+            let wrapping<i64> nx_extent ← (safe_nx + 1) ↦ wrapping<i64>
+            let wrapping<i64> ny_extent ← (safe_ny + 1) ↦ wrapping<i64>
+            let f32 dux_dx ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 0, 0)
+            let f32 dux_dy ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 0, 1)
+            let f32 dux_dz ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 0, 2)
+            let f32 duy_dx ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 1, 0)
+            let f32 duy_dy ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 1, 1)
+            let f32 duy_dz ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 1, 2)
+            let f32 duz_dx ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 2, 0)
+            let f32 duz_dy ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 2, 1)
+            let f32 duz_dz ← paired_derivative<size P>(u, gradients, cell_x64, cell_y64, cell_z64,
+                nx_extent, ny_extent, point, 2, 2)
+            exx ← dux_dx
+            eyy ← duy_dy
+            ezz ← duz_dz
+            gxy ← dux_dy + duy_dx
+            gyz ← duy_dz + duz_dy
+            gxz ← dux_dz + duz_dx
+            sxx ← normal * exx + lambda_modulus * eyy + lambda_modulus * ezz
+            syy ← lambda_modulus * exx + normal * eyy + lambda_modulus * ezz
+            szz ← lambda_modulus * exx + lambda_modulus * eyy + normal * ezz
+            sxy ← mu * gxy
+            syz ← mu * gyz
+            sxz ← mu * gxz
+        }
+        for from component_domain at [component] let component_value {
+            mut f32 strain_value ← 0.0
+            mut f32 stress_value ← 0.0
+            if component ≡ 0 {
+                strain_value ← exx
+                stress_value ← sxx
+            }
+            elif component ≡ 1 {
+                strain_value ← eyy
+                stress_value ← syy
+            }
+            elif component ≡ 2 {
+                strain_value ← ezz
+                stress_value ← szz
+            }
+            elif component ≡ 3 {
+                strain_value ← gxy
+                stress_value ← sxy
+            }
+            elif component ≡ 4 {
+                strain_value ← gyz
+                stress_value ← syz
+            }
+            else {
+                strain_value ← gxz
+                stress_value ← sxz
+            }
+            strain[[s, component]] ← strain_value
+            stress[[s, component]] ← stress_value
+        }
+    }
+}
+
+@ kernel
+fn transpose_stress_dot<size Q>(tensor<f32, [9, 8, 3]> gradients, tensor<f32, [Q, 6]> stress,
+    i64 sample, i64 point, i64 local_a, i64 axis) → f32 ⇥ string {
+    let f32 gx ← gradients.get([point, local_a, 0])
+    let f32 gy ← gradients.get([point, local_a, 1])
+    let f32 gz ← gradients.get([point, local_a, 2])
+    let f32 sxx ← stress.get([sample, 0])
+    let f32 syy ← stress.get([sample, 1])
+    let f32 szz ← stress.get([sample, 2])
+    let f32 sxy ← stress.get([sample, 3])
+    let f32 syz ← stress.get([sample, 4])
+    let f32 sxz ← stress.get([sample, 5])
+    if axis ≡ 0 then return gx * sxx + gy * sxy + gz * sxz
+    elif axis ≡ 1 then return gx * sxy + gy * syy + gz * syz
+    return gx * sxz + gy * syz + gz * szz
+}
+
+@ kernel
+fn cell_transpose<size Q>(tensor<f32, [9, 8, 3]> gradients, tensor<f32, [Q, 6]> stress,
+    wrapping<i64> nx, wrapping<i64> ny, wrapping<i64> nz, wrapping<i64> ix, wrapping<i64> iy,
+    wrapping<i64> iz, wrapping<i64> cell_count, i64 local_a, i64 axis, f32 det) → f32 ⇥ string {
+    let wrapping<i64> zero ← 0 ↦ wrapping<i64>
+    let i64 corner ← local_a % 4
+    let i64 oy_index ← corner / 2
+    let i64 oz_index ← local_a / 4
+    let wrapping<i64> oy ← oy_index ↦ wrapping<i64>
+    let wrapping<i64> ox ← (corner + oy_index) % 2 ↦ wrapping<i64>
+    let wrapping<i64> oz ← oz_index ↦ wrapping<i64>
+    let wrapping<i64> ex ← ix - ox
+    let wrapping<i64> ey ← iy - oy
+    let wrapping<i64> ez ← iz - oz
+    if ex ≥ zero and ex ≺ nx and ey ≥ zero and ey ≺ ny and ez ≥ zero and ez ≺ nz {
+        let wrapping<i64> cell ← ex + nx * (ey + ny * ez)
+        if cell ≺ cell_count {
+            mut f32 cell_total ← 0.0
+            for range 0 ‥ 8 let point {
+                let wrapping<i64> sample_wrapped ← 9 * cell + (point ↦ wrapping<i64>)
+                let i64 sample ← sample_wrapped ↦ i64
+                let f32 contribution ← transpose_stress_dot(gradients, stress, sample, point,
+                    local_a, axis)
+                cell_total ← cell_total + det * contribution
+            }
+            return cell_total
+        }
+    }
+    return 0.0
+}
+
+@ kernel
+@ public
+fn partial_action<size P, size Q>(tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> gradients, tensor<f32,
+    [Q, 6]> stress, i32 nx, i32 ny, i32 nz, i32 physical_dofs, i32 physical_cells, f32 det,
+    i32 projected, mut tensor<f32, [P]> out) → void ⇥ string {
+    for from u at [d] thread lane let lane_value {
+        let i64 dof ← d
+        let i64 physical64 ← physical_dofs
+        if dof ≥ physical64 {
+            out[d] ← 0.0
+        }
+        else {
+            let i64 nx64 ← nx
+            let i64 ny64 ← ny
+            let i64 nz64 ← nz
+            let i64 nx_extent ← nx64.maximum(0) + 1
+            let i64 ny_extent ← ny64.maximum(0) + 1
+            let i64 plane ← nx_extent * ny_extent
+            let i64 node ← dof / 3
+            let i64 axis ← dof % 3
+            let i64 ix ← node % nx_extent
+            let i64 iy ← node / nx_extent % ny_extent
+            let i64 iz ← node / plane
+            if projected ≡ 1 and ix ≡ 0 {
+                out[d] ← 0.0
+            }
+            else {
+                let wrapping<i64> nx_wrapped ← nx64 ↦ wrapping<i64>
+                let wrapping<i64> ny_wrapped ← ny64 ↦ wrapping<i64>
+                let wrapping<i64> nz_wrapped ← nz64 ↦ wrapping<i64>
+                let wrapping<i64> ix_wrapped ← ix ↦ wrapping<i64>
+                let wrapping<i64> iy_wrapped ← iy ↦ wrapping<i64>
+                let wrapping<i64> iz_wrapped ← iz ↦ wrapping<i64>
+                let wrapping<i64> cells_wrapped ← physical_cells ↦ wrapping<i64>
+                mut f32 total ← 0.0
+                for range 0 ‥ 8 let a {
+                    total ← total + cell_transpose<size Q>(gradients, stress, nx_wrapped,
+                        ny_wrapped, nz_wrapped, ix_wrapped, iy_wrapped, iz_wrapped, cells_wrapped,
+                        a, axis, det)
+                }
+                out[d] ← total
+            }
+        }
+    }
+}
+
+@ kernel
+@ public
+fn partial_recover<size Q>(tensor<f32, [Q, 6]> strain, tensor<f32, [Q, 6]> stress,
+    i32 physical_samples, f32 det, mut tensor<f32, [Q]> von_mises, mut tensor<f32,
+    [Q]> energy) → void ⇥ string {
+    for from von_mises at [s] thread lane let prior {
+        let i64 sample ← s
+        let i64 physical ← physical_samples
+        if sample ≥ physical {
+            von_mises[s] ← 0.0
+            energy[s] ← 0.0
+        }
+        else {
+            let f32 exx ← strain.get([sample, 0])
+            let f32 eyy ← strain.get([sample, 1])
+            let f32 ezz ← strain.get([sample, 2])
+            let f32 sxx ← stress.get([sample, 0])
+            let f32 syy ← stress.get([sample, 1])
+            let f32 szz ← stress.get([sample, 2])
+            let f32 sxy ← stress.get([sample, 3])
+            let f32 syz ← stress.get([sample, 4])
+            let f32 sxz ← stress.get([sample, 5])
+            let f32 dxy ← sxx - syy
+            let f32 dyz ← syy - szz
+            let f32 dzx ← szz - sxx
+            let f32 shear_squares ← sxy * sxy + syz * syz + sxz * sxz
+            let f32 value ← √ (0.5 * (dxy * dxy + dyz * dyz + dzx * dzx) + 3.0 * shear_squares)
+            von_mises[s] ← value
+            if sample % 9 ≡ 8 {
+                energy[s] ← 0.0
+            }
+            else {
+                let f32 normal_work ← exx * sxx + eyy * syy + ezz * szz
+                let f32 shear_work ← strain.get([sample, 3]) * sxy + strain.get([sample,
+                    4]) * syz + strain.get([sample, 5]) * sxz
+                energy[s] ← 0.5 * det * (normal_work + shear_work)
+            }
+        }
+    }
+}

@@ -1,0 +1,195 @@
++++
+locale = "en"
++++
+
+# Host f64 state relations and q1D device f32 helpers.
+
+@ public
+class PrimitiveState {
+    let f64 density
+    let f64 velocity_x
+    let f64 velocity_r
+    let f64 pressure
+}
+
+@ public
+class ConservedState {
+    let f64 density
+    let f64 momentum_x
+    let f64 momentum_r
+    let f64 total_energy
+}
+
+fn finite_f64(f64 value) → bool {
+    let u64 raw_bits ← value ↦ b64 ↦ u64
+    let u64 exponent_bits ← (raw_bits ⇒ 52) ∧ (2047 ∷ u64)
+    return exponent_bits ≢ (2047 ∷ u64)
+}
+
+fn finite_f32(f32 value) → bool {
+    let u32 raw_bits ← value ↦ b32 ↦ u32
+    let u32 exponent_bits ← (raw_bits ⇒ 23) ∧ (255 ∷ u32)
+    return exponent_bits ≢ (255 ∷ u32)
+}
+
+fn require_finite_f64(f64 value, string issue) → void ⇥ string {
+    require finite_f64(value) throw issue
+}
+
+fn require_positive_f64(f64 value, string finite_issue, string positive_issue) → void ⇥ string {
+    require_finite_f64(value, finite_issue)
+    require value ≻ 0.0 throw positive_issue
+}
+
+fn require_gamma(f64 gamma) → void ⇥ string {
+    require_finite_f64(gamma, "gas.nonfinite_gamma")
+    require gamma ≻ 1.0 throw "gas.invalid_gamma"
+}
+
+# Narrow host state only after the f64 value is finite; never clamp a device input.
+@ public
+fn narrow_device_f32(f64 value) → f32 ⇥ string {
+    require_finite_f64(value, "gas.nonfinite_device_input")
+    let f32 result ← value ↦ f32
+    require finite_f32(result) throw "gas.f32_input_out_of_range"
+    return result
+}
+
+@ public
+fn positive_device_f32(f64 value) → f32 ⇥ string {
+    require_positive_f64(value, "gas.nonfinite_device_input", "gas.nonpositive_device_input")
+    let f32 result ← narrow_device_f32(value)
+    require result ≻ 0.0 throw "gas.f32_positive_input_underflow"
+    return result
+}
+
+@ public
+fn require_device_positive_f32(f32 value, string nonfinite_issue, string nonpositive_issue) → f32 ⇥ string {
+    require finite_f32(value) throw nonfinite_issue
+    require value ≻ 0.0 throw nonpositive_issue
+    return value
+}
+
+@ public
+fn primitive_to_conserved_f64(PrimitiveState state, f64 gamma) → ConservedState ⇥ string {
+    require_positive_f64(state.density, "gas.nonfinite_density", "gas.nonpositive_density")
+    require_finite_f64(state.velocity_x, "gas.nonfinite_velocity_x")
+    require_finite_f64(state.velocity_r, "gas.nonfinite_velocity_r")
+    require_positive_f64(state.pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
+    require_gamma(gamma)
+    let f64 momentum_x ← state.density * state.velocity_x
+    let f64 momentum_r ← state.density * state.velocity_r
+    require_finite_f64(momentum_x, "gas.nonfinite_momentum_x")
+    require_finite_f64(momentum_r, "gas.nonfinite_momentum_r")
+    let f64 kinetic_energy ← 0.5 * state.density * (
+        state.velocity_x * state.velocity_x + state.velocity_r * state.velocity_r
+    )
+    let f64 total_energy ← state.pressure / (gamma - 1.0) + kinetic_energy
+    require_finite_f64(kinetic_energy, "gas.nonfinite_kinetic_energy")
+    require_finite_f64(total_energy, "gas.nonfinite_total_energy")
+    return ConservedState {
+        density = state.density,
+        momentum_x = momentum_x,
+        momentum_r = momentum_r,
+        total_energy = total_energy
+    }
+}
+
+@ public
+fn pressure_f64(ConservedState state, f64 gamma) → f64 ⇥ string {
+    require_positive_f64(state.density, "gas.nonfinite_density", "gas.nonpositive_density")
+    require_finite_f64(state.momentum_x, "gas.nonfinite_momentum_x")
+    require_finite_f64(state.momentum_r, "gas.nonfinite_momentum_r")
+    require_finite_f64(state.total_energy, "gas.nonfinite_total_energy")
+    require_gamma(gamma)
+    let f64 kinetic_energy ← 0.5 * (
+        state.momentum_x * state.momentum_x + state.momentum_r * state.momentum_r
+    ) / state.density
+    require_finite_f64(kinetic_energy, "gas.nonfinite_kinetic_energy")
+    let f64 internal_energy ← state.total_energy - kinetic_energy
+    require_positive_f64(
+        internal_energy,
+        "gas.nonfinite_internal_energy",
+        "gas.nonpositive_internal_energy"
+    )
+    let f64 pressure ← (gamma - 1.0) * internal_energy
+    require_positive_f64(pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
+    return pressure
+}
+
+@ public
+fn conserved_to_primitive_f64(ConservedState state, f64 gamma) → PrimitiveState ⇥ string {
+    let f64 pressure ← pressure_f64(state, gamma)
+    let f64 velocity_x ← state.momentum_x / state.density
+    let f64 velocity_r ← state.momentum_r / state.density
+    require_finite_f64(velocity_x, "gas.nonfinite_velocity_x")
+    require_finite_f64(velocity_r, "gas.nonfinite_velocity_r")
+    return PrimitiveState {
+        density = state.density,
+        velocity_x = velocity_x,
+        velocity_r = velocity_r,
+        pressure = pressure
+    }
+}
+
+@ public
+fn sound_speed_f64(f64 density, f64 pressure, f64 gamma) → f64 ⇥ string {
+    require_positive_f64(density, "gas.nonfinite_density", "gas.nonpositive_density")
+    require_positive_f64(pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
+    require_gamma(gamma)
+    let f64 sound_speed_squared ← gamma * pressure / density
+    require_positive_f64(
+        sound_speed_squared,
+        "gas.nonfinite_sound_speed_squared",
+        "gas.sound_speed_underflow"
+    )
+    let f64 result ← sound_speed_squared.sqrt()
+    require_positive_f64(result, "gas.nonfinite_sound_speed", "gas.sound_speed_underflow")
+    return result
+}
+
+@ public
+fn total_enthalpy_f64(PrimitiveState state, f64 gamma) → f64 ⇥ string {
+    require_positive_f64(state.density, "gas.nonfinite_density", "gas.nonpositive_density")
+    require_finite_f64(state.velocity_x, "gas.nonfinite_velocity_x")
+    require_finite_f64(state.velocity_r, "gas.nonfinite_velocity_r")
+    require_positive_f64(state.pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
+    require_gamma(gamma)
+    let f64 thermal ← gamma / (gamma - 1.0) * state.pressure / state.density
+    let f64 kinetic ← 0.5 * (
+        state.velocity_x * state.velocity_x + state.velocity_r * state.velocity_r
+    )
+    require_finite_f64(thermal, "gas.nonfinite_thermal_enthalpy")
+    require_finite_f64(kinetic, "gas.nonfinite_kinetic_energy")
+    let f64 result ← thermal + kinetic
+    require_finite_f64(result, "gas.nonfinite_total_enthalpy")
+    return result
+}
+
+@ kernel
+@ public
+fn pressure_lanes<size N>(
+    tensor<f32, [N]> density,
+    tensor<f32, [N]> momentum_x,
+    tensor<f32, [N]> total_energy,
+    f32 gamma,
+    mut tensor<f32, [N]> pressure
+) → void {
+    for from density at [i] thread lane let rho {
+        let f32 kinetic_energy ← 0.5 * momentum_x[[i]] * momentum_x[[i]] / rho
+        pressure[[i]] ← (gamma - 1.0) * (total_energy[[i]] - kinetic_energy)
+    }
+}
+
+@ kernel
+@ public
+fn sound_speed_lanes<size N>(
+    tensor<f32, [N]> density,
+    tensor<f32, [N]> pressure,
+    f32 gamma,
+    mut tensor<f32, [N]> sound_speed
+) → void {
+    for from density at [i] thread lane let rho {
+        sound_speed[[i]] ← (gamma * pressure[[i]] / rho).sqrt()
+    }
+}

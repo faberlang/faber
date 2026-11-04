@@ -249,7 +249,7 @@ fn vec3_then_scalar_table_only() {
     assert_eq!((layout.size, layout.align), (16, 4));
 }
 
-/// The real `class Params` of acceptance/a2-flood/src/params.fab, in source
+/// The real `class Params` of corpus/acceptance/a2-flood/src/params.fab, in source
 /// order. radix-mir cannot build a type table from source, so the field list
 /// is mirrored: sixteen f32 (dx .. `axis_z`), then `geo_step` (i32). Every
 /// field is four bytes, so the genus is 17 consecutive 4-byte fields: size 68,

@@ -31,6 +31,6 @@ Corpus-level control files live at the root: `legacy-redirects.toml`,
 compat/conversio JSON behind `grammar/*_MATRIX.md` — do not hand-edit.
 
 The single-file invariant stands: every exemplum is checkable with
-`faber check`; package fixtures belong in `corpus-product/`. A file owns the
+`faber check`; package fixtures belong in `corpus/product/`. A file owns the
 `faber explain` terms it lists in `explains = [...]`; each term has exactly
 one owner.
