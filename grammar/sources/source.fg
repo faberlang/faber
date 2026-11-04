@@ -805,11 +805,11 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Builtin | `lege` | read |
 # | Builtin | `lineam` | line |
 # | Builtin | `scriptum` | write |
-# | Annotation | `fragment` | nucleum fragment |
-# | Annotation | `laxus` | kernel tier `@ nucleum laxus` (en `relaxed`); contextual |
-# | Annotation | `intutus` | kernel tier `@ nucleum intutus` (en `unsafe`); contextual |
+# | Kernel | `fragment` | kernel composition-helper mode |
+# | Kernel | `laxus` | kernel tier after the signature (en `relaxed`); contextual |
+# | Kernel | `intutus` | kernel tier after the signature (en `unsafe`); contextual |
 # | Annotation | `nondum` | availability marker `@ nondum` (en `@ unstable`) |
-# | Annotation | `nucleum` | kernel annotation |
+# | Kernel | `nucleum` | kernel declaration head; legacy annotation also accepted |
 # | Annotation | `radix` | compiler-reserved annotation family |
 # | Annotation | `lane` | `@ radix` compiler-lane directive |
 # | Annotation | `contract` | `@ radix` contract-role mark |
@@ -977,7 +977,7 @@ program       := regio_decl? statement*
 # follows). Two imports that would default to the same name are a compile
 # error; alias one with `ut`.
 regio_decl    := 'regio' IDENTIFIER
-statement     := annotation* statement_core | ad_handler_decl | nondum_functio_decl
+statement     := annotation* statement_core | kernel_decl | ad_handler_decl | nondum_functio_decl
 # An `@ ad '<route>'` annotation must be followed — directly, or after further
 # stacked annotations — by a `functio` (`ad_annotation_requires_functio`); it
 # attaches to no other declaration and to no `genus` member, `discretio` field
@@ -1076,6 +1076,17 @@ array_destruct := ('sit' | 'varia') array_pattern '←' expression
 object_destruct := ('sit' | 'varia') object_pattern '←' expression
 
 functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
+# Canonical kernel head (operator ruling 2026-10-30): `nucleum` (en `kernel`)
+# replaces `functio`, not a post-signature modifier. It is claimed contextually
+# only before a declaration-name/header shape; ordinary identifiers and calls
+# such as `nucleum(...)` remain ordinary. A kernel is still a function internally,
+# with the same parameters, return/error clauses, lowering and target contracts.
+# Other annotations stack before the head. A `nucleum_annotation` together with
+# this head is a named error, never a silent merge. `@ conversio` (en
+# `@ conversion`) must accept the kernel head or refuse it by name, not silently
+# require `functio`.
+kernel_decl   := annotation* 'nucleum' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
+kernel_mode   := 'laxus' | 'intutus' | 'fragment'
 param_list    := (parameter (',' parameter)*)?
 generic_params := '<' (type_param_list (',' size_param_list)? | size_param_list) '>'
 # Type parameters come first and `magnitudo` size parameters after them: a type
@@ -1130,7 +1141,7 @@ clausura_params := clausura_param (',' clausura_param)*
 clausura_param  := type_annotation IDENTIFIER
 
 genus_decl    := 'genus' IDENTIFIER generic_params? ('implet' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-genus_member  := annotation* (genus_field_decl | functio_method_decl) | nondum_method_decl
+genus_member  := annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
 # A `genus` method marked `@ nondum` (en `@ unstable`) may omit its block, like
 # a top-level `functio` (`nondum_functio_decl`): the method is declared and
 # unavailable, a call of it — through an instance, through `self`, or through an
@@ -1173,11 +1184,15 @@ braced_annotation      := '@' annotation_name '{' annotation_field_list? '}'
 annotation_field_list   := annotation_field (',' annotation_field)*
 annotation_field       := ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
 annotation_sugar       := '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
+# Accepted legacy kernel annotations on `functio` (en `@ kernel fn`), including
+# tier and fragment forms. Ordinary formatting preserves this spelling; only
+# an explicit normalization may rewrite it to `kernel_decl`.
 nucleum_annotation     := nucleum_sugar | nucleum_braced
 # A tier word (`laxus`, `intutus`; en `relaxed`, `unsafe`) sets the kernel's
-# safety tier (operator ruling 2026-10-28). The tiers are ordered and one
-# choice, never both: a second tier word is `duplicate_nucleum_tier`, an
-# unknown word `unknown_nucleum_tier`. A tier belongs to a kernel function:
+# safety tier (operator ruling 2026-10-28). The keyword head takes its optional
+# `kernel_mode` after the signature; legacy sugar takes it after `@ nucleum`.
+# The tiers are ordered and one choice, never both: a second tier word is
+# `duplicate_nucleum_tier`, an unknown word `unknown_nucleum_tier`. A tier belongs to a kernel function:
 # on a `fragment` it is `nucleum_tier_on_fragment` (a fragment takes the tier
 # of the entry that composes it), and on any other declaration it is
 # `nucleum_tier_non_kernel`. `--safe` / `safe = true` lowers every kernel to
