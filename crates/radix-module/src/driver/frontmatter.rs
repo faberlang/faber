@@ -381,6 +381,29 @@ pub fn normalize_section_text(text: &str) -> String {
     lines[start..end].join("\n")
 }
 
+/// The payload of `source`'s `stream` section as the text a program prints or reads, for tests
+/// and tools that compare a run with the expectation a file carries.
+///
+/// A `text`, `json` or `jsonl` section is normalized with [`normalize_section_text`] and ended by
+/// one newline (nothing for a blank section); a `base64` section is its decoded bytes read as
+/// text. `None` when the source does not split or has no such section.
+#[must_use]
+pub fn stream_section_text(source: &str, stream: SectionStream) -> Option<String> {
+    let split = split_frontmatter(source).ok()?;
+    let section = split
+        .sections
+        .iter()
+        .find(|section| section.stream == stream)?;
+    if section.format == SectionFormat::Base64 {
+        return Some(String::from_utf8_lossy(&section.bytes()).into_owned());
+    }
+    let mut text = normalize_section_text(section.content);
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    Some(text)
+}
+
 /// What one marker line opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MarkerKind<'a> {

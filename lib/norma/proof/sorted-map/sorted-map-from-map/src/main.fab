@@ -1,6 +1,14 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+3
+["apple", "fig", "pear"]
+[1, 2, 3]
+2
+false
+
++++ faber
 
 # Pure-module proof for sorted_map.from_map: the map is sorted once at
 # construction, so keys and values read back in key order. Output must match

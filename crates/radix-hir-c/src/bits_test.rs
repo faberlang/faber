@@ -34,10 +34,9 @@ fn construct_of(error: &CodegenError) -> String {
 #[test]
 fn bits_scalar_conversion_reads_the_pattern() {
     let corpus = include_str!("../../../corpus/bits/bits-scalar-conversion.fab");
-    let body = corpus
-        .split_once("\n+++\n")
+    let body = radix_module::driver::split_frontmatter(corpus)
         .expect("corpus frontmatter closes")
-        .1;
+        .body;
     let code = emitted(body);
     assert!(code.contains("faber_bits_read_i8"), "{code}");
     assert!(code.contains("((uint8_t)("), "{code}");

@@ -1,6 +1,8 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
++++ faber
 import from "norma:random" random
 
 main {

@@ -1210,6 +1210,9 @@ const ORDINA_CLAVIS_EXEMPLAR: &str = include_str!(concat!(
 ));
 
 fn strip_frontmatter(raw: &str) -> &str {
+    if let Some((_, program)) = raw.split_once("\n+++ faber\n") {
+        return program;
+    }
     if let Some(rest) = raw.strip_prefix("+++")
         && let Some(end) = rest.find("+++")
     {

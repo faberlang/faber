@@ -1,6 +1,15 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdin
+alpha
+beta
+gamma
+
++++ text stdout
+stdio-read-ok
+
++++ faber
 # N3 stdio leaf sync routes through the Norma console wrappers.
 #
 # Covers consolum:lege (read_line) and consolum:hauri (read_bytes). stdout is

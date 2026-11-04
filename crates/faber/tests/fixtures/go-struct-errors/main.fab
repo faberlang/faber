@@ -1,6 +1,16 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+7
+denied
+9
+detail
+denied
+denied
+direct
+
++++ faber
 import from "./checks" checks
 
 fn forward() → int ⇥ checks.Failure {

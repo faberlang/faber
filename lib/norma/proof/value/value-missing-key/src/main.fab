@@ -1,6 +1,11 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+true
+true
+
++++ faber
 # Pure-module proof for missing-key reads on norma:value (F17).
 # `get` on an absent map key and `find` on an absent dotted path both yield
 # null; neither traps. Output must match under `faber run` and a Rust binary.

@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+tcp-loopback-ok
+
++++ faber
 # tcp-loopback: both ends of one plaintext TCP connection in a single program.
 #
 # Routes: caelum:ausculta (listen on port 0), caelum:portus (ephemeral port),

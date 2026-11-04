@@ -62,6 +62,9 @@ fn walk_fab(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Drop the leading `+++ … +++` TOML frontmatter block.
 fn strip_frontmatter(raw: &str) -> &str {
+    if let Some((_, program)) = raw.split_once("\n+++ faber\n") {
+        return program;
+    }
     if let Some(rest) = raw.strip_prefix("+++")
         && let Some(end) = rest.find("+++")
     {

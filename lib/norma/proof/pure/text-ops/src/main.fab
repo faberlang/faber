@@ -1,6 +1,29 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+cba
+a-b-c
+2
+2
+0
+true
+false
+3
+ab
+ab2c3
+hellld
+o wor
+llo
+a b c
+2
+["a", "b,c,d"]
+2
+hi
+false
+true
+
++++ faber
 # Pure-module proof for norma:text (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 

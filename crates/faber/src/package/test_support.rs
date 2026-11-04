@@ -15,6 +15,27 @@ use radix::module::diagnostics::{Diagnostic, DiagnosticArg};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
+/// The text a `.fab` file expects on stdout, from its own `+++ text stdout` section: normalized with
+/// the section whitespace rule and ended by one newline.
+///
+/// # Panics
+///
+/// Panics when the file cannot be read or has no stdout section.
+pub fn stdout_section(fab: &Path) -> String {
+    let source = std::fs::read_to_string(fab)
+        .unwrap_or_else(|error| panic!("read {}: {error}", fab.display()));
+    radix::module::driver::stream_section_text(
+        &source,
+        radix::module::driver::SectionStream::Stdout,
+    )
+    .unwrap_or_else(|| panic!("{} has no +++ stdout section", fab.display()))
+}
+
+/// [`stdout_section`] split into lines.
+pub fn stdout_section_lines(fab: &Path) -> Vec<String> {
+    stdout_section(fab).lines().map(str::to_owned).collect()
+}
+
 /// Compare canonical paths where possible, falling back independently to lexical normalization.
 ///
 /// Existing symlink aliases can compare equal, but hard-link identity is not tested. Unreadable

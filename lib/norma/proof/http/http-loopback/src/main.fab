@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+http-loopback-ok
+
++++ faber
 # http-loopback: listener lifecycle plus live GET and POST exchanges over an
 # ephemeral loopback port, one thread. Each client exchange is split
 # (open_pending writes the request, finish_pending reads the head), so the

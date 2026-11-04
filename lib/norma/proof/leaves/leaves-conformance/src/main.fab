@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+proba-ok
+
++++ faber
 # Same core leaf routes as the runner/Go combined conformance package.
 
 main {

@@ -1,6 +1,13 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdin
+x
+
++++ text stdout
+stdio-tty-ok
+
++++ faber
 # stdio-tty: the three TTY probe routes report non-interactive streams.
 #
 # The corpus runner redirects all three streams, so stdin (consolum:audit),

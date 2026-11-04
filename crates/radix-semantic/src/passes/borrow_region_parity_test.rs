@@ -262,6 +262,9 @@ fn exempla_corpus_preserves_parity() {
 
 /// Drop the leading `+++ … +++` TOML frontmatter block from a corpus entry.
 fn strip_frontmatter(raw: &str) -> String {
+    if let Some((_, program)) = raw.split_once("\n+++ faber\n") {
+        return program.to_string();
+    }
     if let Some(rest) = raw.strip_prefix("+++")
         && let Some(end) = rest.find("+++")
     {

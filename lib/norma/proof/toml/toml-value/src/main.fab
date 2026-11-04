@@ -1,6 +1,35 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+false
+8080
+2
+s
+true
+arr = [1, 2, 3]
+b = true
+f = 1.5
+n = 42
+title = "x"
+[[items]]
+id = 1
+
+[[items]]
+id = 2
+
+[server]
+name = "s"
+port = 8080
+
+
++++ faber
 # Pure-module proof for norma:toml + norma:value present-key reads (E20).
 # Missing-key reads wait for the runner fix (F17) and are not asserted here.
 # Output must match under `faber run` and a `faber build` Rust binary.
