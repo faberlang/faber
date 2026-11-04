@@ -33,6 +33,7 @@
 //! parent's bounded runner; in-process API compilation has no such deadline. Recipes can write
 //! files, create symlinks, and launch arbitrary tools, so the workspace is not a security sandbox.
 
+use super::fixture::{Fixture, stdin_stream};
 use super::{Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
 use std::fs;
@@ -978,7 +979,7 @@ fn run_case(
         &run_recipe,
         &paths,
         &case_dir,
-        case.stdin.as_deref(),
+        case.stdin.as_ref(),
         case.timeout,
     );
     row["timing_ms"]["run"] = json!(ms(running));
@@ -1323,12 +1324,12 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
         {
             return ("fail", Some("expected emit diagnostic changed".to_owned()));
         }
-        if let Some(path) = expected
+        if let Some(fixture) = expected
             .filter(|item| item.exit != 0)
             .and_then(|item| item.stdout.as_ref())
         {
-            match fs::read(path) {
-                Ok(bytes) if bytes == output.stdout => {}
+            match fixture.read() {
+                Ok(golden) if golden.bytes() == output.stdout => {}
                 Ok(_) => return ("fail", Some("emit stdout mismatch".to_owned())),
                 Err(error) => return ("fail", Some(format!("cannot read emit golden: {error}"))),
             }
@@ -1355,7 +1356,8 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
 /// `exit_nonzero`). A stdout golden compares after newline normalization
 /// (CRLF folded, trailing newlines trimmed) so goldens stay portable across
 /// platforms; a stderr golden compares byte for byte, since stderr is not
-/// line-normalized output. The `stdout_contains`/`stderr_contains` fragments
+/// line-normalized output. A golden that came from a `text` section follows the section
+/// whitespace rule on both streams instead. The `stdout_contains`/`stderr_contains` fragments
 /// compare lossily decoded text. A missing expectation is a case failure,
 /// never a panic.
 fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<String>) {
@@ -1377,21 +1379,21 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
             )),
         );
     }
-    for (name, path, actual) in [
+    for (name, fixture, actual) in [
         ("stdout", expected.stdout.as_ref(), output.stdout.as_slice()),
         ("stderr", expected.stderr.as_ref(), output.stderr.as_slice()),
     ] {
-        if let Some(path) = path {
-            let golden = match fs::read(path) {
-                Ok(bytes) => bytes,
+        if let Some(fixture) = fixture {
+            let golden = match fixture.read() {
+                Ok(golden) => golden,
                 Err(error) => {
                     return ("fail", Some(format!("cannot read {name} golden: {error}")));
                 }
             };
             let matches = if name == "stdout" {
-                super::normalize_stdout(&golden) == super::normalize_stdout(actual)
+                golden.stdout_matches(actual)
             } else {
-                golden == actual
+                golden.stderr_matches(actual)
             };
             if !matches {
                 return ("fail", Some(format!("{name} mismatch")));
@@ -1668,7 +1670,7 @@ fn run_command(
     argv: &[String],
     paths: &Paths<'_>,
     cwd: &Path,
-    stdin: Option<&Path>,
+    stdin: Option<&Fixture>,
     limit: Duration,
 ) -> Result<(Vec<String>, Output), String> {
     let mut expanded = Vec::new();
@@ -1699,13 +1701,11 @@ fn run_command(
     let Some(program) = expanded.first() else {
         return Err("empty target command".to_owned());
     };
-    let input = stdin
-        .map(fs::File::open)
-        .transpose()
-        .map_err(|error| format!("cannot read stdin fixture: {error}"))?;
+    let input =
+        stdin_stream(stdin).map_err(|error| format!("cannot read stdin fixture: {error}"))?;
     let output = run_bounded(
         Command::new(program).args(&expanded[1..]).current_dir(cwd),
-        input.map_or_else(Stdio::null, Stdio::from),
+        input,
         limit,
     )
     .map_err(|error| error.describe(program))?;

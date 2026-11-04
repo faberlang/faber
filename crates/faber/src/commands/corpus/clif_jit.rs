@@ -18,11 +18,11 @@
 //! Stdout receives case rows and one summary; stderr receives a human summary. A failing or wholly
 //! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
 
+use super::fixture::{Fixture, stdin_stream};
 use super::{Case, Judged, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
-use std::fs;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -201,10 +201,10 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .expect
         .as_ref()
         .and_then(|item| item.stdout.as_ref())
-        .map(fs::read)
+        .map(Fixture::read)
         .transpose()
     {
-        Ok(bytes) => bytes,
+        Ok(golden) => golden,
         Err(error) => {
             return case_error(case, format!("cannot read stdout golden: {error}"), started);
         }
@@ -213,16 +213,16 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .expect
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
-        .map(fs::read)
+        .map(Fixture::read)
         .transpose()
     {
-        Ok(bytes) => bytes,
+        Ok(golden) => golden,
         Err(error) => {
             return case_error(case, format!("cannot read stderr golden: {error}"), started);
         }
     };
-    let stdin = match case.stdin.as_ref().map(fs::File::open).transpose() {
-        Ok(file) => file,
+    let stdin = match stdin_stream(case.stdin.as_ref()) {
+        Ok(stream) => stream,
         Err(error) => {
             return case_error(case, format!("cannot read stdin fixture: {error}"), started);
         }
@@ -234,11 +234,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let mut command = Command::new(faber);
     command.args(&run_args).current_dir(&case.dir);
     let running = Instant::now();
-    let output = match run_bounded(
-        &mut command,
-        stdin.map_or_else(Stdio::null, Stdio::from),
-        case.timeout,
-    ) {
+    let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
         Err(error) => return case_error(case, error.describe("clif-jit"), started),
     };
@@ -248,9 +244,15 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         judge_refusal(case, outcome, &output)
     } else {
         match outcome {
-            Judged::Pass => super::judge_pass(case, expected_stdout, expected_stderr, &output),
+            Judged::Pass => super::judge_pass(
+                case,
+                expected_stdout.as_ref(),
+                expected_stderr.as_ref(),
+                &output,
+            ),
             Judged::KnownFail => {
-                let (status, reason) = super::judge_known_fail(case, expected_stdout, &output);
+                let (status, reason) =
+                    super::judge_known_fail(case, expected_stdout.as_ref(), &output);
                 (case.relabel_expected_fail(status), reason)
             }
         }
