@@ -60,7 +60,10 @@ Each keyword directory usually has:
 Every corpus `.fab` begins with `+++` TOML frontmatter (the repo's own
 checks enforce it). Keys seen: `term`,
 `kind`, `category`, `grammar` (EBNF rule names), `canonical`, `summary`,
-`syntax`, `aliases`, `related`, `locale`, plus package keys. The `locale` key
+`syntax`, `aliases`, `related`, `locale`, `diagnostics` (a reject exemplum's
+oracle: `diagnostics = ["CODE:issue", …]`, the stable identities `faber check`
+must draw, enforced by `scripta/grammar-reject-harness.py`), plus package keys.
+The `locale` key
 selects the reader pack for that file: most exempla are `en`, a minority are
 `la`.
 
