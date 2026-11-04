@@ -719,7 +719,12 @@ fn an_empty_text_section_expects_an_exactly_empty_stream_on_both_streams() {
         ("fail", Some("stdout mismatch".to_owned()))
     );
     assert_eq!(
-        judge_pass(&empty, stdout.as_ref(), stderr.as_ref(), &output("", "cave")),
+        judge_pass(
+            &empty,
+            stdout.as_ref(),
+            stderr.as_ref(),
+            &output("", "cave")
+        ),
         ("fail", Some("stderr mismatch".to_owned()))
     );
 }
