@@ -4,7 +4,7 @@ grammar and spec-commentary surface for the public language; the compiler
 [the documentation site](https://faberlang.dev/en-US/reference/grammar.html).
 
 Documentation contract: runnable language reference programs live in the
-language corpus, [`corpus/`](../corpus/), with optional `+++` frontmatter
+language corpus, [`corpus/`](../corpus/), with an optional `+++` header
 (`term`, `syntax`, `related`, …). `faber explain` loads the exempla reference
 pack from disk. Prefer the language corpus + EBNF for new reference work.
 
@@ -12,8 +12,8 @@ pack from disk. Prefer the language corpus + EBNF for new reference work.
 
 ## Program Structure
 
-Faber source files are raw text peeled by the driver before lexing. Optional TOML
-frontmatter is not part of the token grammar. Within Faber syntax, spaces,
+Faber source files are raw text peeled by the driver before lexing. File
+sections and their TOML header are not part of the token grammar. Within Faber syntax, spaces,
 tabs, and newlines are trivia unless a production explicitly names `NEWLINE`.
 Canonical forms are safe to compress onto one line. Any line-sensitive syntax is
 explicitly sugar; a compressor must expand it when a lossless canonical mapping
@@ -21,29 +21,109 @@ exists, and otherwise preserve its boundary or reject compression. Line comments
 remain line-oriented trivia and must be removed or relocated safely by a compressor.
 
 
-Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a line whose
-trimmed content is exactly `+++`; `TOML_LINES` is the possibly empty sequence of
-complete TOML lines before the closing delimiter. `NON_NEWLINE_TOKEN` means one
+Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a whole line
+that is exactly `+++`; `TOML_LINES` is the possibly empty sequence of complete
+TOML lines before the next marker line. `TOML_MARKER`, `FABER_MARKER` and
+`TEXT_MARKER` are the whole lines `+++ toml`, `+++ faber` and
+`+++ text stdin|stdout|stderr`; `TEXT_LINES` is the raw text of a text section. `NON_NEWLINE_TOKEN` means one
 ordinary source token other than a newline. `ANNOTATION_NAME` and
 `ANNOTATION_FIELD_NAME` are identifier spellings in annotation-owned contexts;
 they include spellings that are keywords in other contexts. `NO_NEWLINE` is a
 zero-width constraint requiring adjacent grammar parts to remain on the same
 logical line.
 
-### File frontmatter (`+++`)
+### File sections (`+++`)
 
-When present, frontmatter must open on **line 1** with exactly `+++`. A later line
-that trims to exactly `+++` ends the block. Bytes after the closing delimiter are
-the Faber `program`. An empty body (whitespace only) is a valid empty program.
+A source file may label parts of itself with section markers. A marker is a
+whole line `+++ <format> [<name>]`, with single spaces between the words. The
+markers are:
 
-Frontmatter is parsed as a generic TOML document in the compiler driver — not
+| Marker | Section |
+| --- | --- |
+| `+++ toml` | the TOML header; only on line 1 |
+| `+++ faber` | the program |
+| `+++ text stdin` | input fed to the program by test tooling |
+| `+++ text stdout` | expected standard output |
+| `+++ text stderr` | expected standard error |
+
+Every marker opens a section. There are no closers: a section runs to the next
+marker line or the end of the file. Each section appears at most once, and the
+order is free, except that the header is always on line 1. Any other line that
+starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
+multi-line string still splits the file, so build such a line with a template
+hole or a helper.
+
+Where the program is:
+
+- **No markers at all:** the whole file is the program. Most files never use a
+  marker.
+- **A file that starts with code:** everything before the first marker is the
+  program, and sections may follow it.
+- **Once a marker has appeared,** the program needs its own `+++ faber` line.
+  `+++ faber` is also allowed on line 1, as an explicit start of the program.
+- Markers with no program, and an empty program section, are errors.
+
+The legacy header is permanent. A bare `+++` on line 1 opens a TOML header, and
+the next bare `+++` ends it and starts the program: exactly `+++ toml` …
+`+++ faber`. Sections may follow the program. A bare `+++` anywhere else is an
+error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
+`+++`. The formatter keeps whichever header form it finds.
+
+`check`, `run`, `build` and `emit` compile only the program section and ignore
+the others; programs cannot read any section. Diagnostics point at lines of the
+original file. `format` rewrites only the program section and keeps every
+other section's bytes, and the order of the sections, unchanged. Structural
+errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
+`unknown_section_format`, `unknown_section_name`, `duplicate_section`,
+`toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
+`toml_closed_by_bare_marker`, `missing_faber_section`, `empty_faber_section`,
+`unterminated_legacy_header`, `byte_order_mark`).
+
+The header is parsed as a generic TOML document in the compiler driver — not
 parsed as Faber statements. Authors may attach arbitrary metadata keys; tooling
 reads known keys such as `group`, `sectio`, and `[probanda]` via accessors.
 `faber` package tooling consumes those package keys. Package authority for
 `[package]`, `[paths]`, and `[build]` remains `faber.toml`; conflicting
-frontmatter values are rejected in package mode.
+header values are rejected in package mode.
 
-Example:
+`faber corpus` feeds a `text stdin` section to the program, then closes stdin,
+and compares `text stdout` and `text stderr` with the program's output. Both
+sides of a comparison are normalized the same way: line endings read as LF;
+trailing spaces and tabs at the end of a line, blank lines at the start or end
+of the section, and the final newline are ignored. Indentation, spacing inside a
+line, blank lines in the middle of a section and every other character are
+compared exactly. stdin is fed in that normalized form, with a final newline.
+A stream given both as a section and elsewhere (a `.expected` sidecar, a
+`case.toml` key, or `--expected`) is an error naming both places.
+
+Example, in spec order: input, expected output, then the program.
+
+```fab
++++ toml
+locale = "en"
+
++++ text stdin
+10
+32
+
++++ text stdout
+total 42
+
++++ faber
+main {
+    mut int total ← 0
+    while true {
+        let string ∪ none next ← line
+        if next ≡ null {
+            break
+        }
+        total ← total + ((next coalesce "") ↦ int)
+    }
+    print "total §"(total)
+}
+```
+
+The legacy form, code first:
 
 ```fab
 +++
@@ -52,10 +132,12 @@ sectio = "smoke"
 +++
 
 incipit {}
+
++++ text stdout
 ```
 
-Line-start `§` file directives were removed. Put file metadata in `+++`
-frontmatter instead. Inside quoted strings, `§` remains the string-template hole
+Line-start `§` file directives were removed. Put file metadata in the `+++`
+header instead. Inside quoted strings, `§` remains the string-template hole
 (see **Call and Member Access** below).
 
 ### Comma separator law

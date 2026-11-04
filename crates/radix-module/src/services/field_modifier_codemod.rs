@@ -53,7 +53,7 @@ pub struct FieldModifierCodemod {
 pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldModifierCodemod, String> {
     let split = crate::driver::split_frontmatter(source).map_err(|error| format!("invalid frontmatter: {error}"))?;
     let body_offset = split.body_byte_offset as usize;
-    let body = &source[body_offset..];
+    let body = split.body;
     let offsets = unmarked_field_offsets(pack, body)?;
     if offsets.is_empty() {
         return Ok(FieldModifierCodemod { source: source.to_owned(), inserted: 0 });
@@ -74,8 +74,10 @@ pub fn insert_field_modifiers(pack: &LocalePack, source: &str) -> Result<FieldMo
     rewritten.push_str(&source[cursor..]);
 
     // No insertion touches frontmatter, so its byte length is still the body
-    // origin. Re-scan fresh spans instead of adjusting the original offsets.
-    let remaining = unmarked_field_offsets(pack, &rewritten[body_offset..])
+    // origin, and the program grew by exactly the inserted bytes. Re-scan fresh
+    // spans instead of adjusting the original offsets.
+    let body_end = body_offset + body.len() + (rewritten.len() - source.len());
+    let remaining = unmarked_field_offsets(pack, &rewritten[body_offset..body_end])
         .map_err(|message| format!("rewrite did not re-parse: {message}"))?;
     if !remaining.is_empty() {
         return Err(format!("rewrite left {} unmarked field(s)", remaining.len()));

@@ -19,16 +19,16 @@
 //! positions for `u32` representability, not the length of a final line with no newline.
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
-use super::frontmatter::{TextSection, TextSectionKind, split_frontmatter};
+use super::frontmatter::{FrontmatterError, TextSection, TextSectionKind, split_frontmatter};
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;
 
 /// Errors while constructing a [`SourceFile`] from raw text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceLoadError {
-    /// Frontmatter splitting failed, including delimiter, BOM, or body-start offset errors.
-    /// The string contains the source label and the splitter's display detail.
-    Frontmatter(String),
+    /// Section splitting failed: a malformed, misplaced or duplicate marker, a missing or empty
+    /// program, a BOM, or an unrepresentable offset. Carries the source label and the named error.
+    Frontmatter(String, FrontmatterError),
     /// Frontmatter could be split but its contents were not valid TOML.
     /// The string contains the source label and parser detail.
     Toml(String),
@@ -40,7 +40,8 @@ pub enum SourceLoadError {
 impl std::fmt::Display for SourceLoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Frontmatter(message) | Self::Toml(message) | Self::TooLarge(message) => f.write_str(message),
+            Self::Frontmatter(name, error) => write!(f, "{name}: {error}"),
+            Self::Toml(message) | Self::TooLarge(message) => f.write_str(message),
         }
     }
 }
@@ -49,7 +50,7 @@ impl std::error::Error for SourceLoadError {}
 
 /// Borrowed Faber body plus owned frontmatter metadata from a single raw document.
 ///
-/// Results from `peel_raw_source` borrow an unchanged suffix of the caller's raw text: peeling
+/// Results from `peel_raw_source` borrow an unchanged slice of the caller's raw text: peeling
 /// does not normalize bytes or resolve a reader locale. Public fields allow manual construction,
 /// so callers constructing this carrier themselves must preserve the body/offset relationship.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,30 +78,36 @@ pub struct SourceSectionRange {
 
 /// Wrap any source-load error as a parse-phase `PARSE052` diagnostic for `file`.
 ///
-/// Uses the same `invalid_frontmatter` issue and delimiter/TOML help for every variant,
-/// including `TooLarge`. No span or line is attached; the source label is preserved verbatim.
-/// `file` labels the diagnostic independently of any name already present in the error string;
-/// pass matching labels to avoid attributing one document's load failure to another.
+/// A section-splitting failure carries its own issue, physical line, named facts and help, so each
+/// marker error is identifiable without reading prose. TOML and size failures use the
+/// `invalid_frontmatter` issue. `file` labels the diagnostic independently of any name already in
+/// the error; pass matching labels to avoid attributing one document's failure to another.
 #[must_use]
 pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic {
-    Diagnostic::error(error.to_string())
+    let diagnostic = Diagnostic::error(error.to_string())
         .with_phase(DiagnosticPhase::Parse)
         .with_code("PARSE052")
-        .with_args(vec![
-            crate::diagnostics::DiagnosticArg::new("issue", "invalid_frontmatter"),
-            crate::diagnostics::DiagnosticArg::new(
-                "help",
-                "Use +++ toml on line 1, +++ faber for the program, and +++ text stdin|stdout|stderr for text sections; the legacy bare +++ header pair remains valid",
-            ),
-        ])
-        .with_file(file.to_owned())
+        .with_file(file.to_owned());
+    let SourceLoadError::Frontmatter(_, split) = error else {
+        return diagnostic
+            .with_arg("issue", "invalid_frontmatter")
+            .with_help("the +++ toml header must contain valid TOML");
+    };
+    let mut diagnostic = diagnostic
+        .with_arg("issue", split.issue())
+        .with_help(split.help());
+    for (name, value) in split.facts() {
+        diagnostic = diagnostic.with_arg(name, value);
+    }
+    diagnostic.line = split.line().and_then(|line| u32::try_from(line).ok());
+    diagnostic
 }
 
 /// Peel optional frontmatter from raw source without constructing a [`SourceFile`].
 ///
-/// `name` labels errors only. This performs no file or locale lookup, builds no line index,
-/// and accepts an empty body. Success preserves the body's byte positions within `raw`:
-/// `body == &raw[body_byte_offset as usize..]`. Frontmatter is parsed as TOML, not checked
+/// `name` labels errors only. This performs no file or locale lookup and builds no line index.
+/// Success preserves the program's byte positions within `raw`: `body` is
+/// `&raw[body_byte_offset as usize..][..body.len()]`, and sections may follow it. Frontmatter is parsed as TOML, not checked
 /// against a compiler schema; metadata with an invalid locale type can fail in a later phase.
 ///
 /// # Errors
@@ -109,7 +116,7 @@ pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic
 /// `SourceLoadError::Frontmatter`; invalid TOML returns `SourceLoadError::Toml`.
 /// This function does not check the peeled program's length.
 pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>, SourceLoadError> {
-    let split = split_frontmatter(raw).map_err(|error| SourceLoadError::Frontmatter(format!("{name}: {error}")))?;
+    let split = split_frontmatter(raw).map_err(|error| SourceLoadError::Frontmatter(name.to_owned(), error))?;
 
     let frontmatter = if let Some(text) = split.frontmatter_text {
         Some(parse_file_frontmatter(text).map_err(|error| SourceLoadError::Toml(format!("{name}: {error}")))?)

@@ -727,16 +727,18 @@ fn source_locale_id(session: &Session) -> &str {
         .map_or("<unresolved>", |pack| pack.metadata.id.as_str())
 }
 
-/// Combine a canonical body with the original raw prefix through the frontmatter closing line.
+/// Splice a canonical program into the original document, keeping every other section's bytes.
 ///
-/// No-frontmatter input returns only the normalized body; this function never writes despite its
-/// name. Callers must supply a body emitted from this document, not frontmatter-inclusive output.
+/// The raw bytes before the program (header, earlier sections, the `+++ faber` line) and after it
+/// (later sections) are kept exactly and in order; the formatter never reorders sections. Unmarked
+/// input returns only the normalized body. This function never writes despite its name. Callers
+/// must supply a body emitted from this document, not section-inclusive output.
 /// Empty/newline-only bodies normalize to empty; nonempty bodies end with exactly one `\n`.
 /// This normalizes LF bytes only: trailing spaces and CR bytes remain part of the body.
 ///
 /// # Errors
 ///
-/// Returns a path-prefixed message when raw frontmatter cannot be split; prints nothing.
+/// Returns a path-prefixed message when the raw sections cannot be split; prints nothing.
 pub(super) fn formatted_source_for_write(
     path: &Path,
     raw: &str,
@@ -746,14 +748,19 @@ pub(super) fn formatted_source_for_write(
     let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
     let body = normalize_trailing_newline(formatted_body);
 
-    if split.frontmatter_text.is_none() {
-        return Ok(body);
-    }
-
-    // The splitter supplies byte coordinates in this exact raw document. Taking the prefix from
-    // raw, rather than serializing parsed TOML, preserves delimiter spelling and line endings.
+    // The splitter supplies byte coordinates in this exact raw document. Taking the surrounding
+    // bytes from raw, rather than serializing parsed sections, preserves markers and line endings.
     let body_start = split.body_byte_offset as usize;
-    Ok(format!("{}{}", &raw[..body_start], body))
+    let body_end = body_start + split.body.len();
+    let (prefix, suffix) = (&raw[..body_start], &raw[body_end..]);
+    // WHY: blank lines between sections are free, so a program followed by a section is
+    // normalized to end with exactly one blank line before the next marker.
+    let separator = if suffix.is_empty() || body.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    Ok(format!("{prefix}{body}{separator}{suffix}"))
 }
 
 /// Reconstruct converted text with a locale matching its target body surface, without writing it.
@@ -787,6 +794,11 @@ pub(super) fn converted_source_for_write(
 fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, String> {
     let split = split_frontmatter(source).map_err(|error| error.to_string())?;
     let Some(frontmatter) = split.frontmatter_text else {
+        // EDGE: a file that opens with a section marker has no code prefix to put after a bare
+        // header pair, so it gets a labelled header instead.
+        if source.starts_with("+++ ") {
+            return Ok(format!("+++ toml\nlocale = \"{locale}\"\n\n{source}"));
+        }
         return Ok(format!("+++\nlocale = \"{locale}\"\n+++\n{source}"));
     };
 

@@ -4,7 +4,7 @@
 
 use super::{SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
 use crate::diagnostics::DiagnosticPhase;
-use crate::driver::TextSectionKind;
+use crate::driver::{FrontmatterError, TextSectionKind};
 use std::path::PathBuf;
 
 #[test]
@@ -44,8 +44,10 @@ fn peels_frontmatter_into_body_and_metadata() {
 fn frontmatter_without_a_nonempty_program_is_rejected() {
     let raw = "+++\nsectio = \"meta\"\n+++\n";
     let err = SourceFile::inline("meta.fab", raw.to_owned()).expect_err("empty legacy program");
-    assert!(matches!(err, SourceLoadError::Frontmatter(_)));
-    assert!(err.to_string().contains("empty_faber_section"));
+    assert!(matches!(
+        err,
+        SourceLoadError::Frontmatter(_, FrontmatterError::EmptyProgram { line: 3 })
+    ));
 }
 
 #[test]
@@ -65,6 +67,24 @@ fn peeled_source_exposes_sections_and_bounded_program_offsets() {
     assert_eq!(stderr_range.kind, TextSectionKind::Stderr);
     assert_eq!(&source_file.raw_content[stderr_range.start..stderr_range.end], "warning\n");
 }
+
+#[test]
+fn section_errors_become_named_parse052_issues_with_line_and_help() {
+    let raw = "main {}\n\n+++ text stdout\na\n+++ text stdout\nb\n";
+    let err = SourceFile::inline("dup.fab", raw.to_owned()).expect_err("duplicate stdout");
+    let diag = source_load_diagnostic("dup.fab", &err);
+
+    assert_eq!(diag.code, Some("PARSE052"));
+    assert_eq!(diag.issue(), Some("duplicate_section"));
+    assert!(
+        diag.args
+            .iter()
+            .any(|arg| arg.name == "section" && arg.value == "text stdout")
+    );
+    assert_eq!(diag.line, Some(5));
+    assert!(diag.help.is_some());
+}
+
 #[test]
 fn source_load_diagnostic_uses_parse052_contract() {
     let err = SourceLoadError::Toml("demo.fab: expected string".to_owned());
