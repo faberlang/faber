@@ -270,6 +270,11 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
         case.target.failure_kind.as_deref(),
         Some("stdout-mismatch" | "nonzero-exit" | "exit-mismatch")
     );
+    if let Some(judged) = super::judge_reject_tokens(case, output) {
+        // A header `diagnostics` oracle names its own refusal tokens; they judge
+        // this compile refusal exactly as they judge a runner-lane rejection.
+        return judged;
+    }
     if matches!(outcome, Judged::KnownFail) && !run_pinned {
         // A diagnostic pin must still name the refusal: the compile route is
         // the `clif` leg's, so its fragment oracle carries over.

@@ -1196,6 +1196,28 @@ fn external_target(target: &str) -> Option<radix::module::Target> {
 /// always fails here, including a pass pin that expected an emit rejection; this API judge does
 /// not compare a process exit code or emit stdout golden.
 fn judge_api_emit_failure(case: &Case, diagnostics: &str) -> (&'static str, Option<String>) {
+    if !case.target.reject_tokens.is_empty() {
+        // A header `diagnostics` oracle judges the refusal by its tokens alone,
+        // before the pin's own phase is consulted.
+        let missing: Vec<&str> = case
+            .target
+            .reject_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|token| !diagnostics.contains(*token))
+            .collect();
+        return if missing.is_empty() {
+            (case.relabel_expected_fail("expected-fail"), None)
+        } else {
+            (
+                "fail",
+                Some(format!(
+                    "reject diagnostic token(s) missing: {}",
+                    missing.join(", ")
+                )),
+            )
+        };
+    }
     if case
         .target
         .phase
@@ -1262,6 +1284,11 @@ fn judge_api_emit_success(case: &Case) -> (&'static str, Option<String>) {
 /// `judge_run_output`. Returned expected failures are relabeled for rejection pins by `execute`;
 /// these judges do not update counters or print rows.
 fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Option<String>) {
+    if let Some(judged) = super::judge_reject_tokens(case, output) {
+        // A header `diagnostics` oracle judges any refusal that carries its tokens,
+        // whichever phase produced it, before the pin's own phase is consulted.
+        return judged;
+    }
     if case
         .target
         .phase

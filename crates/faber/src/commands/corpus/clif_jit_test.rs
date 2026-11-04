@@ -34,6 +34,7 @@ fn base_case() -> Case {
             timeout_secs: None,
             known_fail_why: None,
             rejects: false,
+            reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(30),
     }
@@ -277,6 +278,7 @@ reason = "lane excluded"
         timeout_secs: None,
         known_fail_why: None,
         rejects: false,
+        reject_tokens: Vec::new(),
     };
     let groups = BTreeMap::from([(
         "language".to_owned(),
