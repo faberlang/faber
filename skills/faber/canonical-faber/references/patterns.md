@@ -54,7 +54,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | structure-over-scalar-fanout | non-preferred | pass the structured value, not a positional scalar fan-out |
 | tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `·`), not method-call spellings |
 | tensor-glyph-transpose | preferred | matrix transpose uses postfix `ᵀ` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
-| tensor-glyph-device-form | preferred | device (`@ kernel`, la `@ nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
+| tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
 | tensor-extremum-over-hand-loop | non-preferred | shaped tensor extrema use `reduce via max from` / `reduce via min from` with caller-stated `coalesce`, not a hand-rolled counter loop and sentinel |
 | infix-extrema-over-hand-rolled-max | non-preferred | pairwise or elementwise extrema use `⤒` / `⤓`, not a hand-rolled max/min branch; reductions remain `reduce via max from` / `reduce via min from` |
 | promoted-equality-over-width-blind-eq | non-preferred | compatible numeric widths use lossless `≅` / `≇` — a signed negative never wraps into an unsigned maximum — not a width-blind `==` mental model or strict-tier `≡` |
@@ -78,7 +78,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | guard-rebind-over-rebuild | non-preferred | when the guarded value is a field place or call result, bind it to a `let` first, then guard — not `!` chains, field-by-field rebuilds, or `coalesce` sentinels |
 | unary-minus-not-zero-subtraction | non-preferred | negate with unary minus (`-1`, `-x`), never `0 - 1` / `0.0 - x` |
 | switch-for-equality-dispatch | non-preferred | literal-equality dispatch chains use `switch`/`case`/`default` (la `elige`/`casu`/`ceterum`), not `if x ≡ k then return` ladders |
-| kernel-region-split | non-preferred | mixed host-policy/tensor-math functions split: the wrapper keeps policy and I/O; the math reuses existing `@ kernel` leaves or becomes a `@ public @ kernel` the wrapper calls (a private kernel is a helper only kernels may call) |
+| kernel-region-split | non-preferred | mixed host-policy/tensor-math functions split: the wrapper keeps policy and I/O; the math reuses existing `kernel` leaves or becomes a public `kernel` the wrapper calls (`@ public` before the head; a private kernel is a helper only kernels may call) |
 | field-over-trivial-getter | non-preferred | a stored class field is the public read (`m.loss`); do not wrap it as `fn loss() { return self.loss }` |
 | class-field-modifier | canon-violation | every class field carries `let` / `mut` / `const` (type-level constant, with `=`); a bare `T name` field is rejected (PARSE010); `static` is retired |
 | module-constant-const | canon-violation | a module constant is `const T X = e`; module-level `static` is retired and a module-level `←` binding is rejected (`let`/`mut`/`const ← …` alike) |
@@ -531,12 +531,12 @@ no row/column distinction; matrices and tensors of known rank 3 or more transpos
 
 ## tensor-glyph-device-form
 
-**Device (`@ kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a · b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `SEM057 mut_tensor_param_rebind`); method-call spellings in device bodies are non-preferred.**
+**Device (`kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a · b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `SEM057 mut_tensor_param_rebind`); method-call spellings in device bodies are non-preferred.**
 
 preferred · Evidence: the kernel kind dirs under `corpus/reference/kernel/` and the `corpus/reference/operator-group/*/glyph-*.fab` exemplars. Scope: device-library code; device execution is target-specific (see `../../references/idioms.md`), so cite exemplars for what a kernel may contain.
 
 ```fab
-# ✓ glyph body (`corpus/reference/kernel/cuda/matmul-proof.fab`)
+# ✓ glyph body (`corpus/reference/kernel/cuda/matmul-proof.fab`, shown in its accepted legacy annotation spelling)
 @ kernel
 @ public
 fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
@@ -544,10 +544,17 @@ fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
 }
 ```
 
-```fab reject=SEM057
-@ kernel
+```fab
+# ✓ the same body under the canonical head
 @ public
-fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
+kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
+    out ⇇ a · b
+}
+```
+
+```fab reject=SEM057
+@ public
+kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
     out ← a · b
 }
 ```
@@ -1255,7 +1262,7 @@ canonical.
 
 ## kernel-region-split
 
-**A function that mixes host policy (`⇥` handling, host-side containers, I/O, `source`, optional-bias branches) with tensor math is two functions: an ordinary wrapper that keeps the policy, and a device region the wrapper calls. The region reuses existing `@ kernel` leaves first; where the wrapper must call a new one, that kernel is `@ public @ kernel` — a private `@ kernel` is a helper only other kernels may call.**
+**A function that mixes host policy (`⇥` handling, host-side containers, I/O, `source`, optional-bias branches) with tensor math is two functions: an ordinary wrapper that keeps the policy, and a device region the wrapper calls. The region reuses existing `kernel` leaves first; where the wrapper must call a new one, that declaration uses `@ public` before the `kernel` head — a private `kernel` is a helper only other kernels may call.**
 
 non-preferred · Evidence: the kernel visibility rule (host code calling a private kernel is a check-time error) in `crates/radix-semantic/src/passes/kernel_legality.rs` (`nucleum_private_host_call`, reported as `SEM008`). A host-free kernel may use the text error channel `⇥ string` and `throw`; another declared error type is refused as `SEM008 nucleum_typed_error_channel` and local handlers are refused, so a `⇥` signature alone neither requires nor permits a kernel; the split below is for bodies that actually need host policy. Cite the legality pass in findings.
 
@@ -1270,8 +1277,7 @@ fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseL
 }
 
 # ✗ rejected (SEM008 nucleum_private_host_call): a private kernel called from host code
-@ kernel
-fn dense_mlp(…) → tensor<f32, [T, D]> { … }
+kernel dense_mlp(…) → tensor<f32, [T, D]> { … }
 
 # ✓ wrapper keeps the policy; the math is a public kernel the wrapper calls
 fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseLayer<D, F> layer, f32 ε) → tensor<f32, [T, D]> ⇥ TransformerError {
@@ -1280,8 +1286,7 @@ fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseL
 }
 
 @ public
-@ kernel
-fn dense_mlp<size T, size D, size F>(
+kernel dense_mlp<size T, size D, size F>(
     tensor<f32, [T, D]> residual,
     tensor<f32, [T, D]> ln2,
     tensor<f32, [D, F]> wg,
@@ -1294,9 +1299,8 @@ fn dense_mlp<size T, size D, size F>(
 ```
 
 ```fab
-@ kernel
 @ public
-fn scale(f32 x) → f32 {
+kernel scale(f32 x) → f32 {
     return x * 2.0
 }
 
@@ -1306,12 +1310,12 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `@ kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it.
+The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it.
 
 Decision tree for a conversion unit:
 
-1. Body already all glyphs / `@ kernel` calls and host-free → mark `@ kernel`. Prefer calling existing kernel leaves over duplicating math.
-2. Mixed policy + math → wrapper keeps the policy; the math is (1) existing leaves, else (2) a new `@ public @ kernel` the wrapper calls, or a private `@ kernel` when only other kernels call it.
+1. Body already all glyphs / `kernel` calls and host-free → use the `kernel` head. Prefer calling existing kernel leaves over duplicating math.
+2. Mixed policy + math → wrapper keeps the policy; the math is (1) existing leaves, else (2) a new `kernel` with `@ public` that the wrapper calls, or a private `kernel` when only other kernels call it.
 3. One illegal nested call (host-side containers, `list.append` head loop, `source()`) → that call becomes an *argument* or its own later unit. Do not drag it into the region.
 4. Bias presence is host policy: pass a zero tensor; the kernel always adds. No `if has_bias` in a kernel.
 5. Session drivers, loaders, cache admit, sampling → not kernels. Record and skip.

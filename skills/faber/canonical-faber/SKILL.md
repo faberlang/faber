@@ -341,7 +341,7 @@ theme: hand-rolled control flow and ad-hoc predicates replaced by the
 language's direct forms — `for range` over counter-`while`, `for from xs` over
 range-plus-get re-indexing, `∈` / `contains` over or-nests and scan
 helpers, module-level `set` consts over per-call rebuilds, `# ---` stage
-banners over loose prose comments, and `@ kernel` on glyph-composed tensor
+banners over loose prose comments, and the `kernel` head on glyph-composed tensor
 functions. Every pair below was distilled from a real conversion,
 not an aspiration. The
 anti-pattern direction is always "write the right form instead". A
@@ -654,9 +654,12 @@ carries the suffix `(fail closed)`
 and stray inter-stage prose folds into the banner label. A long function with
 ungated stages is the finding; the fix is the banner, not a rewrite.
 
-### 11. Glyph-composed tensor functions carry `@ kernel`
+### 11. Glyph-composed tensor functions use the `kernel` head
 
-`@ kernel` marks a function the compiler may lower to a device kernel.
+`kernel` declares a function the compiler may lower to a device kernel. Other
+annotations, including visibility, precede that head. The legacy `@ kernel fn`
+form stays accepted and ordinary formatting preserves it; only explicit
+normalization rewrites it, and combining both heads is a named error.
 
 **Bad — a tensor function whose body is pure glyph composition left unannotated:**
 
@@ -667,23 +670,21 @@ fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, 
 }
 ```
 
-**Good — `@ kernel` above the export marker once the body is glyphs:**
+**Good — the `kernel` head below the export marker once the body is glyphs:**
 
 ```fab
-@ kernel
 @ public
-fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
+kernel linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
     return (x · w) + b
 }
 ```
 
-Other functions whose bodies were already pure glyphs were annotated the
-same way with no body change, and newly written typed leaf functions carry the
-tag from the start. Ordering in every
-case: `@ kernel` first, `@ public` second. A staged-carrier body that walks
-flat lists is *not* a kernel — only glyph bodies were annotated
+Other functions whose bodies are already pure glyphs use the same head with
+no body change, and newly written typed leaf functions use `kernel` from the
+start. Ordering: `@ public` before the `kernel` head. A staged-carrier body that
+walks flat lists is *not* a kernel — only glyph bodies qualify
 (`let _ kt ← kbᵀ; let _ scores ← qb · kt`), and `gather_carrier` /
-`transpose_carrier` are deliberately untagged
+`transpose_carrier` deliberately remain ordinary functions
 (commented "Not @ kernel: no gather glyph or method twin yet").
 
 ### 12. Staged carriers pin into dimensional tensors through `do`/`catch`, and shared carriers replace local reimplementations
@@ -768,14 +769,13 @@ split. Full pair and decision tree: `kernel-region-split` in
 device region.**
 
 **Good — the wrapper keeps `require` / host-side containers / `source` / optional-bias presence;
-math reuses existing `@ kernel` leaves, or a named `@ kernel` leaf (`@ public` when host code calls it; a private kernel
+math reuses existing `kernel` leaves, or a named `kernel` leaf (`@ public` when host code calls it; a private kernel
 called from host is `SEM008 nucleum_private_host_call`) when a second caller
 will share it:**
 
 ```fab
-@ kernel
 @ public
-fn scale(f32 x) → f32 {
+kernel scale(f32 x) → f32 {
     return x * 2.0
 }
 
@@ -786,7 +786,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 ```
 
 The kernel-closure modifier is retired (closures take no modifier slot at
-all; legality comes from the enclosing `@ kernel` function): do not add new
+all; legality comes from the enclosing `kernel` function): do not add new
 uses. An illegal nested call (one a kernel may not contain) becomes an argument to
 the region instead of being dragged inside. Session drivers stay ordinary. A
 conversion that does not change the exported launch plan (the set of device
@@ -797,5 +797,5 @@ in-body call" guidance for fusion parents (functions whose kernels the compiler 
 into fewer launches): parents that call leaves are the fusion surface;
 composition inlines those calls. Flag a function whose body is
 already only kernel/glyph math as convert-class, even when it carries a
-`⇥ string` channel. Flag marking a function that holds host-only policy or a
-typed `⇥ E` channel `@ kernel` as a false fix.
+`⇥ string` channel. Treat replacing `fn` with `kernel` on a function that holds
+host-only policy or a typed `⇥ E` channel as a false fix.

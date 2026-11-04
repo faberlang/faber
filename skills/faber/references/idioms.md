@@ -610,7 +610,7 @@ place of one of these is non-idiomatic.
 - Host exemplars: `corpus/reference/operator-group/middle-dot/glyph-matmul.fab`, `glyph-outer.fab`,
   `glyph-elementwise.fab`, `glyph-hadamard-divide.fab`, `glyph-transpose.fab`
   (rank-dispatch WHY notes and expected outputs).
-- **Device form**: glyph operators are legal in `@ kernel` (la `@ nucleum`) bodies
+- **Device form**: glyph operators are legal in `kernel` (la `nucleum`) bodies
   and lower through the plan recipes — `out ⇇ a · b` (a kernel `mut` tensor param is a device buffer, so `←` there is `SEM057`) is the glyph spelling of
   the tiled matmul recipe
   (likewise `⊗` `⊙` `×` and `ᵀ`). Kernel bodies are checked at
@@ -675,19 +675,22 @@ reminders, not a second EBNF.
 
 ### Kernel fragments versus graphics fragments
 
-- **What:** The role is spelled `@ kernel fragment` in the English reader
-  surface (la `@ nucleum fragment`, the stable registry spelling). It is a device-composition helper, while
+- **What:** The role is spelled `kernel helper(...) fragment { … }` in the English
+  reader surface (la `nucleum helper(...) fragment { … }`). The mode follows
+  the parameter list, before any return clause. It is a device-composition helper, while
   `@ fragment` is the graphics fragment stage.
 - **Why:** A kernel fragment is not a dispatch entry. It has no entry ABI,
   reflection identity, standalone symbol, or runtime address; it is composed
-  into an `@ kernel` entry.
-- **Exemplar:** the surface spelling is checked by
+  into a `kernel` entry.
+- **Exemplar:** the accepted legacy annotation spelling is checked by
   `corpus/reference/annotation/nucleum/nucleum-fragment.fab` (la `@ nucleum { fragment = verum }`;
   its prose still calls the role a "fragment-shader entry", which the tests below contradict).
   The fragment role and its call matrix are covered
   by the behavioral corpus in
   `crates/radix-module/src/mir/fragment_corpus_test.rs` and
-  `fragment_instantiation_test.rs`. The en spelling `@ kernel fragment` parses.
+  `fragment_instantiation_test.rs`. Legacy `@ kernel fragment` followed by `fn`
+  (la `@ nucleum fragment` followed by `functio`) stays accepted and ordinary
+  formatting preserves it; only explicit normalization (`--normalize-kernel-heads`) may rewrite its head.
 - **Wrong form:** Do not use graphics `@ fragment`, call an entry from a
   fragment, make a fragment async/failable, create a cycle, or leave a
   fragment call/symbol after composition. The existing tensor glyph and
@@ -762,16 +765,18 @@ reminders, not a second EBNF.
 
 ### Annotation locale sealing
 
-- **What:** Annotation spellings are selected by the file's reader locale just
-  like keywords and types. In an English file the registered device annotation
-  is `@ kernel`, not `@ nucleum` (the la spelling).
+- **What:** The canonical device declaration is `kernel name(...) { … }` (la
+  `nucleum name(...) { … }`). Its head and mode words follow the file's reader
+  locale. Annotation spellings are locale-selected too: the accepted legacy
+  device annotation in an English file is `@ kernel`, not `@ nucleum` (la).
 - **Why:** An annotation from another pack must fail closed instead of silently
   becoming a different compiler role. The current binary reports
   `PARSE018:wrong_locale_annotation` for the mixed English form.
 - **Exemplar:** English device sources such as
-  `corpus/reference/kernel/vector/kernel.fab` use `@ kernel`
-  (a la package would use `@ nucleum`); `references/locales.md` records the locale-diagnosis route.
-- **Kernel tiers:** `@ kernel` is the default tier: checked indexing and IEEE-correct float math (FMA contraction, reordered reductions and bounded library approximations allowed). `@ kernel relaxed` permits approximate division and square root, fast transcendentals, denormal flushing and float reassociation. `@ kernel unsafe` includes `relaxed` and may remove unproven index checks (out-of-range is then undefined). Source-written checks stay; integer and decimal results stay exact. la `@ nucleum laxus` / `@ nucleum intutus`; tier words follow the file's locale. `faber run --safe`, `faber build --safe` or `[device] safe = true` lowers every kernel to the default tier and never raises one. Metal selects precise or fast math by tier; CUDA does not yet, and `unsafe` does not yet remove index checks, so `--safe` is no precise-math guarantee on CUDA (`corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab`).
+  `corpus/reference/kernel/vector/kernel.fab` still use accepted legacy `@ kernel` annotations
+  (a la package spells that annotation `@ nucleum`); `references/locales.md`
+  records the locale-diagnosis route.
+- **Kernel tiers:** `kernel name(...) { … }` is the default tier: checked indexing and IEEE-correct float math (FMA contraction, reordered reductions and bounded library approximations allowed). `kernel name(...) relaxed { … }` permits approximate division and square root, fast transcendentals, denormal flushing and float reassociation. `kernel name(...) unsafe { … }` includes `relaxed` and may remove unproven index checks (out-of-range is then undefined). Source-written checks stay; integer and decimal results stay exact. la `nucleum name(...) laxus` / `nucleum name(...) intutus`; tier words follow the file's locale. Legacy `@ kernel relaxed` / `@ kernel unsafe` annotations before `fn` remain accepted. `faber run --safe`, `faber build --safe` or `[device] safe = true` lowers every kernel to the default tier and never raises one. Metal selects precise or fast math by tier; CUDA does not yet, and `unsafe` does not yet remove index checks, so `--safe` is no precise-math guarantee on CUDA (`corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab`, still using legacy annotations).
 - **Wrong form:** Do not copy `@ nucleum` (la) into an `en` file, or mix `@ shared`
   with a locale's other annotation spellings. Resolve the pack before judging
   an annotation; see `references/locales.md`.

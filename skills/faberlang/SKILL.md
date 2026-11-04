@@ -264,8 +264,12 @@ expectation, never something to silence.
   `corpus/tensor/size-law.fab` is the behavioral exemplar and
   `grammar/EBNF.md` is the surface reference.
 - The MIR runner is an interpreter, not a device executor: `faber run` and
-  `faber test` refuse functions with compute-stage `@ kernel` metadata with
-  `runner_kernel_refused`.
+  `faber test` refuse functions with compute-stage kernel metadata with
+  `runner_kernel_refused`. The canonical declaration head is `kernel` (la
+  `nucleum`); legacy `@ kernel fn` stays accepted and is preserved by ordinary
+  formatting, with rewriting reserved for explicit normalization. Both heads
+  together are a named error. Internally either spelling is still a function
+  with the existing kernel flag, fragment and tier.
 - A target that cannot express a feature rejects it by name; the language is not
   narrowed to fit a target.
 - The repository is self-contained: nothing in the tree reads or writes outside
