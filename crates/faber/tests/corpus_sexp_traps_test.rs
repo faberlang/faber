@@ -36,7 +36,7 @@ fn trap_suite(cases: &[&str]) -> tempfile::TempDir {
     let mut roots = toml::Table::new();
     roots.insert(
         "corpus".to_owned(),
-        toml::Value::String(root.join("corpus").display().to_string()),
+        toml::Value::String(root.join("corpus").join("reference").display().to_string()),
     );
     config.insert("roots".to_owned(), toml::Value::Table(roots));
     let mut targets = toml::Table::new();

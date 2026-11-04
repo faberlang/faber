@@ -10,7 +10,7 @@
 //! tab-separated line per file and column goes to stdout:
 //!
 //! ```text
-//! <path relative to corpus/>  <column>  <verdict>
+//! <path relative to corpus/reference/>  <column>  <verdict>
 //! ```
 //!
 //! The verdict is `capable`, `gap:<why>`, or not analyzable (`no-hir` for the
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     let corpus = corpus.canonicalize().unwrap_or(corpus);
     let mut files = Vec::new();
     collect_exempla(&corpus, &mut files);

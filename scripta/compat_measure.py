@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPUS = ROOT / "corpus"
+CORPUS = ROOT / "corpus" / "reference"
 
 HIR_TARGETS = ["rust", "go", "ts", "faber"]
 MIR_TARGETS = [

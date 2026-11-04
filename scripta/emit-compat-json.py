@@ -47,7 +47,7 @@ from pathlib import Path
 import compat_measure as cm
 
 ROOT = cm.ROOT
-DEFAULT_OUT = ROOT / "corpus" / "measurement"
+DEFAULT_OUT = ROOT / "corpus" / "reference" / "measurement"
 EXTRA_PRODUCER = ROOT / "scripta" / "compat_extra.py"
 
 

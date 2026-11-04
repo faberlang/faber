@@ -76,10 +76,11 @@ fn build_faber_binary() -> PathBuf {
     binary
 }
 
-/// The corpus directory that owns an exemplum (`summa/summa.fab` → `corpus/summa`).
+/// The corpus directory that owns an exemplum (`keyword/summa/summa.fab` →
+/// `corpus/reference/keyword/summa`).
 fn exemplum_dir(primary_path: &str) -> PathBuf {
     let exemplum = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus")
+        .join("../../corpus/reference")
         .join(primary_path);
     exemplum
         .parent()

@@ -5,7 +5,7 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 416,
+    "capable": 419,
     "analyzable": 574
   },
   "terms": [
@@ -36,7 +36,7 @@
     {
       "term": "?(",
       "rule": "operator-group",
-      "capable": 0,
+      "capable": 3,
       "analyzable": 5
     },
     {
@@ -569,9 +569,9 @@
     },
     {
       "term": "nihil",
-      "rule": "keyword",
-      "capable": 2,
-      "analyzable": 2
+      "rule": "type",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "non",
@@ -590,6 +590,12 @@
       "rule": "annotation",
       "capable": 4,
       "analyzable": 4
+    },
+    {
+      "term": "nulla",
+      "rule": "literal",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "numerus",

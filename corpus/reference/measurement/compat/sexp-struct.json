@@ -5,7 +5,7 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 509,
+    "capable": 511,
     "analyzable": 574
   },
   "terms": [
@@ -480,13 +480,13 @@
     {
       "term": "lege",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 2
     },
     {
       "term": "lineam",
       "rule": "keyword",
-      "capable": 1,
+      "capable": 2,
       "analyzable": 2
     },
     {
@@ -569,9 +569,9 @@
     },
     {
       "term": "nihil",
-      "rule": "keyword",
-      "capable": 2,
-      "analyzable": 2
+      "rule": "type",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "non",
@@ -590,6 +590,12 @@
       "rule": "annotation",
       "capable": 4,
       "analyzable": 4
+    },
+    {
+      "term": "nulla",
+      "rule": "literal",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "numerus",

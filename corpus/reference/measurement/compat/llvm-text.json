@@ -36,7 +36,7 @@
     {
       "term": "?(",
       "rule": "operator-group",
-      "capable": 4,
+      "capable": 3,
       "analyzable": 5
     },
     {
@@ -504,7 +504,7 @@
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 23,
+      "capable": 24,
       "analyzable": 25
     },
     {
@@ -569,9 +569,9 @@
     },
     {
       "term": "nihil",
-      "rule": "keyword",
-      "capable": 2,
-      "analyzable": 2
+      "rule": "type",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "non",
@@ -590,6 +590,12 @@
       "rule": "annotation",
       "capable": 4,
       "analyzable": 4
+    },
+    {
+      "term": "nulla",
+      "rule": "literal",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "numerus",
@@ -864,7 +870,7 @@
     {
       "term": "summa",
       "rule": "concept",
-      "capable": 10,
+      "capable": 9,
       "analyzable": 11
     },
     {
@@ -1086,7 +1092,7 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 33,
+      "capable": 34,
       "analyzable": 45
     },
     {

@@ -569,9 +569,9 @@
     },
     {
       "term": "nihil",
-      "rule": "keyword",
-      "capable": 2,
-      "analyzable": 2
+      "rule": "type",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "non",
@@ -590,6 +590,12 @@
       "rule": "annotation",
       "capable": 4,
       "analyzable": 4
+    },
+    {
+      "term": "nulla",
+      "rule": "literal",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "numerus",
