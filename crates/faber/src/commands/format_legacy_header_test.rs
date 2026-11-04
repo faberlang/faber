@@ -1,6 +1,9 @@
 //! `faber format` re-labels a legacy bare `+++` … `+++` header as
 //! `+++ toml` … `+++ faber` when the document carries other sections; a
-//! header-only file keeps the bare pair (layout ruling 5, 2026-11-04).
+//! header-only file keeps the bare pair (layout ruling 5, 2026-11-04). A
+//! re-labelled or labelled header also gets the canonical marker blank line:
+//! exactly one blank line between the header's content and `+++ faber`
+//! (blank-line ruling, 2026-11-04).
 //!
 //! These run the exact in-process canonical pipeline (`format_session` +
 //! `reemit_faber` + `formatted_source_for_write`), so they need no built binary.
@@ -56,6 +59,7 @@ const LEGACY_WITH_SECTION_FORMATTED: &str = "+++ toml
 category = \"console\"
 term = \"sections\"
 locale = \"en\"
+
 +++ faber
 main {
     print \"hello\"
@@ -67,7 +71,10 @@ hello
 
 #[test]
 fn legacy_header_is_relabelled_when_sections_follow() {
-    assert_eq!(format_idempotent(LEGACY_WITH_SECTION), LEGACY_WITH_SECTION_FORMATTED);
+    assert_eq!(
+        format_idempotent(LEGACY_WITH_SECTION),
+        LEGACY_WITH_SECTION_FORMATTED
+    );
 }
 
 #[test]
@@ -127,6 +134,7 @@ none
 ";
     let expected = "+++ toml
 locale = \"en\"
+
 +++ faber
 main {
     let _ a ← line
@@ -149,7 +157,9 @@ none
 }
 
 #[test]
-fn labelled_header_with_sections_is_unchanged() {
+fn labelled_header_with_sections_gets_the_marker_blank_line() {
+    // A labelled header is not re-labelled, but the blank-line ruling still
+    // separates its content from the `+++ faber` marker with one blank line.
     let source = "+++ toml
 locale = \"en\"
 +++ faber
@@ -160,19 +170,34 @@ main {
 +++ text stdout
 hello
 ";
-    assert_eq!(format_idempotent(source), source);
+    let expected = "+++ toml
+locale = \"en\"
+
++++ faber
+main {
+    print \"hello\"
+}
+
++++ text stdout
+hello
+";
+    assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]
-fn relabelled_header_toml_bytes_are_preserved_exactly() {
-    // Keys, spacing, blank lines inside the header, and a comment-looking line
-    // all survive the wrapper rewrite byte for byte.
-    let header = "locale = \"en\"\n  indented  =   \"kept\"   \n\n# not a faber comment, header text\n";
-    let source = format!("+++\n{header}+++\nmain {{\n    print \"hello\"\n}}\n+++ text stdout\nhello\n");
+fn relabelled_header_keeps_non_blank_bytes_exactly() {
+    // Keys, spacing, an interior blank line that is not table separation, and a
+    // comment-looking line all survive the wrapper rewrite byte for byte; the
+    // blank-line ruling only adds the one blank line before the `+++ faber`
+    // marker.
+    let header =
+        "locale = \"en\"\n  indented  =   \"kept\"   \n\n# not a faber comment, header text\n";
+    let source =
+        format!("+++\n{header}+++\nmain {{\n    print \"hello\"\n}}\n+++ text stdout\nhello\n");
     let formatted = format_idempotent(&source);
     assert!(
         formatted.starts_with("+++ toml\n")
-            && formatted.contains(&format!("\n{header}+++ faber\n")),
-        "header bytes must be preserved exactly:\n{formatted}"
+            && formatted.contains(&format!("\n{header}\n+++ faber\n")),
+        "header bytes must be preserved except the marker blank:\n{formatted}"
     );
 }

@@ -11,8 +11,12 @@
 //! complete documents ready for comparison/write/stdout, not just emitted bodies. The compiler
 //! driver keeps HIR, presentation, and semantic arenas coherent internally; this layer never
 //! recombines them. Formatting keeps the raw frontmatter prefix — re-labelling a legacy bare
-//! `+++` pair only when stream sections follow it; conversion updates its locale to
-//! match the output surface. Changed width wrapping is accepted only if another re-emission
+//! `+++` pair only when stream sections follow it, and canonicalizing the header's blank lines
+//! (exactly one between top-level tables and before each `+++` marker; every other header byte
+//! preserved; operator ruling 2026-11-04); conversion updates its locale to
+//! match the output surface. A program section the re-emitter refuses does not refuse the file:
+//! its header is still canonicalized and the program bytes kept identical, while an invalid TOML
+//! header refuses the whole file. Changed width wrapping is accepted only if another re-emission
 //! produces the same canonical body. This equality check is the implemented guard, not a general
 //! proof of semantic equivalence for arbitrary text.
 //!
@@ -32,6 +36,27 @@ use std::fs;
 use std::io::Read;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+
+/// One file's format outcome (operator ruling 2026-11-04: a refused program does
+/// not refuse the file).
+#[derive(Debug)]
+pub(super) enum FormatDoc {
+    /// Complete re-emission of the document at its source locale, ready for compare/write.
+    Full(String),
+    /// The program section was refused (analysis-rejected reject programs, import-context
+    /// refusals). `document` carries the canonical-blank-line header with every other byte
+    /// identical, and `reason` names the program's refusal for the per-file report.
+    HeaderOnly { document: String, reason: String },
+}
+
+impl FormatDoc {
+    /// The complete document this outcome carries, whatever its class.
+    pub(super) fn into_document(self) -> String {
+        match self {
+            Self::Full(document) | Self::HeaderOnly { document, .. } => document,
+        }
+    }
+}
 
 /// Normalized formatter inputs; callers should preserve clap's exclusive mode constraints.
 ///
@@ -112,10 +137,13 @@ pub fn cmd_format(command: &FormatCommand) {
             command.diagnostic_mode,
             command.normalize_kernel_heads,
         ) {
-            Ok(formatted) => {
+            Ok(FormatDoc::Full(formatted)) => {
                 print!("{formatted}");
                 return;
             }
+            // Stdout and stdin carry only fully formatted documents; a refused
+            // program keeps the refusal contract (nothing printed, classed exit).
+            Ok(FormatDoc::HeaderOnly { .. }) => std::process::exit(exit_status::DATA_ERROR),
             Err(status) => std::process::exit(status),
         }
     }
@@ -180,7 +208,39 @@ pub fn cmd_format(command: &FormatCommand) {
             command.diagnostic_mode,
             command.normalize_kernel_heads,
         ) {
-            Ok(formatted) => formatted,
+            Ok(FormatDoc::Full(formatted)) => formatted,
+            Ok(FormatDoc::HeaderOnly { document, reason }) => {
+                // The program was refused; the header still formats. `--stdout` carries
+                // only fully formatted documents, so it keeps the refusal contract:
+                // nothing printed, classed exit status.
+                if command.stdout {
+                    tally.note_header_only();
+                    continue;
+                }
+                if document == source_for_compare(path, &source) {
+                    tally.note_header_only();
+                    continue;
+                }
+                if report_only {
+                    println!(
+                        "would reformat header of {} (program refused: {reason})",
+                        path.display()
+                    );
+                } else if fs::write(path, &document).is_ok() {
+                    println!(
+                        "formatted header of {} (program refused: {reason})",
+                        path.display()
+                    );
+                } else {
+                    eprintln!("error: failed to write '{}'", path.display());
+                    tally.write_failed += 1;
+                    tally.note_header_only();
+                    continue;
+                }
+                tally.changed += 1;
+                tally.note_header_only();
+                continue;
+            }
             Err(status) => {
                 tally.refuse(status);
                 continue;
@@ -212,7 +272,7 @@ pub fn cmd_format(command: &FormatCommand) {
     }
 
     if command.stdout {
-        if tally.refused > 0 {
+        if tally.refused > 0 || tally.header_only > 0 {
             std::process::exit(tally.refusal_status);
         }
         return;
@@ -221,7 +281,7 @@ pub fn cmd_format(command: &FormatCommand) {
     let total = files.len();
     if report_only {
         println!("{}", tally.report_summary(total));
-        if tally.refused > 0 {
+        if tally.refused > 0 || tally.header_only > 0 {
             std::process::exit(tally.refusal_status);
         }
         if tally.changed > 0 {
@@ -231,7 +291,7 @@ pub fn cmd_format(command: &FormatCommand) {
         return;
     }
     println!("{}", tally.write_summary(total));
-    if tally.refused > 0 {
+    if tally.refused > 0 || tally.header_only > 0 {
         std::process::exit(tally.refusal_status);
     }
     if tally.write_failed > 0 {
@@ -278,7 +338,8 @@ impl RewriteVerb {
 ///
 /// Callers increment changed/write-failure counters only after the corresponding comparison/write.
 /// Summaries do not choose or perform process exits, and refused files are never counted as
-/// changed.
+/// changed. `format` additionally counts header-only outcomes (program refused, header
+/// formatted), which the summary reports separately; only `format` uses that counter.
 #[derive(Debug)]
 pub(super) struct RewriteTally {
     /// Formatting/conversion/codemod vocabulary; does not affect status classification.
@@ -292,6 +353,11 @@ pub(super) struct RewriteTally {
     pub(super) refusal_status: i32,
     /// Files that rewrote but could not be written.
     pub(super) write_failed: usize,
+    /// Files whose program section was refused while their header was formatted (or was
+    /// already canonical). These are partial outcomes: the counter feeds its own summary
+    /// clause and, like refusals, a classed exit status (`DATA_ERROR` unless a classed
+    /// refusal chose one first).
+    pub(super) header_only: usize,
 }
 
 impl RewriteTally {
@@ -303,6 +369,7 @@ impl RewriteTally {
             refused: 0,
             refusal_status: exit_status::FAILURE,
             write_failed: 0,
+            header_only: 0,
         }
     }
 
@@ -312,6 +379,16 @@ impl RewriteTally {
         self.refused += 1;
         if self.refusal_status == exit_status::FAILURE {
             self.refusal_status = status;
+        }
+    }
+
+    /// Count one header-only outcome (program refused, header formatted). Like a refusal
+    /// this is a partial outcome, so it claims the classed exit status (`DATA_ERROR`)
+    /// when no classed refusal has yet; a later classed refusal cannot override it.
+    pub(super) fn note_header_only(&mut self) {
+        self.header_only += 1;
+        if self.refusal_status == exit_status::FAILURE {
+            self.refusal_status = exit_status::DATA_ERROR;
         }
     }
 
@@ -334,18 +411,33 @@ impl RewriteTally {
         }
     }
 
+    /// Header-only context for `format`: program refused, header formatted (or already canonical).
+    fn header_only_clause(&self) -> String {
+        if self.header_only == 0 {
+            String::new()
+        } else {
+            format!(", {} header-formatted (program refused)", self.header_only)
+        }
+    }
+
     /// Describe drift/refusals over the caller's total input count, including unchanged files.
     /// Does not mutate counts or decide an exit status.
     pub(super) fn report_summary(&self, total: usize) -> String {
         if self.changed > 0 {
             format!(
-                "{} of {total} files would be {}; rerun with --write to apply{}",
+                "{} of {total} files would be {}; rerun with --write to apply{}{}",
                 self.changed,
                 self.verb.past,
+                self.header_only_clause(),
                 self.refused_clause()
             )
-        } else if self.refused > 0 {
-            format!("{} refused (nothing written)", self.refused)
+        } else if self.refused > 0 || self.header_only > 0 {
+            format!(
+                "0 of {total} files would be {}{}{}",
+                self.verb.past,
+                self.header_only_clause(),
+                self.refused_clause()
+            )
         } else {
             format!("{total} files already {}", self.verb.applied)
         }
@@ -359,9 +451,10 @@ impl RewriteTally {
             format!(", {} failed to write", self.write_failed)
         };
         format!(
-            "{} {} of {total} files{}{failed}",
+            "{} {} of {total} files{}{}{failed}",
             self.verb.applied,
             self.changed,
+            self.header_only_clause(),
             self.refused_clause()
         )
     }
@@ -466,7 +559,7 @@ pub(super) fn format_single_doc(
     _width: Option<NonZeroU32>,
     _diagnostic_mode: radix::services::DiagnosticMode,
     _normalize_kernel_heads: bool,
-) -> Result<String, i32> {
+) -> Result<FormatDoc, i32> {
     eprintln!("error: formatting requires a faber build with feature `hir-faber`");
     Err(exit_status::UNAVAILABLE)
 }
@@ -492,18 +585,24 @@ pub(super) fn convert_single_doc(
 /// Re-emit one complete document at its resolved source locale, without writing it.
 ///
 /// Uses the source file's package/import context when it exists, or an in-memory name for stdin.
-/// Frontmatter stays byte-identical and the emitted body gets a normalized trailing newline.
+/// Frontmatter keeps its bytes except the canonical blank-line treatment and legacy re-labelling;
+/// the emitted body gets a normalized trailing newline.
 /// With `width`, `radix_hir_faber::wrap_faber_source` wraps legal token breaks, allowing protected
 /// spans to overflow. Changed wrapping must pass the canonical re-emission equality guard before
 /// output is returned. `None` width leaves the emitted body unwrapped. `normalize_kernel_heads`
 /// explicitly opts out of retaining authored annotation-style kernel heads. Neither this helper nor
 /// the wrap guard writes the supplied path; the caller decides whether to persist a replacement.
 ///
+/// A program section the re-emitter refuses (analysis-rejected reject programs, import-context
+/// refusals) yields [`FormatDoc::HeaderOnly`] instead of an error: the header still gets the
+/// canonical blank-line treatment with every other byte identical (operator ruling 2026-11-04).
+///
 /// # Errors
 ///
 /// Prints diagnostics and returns a classified session failure, `SOFTWARE` for an unexpectedly
-/// absent reader pack, or `DATA_ERROR` for missing emission output, failed wrap validation, or
-/// frontmatter reconstruction. These refusals return no replacement document to the write loop.
+/// absent reader pack, or `DATA_ERROR` for a header that is not valid TOML, failed wrap
+/// validation, or frontmatter reconstruction. These refusals return no replacement document to
+/// the write loop.
 #[cfg(feature = "hir-faber")]
 pub(super) fn format_single_doc(
     path: &Path,
@@ -511,7 +610,7 @@ pub(super) fn format_single_doc(
     width: Option<NonZeroU32>,
     diagnostic_mode: radix::services::DiagnosticMode,
     normalize_kernel_heads: bool,
-) -> Result<String, i32> {
+) -> Result<FormatDoc, i32> {
     let name = path.display().to_string();
     let context_path = format_context_path(path);
     let context_name = context_path.display().to_string();
@@ -564,7 +663,7 @@ pub(super) fn format_single_doc(
         if !had_error {
             eprintln!("error: {}: format failed", path.display());
         }
-        return Err(exit_status::DATA_ERROR);
+        return header_only_outcome(path, source, &result.diagnostics);
     };
 
     // Wrapping runs after the driver's preservation checks and can change token adjacency.
@@ -598,7 +697,49 @@ pub(super) fn format_single_doc(
     };
 
     match formatted_source_for_write(path, source, &body) {
-        Ok(formatted) => Ok(formatted),
+        Ok(formatted) => Ok(FormatDoc::Full(formatted)),
+        Err(message) => {
+            eprintln!("error: {message}");
+            Err(exit_status::DATA_ERROR)
+        }
+    }
+}
+
+/// Fall back to a header-only rewrite when the program section was refused.
+///
+/// The program's refusals (analysis-rejected reject programs, import-context refusals) do not
+/// refuse the file: the header still gets the canonical blank-line treatment and the program
+/// section's bytes stay identical (operator ruling 2026-11-04 — "the program can't be properly
+/// extracted because it's designed to be broken, but the header should be valid TOML,
+/// regardless"). The formatter's own preservation refusals — `CODEGEN006` structure and
+/// construct-loss guards, phase `Codegen` — stay whole-file refusals as before: those programs
+/// are not designed to be broken, the re-emitter just cannot prove a round trip. A header that
+/// is not valid TOML refuses the whole file with the parse problem named.
+#[cfg(feature = "hir-faber")]
+fn header_only_outcome(
+    path: &Path,
+    source: &str,
+    diagnostics: &[radix::module::diagnostics::Diagnostic],
+) -> Result<FormatDoc, i32> {
+    use radix::module::diagnostics::DiagnosticPhase;
+    if diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.is_error() && diagnostic.phase == DiagnosticPhase::Codegen)
+    {
+        return Err(exit_status::DATA_ERROR);
+    }
+    let reason = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.is_error())
+        .map_or_else(
+            || "re-emission produced no output".to_owned(),
+            |diagnostic| match diagnostic.code {
+                Some(code) => format!("{code}: {}", diagnostic.message),
+                None => diagnostic.message.clone(),
+            },
+        );
+    match header_only_source_for_write(path, source) {
+        Ok(document) => Ok(FormatDoc::HeaderOnly { document, reason }),
         Err(message) => {
             eprintln!("error: {message}");
             Err(exit_status::DATA_ERROR)
@@ -731,10 +872,13 @@ fn source_locale_id(session: &Session) -> &str {
 /// Splice a canonical program into the original document, keeping every other section's bytes.
 ///
 /// The raw bytes before the program (header, earlier sections, the `+++ faber` line) and after it
-/// (later sections) are kept exactly and in order; the formatter never reorders sections. One
-/// exception, from the corpus layout ruling (2026-11-04): a legacy bare `+++` … `+++` header is
-/// re-labelled `+++ toml` … `+++ faber` when the document also carries stream sections, because
-/// the bare pair is only for header-only files. Unmarked input returns only the normalized body.
+/// (later sections) are kept exactly and in order; the formatter never reorders sections. Two
+/// exceptions, both header-only and both from corpus rulings (2026-11-04): a legacy bare
+/// `+++` … `+++` header is re-labelled `+++ toml` … `+++ faber` when the document also carries
+/// stream sections, because the bare pair is only for header-only files; and the header's blank
+/// lines are canonicalized — exactly one between top-level TOML tables and before the marker that
+/// follows the header, every other header byte preserved. Unmarked input returns only the
+/// normalized body.
 /// This function never writes despite its name. Callers must supply a body emitted from this
 /// document, not section-inclusive output.
 /// Empty/newline-only bodies normalize to empty; nonempty bodies end with exactly one `\n`.
@@ -756,7 +900,11 @@ pub(super) fn formatted_source_for_write(
     // bytes from raw, rather than serializing parsed sections, preserves markers and line endings.
     let body_start = split.body_byte_offset as usize;
     let body_end = body_start + split.body.len();
-    let prefix = relabel_legacy_header_prefix(&raw[..body_start], split.frontmatter_text, !split.sections.is_empty());
+    let prefix = rewrite_header_prefix(
+        &raw[..body_start],
+        split.frontmatter_text,
+        !split.sections.is_empty(),
+    );
     let suffix = &raw[body_end..];
     // WHY: blank lines between sections are free, so a program followed by a section is
     // normalized to end with exactly one blank line before the next marker.
@@ -821,6 +969,372 @@ fn relabel_legacy_header_prefix(
     rewritten.push_str("+++ faber");
     rewritten.push_str(close_ending);
     rewritten
+}
+
+/// Rewrite a program's byte prefix: the legacy re-labelling, then the canonical header
+/// blank-line placement. Both rulings hook in here because both own the same region — the bytes
+/// before the program — and both read the splitter's frontmatter slice as the header's source of
+/// truth. `has_sections` gates both rewrites the same way: a header-only legacy file keeps its
+/// exact bytes.
+fn rewrite_header_prefix(
+    prefix: &str,
+    frontmatter_text: Option<&str>,
+    has_sections: bool,
+) -> String {
+    canonical_header_prefix(
+        &relabel_legacy_header_prefix(prefix, frontmatter_text, has_sections),
+        frontmatter_text,
+        has_sections,
+    )
+}
+
+/// The prefix split at its header landmarks when it is exactly: the opening marker line
+/// (`+++ toml` or a legacy bare `+++`), the splitter's TOML slice, optional intermediate bytes
+/// (a stream section sitting between the header and the program), and the program's opening
+/// marker line as the prefix's last line.
+struct HeaderPrefixShape<'a> {
+    /// `+++` for the legacy pair, `+++ toml` for the labelled header (already re-labelled
+    /// by the time this parses).
+    opener_word: &'a str,
+    /// The opener line's own line ending, preserved.
+    opener_ending: &'a str,
+    /// The header TOML bytes, cross-checked against the splitter's slice.
+    toml: &'a str,
+    /// Bytes between the TOML region and the program's marker line (stream sections); left
+    /// untouched by blank-line placement.
+    rest: &'a str,
+    /// The program's opening marker word (`+++ faber`, or `+++` for the legacy pair).
+    close_word: &'a str,
+    /// The marker line's own line ending, preserved.
+    close_ending: &'a str,
+}
+
+impl<'a> HeaderPrefixShape<'a> {
+    /// Parse the prefix against the splitter's frontmatter slice. `None` for any other shape
+    /// (code before the first marker, a mismatched TOML slice): those keep their bytes.
+    fn parse(prefix: &'a str, frontmatter_text: Option<&'a str>) -> Option<Self> {
+        let toml = frontmatter_text?;
+        let (opener_word, opener_ending) = if prefix.starts_with("+++ toml\r\n") {
+            ("+++ toml", "\r\n")
+        } else if prefix.starts_with("+++ toml\n") {
+            ("+++ toml", "\n")
+        } else if prefix.starts_with("+++\r\n") {
+            ("+++", "\r\n")
+        } else if prefix.starts_with("+++\n") {
+            ("+++", "\n")
+        } else {
+            return None;
+        };
+        let after_opener = opener_word.len() + opener_ending.len();
+        let close_ending = if prefix.ends_with("\r\n") {
+            "\r\n"
+        } else if prefix.ends_with('\n') {
+            "\n"
+        } else {
+            return None;
+        };
+        // A bare opener closes with a bare `+++`; a labelled header closes with `+++ faber`.
+        let close_word: &str = if opener_word == "+++" {
+            "+++"
+        } else {
+            "+++ faber"
+        };
+        let close_start = prefix.len() - close_ending.len() - close_word.len();
+        if close_start < after_opener
+            || prefix.get(close_start..close_start + close_word.len()) != Some(close_word)
+            // The marker line must start at a line boundary: either right after the opener
+            // (empty TOML, no rest) or after a newline.
+            || (close_start > after_opener && prefix.as_bytes().get(close_start - 1) != Some(&b'\n'))
+        {
+            return None;
+        }
+        let toml_end = after_opener + toml.len();
+        if toml_end > close_start || &prefix[after_opener..toml_end] != toml {
+            return None;
+        }
+        Some(Self {
+            opener_word,
+            opener_ending,
+            toml,
+            rest: &prefix[toml_end..close_start],
+            close_word,
+            close_ending,
+        })
+    }
+}
+
+/// Canonicalize the header's blank lines (operator ruling, 2026-11-04): exactly one blank line
+/// between top-level TOML tables and before the marker that follows the header; every other
+/// header byte — keys, order, comments, values, line endings — preserved. A header-only legacy
+/// bare pair keeps its exact bytes (it is that file's whole marker budget, layout ruling 5).
+/// Blank lines inside the intermediate `rest` region are stream-section payload territory and
+/// stay untouched: inserting there could change a `base64` section's digest or a text payload.
+fn canonical_header_prefix(
+    prefix: &str,
+    frontmatter_text: Option<&str>,
+    has_sections: bool,
+) -> String {
+    let Some(shape) = HeaderPrefixShape::parse(prefix, frontmatter_text) else {
+        return prefix.to_owned();
+    };
+    if shape.opener_word == "+++" && !has_sections {
+        return prefix.to_owned();
+    }
+    let toml = classify_header_toml_lines(shape.toml)
+        .map(|kinds| canonical_header_blank_lines(shape.toml, &kinds))
+        .unwrap_or_else(|| shape.toml.to_owned());
+    let mut out = String::with_capacity(prefix.len() + 4);
+    out.push_str(shape.opener_word);
+    out.push_str(shape.opener_ending);
+    out.push_str(&toml);
+    out.push_str(shape.rest);
+    out.push_str(shape.close_word);
+    out.push_str(shape.close_ending);
+    out
+}
+
+/// How blank-line placement sees one physical line of the header TOML.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeaderLineKind {
+    /// Empty or whitespace-only line outside any value: eligible gap material.
+    Blank,
+    /// First line of a top-level `[table]` / `[[table]]` header.
+    TableStart,
+    /// Any other line: key, comment, or content inside a value.
+    Other,
+}
+
+/// A physical line's content: the line without its `\n` and optional `\r`.
+fn header_line_content(line: &str) -> &str {
+    let without_lf = line.strip_suffix('\n').unwrap_or(line);
+    without_lf.strip_suffix('\r').unwrap_or(without_lf)
+}
+
+/// The line ending a line carries (`"\r\n"`, `"\n"`), defaulting to `"\n"` for a final line
+/// that has none.
+fn header_line_ending(line: &str) -> &str {
+    if line.ends_with("\r\n") { "\r\n" } else { "\n" }
+}
+
+/// True when a header line is blank for placement purposes: empty or whitespace-only content.
+/// Only called on lines the scanner placed outside values; a blank line inside a multi-line
+/// string can never reach a gap run, because the string's closing delimiter line stands between.
+fn is_header_gap_text(line: &str) -> bool {
+    header_line_content(line).trim().is_empty()
+}
+
+/// Classify every physical line of a header TOML region for blank-line placement.
+///
+/// Table-header recognition needs TOML context, not line shape alone: a line starting with `[`
+/// inside a multi-line array or between a multi-line string's delimiters is value content, not a
+/// table. The scan walks the region once, tracking string delimiters (single- and multi-line,
+/// basic and literal), comments, and value nesting, and classifies each line by the state at its
+/// start. `None` means the region uses a construct the scan cannot place with certainty
+/// (unterminated strings, unbalanced brackets); the caller then keeps its bytes rather than
+/// guessing. Blank lines inside a multi-line string classify as `Other`, keeping them out of
+/// every gap.
+fn classify_header_toml_lines(toml: &str) -> Option<Vec<HeaderLineKind>> {
+    let mut kinds = Vec::new();
+    let mut ml_basic = false;
+    let mut ml_literal = false;
+    let mut depth = 0usize;
+    // A backslash survives across lines only inside a multi-line basic string (its
+    // line-ending-backslash continuation); everywhere else a new line clears it.
+    let mut escape = false;
+    for line in toml.split_inclusive('\n') {
+        let content = header_line_content(line);
+        if !ml_basic {
+            escape = false;
+        }
+        let kind = if ml_basic || ml_literal {
+            HeaderLineKind::Other
+        } else if content.trim().is_empty() {
+            HeaderLineKind::Blank
+        } else if depth == 0 && content.trim_start().starts_with('[') {
+            HeaderLineKind::TableStart
+        } else {
+            HeaderLineKind::Other
+        };
+        kinds.push(kind);
+
+        // Carry string/nesting state across the line so the next line classifies correctly.
+        // The walk is byte-wise on purpose: headers carry non-ASCII text, and quote
+        // delimiters are ASCII, so byte comparison never splits a character.
+        let mut in_basic = false;
+        let mut in_literal = false;
+        let bytes = content.as_bytes();
+        let mut j = 0;
+        while j < bytes.len() {
+            let byte = bytes[j];
+            let quote_run = |needle: &[u8; 3]| bytes[j..].starts_with(needle);
+            if ml_basic {
+                if escape {
+                    escape = false;
+                } else if byte == b'\\' {
+                    escape = true;
+                } else if quote_run(b"\"\"\"") {
+                    ml_basic = false;
+                    j += 3;
+                    // Up to two quotes may hug the closing delimiter as content.
+                    for _ in 0..2 {
+                        if bytes.get(j) == Some(&b'"') {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            } else if ml_literal {
+                if quote_run(b"'''") {
+                    ml_literal = false;
+                    j += 3;
+                    for _ in 0..2 {
+                        if bytes.get(j) == Some(&b'\'') {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            } else if in_basic {
+                if escape {
+                    escape = false;
+                } else if byte == b'\\' {
+                    escape = true;
+                } else if byte == b'"' {
+                    in_basic = false;
+                }
+            } else if in_literal {
+                if byte == b'\'' {
+                    in_literal = false;
+                }
+            } else {
+                match byte {
+                    b'"' => {
+                        if quote_run(b"\"\"\"") {
+                            ml_basic = true;
+                            escape = false;
+                            j += 3;
+                            continue;
+                        }
+                        in_basic = true;
+                    }
+                    b'\'' => {
+                        if quote_run(b"'''") {
+                            ml_literal = true;
+                            j += 3;
+                            continue;
+                        }
+                        in_literal = true;
+                    }
+                    b'#' => break, // a comment runs to the end of its line
+                    b'[' | b'{' => depth += 1,
+                    b']' | b'}' => {
+                        if depth == 0 {
+                            return None; // closes nothing this scan opened
+                        }
+                        depth -= 1;
+                    }
+                    _ => {}
+                }
+            }
+            j += 1;
+        }
+        if in_basic || in_literal {
+            return None; // a single-line string never closed: not a region this scan trusts
+        }
+    }
+    if ml_basic || ml_literal || depth != 0 {
+        return None; // a value is still open at the region's end
+    }
+    Some(kinds)
+}
+
+/// Place the header's blank lines canonically (operator ruling, 2026-11-04):
+///
+/// - the gap immediately before a top-level table header is exactly one empty line — doubled
+///   blanks collapse, a missing blank is inserted;
+/// - a comment directly above a table (no blank between them) belongs to that table and keeps
+///   the gap as authored, as does any gap the region opens with;
+/// - the trailing gap before the marker that follows the header is exactly one empty line when
+///   the region has content, and untouched when it has none;
+/// - every other byte is preserved.
+fn canonical_header_blank_lines(toml: &str, kinds: &[HeaderLineKind]) -> String {
+    let lines: Vec<&str> = toml.split_inclusive('\n').collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for (line, kind) in lines.iter().zip(kinds) {
+        if *kind == HeaderLineKind::TableStart && !out.is_empty() {
+            // The gap run immediately before this table, if any.
+            let mut run = 0;
+            while run < out.len() && is_header_gap_text(&out[out.len() - 1 - run]) {
+                run += 1;
+            }
+            let only_gap_so_far = out.len() == run;
+            let attached_comment = out
+                .len()
+                .checked_sub(run + 1)
+                .is_some_and(|k| header_line_content(&out[k]).trim_start().starts_with('#'));
+            if !only_gap_so_far && !attached_comment {
+                let separator_ending = if run > 0 {
+                    header_line_ending(&out[out.len() - run]).to_owned()
+                } else {
+                    header_line_ending(out.last().expect("nonempty output")).to_owned()
+                };
+                if run > 0 {
+                    out.truncate(out.len() - run);
+                }
+                out.push(separator_ending);
+            }
+        }
+        out.push((*line).to_owned());
+    }
+
+    // The trailing gap: the header's content and the marker that follows it are separated by
+    // exactly one empty line. A region with no content keeps its bytes.
+    let mut run = 0;
+    while run < out.len() && is_header_gap_text(&out[out.len() - 1 - run]) {
+        run += 1;
+    }
+    if run < out.len() && !(run == 1 && header_line_content(&out[out.len() - 1]).is_empty()) {
+        let ending = header_line_ending(&out[out.len() - 1 - run]).to_owned();
+        out.truncate(out.len() - run);
+        if out.last().is_some_and(|last| !last.ends_with('\n')) {
+            // A final content line without its own ending: give it one before the blank.
+            out.push("\n".to_owned());
+        }
+        out.push(ending);
+    }
+    out.concat()
+}
+
+/// Rewrite only a refused document's header, keeping every other byte identical.
+///
+/// When the program section cannot be re-emitted, the header still gets the canonical blank-line
+/// treatment (operator ruling, 2026-11-04), and the program section and stream sections keep
+/// their bytes exactly. The header must be valid TOML regardless of the program: one that does
+/// not parse refuses the whole file with the TOML problem named.
+///
+/// # Errors
+///
+/// Returns a path-prefixed message when the document cannot be split or the header is not valid
+/// TOML; prints nothing.
+pub(super) fn header_only_source_for_write(path: &Path, raw: &str) -> Result<String, String> {
+    let name = path.display().to_string();
+    let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
+    let Some(toml) = split.frontmatter_text else {
+        return Ok(raw.to_owned());
+    };
+    radix::module::driver::parse_file_frontmatter(toml)
+        .map_err(|error| format!("{name}: header is not valid TOML: {error}"))?;
+    let body_start = split.body_byte_offset as usize;
+    let prefix = rewrite_header_prefix(
+        &raw[..body_start],
+        split.frontmatter_text,
+        !split.sections.is_empty(),
+    );
+    Ok(format!("{prefix}{}", &raw[body_start..]))
 }
 
 /// Reconstruct converted text with a locale matching its target body surface, without writing it.

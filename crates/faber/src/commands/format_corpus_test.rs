@@ -11,7 +11,7 @@
 
 #![cfg(feature = "hir-faber")]
 
-use super::format::{format_session, format_single_doc, formatted_source_for_write};
+use super::format::{FormatDoc, format_session, format_single_doc, formatted_source_for_write};
 use radix::module::driver::faber_format::test_gate::{
     assert_canonical_idempotent_with_session, lex_parse_with_pack,
 };
@@ -423,6 +423,7 @@ fn format_width_unset_is_byte_identical_to_the_canonical_corpus() {
         let expected = fs::read_to_string(corpus_dir().join(format!("{stem}.format.expected")))
             .expect("read expectation");
         let canonical = format_single_doc(&fixture, &source, None, DiagnosticMode::Normal, false)
+            .map(FormatDoc::into_document)
             .unwrap_or_else(|status| panic!("{stem}: format failed with status {status}"));
         assert_eq!(
             canonical, expected,
@@ -435,6 +436,7 @@ fn format_width_unset_is_byte_identical_to_the_canonical_corpus() {
             DiagnosticMode::Normal,
             false,
         )
+        .map(FormatDoc::into_document)
         .unwrap_or_else(|status| panic!("{stem}: wide format failed with status {status}"));
         assert_eq!(
             wide, expected,
@@ -469,7 +471,7 @@ fn format_width_60_roundtrips_format_corpus() {
                 DiagnosticMode::Normal,
                 false,
             ) {
-                Ok(wrapped) => wrapped,
+                Ok(doc) => doc.into_document(),
                 Err(status) => {
                     failures.push(format!(
                         "{stem}@{columns}: wrap refused with status {status}"
@@ -521,7 +523,9 @@ fn format_width_60_roundtrips_format_corpus() {
                 width(columns),
                 DiagnosticMode::Normal,
                 false,
-            ) {
+            )
+            .map(FormatDoc::into_document)
+            {
                 Ok(again) if again == wrapped => {}
                 Ok(_) => failures.push(format!(
                     "{stem}@{columns}: wrapped format is not idempotent"
@@ -549,8 +553,10 @@ fn format_width_wraps_the_long_lines_fixture() {
     let fixture = corpus_dir().join("long-lines.fab");
     let source = fs::read_to_string(&fixture).expect("read fixture source");
     let canonical = format_single_doc(&fixture, &source, None, DiagnosticMode::Normal, false)
+        .map(FormatDoc::into_document)
         .expect("canonical");
     let wrapped = format_single_doc(&fixture, &source, width(60), DiagnosticMode::Normal, false)
+        .map(FormatDoc::into_document)
         .expect("wrapped");
     let over = |text: &str| {
         text.lines()
@@ -577,8 +583,10 @@ fn format_width_1_wraps_real_exempla_without_changing_them() {
             .join(relative);
         let source = fs::read_to_string(&path).expect("read exemplum");
         let canonical = format_single_doc(&path, &source, None, DiagnosticMode::Normal, false)
+            .map(FormatDoc::into_document)
             .unwrap_or_else(|status| panic!("{relative}: canonical status {status}"));
         let wrapped = format_single_doc(&path, &source, width(1), DiagnosticMode::Normal, false)
+            .map(FormatDoc::into_document)
             .unwrap_or_else(|status| panic!("{relative}: width 1 status {status}"));
         let (_, _, again) = canonical_pipeline(&path, &wrapped)
             .unwrap_or_else(|detail| panic!("{relative}: wrapped re-emit: {detail}"));

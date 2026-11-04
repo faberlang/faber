@@ -55,6 +55,9 @@ mod format_blank_lines_test;
 #[path = "format_corpus_test.rs"]
 mod format_corpus_test;
 #[cfg(test)]
+#[path = "format_header_blank_lines_test.rs"]
+mod format_header_blank_lines_test;
+#[cfg(test)]
 #[path = "format_legacy_header_test.rs"]
 mod format_legacy_header_test;
 #[cfg(test)]

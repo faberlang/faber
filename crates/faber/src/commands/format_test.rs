@@ -916,16 +916,21 @@ fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     for path in files {
         let raw = fs::read_to_string(&path).expect("read exemplum");
         let split = split_frontmatter(&raw).expect("splits");
-        let Some(header) = split.frontmatter_text else { continue };
+        let Some(header) = split.frontmatter_text else {
+            continue;
+        };
         if !header.contains("\ndiagnostics = [") && !header.starts_with("diagnostics = [") {
             continue;
         }
-        let spliced = formatted_source_for_write(&path, &raw, split.body)
-            .expect("splice keeps the document");
+        let spliced =
+            formatted_source_for_write(&path, &raw, split.body).expect("splice keeps the document");
         assert_eq!(spliced, raw, "header would change: {}", path.display());
         checked += 1;
     }
-    assert!(checked >= 48, "expected the folded reject exempla, found {checked}");
+    assert!(
+        checked >= 48,
+        "expected the folded reject exempla, found {checked}"
+    );
 }
 
 fn collect_fab_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -966,10 +971,12 @@ fn formatted_source_for_write_keeps_sections_after_code_first_and_legacy_program
     );
     let legacy = "+++\nlocale = \"en\"\n+++\nmain {}\n+++ text stdout\n\n";
     // The bare pair is header-only form (layout ruling 5, 2026-11-04): with a
-    // stream section present the wrapper is re-labelled, TOML bytes unchanged.
+    // stream section present the wrapper is re-labelled, TOML bytes unchanged
+    // except the one blank line before the `+++ faber` marker (blank-line
+    // ruling, 2026-11-04).
     assert_eq!(
         formatted_source_for_write(path, legacy, "main {}\n").expect("format"),
-        "+++ toml\nlocale = \"en\"\n+++ faber\nmain {}\n\n+++ text stdout\n\n"
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ text stdout\n\n"
     );
     // A legacy header in a header-only document keeps the bare pair.
     let legacy_only = "+++\nlocale = \"en\"\n+++\nmain {}\n";
@@ -985,8 +992,7 @@ fn formatted_source_for_write_round_trips_an_empty_section_before_the_program() 
     // 2026-11-04), so formatting must keep it an empty section: the marker stays
     // and the body stays empty — neither dropped nor filled.
     let path = Path::new("test.fab");
-    let raw =
-        "+++ toml\nlocale = \"la\"\n\n+++ text stdout\n\n+++ text stderr\n\n+++ faber\nincipit {\n}\n";
+    let raw = "+++ toml\nlocale = \"la\"\n\n+++ text stdout\n\n+++ text stderr\n\n+++ faber\nincipit {\n}\n";
     let result = formatted_source_for_write(path, raw, "incipit {\n}\n").expect("format");
     assert_eq!(result, raw);
     // A second pass is a fixed point.
@@ -1181,9 +1187,13 @@ fn format_refuses_top_level_statement_loss() {
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         if prints_summary {
+            // The program is analysis-rejected, so `format` reports a header-only
+            // outcome (operator ruling 2026-11-04): the header is untouched here
+            // (legacy bare pair, no sections), the program refusal is counted.
             assert!(
-                stdout.lines().count() == 1 && stdout.contains("1 refused (nothing written)"),
-                "beside: {mode} must print only the refusal count:\n{stdout}"
+                stdout.lines().count() == 1
+                    && stdout.contains("1 header-formatted (program refused)"),
+                "beside: {mode} must print only the header-only count:\n{stdout}"
             );
         } else {
             assert!(
