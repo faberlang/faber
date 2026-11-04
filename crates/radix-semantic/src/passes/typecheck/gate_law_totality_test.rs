@@ -1,6 +1,6 @@
 //! Gate-law totality coverage audit.
 //!
-//! Mirrors `corpus/operatores/gate-law-totality.fab` (en surface): the
+//! Mirrors `corpus/reference/operator-group/gate-law-totality/gate-law-totality.fab` (en surface): the
 //! operator × carrier-pair product is enumerated here as a const table —
 //! every cell pinned to exactly one defined join (probe analyzes clean) or
 //! one named SEM rejection (probe fails with that issue). Two tests back the

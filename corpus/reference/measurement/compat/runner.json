@@ -1,0 +1,1237 @@
+{
+  "schemaVersion": 1,
+  "artifact": "faber-compat-measurement",
+  "target": "runner",
+  "lane": "mir",
+  "generatedBy": "scripta/emit-compat-json.py",
+  "summary": {
+    "capable": 501,
+    "analyzable": 574
+  },
+  "terms": [
+    {
+      "term": "!(",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "!.",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 4
+    },
+    {
+      "term": "![",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "=",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "?(",
+      "rule": "operator-group",
+      "capable": 5,
+      "analyzable": 5
+    },
+    {
+      "term": "?.",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "?[",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "@",
+      "rule": "annotation",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "Bits",
+      "rule": "conversio",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ab",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ad",
+      "rule": "keyword",
+      "capable": 7,
+      "analyzable": 7
+    },
+    {
+      "term": "adfirma",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 3
+    },
+    {
+      "term": "alias",
+      "rule": "annotation",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ante",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "argumenta",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "atomic",
+      "rule": "type",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "aut",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "bivalens",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "block-string",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "cape",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 4
+    },
+    {
+      "term": "casu",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "cede",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ceteri",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ceterum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "clausura",
+      "rule": "keyword",
+      "capable": 7,
+      "analyzable": 7
+    },
+    {
+      "term": "cli",
+      "rule": "annotation",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "copia",
+      "rule": "keyword",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "cursor",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "custodi",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "de",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "descriptio",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "discerne",
+      "rule": "keyword",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "discretio",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "dum",
+      "rule": "keyword",
+      "capable": 5,
+      "analyzable": 5
+    },
+    {
+      "term": "ego",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "elige",
+      "rule": "keyword",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "ergo",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "errata",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "erratur",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 2
+    },
+    {
+      "term": "est",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "et",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ex",
+      "rule": "keyword",
+      "capable": 6,
+      "analyzable": 6
+    },
+    {
+      "term": "exitus",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "f16",
+      "rule": "type",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "fac",
+      "rule": "keyword",
+      "capable": 5,
+      "analyzable": 5
+    },
+    {
+      "term": "falsum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "fient",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "fiet",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "figendum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "filum",
+      "rule": "concept",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "finge",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "finite",
+      "rule": "conversio",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "fiunt",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "fixum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "forma",
+      "rule": "literal",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "fractus",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "fragilis",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "functio",
+      "rule": "keyword",
+      "capable": 15,
+      "analyzable": 16
+    },
+    {
+      "term": "futura",
+      "rule": "annotation",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "futurum",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "genus",
+      "rule": "keyword",
+      "capable": 25,
+      "analyzable": 25
+    },
+    {
+      "term": "guillemet",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "iace",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "iacit",
+      "rule": "modifier",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ignotum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "immutata",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "imperia",
+      "rule": "annotation",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "imperium",
+      "rule": "annotation",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "implendum",
+      "rule": "keyword",
+      "capable": 5,
+      "analyzable": 5
+    },
+    {
+      "term": "implet",
+      "rule": "keyword",
+      "capable": 5,
+      "analyzable": 5
+    },
+    {
+      "term": "importa",
+      "rule": "keyword",
+      "capable": 9,
+      "analyzable": 14
+    },
+    {
+      "term": "in",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "incipiet",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "incipit",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "insere",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "instans",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 4
+    },
+    {
+      "term": "itera",
+      "rule": "keyword",
+      "capable": 25,
+      "analyzable": 26
+    },
+    {
+      "term": "iuncta",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "lege",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "lineam",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "list<T, size lo ‥ hi>",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 4
+    },
+    {
+      "term": "list<b8>",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "lista",
+      "rule": "keyword",
+      "capable": 21,
+      "analyzable": 25
+    },
+    {
+      "term": "manifest",
+      "rule": "concept",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "matrix",
+      "rule": "type",
+      "capable": 5,
+      "analyzable": 7
+    },
+    {
+      "term": "metior",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "modulus<u16>",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "modulus<u32>",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "modulus<u64>",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "modulus<u8>",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "mone",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "mori",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 6
+    },
+    {
+      "term": "named-holes",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "nihil",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "non",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "non est",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "nondum",
+      "rule": "annotation",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "numerus",
+      "rule": "keyword",
+      "capable": 7,
+      "analyzable": 10
+    },
+    {
+      "term": "numquam",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "objectum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "omitte",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "omnia",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "operandus",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "optio",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "optiones",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "ordo",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "per",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "perge",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "postpara",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "postparabit",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "prae",
+      "rule": "concept",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "praefixum",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "praepara",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "praeparabit",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "prima",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "privata",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "proba",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "probandum",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "promissum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "protecta",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 0
+    },
+    {
+      "term": "publica",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ratio",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "redde",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 4
+    },
+    {
+      "term": "reddet",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "reducta-first",
+      "rule": "concept",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "reice",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "repete",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "requirit",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "rumpe",
+      "rule": "keyword",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "saturating<W, lo ‥ hi>",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "scribe",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "scriptum",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "secus",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "selective_import",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "si",
+      "rule": "keyword",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "sin",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "sit",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "solum",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "solum_in",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "sparge",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "sponte",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 2
+    },
+    {
+      "term": "string",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "summa",
+      "rule": "concept",
+      "capable": 8,
+      "analyzable": 11
+    },
+    {
+      "term": "tabula",
+      "rule": "keyword",
+      "capable": 5,
+      "analyzable": 7
+    },
+    {
+      "term": "tacebit",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "tacet",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "tag",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "targets",
+      "rule": "concept",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "temporis",
+      "rule": "keyword",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "tensor",
+      "rule": "type",
+      "capable": 25,
+      "analyzable": 27
+    },
+    {
+      "term": "textus",
+      "rule": "keyword",
+      "capable": 8,
+      "analyzable": 10
+    },
+    {
+      "term": "trapped",
+      "rule": "type",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "trapping<W, lo ‥ hi>",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 2
+    },
+    {
+      "term": "typus",
+      "rule": "keyword",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "ubique",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ultima",
+      "rule": "existing-home",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "usque",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "ut",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "vacuum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "varia",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "variandum",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "vector",
+      "rule": "type",
+      "capable": 9,
+      "analyzable": 17
+    },
+    {
+      "term": "vel",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "versio",
+      "rule": "annotation",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "verum",
+      "rule": "keyword",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "vide",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "whole-width range",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "wrapping<W, lo ‥ hi>",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "§",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "¬",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "·",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "×",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "‥",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "…",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "←",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "↑",
+      "rule": "operator",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "→",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "↓",
+      "rule": "operator",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "↤",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "↦",
+      "rule": "operator-group",
+      "capable": 42,
+      "analyzable": 45
+    },
+    {
+      "term": "⇇",
+      "rule": "operator",
+      "capable": 5,
+      "analyzable": 5
+    },
+    {
+      "term": "⇐",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "⇒",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⇜",
+      "rule": "operator",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⇥",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "∈",
+      "rule": "operator-group",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "∧",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "∨",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "∪",
+      "rule": "keyword",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "∴",
+      "rule": "operator-group",
+      "capable": 4,
+      "analyzable": 4
+    },
+    {
+      "term": "∷",
+      "rule": "operator-group",
+      "capable": 2,
+      "analyzable": 2
+    },
+    {
+      "term": "≡",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "≢",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "≤",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "≥",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊗",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊘",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
+      "term": "⊙",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊚",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊛",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊜",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊥",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "⊻",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "✓",
+      "rule": "operator-group",
+      "capable": 1,
+      "analyzable": 1
+    }
+  ]
+}

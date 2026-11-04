@@ -14833,7 +14833,7 @@ main {
 fn check_package_reports_the_locale_an_undeclared_file_reads_as() {
     // `faber check <file>` takes the package route; the default `en` reading
     // of Latin keywords fails, and the advisory names the locale that fits.
-    // Latin surface copied from corpus/cape/fac-omnia-dum.fab, no frontmatter.
+    // Latin surface copied from corpus/reference/keyword/fac/fac-omnia-dum.fab, no frontmatter.
     let dir = test_temp_dir("undeclared-latin-file");
     let entry = dir.join("main.fab");
     fs::write(

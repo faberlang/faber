@@ -75,7 +75,7 @@ fn wgsl_output_reflection(result: crate::CompileResult) -> (String, crate::mir::
     (wgsl_output.code.clone(), reflection)
 }
 
-const OMNIA_EXEMPLUM: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/omnia/omnia.fab"));
+const OMNIA_EXEMPLUM: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/omnia/omnia.fab"));
 
 fn assert_json_object_keys(value: &serde_json::Value, expected: &[&str]) {
     let object = value.as_object().expect("json object");
@@ -542,7 +542,7 @@ fn diagnostics_check_reports_parse_record() {
 fn diagnostics_check_accepts_frontmatter_on_proba_source() {
     // The corpus fixture is a real frontmatter-bearing source; the `.proba`
     // name exercises the adjacent test-manifest check surface.
-    let source = include_str!("../../../../corpus/proba/proba.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/proba/proba.fab");
     let result = check_diagnostics_for_source("corpus/proba/proba.proba", source, false);
 
     assert!(

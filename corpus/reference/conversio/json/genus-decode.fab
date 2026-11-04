@@ -1,0 +1,109 @@
++++ toml
+term = "json"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "genus_decl", "genus_member", "field_decl", "annotation", "annotation_sugar", "braced_annotation", "annotation_name", "functio_decl", "param_list", "parameter", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "optional_suffix", "json_literal", "json_member", "json_value", "json_object", "json_array", "json_string", "json_number", "conversio_expr", "fac_stmt", "fac_block", "cape_clause", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "extract_field", "expression", "literal", "nota_stmt", "equality"]
+category = "format"
+canonical = false
+summary = "json ↦ genus keeps dynamic extraction and the stricter JSON missing-field policy at every field depth: nested genera, lists and maps."
+syntax = "<json-expression> ↦ <genus-type>"
+related = ["↦", "json"]
+locale = "en"
+
++++ text stdout
+ok,happy,n,2.0,100,present,1.5,2.5,4.5,3.5
+ok,unknown_keys,n,1.4,100,absent,1.5,2.5,4.5,3.5
+failed,missing_top
+failed,missing_nested
+failed,missing_in_list
+failed,missing_in_map
+failed,string_for_f64
+failed,string_in_list
+failed,bool_for_int
+failed,float_for_int
+failed,null_required
+ok,null_optional,n,1.4,100,absent,1.5,2.5,4.5,3.5
+ok,absent_optional,n,1.4,100,absent,1.5,2.5,4.5,3.5
+
++++ faber
+# =============================================================================
+# json — json ↦ genus extraction policy at depth
+# =============================================================================
+#
+# What this teaches:
+#   • A JSON-origin genus conversion keeps dynamic extraction at the field
+#     boundary: a numeric string, a boolean, or a fractional float never
+#     coerces into a number slot merely by appearing inside a genus.
+#   • The stricter JSON missing-field policy survives nesting: a missing
+#     required field fails the conversion atomically at every depth — in a
+#     nested genus, inside a list element, and inside a map value.
+#   • An integer into a float field still widens; unknown keys are still
+#     ignored (forward compatibility); `optional` fields take absence and null.
+#
+# Common mistakes:
+#   • Sending "1.4" (a JSON string) for a float field and expecting a parse —
+#     dynamic extraction does not parse text payloads.
+#   • Omitting a required field of a nested genus and expecting a zero value —
+#     that zero-fill policy belongs to `valor ↦ genus`, not to JSON.
+#
+# See also: ↦, json
+# =============================================================================
+
+import from "norma:json" json
+
+@ json { }
+class Leaf {
+    mut f64 ratio
+}
+
+@ json { }
+class Config {
+    mut string name
+    mut f64 gamma
+    mut int cells
+    mut f64 note optional
+    mut Leaf leaf
+    mut list<Leaf> leaves
+    mut map<string, Leaf> index
+}
+
+fn attempt(string label, string wire) → void {
+    do {
+        let json doc ← json.parse(wire)
+        let Config cfg ← doc ↦ Config
+        mut string note ← "absent"
+        if cfg.note not is none {
+            note ← "present"
+        }
+        print "ok,§,§,§,§,§,§,§,§,§"(label, cfg.name, cfg.gamma, cfg.cells, note, cfg.leaf.ratio, cfg.leaves[0].ratio, cfg.index["k"].ratio, cfg.leaves[1].ratio)
+    }
+    catch err {
+        print "failed,§"(label)
+    }
+}
+
+main {
+    # Every depth decodes; the integer 2 widens into the float field.
+    attempt("happy", «{"name":"n","gamma":2,"cells":100,"note":9.5,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # Unknown keys are ignored at every depth.
+    attempt("unknown_keys", «{"name":"n","gamma":1.4,"cells":100,"surprise":7,"leaf":{"ratio":1.5,"extra":0},"leaves":[{"ratio":2.5},{"ratio":3.5,"extra":0}],"index":{"k":{"ratio":4.5,"extra":0}}}»)
+    # Missing top-level required field.
+    attempt("missing_top", «{"name":"n","gamma":1.4,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # Missing required field of a nested genus.
+    attempt("missing_nested", «{"name":"n","gamma":1.4,"cells":100,"leaf":{},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # Missing required field inside a list element.
+    attempt("missing_in_list", «{"name":"n","gamma":1.4,"cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{}],"index":{"k":{"ratio":4.5}}}»)
+    # Missing required field inside a map value.
+    attempt("missing_in_map", «{"name":"n","gamma":1.4,"cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{}}}»)
+    # A numeric string never parses into a float field.
+    attempt("string_for_f64", «{"name":"n","gamma":"1.4","cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # A numeric string never parses into a float field at depth either.
+    attempt("string_in_list", «{"name":"n","gamma":1.4,"cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":"2.5"},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # A boolean never becomes a number.
+    attempt("bool_for_int", «{"name":"n","gamma":1.4,"cells":true,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # A fractional float never truncates into an integer field.
+    attempt("float_for_int", «{"name":"n","gamma":1.4,"cells":100.5,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    # Null for a required field fails; null and absence for `optional` fields do not.
+    attempt("null_required", «{"name":"n","gamma":null,"cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    attempt("null_optional", «{"name":"n","gamma":1.4,"cells":100,"note":null,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+    attempt("absent_optional", «{"name":"n","gamma":1.4,"cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
+}

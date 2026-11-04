@@ -1,0 +1,53 @@
++++ toml
+term = "falsum"
+explains = ["falsum"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "proba_stmt", "adfirma_stmt", "unary_expr", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "logic"
+canonical = true
+summary = "Represents the false boolean value and can prefix a falsity check."
+syntax = "falsum [<expression>]"
+related = ["verum", "nihil"]
+locale = "en"
+
++++ text stdout
+false
+
++++ faber
+test "falsum is the false literal" {
+    let bool inactive ← false
+    assert inactive ≡ false
+    assert not inactive
+}
+
+test "falsum contrasts with verum" {
+    assert false ≢ true
+    assert false ≡ false
+}
+# =============================================================================
+# falsum — Represents the false boolean value and can prefix a falsity check
+# =============================================================================
+#
+# What this teaches:
+#   • Represents the false boolean value and can prefix a falsity check.
+#   • Related keywords: verum, nihil
+#
+# Common mistakes:
+#   • Confusing `falsum` with `none` (la `nihil`) — `falsum` is a bivalens literal (false); `none` is the absent-member type, and its value is `null` (`nulla`).
+#
+# See also: verum, nihil
+# =============================================================================
+
+# falsum — false literal
+#
+# GRAMMAR:
+#   literal :← 'falsum'
+#
+# EXPECTED OUTPUT:
+#   Scalar stdout smoke (see body).
+#
+
+main {
+    let bool inactive ← false
+    print inactive
+}

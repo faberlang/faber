@@ -1,0 +1,51 @@
++++
+term = "protecta"
+explains = ["protecta"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+category = "class"
+canonical = true
+summary = "Reserved visibility annotation rejected by semantic analysis."
+syntax = "@ protecta"
+aliases = ["protected"]
+related = ["publica", "privata"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM018:protecta_reserved"
++++
+
+# =============================================================================
+# protecta — Reserved visibility annotation rejected by semantic analysis.
+# =============================================================================
+#
+# What this teaches:
+#   • Reserved keyword — `@ protecta` is syntactically valid but semantically
+#     rejected; it has no active visibility meaning
+#   • This demonstrates how Faber reserves syntax for future use without
+#     committing to semantics
+#
+# Common mistakes:
+#   • Expecting `@ protecta` to provide access control — it is reserved and rejected at compile time (SEM018).
+#
+# See also: publica, privata
+# =============================================================================
+
+# @ protecta is reserved visibility syntax
+#
+# This exemplum intentionally fails to compile. `@ protecta` is reserved and
+# has no active package, subclass, or sibling-file visibility meaning.
+#
+# GRAMMAR:
+#   annotatedDecl :← '@' 'protecta' funcDecl
+#
+# EXPECTED ERROR:
+#   `@ protecta` is reserved and has no active visibility meaning
+
+@ protected
+fn protectum() → string {
+    return "protecta"
+}
+
+main {
+    print protectum()
+}

@@ -1,0 +1,44 @@
++++
+term = "optio"
+explains = ["optio"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "entry_header", "expression", "literal", "nota_stmt"]
+category = "cli"
+canonical = true
+summary = "Declares a CLI option annotation."
+syntax = "@ optio <binding> [brevis \"x\"] [longum \"name\"] [typus <type>] [descriptio \"...\"] [ubique] [vel <default>]"
+related = ["operandus", "cli", "imperium", "ubique", "vel"]
+locale = "en"
+no_expected = "prints-nothing"
++++
+# =============================================================================
+# optio — Declares a CLI option annotation.
+# =============================================================================
+#
+# What this teaches:
+#   • CLI options — `@optio` declares named flags (short and long forms) for CLI subcommands.
+#   • Option metadata — Each option specifies binding, type, description, and optional default values.
+#
+# Common mistakes:
+#   • Declaring a boolean optio without at least one of brevis or longum — boolean flags need a flag form to be usable.
+#
+# See also: operandus, cli, imperium, ubique, vel
+# =============================================================================
+
+# optio — CLI option annotation
+#
+# GRAMMAR:
+#   annotation :← '@' 'optio' optionSpec
+#
+# EXPECTED OUTPUT:
+#   No incipit — declaration or test-runner surface only.
+#
+# BACKEND:
+#   declaration-only CLI metadata (whitelist: optio/optio.fab).
+#
+
+@ cli { name = "optio-smoke" }
+@ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Verbose mode" }
+@ option { binding = count, long = "count", type = int, description = "Repeat count" }
+main args args {
+}

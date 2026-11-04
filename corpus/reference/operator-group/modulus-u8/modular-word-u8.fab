@@ -1,0 +1,86 @@
++++ toml
+term = "modulus<u8>"
+explains = ["modulus<u8>"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Unsigned 8-bit modular-word arithmetic and bit-pattern edges."
+syntax = "modulus<u8>"
+related = ["numerus", "¬", "⇐", "⇒"]
+locale = "en"
+
++++ text stdout
+0
+255
+254
+255
+255
+0
+0
+true
+0
+255
+1
+1
+0
+0
+0
+
++++ faber
+# =============================================================================
+# modulus<u8> — Unsigned 8-bit modular-word arithmetic and bit-pattern edges.
+# =============================================================================
+#
+# What this teaches:
+#   • Modular word contract — `modulus<u8>` wraps on 8-bit overflow; edge cases wrap predictably.
+#   • Bit-pattern edges — Shifting 1 ⇐ 8 wraps to 0; negating 1 wraps to 255.
+#
+# Common mistakes:
+#   • Expecting division or remainder by zero to produce a value rather than fail.
+#
+# See also: numerus, ¬, ⇐, ⇒
+# =============================================================================
+
+# operatores/modular-word-u8 — modulus<u8> edge vectors
+#
+# MODULAR WORD CONTRACT:
+#   modulus<u8> is an unsigned 8-bit modular word. Addition, subtraction,
+#   multiplication, negation, bitwise operations, and shifts use u8 wrapping.
+#   Division and remainder by zero fail.
+
+main {
+    mut wrapping<u8> max ← 255
+    let wrapping<u8> one ← 1
+    mut wrapping<u8> zero ← 0
+    let u8 converted ↤ one
+    let wrapping<u8> ring1 ← max + one
+    print ring1
+    let wrapping<u8> ring2 ← zero - one
+    print ring2
+    let wrapping<u8> ring3 ← max * 2
+    print ring3
+    let wrapping<u8> ring4 ← -one
+    print ring4
+    let wrapping<u8> ring5 ← ¬ zero
+    print ring5
+    let wrapping<u8> ring6 ← one ⇐ 8
+    print ring6
+    print max ⇒ 8
+    print max ≻ zero
+    max ↑
+    zero ↓
+    print max
+    print zero
+    let wrapping<u8> methodSum ← max.added(one)
+    let wrapping<u8> methodShift ← max.shifted_left(8)
+    mut wrapping<u8> methodAcc ← 0
+    methodAcc.add(one)
+    methodAcc.shift_left(8)
+    print converted
+    print methodSum
+    print methodShift
+    print methodAcc
+    let list<wrapping<u8>> words ← [one, max]
+    print words.get(1) coalesce 0 ∷ wrapping<u8>
+}

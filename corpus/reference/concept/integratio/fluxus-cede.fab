@@ -1,0 +1,70 @@
++++ toml
+term = "integratio"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "si_stmt", "arm", "multiplicative_expr", "equality", "equality_tail", "itera_stmt", "range_expr", "range_tail", "incipiet_stmt", "figendum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "integration"
+canonical = false
+summary = "Async await-bind and stream yield in one program."
+syntax = "integratio — multi-feature happy path"
+related = ["fiet", "fiunt", "cede", "incipiet"]
+locale = "en"
+
++++ text stdout
+salve Livia
+0
+2
+4
+6
+
++++ faber
+# =============================================================================
+# integratio — Async await-bind and stream yield in one program
+# =============================================================================
+#
+# What this teaches:
+#   • Async `fiet` await-bind and `fiunt` stream yield in one program.
+#   • Related keywords: fiet, fiunt, cede, incipiet
+#
+# Common mistakes:
+#   • Using `cede` outside a generator body; use `figendum`/`variandum` for
+#     await-bind in async contexts.
+#
+# See also: fiet, fiunt, cede, incipiet
+# =============================================================================
+
+# integratio — async finite and stream yield in one program
+#
+# functio f() fiet → T { … }
+# functio g(n) fiunt → T { itera … { cede expr } }
+# incipiet { figendum _ x ← f(); … }
+#
+# GRAMMAR:
+#   postureFunc   :← funcDecl ('fiet' | 'fiunt' | 'fient')?
+#   awaitBind     :← 'figendum' type binding '←' callExpr
+#   asyncEntry    :← 'incipiet' block
+#
+# EXPECTED OUTPUT:
+#   none — smoke asserts exit 0 when runtime is linked.
+#
+# BACKEND:
+#   Rust/Go e2e whitelist — async/tokio runtime not linked in harness.
+
+fn accipe() async → string {
+    return "Livia"
+}
+
+fn paria(int finis) generator → int {
+    for range 0 ‥ finis let i {
+        if i % 2 ≡ 0 {
+            yield i
+        }
+    }
+}
+
+async_main {
+    await_const _ nomen ← accipe()
+    print "salve §"(nomen)
+    for from paria(8) let n {
+        print n
+    }
+}

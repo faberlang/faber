@@ -1,0 +1,17 @@
++++
+term = "idonea"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+category = "kernel"
+canonical = false
+summary = "Eligible blocks retain regular do control flow while marking active placement permission."
+syntax = "do eligible <block> catch <name> <block> while <condition>"
+related = ["fac", "cape", "omnia", "machina"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "PARSE020:fac_modifier_redundant"
++++
+# Composition uses nested blocks, never stacked modifiers.
+main {
+    do eligible all { pass }
+}

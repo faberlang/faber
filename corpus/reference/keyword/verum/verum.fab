@@ -1,0 +1,54 @@
++++ toml
+term = "verum"
+explains = ["verum"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "logic"
+canonical = true
+summary = "Represents the true boolean value and can prefix a truthiness check."
+syntax = "verum [<expression>]"
+related = ["falsum", "nihil"]
+locale = "en"
+
++++ text stdout
+true
+
++++ faber
+test "verum is the true literal" {
+    let bool active ← true
+    assert active
+    assert active ≡ true
+}
+
+test "verum stands alone as a truthy condition" {
+    assert true
+}
+# =============================================================================
+# verum — Represents the true boolean value and can prefix a truthiness check.
+# =============================================================================
+#
+# What this teaches:
+#   • Boolean literal — `verum` as the canonical `true` value for `bivalens` type
+#   • Truthiness prefix — `verum` can prefix an expression for explicit truthiness checking
+#
+# Common mistakes:
+#   • confusing verum (the true literal) with `not is none` (la `non est nihil`) — verum is a boolean value, not a presence test
+#
+# See also: falsum, nihil
+# =============================================================================
+
+
+
+# verum — true literal
+#
+# GRAMMAR:
+#   literal :← 'verum'
+#
+# EXPECTED OUTPUT:
+#   Scalar stdout smoke (see body).
+#
+
+main {
+    let bool active ← true
+    print active
+}

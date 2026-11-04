@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Render grammar/EBNF_MATRIX.md and grammar/CONVERSIO_MATRIX.md from the
-measurement JSON in `corpus/measurement`.
+measurement JSON in `corpus/reference/measurement`.
 
 The EBNF measurement JSON is produced by scripta/emit-compat-json.py. The
 columns whose backends ship in this repository are measured here; the others
@@ -31,9 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compat_measure import PUBLIC_TARGETS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPAT = ROOT / "corpus" / "measurement" / "compat"
-CONVERSIO = ROOT / "corpus" / "measurement" / "conversio"
-CONVERSIO_DECIMAL = ROOT / "corpus" / "measurement" / "conversio-decimal"
+COMPAT = ROOT / "corpus" / "reference" / "measurement" / "compat"
+CONVERSIO = ROOT / "corpus" / "reference" / "measurement" / "conversio"
+CONVERSIO_DECIMAL = ROOT / "corpus" / "reference" / "measurement" / "conversio-decimal"
 DEFAULT_OUT = Path(os.environ.get("MATRICES_OUT", ROOT / "grammar"))
 
 EBNF_OVERRIDES = ROOT / "scripta" / "ebnf-matrix-overrides.toml"
@@ -183,7 +183,7 @@ def render_ebnf_matrix(planned: dict) -> list[str]:
     lines.append("")
     lines.append(
         "**Rendered** by `scripta/render-matrices.py` from "
-        "`corpus/measurement/compat/*.json` — **do not hand-edit**."
+        "`corpus/reference/measurement/compat/*.json` — **do not hand-edit**."
     )
     measured_here = [t for t in HIR_TARGETS + MIR_TARGETS if t in PUBLIC_TARGETS]
     measured_privately = [t for t in HIR_TARGETS + MIR_TARGETS if t not in PUBLIC_TARGETS]
@@ -344,7 +344,7 @@ def render_conversio_matrix() -> list[str]:
     lines.append("")
     lines.append(
         "**Rendered** by `scripta/render-matrices.py` from "
-        "`corpus/measurement/conversio/*.json` — **do not hand-edit**. The "
+        "`corpus/reference/measurement/conversio/*.json` — **do not hand-edit**. The "
         "JSON is a frozen record, not regenerated today."
     )
     lines.append(
@@ -505,7 +505,7 @@ def render_conversio_matrix() -> list[str]:
     lines.append(
         "These measured decimal-specific conversions are emitted separately "
         "from the general type-family matrix. Data comes from "
-        "`corpus/measurement/conversio-decimal/*.json`."
+        "`corpus/reference/measurement/conversio-decimal/*.json`."
     )
     lines.append("")
     decimal_cells = {

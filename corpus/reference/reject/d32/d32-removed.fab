@@ -1,0 +1,40 @@
++++ toml
+term = "d32"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "Decline: d32 was removed as a type (D11.7); bare d32 rejects with SEM002:removed_decimal_width_d32, whose help points to d64."
+syntax = "d32"
+related = ["numerus", "d64"]
+locale = "en"
+diagnostics = ["SEM008:removed_decimal_width_d32"]
+
++++ faber
+
+# =============================================================================
+# d32 — the removed decimal width
+# =============================================================================
+#
+# What this teaches:
+#   • `d64` is the only decimal width. `d32` was removed because its range
+#     (±214.7483647) cannot hold ordinary prices (D11.7).
+#   • The bare marker `d32` fails closed with the teaching diagnostic
+#     `SEM002:removed_decimal_width_d32`, whose help names `d64`. There is no
+#     compatibility alias. (The wrapped `numerus<d32>` is no longer a
+#     spelling at all: it is `PARSE040:numeric_wrapper_retired`.)
+#
+# Common mistakes:
+#   • keeping `d32` for "small" money values — use `d64`
+#
+# See also: numerus, d64
+# =============================================================================
+
+# decimal — the removed d32 width
+#
+# WHY: a retired spelling must reject with a pointer to its replacement, not
+# with a generic unknown-marker error.
+
+fn small(d32 x) → d32 {
+    return x
+}

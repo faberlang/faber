@@ -1,0 +1,52 @@
++++
+term = "tensor"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Tensor arithmetic rejects non-numeric elements and mixed numeric widths."
+syntax = "tensor + other"
+related = ["tensor", "typus", "conversio"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:expression_type_mismatch"
++++
+
+# =============================================================================
+# tensor — Tensor arithmetic rejects non-numeric elements and mixed numeric widths.
+# =============================================================================
+#
+# What this teaches:
+#   • Type guard — elementwise arithmetic rejects non-numeric element types at compile time
+#   • Width safety — mixed-width operations (e.g. i32 + i64) require explicit `↦` conversion
+#
+# Common mistakes:
+#   • expecting silent numeric widening between i32 and i64 — use explicit ↦ conversion instead
+#
+# See also: tensor, typus, conversio
+# =============================================================================
+
+
+
+# tensor arithmetic reject cases — expected compile failure
+#
+# WHY: documents the typecheck contract for elementwise tensor arithmetic.
+# Both cases must reject:
+#   1. tensor<textus, …> — non-numeric element (numeric gate).
+#   2. i32 + i64 — mixed width is a ↦ conversio problem,
+#      never silent promotion at the kernel.
+#
+# This exemplum intentionally fails to compile; it is registered in the
+# per-backend EXPECTED_FAILURES lists.
+
+main {
+    let tensor<string, [2]> words_a ← empty
+    let tensor<string, [2]> words_b ← empty
+    let tensor<string, [2]> words_sum ← words_a + words_b
+    print words_sum.length()
+
+    let tensor<i32, [2]> i32_a ← empty
+    let tensor<i64, [2]> i64_b ← empty
+    let tensor<i32, [2]> mixed ← i32_a + i64_b
+    print mixed.length()
+}

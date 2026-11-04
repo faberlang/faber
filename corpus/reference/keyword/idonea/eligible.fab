@@ -1,0 +1,42 @@
++++ toml
+term = "idonea"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+category = "kernel"
+canonical = false
+summary = "Eligible blocks retain regular do control flow while marking active placement permission."
+syntax = "do eligible <block> catch <name> <block> while <condition>"
+related = ["fac", "cape", "omnia", "machina"]
+locale = "en"
+
++++ text stdout
+7
+caught
+5
+3
+
++++ faber
+# Active permission belongs to execution of this body. Fault timing is regular
+# do timing; this exemplar teaches the host/control surface, not GPU placement.
+main {
+    let int eligible ← 7
+    do eligible {
+        print eligible
+    }
+    do eligible {
+        throw "stop"
+        print "unreachable"
+    } catch err {
+        print "caught"
+    }
+    let (int) → int f ← int x → int ∴ do eligible {
+        return x + 1
+    }
+    print f(4)
+    mut int i ← 0
+    do eligible {
+        i ↑
+        if i ≺ 3 { continue }
+        print i
+    } while i ≺ 3
+}

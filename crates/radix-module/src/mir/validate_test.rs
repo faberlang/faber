@@ -1534,7 +1534,7 @@ fn rejects_lista_to_tensor_runtime_convert() {
 #[test]
 #[ignore = "standalone stepper capability-gap (octeti/unify.fab); runner_unsupported_mir_lowering_method_call_before_runtime_provider_mir_lowering"]
 fn octeti_unify_exemplum_mir_validates() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/octeti/unify.fab");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/list-b8/unify.fab");
     let source = std::fs::read_to_string(path).expect("read octeti unify exemplum");
     let unit = analyze(&source);
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
@@ -1543,7 +1543,7 @@ fn octeti_unify_exemplum_mir_validates() {
 
 #[test]
 fn validates_valor_array_carrier_aggregate() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/conversio/valor-tensor.fab");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/conversio/valor/valor-tensor.fab");
     let source = std::fs::read_to_string(path).expect("read valor tensor exemplum");
     let unit = analyze(&source);
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())

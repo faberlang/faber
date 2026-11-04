@@ -1,0 +1,16 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+
++++ jsonl stdout
+{"id": 1, "ok": true}
+
+{"id": 2, "ok": false}
+
++++ faber
+main {
+    print «{"ok":true,"id":1}»
+    print «{"ok":false,"id":2.0}»
+}

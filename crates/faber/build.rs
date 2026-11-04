@@ -47,7 +47,7 @@ fn main() {
         compile_pack(&locale_root, &artifact_dir, locale);
     }
 
-    embed_reference(&manifest_dir.join("../../corpus"), &out_dir);
+    embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_llvm_runtime_archive(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);

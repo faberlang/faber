@@ -123,7 +123,7 @@ fn corpus_sexp_runtime_traps_reach_run_oracles() {
 #[test]
 #[ignore = "requires racket on PATH; proves the eager build fails before the run oracle"]
 fn corpus_sexp_eager_build_rejects_runtime_trap() {
-    let suite = trap_suite(&["corpus/tabula/reads-map.fab"]);
+    let suite = trap_suite(&["corpus/reference/existing-home/tabula/reads-map.fab"]);
     let path = suite.path().join("corpus.toml");
     let mut config: toml::Value =
         toml::from_str(&fs::read_to_string(&path).expect("read trap recipe"))
@@ -145,7 +145,7 @@ fn corpus_sexp_eager_build_rejects_runtime_trap() {
     let rows = records(&output);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let row = &rows[0];
-    assert_eq!(row["case"], "corpus/tabula/reads-map.fab", "{row}");
+    assert_eq!(row["case"], "corpus/reference/existing-home/tabula/reads-map.fab", "{row}");
     assert_eq!(row["status"], "fail", "{row}");
     assert_eq!(row["phase"], "build", "{row}");
     let reason = row["reason"].as_str().expect("build failure reason");

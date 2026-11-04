@@ -1,0 +1,88 @@
++++ toml
+term = "functio"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "comparison", "equality", "equality_tail", "incipit_stmt", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Declares a named function or method."
+syntax = "functio <name>(<params>) [modifiers] [→ <type>] [⇥ <error-type>] <block>"
+aliases = ["function"]
+related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
+locale = "en"
+
++++ text stdout
+Salve, Marcus!
+Salve, Dominus Marcus!
+pagina 1 cum 10 rebus
+pagina 2 cum 25 rebus
+pagina 5 cum 10 rebus
+5
+5
+civis: Julia, aetas: 0, activus: true
+civis: Julia, aetas: 25, activus: true
+civis: Julia, aetas: 25, activus: false
+
++++ faber
+# =============================================================================
+# functio — Declares a named function or method
+# =============================================================================
+#
+# What this teaches:
+#   • Declares a named function or method.
+#   • Related keywords: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+#
+# Common mistakes:
+#   • Forgetting that `sponte` parameters produce `T ∪ nihil` — accessing a `sponte` value without checking `est nihil` first may fail.
+#
+# See also: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+# =============================================================================
+
+# Parameters with sponte and vel
+#
+# sponte marks a voluntary (optional) parameter slot
+# vel provides a default when the argument is omitted
+#
+# GRAMMAR:
+#   parameter :← (preposition)? type nomen sponte? ('ut' alias)? ('vel' defectum)?
+#
+# EXPECTED OUTPUT:
+#   Salve, Marcus!, Salve, Dominus Marcus!, pagina lines with defaults/overrides,
+#   codex length and metire results, civis summary strings
+
+fn saluta(string nomen, string titulus optional) → string {
+    if titulus is none then return "Salve, §!"(nomen)
+    return "Salve, § §!"(titulus, nomen)
+}
+
+fn pagina(int pagina optional coalesce 1, int quantitas optional coalesce 10) → string {
+    return "pagina § cum § rebus"(pagina, quantitas)
+}
+
+fn metire(string fons, ref int altitudo optional) → int {
+    if altitudo is none {
+        # de = shared borrow of fons
+        return fons.length()
+    }
+    return altitudo
+}
+
+fn civis(string nomen, int aetas optional coalesce 0, bool activus optional coalesce true) → string {
+    return "civis: §, aetas: §, activus: §"(nomen, aetas, activus)
+}
+
+main {
+    print saluta("Marcus")
+    print saluta("Marcus", "Dominus")
+
+    # both sponte params use vel defaults
+    print pagina()
+    print pagina(2, 25)
+
+    # quantitas defaults to 10
+    print pagina(5)
+    print metire("codex")
+    print metire("codex", 5)
+    print civis("Julia")
+    print civis("Julia", 25)
+    print civis("Julia", 25, false)
+}

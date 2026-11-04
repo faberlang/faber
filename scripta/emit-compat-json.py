@@ -2,7 +2,7 @@
 """Emit measurement JSON for the public compatibility matrices.
 
 Measures the exempla corpus against the matrix columns and writes one file per
-column under corpus/measurement/:
+column under corpus/reference/measurement/:
 
   compat/<column>.json          EBNF matrix rows for one column (hir/mir lanes)
 
@@ -27,7 +27,7 @@ Usage:
   ./scripta/emit-compat-json.py --list             # print the measurable columns
 
 Env:
-  COMPAT_OUT           output root (default corpus/measurement)
+  COMPAT_OUT           output root (default corpus/reference/measurement)
   COMPAT_MEASURE_LOG   captured compat_measure output (skip cargo)
 
 The freshness gate (scripta/check-compat-json-freshness) regenerates the

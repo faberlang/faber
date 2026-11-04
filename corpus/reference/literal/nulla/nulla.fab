@@ -1,0 +1,55 @@
++++ toml
+term = "nulla"
+kind = "literal"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+category = "literal"
+canonical = true
+summary = "Null literal and nullable union bindings."
+syntax = "nihil"
+related = ["∪", "sponte", "nihil"]
+locale = "en"
+
++++ text stdout
+none
+true
+true
+
++++ faber
+# =============================================================================
+# nihil — The null value and nullable union bindings.
+# =============================================================================
+#
+# What this teaches:
+#   • the `null` value (la `nulla`) — the sole value of the `none` type (la `nihil`)
+#   • nullable union types with `∪` — `T ∪ none` (la `T ∪ nihil`) for values that may be absent
+#   • null checks with `is none` and `not is none` (la `est nihil` / `non est nihil`)
+#
+# Common mistakes:
+#   • Storing `null` without declaring the type as `T ∪ none` — the null value requires a nullable union type.
+#
+# See also: ∪, sponte, nihil
+# =============================================================================
+
+# literalia/nihil — the null value and T ∪ none
+#
+# GRAMMAR:
+#   literal :← 'null'
+#   unionType :← type '∪' 'none'
+#
+# EXPECTED OUTPUT:
+#   nihil, verum, 42
+#
+# BACKEND:
+#   Cross-ref nihil/nihil.fab.
+
+fn maybe() → int ∪ none {
+    return 42
+}
+
+main {
+    let int ∪ none absent ← null
+    print absent
+    let bool nihilne ← absent is none
+    print nihilne
+    print maybe() not is none
+}

@@ -203,10 +203,10 @@ struct ExcludedTermsFile {
 fn load_index_manifest() -> IndexManifestView {
     let pack = ReferencePack::embedded().expect("embedded reference");
     let legacy: LegacyRedirectsFile =
-        toml::from_str(include_str!("../../../corpus/legacy-redirects.toml"))
+        toml::from_str(include_str!("../../../corpus/reference/legacy-redirects.toml"))
             .expect("legacy redirects");
     let excluded: ExcludedTermsFile =
-        toml::from_str(include_str!("../../../corpus/excluded-terms.toml"))
+        toml::from_str(include_str!("../../../corpus/reference/excluded-terms.toml"))
             .expect("excluded terms");
     let legacy_canonical = legacy
         .redirects

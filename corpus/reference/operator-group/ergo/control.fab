@@ -1,0 +1,62 @@
++++ toml
+term = "ergo"
+explains = ["∴"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "redde_stmt", "itera_stmt", "array_literal", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "branch"
+canonical = true
+summary = "Compact consequent after si/dum heads via ergo, with ∴ reserved for closure bodies."
+syntax = "<head> ergo <statement>"
+aliases = ["ergo", "therefore"]
+related = ["si", "redde", "clausura", "ergo"]
+locale = "en"
+
++++ text stdout
+0
+100
+42
+
++++ faber
+# =============================================================================
+# ergo — Compact consequent after si/dum heads via ergo, with ∴ reserved for closure bodies.
+# =============================================================================
+#
+# What this teaches:
+#   • Compact consequents — `ergo` follows `si`, `sin`, `secus`, or `dum` heads with a single consequent statement.
+#   • Guard-return pattern — `si <cond> ergo redde <value>` is a concise guard clause.
+#
+# Common mistakes:
+#   • Using -> instead of → for function return types — Faber uses the Unicode arrow.
+#
+# See also: si, redde, clausura, ergo
+# =============================================================================
+
+# operatores/control — ergo therefore consequent
+#
+# GRAMMAR:
+#   consequentStmt :← ('si' | 'sin' | 'secus' | 'dum') expr 'ergo' stmt
+#
+# EXPECTED OUTPUT:
+#   0, 100, 42
+#
+# BACKEND:
+#   Cross-ref si/ergo-redde.fab for ergo-redde guard-return spelling.
+
+fn clamp(int x) → int {
+    if x ≺ 0 then return 0
+    if x ≻ 100 then return 100
+    return x
+}
+
+fn inveni(list<int> res, int quaesitum) → int ∪ none {
+    for from res let item {
+        if item ≡ quaesitum then return item
+    }
+    return null
+}
+
+main {
+    print clamp(-5)
+    print clamp(150)
+    print inveni([10, 20, 42], 42)
+}

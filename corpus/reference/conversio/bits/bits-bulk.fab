@@ -1,0 +1,56 @@
++++ toml
+term = "bits"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = true
+summary = "A bits list converts to a wider list with a via Le or via Be clause, and a same-width list takes none."
+syntax = "list<b8> ↦ list<u16> via Le | list<b8> ↦ list<u8>"
+related = ["bits", "↦"]
+locale = "en"
+
++++ text stdout
+[1, 2, 3, 4]
+[0x01, 0x02, 0x03, 0x04]
+[513, 1027]
+[258, 772]
+[0x01, 0x02, 0x03, 0x04]
+[0x0102, 0x0304]
+
++++ faber
+# =============================================================================
+# bits — Bulk list conversions: a via clause exactly when the width changes
+# =============================================================================
+#
+# What this teaches:
+#   • list<b8> ↦ list<u8> keeps the width, so it takes no via clause
+#   • a width change names its byte order: ↦ list<u16> via Le or via Be
+#   • the clause also encodes back: list<u16> ↦ list<b8> via Le
+#   • list<b8> ↦ list<b16> via Be reads byte pairs without reading them as numbers
+#
+# Common mistakes:
+#   • writing via on a same-width list — one spelling, no clause
+#   • leaving via off a width change — the byte order is not guessed
+#
+# See also: bits-literals, bits-operations
+# =============================================================================
+
+# bits — width-preserving round trip, Le and Be decode, encode, b8 to b16
+#
+# EXPECTED stdout: see bits-bulk.expected
+
+main {
+    let list<b8> raw ← [1, 2, 3, 4]
+    let list<u8> plain ← raw ↦ list<u8>
+    let list<b8> back ← plain ↦ list<b8>
+    print plain
+    print back
+    let list<u16> le ← raw ↦ list<u16> via Le
+    let list<u16> be ← raw ↦ list<u16> via Be
+    print le
+    print be
+    let list<b8> encoded ← le ↦ list<b8> via Le
+    print encoded
+    let list<b16> wide ← raw ↦ list<b16> via Be
+    print wide
+}

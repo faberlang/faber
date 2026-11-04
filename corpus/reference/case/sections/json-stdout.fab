@@ -1,0 +1,13 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+
++++ json stdout
+{"total": 42, "items": [1, 2], "label": "café"}
+
++++ faber
+main {
+    print «{"label":"caf\\u00e9","items":[1,2],"total":42.0}»
+}

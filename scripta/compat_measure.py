@@ -1,6 +1,6 @@
 """Shared code for the grammar x target compatibility measurement.
 
-`scripta/emit-compat-json.py` writes `corpus/measurement/compat/<column>.json`
+`scripta/emit-compat-json.py` writes `corpus/reference/measurement/compat/<column>.json`
 from per-exemplum verdicts. This module holds what every producer of those
 verdicts shares: the column lists, the term join, the row arithmetic and the
 JSON writer, plus the producer for the columns this repository can measure

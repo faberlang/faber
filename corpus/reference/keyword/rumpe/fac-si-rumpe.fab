@@ -1,0 +1,45 @@
++++ toml
+term = "rumpe"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "rumpe_stmt", "assignment", "place", "expression", "literal", "nota_stmt"]
+category = "jump"
+canonical = false
+summary = "rumpe exits fac from nested si without entering cape"
+related = ["fac", "si", "cape"]
+locale = "en"
+
++++ text stdout
+0
+
++++ faber
+# =============================================================================
+# rumpe — rumpe exits fac from nested si without entering cape
+# =============================================================================
+#
+# What this teaches:
+#   • `rumpe` inside a `fac`-`cape` block exits the `fac` without entering
+#     the `cape` handler
+#   • Demonstrates that `rumpe` is a clean exit from a breakable block, not
+#     an error path
+#
+# Common mistakes:
+#   • TODO: assuming `rumpe` inside a `fac` block triggers the `cape` handler
+#
+# See also: fac, si, cape
+# =============================================================================
+
+main {
+    mut int valorem ← 0
+    do {
+        if true {
+            if true {
+                break
+            }
+        }
+        valorem ← 2
+    }
+    catch err {
+        valorem ← 3
+    }
+    print valorem
+}

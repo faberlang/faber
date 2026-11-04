@@ -74,7 +74,7 @@ fn length_method_call_is_accepted() {
 }
 
 /// PINNED EXCEPTION: `.nuntius` on `textus` is the caught-error message
-/// (`corpus/fac/fac-cape.fab` reads `err.nuntius`). It stays accepted until a
+/// (`corpus/reference/keyword/fac/fac-cape.fab` reads `err.nuntius`). It stays accepted until a
 /// separate ruling retires it.
 #[test]
 fn pinned_exception_nuntius_on_textus_is_accepted() {

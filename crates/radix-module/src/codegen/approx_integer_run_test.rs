@@ -16,7 +16,7 @@ use std::process::Command;
 
 const SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../corpus/operatores/approx-integers.fab"
+    "/../../corpus/reference/operator-group/fuzzy-eq/approx-integers.fab"
 ));
 
 fn emitted(target: Target) -> String {

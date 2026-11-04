@@ -1,0 +1,49 @@
++++ toml
+term = "valor"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "array_literal", "json_literal", "json_object", "json_member", "json_value", "json_string", "json_number", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "optional_suffix", "equality", "equality_tail", "expression", "literal"]
+category = "conversion"
+canonical = true
+summary = "Compose valor ↔ tensor roundtrip via lista bridges (no dedicated valor↔tensor arms)."
+syntax = "<valor> ↦ lista<T> ↦ tensor<T, [N]> ↦ lista<T> ↦ valor"
+related = ["↦", "valor", "lista", "tensor"]
+locale = "en"
+
++++ text stdout
+[1, 2, 3, 4]
+10
+
++++ faber
+# =============================================================================
+# valor — Compose valor ↔ tensor roundtrip via lista bridges (no dedicated valor↔tensor arms).
+# =============================================================================
+#
+# What this teaches:
+#   • Indirect tensor conversion — `valor ↔ tensor` has no dedicated codegen arms; it materializes through `lista<T>` as an intermediate step.
+#   • Roundtrip path — valor → lista → tensor → lista → valor, showing composition of existing operators.
+#
+# Common mistakes:
+#   • Expecting `valor ↦ tensor` to work directly without the lista bridge — there are no dedicated valor↔tensor arms; compose through `lista<T>` instead.
+#
+# See also: ↦, valor, lista, tensor
+# =============================================================================
+
+# conversio — valor ↔ tensor compose roundtrip
+#
+# WHY: `valor ↔ tensor` has no dedicated codegen arms. Extraction materializes
+# `lista<T>` first; construction uses shipped `lista ↦ tensor` (`structa`) and
+# flatten via `tensor ↦ lista` (`.flatten()`), then `lista ↦ valor` boxing.
+
+main {
+    let value arr ← [1, 2, 3, 4]
+    let list<int> xs ← arr ↦ list<int>
+    assert xs.length() ≡ 4
+    let tensor<int, [4]> grid ← xs ↦ tensor<int, [4]>
+    let list<int> flat ← grid ↦ list<int>
+    assert flat.length() ≡ 4
+    let value roundtrip ← flat ↦ value
+    print roundtrip
+    let value obj ← { "alpha": 10, "beta": 20 } ↦ value
+    let map<string, int> scores ← obj ↦ map<string, int>
+    print scores.get("alpha") coalesce 0
+}

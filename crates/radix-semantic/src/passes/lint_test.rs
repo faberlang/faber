@@ -1206,7 +1206,7 @@ fn scalar_source_of_a_varia_cell_stays_flagged() {
 
 const ORDINA_CLAVIS_EXEMPLAR: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../corpus/lista/ordina-clavis.fab"
+    "/../../corpus/reference/existing-home/ordina/ordina-clavis.fab"
 ));
 
 fn strip_frontmatter(raw: &str) -> &str {
@@ -1230,7 +1230,7 @@ fn ordina_clavis_exemplar_has_no_unnecessary_varia() {
     assert_eq!(
         en_unnecessary_varia_count(source),
         0,
-        "corpus/lista/ordina-clavis.fab must keep a `const` source binding"
+        "corpus/reference/existing-home/ordina/ordina-clavis.fab must keep a `const` source binding"
     );
 }
 

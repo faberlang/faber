@@ -30,7 +30,7 @@ fn parses_range_underscore_binder_as_identifier() {
 fn parses_lockstep_source_series_with_matching_binder_series() {
     // Need: `ex` alone admits the comma-separated series; the
     // binder series is names. Arity is a semantic law, so a count mismatch
-    // still parses (and is pinned by corpus/itera/lockstep-decline.fab).
+    // still parses (and is pinned by corpus/reference/reject/itera/lockstep-decline.fab).
     let result = parse_ok("itera ex ks, vs, ts apud [i] sit k, v, t { tacet }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {

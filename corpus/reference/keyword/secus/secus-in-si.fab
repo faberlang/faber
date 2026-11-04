@@ -1,0 +1,92 @@
++++ toml
+term = "secus"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+category = "branch"
+canonical = true
+summary = "Runs the fallback branch when preceding conditional branches do not match."
+syntax = "secus <block>"
+aliases = ["else", "otherwise"]
+related = ["si", "sin"]
+locale = "en"
+
++++ text stdout
+gradus: B aut minor
+commodum
+caelum mite
+C - satis
+
++++ faber
+# =============================================================================
+# secus — Runs the fallback branch when preceding conditional branches do not
+# match.
+# =============================================================================
+#
+# What this teaches:
+#   • If-else branches — `si { } secus { }` provides two-way branching; exactly
+#     one arm executes
+#   • `sin` chains additional conditions before the final `secus` fallback;
+#     first match wins
+#
+# Common mistakes:
+#   • TODO: placing `secus` before a `sin` branch — `secus` must always be the
+#     final clause
+#
+# See also: si, sin
+# =============================================================================
+
+# si-secus (if-else) conditionals
+#
+# si <condition> { <body> }                                   -- two-way branch
+# secus { <body> }
+# si <cond1> { }                                              -- else-if chain
+# sin <cond2> { }
+# secus { }
+#
+# GRAMMAR:
+#   ifStmt :← 'si' expr block ('sin' expr block)* ('secus' block)?
+#
+# EXPECTED OUTPUT:
+#   Grade and weather messages for sample scores and temperatures.
+
+main {
+    # Two-way branch: exactly one arm runs
+    let int puncta ← 85
+    if puncta ≥ 90 {
+        print "gradus: A"
+    }
+    else {
+        # 85 < 90 → this arm
+        print "gradus: B aut minor"
+    }
+
+    # Each branch may contain several statements
+    let int calor ← 22
+    if calor ≻ 30 {
+        print "calidum"
+        print "aquam bibe"
+    }
+    else {
+        # 22 ≤ 30
+        print "commodum"
+        print "caelum mite"
+    }
+
+    # sin chains additional tests; first match wins (75 → C)
+    let int gradus ← 75
+    if gradus ≥ 90 {
+        print "A - optimum"
+    }
+    elif gradus ≥ 80 {
+        print "B - bonum"
+    }
+    elif gradus ≥ 70 {
+        print "C - satis"
+    }
+    elif gradus ≥ 60 {
+        print "D - transit"
+    }
+    else {
+        print "F - deficit"
+    }
+}

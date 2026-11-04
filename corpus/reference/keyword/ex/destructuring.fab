@@ -1,0 +1,108 @@
++++ toml
+term = "ex"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "array_literal", "typed_constructor", "field_list", "field_init", "itera_stmt", "pattern", "pattern_binding", "array_pattern", "array_pattern_element", "object_pattern", "ut_pattern", "expr_stmt", "nota_stmt"]
+category = "binding"
+canonical = true
+summary = "Extracts fields from a value into local bindings."
+syntax = "for from <collection> let|mut <pattern> { ... }"
+related = ["de", "ut", "ceteri"]
+locale = "en"
+
++++ text stdout
+3
+7
+50
+70
+30
+70
+1
+3
+4
+6
+20
+40
+
++++ faber
+# =============================================================================
+# ex — Extracts fields from a value into local bindings.
+# =============================================================================
+#
+# What this teaches:
+#   • Loop-binder destructuring — `for from xs let [a, b] { ... }` binds each
+#     element through the same pattern grammar as binding-position forms.
+#   • Records (genus) — `for from puncta let {x, y} { ... }` object_pattern
+#     binds fields by name on each element.
+#   • Positional tuples — `for from ordines let [a, b] { ... }` binds tuple
+#     slots positionally.
+#   • Rest patterns — `for from matricula let [caput, rest cauda]` captures
+#     the remaining lista.
+#   • Holes — `for from ordines let [_, secundus]` skips a slot with `_`.
+#
+# Common mistakes:
+#   • Binding more pattern slots than the tuple element has — the loop binder
+#     inherits the binding-form width rules and rejects with
+#     `tuple_index_out_of_bounds`.
+#   • Naming an element label the tuple does not declare — by-label patterns
+#     must name declared labels and reject with `unknown_tuple_element_label`.
+#
+# See also: de, ut, ceteri
+# =============================================================================
+
+# itera — destructuring loop binders
+#
+# for from <collection> <let|mut> <pattern> { <body> }
+#
+# The binder accepts the same array/object patterns as binding position:
+#   [a, b]              positional slots
+#   {x, y}              record fields
+#   [caput, rest cauda] rest pattern
+#   [_, x]              holes
+#
+# GRAMMAR:
+#   forInStmt :← 'itera' 'ex' expr ('sit' | 'varia') pattern block
+#
+# EXPECTED OUTPUT:
+#   destructuring.expected — sums and elements from every pattern form.
+
+class Punctum {
+    mut int x
+    mut int y
+}
+
+main {
+    # --- Records: object_pattern over lista of genus elements ---
+
+    let _ puncta ← [Punctum { x = 1, y = 2 }, Punctum { x = 3, y = 4 }]
+    for from puncta let {x, y} {
+        print x + y
+    }
+
+    # --- Labeled tuples: object_pattern binds by label ---
+
+    let list<tuple<gx: int, int>> paria ← [tuple<int, int> [50, 60], tuple<int, int> [70, 80]]
+    for from paria let {gx} {
+        print gx
+    }
+
+    # --- Positional tuples: array_pattern over fixed-width rows ---
+
+    let list<tuple<int, int>> ordines ← [tuple<int, int> [10, 20], tuple<int, int> [30, 40]]
+    for from ordines let [a, b] {
+        print a + b
+    }
+
+    # --- Rest patterns: first element plus the remaining lista ---
+
+    let _ matricula ← [[1, 2, 3], [4, 5, 6]]
+    for from matricula let [caput, rest cauda] {
+        print caput
+        print cauda[1]
+    }
+
+    # --- Holes: `_` skips a slot ---
+
+    for from ordines let [_, secundus] {
+        print secundus
+    }
+}

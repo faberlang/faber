@@ -1,0 +1,53 @@
++++ toml
+term = "tensor"
+explains = ["tensor"]
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = true
+summary = "tensor<T, Figura> declaration shell with rank-0 vacua."
+syntax = "tensor<T, Figura> | tensor<T, []>"
+related = ["tensor", "lista"]
+locale = "en"
+
++++ text stdout
+1
+
++++ faber
+# =============================================================================
+# tensor — tensor<T, Figura> declaration shell with rank-0 vacua.
+# =============================================================================
+#
+# What this teaches:
+#   • Tensor declaration — `tensor<T, Figura>` type syntax with `vacua` as the empty initializer
+#   • Identity functions — passing tensors through functions preserves shape and rank
+#
+# Common mistakes:
+#   • declaring tensor<T> without a Figura shape parameter — use tensor<T, Figura> with explicit dimensions
+#
+# See also: tensor, lista
+# =============================================================================
+
+
+
+
+# tensor — declaration shell for tensor<T, Figura>
+#
+# tensor<T, []> name ← vacua
+# functio f(tensor<T, []> value) → tensor<T, []>
+#
+# GRAMMAR:
+#   type :← 'tensor' '<' type ',' shape '>'
+#
+# EXPECTED OUTPUT:
+#   Rank-0 tensor longitudo after round-trip identity call.
+
+fn identity(tensor<f32, []> value) → tensor<f32, []> {
+    return value
+}
+
+main {
+    let tensor<f32, []> empty ← empty
+    let tensor<f32, []> roundtrip ← identity(empty)
+    print roundtrip.length()
+}

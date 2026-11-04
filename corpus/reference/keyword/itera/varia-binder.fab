@@ -1,0 +1,54 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "array_literal", "itera_stmt", "assignment", "place", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "The varia loop binder: for from <collection> mut <item> { <body> } binds a fresh mutable slot per element."
+syntax = "for from <collection> mut <binder> { <body> }"
+related = ["ex", "fixum", "de"]
+locale = "en"
+
++++ text stdout
+10
+20
+30
+
++++ faber
+# =============================================================================
+# itera varia — the mutable loop binder
+# =============================================================================
+#
+# What this teaches:
+#   • `for from valores mut v { ... }` binds each element to a fresh mutable
+#     slot — writes inside the body are legal and never leak across
+#     iterations, so the loop needs no manual reset
+#   • the binder is an ordinary `mut` binding: runtime assignment (`←`)
+#     inside the body works exactly as it does on any mutable local
+#
+# Common mistakes:
+#   • expecting writes to the binder to accumulate across iterations — each
+#     element gets its own slot
+#   • reading `mut` as permission to mutate the source collection — the
+#     element is a copy
+#
+# See also: ex, fixum, de
+# =============================================================================
+
+# itera — mutable varia binder
+#
+# for from <collection> mut <binder> { <body> }
+#
+# GRAMMAR:
+#   forInStmt :← 'itera' 'ex' expr ('sit' | 'varia') ident block
+#
+# EXPECTED OUTPUT:
+#   varia-binder.expected — each element doubled inside its own slot.
+
+main {
+    let list<int> valores ← [1, 2, 3]
+    for from valores mut v {
+        v ← v * 10
+        print v
+    }
+}

@@ -7,7 +7,7 @@ use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 #[cfg(feature = "hir-rust")]
 #[test]
 fn lege_corpus_still_checks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/lege/lege.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/lege/lege.fab");
     let source = std::fs::read_to_string(&path).expect("lege corpus fixture");
     let config = Config::default().with_latin_locale();
     let result = Compiler::new(config).compile_str("lege.fab", &source);

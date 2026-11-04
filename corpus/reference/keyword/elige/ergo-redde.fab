@@ -1,0 +1,116 @@
++++ toml
+term = "elige"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "ergo_joint", "incipit_stmt", "elige_stmt", "casu_elige_clause", "ceterum_clause", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "branch"
+canonical = false
+summary = "Compact casu and ceterum branches with ergo redde."
+syntax = "casu <value> ergo redde <expression>"
+related = ["elige", "ergo", "redde"]
+locale = "en"
+
++++ text stdout
+paratum
+absens
+ignotum
+1
+0
+simplex
+codex 2 tractatur...
+compositus
+
++++ faber
+# =============================================================================
+# elige — Compact casu and ceterum branches with ergo redde.
+# =============================================================================
+#
+# What this teaches:
+#   • Compact returns — `casu <value> ergo redde <expr>` as a concise branch form inside elige.
+#   • Mixed branch styles — some branches use `ergo redde` for one-liners, others use a block body for side effects plus return.
+#
+# Common mistakes:
+#   • Using `ergo redde` when the branch needs multiple statements — use a block body `{ ... redde ... }` instead.
+#
+# See also: elige, ergo, redde
+# =============================================================================
+
+
+# elige — ergo redde compact returns
+#
+# casu <value> ergo redde <expression>
+# ceterum ergo redde <expression>
+#
+# GRAMMAR:
+#   casuClause :← 'casu' expr ('ergo' 'redde' expr | block)
+#
+# EXPECTED OUTPUT:
+#   Status codes, type ids, and mixed-case handler output.
+
+fn nuntius(int codex) → string {
+    switch codex {
+        case 1 {
+            return "paratum"
+        }
+        case 2 {
+            return "missum"
+        }
+        case 3 {
+            return "fractum"
+        }
+        case 4 {
+            return "absens"
+        }
+        default {
+            return "ignotum"
+        }
+    }
+}
+
+fn qualis(string nomen) → int {
+    switch nomen {
+        case "textus" {
+            return 1
+        }
+        case "numerus" {
+            return 2
+        }
+        case "fractus" {
+            return 3
+        }
+        case "bivalens" {
+            return 4
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+# casu 2 uses a block body instead of ergo redde (side effect + return)
+fn tracta(int codex) → string {
+    switch codex {
+        case 1 {
+            return "simplex"
+        }
+        case 2 {
+            print "codex 2 tractatur..."
+            return "compositus"
+        }
+        case 3 {
+            return "iterum simplex"
+        }
+        default {
+            return "defectum"
+        }
+    }
+}
+
+main {
+    print nuntius(1)
+    print nuntius(4)
+    print nuntius(9)
+    print qualis("textus")
+    print qualis("ignotum")
+    print tracta(1)
+    print tracta(2)
+}

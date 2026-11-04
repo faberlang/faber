@@ -1,0 +1,46 @@
++++ toml
+term = "tensor"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "array_literal", "vel_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "tensor<textus, [N]> as a universal container with non-numeric elements."
+syntax = "tensor<textus, [N]>"
+related = ["tensor", "textus"]
+locale = "en"
+
++++ text stdout
+alpha
+
++++ faber
+# =============================================================================
+# tensor — tensor<textus, [N]> as a universal container with non-numeric elements.
+# =============================================================================
+#
+# What this teaches:
+#   • Universal container — tensors accept any element type, not just numerics
+#   • Non-numeric indexing — `accipe`, `ponde`, `strue` work uniformly regardless of element type
+#
+# Common mistakes:
+#   • attempting arithmetic intrinsics like addita or matmul on non-numeric tensors — arithmetic is numeric-only
+#
+# See also: tensor, textus
+# =============================================================================
+
+
+
+
+# tensor<textus, [N]> — universal container with non-numeric elements
+#
+# WHY: element type is unrestricted; indexing works uniformly. Arithmetic intrinsics
+# (`addita`, `matmul`, …) reject non-numeric elements at typecheck.
+#
+# EXPECTED stdout:
+#   alpha
+
+main {
+    let list<string> flat ← ["alpha", "beta", "gamma"]
+    let tensor<string, [3]> grid ← flat ↦ tensor<string, [3]>
+    let string cell ← grid.get([0])
+    print cell
+}

@@ -1713,7 +1713,7 @@ pub fn latin_locale_pack() -> LocalePack {
             system_prompt_snippet:
                 "Emit canonical Latin Faber source using the registered Latin keywords and glyphs."
                     .to_string(),
-            exemplars: vec!["corpus/incipit/salve-munde.fab".to_string()],
+            exemplars: vec!["corpus/reference/keyword/incipit/salve-munde.fab".to_string()],
         },
         keyword_surfaces: HashMap::new(),
         type_surfaces: HashMap::new(),

@@ -1,0 +1,73 @@
++++ toml
+term = "mori"
+explains = ["mori"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "conversio_expr", "cast_expr", "call_expr", "call_suffix", "member_suffix", "aut_expr", "comparison", "equality", "equality_tail", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "error"
+canonical = true
+summary = "Raises a fatal error or panic."
+syntax = "mori <expression>"
+aliases = ["panic"]
+related = ["iace", "ergo"]
+locale = "en"
+
++++ text stdout
+valor: 5.0
+valor: 2
+
++++ faber
+# =============================================================================
+# mori — Raises a fatal error or panic.
+# =============================================================================
+#
+# What this teaches:
+#   • fatal unrecoverable abort with `mori` — halts execution with an error message
+#   • invariant checking — using `mori` for divisor and bounds checks
+#
+# Common mistakes:
+#   • Using mori for recoverable errors — use iace with ⇥ for recoverable failure paths instead.
+#
+# See also: iace, ergo
+# =============================================================================
+
+# mori — fatal unrecoverable abort
+#
+# mori <nuntius>
+#
+# GRAMMAR:
+#   abortStmt :← 'mori' expr
+#
+# EXPECTED OUTPUT:
+#   Happy-path division and lista access; mori paths are commented out.
+
+fn divide(int a, int b) → float {
+    # Use mori for invariant violations
+    if b ≡ 0 {
+        panic "divisio per nihilum"
+    }
+    return (a ↦ float) / (b ↦ float)
+}
+
+fn accipe(list<int> numeri, int index) → int {
+    # Bounds check with mori
+    if index ≺ 0 or index ≥ numeri.length() {
+        panic "index extra fines"
+    }
+    return numeri[index]
+}
+
+main {
+    # Happy path — mori branches not taken
+    let float value ← divide(10, 2)
+    # 5.0
+    print "valor: §"(value)
+
+    # This would call mori:
+    # sit _ malum ← divide(10, 0)
+
+    # Lista accessus
+    let list<int> nums ← [1, 2, 3]
+    let int lectum ← accipe(nums, 1)
+    # 2
+    print "valor: §"(lectum)
+}

@@ -1,0 +1,35 @@
++++ toml
+term = "underdetermined tensor shape holes"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression"]
+category = "tensor"
+canonical = false
+summary = "Reshape cardinality, an expected result shape, and a whole-shape list binding each carry a witness, so every extent here resolves and the exemplum checks."
+related = ["tensor", "magnitudo"]
+locale = "en"
+
++++ text stdout
+6
+6
+6
+2
+
++++ faber
+fn dynamic_shape() → list<int> {
+    return [2, 3]
+}
+
+main {
+    let tf32[2, 3] grid ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    let tf32[3, 2] underdetermined ← grid.reshape([3, 2])
+    let tf32[3] row ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> missing_witness ← row.expanded([2, 3])
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let list<int> dyn_shape ← dynamic_shape()
+    let tensor<f32, size dyn_shape> unknown_rank ← flat ↦ tensor<f32, size dyn_shape>
+    let list<int> ordinary ← [7, 3]
+    print underdetermined.length()
+    print missing_witness.length()
+    print unknown_rank.length()
+    print ordinary.length()
+}

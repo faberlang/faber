@@ -1,0 +1,69 @@
++++ toml
+term = "regex"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Regex carrier construction from textus and ascii."
+syntax = "<textus-or-ascii> ↦ regex"
+related = ["↦", "regex", "textus", "ascii"]
+locale = "en"
+
++++ text stdout
+\d+
+(?i)[a-z]+
+rejected: syntax
+rejected: lookahead
+
++++ faber
+# =============================================================================
+# regex — Regex carrier construction from textus and ascii.
+# =============================================================================
+#
+# What this teaches:
+#   • Regex carrier creation — `textus ↦ regex` and `ascii ↦ regex` construct a regex pattern carrier from text inputs.
+#   • Failable conversion — the conversion compiles the pattern, so a pattern the RE2 dialect rejects fails with a textus payload that starts with a stable construct id (`syntax`, `lookahead`, …); `fac`/`cape` (or a `⇥ textus` function) handles it.
+#
+# Common mistakes:
+#   • Assuming an invalid pattern is preserved — the conversion fails at the `↦`, not at the first match.
+#   • Matching on the engine's prose — only the leading construct id is stable.
+#
+# See also: ↦, regex, textus, ascii
+# =============================================================================
+
+
+# conversio — regex carrier construction
+#
+# WHY: `↦ regex` is failable. A pattern that does not compile fails the
+# conversion itself with a payload that starts with a stable construct id, then
+# detail text. Only the id is a contract: `syntax` for a malformed pattern,
+# `lookahead` for a construct the RE2 dialect does not have.
+
+main {
+    let string digitsWire ← "\\d+"
+    let regex digits ← digitsWire ↦ regex
+    print digits
+    let ascii wordWire ← '(?i)[a-z]+'
+    let regex word ← wordWire ↦ regex
+    print word
+    let string brokenWire ← "\\d["
+    do {
+        let regex broken ← brokenWire ↦ regex
+        print broken
+    }
+    catch err {
+        if err.starts_with("syntax") {
+            print "rejected: syntax"
+        }
+    }
+    let string lookaheadWire ← "a(?=b)"
+    do {
+        let regex lookahead ← lookaheadWire ↦ regex
+        print lookahead
+    }
+    catch err {
+        if err.starts_with("lookahead") {
+            print "rejected: lookahead"
+        }
+    }
+}

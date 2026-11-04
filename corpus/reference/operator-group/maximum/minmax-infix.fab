@@ -1,0 +1,44 @@
++++ toml
+term = "⤒"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "additive_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+category = "reduction"
+canonical = true
+summary = "Maximum/minimum infix arrows on scalars, lists, and tensors, including chained clamp syntax."
+syntax = "<expression> ⤒ <expression> | <expression> ⤓ <expression>"
+related = ["⤒", "⤓", "maximus", "minimus", "lista", "tensor"]
+locale = "en"
+
++++ text stdout
+5
+17
+1.5
+
++++ faber
+# =============================================================================
+# ⤒ / ⤓ — maximum, minimum, and chained clamp.
+# =============================================================================
+#
+# What this teaches:
+#   • Scalar extrema select between two numeric values.
+#   • List extrema apply elementwise; the chained form clamps each element.
+#   • Tensor extrema apply the same elementwise surface to shaped values.
+#
+# Glyph law: see docs/design/tensor-intrinsics.md (D4 amendment).
+#
+# EXPECTED OUTPUT:
+#   5
+#   17
+#   1.5
+
+main {
+    let int scalar ← 2.maximum(5)
+    print scalar
+    let list<int> values ← [1, 5, 9]
+    let list<int> clamped ← values.maximum(4).minimum(8)
+    print clamped.sum()
+    let list<f32> flat ← [-1.0, 0.5, 2.0]
+    let tf32[3] values_tensor ← flat ↦ tensor<f32, [3]>
+    let tf32[3] clamped_tensor ← values_tensor.maximum(0.0).minimum(1.0)
+    print clamped_tensor.sum()
+}

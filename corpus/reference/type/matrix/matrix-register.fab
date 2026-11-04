@@ -1,0 +1,49 @@
++++ toml
+term = "matrix"
+explains = ["matrix"]
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression"]
+category = "device"
+summary = "matrix<T, [R, C]> is a register-class type distinct from tensor."
+syntax = "matrix<T, [R, C]> | mf32[R, C]"
+related = ["tensor", "vector", "f16"]
+locale = "en"
+
++++ text stdout
+
++++ faber
+# =============================================================================
+# matrix — matrix<T, [R, C]> is a register-class type distinct from tensor
+# =============================================================================
+#
+# What this teaches:
+#   • matrix<T, [R, C]> is a register-class type distinct from tensor.
+#   • Related keywords: tensor, vector, f16
+#
+# Common mistakes:
+#   • Confusing `matrix` (register-class) with `tensor` (collection) — `matrix<T, [R, C]>` is a GPU register type, not a general-purpose tensor.
+#
+# See also: tensor, vector, f16
+# =============================================================================
+
+# matrix — register-class matrix type
+#
+# matrix<f32, [2, 2]> m
+# mf32[2, 2] n
+#
+# GRAMMAR:
+#   type :← 'matrix' '<' type ',' '[' natural ',' natural ']' '>'
+#
+# EXPECTED OUTPUT:
+#   none; this is a semantic/MIR systems-lane typecheck example.
+#
+# BACKEND:
+#   Package and probe targets reject until native register matrix backends exist.
+
+fn keep_matrix(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
+    return m
+}
+
+fn add_matrix(mf32[2, 2] left, mf32[2, 2] right) → mf32[2, 2] {
+    return left.added(right)
+}

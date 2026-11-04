@@ -1,0 +1,66 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Scalar numeric and bivalens primitive conversio."
+syntax = "<expression> ↦ <numeric-or-bivalens-type>"
+related = ["↦", "numerus", "fractus", "bivalens"]
+locale = "en"
+
++++ text stdout
+3
+true
+true
+1
+1.0
+true
+
++++ faber
+# =============================================================================
+# ↦ — Scalar numeric and bivalens primitive conversio.
+# =============================================================================
+#
+# What this teaches:
+#   • Fractional to integer — `fractus ↦ numerus` is legal only with a rounding choice (`via Floor|Ceil|HalfEven|Trunc`); the bare conversion is a compile error (SEM016). A NaN, an infinity, or a value outside the target range fails (`⊥ default` recovers).
+#   • Truthiness from numbers — `fractus ↦ bivalens` and `numerus ↦ bivalens` use non-zero truthiness.
+#   • Bool-to-number — `bivalens ↦ numerus` yields 0/1; `bivalens ↦ fractus` yields 0.0/1.0.
+#   • Byte reinterpretation boundary — numerus/fractus/bivalens ↔ list<b8> is rejected at typecheck (use chorda instead).
+#
+# Common mistakes:
+#   • Writing a bare `fractus ↦ numerus` — a fractional number converts to an integer only with a rounding choice (`via Floor|Ceil|HalfEven|Trunc`), and it fails when out of range rather than saturating.
+#
+# See also: ↦, numerus, fractus, bivalens
+# =============================================================================
+
+
+# conversio — numeric and bivalens primitive conversions
+#
+# WHY: `↦` owns the normal expectation for scalar numeric/bool conversions.
+# `fractus ↦ numerus` needs a rounding choice (`via Floor|Ceil|HalfEven|Trunc`; the bare conversion is a compile error); a NaN, an infinity, or a value outside the target range fails (`⊥ default` recovers). `fractus ↦
+# bivalens` and `numerus ↦ bivalens` use non-zero truthiness. `bivalens ↦
+# numerus` yields 0/1. `bivalens ↦ fractus` uses 1.0/0.0 because `bool as f64`
+# is invalid in Rust. `ascii ↦ bivalens` parallels `textus ↦ bivalens`: it parses the code locale's
+# `true`/`false` words and fails on anything else.
+# Byte reinterpretation (`numerus`/`fractus`/`bivalens` ↔ `list<b8>`) is rejected
+# at typecheck — use `chorda` instead. See docs/factory/conversio-numeric-bool-coverage/.
+
+main {
+    let float pi ← 3.7
+    let int truncated ← pi ↦ int via Trunc
+    print truncated
+    let bool fromFractus ← pi ↦ bool
+    print fromFractus
+    let int count ← 42
+    let bool fromNumerus ← count ↦ bool
+    print fromNumerus
+    let bool flag ← true
+    let int asInt ← flag ↦ int
+    let float asFloat ← flag ↦ float
+    print asInt
+    print asFloat
+    let ascii token ← 'true'
+    let bool fromAscii ← token ↦ bool
+    print fromAscii
+}

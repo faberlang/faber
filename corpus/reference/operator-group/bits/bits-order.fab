@@ -1,0 +1,61 @@
++++ toml
+term = "bits"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = true
+summary = "bits values compare for equality and order by bit pattern read as unsigned."
+syntax = "a ≡ b | a ≢ b | a ≺ b | a ≻ b | a ≤ b | a ≥ b"
+related = ["bits", "u8"]
+locale = "en"
+
++++ text stdout
+true
+false
+true
+false
+true
+true
+true
+true
+true
+false
+
++++ faber
+# =============================================================================
+# bits — Equality and unsigned ordering
+# =============================================================================
+#
+# What this teaches:
+#   • bits values have equality, and order by bit pattern read as unsigned
+#   • 0x80 is greater than 0x7f on a b8: there is no sign bit
+#   • an integer literal beside a bits operand takes the bits type
+#
+# Common mistakes:
+#   • reading the top bit as a sign — a bN is never negative
+#   • comparing a bN with a number — convert with ↦ first
+#
+# See also: bits-operations, bits-literals
+# =============================================================================
+
+# bits — ordering is unsigned
+#
+# EXPECTED stdout: see bits-order.expected
+
+main {
+    let b8 high ← 128
+    let b8 low ← 127
+    let b8 same ← 128
+    print high ≻ low
+    print high ≺ low
+    print high ≥ same
+    print high ≤ low
+    print high ≡ same
+    print high ≢ low
+    print high ≡ 128
+    print 127 ≺ high
+    let b64 big ← 9223372036854775808
+    let b64 small ← 9223372036854775807
+    print big ≻ small
+    print big ≡ small
+}

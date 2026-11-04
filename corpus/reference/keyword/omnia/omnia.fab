@@ -1,0 +1,61 @@
++++ toml
+term = "omnia"
+explains = ["omnia"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "finge_expr", "qualified_ident", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+category = "testing"
+canonical = true
+summary = "Marks a test hook as applying to every case."
+syntax = "omnia"
+related = ["praepara", "postpara"]
+locale = "en"
+
++++ text stdout
+activa
+
++++ faber
+# =============================================================================
+# omnia — Marks a test hook as applying to every case.
+# =============================================================================
+#
+# What this teaches:
+#   • Exhaustive matching — `discerne omnia` requires every variant of a `discretio` to have a `casu` branch.
+#   • Safety guarantee — The compiler rejects incomplete matches, eliminating forgotten variant bugs.
+#
+# Common mistakes:
+#   • Using ceterum with discerne omnia — omnia forbids catchall arms; list every variant explicitly.
+#
+# See also: praepara, postpara
+# =============================================================================
+
+# omnia — exhaustive discerne (must cover every variant)
+#
+# discerne omnia <discretio> { casu <Variant> { … } … }
+#
+# GRAMMAR:
+#   matchStmt :← 'discerne' 'omnia' expr '{' casuClause* '}'
+#
+# EXPECTED OUTPUT:
+#   none — stdout not pinned for this exemplum.
+
+union Condicio {
+    Activa,
+    Quietus
+}
+
+fn narra(Condicio condicio) → string {
+    # every variant must have a casu
+    match all condicio {
+        case Activa {
+            return "activa"
+        }
+        case Quietus {
+            return "quietus"
+        }
+    }
+}
+
+main {
+    let Condicio condicio ← variant Activa
+    print narra(condicio)
+}

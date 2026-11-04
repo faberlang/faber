@@ -1921,7 +1921,7 @@ fn compile_misspelled_keyword_at_parse_error_keeps_locale002() {
 
 // ── undeclared source that reads as another locale (analysis routes) ──
 
-// Latin keyword surface copied from corpus/cape/fac-omnia-dum.fab, with the
+// Latin keyword surface copied from corpus/reference/keyword/fac/fac-omnia-dum.fab, with the
 // frontmatter dropped so no locale is declared.
 const UNDECLARED_LATIN_SOURCE: &str = "incipit {\n    varia numerus i ← 0\n    fac omnia {\n        i ← i + 1\n        nota \"iteratio §\"(i)\n        si i ≥ 3 {\n            iace \"tertia\"\n        }\n    }\n    cape err {\n        nota \"interceptum\"\n    } dum i ≺ 10\n    nota \"finis §\"(i)\n}\n";
 

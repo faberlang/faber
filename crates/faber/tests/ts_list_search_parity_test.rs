@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const CASE: &str = "lista/methodi-reperta.fab";
-const CASE_ID: &str = "corpus/lista/methodi-reperta.fab";
+const CASE_ID: &str = "corpus/reference/concept/reperta/methodi-reperta.fab";
 
 fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

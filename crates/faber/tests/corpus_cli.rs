@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn smoke_case() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/incipit/salve-munde.fab")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/incipit/salve-munde.fab")
 }
 
 fn rust_runtime() -> PathBuf {
@@ -270,7 +270,7 @@ fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     )
     .expect("write suite manifest");
     let trap = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/iace/failable-call-main-panic.fab");
+        .join("../../corpus/reference/keyword/functio/failable-call-main-panic.fab");
     fs::copy(trap, case.join("main.fab")).expect("copy runtime trap");
     fs::write(
         case.join("case.toml"),
@@ -632,7 +632,7 @@ fn corpus_rust_known_failure_becoming_green_requires_reclassification() {
     )
     .expect("write case");
     fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab"),
         case.join("main.fab"),
     )
     .expect("copy rejected source");
@@ -678,7 +678,7 @@ fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
     )
     .expect("write case");
     fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab"),
         case.join("main.fab"),
     )
     .expect("copy rejected source");
@@ -709,7 +709,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
         "\n[targets.canonical]\noutcome = \"rejects\"\nphase = \"emit\"\ndiagnostic_contains = \"unknown_type\"\n",
     );
     fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab"),
         suite.path().join("cases/probe/main.fab"),
     )
     .expect("copy rejected source");
@@ -734,7 +734,7 @@ fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
         "\n[targets.roundtrip]\noutcome = \"rejects\"\nphase = \"emit\"\ndiagnostic_contains = \"unknown_type\"\n",
     );
     fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab"),
         suite.path().join("cases/probe/main.fab"),
     )
     .expect("copy rejected source");
@@ -768,7 +768,7 @@ fn corpus_known_failure_becoming_green_requires_reclassification() {
     )
     .expect("write case");
     fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab"),
         case.join("main.fab"),
     )
     .expect("copy rejected source");
@@ -809,7 +809,7 @@ fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
     )
     .expect("write case");
     fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab"),
         case.join("main.fab"),
     )
     .expect("copy rejected source");
@@ -1021,7 +1021,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
         "\n[targets.canonical]\noutcome = \"pass\"\nphase = \"run\"\n",
     );
     let case = suite.path().join("cases/probe");
-    let regression = include_str!("../../../corpus/est/nullable-list-type-test.fab");
+    let regression = include_str!("../../../corpus/reference/concept/nullable-list-type-test/nullable-list-type-test.fab");
     fs::write(
         case.join("main.fab"),
         with_stdout(regression, "false\ntrue\n"),
@@ -1072,7 +1072,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
 #[test]
 fn corpus_loader_accepts_rejects_and_known_fail_why() {
     let rejection_source =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typi/inf-prefix-error.fab");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject/inf/inf-prefix-error.fab");
     let with_rejection_source = |suite: &tempfile::TempDir| {
         fs::copy(&rejection_source, suite.path().join("cases/probe/main.fab"))
             .expect("copy rejection source");

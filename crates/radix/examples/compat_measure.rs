@@ -17,7 +17,7 @@
 //! `faber` lane, `n/a` for the `runner` lane): the exemplum does not get as far
 //! as the lane's classifier, so it counts toward neither side of the matrix.
 //! `scripta/emit-compat-json.py` turns the lines into
-//! `corpus/measurement/compat/<column>.json`.
+//! `corpus/reference/measurement/compat/<column>.json`.
 //!
 //! A runner classification that crashes is not a verdict: the measurement stops
 //! with an error instead of recording the crash as a gap.

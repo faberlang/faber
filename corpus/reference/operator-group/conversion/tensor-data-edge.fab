@@ -1,0 +1,129 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "type_arguments", "type_argument", "shape_suffix", "figendum_decl", "redde_stmt", "si_stmt", "arm", "else_arm", "assignment", "place", "dum_stmt", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "bitwise_and_expr", "shift_expr", "optional_suffix", "cast_expr", "inline_default", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "GGUF/safetensors-style data edge: list<b8> fixture → LE dims + flat lista<f32> → ↦ tensor<f32, [2, 8]>."
+syntax = "<lista<f32>> ↦ tensor<f32, [2, 8]> ⊥ <recovery-tensor>"
+related = ["↦", "⊥", "list<b8>", "lista", "tensor"]
+locale = "en"
+
++++ text stdout
+2
+8
+16
+16
+0.0
+
++++ faber
+# =============================================================================
+# ↦ — GGUF/safetensors-style tensor data-edge conversio.
+# =============================================================================
+#
+# What this teaches:
+#   • Conversion-route boundary — list<b8> fixture bytes decode to runtime dims
+#     plus a flat `lista<f32>`; the static tensor is born only at
+#     `flat ↦ tensor<f32, [2, 8]>` (one runtime element-count check).
+#   • Fail-closed mismatch — a short lista recovers via a `⊥` default instead of
+#     producing a wrong-shaped tensor. The causa is
+#     `tensor structa element count does not match shape`.
+#   • No static-world shape reads — `figura()` / `magnitudines()` stay on the
+#     conversion source. Dims come from the list<b8> header, not from a tensor.
+#
+# Common mistakes:
+#   • Reading `figura()` on the materialized tensor to "confirm" the shape —
+#     the type already is `[2, 8]`; runtime shape reads belong at the data edge.
+#   • Expecting a mismatched lista to truncate or pad — it fails closed.
+#
+# See also: ↦, ⊥, list<b8>, lista, tensor
+# =============================================================================
+
+
+# conversio — list<b8> fixture → LE decode → lista ↦ tensor<f32, [2, 8]>
+#
+# WHY: GGUF/safetensors (and the parked production readers) meet the static
+# world at this edge. The fixture is a tiny little-endian blob:
+#   u32le dim0 = 2
+#   u32le dim1 = 8
+#   16 × f32le 1.0   (IEEE 0x3f800000)
+# Production readers stay out of scope; this file proves the language route.
+# Float bits become values via IEEE field extract + power-of-two scaling
+# (no bit-reinterpret primitive — same seam as gradus dequant `_f32le`).
+
+fn byteAt(list<b8> buf, int off) → int {
+    return (buf.get(off) coalesce 0 ∷ b8 ↦ u8) ↦ int
+}
+
+fn leU32(list<b8> buf, int off) → int {
+    let int b0 ← byteAt(buf, off)
+    let int b1 ← byteAt(buf, off + 1)
+    let int b2 ← byteAt(buf, off + 2)
+    let int b3 ← byteAt(buf, off + 3)
+    return b3 * 16777216 + b2 * 65536 + b1 * 256 + b0
+}
+
+fn powerTwo(int n) → float {
+    mut float result ← 1.0
+    if n ≥ 0 {
+        mut int i ← 0
+        while i ≺ n {
+            result ← result * 2.0
+            i ← i + 1
+        }
+    }
+    else {
+        mut int i ← n
+        while i ≺ 0 {
+            result ← result / 2.0
+            i ← i + 1
+        }
+    }
+    return result
+}
+
+fn f32le(list<b8> buf, int off) → f32 {
+    let int raw ← leU32(buf, off)
+    let int sign ← (raw ⇒ 31) % 2
+    let int exp ← (raw ⇒ 23) % 256
+    let int frac ← raw % 8388608
+    mut float signFactor ← 1.0
+    if sign ≢ 0 {
+        signFactor ← -1.0
+    }
+    let float fracRatio ← (frac ↦ float) / 8388608.0
+    if exp ≡ 0 {
+        if frac ≡ 0 then return signFactor * 0.0 ↦ f32
+        return signFactor * powerTwo(-126) * fracRatio ↦ f32
+    }
+    let float power ← powerTwo(exp - 127)
+    return signFactor * power * (1.0 + fracRatio) ↦ f32
+}
+
+fn decodeFlat(list<b8> buf, int off, int count) → list<f32> {
+    mut list<f32> out ← empty
+    mut int i ← 0
+    while i ≺ count {
+        out.append(f32le(buf, off + i * 4))
+        i ← i + 1
+    }
+    return out
+}
+
+main {
+    # 8-byte LE dim header + 16 × f32le 1.0
+    let list<b8> fixture ← |02 00 00 00 08 00 00 00 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f|
+    let int dim0 ← leU32(fixture, 0)
+    let int dim1 ← leU32(fixture, 4)
+    let list<f32> flat ← decodeFlat(fixture, 8, dim0 * dim1)
+    let tensor<f32, [2, 8]> grid ← flat ↦ tensor<f32, [2, 8]>
+    print dim0
+    print dim1
+    print grid.flatten().length()
+    let list<f32> zeros16 ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let list<f32> short ← [1.0, 2.0, 3.0]
+    let tensor<f32, [2, 8]> zeros ← zeros16 ↦ tensor<f32, [2, 8]>
+    let tensor<f32, [2, 8]> recovered ← short ↦ tensor<f32, [2, 8]> ⊥ zeros
+    print recovered.flatten().length()
+    print recovered.flatten()[0]
+}

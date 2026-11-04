@@ -1,0 +1,66 @@
++++ toml
+term = "sit"
+explains = ["sit"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "fixum_decl", "hole_type", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = true
+summary = "Declares an inferred immutable local."
+syntax = "sit <name> [← <expression>]"
+aliases = []
+related = ["fixum", "varia", "←"]
+locale = "en"
+
++++ text stdout
+Salve, Marcus!
+deferred
+Salve, Marcus!
+
++++ faber
+# =============================================================================
+# sit — Declares an inferred immutable local.
+# =============================================================================
+#
+# What this teaches:
+#   • Write-once binding — `sit name` declares an inferred-type local that
+#     is written once
+#   • Supports immediate init (`sit _ x ← expr`) and deferred init
+#     (`sit x` then `x ← expr` later)
+#
+# Common mistakes:
+#   • Confusing `sit` with `varia` — `sit` creates a write-once binding.
+#
+# See also: fixum, varia, ←
+# =============================================================================
+
+
+
+# sit — inferred immutable bindings
+#
+# Immediate init:
+#   sit _ nomen ← expr        -- inferred write-once local
+#
+# Deferred init:
+#   sit nomen               -- deferred: assign once later
+#   nomen ← expr
+#
+# `sit` infers the type; write `sit T nomen ← expr` to state it. `fixum` is for
+# compile-time constants only.
+#
+# GRAMMAR:
+#   sitDecl := 'sit' IDENTIFIER ('←' expression)?
+#
+# EXPECTED OUTPUT:
+#   sit.expected
+
+main {
+    let _ salve ← "Salve"
+    let _ nomen ← "Marcus"
+    let _ nuntius ← "§, §!"(salve, nomen)
+    print nuntius
+    let _ label
+    label ← "deferred"
+    print label
+    let _ idem ← nuntius
+    print idem
+}

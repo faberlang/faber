@@ -27,7 +27,7 @@ fn ok(body: &str) -> Vec<String> {
     }
 }
 
-/// The `tf32` grid of `corpus/tensor/axis-builtins.fab`, without the
+/// The `tf32` grid of `corpus/reference/method/tensor/axis-builtins.fab`, without the
 /// enclosing `main`.
 const TF32_GRID: &str = r#"    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] grid ← flat ↦ tf32[2, 3]

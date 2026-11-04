@@ -3824,7 +3824,7 @@ incipit {
 
 #[test]
 fn generic_tensor_limes_resolves_builtin_and_custom_policies_in_mir_instances() {
-    let source = include_str!("../../../../corpus/tensor/edge-policy-forwarding.fab");
+    let source = include_str!("../../../../corpus/reference/type/tensor-edge-policy-generic-forwarding/edge-policy-forwarding.fab");
     let unit = analyze(source);
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("generic tensor edge policy calls lower to concrete MIR dispatches");

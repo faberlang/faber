@@ -1,0 +1,52 @@
++++ toml
+term = "promissum"
+explains = ["promissum"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt"]
+category = "async"
+canonical = true
+summary = "Promise-like result type associated with async finite functions."
+syntax = "promissum<T> | promissum<T ⇥ E>"
+aliases = ["promise"]
+related = ["fiet", "futura", "figendum", "tacebit"]
+locale = "en"
+
++++ text stdout
+promissum typus notus
+
++++ faber
+# =============================================================================
+# promissum — Promise-like result type associated with async finite functions.
+# =============================================================================
+#
+# What this teaches:
+#   • Async return type — `promissum<T>` is the return-type wrapper for `fiet`
+#     functions and compatibility `@ futura` functions.
+#   • Failable async return type — `promissum<T ⇥ E>` preserves both the
+#     resolved value and delayed alternate channel.
+#
+# Common mistakes:
+#   • Creating a `promissum<T>` but never awaiting it with `figendum`,
+#     `variandum`, `reddet`, or `tacebit` — the promise goes unobserved.
+#
+# See also: fiet, futura, figendum, tacebit
+# =============================================================================
+
+# promissum<T> — async result type (paired with fiet)
+#
+# functio … fiet → <typus>       -- lowers to promissum<<typus>>
+# functio … fiet → <typus> ⇥ E   -- lowers to promissum<<typus> ⇥ E>
+#
+# GRAMMAR:
+#   futuraDecl :← funcDecl 'fiet'
+#
+# EXPECTED OUTPUT:
+#   promissum typus notus (promissum.expected).
+
+fn compute() async → int {
+    return 7
+}
+
+main {
+    print "promissum typus notus"
+}

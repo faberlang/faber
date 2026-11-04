@@ -1,0 +1,78 @@
++++ toml
+term = "↦"
+explains = ["⊥", "↦", "∷"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal"]
+category = "conversion"
+canonical = true
+summary = "Converts a value with explicit runtime parsing or coercion semantics."
+syntax = "<expression> ↦ <type> [⊥ <recovery>]"
+aliases = ["convert", "conversio"]
+related = ["∷", "⊥"]
+locale = "en"
+
++++ text stdout
+42
+0
+255
+3.14159
+0.0
+42
+3.14
+true
+42
+
++++ faber
+# =============================================================================
+# ↦ — Converts a value with explicit runtime parsing or coercion semantics.
+# =============================================================================
+#
+# What this teaches:
+#   • Core conversion — the `↦` operator converts between types with explicit parsing (textus→numerus) and coercion (numerus→textus).
+#   • Default with `⊥` — the `⊥` operator supplies a default value when conversion fails at runtime (`⇥` only names error types).
+#   • Chaining — `↦` composes left-to-right for roundtrip conversions.
+#
+# Common mistakes:
+#   • Confusing `∷` (compile-time type ascription) with `↦` (runtime conversion) and using `vel` instead of `⊥` for conversio recovery.
+#
+# See also: ∷, ⊥
+# =============================================================================
+
+# conversio — type conversion operator (↦)
+#
+# <expr> ↦ <typus>
+# <expr> ↦ <typus><params>
+#
+# GRAMMAR:
+#   convertExpr :← expr '↦' type
+#
+# EXPECTED OUTPUT:
+#   conversio.expected
+#
+# BACKEND:
+#   Siblings radix.fab and bivalens.fab compile-only until Go semantics align.
+
+main {
+    # ↦ converts textus → numerus
+    let _ n1 ← "42" ↦ int
+    # ⊥ supplies a default on failure
+    let _ n2 ← "invalid" ↦ int ⊥ 0
+    let _ n3 ← "255" ↦ i32
+    let _ f1 ← "3.14159" ↦ float
+    let _ f2 ← "invalid" ↦ float ⊥ 0.0
+    let _ s1 ← 42 ↦ string
+    let _ s2 ← 3.14 ↦ string
+    let _ s3 ← true ↦ string
+
+    # chained ↦ left-to-right
+    let _ roundtrip ← ("42" ↦ int) ↦ string
+    print n1
+    print n2
+    print n3
+    print f1
+    print f2
+    print s1
+    print s2
+    print s3
+    print roundtrip
+}

@@ -1,0 +1,113 @@
++++ toml
+term = "praefixum"
+explains = ["praefixum"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "const_init", "praefixum_expr", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "functio_decl", "redde_stmt", "fixum_decl", "itera_stmt", "range_expr", "si_stmt", "assignment", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "nota_stmt"]
+category = "comptime"
+canonical = true
+summary = "Computes a module constant's value at build time."
+syntax = "const <type> <name> = comptime { … return <value> }"
+related = ["fixum", "insere", "redde"]
+locale = "en"
+
++++ text stdout
+385
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+========
+5
+-3
+770
+
++++ faber
+# =============================================================================
+# praefixum — Computes a module constant's value at build time.
+# =============================================================================
+#
+# What this teaches:
+#   • A `comptime { … }` body is the initializer of a module constant. It runs once,
+#     during the build, and `return`s the value; the program only ever sees
+#     the finished literal.
+#   • The body is ordinary Faber: loops, `if`, locals, collections, genus
+#     values, and calls to pure functions.
+#   • Module constants may read other module constants; the build evaluates
+#     them in dependency order.
+#
+# Common mistakes:
+#   • Using `comptime` outside a constant initializer — it is legal only as
+#     the whole initializer of `const T NAME = comptime { … }` (module level or
+#     block level) or of a class field default.
+#   • The retired `comptime(expr)` form — a plain expression needs no marker:
+#     `const int N = 4 * 1024` already folds at compile time.
+#   • Reaching I/O, `call`, or async code — the build rejects the constant and
+#     names the call chain that got there.
+#
+# See also: fixum, insere
+# =============================================================================
+
+# GRAMMAR:
+#   fixum_decl     :← 'fixum' type_annotation IDENTIFIER '=' const_init
+#   const_init     :← expression
+#   praefixum_expr :← 'praefixum' block_stmt
+#
+# EXPECTED OUTPUT:
+#   praefixum.expected — the values computed at build time.
+
+class Punctum {
+    let int x
+    let int y
+}
+
+fn quadratum(int n) → int {
+    return n * n
+}
+
+# A loop that calls a pure function.
+const int SUMMA_QUADRATORUM = comptime {
+    mut int total ← 0
+    for range 1 ‥ 11 let i {
+        total ← total + quadratum(i)
+    }
+    return total
+}
+
+# A collection built at build time.
+const list<int> PRIMI = comptime {
+    mut list<int> found ← empty
+    for range 2 ‥ 30 let n {
+        mut bool isPrime ← true
+        for range 2 ‥ n let d {
+            if n % d ≡ 0 {
+                isPrime ← false
+            }
+        }
+        if isPrime {
+            found.append(n)
+        }
+    }
+    return found
+}
+
+# Text and a genus value.
+const string LINEA = comptime {
+    mut string stripe ← ""
+    for range 0 ‥ 8 let i {
+        stripe ← stripe + "="
+    }
+    return stripe
+}
+
+const Punctum ORIGO = comptime {
+    return Punctum { x = SUMMA_QUADRATORUM % 10, y = -3 }
+}
+
+# A plain module constant reading a build-time one folds after it.
+const int DUPLEX = SUMMA_QUADRATORUM * 2
+
+main {
+    print SUMMA_QUADRATORUM
+    print PRIMI
+    print LINEA
+    print ORIGO.x
+    print ORIGO.y
+    print DUPLEX
+}

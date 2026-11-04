@@ -1,0 +1,67 @@
++++ toml
+term = "integratio"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "array_literal", "argument_list", "argument", "array_destruct", "array_pattern", "array_pattern_element", "itera_stmt", "assignment", "place", "additive_expr", "multiplicative_expr", "equality", "equality_tail", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_joint", "fac_block", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "integration"
+canonical = false
+summary = "Destructuring, sparge, and lista methodi in one program."
+syntax = "integratio — multi-feature happy path"
+related = ["ex", "sparge", "lista"]
+locale = "en"
+
++++ text stdout
+caput: 0 1 2
+36
+
++++ faber
+# =============================================================================
+# integratio — Destructuring, sparge, and lista methodi in one program
+# =============================================================================
+#
+# What this teaches:
+#   • Destructuring, sparge, and lista methodi in one program.
+#   • Related keywords: ex, sparge, lista
+#
+# Common mistakes:
+#   • Using `sparge` on a non-collection expression — `sparge` expands a lista/tabula/tensor into an outer collection literal.
+#
+# See also: ex, sparge, lista
+# =============================================================================
+
+# integratio — destructuring, sparge, and lista methodi together
+#
+# sit [a, b, c] ← lista
+# [sparge expr, …]
+# lista.filter(T x ∴ …) | lista.map(T x → T ∴ fac { … })
+#
+# GRAMMAR:
+#   bindingStmt :← 'sit' destructure '←' expr
+#   spargeField :← 'sparge' expr
+#   methodCall  :← expr '.' ident '(' … ')'
+#
+# EXPECTED OUTPUT:
+#   none — smoke asserts exit 0 only.
+#
+# BACKEND:
+#   Go e2e whitelist — expression-valued block / typing not yet for Go.
+
+fn summa(list<int> numeri) → int {
+    mut _ total ← 0
+    for from numeri let n {
+        total ← total + n
+    }
+    return total
+}
+
+main {
+    let _ prima ← [1, 2]
+    let _ secunda ← [3, 4]
+    let _ omnes ← [0, spread prima, spread secunda, 5]
+    let [initium, alterum, tertium] ← omnes
+    print "caput: § § §"(initium, alterum, tertium)
+    let _ paria ← omnes.filter(int n ∴ n % 2 ≡ 0)
+    let _ aucta ← paria.map(int n → int ∴ do {
+        return n + 10
+    })
+    print summa(aucta)
+}

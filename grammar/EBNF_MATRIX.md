@@ -1,6 +1,6 @@
 # EBNF Target Support Matrix
 
-**Rendered** by `scripta/render-matrices.py` from `corpus/measurement/compat/*.json` — **do not hand-edit**.
+**Rendered** by `scripta/render-matrices.py` from `corpus/reference/measurement/compat/*.json` — **do not hand-edit**.
 **Measurement**: in-process, no external toolchains. The `faber` and `runner` columns are measured from this repository's own backends by `crates/radix/examples/compat_measure.rs`, and `scripta/check-compat-json-freshness` regenerates them and fails on any difference from the committed JSON. The other columns (`rust`, `go`, `ts`, `llvm-text`, `wasm-text`, `wasm`, `metal-text`, `wgsl-text`, `sexp-struct`, `sexp`) are measured in the private development repository, which builds their backends; this repository holds that committed output and cannot recompute it.
 **Join**: exempla front matter (`term`, `explains`) → terms. The corpus is the exempla this repository ships.
 

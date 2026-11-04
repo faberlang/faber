@@ -1,0 +1,54 @@
++++ toml
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Sized numerus arithmetic is exact; storing a value past the declared width traps."
+syntax = "<i8> + <i8>"
+related = ["numerus", "+", "wrapping"]
+locale = "en"
+
++++ text stdout
+128
+
++++ faber
+# =============================================================================
+# numerus — Sized numerus arithmetic is exact; storing past the declared width traps.
+# =============================================================================
+#
+# What this teaches:
+#   • Exact intermediates — `i8` arithmetic does not overflow at 8 bits:
+#     `127 + 1` is 128 as a number, and it prints as 128.
+#   • Trap at the store — `mut i8 total ← max + uno()` fails because 128
+#     does not fit `i8`; the program aborts with
+#     "128 does not fit in `i8`" and never wraps.
+#   • Policy distinction — every numerus width traps at its store; only
+#     `wrapping<W>` reduces mod 2^W and `saturating<W>` clamps.
+#
+# Common mistakes:
+#   • Assuming sized numerus wraps at the declared width like `wrapping<W>` words.
+#   • Expecting the trap at the `+`: the width is a property of the slot, so an
+#     expression with no slot (`print max + uno()`) never traps for size.
+#
+# See also: +, numerus, wrapping
+# =============================================================================
+
+# numerus-overflow-sizes — sized-width exact arithmetic, checked store
+#
+# POLICY:
+#   `i8` carries its declared width as the range of its slot. Arithmetic
+#   is computed exactly; the store applies the slot's policy and traps on a
+#   value outside -128..127. The rhs is a function call so the sum stays a
+#   runtime fact on every target.
+
+fn uno() → i8 {
+    return 1
+}
+
+main {
+    mut i8 max ← 127 ∷ i8
+    print max + uno()
+    mut i8 total ← max + uno()
+    print total
+}

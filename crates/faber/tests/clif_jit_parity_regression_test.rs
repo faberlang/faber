@@ -78,25 +78,25 @@ fn assert_refused(source: &Path, shape: &str) {
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     for (case, shape, status, stdout) in [
         (
-            "ad/handler-throw-catch",
+            "reference/annotation/ad/handler-throw-catch",
             "call handler conversation",
             0,
             "caught bad 4\n",
         ),
         (
-            "bits/bits-scalar-conversion",
+            "reference/conversio/bits/bits-scalar-conversion",
             "b64 to u64 conversion",
             0,
             "",
         ),
-        ("functio/sponte-vel", "optional parameter omission", 0, ""),
+        ("reference/keyword/functio/sponte-vel", "optional parameter omission", 0, ""),
         (
-            "sponte/call-defaults",
+            "reference/keyword/sponte/call-defaults",
             "optional parameter omission",
             0,
             "Mx A\nDr A\n1\n7\n31\n23\n6\n",
         ),
-        ("unio/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
+        ("reference/operator-group/cup/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
     ] {
         let source = root().join("corpus").join(format!("{case}.fab"));
         let runner = run(&source, "runner");
@@ -109,7 +109,7 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
         assert_eq!(runner.stdout, expected, "{case}: runner oracle");
         assert_refused(&source, shape);
     }
-    let source = root().join("corpus/tensor/itera-ex-air-rank1.fab");
+    let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
     let runner = run(&source, "runner");
     assert!(!runner.status.success());
     assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
@@ -122,11 +122,11 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
 #[test]
 fn corpus_unwrap_and_inf_boxing_match_the_runner() {
     for (case, status) in [
-        ("assertio/nonnull-none-abort", 70),
-        ("operatores/inf-est", 0),
-        ("operatores/inf-nul", 0),
-        ("operatores/inf-valor", 0),
-        ("itera/range-runtime-step", 70),
+        ("reference/operator-group/bang-dot/nonnull-none-abort", 70),
+        ("reference/operator-group/inf-est/inf-est", 0),
+        ("reference/operator-group/inf-nul/inf-nul", 0),
+        ("reference/operator-group/inf-valor/inf-valor", 0),
+        ("reference/operator-group/itera/range-runtime-step", 70),
     ] {
         let source = root().join("corpus").join(format!("{case}.fab"));
         let runner = run(&source, "runner");
@@ -142,10 +142,10 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
 #[test]
 fn jit_specific_pins_preserve_correct_display_and_air_support() {
     for case in [
-        "bounded/conversio-lista-to-octeti",
-        "cape/receptio-air",
-        "genus/air-struct-literal",
-        "summa/reducta-first-air",
+        "reference/operator-group/conversion/conversio-lista-to-octeti",
+        "reference/annotation/cape/receptio-air",
+        "reference/annotation/air-struct-literal/air-struct-literal",
+        "reference/annotation/reducta-first-air/reducta-first-air",
     ] {
         let source = root().join("corpus").join(format!("{case}.fab"));
         let jit = run(&source, "clif-jit");

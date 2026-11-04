@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Freshness gate for corpus/measurement/compat/*.json (EBNF compat matrix).
+# Freshness gate for corpus/reference/measurement/compat/*.json (EBNF compat matrix).
 #
 # Regenerates the measurement JSON for the columns this checkout can measure
 # (`./scripta/emit-compat-json.py --list`) to a temp root and requires it to
@@ -39,7 +39,7 @@ for var in COMPAT_MEASURE_LOG EBNF_MATRIX_HIR_LOG EBNF_MATRIX_MIR_LOG; do
   if [[ -n "${!var:-}" ]]; then export "$var"; fi
 done
 
-# Only the compat/ lane is regenerated; corpus/measurement/conversio*/ are
+# Only the compat/ lane is regenerated; corpus/reference/measurement/conversio*/ are
 # frozen records with no generator.
 columns="$(python3 ./scripta/emit-compat-json.py --list | paste -sd, -)"
 
@@ -56,17 +56,17 @@ if ! COMPAT_OUT="$tmp" python3 ./scripta/emit-compat-json.py >"$emit_log" 2>&1; 
 fi
 
 # accept_flag is a fixed literal: empty expands to no argument.
-if ! python3 ./scripta/compare-compat-json.py $accept_flag --only "$columns" corpus/measurement/compat "$tmp/compat"; then
-  echo "error: corpus/measurement is not fresh (capability regression, or additive drift needing a JSON recommit or an explicit --accept)" >&2
+if ! python3 ./scripta/compare-compat-json.py $accept_flag --only "$columns" corpus/reference/measurement/compat "$tmp/compat"; then
+  echo "error: corpus/reference/measurement is not fresh (capability regression, or additive drift needing a JSON recommit or an explicit --accept)" >&2
   exit 1
 fi
 
 if [[ -z "$accept_flag" ]]; then
   IFS=, read -ra names <<<"$columns"
   for name in "${names[@]}"; do
-    if ! cmp -s "corpus/measurement/compat/$name.json" "$tmp/compat/$name.json"; then
-      echo "error: corpus/measurement/compat/$name.json differs from its regeneration (rerun ./scripta/emit-compat-json.py and commit the result)" >&2
-      diff -u "corpus/measurement/compat/$name.json" "$tmp/compat/$name.json" | head -n 40 >&2 || true
+    if ! cmp -s "corpus/reference/measurement/compat/$name.json" "$tmp/compat/$name.json"; then
+      echo "error: corpus/reference/measurement/compat/$name.json differs from its regeneration (rerun ./scripta/emit-compat-json.py and commit the result)" >&2
+      diff -u "corpus/reference/measurement/compat/$name.json" "$tmp/compat/$name.json" | head -n 40 >&2 || true
       exit 1
     fi
   done

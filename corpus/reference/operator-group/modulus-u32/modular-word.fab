@@ -1,0 +1,86 @@
++++ toml
+term = "modulus<u32>"
+explains = ["modulus<u32>"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Unsigned 32-bit modular-word arithmetic and bit-pattern edges."
+syntax = "modulus<u32>"
+related = ["numerus", "¬", "⇐", "⇒"]
+locale = "en"
+
++++ text stdout
+0
+4294967295
+4294967294
+4294967295
+4294967295
+0
+0
+true
+0
+4294967295
+1
+1
+0
+0
+0
+
++++ faber
+# =============================================================================
+# modulus<u32> — Unsigned 32-bit modular-word arithmetic and bit-pattern edges.
+# =============================================================================
+#
+# What this teaches:
+#   • Modular word contract — `modulus<u32>` is an unsigned 32-bit word with wrapping arithmetic.
+#   • Edge cases — Max + 1, zero - 1, and 1 ⇐ 32 demonstrate wrapping at the 32-bit boundary.
+#
+# Common mistakes:
+#   • Assuming modular word division or remainder by zero returns a value instead of failing.
+#
+# See also: numerus, ¬, ⇐, ⇒
+# =============================================================================
+
+# operatores/modular-word — modulus<u32> edge vectors
+#
+# MODULAR WORD CONTRACT:
+#   modulus<u32> is an unsigned 32-bit modular word. Addition, subtraction,
+#   multiplication, negation, bitwise operations, and shifts use u32 wrapping.
+#   Division and remainder by zero fail.
+
+main {
+    mut wrapping<u32> max ← 4294967295
+    let wrapping<u32> one ← 1
+    mut wrapping<u32> zero ← 0
+    let u32 converted ↤ one
+    let wrapping<u32> ring1 ← max + one
+    print ring1
+    let wrapping<u32> ring2 ← zero - one
+    print ring2
+    let wrapping<u32> ring3 ← max * 2
+    print ring3
+    let wrapping<u32> ring4 ← -one
+    print ring4
+    let wrapping<u32> ring5 ← ¬ zero
+    print ring5
+    let wrapping<u32> ring6 ← one ⇐ 32
+    print ring6
+    print max ⇒ 32
+    print max ≻ zero
+    max ↑
+    zero ↓
+    print max
+    print zero
+    let wrapping<u32> methodSum ← max.added(one)
+    let wrapping<u32> methodShift ← max.shifted_left(32)
+    mut wrapping<u32> methodAcc ← 0
+    methodAcc.add(one)
+    methodAcc.shift_left(32)
+    print converted
+    print methodSum
+    print methodShift
+    print methodAcc
+    let list<wrapping<u32>> words ← [one, max]
+    print words.get(1) coalesce 0 ∷ wrapping<u32>
+}

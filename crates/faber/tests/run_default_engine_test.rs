@@ -73,7 +73,7 @@ fn first_error_code(stderr: &str) -> Option<&str> {
 /// restriction refuses it, so a successful plain run proves the default
 /// engine compiled and executed it in memory.
 fn air_exemplar() -> PathBuf {
-    root().join("corpus/genus/air-struct-literal.fab")
+    root().join("corpus/reference/annotation/air-struct-literal/air-struct-literal.fab")
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn plain_run_of_a_refused_program_falls_back_to_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
     let mut sources = vec![(
         "corpus/call-defaults".to_owned(),
-        root().join("corpus/sponte/call-defaults.fab"),
+        root().join("corpus/reference/keyword/sponte/call-defaults.fab"),
     )];
     for (name, text) in [
         (
@@ -247,7 +247,7 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn kernel_declaring_inputs_keep_the_device_route() {
-    let source = root().join("corpus/cuda/addita-proof.fab");
+    let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);

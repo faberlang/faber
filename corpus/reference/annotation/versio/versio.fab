@@ -1,0 +1,44 @@
++++ toml
+term = "versio"
+explains = ["versio"]
+kind = "annotation"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "incipit_stmt", "entry_header"]
+category = "cli"
+canonical = true
+summary = "Attaches a version string to a CLI root."
+syntax = "@ version <string>"
+related = ["cli", "descriptio"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# versio — Attaches a version string to a CLI root.
+# =============================================================================
+#
+# What this teaches:
+#   • the `@version` annotation — attaches a semantic version string to a CLI application
+#   • combining with `@cli` and `@descriptio` for complete CLI metadata
+#
+# Common mistakes:
+#   • Applying @ version without @ cli — @ version only has meaning when attached to a CLI incipit.
+#
+# See also: cli, descriptio
+# =============================================================================
+
+# meta/versio — CLI version annotation
+#
+# GRAMMAR:
+#   annotation :← '@' 'version' stringLit
+#
+# EXPECTED OUTPUT:
+#   none — the runner executes the entry and prints nothing; empty golden.
+#
+# BACKEND:
+#   declaration-only CLI metadata (whitelist: meta/versio.fab).
+
+@ cli { name = "versio-smoke" }
+@ version "0.1.0"
+@ description "Version metadata exemplum"
+main args args {
+}

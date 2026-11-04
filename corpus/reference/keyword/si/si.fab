@@ -1,0 +1,90 @@
++++ toml
+term = "si"
+explains = ["si"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "unary_expr", "proba_stmt", "adfirma_stmt", "expression", "literal", "nota_stmt"]
+category = "branch"
+canonical = true
+summary = "Starts a conditional branch that runs when its condition is true."
+syntax = "si <condition> <block>"
+aliases = ["if"]
+related = ["sin", "secus", "ergo"]
+locale = "en"
+
++++ text stdout
+x maior quam 5
+Adult
+Can vote
+
++++ faber
+test "si runs its body on a verum condition" {
+    let int x ← 10
+    mut bool maior ← false
+    if x ≻ 5 {
+        maior ← true
+    }
+    assert maior
+}
+
+test "si skips its body on a falsum condition" {
+    let int x ← 10
+    mut bool maior ← false
+    if x ≻ 20 {
+        maior ← true
+    }
+    assert not maior
+}
+
+test "si block body runs every statement" {
+    let int aetas ← 25
+    mut int gradus ← 0
+    if aetas ≥ 18 {
+        gradus ← gradus + 1
+        gradus ← gradus + 1
+    }
+    assert gradus ≡ 2
+}
+# =============================================================================
+# si — Starts a conditional branch that runs when its condition is true.
+# =============================================================================
+#
+# What this teaches:
+#   • Basic conditional execution — `si <condition> { body }` runs the body
+#     only when the condition evaluates to `verum`
+#   • Multiple independent `si` blocks can be chained; each evaluates its own
+#     condition independently
+#
+# Common mistakes:
+#   • Using a non-`bivalens` expression as the `si` condition (SEM011), or using `∴` instead of `ergo` for a single-statement body.
+#
+# See also: sin, secus, ergo
+# =============================================================================
+
+# Basic si (if) conditionals
+#
+# si <condition> { <body> }   -- truthy branch
+#
+# GRAMMAR:
+#   ifStmt :← 'si' expr block
+#
+# EXPECTED OUTPUT:
+#   x maior quam 5, Adult, Can vote (si.expected).
+
+main {
+    # Simple truthy branch — only the first condition matches
+    let int x ← 10
+    if x ≻ 5 {
+        print "x maior quam 5"
+    }
+    if x ≻ 20 {
+        # skipped: 10 ≯ 20
+        print "x maior quam 20"
+    }
+
+    # Block body: multiple statements run together when condition holds
+    let int aetas ← 25
+    if aetas ≥ 18 {
+        print "Adult"
+        print "Can vote"
+    }
+}

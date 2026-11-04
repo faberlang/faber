@@ -1,0 +1,19 @@
++++
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
++++
+main {
+    print "  indent kept"
+    print ""
+    print "after blank"
+}
++++ text stdout
+
+
+  indent kept 	 
+
+after blank   
+
+

@@ -1,0 +1,69 @@
++++ toml
+term = "instans"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "equality", "equality_tail", "expression", "literal"]
+category = "conversion"
+canonical = true
+summary = "Conversio arms for instans precision family and textus datetime provenance."
+syntax = "<expression> ↦ instans | instans<ms> | instans<us> | instans<ns>"
+related = ["↦", "⊥", "textus"]
+locale = "en"
+
++++ text stdout
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00.000Z
+1979-05-27T07:32:00.123456Z
+1979-05-27T07:32:00.123456000Z
+1979-05-27T07:32:00Z
+
++++ faber
+# =============================================================================
+# instans — Conversio arms for instans precision family and textus datetime provenance.
+# =============================================================================
+#
+# What this teaches:
+#   • Precision family — `instans<ms>`, `instans<us>`, `instans<ns>` let you choose sub-second precision on datetime conversion.
+#   • Widening vs narrowing — coarse→fine widening is lossless; fine→coarse narrowing truncates sub-second bits.
+#   • RFC3339 roundtrip — text→instans parses, instans→textus emits at the declared precision without fabricated digits.
+#
+# Common mistakes:
+#   • Converting `instans<ns>` to `instans` and expecting sub-second precision in the text output — fine→coarse narrowing truncates sub-second bits.
+#
+# See also: ↦, ⊥, textus
+# =============================================================================
+
+# conversio — instans precision family and valor provenance
+#
+# WHY: `textus ↦ instans<N>` restores datetime provenance from wire carriers;
+# `instans ↔ instans` re-tags precision; `instans ↦ textus` emits RFC3339 UTC
+# at the declared precision contract (no fabricated sub-precision digits).
+#
+# textus ↦ instans<N>    — RFC3339 wire per target precision
+# instans ↦ instans<ms>  — coarse→fine widening (lossless at storage)
+# instans<ns> ↦ instans    — fine→coarse narrowing (truncates sub-second bits)
+# instans ↦ textus        — precision-honoring RFC3339 `Z` emit
+# textus ↦ instans ⊥ …     — explicit recovery when wire is not a datetime
+
+main {
+    let string utc ← "1979-05-27T07:32:00.123456Z"
+    let string offset ← "1979-05-27T16:32:00+0900"
+    let instant seconds ← utc ↦ instant
+    let instant<ms> millis ← seconds ↦ instant<ms>
+    let instant<us> micros ← utc ↦ instant<us>
+    let instant<ns> nanos ← utc ↦ instant<ns>
+    let instant normalized ← offset ↦ instant
+    assert (millis ↦ string) ≡ "1979-05-27T07:32:00.000Z"
+    assert (micros ↦ string) ≡ "1979-05-27T07:32:00.123456Z"
+    assert normalized ≡ seconds panic "offset ingest lands on same UTC instant"
+    let instant<ns> fine ← nanos
+    let instant narrowed ← fine ↦ instant
+    assert (narrowed ↦ string) ≡ "1979-05-27T07:32:00Z"
+    let string bad ← "not-a-datetime"
+    let instant recovered ← bad ↦ instant ⊥ seconds
+    assert recovered ≡ seconds
+    print seconds ↦ string
+    print millis ↦ string
+    print micros ↦ string
+    print nanos ↦ string
+    print narrowed ↦ string
+}

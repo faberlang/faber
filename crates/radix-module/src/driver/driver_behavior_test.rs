@@ -73,7 +73,7 @@ main {
 
 #[test]
 fn wasm_file_compile_refuses_class_collection_keys_by_name() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/tabula/class-map-key.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/tabula/class-map-key.fab");
     let compiler = crate::Compiler::new(Config::default().with_target(Target::MirWasm));
     let result = compiler.compile(&path);
 

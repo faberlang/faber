@@ -84,8 +84,8 @@ fn entry_without_exit_is_unchanged() {
 fn field_annotation_with_payload_survives_format() {
     // The `json` field annotation needs its library import, so this drives the
     // real corpus exemplum through the on-disk package resolver.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/json/json.fab");
-    let source = std::fs::read_to_string(&path).expect("corpus/json/json.fab should exist");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/type/json/json.fab");
+    let source = std::fs::read_to_string(&path).expect("corpus/reference/type/json/json.fab should exist");
     let session = Session::new(
         Config::default()
             .with_latin_locale()

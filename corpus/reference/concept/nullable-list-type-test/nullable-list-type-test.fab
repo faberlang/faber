@@ -1,0 +1,39 @@
++++ toml
+term = "nullable list type test"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sit_decl", "itera_stmt", "itera_clause", "itera_binding", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "equality", "equality_tail", "literal", "nota_stmt", "adfirma_stmt", "redde_stmt"]
+category = "logic"
+summary = "Type tests over nullable list elements inspect the present payload, not optional storage."
+syntax = "<expression> is <type> | <expression> not is <type>"
+related = ["est", "∪"]
+locale = "en"
+
++++ text stdout
+false
+true
+
++++ faber
+fn next(mut list<int> calls, int ∪ none result) → int ∪ none {
+    calls.append(1)
+    return result
+}
+
+main {
+    let list<int ∪ none> xs ← [null, 3]
+    for from xs let x {
+        print x is int
+        assert (x not is int) ≡ (x is none)
+    }
+
+    # Both polarities evaluate an optional-producing call exactly once,
+    # whether the returned value is absent or present.
+    mut list<int> calls ← empty
+    assert (next(mut calls, null) is int) ≡ false
+    assert calls.length() ≡ 1
+    assert next(mut calls, null) not is int
+    assert calls.length() ≡ 2
+    assert next(mut calls, 3) is int
+    assert calls.length() ≡ 3
+    assert (next(mut calls, 3) not is int) ≡ false
+    assert calls.length() ≡ 4
+}

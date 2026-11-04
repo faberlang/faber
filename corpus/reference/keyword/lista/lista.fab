@@ -1,0 +1,84 @@
++++ toml
+term = "lista"
+explains = ["lista"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "list"
+canonical = true
+summary = "Generic ordered collection type."
+syntax = "lista<T>"
+aliases = ["array", "list"]
+related = ["tabula", "copia", "∷", "itera"]
+locale = "en"
+
++++ text stdout
+0
+5
+1
+5
+3
+Julia
+true
+true
+3
+3
+6
+5
+0
+99
+
++++ faber
+# =============================================================================
+# lista — Generic ordered collection type.
+# =============================================================================
+#
+# What this teaches:
+#   • lista literal syntax — `[elem, ...]` with typed empty collections using `vacua`
+#   • the `sparge` operator — splicing one list into another literal
+#   • basic access: `longitudo()` and indexed reads via `[n]`
+#
+# Common mistakes:
+#   • Using vacua without an explicit type annotation — vacua requires a declared collection type like lista<T>.
+#
+# See also: tabula, copia, ∷, itera
+# =============================================================================
+
+# lista<T> literals, vacua, and sparge (long-form types — default Faber readability).
+# Numeric/tensor modules may use lf32/lu32 sugar; see docs/design/numeric-type-sugar.md.
+#
+# lista<T> nomen ← vacua        -- typed empty collection (forma innata)
+# sit _ nomen ← [elem, …]     -- list literal
+# [sparge expr, …]              -- splice into literal
+#
+# GRAMMAR:
+#   listDecl :← ('varia' | 'sit') 'lista<' type '>' ident '←' expr
+#   listLit  :← '[' (expr | sparge)* ']'
+#
+# EXPECTED OUTPUT:
+#   Scalar longitudo() and indexed accipe only (lista.expected).
+
+main {
+    let list<int> vacuares ← empty
+    let _ numeri ← [1, 2, 3, 4, 5]
+    let _ nomina ← ["Marcus", "Julia", "Gaius"]
+    let _ vexilla ← [true, false, true]
+    let _ matrix ← [[1, 2], [3, 4], [5, 6]]
+    let list<int> primum ← [1, 2, 3]
+    let list<int> secundum ← [4, 5, 6]
+    let _ coniuncta ← [spread primum, spread secundum]
+    let _ aucta ← [0, spread primum, 99]
+    print vacuares.length()
+    print numeri.length()
+    print numeri[0]
+    print numeri[4]
+    print nomina.length()
+    print nomina[1]
+    print vexilla[0]
+    print vexilla[2]
+    print matrix.length()
+    print matrix[1][0]
+    print coniuncta.length()
+    print aucta.length()
+    print aucta[0]
+    print aucta[4]
+}

@@ -84,7 +84,7 @@ fn lex_inspection_latin_surface_keys_keywords_by_their_own_spelling() {
 /// library module (`Orderable` from `norma:order`) is not an unknown type.
 #[test]
 fn hir_inspection_resolves_imported_library_types() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/implet/implet-orderable.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/implet/implet-orderable.fab");
     let source = std::fs::read_to_string(&path).expect("corpus file");
     let result = hir_inspection_for_source(&path.display().to_string(), &source);
 

@@ -33,7 +33,7 @@ fn construct_of(error: &CodegenError) -> String {
 /// than range-checking or converting through a wider signed value.
 #[test]
 fn bits_scalar_conversion_reads_the_pattern() {
-    let corpus = include_str!("../../../corpus/bits/bits-scalar-conversion.fab");
+    let corpus = include_str!("../../../corpus/reference/conversio/bits/bits-scalar-conversion.fab");
     let body = radix_module::driver::split_frontmatter(corpus)
         .expect("corpus frontmatter closes")
         .body;

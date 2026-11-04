@@ -1,0 +1,71 @@
++++ toml
+term = "bits"
+kind = "literal"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = true
+summary = "A hex, binary or decimal integer literal in a bits cell takes the cell's type at all four widths."
+syntax = "sit b8 x ← 0xff | sit b16 x ← 0b1010 | sit b64 x ← 255"
+related = ["bits", "u8"]
+locale = "la"
+
++++ text stdout
+0xff
+0xa5
+0xff
+0xffff
+0x000a
+0xffff
+0xffffffff
+0x00000001
+0xffffffff
+0xffffffffffffffff
+0x0000000000000008
+0x00000000000000ff
+
++++ faber
+# =============================================================================
+# bits — Literals take the cell's type
+# =============================================================================
+#
+# What this teaches:
+#   • an integer literal in a bN cell is a bN value, not a number
+#   • hex, binary and decimal spellings are all accepted
+#   • the literal must fit the width: 0xff fits a b8, 0x1ff does not
+#
+# Common mistakes:
+#   • writing a literal wider than the cell — that is a compile error
+#
+# See also: bits-display, bits-literal-range-reject
+# =============================================================================
+
+# bits — hex, binary and decimal literals at every width
+#
+# EXPECTED stdout: see bits-literals-la.expected
+
+incipit {
+    sit b8 hex8 ← 255
+    sit b8 bin8 ← 165
+    sit b8 dec8 ← 255
+    sit b16 hex16 ← 65535
+    sit b16 bin16 ← 10
+    sit b16 dec16 ← 65535
+    sit b32 hex32 ← 4294967295
+    sit b32 bin32 ← 1
+    sit b32 dec32 ← 4294967295
+    sit b64 hex64 ← 18446744073709551615
+    sit b64 bin64 ← 8
+    sit b64 dec64 ← 255
+    nota hex8
+    nota bin8
+    nota dec8
+    nota hex16
+    nota bin16
+    nota dec16
+    nota hex32
+    nota bin32
+    nota dec32
+    nota hex64
+    nota bin64
+    nota dec64
+}

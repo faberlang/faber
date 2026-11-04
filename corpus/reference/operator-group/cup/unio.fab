@@ -1,0 +1,84 @@
++++ toml
+term = "∪"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "typus_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "ut_pattern", "pattern_binding", "redde_stmt", "incipit_stmt", "fixum_decl", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "cast_expr", "call_expr", "call_suffix", "argument_list", "argument", "template_argument", "expression", "literal", "nota_stmt"]
+category = "variant"
+canonical = true
+summary = "Inline value unions and discerne on discretio variants."
+syntax = "typus <name> = <type> ∪ <type>"
+related = ["typus", "discerne", "discretio"]
+locale = "en"
+
++++ text stdout
+42
+salve
+n: 7
+t: faber
+
++++ faber
+# =============================================================================
+# ∪ — Inline value unions and discerne on discretio variants.
+# =============================================================================
+#
+# What this teaches:
+#   • Inline unions — `∪` creates ad-hoc union types without a full `discretio` declaration
+#   • Tagged variants — `discretio` with `casu` pattern matching for structured payloads
+#
+# Common mistakes:
+#   • confusing unio (ad-hoc union typus A ∪ B) with ∪ used as a set operator — unio is a type-level construct
+#
+# See also: typus, discerne, discretio
+# =============================================================================
+
+
+
+
+# Inline value unions and discerne on discretio
+#
+# typus Valor = numerus ∪ textus models a non-nullable ad-hoc union.
+# discretio + discerne handles tagged variants with payloads.
+#
+# GRAMMAR:
+#   typeAlias :← 'typus' ident '=' typeExpr ('∪' typeExpr)*
+#   discerne  :← 'discerne' expr '{' 'casu' variant pattern block ... '}'
+#
+# EXPECTED OUTPUT:
+#   42, "salve", "n: 7", "t: faber"
+#
+# BACKEND: Inline-union `discerne` enum lowering gap on Rust (whitelist: unio/unio.fab).
+
+type Valor = string ∪ int
+
+union Forma {
+    Numerus {
+        int v
+    },
+    Textus {
+        string v
+    }
+}
+
+fn describe(Forma f) → string {
+    match f {
+        case Numerus let v {
+            return "n: §"(v)
+        }
+        case Textus let v {
+            return "t: §"(v)
+        }
+    }
+}
+
+main {
+    # --- Ad-hoc inline union values ---
+
+    let Valor a ← 42
+    let Valor b ← "salve"
+    print a
+    print b
+
+    # --- Tagged discretio variants via finge ---
+
+    print describe(variant Numerus { v = 7 } ∷ Forma)
+    print describe(variant Textus { v = "faber" } ∷ Forma)
+}

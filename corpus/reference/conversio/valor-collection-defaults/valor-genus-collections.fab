@@ -1,0 +1,36 @@
++++ toml
+term = "valor collection defaults"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "equality", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = true
+summary = "Missing list, map, and set fields extracted from valor receive usable empty collection handles."
+syntax = "<valor-expression> ↦ <genus-type>"
+related = ["↦", "valor", "lista", "tabula", "copia"]
+locale = "en"
+
++++ text stdout
+0
+0
+0
+
++++ faber
+# valor ↦ genus — seed missing supported collection fields with empty handles
+#
+# Runtime-owned collection fields require real handles, not null pointers.
+# Missing list, map, and set fields extracted from `valor` therefore start as
+# usable empty collections, while JSON's mandatory-field policy is unchanged.
+
+class EmptyCollections {
+    mut list<int> items
+    mut map<string, int> index
+    mut set<int> keys
+}
+
+main {
+    let value source ← { "unused": 0 } ↦ value
+    let EmptyCollections extracted ← source ↦ EmptyCollections
+    print extracted.items.length()
+    print extracted.index.length()
+    print extracted.keys.length()
+}
