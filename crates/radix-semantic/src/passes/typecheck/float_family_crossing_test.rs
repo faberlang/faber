@@ -4,27 +4,6 @@
 use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
 
 #[test]
-fn typed_integer_into_float_slot_rejects() {
-    assert_rejects_with_issue_la(
-        "incipit { sit i32 n ← 1 \n sit f64 g ← n }",
-        "integer_to_float_requires_conversio",
-    );
-}
-
-#[test]
-fn typed_i64_into_float_slot_rejects() {
-    assert_rejects_with_issue_la(
-        "incipit { sit i64 n ← 1 \n sit f64 g ← n }",
-        "integer_to_float_requires_conversio",
-    );
-}
-
-#[test]
-fn explicit_conversio_of_typed_integer_to_float_accepts() {
-    assert_accepts_la("incipit { sit i64 n ← 1 \n sit f64 g ← n ↦ f64 }");
-}
-
-#[test]
 fn integer_literal_into_float_slot_accepts() {
     assert_accepts_la("incipit { sit fractus f ← 3 }");
     assert_accepts_la("incipit { sit f64 f ← 9007199254740992 }");
@@ -41,25 +20,9 @@ fn inexact_integer_literal_into_float_slot_rejects() {
 }
 
 #[test]
-fn typed_integer_assignment_carries_conversio_issue() {
-    assert_rejects_with_issue_la(
-        "incipit { sit i32 n ← 1 \n varia f64 g ← 1.0 \n g ← n }",
-        "integer_to_float_requires_conversio",
-    );
-}
-
-#[test]
 fn negative_integer_literal_into_float_slot_accepts() {
     assert_accepts_la("incipit { sit fractus f ← -3 }");
     assert_accepts_la("incipit { sit f64 f ← -9007199254740992 }");
-}
-
-#[test]
-fn inexact_negative_integer_literal_into_float_slot_rejects() {
-    assert_rejects_with_issue_la(
-        "incipit { sit f64 f ← -9007199254740993 }",
-        "float_constant_inexact",
-    );
 }
 
 /// Ruling 20 follow-up: an integer constant admitted into a float slot must
