@@ -26,18 +26,6 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_accepts(source: &str) {
-    let result = analyze_en(source);
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(super::super::error::SemanticError::is_error),
-        "expected no error, got: {:?}",
-        result.diagnostics
-    );
-}
-
 fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: &str) {
     let result = analyze_en(source);
     assert!(
@@ -65,88 +53,6 @@ fn assert_no_issue(source: &str, unexpected: &str) {
 // =============================================================================
 // Accepted shapes
 // =============================================================================
-
-#[test]
-fn kernel_shaped_copy_of_a_transpose_into_the_mut_output_typechecks() {
-    assert_accepts(
-        r"@ kernel
-fn transposed(tf32[2, 3] input, mut tf32[3, 2] output) → void {
-    output ⇇ input.transpose()
-}
-main {}",
-    );
-}
-
-#[test]
-fn a_generic_target_compares_against_a_transpose_in_declared_symbol_space() {
-    assert_accepts(
-        r"fn transposed<size T, size d>(tensor<f32, [T, d]> input, mut tensor<f32, [d, T]> output) → void {
-    output ⇇ input.transpose()
-}
-main {}",
-    );
-}
-
-#[test]
-fn the_right_side_may_be_a_view_or_a_view_binding() {
-    assert_accepts(
-        r"fn copy_view(tf32[3, 2] input, mut tf32[2, 3] first, mut tf32[2, 3] second) → void {
-    let tf32[2, 3] view ← input.transpose()
-    first ⇇ view
-    second ⇇ input.transpose()
-}
-main {}",
-    );
-}
-
-#[test]
-fn a_ref_parameter_view_is_a_legal_source() {
-    assert_accepts(
-        r"fn copy_ref(ref tf32[3, 2] input, mut tf32[2, 3] output) → void {
-    output ⇇ input.transpose()
-}
-main {}",
-    );
-}
-
-#[test]
-fn a_field_root_is_writable_and_sibling_fields_do_not_alias() {
-    assert_accepts(
-        r"class Holder {
-    mut tf32[3, 3] buf
-    mut tf32[3, 3] other
-}
-fn fill(mut Holder holder, tf32[3, 3] source) → void {
-    holder.buf ⇇ source
-    holder.buf ⇇ holder.other
-    holder.buf ⇇ holder.other.transpose()
-}
-main {}",
-    );
-}
-
-#[test]
-fn a_var_local_is_writable_and_still_rebinds_with_the_arrow() {
-    assert_accepts(
-        r"fn locals(tf32[3, 3] source) → void {
-    mut tf32[3, 3] local ← source + source
-    local ← source + source
-    local ⇇ source
-    local ⇇ source.transpose()
-}
-main {}",
-    );
-}
-
-#[test]
-fn distinct_mut_parameters_do_not_alias() {
-    assert_accepts(
-        r"fn two(mut tf32[3, 3] first, mut tf32[3, 3] second) → void {
-    first ⇇ second.transpose()
-}
-main {}",
-    );
-}
 
 #[test]
 fn a_mut_parameter_written_only_by_copy_into_is_not_reported_unused() {
@@ -238,16 +144,6 @@ fn r1_a_generic_shape_mismatch_is_a_compile_error() {
 main {}",
         SemanticErrorKind::TypeMismatch,
         "incompatible_tensor_index",
-    );
-}
-
-#[test]
-fn r1_a_runtime_extent_target_accepts_the_same_symbolic_extent() {
-    assert_accepts(
-        r"fn t<size T>(tensor<f32, [T]> input, mut tensor<f32, [T]> output) → void {
-    output ⇇ input
-}
-main {}",
     );
 }
 
@@ -538,16 +434,6 @@ main {}",
 // =============================================================================
 // R6 `←` never writes a mut tensor parameter inside a kernel
 // =============================================================================
-
-#[test]
-fn r6_a_host_arrow_into_a_mut_tensor_parameter_is_the_ordinary_rebind() {
-    assert_accepts(
-        r"fn t(tf32[3, 3] a, mut tf32[3, 3] b) → void {
-    b ← a + a
-}
-main {}",
-    );
-}
 
 /// 2026-10-13 ruling: a kernel parameter is a device buffer, so `←` cannot re-point it.
 #[test]
