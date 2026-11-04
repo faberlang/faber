@@ -5,7 +5,7 @@ the built `faber` binary (`faber check` / `faber run`, en locale).
 Rows give the en spelling, with the stable Latin identity in parentheses where
 it helps; word forms follow the active pack, glyphs are the same in every locale. When this
 file and the repo disagree, the repo wins: `grammar/EBNF.md` (generated from
-`grammar/sources/source.fg`) and `corpus/operatores/`. A tree-sitter grammar
+`grammar/sources/source.fg`) and the operator exempla under `corpus/reference/operator-group/`. A tree-sitter grammar
 is a highlighting consumer and never grammar truth.
 
 **Glyph law:** arrows mark runtime effects or typed boundaries. `←` stores,
@@ -67,10 +67,10 @@ List values reach exactness through a typed cast: `X ≡ ([…] ↦ list<int>)`.
 Tensor/vector arithmetic is glyph operators; `⊘` requires identical shapes and
 waits for its first device consumer, matching the `⊗` fail-closed posture.
 Legal device glyphs are documented per admitted consumer. Exemplars:
-`corpus/tensor/glyph-*.fab` and
+`corpus/reference/operator-group/*/glyph-*.fab` and
 `references/idioms.md`.
 
-`t.length()` is the element count, `t.rank()` the number of extents and `t.norm()` the Euclidean norm (vectors have `norm()` too); `rank` and `norm` are spelled that way in every locale. English edge-policy calls are `.edge<clamp>()`, `.edge<wrap>()` and `.edge<reflect>()`; Latin keeps `.limes<…>()`, and `limes` in an English file is wrong (`corpus/tensor/rank-norm.fab`, `corpus/tensor/edge-shift-policies.fab`).
+`t.length()` is the element count, `t.rank()` the number of extents and `t.norm()` the Euclidean norm (vectors have `norm()` too); `rank` and `norm` are spelled that way in every locale. English edge-policy calls are `.edge<clamp>()`, `.edge<wrap>()` and `.edge<reflect>()`; Latin keeps `.limes<…>()`, and `limes` in an English file is wrong (`corpus/reference/type/tensor/rank-norm.fab`, `corpus/reference/type/tensor-edge-shift-policies/edge-shift-policies.fab`).
 
 ## Error-conversion seam law
 

@@ -39,7 +39,7 @@ Prefer:
 - `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
 - capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are retired `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export
-- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. Lift an `int` only explicitly at the checked store: `const size N ← n` captures the value, and `size n` marks a run-time tensor extent. A negative lift reports a recoverable error; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/tensor/size-law.fab`.
+- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. Lift an `int` only explicitly at the checked store: `const size N ← n` captures the value, and `size n` marks a run-time tensor extent. A negative lift reports a recoverable error; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
 - no byte type words: `bytes`, `octeti`, `byte` and `octetus` are gone with no aliases; use `list<b8>` / `list<b8, size N>`, `b8` for raw byte bits and `u8` for a numeric byte
 - a newline ends a bare `return`; a returned expression must begin on the `return` line
 - no mixing plain and numbered template holes: it stays legal but warns `WARN035 mixed_plain_numbered_template_holes`, and plain holes count from argument 0 independently of numbered ones; number every hole
@@ -73,12 +73,12 @@ For command-line applications, prefer:
 
 Before using CLI annotations or argument-binding forms, verify current support in:
 
-- `corpus/cli/cli.fab`
+- `corpus/reference/annotation/cli/cli.fab`
 - `crates/faber/src/cli/`
 - `crates/faber/src/commands/`
 - live compiler / driver code
 
-`faber check` on `corpus/cli/cli.fab` is the proof that the current annotation spellings are legal.
+`faber check` on `corpus/reference/annotation/cli/cli.fab` is the proof that the current annotation spellings are legal.
 
 Without `--target`, `faber run` executes source through the MIR runner. For packages,
 `faber run --target go`, `--target ts` and `--target llvm-host` build and run the compiled
@@ -229,7 +229,7 @@ main {
 }
 ```
 
-Teaching exemplars: `corpus/operatores/inf.fab` (the whole surface), `inf-conversio.fab`
+Teaching exemplars: `corpus/reference/type/inf/inf.fab` (the whole surface), `inf-conversio.fab`
 (`list<b8> via Be`/`Le`, `value`), `approx-integers.fab` (the exact integer `≈` rule). `inf` is host-only
 (not a tensor element, not in a kernel or an AIR lane). Swift, Haskell, LLVM and Wasm have no unbounded
 carrier and fail closed by name (`inf_target_unsupported`, `llvm_target_inf_unsupported`,
@@ -376,7 +376,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   Lengths must be equal — statically known lengths are compared at check and
   dynamic lengths abort before the first body visit (fail-closed, never
   truncated to the shorter list). Binders are names in v1; patterns stay on
-  the single-source form. Authority: `corpus/itera/lockstep-n2.fab`,
+  the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
   `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
   `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
   counter — the lockstep series exists exactly for that index-free shape.
@@ -387,23 +387,23 @@ Before writing any loop, check whether a dedicated construct states the intent:
   pair enumeration, coordinate sweeps); keep `for from a, b let x, y`
   for aligned zip walks over containers — ranges multiply, sources align.
   Reductions stay explicit (`reduce via sum` and its sibling operators); the range walk only
-  visits coordinates. Authority: `corpus/itera/range-product-n2.fab`,
+  visits coordinates. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`,
   `range-product-n3.fab`; declines and semantics in
   `range-product-decline.fab` and `range-product-semantics.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
   `reduce via sum from a at [i] let s { return s }`
-  (exemplar `corpus/summa/summa-en-no-thread.fab`); `thread f` selects
+  (exemplar `corpus/reference/concept/summa/summa-en-no-thread.fab`); `thread f` selects
   the distributed kernel-plan path inside a kernel entry. Never hand-accumulate.
 - Minimum/maximum over a shaped tensor → `reduce via min from` / `reduce via
   max from` (la `reducta via minima` / `reducta via maxima`). The
   canonical form is bodiless — `reduce via max from values` on a statically
   non-empty `tf32[4]` is a plain `f32`
-  (`corpus/summa/extrema-no-coalesce.fab`) — and an expression operand
+  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`) — and an expression operand
   states its empty-source identity: `reduce via max from (row ⊙ scale)
   coalesce 0.0`. Without it, the nullable result needs handling. A reduction
   body can use `at [...]` coordinates. Empty-possible shapes return `T ∪ none`;
-  state the caller's identity with `coalesce` (`corpus/summa/max-min.fab`).
+  state the caller's identity with `coalesce` (`corpus/reference/concept/summa/max-min.fab`).
 - Best index over a list → use the twin method instead of a hand-rolled scan.
   Library code now calls the twin directly (`logits.argmax() coalesce 0`);
   the scan it replaced looked like this:
@@ -447,7 +447,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   zero changes the result for all-negative data, while `max(x, -∞) = x`.
   `coalesce` is the caller-supplied fallback for the nullable empty reduction,
   not an invented reduction identity. For finite/NaN detection, read the bit
-  fields through `x ↦ b32 ↦ u32` (`corpus/scalar/finite-nan.fab`), not
+  fields through `x ↦ b32 ↦ u32` (`corpus/reference/conversio/finite/finite-nan.fab`), not
   `x ≢ x`.
 - Dot/matmul/outer/elementwise → the tensor glyphs (`·` `⊗` `⊙` `⊘` `×`, see the
   table above). Never hand-compose nested loops for these — including in
@@ -579,10 +579,10 @@ fn walk_good(matrix<f32, [2, 3]> grid) → void {
 ```
 
 The good form keeps the container, its extent, and its coordinates in one
-construct. `corpus/itera/apud-rank2-matrix.fab` is the
-rank-2 walk authority, and `corpus/itera/apud-index-causal.fab`
+construct. `corpus/reference/keyword/itera/apud-rank2-matrix.fab` is the
+rank-2 walk authority, and `corpus/reference/keyword/itera/apud-index-causal.fab`
 spells out that the condition belongs in the body and the loop walks the full
-grid. `corpus/itera/apud-decline.fab` records the matching
+grid. `corpus/reference/reject/itera/apud-decline.fab` records the matching
 fail-closed boundaries: the `at` coordinate count must equal the iterable rank
 (`itera_apud_arity_mismatch`, which also rejects a ragged `list<list<T>>`
 walked with two coordinates), a `set` (la `copia`) has no index to name
@@ -607,7 +607,7 @@ cultural rule, not a checked one.
 A hand-rolled counter loop, manual accumulator, or guarded full-tensor scan in
 place of one of these is non-idiomatic.
 
-- Host exemplars: `corpus/tensor/glyph-matmul.fab`, `glyph-outer.fab`,
+- Host exemplars: `corpus/reference/operator-group/middle-dot/glyph-matmul.fab`, `glyph-outer.fab`,
   `glyph-elementwise.fab`, `glyph-hadamard-divide.fab`, `glyph-transpose.fab`
   (rank-dispatch WHY notes and expected outputs).
 - **Device form**: glyph operators are legal in `@ kernel` (la `@ nucleum`) bodies
@@ -615,7 +615,7 @@ place of one of these is non-idiomatic.
   the tiled matmul recipe
   (likewise `⊗` `⊙` `×` and `ᵀ`). Kernel bodies are checked at
   `faber check` time for the host-free subset with named `nucleum_*`
-  diagnostics (`corpus/kernel/legality-reject.fab`). Tensor/matrix iteration
+  diagnostics (`corpus/reference/reject/nucleum/legality-reject.fab`). Tensor/matrix iteration
   coordinates in a kernel use `i32`; host iteration coordinates remain `int`
   (AIR retains its constant-extent narrowing). Kernel reduction coordinates,
   `count` results and `argmax`/`argmin` coordinates use the same `i32` carrier
@@ -643,7 +643,7 @@ reminders, not a second EBNF.
 - **Why:** It avoids a handwritten match wrapper for a field that is present on
   every error shape. Variant arms still bind it, shared fields first:
   `case ElementMismatch let message, expected, actual { … }`.
-- **Exemplar:** `corpus/commune/commune.fab` (`locale = "en"`) uses
+- **Exemplar:** `corpus/reference/annotation/commune/commune.fab` (`locale = "en"`) uses
   `@ shared` on `ShapeError.message`, matches it in `case` arms, and reads
   `e.message` directly.
 - **Wrong form:** Do not redeclare the shared field inside a variant, and do not
@@ -660,14 +660,14 @@ reminders, not a second EBNF.
   scan can show `<T>` without making it obvious where a concrete type or a
   compile-time size is supplied.
 - **Exemplar:** `lib/norma/src/deque.fab` is a live `class Deque<T>` with `T` fields
-  and methods; `corpus/functio/generic-call-type-args.fab` checks an
+  and methods; `corpus/reference/concept/generic-call-type-args/generic-call-type-args.fab` checks an
   explicit call-site type argument. The compact checked probe for the same
   shape is `class Box<T>` with `Box<tf32[4]>`.
 - **Wrong form:** `tf32` is a shape-bearing tensor sugar, not a scalar. A bare
   `Box<tf32>` is rejected in the current check (`expression_type_mismatch`), so give a
   shape witness such as `Box<tf32[4]>`. `size` (la `magnitudo`) parameters
   follow the type parameters (`<T, size N>`, `max_dynamic<size Figura>` in
-  `corpus/summa/max-min.fab`); an applied natural-number argument is a
+  `corpus/reference/concept/summa/max-min.fab`); an applied natural-number argument is a
   capacity fact, not a width marker. A call passes an explicit size behind
   the same word, as `axis` is passed: `mk<int, size 4>(xs)`,
   `tensor.construct<int, size [4]>(xs)`; a bare natural there is
@@ -682,7 +682,7 @@ reminders, not a second EBNF.
   reflection identity, standalone symbol, or runtime address; it is composed
   into an `@ kernel` entry.
 - **Exemplar:** the surface spelling is checked by
-  `corpus/annotation-sugar/nucleum-fragment.fab` (la `@ nucleum { fragment = verum }`;
+  `corpus/reference/annotation/nucleum/nucleum-fragment.fab` (la `@ nucleum { fragment = verum }`;
   its prose still calls the role a "fragment-shader entry", which the tests below contradict).
   The fragment role and its call matrix are covered
   by the behavioral corpus in
@@ -701,9 +701,9 @@ reminders, not a second EBNF.
 - **Why:** The `variant` marker distinguishes tagged-union construction from
   genus construction, JSON, and an anonymous object; the case binder exposes
   payload fields without a second unpacking helper.
-- **Exemplar:** `corpus/unio/unio.fab` checks `variant Numerus { v = 7 } ∷ Forma`
+- **Exemplar:** `corpus/reference/operator-group/cup/unio.fab` checks `variant Numerus { v = 7 } ∷ Forma`
   and `case Numerus let v { … }` under `match`; the shared-field form is also exercised by
-  `corpus/commune/commune.fab`. A `union` with several payload variants separates them
+  `corpus/reference/annotation/commune/commune.fab`. A `union` with several payload variants separates them
   with commas.
 - **Wrong form:** Do not write `Type { … }` when the target is a tagged variant,
   and do not treat `∪` as a set operator. `∪` in a type alias is an inline value
@@ -716,7 +716,7 @@ reminders, not a second EBNF.
 - **Why:** It is the recoverable twin of `assert` (la `adfirma`): the caller can
   catch or propagate the typed error instead of taking the fatal path. This
   is a real library idiom.
-- **Exemplar:** `corpus/meta/requirit.fab` checks the success path, the
+- **Exemplar:** `corpus/reference/keyword/requirit/requirit.fab` checks the success path, the
   catchable false path, and the required `⇥ GuardError` declaration.
 - **Wrong form:** Do not use `require` in a function with no alternate exit,
   and do not substitute fatal `assert` when the API promises recovery.
@@ -729,7 +729,7 @@ reminders, not a second EBNF.
   `reject p throw e`.
 - **Why:** It removes hand-rolled negation at guard sites; compound
   `require not A or B` forms become `reject (A and not (B))` by De Morgan.
-- **Exemplar:** `corpus/meta/reice.fab`.
+- **Exemplar:** `corpus/reference/keyword/reice/reice.fab`.
 - **Wrong form:** Do not read `reject` as `require` — it fails when the
   condition holds; and like `require`/`throw`, it is a compile error in a
   `⇥`-less function.
@@ -741,7 +741,7 @@ reminders, not a second EBNF.
   position (`pair[0]`).
 - **Why:** Labels make multi-value API results readable without changing tuple
   identity or giving up positional access.
-- **Exemplar:** `corpus/literalia/labeled-elements.fab` checks labels,
+- **Exemplar:** `corpus/reference/keyword/iuncta/labeled-elements.fab` checks labels,
   construction, holes, by-label destructuring, rest binding, and identity
   erasure.
 - **Wrong form:** Do not use `.0`, label a non-`tuple` type argument, or put
@@ -754,7 +754,7 @@ reminders, not a second EBNF.
   absolute-time carrier and its precision contract in the English surface.
 - **Why:** Precision is part of the conversion contract: use `↦` to parse,
   narrow, widen, or emit the wire form, and keep sub-second equality explicit.
-- **Exemplar:** `corpus/instans/instans.fab` checks wall-clock precision,
+- **Exemplar:** `corpus/reference/keyword/instans/instans.fab` checks wall-clock precision,
   offset normalization, TOML provenance, and cross-precision conversion; the
   Norma `time`, `toml`, and `value` modules consume the same carrier.
 - **Wrong form:** Do not use `∷` for datetime parsing or treat `instant<ms>`
@@ -769,9 +769,9 @@ reminders, not a second EBNF.
   becoming a different compiler role. The current binary reports
   `PARSE018:wrong_locale_annotation` for the mixed English form.
 - **Exemplar:** English device sources such as
-  `corpus/vector/kernel.fab` use `@ kernel`
+  `corpus/reference/kernel/vector/kernel.fab` use `@ kernel`
   (a la package would use `@ nucleum`); `references/locales.md` records the locale-diagnosis route.
-- **Kernel tiers:** `@ kernel` is the default tier: checked indexing and IEEE-correct float math (FMA contraction, reordered reductions and bounded library approximations allowed). `@ kernel relaxed` permits approximate division and square root, fast transcendentals, denormal flushing and float reassociation. `@ kernel unsafe` includes `relaxed` and may remove unproven index checks (out-of-range is then undefined). Source-written checks stay; integer and decimal results stay exact. la `@ nucleum laxus` / `@ nucleum intutus`; tier words follow the file's locale. `faber run --safe`, `faber build --safe` or `[device] safe = true` lowers every kernel to the default tier and never raises one. Metal selects precise or fast math by tier; CUDA does not yet, and `unsafe` does not yet remove index checks, so `--safe` is no precise-math guarantee on CUDA (`corpus/kernel/tier.fab`, `tier-la.fab`).
+- **Kernel tiers:** `@ kernel` is the default tier: checked indexing and IEEE-correct float math (FMA contraction, reordered reductions and bounded library approximations allowed). `@ kernel relaxed` permits approximate division and square root, fast transcendentals, denormal flushing and float reassociation. `@ kernel unsafe` includes `relaxed` and may remove unproven index checks (out-of-range is then undefined). Source-written checks stay; integer and decimal results stay exact. la `@ nucleum laxus` / `@ nucleum intutus`; tier words follow the file's locale. `faber run --safe`, `faber build --safe` or `[device] safe = true` lowers every kernel to the default tier and never raises one. Metal selects precise or fast math by tier; CUDA does not yet, and `unsafe` does not yet remove index checks, so `--safe` is no precise-math guarantee on CUDA (`corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab`).
 - **Wrong form:** Do not copy `@ nucleum` (la) into an `en` file, or mix `@ shared`
   with a locale's other annotation spellings. Resolve the pack before judging
   an annotation; see `references/locales.md`.

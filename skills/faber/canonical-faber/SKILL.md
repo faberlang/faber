@@ -26,7 +26,7 @@ forms. It is the wrong habit for Faber.
 Faber puts the fold into the expression itself:
 `reduce via sum from t at [i] let s { return term }` (the distributed
 `thread f` clause is admitted only inside a kernel entry;
-`corpus/summa/summa-en.fab`). It
+`corpus/reference/concept/summa/summa-en.fab`). It
 walks Cartesian coordinates in one definition:
 `for range 0 ‥ m, 0 ‥ n let i, j`. It walks aligned lists in lockstep:
 `for from a, b let x, y`. It folds through closure intrinsics, whose
@@ -36,7 +36,7 @@ imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
-| counter-`while` / managed counter walks | n-ary `for range` for Cartesian walks; aligned collections use lockstep `for from a, b let x, y` (`corpus/itera/lockstep-n2.fab`) |
+| counter-`while` / managed counter walks | n-ary `for range` for Cartesian walks; aligned collections use lockstep `for from a, b let x, y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
 | accumulator variable + loop | `.reduce((int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
 | transform loop building a new list | `.map(int x ∴ expr)` |
 | predicate loop with appends | `.filter(int x ∴ pred)` |
@@ -200,7 +200,7 @@ return message(error)
 return error.message
 ```
 
-Evidence: `corpus/commune/commune.fab`, which checks the shared field
+Evidence: `corpus/reference/annotation/commune/commune.fab`, which checks the shared field
 on `ShapeError` and reads `e.message` directly. Do not invent a wrapper merely
 to restate a field declared in the `@ shared` region (la `@ commune`).
 
@@ -329,9 +329,9 @@ This review finding is specifically for range bounds that re-derive a
 container extent and manually index that same container; genuinely count-like
 ranges remain correct.
 
-Evidence: `corpus/itera/apud-rank2-matrix.fab` uses the direct rank-2 walk,
-`corpus/itera/apud-index-causal.fab` puts the condition in the body, and
-`corpus/itera/apud-decline.fab` records the shaped-iterable and
+Evidence: `corpus/reference/keyword/itera/apud-rank2-matrix.fab` uses the direct rank-2 walk,
+`corpus/reference/keyword/itera/apud-index-causal.fab` puts the condition in the body, and
+`corpus/reference/reject/itera/apud-decline.fab` records the shaped-iterable and
 non-concrete-lowering cases the compiler refuses rather than guessing.
 
 ## Loop and membership idioms: say the walk, not the counter
@@ -450,7 +450,7 @@ Flagging that for `for range` conversion is a false finding. A constant
 positive stride has a range spelling, so a counter that only re-derives a
 stride is convert-class: `for range 0 ‥ d step 2 let col`. The step may be a
 run-time value; it is checked at loop entry and must be positive
-(`corpus/itera/range-runtime-step.fab`).
+(`corpus/reference/operator-group/itera/range-runtime-step.fab`).
 
 ```fab
 main {
@@ -498,7 +498,7 @@ The leftover class is correct, not missed:
 - **Byte-list walks** — `for from o` over `list<b8>` now checks and binds `u8`, but the MIR runner rejects it (`unsupported MIR lowering: itera collection before iterator MIR lowering`); a byte-list helper keeps `for range` + `get(i) coalesce 0 ∷ u8`.
 
 Aligned collections are no longer keep-class: the lockstep walk
-`for from a, b let x, y` (`corpus/itera/lockstep-n2.fab`,
+`for from a, b let x, y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
 `lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) is the spelling for
 parallel-list comparisons once marked with a `legacy-L2` comment.
 Flag a hand-indexed zip over two lists whose lengths are equal by contract.
