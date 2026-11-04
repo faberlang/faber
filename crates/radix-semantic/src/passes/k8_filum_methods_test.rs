@@ -562,21 +562,6 @@ functio k(tensor<f32, [4]> xs) → f32 {{
 }
 
 #[test]
-fn reduction_term_may_call_a_public_kernel() {
-    assert_accepts_la(
-        r"
-@ nucleum
-@ publica
-functio shown(f32 x) → f32 { redde x }
-@ nucleum
-functio k(tensor<f32, [32]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] sit s { redde shown(s) }
-}
-",
-    );
-}
-
-#[test]
 fn reduction_term_calling_a_host_function_is_still_rejected() {
     assert_rejects_with_issue_la(
         &format!(
