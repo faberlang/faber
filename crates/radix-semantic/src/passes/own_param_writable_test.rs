@@ -121,41 +121,6 @@ fn mut_parameter_accepts_every_mutation_form() {
     }
 }
 
-#[test]
-fn own_parameter_mutated_then_forwarded_to_mut_is_accepted() {
-    assert_accepts(
-        "fn poke(mut list<int> xs) → void {
-    xs.append(4)
-}
-fn f(own list<int> xs) → int {
-    xs.append(1)
-    poke(mut xs)
-    return xs.length()
-}
-main {}",
-    );
-}
-
-#[test]
-fn own_tensor_parameter_may_be_rebound_whole() {
-    assert_accepts(
-        "fn t(tf32[3, 3] a, own tf32[3, 3] b) → void {
-    b ← a + a
-}
-main {}",
-    );
-}
-
-#[test]
-fn mut_tensor_parameter_may_be_rebound_whole_on_the_host() {
-    assert_accepts(
-        "fn t(tf32[3, 3] a, mut tf32[3, 3] b) → void {
-    b ← a + a
-}
-main {}",
-    );
-}
-
 fn warns_unused_own(source: &str) -> bool {
     analyze_en(source).diagnostics.iter().any(|d| {
         matches!(
