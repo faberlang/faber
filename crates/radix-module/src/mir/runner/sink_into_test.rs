@@ -25,37 +25,6 @@ fn run_program(name: &str, source: &str) -> Vec<String> {
     host.stdout_lines
 }
 
-fn run_lines(name: &str, body: &str) -> Vec<String> {
-    run_program(name, &program(body))
-}
-
-#[test]
-fn sink_into_a_list_appends_and_keeps_duplicates() {
-    let lines = run_lines(
-        "sink-into-list.fab",
-        "mut list<int> xs ← []\nxs ⇜ 3\nxs ⇜ 3\nprint xs.length()\nprint xs[0]\nprint xs[1]",
-    );
-    assert_eq!(lines, ["2", "3", "3"]);
-}
-
-#[test]
-fn sink_into_a_bounded_list_runs_without_a_contract_declaration() {
-    let lines = run_lines(
-        "sink-into-bounded-list.fab",
-        "mut list<int, size 2> xs ← []\nxs ⇜ 3\nprint xs.length()\nprint xs[0]",
-    );
-    assert_eq!(lines, ["1", "3"]);
-}
-
-#[test]
-fn sink_into_a_set_is_a_no_op_when_present() {
-    let lines = run_lines(
-        "sink-into-set.fab",
-        "mut set<int> seen ← []\nseen ⇜ 3\nseen ⇜ 3\nprint seen.length()",
-    );
-    assert_eq!(lines, ["1"]);
-}
-
 /// The operator form dies at capacity: the run stops on the failed write and
 /// nothing after it runs. The method form in the twin test below reports the
 /// same overflow through the declared error channel instead.

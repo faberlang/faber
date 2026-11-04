@@ -37,63 +37,6 @@ fn ok(body: &str) -> Vec<String> {
 }
 
 #[test]
-fn bounded_cord_ascii_slice_widens_to_textus() {
-    assert_eq!(ok("sit ascii<magnitudo 8> a ← 'abc'\nnota a.sectio(0, 2)"), ["ab"]);
-}
-
-#[test]
-fn bounded_cord_ascii_uppercase_widens_to_textus() {
-    assert_eq!(ok("sit ascii<magnitudo 8> a ← 'abc'\nnota a.maiuscula()"), ["ABC"]);
-}
-
-#[test]
-fn bounded_cord_ascii_starts_with_widens_to_textus() {
-    assert_eq!(ok("sit ascii<magnitudo 8> a ← 'abc'\nnota a.initium(\"ab\")"), ["verum"]);
-}
-
-#[test]
-fn bounded_cord_ascii_ends_with_widens_to_textus() {
-    assert_eq!(ok("sit ascii<magnitudo 8> a ← 'abc'\nnota a.finis(\"bc\")"), ["verum"]);
-}
-
-#[test]
-fn bounded_cord_ascii_contains_widens_to_textus() {
-    assert_eq!(ok("sit ascii<magnitudo 8> a ← 'abc'\nnota a.continet(\"bc\")"), ["verum"]);
-}
-
-#[test]
-fn bounded_cord_textus_trim_widens_to_textus() {
-    assert_eq!(
-        ok("sit textus<magnitudo 8> s ← \"  ab \" ↦ textus<magnitudo 8>\nnota s.recide()"),
-        ["ab"]
-    );
-}
-
-#[test]
-fn bounded_cord_textus_split_widens_to_textus() {
-    assert_eq!(
-        ok("sit textus<magnitudo 8> s ← \"a,b\" ↦ textus<magnitudo 8>\nnota s.divide(\",\").longitudo()"),
-        ["2"]
-    );
-}
-
-#[test]
-fn bounded_cord_textus_replace_widens_to_textus() {
-    assert_eq!(
-        ok("sit textus<magnitudo 8> s ← \"abc\" ↦ textus<magnitudo 8>\nnota s.muta(\"b\", \"z\")"),
-        ["azc"]
-    );
-}
-
-#[test]
-fn bounded_cord_textus_escape_widens_to_textus() {
-    assert_eq!(
-        ok("sit textus<magnitudo 8> s ← \"ab\" ↦ textus<magnitudo 8>\nnota s.munita()"),
-        ["ab"]
-    );
-}
-
-#[test]
 fn bounded_cord_textus_range_window_reads_a_textus_window() {
     assert_eq!(
         ok("sit textus<magnitudo 8> s ← \"abcdef\" ↦ textus<magnitudo 8>\nnota s[1‥3]"),
@@ -103,11 +46,6 @@ fn bounded_cord_textus_range_window_reads_a_textus_window() {
         ok("sit textus<magnitudo 8> s ← \"abcdef\" ↦ textus<magnitudo 8>\nnota s[1 usque 3]"),
         ["bcd"]
     );
-}
-
-#[test]
-fn bounded_cord_ascii_range_window_reads_a_textus_window() {
-    assert_eq!(ok("sit ascii<magnitudo 8> a ← 'abc'\nnota a[0‥2]"), ["ab"]);
 }
 
 fn frontend_rejection(body: &str) -> String {

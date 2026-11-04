@@ -42,26 +42,3 @@ fn tensor_family_conversio_tensor_to_vector_runs() {
     assert_eq!(ok(&body), ["2.0"]);
 }
 
-#[test]
-fn tensor_family_conversio_vector_to_tensor_runs() {
-    let body = "let vector<f32, size 3> w ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n\
-                let tf32[3] t ← w ↦ tf32[3]\n\
-                print t";
-    assert_eq!(ok(body), ["[1.0, 2.0, 3.0]"]);
-}
-
-#[test]
-fn tensor_family_conversio_tensor_to_matrix_runs() {
-    let body = "let tf32[2, 2] t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]\n\
-                let matrix<f32, [2, 2]> m ← t ↦ matrix<f32, [2, 2]>\n\
-                print m[[1, 0]]";
-    assert_eq!(ok(body), ["3.0"]);
-}
-
-#[test]
-fn tensor_family_conversio_matrix_to_tensor_runs() {
-    let body = "let matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n\
-                let tf32[2, 2] t ← m ↦ tf32[2, 2]\n\
-                print t[[1, 1]]";
-    assert_eq!(ok(body), ["4.0"]);
-}

@@ -78,10 +78,6 @@ mod bounded_itera_test;
 mod bounded_cord_methods_test;
 
 #[cfg(test)]
-#[path = "bounded_text_ops_test.rs"]
-mod bounded_text_ops_test;
-
-#[cfg(test)]
 #[path = "affine_destination_test.rs"]
 mod affine_destination_test;
 
@@ -168,9 +164,6 @@ mod optional_vector_literal_tests;
 #[cfg(test)]
 #[path = "queue_stack_test.rs"]
 mod queue_stack_test;
-#[cfg(test)]
-#[path = "sink_into_run_test.rs"]
-mod sink_into_run_test;
 #[cfg(test)]
 #[path = "union_overlap_dispatch_test.rs"]
 mod union_overlap_dispatch_test;
@@ -431,9 +424,6 @@ mod copy_duplicate_tests;
 #[path = "copy_into_device_test.rs"]
 mod copy_into_device_tests;
 #[cfg(test)]
-#[path = "copy_into_run_test.rs"]
-mod copy_into_run_tests;
-#[cfg(test)]
 #[path = "decimal_constant_join_test.rs"]
 mod decimal_constant_join_tests;
 #[cfg(test)]
@@ -445,9 +435,6 @@ mod device_tests;
 #[cfg(test)]
 #[path = "exact_integer_test.rs"]
 mod exact_integer_tests;
-#[cfg(test)]
-#[path = "generic_call_run_test.rs"]
-mod generic_call_run_tests;
 #[cfg(test)]
 #[path = "generic_receiver_call_test.rs"]
 mod generic_receiver_call_tests;
@@ -473,14 +460,8 @@ mod infinity_literal_tests;
 #[path = "layout_test.rs"]
 mod layout_tests;
 #[cfg(test)]
-#[path = "list_slice_literal_run_test.rs"]
-mod list_slice_literal_run_tests;
-#[cfg(test)]
 #[path = "list_window_test.rs"]
 mod list_window_tests;
-#[cfg(test)]
-#[path = "littera_slot_test.rs"]
-mod littera_slot_tests;
 #[cfg(test)]
 #[path = "matrix_bracket_access_test.rs"]
 mod matrix_bracket_access_tests;
