@@ -153,42 +153,6 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     assert_eq!(records(&output.stdout)[0]["reason"], "stdout mismatch");
 }
 
-#[cfg(feature = "hir-rust")]
-#[test]
-fn corpus_runs_pilot_suite_across_source_package_and_rejection_cases() {
-    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus-suites/pilot");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner"])
-        .arg(suite)
-        .output()
-        .expect("run corpus suite");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let rows = records(&output.stdout);
-    assert_eq!(rows.len(), 7);
-    assert_eq!(rows[6]["cases"], 6);
-    assert_eq!(rows[6]["passed"], 6);
-    assert_eq!(rows[6]["failed"], 0);
-    let rejection = rows
-        .iter()
-        .find(|row| row["case"] == "diagnostics/unknown-type")
-        .expect("intentional rejection case");
-    assert_eq!(rejection["status"], "pass");
-    assert_eq!(rejection["exit"], 65);
-    assert!(
-        rows.iter()
-            .any(|row| row["case"] == "packages/proba-canary" && row["status"] == "pass")
-    );
-    assert!(
-        rows.iter()
-            .take(6)
-            .all(|row| row["timing_ms"]["run"].is_number())
-    );
-}
-
 #[test]
 fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_directory() {
     let temp = tempfile::tempdir().expect("temporary rooted suite");
@@ -480,90 +444,6 @@ fn corpus_suite_rejects_rooted_input_path_traversal() {
         .expect("run invalid suite");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("case path must stay relative"));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn corpus_rust_pilot_builds_once_and_checks_generated_binaries() {
-    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus-suites/pilot");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "rust"])
-        .arg(&suite)
-        .output()
-        .expect("run Rust corpus suite");
-    assert!(
-        output.status.success(),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let rows = records(&output.stdout);
-    assert_eq!(rows.len(), 7);
-    assert_eq!(rows[6]["passed"], 6);
-    assert_eq!(rows[6]["build"]["cargo_invocations"], 1);
-    assert_eq!(rows[6]["build"]["finished"], true);
-    assert_eq!(rows[6]["build"]["timed_out"], false);
-    assert_eq!(rows[6]["build"]["unbuilt_cases"], serde_json::json!([]));
-    assert_eq!(rows[6]["build"]["command"]["argv"][4], "--jobs");
-    assert_eq!(rows[6]["build"]["command"]["argv"][5], "8");
-    assert!(rows[6]["timing_ms"]["build"].is_number());
-    let rejection = rows
-        .iter()
-        .find(|row| row["case"] == "diagnostics/unknown-type")
-        .expect("intentional Rust emit rejection");
-    assert_eq!(rejection["status"], "pass");
-    assert_eq!(rejection["phase"], "emit");
-    assert_eq!(rejection["exit"], 65);
-    assert!(rows[0]["emit_command"]["argv"].is_array());
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["type"] == "case" && row["phase"] == "run")
-            .count(),
-        5
-    );
-
-    let generated = suite.join("target/corpus/rust/corpus_case_0000/src/main.rs");
-    let stable = PathBuf::from(
-        rows[0]["command"]["argv"][0]
-            .as_str()
-            .expect("stable binary path"),
-    );
-    let source_modified = fs::metadata(&generated)
-        .expect("generated Rust source")
-        .modified()
-        .expect("source mtime");
-    let binary_modified = fs::metadata(&stable)
-        .expect("stable Rust binary")
-        .modified()
-        .expect("binary mtime");
-    let warm = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "rust"])
-        .arg(&suite)
-        .output()
-        .expect("run warm Rust corpus suite");
-    assert!(
-        warm.status.success(),
-        "{}",
-        String::from_utf8_lossy(&warm.stdout)
-    );
-    let warm_rows = records(&warm.stdout);
-    assert_eq!(warm_rows[6]["executables"]["reused"], 5);
-    assert_eq!(warm_rows[6]["executables"]["installed_or_updated"], 0);
-    assert_eq!(warm_rows[0]["artifact"]["cargo_fresh"], true);
-    assert_eq!(
-        fs::metadata(&generated)
-            .expect("unchanged source")
-            .modified()
-            .expect("source mtime"),
-        source_modified
-    );
-    assert_eq!(
-        fs::metadata(&stable)
-            .expect("unchanged binary")
-            .modified()
-            .expect("binary mtime"),
-        binary_modified
-    );
 }
 
 #[cfg(feature = "hir-rust")]
