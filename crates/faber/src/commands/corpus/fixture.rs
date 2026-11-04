@@ -1,10 +1,8 @@
-//! Fixture sources for `faber corpus`: files beside a case manifest, or `text` sections that
-//! travel inside the `.fab` input itself.
+//! Fixtures for `faber corpus`: the stream sections that travel inside a case's own `.fab` input.
 //!
-//! A `Fixture` is where a stdin stream or a golden stream comes from. Keeping both origins behind
-//! one type means the executors read, feed, and compare a fixture the same way whatever its
-//! source, and only this module knows that a section is compared under the section whitespace
-//! rule while a file keeps its historical comparison.
+//! A `Fixture` is where a stdin stream or a golden stream comes from. Every expectation of a case
+//! lives in its input file, so a fixture is always one section of that file, read at load time.
+//! A stream the file has no section for is not fed or not compared.
 //!
 //! A section golden compares by its format, the same way on both sides:
 //! - `text`: the section whitespace rule (`normalize_section_text`): CRLF reads as LF, trailing
@@ -21,75 +19,55 @@
 #[path = "fixture_test.rs"]
 mod fixture_test;
 
-use super::normalize_stdout;
 pub(super) use radix::module::driver::normalize_section_text;
 use radix::module::driver::{SectionFormat, SectionStream, split_frontmatter};
 use std::fs;
 use std::io::{self, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 
-/// Where one stream fixture comes from.
+/// One stream section of a case's `.fab` input.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Fixture {
-    /// A file beside the case manifest (or a sidecar of a bare input), read at execution time.
-    File(PathBuf),
-    /// A stream section in the case's `.fab` input, read at load time.
-    Section {
-        /// Human label naming the file and section, e.g. `<input path>: +++ text stdout`.
-        origin: String,
-        /// How the payload compares and feeds.
-        format: SectionFormat,
-        /// Payload bytes: decoded for `base64`, the exact section text otherwise. Normalization
-        /// happens at use, never here.
-        bytes: Vec<u8>,
-    },
-}
-
-impl From<PathBuf> for Fixture {
-    fn from(path: PathBuf) -> Self {
-        Self::File(path)
-    }
+pub(super) struct Fixture {
+    /// Human label naming the file and section, e.g. `<input path>: +++ text stdout`.
+    pub(super) origin: String,
+    /// How the payload compares and feeds.
+    pub(super) format: SectionFormat,
+    /// Payload bytes: decoded for `base64`, the exact section text otherwise. Normalization
+    /// happens at use, never here.
+    pub(super) bytes: Vec<u8>,
 }
 
 impl Fixture {
-    /// Name this fixture in a message: the file path, or the section's origin label.
-    pub(super) fn describe(&self) -> String {
-        match self {
-            Self::File(path) => path.display().to_string(),
-            Self::Section { origin, .. } => origin.clone(),
+    /// A `text` section holding `text`, for tests that build cases without an input file.
+    #[cfg(test)]
+    pub(super) fn text(text: &str) -> Self {
+        Self {
+            origin: "test: +++ text".to_owned(),
+            format: SectionFormat::Text,
+            bytes: text.as_bytes().to_vec(),
         }
     }
 
-    /// Read the fixture as a golden. A file read can fail; a section is already in memory.
-    pub(super) fn read(&self) -> io::Result<Golden> {
-        match self {
-            Self::File(path) => fs::read(path).map(|bytes| Golden {
-                bytes,
-                section: None,
-            }),
-            Self::Section { format, bytes, .. } => Ok(Golden {
-                bytes: bytes.clone(),
-                section: Some(*format),
-            }),
+    /// The section as a golden to compare real output against.
+    pub(super) fn read(&self) -> Golden {
+        Golden {
+            bytes: self.bytes.clone(),
+            section: self.format,
         }
     }
 
     /// Open the fixture as a child's stdin stream.
     ///
-    /// A file is streamed as-is, and so is a `base64` section's decoded bytes. A text, `json`
-    /// or `jsonl` section is normalized first (LF endings, no trailing whitespace, no edge blank
-    /// lines, exactly one final newline). Sections reach the child through an unnamed temporary
-    /// file, so it sees a closed, finite stream.
+    /// A `base64` section's decoded bytes are fed as-is. A text, `json` or `jsonl` section is
+    /// normalized first (LF endings, no trailing whitespace, no edge blank lines, exactly one
+    /// final newline). The bytes reach the child through an unnamed temporary file, so it sees a
+    /// closed, finite stream.
     fn open_stdin(&self) -> io::Result<Stdio> {
-        let (format, bytes) = match self {
-            Self::File(path) => return fs::File::open(path).map(Stdio::from),
-            Self::Section { format, bytes, .. } => (*format, bytes),
-        };
-        let fed = match format {
-            SectionFormat::Base64 => bytes.clone(),
+        let fed = match self.format {
+            SectionFormat::Base64 => self.bytes.clone(),
             SectionFormat::Text | SectionFormat::Json | SectionFormat::Jsonl => {
-                normalize_section_stdin(&String::from_utf8_lossy(bytes)).into_bytes()
+                normalize_section_stdin(&String::from_utf8_lossy(&self.bytes)).into_bytes()
             }
         };
         let mut file = tempfile::tempfile()?;
@@ -104,12 +82,12 @@ impl Fixture {
 pub(super) struct Golden {
     /// Exact fixture bytes (decoded for a `base64` section).
     bytes: Vec<u8>,
-    /// The section format the bytes came from; `None` for a file golden.
-    section: Option<SectionFormat>,
+    /// The section format the bytes came from.
+    section: SectionFormat,
 }
 
 impl Golden {
-    /// The exact fixture bytes, for comparisons that are byte-exact regardless of origin.
+    /// The exact fixture bytes, for comparisons that are byte-exact.
     pub(super) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -124,23 +102,16 @@ impl Golden {
         self.stderr_mismatch(actual).is_none()
     }
 
-    /// Compare against actual stdout: a file golden goes through `normalize_stdout` (newline
-    /// shape only), a section golden by its format. `None` is a match; otherwise the reason.
+    /// Compare against actual stdout by the section's format. `None` is a match; otherwise the
+    /// reason.
     pub(super) fn stdout_mismatch(&self, actual: &[u8]) -> Option<String> {
-        match self.section {
-            Some(format) => section_mismatch(format, &self.bytes, actual, "stdout"),
-            None => (normalize_stdout(&self.bytes) != normalize_stdout(actual))
-                .then(|| "stdout mismatch".to_owned()),
-        }
+        section_mismatch(self.section, &self.bytes, actual, "stdout")
     }
 
-    /// Compare against actual stderr: a file golden is byte-exact, a section golden compares
-    /// by its format. `None` is a match; otherwise the reason.
+    /// Compare against actual stderr by the section's format. `None` is a match; otherwise the
+    /// reason.
     pub(super) fn stderr_mismatch(&self, actual: &[u8]) -> Option<String> {
-        match self.section {
-            Some(format) => section_mismatch(format, &self.bytes, actual, "stderr"),
-            None => (self.bytes != actual).then(|| "stderr mismatch".to_owned()),
-        }
+        section_mismatch(self.section, &self.bytes, actual, "stderr")
     }
 }
 
@@ -189,7 +160,7 @@ pub(super) fn normalize_section_stdin(text: &str) -> String {
     normalized
 }
 
-/// The streams a `.fab` input declares through its stream sections.
+/// The streams a `.fab` input declares through its stream sections, and its raw file header.
 #[derive(Debug, Default)]
 pub(super) struct InputSections {
     /// `+++ <format> stdin`, fed to the child.
@@ -198,12 +169,16 @@ pub(super) struct InputSections {
     pub(super) stdout: Option<Fixture>,
     /// `+++ <format> stderr`, the stderr oracle.
     pub(super) stderr: Option<Fixture>,
+    /// The file's TOML header text (`+++ toml`, or the legacy pair), unparsed: only a
+    /// single-file case reads it, for its `[case]` table.
+    pub(super) header: Option<String>,
 }
 
-/// Read the stream sections of `input` when it is an existing `.fab` file.
+/// Read the stream sections and header of `input` when it is an existing `.fab` file.
 ///
-/// Anything else (a package directory, a missing file, another extension) declares no sections:
-/// a missing unrooted input is reported later by the executor, as it always was.
+/// Anything else (a package directory, a missing file, another extension) declares nothing:
+/// a missing unrooted input is reported later by the executor, as it always was. For a package,
+/// the caller passes the package's entry unit.
 ///
 /// # Errors
 ///
@@ -217,7 +192,10 @@ pub(super) fn read_input_sections(input: &Path) -> Result<InputSections, String>
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let split =
         split_frontmatter(&source).map_err(|error| format!("{}: {error}", input.display()))?;
-    let mut sections = InputSections::default();
+    let mut sections = InputSections {
+        header: split.frontmatter_text.map(str::to_owned),
+        ..InputSections::default()
+    };
     for section in &split.sections {
         let slot = match section.stream {
             SectionStream::Stdin => &mut sections.stdin,
@@ -231,7 +209,7 @@ pub(super) fn read_input_sections(input: &Path) -> Result<InputSections, String>
             section.stream.name()
         );
         check_json_golden(section.format, section.content, &origin)?;
-        *slot = Some(Fixture::Section {
+        *slot = Some(Fixture {
             origin,
             format: section.format,
             bytes: section.bytes(),

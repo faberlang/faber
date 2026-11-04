@@ -1327,12 +1327,9 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
         if let Some(fixture) = expected
             .filter(|item| item.exit != 0)
             .and_then(|item| item.stdout.as_ref())
+            && fixture.read().bytes() != output.stdout
         {
-            match fixture.read() {
-                Ok(golden) if golden.bytes() == output.stdout => {}
-                Ok(_) => return ("fail", Some("emit stdout mismatch".to_owned())),
-                Err(error) => return ("fail", Some(format!("cannot read emit golden: {error}"))),
-            }
+            return ("fail", Some("emit stdout mismatch".to_owned()));
         }
         return ("pass", None);
     }
@@ -1384,12 +1381,7 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
         ("stderr", expected.stderr.as_ref(), output.stderr.as_slice()),
     ] {
         if let Some(fixture) = fixture {
-            let golden = match fixture.read() {
-                Ok(golden) => golden,
-                Err(error) => {
-                    return ("fail", Some(format!("cannot read {name} golden: {error}")));
-                }
-            };
+            let golden = fixture.read();
             let mismatch = if name == "stdout" {
                 golden.stdout_mismatch(actual)
             } else {

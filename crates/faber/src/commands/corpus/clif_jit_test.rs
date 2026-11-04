@@ -2,6 +2,7 @@
 //! compile-refusal detection, and the judging of a refused or running case
 //! against the runner lane's own expectations.
 
+use super::super::fixture::Fixture;
 use super::super::{Case, Expected, Judged, Outcome, TargetExpectation};
 use super::{clif_jit_run_args, judge_refusal, refused_at_compile, run_case};
 use std::collections::BTreeMap;
@@ -156,12 +157,10 @@ fn running_case(dir: &Path) -> Case {
     case.dir = dir.to_path_buf();
     case.input = dir.join("main.fab");
     fs::write(&case.input, "main {\n    print \"hello\"\n}\n").expect("write source");
-    let golden = dir.join("stdout.expected");
-    fs::write(&golden, "hello\n").expect("write golden");
     case.expect = Some(Expected {
         exit: 0,
         exit_nonzero: false,
-        stdout: Some(golden.into()),
+        stdout: Some(Fixture::text("hello\n")),
         stderr: None,
         stdout_contains: None,
         stderr_contains: None,
@@ -203,9 +202,7 @@ fn a_case_that_runs_but_differs_fails() {
     let faber = fake_faber(dir.path(), "run");
     let mut case = running_case(dir.path());
     let expect = case.expect.as_mut().expect("expectation");
-    let golden = dir.path().join("stdout.expected");
-    fs::write(&golden, "goodbye\n").expect("write golden");
-    expect.stdout = Some(golden.into());
+    expect.stdout = Some(Fixture::text("goodbye\n"));
     let row = run_case(&case, &faber);
     assert_eq!(row["status"], "fail");
     assert_eq!(row["reason"], "stdout mismatch");
