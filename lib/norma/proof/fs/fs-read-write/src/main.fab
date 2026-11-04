@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+norma/fs/fs-read-write ok
+
++++ faber
 # fs read/write leaf routes, sync public Norma wrappers.
 #
 # Covers: solum:scribe (write_file), solum:funde (write_bytes),

@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+http-client-only-ok
+
++++ faber
 
 # http-client-only: agent construction, URL split, listen/port/stop, and the
 # refused-connection fault from http:get against a just-stopped port.

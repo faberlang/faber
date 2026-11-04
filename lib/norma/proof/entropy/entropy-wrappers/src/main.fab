@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+entropy-wrappers-ok
+
++++ faber
 # norma:random wrapper routes: seed, random_float and uuid. Only properties
 # that hold for every draw are asserted (range, shape, seeded replay).
 import from "norma:random" random

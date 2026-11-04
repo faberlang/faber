@@ -1,6 +1,17 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+stopped
+7
+0.75
+stopped
+7
+0.75
+7
+0.75
+
++++ faber
 # Both an immediate error and a propagated one must publish the updated state.
 import from "./state" state
 

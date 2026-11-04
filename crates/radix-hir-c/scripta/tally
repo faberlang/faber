@@ -71,7 +71,7 @@ if [ "${1:-}" = "--exec" ]; then
     exit 0
   fi
   # The reference is `faber run`, the runner this target must match (stdout
-  # and exit status), as diffcheck compares. An `.expected` file is not the
+  # and exit status), as diffcheck compares. A stdout section is not the
   # reference: some exemplars are check-only and were written with arguments.
   timeout 60 "$faber" run "$f" >"$w/ref" 2>/dev/null </dev/null
   ref_code=$?

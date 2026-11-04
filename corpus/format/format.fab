@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "¶"
 kind = "operator"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
@@ -8,7 +8,43 @@ syntax = "<value> ¶ \"[fill][align][sign][0][width][.precision][kind]\""
 aliases = ["format"]
 related = ["scriptum", "textus", "instans"]
 locale = "en"
-+++
+
++++ text stdout
+Summa: 12.50
+42.00
+[   42]
+00042
+[42   ]
+**42***
++42
+7.0
+ff
+000000ff
+101
+10
+1.2345e3
+1.23e3
+1.235
+-0001.50
+[   3.0]
+11001000
+Aur
+[Aurelia  ]
+***Aurelia
+[    Aur    ]
+1979-05-27T07:32:00Z
+1979-05-27
+07:32:00
+1979-05-27T07:32:00.123Z
+-2a
+NaN
+∞
+-∞
+[   ∞]
+alpha   |    3.50|   7
+beta    |   12.25|  42
+
++++ faber
 # =============================================================================
 # ¶ — format operator (DECISIONS D2.1–D2.5, D2.7)
 # =============================================================================

@@ -5,22 +5,18 @@
 //! or an `abs(MIN)` overflow still passes them. These tests execute the
 //! emitted program of `operatores/approx-integers.fab` (opposite-sign pairs,
 //! `i64::MIN` / `i32::MIN` pairs, `u64` pairs whose scaled product passes
-//! 2^64) and compare stdout with the sibling `.expected`, which the MIR runner
+//! 2^64) and compare stdout with the file's `+++ text stdout` section, which the MIR runner
 //! produces (the `runner golden` lane re-proves it). A missing toolchain skips
 //! with a notice, like the Python `inf` tests.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
-use crate::test_support::test_temp_dir;
+use crate::test_support::{assert_stdout_section, test_temp_dir};
 use std::process::Command;
 
 const SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../corpus/operatores/approx-integers.fab"
-));
-const EXPECTED: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../corpus/operatores/approx-integers.expected"
 ));
 
 fn emitted(target: Target) -> String {
@@ -83,7 +79,7 @@ fn rust_prints_the_runner_verdicts() {
         return;
     }
     let binary = crate::backend_smoke::compile_emitted_rust_binary(&code, "approx-integers");
-    assert_eq!(stdout_of(Command::new(binary), "approx-integers (rust)"), EXPECTED);
+    assert_stdout_section(&stdout_of(Command::new(binary), "approx-integers (rust)"), SOURCE);
 }
 
 /// go.mod for the emitted module; a program importing `faber/rt` resolves it
@@ -113,7 +109,7 @@ fn go_prints_the_runner_verdicts() {
         .env("GOFLAGS", "-buildvcs=false")
         .args(["run", "."])
         .current_dir(dir.path());
-    assert_eq!(stdout_of(command, "approx-integers (go)"), EXPECTED);
+    assert_stdout_section(&stdout_of(command, "approx-integers (go)"), SOURCE);
 }
 
 #[test]
@@ -130,7 +126,7 @@ fn swift_prints_the_runner_verdicts() {
     let mut compile = Command::new("swiftc");
     compile.arg(&source).arg("-o").arg(&binary);
     stdout_of(compile, "approx-integers (swiftc)");
-    assert_eq!(stdout_of(Command::new(binary), "approx-integers (swift)"), EXPECTED);
+    assert_stdout_section(&stdout_of(Command::new(binary), "approx-integers (swift)"), SOURCE);
 }
 
 #[test]
@@ -145,7 +141,7 @@ fn python_prints_the_runner_verdicts() {
     std::fs::write(&path, code).expect("write main.py");
     let mut command = Command::new(python);
     command.arg(&path);
-    assert_eq!(stdout_of(command, "approx-integers (python)"), EXPECTED);
+    assert_stdout_section(&stdout_of(command, "approx-integers (python)"), SOURCE);
 }
 
 /// A genus `static` field is a Rust associated const; its `≈` above 2^53 takes

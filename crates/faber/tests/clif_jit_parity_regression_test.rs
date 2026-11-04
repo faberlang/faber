@@ -21,8 +21,19 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+/// The corpus case's stdout section as the bytes a run prints, if it carries one.
+fn golden_section(case: &str) -> Option<Vec<u8>> {
+    let source =
+        fs::read_to_string(root().join("corpus").join(format!("{case}.fab"))).expect("corpus case");
+    radix::module::driver::stream_section_text(
+        &source,
+        radix::module::driver::SectionStream::Stdout,
+    )
+    .map(String::into_bytes)
+}
+
 fn golden(case: &str) -> Vec<u8> {
-    fs::read(root().join("corpus").join(format!("{case}.expected"))).expect("corpus golden")
+    golden_section(case).expect("corpus golden")
 }
 
 fn failure_line(output: &Output) -> Option<String> {
@@ -139,7 +150,7 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         let source = root().join("corpus").join(format!("{case}.fab"));
         let jit = run(&source, "clif-jit");
         assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
-        if source.with_extension("expected").is_file() {
+        if golden_section(case).is_some() {
             assert_eq!(jit.stdout, golden(case), "{case}: display rule");
         } else {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");

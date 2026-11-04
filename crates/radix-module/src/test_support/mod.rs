@@ -29,6 +29,34 @@ use crate::driver::{Config, ModuleCompileRequest, Session, compile};
 use crate::lexer::Span;
 use std::path::{Path, PathBuf};
 
+/// The stdout a source file expects from its own `+++ text stdout` section, in the form a program
+/// prints it: normalized with the section whitespace rule (CRLF to LF, no trailing spaces, no edge
+/// blank lines) and ended by one newline, or empty for a blank section.
+///
+/// # Panics
+///
+/// Panics when the source does not split or carries no stdout section.
+#[must_use]
+pub fn expected_stdout(source: &str) -> String {
+    crate::driver::stream_section_text(source, crate::driver::SectionStream::Stdout)
+        .expect("the source carries a +++ stdout section")
+}
+
+/// Assert that `actual` stdout equals the stdout section `source` carries, under the section
+/// whitespace rule applied to both sides.
+///
+/// # Panics
+///
+/// Panics on a mismatch, or when the source has no stdout section.
+#[track_caller]
+pub fn assert_stdout_section(actual: &str, source: &str) {
+    assert_eq!(
+        crate::driver::normalize_section_text(actual),
+        crate::driver::normalize_section_text(&expected_stdout(source)),
+        "stdout differs from the file's +++ stdout section"
+    );
+}
+
 /// Return the checkout's language-corpus root, derived from this crate's manifest directory.
 ///
 /// The path is `<repo>/corpus`; it is not canonicalized or checked for existence. This helper

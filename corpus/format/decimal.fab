@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "¶"
 kind = "operator"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
@@ -8,7 +8,20 @@ syntax = "<d64 value> ¶ \"[fill][align][sign][0][width][.precision]\""
 aliases = ["format"]
 related = ["scriptum", "textus", "d64"]
 locale = "en"
-+++
+
++++ text stdout
+12.50
+0.2
+0.4
+3.38
+    12.5
+1.2345e3
+1.234e3
+0e0
+-1.25e1
+1e-8
+
++++ faber
 # =============================================================================
 # ¶ on d64 — exact decimal display (DECISIONS D2.6, fork F4)
 # =============================================================================

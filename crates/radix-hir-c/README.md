@@ -153,7 +153,7 @@ crates/radix-hir-c/scripta/diffcheck --genus-lists
 The focused mode always uses the strict C11 warnings and ASan/UBSan flags above,
 even if `CFLAGS` is set. Each corpus source must emit, compile, run without a
 sanitizer report, and match both `faber run` (stdout and exit status) and its
-independent `.expected` stdout with exit 0. Missing sources and an empty manifest
+independent `+++ text stdout` section with exit 0. Missing sources and an empty manifest
 fail before toolchain lookup. The Python tests exercise harness selection and
 failure handling with stand-ins, not a real compiler or runner; the Rust tests
 prove emission only. Only a real differential run proves C build/run equivalence.

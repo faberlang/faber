@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "¶"
 kind = "operator"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
@@ -8,7 +8,21 @@ syntax = "<value> ¶ \"[fill][align][sign][0][width][.precision][kind]\""
 aliases = ["format"]
 related = ["scriptum", "textus"]
 locale = "en"
-+++
+
++++ text stdout
+-80
+007f
+ff
+11111111
+9.223372036854776e18
+127
+-0005
+  +7
+ 42  
+**255**
+9223372036854775807
+
++++ faber
 # =============================================================================
 # ¶ — format operator: integer extremes and center-padding ties
 # =============================================================================
