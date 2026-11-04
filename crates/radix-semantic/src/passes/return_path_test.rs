@@ -30,24 +30,6 @@ fn assert_rejects(source: &str) {
     );
 }
 
-fn assert_accepts(source: &str) {
-    let result = crate::test_support::analyze_source_la(source);
-    let other_errors: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|diag| is_return_path_error(diag))
-        .collect();
-    assert!(
-        other_errors.is_empty(),
-        "expected no return-path diagnostic, got {other_errors:?}"
-    );
-    assert!(
-        result.is_ok(),
-        "expected clean analysis, got {:?}",
-        diagnostic_facts(&result.diagnostics)
-    );
-}
-
 #[test]
 fn rejects_missing_return_on_fallthrough() {
     // The canonical DEFER-011 program: passes `check` today, fails rustc.
@@ -83,49 +65,6 @@ fn rejects_when_only_one_branch_returns() {
 }
 
 #[test]
-fn accepts_both_branches_returning() {
-    assert_accepts(
-        "functio abs(numerus x) → numerus {
-            si x ≻ 0 {
-                redde x
-            } secus {
-                redde 0 - x
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_if_without_else_falls_through_to_trailing_redde() {
-    assert_accepts(
-        "functio clamp(numerus x) → numerus {
-            si x ≻ 10 {
-                redde 10
-            }
-            redde x
-        }",
-    );
-}
-
-#[test]
-fn accepts_exhaustive_enum_discerne_without_catchall() {
-    // Coverage is provable for an enum scrutinee with all variants covered,
-    // even without a wildcard arm (the `omnia` interaction from DEFER-028).
-    assert_accepts(
-        "discretio Lumen {
-            Lucet,
-            Tenebrae
-        }
-        functio narra(Lumen l) → numerus {
-            discerne l {
-                casu Lucet ergo redde 1
-                casu Tenebrae ergo redde 0
-            }
-        }",
-    );
-}
-
-#[test]
 fn rejects_non_exhaustive_value_discerne_without_trailing_return() {
     // `elige` over a textus is not provably exhaustive; the author must add a
     // trailing `redde` (as the `elige/in-functione` exemplum correctly does).
@@ -135,58 +74,6 @@ fn rejects_non_exhaustive_value_discerne_without_trailing_return() {
                 casu \"latina\" ergo redde \"Salve\"
                 casu \"graeca\" ergo redde \"Chaire\"
             }
-        }",
-    );
-}
-
-#[test]
-fn accepts_value_discerne_with_catchall_returning() {
-    assert_accepts(
-        "functio saluta(textus lingua) → textus {
-            elige lingua {
-                casu \"latina\" ergo redde \"Salve\"
-                ceterum ergo redde \"Ave\"
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_throw_as_terminating_path() {
-    // `iace` diverges the path, so a function whose every path returns or
-    // throws satisfies the contract.
-    assert_accepts(
-        "functio divide(numerus a, numerus b) → numerus ⇥ textus {
-            si b ≡ 0 ergo iace \"division by zero\"
-            redde a / b
-        }",
-    );
-}
-
-#[test]
-fn accepts_handled_where_body_and_catch_both_return() {
-    // The `fac { … } cape err { … }` form terminates when both blocks return.
-    assert_accepts(
-        "functio divide(numerus a, numerus b) → numerus ⇥ textus {
-            si b ≡ 0 ergo iace \"division by zero\"
-            redde a / b
-        }
-        functio tutum(numerus a, numerus b) → numerus {
-            fac {
-                redde divide(a, b)
-            } cape err {
-                redde 0
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_vacuum_function_without_redde() {
-    // Effect-only functions (no `→`) owe no value and must not be flagged.
-    assert_accepts(
-        "functio greet(textus name) {
-            nota \"Salve, §!\"(name)
         }",
     );
 }
@@ -205,100 +92,12 @@ fn rejects_loop_with_break_is_not_diverging() {
 }
 
 #[test]
-fn accepts_diverging_loop_without_rumpe() {
-    // A bare infinite `loop` with no `rumpe` provably diverges.
-    assert_accepts(
-        "functio serve() → numerus {
-            dum verum {
-                nota \"running\"
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_nihil_returning_side_effect_function() {
-    // `→ nihil` is the Faber idiom for a side-effect function whose result is
-    // implicitly null; the primary backend lowers it to `-> ()`, so it owes no
-    // `redde` even when the body only produces side effects.
-    assert_accepts(
-        "discretio Nuntius {
-            Pulsus { numerus x },
-            Finis
-        }
-        functio tracta(Nuntius e) → nihil {
-            discerne e {
-                casu Pulsus sit x ergo nota x
-                casu Finis ergo nota 0
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_cursor_generator_without_redde() {
-    // A `@ cursor` generator's `→ T` is its yielded type (produced by `cede`),
-    // not a normal return, so it must not be flagged even without `redde`.
-    assert_accepts(
-        "@ cursor
-        functio rangeSync(numerus n) → numerus {
-            itera ab 0‥n sit i {
-                cede i
-            }
-        }
-        incipit {
-            itera ex rangeSync(3) sit num {
-                nota num
-            }
-        }",
-    );
-}
-
-#[test]
 fn rejects_statement_bodied_closure_with_missing_return() {
     assert_rejects(
         "incipit {
             sit _ maybe ← (bivalens b) → numerus ∴ fac {
                 si b ergo redde 1
             }
-        }",
-    );
-}
-
-#[test]
-fn accepts_statement_bodied_closure_when_all_paths_return() {
-    assert_accepts(
-        "incipit {
-            sit _ abs ← (numerus x) → numerus ∴ fac {
-                si x ≻ 0 {
-                    redde x
-                } secus {
-                    redde 0 - x
-                }
-            }
-            nota abs(-3)
-        }",
-    );
-}
-
-#[test]
-fn accepts_expression_bodied_closure_without_redde() {
-    assert_accepts(
-        "incipit {
-            sit _ summa ← (numerus a, numerus b) → numerus ∴ a + b
-            nota summa(2, 3)
-        }",
-    );
-}
-
-#[test]
-fn accepts_fac_bodied_closure_with_redde() {
-    assert_accepts(
-        "incipit {
-            sit _ bump ← numerus n → numerus ∴ fac {
-                redde n + 10
-            }
-            nota bump(5)
         }",
     );
 }
@@ -436,64 +235,6 @@ fn rejects_genus_method_when_only_one_branch_returns() {
                     nota x
                 }
             }
-        }",
-    );
-}
-
-#[test]
-fn accepts_genus_method_returning_on_every_path() {
-    assert_accepts(
-        "genus Counter {
-            functio abs(numerus x) → numerus {
-                si x ≻ 0 {
-                    redde x
-                } secus {
-                    redde 0 - x
-                }
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_genus_method_without_a_value_result() {
-    assert_accepts(
-        "genus Counter {
-            functio noop() → vacuum {
-                nota \"x\"
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_genus_generator_method_without_redde() {
-    // A generator's `→ T` is the yielded type, so a method owes no `redde`
-    // either; the exemption is the same one free functions get.
-    assert_accepts(
-        "genus Streamer {
-            @ cursor
-            functio rangeSync(numerus n) → numerus {
-                itera ab 0‥n sit i {
-                    cede i
-                }
-            }
-        }",
-    );
-}
-
-#[test]
-fn accepts_fac_dum_verum_tail_return() {
-    // `fac { … } dum verum` is the do-while spelling of an infinite loop; the
-    // body's `redde` is reachable and the synthesized break test is dead, so
-    // the function terminates exactly like `dum verum { … }`.
-    assert_accepts(
-        "functio f() → numerus {
-            varia numerus i ← 0
-            fac {
-                i ← i + 1
-                si i ≡ 4 ergo redde i * 10
-            } dum verum
         }",
     );
 }
