@@ -36,6 +36,7 @@ mod canonical;
 #[cfg(feature = "mir-clif")]
 mod clif_jit;
 mod external;
+mod fixture;
 #[cfg(feature = "mir-llvm")]
 mod gpu;
 #[cfg(test)]
@@ -51,6 +52,7 @@ mod selection_test;
 use crate::cli::CorpusArgs;
 use faber_cli::exit_status;
 use faber_cli::package;
+use fixture::{Fixture, Golden, read_input_sections, stdin_stream};
 #[cfg(any(not(feature = "hir-rust"), not(feature = "mir-llvm")))]
 use radix::module::codegen::Target;
 use serde::Deserialize;
@@ -254,11 +256,13 @@ struct Expected {
     /// Any nonzero exit satisfies the oracle: the case pins "fails", not a
     /// specific failure code (a trap or a signal exit also qualifies).
     exit_nonzero: bool,
-    /// Golden stdout file; compared through `normalize_stdout` (line-oriented,
-    /// newline-shape insensitive). A missing file fails the case at read time.
-    stdout: Option<PathBuf>,
-    /// Golden stderr file; compared byte-exact, with no normalization.
-    stderr: Option<PathBuf>,
+    /// Golden stdout; a file is compared through `normalize_stdout` (line-oriented,
+    /// newline-shape insensitive), a section through the section whitespace rule. A missing
+    /// file fails the case at read time.
+    stdout: Option<Fixture>,
+    /// Golden stderr; a file is compared byte-exact, a section through the section whitespace
+    /// rule.
+    stderr: Option<Fixture>,
     /// Fragment stdout must contain (used where a full golden is too brittle).
     stdout_contains: Option<String>,
     /// Fragment stderr must contain.
@@ -380,8 +384,9 @@ struct Case {
     /// any, else the manifest's. The in-memory lanes pass them after `--`;
     /// the external lane appends them to its run command.
     args: Vec<String>,
-    /// Stdin fixture piped to the run; `None` gives the child an empty stdin.
-    stdin: Option<PathBuf>,
+    /// Stdin fixture piped to the run (a manifest file or the input's `text stdin` section);
+    /// `None` gives the child an empty, closed stdin.
+    stdin: Option<Fixture>,
     /// Merged output oracle. `None` means neither rooting, a written expect table, nor a pass pin
     /// required one; it is not an unfinished computation. Not-applicable records can still carry
     /// an oracle but never judge it. Accessors report missing required data as a case failure.
@@ -910,21 +915,36 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
 /// return a classified diagnostic; a file with no parent is a configuration error. Golden bytes
 /// are not read by this constructor.
 fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError> {
-    let stdout = if let Some(path) = explicit {
-        package::absolutize_path(path)
+    let sections = read_input_sections(input)?;
+    let id = input.display().to_string();
+    let (place, golden) = if let Some(path) = explicit {
+        ("`--expected`", Some(package::absolutize_path(path)))
     } else if input.is_file() && input.extension().is_some_and(|ext| ext == "fab") {
-        input.with_extension("expected")
+        // A sidecar that does not exist is not a place: it only counts as one when it is there,
+        // so a section-only file does not trip over the default path it never wrote.
+        let sidecar = input.with_extension("expected");
+        let used = sections.stdout.is_none() || sidecar.exists();
+        ("the `.expected` sidecar", used.then_some(sidecar))
     } else {
-        package::discover_package(input)
+        let entry = package::discover_package(input)
             .map_err(|diagnostic| {
                 SuiteError::with_status(
                     exit_status::status_for_diagnostic(&diagnostic),
                     diagnostic.message,
                 )
             })?
-            .entry
-            .with_extension("expected")
+            .entry;
+        (
+            "the `.expected` sidecar",
+            Some(entry.with_extension("expected")),
+        )
     };
+    let stdout = one_place(
+        &id,
+        "stdout",
+        sections.stdout,
+        golden.map(|path| (place, Fixture::File(path))),
+    )?;
     let dir = if input.is_dir() {
         input.to_path_buf()
     } else {
@@ -934,18 +954,18 @@ fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError
             .to_path_buf()
     };
     Ok(Case {
-        id: input.display().to_string(),
+        id,
         category: None,
         domain: None,
         dir,
         input: input.to_path_buf(),
         args: Vec::new(),
-        stdin: None,
+        stdin: sections.stdin,
         expect: Some(Expected {
             exit: 0,
             exit_nonzero: false,
-            stdout: Some(stdout),
-            stderr: None,
+            stdout,
+            stderr: sections.stderr,
             stdout_contains: None,
             stderr_contains: None,
             check_only: false,
@@ -1315,6 +1335,7 @@ fn parse_case(
     } else {
         manifest_dir.to_path_buf()
     };
+    let sections = read_input_sections(&input).map_err(|error| format!("{id}: {error}"))?;
     let expectation = manifest
         .targets
         .remove(target)
@@ -1378,17 +1399,27 @@ fn parse_case(
         || base_expect.is_some()
         || target_expect.is_some()
         || matches!(expectation.outcome, Outcome::Pass)
+        || sections.stdout.is_some()
+        || sections.stderr.is_some()
     {
         // Each target field inherits its base counterpart when omitted; only absence from both
         // layers selects a default. An oracle object also distinguishes a rooted or passing case
         // with default exit 0 from a non-rooted failure pin with no output assertions at all.
         let base = base_expect.unwrap_or_default();
         let target = target_expect.unwrap_or_default();
+        let manifest_stdout = target
+            .stdout
+            .or(base.stdout)
+            .map(|fixture| ("the case manifest's [expect] stdout", fixture));
+        let manifest_stderr = target
+            .stderr
+            .or(base.stderr)
+            .map(|fixture| ("the case manifest's [expect] stderr", fixture));
         Some(Expected {
             exit: target.exit.or(base.exit).unwrap_or(0),
             exit_nonzero: target.exit_nonzero.or(base.exit_nonzero).unwrap_or(false),
-            stdout: target.stdout.or(base.stdout),
-            stderr: target.stderr.or(base.stderr),
+            stdout: one_place(&id, "stdout", sections.stdout, manifest_stdout)?,
+            stderr: one_place(&id, "stderr", sections.stderr, manifest_stderr)?,
             stdout_contains: target.stdout_contains.or(base.stdout_contains),
             stderr_contains: target.stderr_contains.or(base.stderr_contains),
             check_only: target.check_only.or(base.check_only).unwrap_or(false),
@@ -1507,11 +1538,13 @@ fn parse_case(
         Some(seconds) => Duration::from_secs(seconds),
         None => Duration::from_secs(CASE_TIMEOUT_SECS),
     };
-    let stdin = manifest
+    let manifest_stdin = manifest
         .stdin
         .as_deref()
         .map(|path| relative_path(manifest_dir, path))
-        .transpose()?;
+        .transpose()?
+        .map(|path| ("the case manifest's stdin", Fixture::File(path)));
+    let stdin = one_place(&id, "stdin", sections.stdin, manifest_stdin)?;
     Ok(Case {
         id,
         category: manifest.category.take(),
@@ -1524,6 +1557,25 @@ fn parse_case(
         target: expectation,
         timeout,
     })
+}
+
+/// Pick the single source of one stream: the input's `text` section or the fixture named by
+/// `other` (its place label and fixture). Both present is an error naming both places, never a
+/// precedence rule, so a stream cannot silently shadow another.
+fn one_place(
+    id: &str,
+    stream: &str,
+    section: Option<Fixture>,
+    other: Option<(&str, Fixture)>,
+) -> Result<Option<Fixture>, String> {
+    match (section, other) {
+        (Some(section), Some((place, other))) => Err(format!(
+            "{id}: {stream} is given in two places, with no precedence: {} and {place} ({})",
+            section.describe(),
+            other.describe()
+        )),
+        (section, other) => Ok(section.or_else(|| other.map(|(_, fixture)| fixture))),
+    }
 }
 
 /// Targets whose corpus lane runs the case's program in memory through this
@@ -1579,9 +1631,9 @@ struct ExpectedPatch {
     /// Optional nonzero-exit override; `Some(false)` can clear a base `true`.
     exit_nonzero: Option<bool>,
     /// Resolved stdout golden; `None` leaves the base golden in force.
-    stdout: Option<PathBuf>,
+    stdout: Option<Fixture>,
     /// Resolved stderr golden; `None` leaves the base golden in force.
-    stderr: Option<PathBuf>,
+    stderr: Option<Fixture>,
     /// Stdout fragment override; absence inherits rather than clearing the base.
     stdout_contains: Option<String>,
     /// Stderr fragment override; absence inherits rather than clearing the base.
@@ -1606,12 +1658,14 @@ fn resolve_expected_patch(
                 .stdout
                 .as_deref()
                 .map(|path| relative_path(base, path))
-                .transpose()?,
+                .transpose()?
+                .map(Fixture::File),
             stderr: item
                 .stderr
                 .as_deref()
                 .map(|path| relative_path(base, path))
-                .transpose()?,
+                .transpose()?
+                .map(Fixture::File),
             stdout_contains: item.stdout_contains,
             stderr_contains: item.stderr_contains,
             check_only: item.check_only,
@@ -1680,10 +1734,10 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .expect
         .as_ref()
         .and_then(|item| item.stdout.as_ref())
-        .map(fs::read)
+        .map(Fixture::read)
         .transpose()
     {
-        Ok(bytes) => bytes,
+        Ok(golden) => golden,
         Err(error) => {
             return case_error(case, format!("cannot read stdout golden: {error}"), started);
         }
@@ -1692,16 +1746,16 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .expect
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
-        .map(fs::read)
+        .map(Fixture::read)
         .transpose()
     {
-        Ok(bytes) => bytes,
+        Ok(golden) => golden,
         Err(error) => {
             return case_error(case, format!("cannot read stderr golden: {error}"), started);
         }
     };
-    let stdin = match case.stdin.as_ref().map(fs::File::open).transpose() {
-        Ok(file) => file,
+    let stdin = match stdin_stream(case.stdin.as_ref()) {
+        Ok(stream) => stream,
         Err(error) => {
             return case_error(case, format!("cannot read stdin fixture: {error}"), started);
         }
@@ -1713,11 +1767,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let mut command = Command::new(faber);
     command.args(&run_args).current_dir(&case.dir);
     let running = Instant::now();
-    let output = match run_bounded(
-        &mut command,
-        stdin.map_or_else(Stdio::null, Stdio::from),
-        case.timeout,
-    ) {
+    let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
         Err(error) => return case_error(case, error.describe("runner"), started),
     };
@@ -1740,12 +1790,17 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let (status, reason) = match (&library, outcome) {
         (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
         (Some((_, lowered)), Judged::KnownFail) => {
-            let (status, reason) = judge_known_fail(case, expected_stdout, lowered);
+            let (status, reason) = judge_known_fail(case, expected_stdout.as_ref(), lowered);
             (case.relabel_expected_fail(status), reason)
         }
-        (None, Judged::Pass) => judge_pass(case, expected_stdout, expected_stderr, &output),
+        (None, Judged::Pass) => judge_pass(
+            case,
+            expected_stdout.as_ref(),
+            expected_stderr.as_ref(),
+            &output,
+        ),
         (None, Judged::KnownFail) => {
-            let (status, reason) = judge_known_fail(case, expected_stdout, &output);
+            let (status, reason) = judge_known_fail(case, expected_stdout.as_ref(), &output);
             (case.relabel_expected_fail(status), reason)
         }
     };
@@ -1810,21 +1865,22 @@ fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
 /// fields, in a fixed order (stdout golden, stderr golden, stdout fragment,
 /// stderr fragment). Returns the first mismatch as a short reason, `None`
 /// when all supplied comparisons match. Callers must read configured goldens before calling:
-/// a missing stdout byte slice skips that comparison, while missing stderr bytes default to empty.
-/// Stdout goldens go through `normalize_stdout`; stderr goldens are byte-exact. Fragments search
+/// a missing stdout golden skips that comparison, while a missing stderr golden defaults to empty.
+/// File stdout goldens go through `normalize_stdout` and file stderr goldens are byte-exact;
+/// section goldens follow the section whitespace rule on both streams. Fragments search
 /// lossy UTF-8 without newline normalization. `check_only` does not suppress any comparison.
 fn judge_output_expectations(
     expected: &Expected,
-    expected_stdout: Option<&[u8]>,
-    expected_stderr: Option<&[u8]>,
+    expected_stdout: Option<&Golden>,
+    expected_stderr: Option<&Golden>,
     output: &Output,
 ) -> Option<&'static str> {
-    if expected_stdout
-        .is_some_and(|expected| normalize_stdout(expected) != normalize_stdout(&output.stdout))
-    {
+    if expected_stdout.is_some_and(|golden| !golden.stdout_matches(&output.stdout)) {
         Some("stdout mismatch")
     } else if expected.stderr.is_some()
-        && output.stderr.as_slice() != expected_stderr.unwrap_or_default()
+        && !expected_stderr.map_or(output.stderr.is_empty(), |golden| {
+            golden.stderr_matches(&output.stderr)
+        })
     {
         Some("stderr mismatch")
     } else if expected
@@ -1850,8 +1906,8 @@ fn judge_output_expectations(
 /// accident.
 fn judge_pass(
     case: &Case,
-    expected_stdout: Option<Vec<u8>>,
-    expected_stderr: Option<Vec<u8>>,
+    expected_stdout: Option<&Golden>,
+    expected_stderr: Option<&Golden>,
     output: &Output,
 ) -> (&'static str, Option<String>) {
     let expected = match case.expected() {
@@ -1866,12 +1922,9 @@ fn judge_pass(
                 expected.exit, output.status
             )),
         )
-    } else if let Some(reason) = judge_output_expectations(
-        expected,
-        expected_stdout.as_deref(),
-        expected_stderr.as_deref(),
-        output,
-    ) {
+    } else if let Some(reason) =
+        judge_output_expectations(expected, expected_stdout, expected_stderr, output)
+    {
         ("fail", Some(reason.to_owned()))
     } else {
         ("pass", None)
@@ -1887,7 +1940,7 @@ fn judge_pass(
 /// case — the pin is stale and must be updated, not silently retired.
 fn judge_known_fail(
     case: &Case,
-    expected_stdout: Option<Vec<u8>>,
+    expected_stdout: Option<&Golden>,
     output: &Output,
 ) -> (&'static str, Option<String>) {
     if case.target.failure_kind.as_deref() == Some("stdout-mismatch") {
@@ -1895,9 +1948,7 @@ fn judge_known_fail(
             Ok(expected) => expected,
             Err(reason) => return ("fail", Some(reason)),
         };
-        let differs = expected_stdout
-            .as_deref()
-            .is_some_and(|expected| normalize_stdout(expected) != normalize_stdout(&output.stdout));
+        let differs = expected_stdout.is_some_and(|golden| !golden.stdout_matches(&output.stdout));
         if !exit_matches(expected, &output.status) {
             (
                 "fail",
@@ -1969,28 +2020,26 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
                     )),
                 ));
             }
-            let Some(path) = expected.stdout.as_ref() else {
+            let Some(fixture) = expected.stdout.as_ref() else {
                 return Some((
                     "fail",
                     Some(format!("{}: stdout-mismatch has no stdout golden", case.id)),
                 ));
             };
-            let golden = match fs::read(path) {
-                Ok(bytes) => bytes,
+            let golden = match fixture.read() {
+                Ok(golden) => golden,
                 Err(error) => {
                     return Some(("fail", Some(format!("cannot read stdout golden: {error}"))));
                 }
             };
-            Some(
-                if normalize_stdout(&golden) != normalize_stdout(&output.stdout) {
-                    ("expected-fail", None)
-                } else {
-                    (
-                        "fail",
-                        Some("unexpected output match; update target expectation".to_owned()),
-                    )
-                },
-            )
+            Some(if golden.stdout_matches(&output.stdout) {
+                (
+                    "fail",
+                    Some("unexpected output match; update target expectation".to_owned()),
+                )
+            } else {
+                ("expected-fail", None)
+            })
         }
         Some("nonzero-exit") => {
             let expected = match case.expected() {
@@ -2020,20 +2069,20 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
                     Some("unexpected exit match; update target expectation".to_owned()),
                 ));
             }
-            let stdout = match expected.stdout.as_ref().map(fs::read).transpose() {
-                Ok(bytes) => bytes,
+            let stdout = match expected.stdout.as_ref().map(Fixture::read).transpose() {
+                Ok(golden) => golden,
                 Err(error) => {
                     return Some(("fail", Some(format!("cannot read stdout golden: {error}"))));
                 }
             };
-            let stderr = match expected.stderr.as_ref().map(fs::read).transpose() {
-                Ok(bytes) => bytes,
+            let stderr = match expected.stderr.as_ref().map(Fixture::read).transpose() {
+                Ok(golden) => golden,
                 Err(error) => {
                     return Some(("fail", Some(format!("cannot read stderr golden: {error}"))));
                 }
             };
             if let Some(reason) =
-                judge_output_expectations(expected, stdout.as_deref(), stderr.as_deref(), output)
+                judge_output_expectations(expected, stdout.as_ref(), stderr.as_ref(), output)
             {
                 return Some(("fail", Some(reason.to_owned())));
             }

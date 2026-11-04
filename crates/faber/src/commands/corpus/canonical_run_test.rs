@@ -55,7 +55,7 @@ fn case(dir: &Path) -> Case {
         expect: Some(Expected {
             exit: 0,
             exit_nonzero: false,
-            stdout: Some(dir.join("stdout.expected")),
+            stdout: Some(dir.join("stdout.expected").into()),
             stderr: None,
             stdout_contains: None,
             stderr_contains: None,
@@ -126,8 +126,8 @@ fn canonical_run_uses_case_arguments_stdin_working_directory_and_stderr() {
     fs::write(dir.path().join("relative.txt"), b"relative\n").expect("relative input");
     let mut case = case(dir.path());
     case.args = vec!["argument".to_owned()];
-    case.stdin = Some(dir.path().join("input.txt"));
-    case.expect.as_mut().expect("oracle").stderr = Some(dir.path().join("stderr.expected"));
+    case.stdin = Some(dir.path().join("input.txt").into());
+    case.expect.as_mut().expect("oracle").stderr = Some(dir.path().join("stderr.expected").into());
     assert_eq!(run_member(&job(&case), &binary)["status"], "pass");
 
     fs::write(dir.path().join("stderr.expected"), b"wrong\n").expect("wrong stderr");
@@ -137,7 +137,7 @@ fn canonical_run_uses_case_arguments_stdin_working_directory_and_stderr() {
     );
     fs::remove_file(dir.path().join("stdout.expected")).expect("remove golden");
     assert_eq!(run_member(&job(&case), &binary)["status"], "fail");
-    case.stdin = Some(dir.path().join("missing.txt"));
+    case.stdin = Some(dir.path().join("missing.txt").into());
     let failed = run_member(&job(&case), &binary);
     assert_eq!(failed["status"], "fail");
     assert!(failed["exit"].is_null());

@@ -161,7 +161,7 @@ fn running_case(dir: &Path) -> Case {
     case.expect = Some(Expected {
         exit: 0,
         exit_nonzero: false,
-        stdout: Some(golden),
+        stdout: Some(golden.into()),
         stderr: None,
         stdout_contains: None,
         stderr_contains: None,
@@ -205,7 +205,7 @@ fn a_case_that_runs_but_differs_fails() {
     let expect = case.expect.as_mut().expect("expectation");
     let golden = dir.path().join("stdout.expected");
     fs::write(&golden, "goodbye\n").expect("write golden");
-    expect.stdout = Some(golden);
+    expect.stdout = Some(golden.into());
     let row = run_case(&case, &faber);
     assert_eq!(row["status"], "fail");
     assert_eq!(row["reason"], "stdout mismatch");

@@ -1,4 +1,5 @@
 use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::{CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation};
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt;
@@ -60,7 +61,7 @@ fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
     pinned.expect = Some(Expected {
         exit: 66,
         exit_nonzero: false,
-        stdout: Some(stdout),
+        stdout: Some(stdout.into()),
         stderr: None,
         stdout_contains: None,
         stderr_contains: Some("error: unhandled error".to_owned()),
@@ -105,7 +106,7 @@ fn sanitizer_stderr_never_holds_known_run_pin() {
     pinned.expect = Some(Expected {
         exit: 66,
         exit_nonzero: false,
-        stdout: Some(stdout),
+        stdout: Some(stdout.into()),
         stderr: None,
         stdout_contains: None,
         stderr_contains: Some("error: unhandled error".to_owned()),
@@ -186,8 +187,8 @@ fn stale_emit_pin_requires_a_matching_run_oracle() {
     pinned.expect = Some(Expected {
         exit: 7,
         exit_nonzero: false,
-        stdout: Some(stdout),
-        stderr: Some(stderr),
+        stdout: Some(stdout.into()),
+        stderr: Some(stderr.into()),
         stdout_contains: Some("right".to_owned()),
         stderr_contains: Some("warning".to_owned()),
         check_only: false,
@@ -224,8 +225,8 @@ fn run_output_compares_normalized_stdout_and_exact_stderr() {
     golden_case.expect = Some(Expected {
         exit: 0,
         exit_nonzero: false,
-        stdout: Some(stdout),
-        stderr: Some(stderr),
+        stdout: Some(stdout.into()),
+        stderr: Some(stderr.into()),
         stdout_contains: None,
         stderr_contains: None,
         check_only: false,
@@ -466,7 +467,7 @@ fn command_expansion_sorts_globs_and_reads_a_stdin_fixture() {
         &["cat".into()],
         &paths,
         dir.path(),
-        Some(&stdin),
+        Some(&Fixture::File(stdin.clone())),
         Duration::from_secs(2),
     )
     .expect("stdin command succeeds");
