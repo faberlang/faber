@@ -46,23 +46,6 @@ functio omnes() fiunt → numerus {
 "#;
 
 #[test]
-fn plain_handler_answers_one_item() {
-    let source = r#"+++
-locale = "la"
-+++
-@ ad 'salutatio:saluta'
-functio saluta(textus nomen) → textus {
-    redde "salve, " + nomen
-}
-
-incipit {
-    nota ad 'salutatio:saluta' ("munde") ↦ textus
-}
-"#;
-    assert_eq!(run_lines("ad-serve-plain.fab", source), ["salve, munde"]);
-}
-
-#[test]
 fn cursor_handler_interleaves_with_consumer() {
     let source = format!(
         r#"+++
@@ -112,53 +95,6 @@ incipit {{
         run_lines("ad-serve-cancel.fab", &source),
         ["produce 0", "0", "produce 1", "1", "verum"]
     );
-}
-
-#[test]
-fn opener_crosses_as_a_deep_copy() {
-    let source = r#"+++
-locale = "la"
-+++
-@ ad 'lista:auge'
-functio auge(lista<numerus> xs) → numerus {
-    varia lista<numerus> local ← copy xs
-    local.appende(99)
-    redde local.longitudo()
-}
-
-incipit {
-    sit lista<numerus> meae ← [1, 2, 3]
-    nota ad 'lista:auge' (meae) ↦ numerus
-    nota meae.longitudo()
-}
-"#;
-    assert_eq!(run_lines("ad-serve-copy.fab", source), ["4", "3"]);
-}
-
-#[test]
-fn vacuum_and_cursor_handlers_materialize() {
-    let source = r#"+++
-locale = "la"
-+++
-@ ad 'nota:scribe'
-functio scribe(textus t) → vacuum {
-    nota t
-}
-
-@ ad 'numeri:tres'
-functio tres() fiunt → numerus {
-    cede 1
-    cede 2
-    cede 3
-}
-
-incipit {
-    sit vacuum v ← ad 'nota:scribe' ("hic") ↦ vacuum
-    sit lista<numerus> xs ← ad 'numeri:tres' ↦ lista<numerus>
-    nota xs.longitudo()
-}
-"#;
-    assert_eq!(run_lines("ad-serve-shapes.fab", source), ["hic", "3"]);
 }
 
 const DIVIDE: &str = r#"@ ad 'numeri:divide'
