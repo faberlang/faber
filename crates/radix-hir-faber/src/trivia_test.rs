@@ -1108,6 +1108,64 @@ fn boundary_newline_normalization_does_not_manufacture_blank_lines() {
     );
 }
 
+/// A newline-only run of two or more newlines is one authored blank line: it
+/// survives between statements, collapses to one however long, and is never
+/// written before the first statement of a block.
+#[test]
+fn authored_blank_line_between_statements_survives_as_exactly_one() {
+    let mut interner = Interner::new();
+    let body = HirBlock::simple(
+        vec![
+            redde_stmt(1, 10, 1),
+            redde_stmt(2, 11, 2),
+            redde_stmt(3, 12, 3),
+            redde_stmt(4, 13, 4),
+        ],
+        None,
+        span(),
+    );
+    let hir = program(
+        vec![function_item(
+            &mut interner,
+            100,
+            USER_DEF_ID_BASE,
+            "noop",
+            Some(body),
+            vec![],
+        )],
+        None,
+    );
+    let owners = (1..=4)
+        .map(|id| {
+            owner(
+                id,
+                HirTriviaOwnerKind::Statement,
+                Some(HirOwnerRef::Hir(HirId(id))),
+            )
+        })
+        .collect();
+    let presentation = HirPresentation {
+        owners,
+        attachments: vec![
+            // Blank line right after the opening brace: dropped.
+            attachment(1, vec![newline(), newline()]),
+            // Plain line break: stays tight.
+            attachment(2, vec![newline()]),
+            // One blank line: kept.
+            attachment(3, vec![newline(), newline()]),
+            // Three blank lines: still exactly one.
+            attachment(4, vec![newline(), newline(), newline(), newline()]),
+        ],
+        ..empty_presentation()
+    };
+
+    let code = render(&hir, &presentation, &interner);
+    assert!(
+        code.contains("{\n    redde 1\n    redde 2\n\n    redde 3\n\n    redde 4\n}"),
+        "blank lines must survive once, never lead the block:\n{code}"
+    );
+}
+
 // ── file-start boundary newlines ──
 
 /// A file-start trivia run keeps no leading blank lines.

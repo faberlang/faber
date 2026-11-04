@@ -5,8 +5,10 @@
 //! not borrow the sidecar or resolve comment symbols. HIR IDs, definition IDs, and anchors
 //! must all belong to the same presentation. Rendering later needs its matching interner.
 //!
-//! Newline-only attachments are deliberately absent from the index: normalized layout owns
-//! those boundaries. A successful lookup therefore contains at least one comment. Duplicate
+//! Newline-only attachments are deliberately absent from the comment index: a successful
+//! comment lookup therefore contains at least one comment. A newline-only attachment of two
+//! or more newlines (one authored blank line, however many) is recorded separately as a
+//! blank-line fact, read through [`TriviaIndex::has_blank_line_before`]. Duplicate
 //! keys overwrite earlier entries. Missing mappings return no trivia; inconsistent ownership
 //! is not diagnosed. This module is not a presentation integrity validator.
 //!
@@ -14,7 +16,7 @@
 //! writing constructs or closing braces. Helpers borrow slices or append to an in-memory
 //! writer; they neither mutate the HIR/sidecar nor perform filesystem or process operations.
 
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
     DefId, HirBlock, HirId, HirOwnerRef, HirPresentation, HirSourceAnchorId, HirTrivia,
@@ -31,6 +33,9 @@ use radix_lexer::Interner;
 pub struct TriviaIndex {
     /// Anchor to leading trivia containing at least one comment; newline-only runs are absent.
     attachments: FxHashMap<HirSourceAnchorId, Vec<HirTrivia>>,
+    /// Anchors whose newline-only leading run holds an authored blank line: the first
+    /// newline ends the previous line, so two or more mean at least one empty line.
+    blank_before: FxHashSet<HirSourceAnchorId>,
     /// Semantic `HirId` (including lifted expression owners) to owning anchor.
     by_hir: FxHashMap<HirId, HirSourceAnchorId>,
     /// Semantic `DefId` (genus/implendum member) → owning anchor.
@@ -48,6 +53,7 @@ impl Default for TriviaIndex {
     fn default() -> Self {
         Self {
             attachments: FxHashMap::default(),
+            blank_before: FxHashSet::default(),
             by_hir: FxHashMap::default(),
             by_def: FxHashMap::default(),
             by_union_shared_field: FxHashMap::default(),
@@ -62,10 +68,10 @@ impl TriviaIndex {
     ///
     /// Only comment-bearing attachments are indexed: a lookup returning `Some`
     /// then guarantees renderable trivia (compact-joint gates and separator
-    /// suppression rely on that guarantee). Newline-only boundaries carry no
-    /// presentational payload — the emitter's own statement/construct newlines
-    /// reproduce them, and canonical output does not preserve blank-line-only
-    /// layout.
+    /// suppression rely on that guarantee). A newline-only run carries no comment, so
+    /// it stays out of that map; when it holds two or more newlines it is recorded in a
+    /// separate set so the emitter can keep the authored blank line
+    /// ([`Self::has_blank_line_before`]).
     ///
     /// Clones attachment vectors and owner/anchor identities without resolving symbols or
     /// validating ownership. Duplicate indexed attachments or owner keys keep the last entry.
@@ -74,9 +80,12 @@ impl TriviaIndex {
     #[must_use]
     pub fn from_presentation(presentation: &HirPresentation) -> Self {
         let mut attachments = FxHashMap::default();
+        let mut blank_before = FxHashSet::default();
         for attachment in &presentation.attachments {
             if has_comment(&attachment.leading) {
                 attachments.insert(attachment.anchor.clone(), attachment.leading.clone());
+            } else if attachment.leading.len() >= 2 {
+                blank_before.insert(attachment.anchor.clone());
             }
         }
         let mut by_hir = FxHashMap::default();
@@ -102,6 +111,7 @@ impl TriviaIndex {
         }
         Self {
             attachments,
+            blank_before,
             by_hir,
             by_def,
             by_union_shared_field,
@@ -127,6 +137,19 @@ impl TriviaIndex {
         self.by_hir
             .get(&id)
             .and_then(|anchor| self.for_anchor(anchor))
+    }
+
+    /// Whether the author left a blank line before this statement or item, with no comment
+    /// in between.
+    ///
+    /// Runs that carry a comment return `false` here: [`write_leading_trivia`] already
+    /// reproduces their blank lines. The caller decides where a blank line is wanted
+    /// (never before the first statement of a block); this only reports the authored fact.
+    #[must_use]
+    pub fn has_blank_line_before(&self, id: HirId) -> bool {
+        self.by_hir
+            .get(&id)
+            .is_some_and(|anchor| self.blank_before.contains(anchor))
     }
 
     /// Borrow leading comments for a semantic definition such as a genus/implendum member.

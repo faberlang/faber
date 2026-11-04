@@ -20,7 +20,7 @@ use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirLocal, HirOwnerRef,
+    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirId, HirLocal, HirOwnerRef,
     HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Symbol, TokenKind};
@@ -516,6 +516,8 @@ impl super::FaberCodegen<'_> {
         if let Some(expr) = &block.expr {
             if let Some(trivia) = self.trivia.for_hir(expr.id) {
                 crate::trivia::write_leading_trivia(trivia, self.interner, writer);
+            } else {
+                self.write_authored_blank_line(expr.id, start < block.statements.len(), writer);
             }
             self.write_expr(expr, names, surface, writer);
             writer.newline();
@@ -538,9 +540,12 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         let mut index = 0;
+        let mut wrote_any = false;
         while index < stmts.len() {
             let stmt = &stmts[index];
             if let Some((binding, subject)) = self.destructure_run(&stmts[index..]) {
+                self.write_authored_blank_line(stmt.id, wrote_any, writer);
+                wrote_any = true;
                 self.write_statement_trivia(stmt, writer);
                 writer.write(destructure_keyword(binding, surface));
                 writer.write(" ");
@@ -559,7 +564,26 @@ impl super::FaberCodegen<'_> {
             {
                 continue;
             }
+            self.write_authored_blank_line(stmt.id, wrote_any, writer);
+            wrote_any = true;
             self.write_stmt(stmt, names, surface, writer);
+        }
+    }
+
+    /// Keep the blank line the author left before a statement (or tail expression).
+    ///
+    /// Writes one empty line when the node's leading run is newline-only with a blank
+    /// line in it, however many the author wrote. A comment-bearing run is skipped:
+    /// `write_leading_trivia` owns its blank lines. Nothing is written before the first
+    /// node of a block (`follows_node` false), so no blank line follows an opening brace
+    /// or begins the program; the closing brace never gets one because block-end runs
+    /// have no blank-line slot.
+    fn write_authored_blank_line(&self, id: HirId, follows_node: bool, writer: &mut CodeWriter) {
+        if follows_node
+            && self.trivia.for_hir(id).is_none()
+            && self.trivia.has_blank_line_before(id)
+        {
+            writer.newline();
         }
     }
 
