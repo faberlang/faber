@@ -152,6 +152,20 @@ impl TriviaIndex {
             .is_some_and(|anchor| self.blank_before.contains(anchor))
     }
 
+    /// Whether the author left a blank line before this definition member (genus field,
+    /// method, or enum variant), with no comment in between.
+    ///
+    /// The same authored fact as [`Self::has_blank_line_before`], read through the
+    /// definition-owner map instead of the statement map: comment-bearing runs report
+    /// `false` because [`write_leading_trivia`] owns their blank lines, and the caller
+    /// decides whether a blank line belongs at this member boundary at all.
+    #[must_use]
+    pub fn has_blank_line_before_def(&self, def_id: DefId) -> bool {
+        self.by_def
+            .get(&def_id)
+            .is_some_and(|anchor| self.blank_before.contains(anchor))
+    }
+
     /// Borrow leading comments for a semantic definition such as a genus/implendum member.
     ///
     /// Returns `None` for an unmapped definition or an anchor with no indexed comments.

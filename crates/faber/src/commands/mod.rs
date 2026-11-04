@@ -57,6 +57,9 @@ mod format_corpus_test;
 #[cfg(test)]
 #[path = "format_legacy_header_test.rs"]
 mod format_legacy_header_test;
+#[cfg(test)]
+#[path = "format_member_blank_lines_test.rs"]
+mod format_member_blank_lines_test;
 /// Shared formatting fixtures and assertions, compiled only for binary tests.
 #[cfg(test)]
 #[path = "format_test.rs"]
