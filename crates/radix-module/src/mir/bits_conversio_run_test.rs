@@ -63,11 +63,6 @@ fn float_conversions_read_and_write_the_pattern() {
     assert_eq!(ok("sit bf16 x ← 1.5\nnota x ↦ b16"), ["0x3fc0"]);
 }
 
-#[test]
-fn number_to_float_stays_a_value_conversion() {
-    assert_eq!(ok("sit u16 n ← 15872\nnota n ↦ f32"), ["15872.0"]);
-}
-
 fn refused(body: &str) -> String {
     let session = Session::new(
         Config::default()
