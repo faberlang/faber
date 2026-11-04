@@ -5293,16 +5293,16 @@ fn record_field_value<'a>(function: &'a MirFunction, field: &str, interner: &Int
 #[test]
 fn cli_fixture_family_lowers_through_default_path() {
     let fixtures = [
-        "cli/cli.fab",
-        "argumenta/argumenta.fab",
-        "descriptio/descriptio.fab",
-        "exitus/exitus.fab",
-        "meta/versio.fab",
-        "operandus/operandus.fab",
-        "optio/optio.fab",
-        "ubique/ubique.fab",
-        "annotation-sugar/cli-braced.fab",
-        "annotation-sugar/optio-braced.fab",
+        "reference/annotation/cli/cli.fab",
+        "reference/keyword/argumenta/argumenta.fab",
+        "reference/keyword/descriptio/descriptio.fab",
+        "reference/keyword/exitus/exitus.fab",
+        "reference/annotation/versio/versio.fab",
+        "reference/keyword/operandus/operandus.fab",
+        "reference/keyword/optio/optio.fab",
+        "reference/keyword/ubique/ubique.fab",
+        "reference/annotation/cli/cli-braced.fab",
+        "reference/annotation/optio/optio-braced.fab",
     ];
     for fixture in fixtures {
         let analysis = analyze_exemplum_for_mir(fixture);
@@ -5321,7 +5321,7 @@ fn cli_fixture_family_lowers_through_default_path() {
 /// (global + command-local) are both constructed from the descriptor.
 #[test]
 fn cli_fab_subcommand_records_carry_option_and_operand_binding() {
-    let analysis = analyze_exemplum_for_mir("cli/cli.fab");
+    let analysis = analyze_exemplum_for_mir("reference/annotation/cli/cli.fab");
     let lowered =
         lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).expect("lower cli/cli.fab");
     let surfaces = record_aggregate_fields(lowered.validated.program(), &lowered.interner);
@@ -5363,7 +5363,7 @@ fn cli_fab_subcommand_records_carry_option_and_operand_binding() {
 /// array aggregate.
 #[test]
 fn cli_option_and_operand_binding_typed_defaults() {
-    let optio = analyze_exemplum_for_mir("optio/optio.fab");
+    let optio = analyze_exemplum_for_mir("reference/keyword/optio/optio.fab");
     let lowered =
         lower_analyzed_unit(optio.application_view(), MirLoweringOptions::default()).expect("lower optio/optio.fab");
     let surfaces = record_aggregate_fields(lowered.validated.program(), &lowered.interner);
@@ -5389,7 +5389,7 @@ fn cli_option_and_operand_binding_typed_defaults() {
         "undefaulted value option is nihil, got: {count:?}"
     );
 
-    let operandus = analyze_exemplum_for_mir("operandus/operandus.fab");
+    let operandus = analyze_exemplum_for_mir("reference/keyword/operandus/operandus.fab");
     let lowered = lower_analyzed_unit(operandus.application_view(), MirLoweringOptions::default())
         .expect("lower operandus/operandus.fab");
     let entry = lowered
@@ -5445,9 +5445,9 @@ fn analyze_exemplum_for_mir_async(rel: &str) -> AnalyzedModule {
 #[test]
 fn async_fixture_family_analyzes_and_lowers_through_shared_path() {
     for fixture in [
-        "ad/async-solum-leget.fab",
-        "ad/async-tempus-dormiet.fab",
-        "ad/solum-lege-generic.fab",
+        "reference/concept/async-fs-leget/async-solum-leget.fab",
+        "reference/concept/async-tempus-dormiet/async-tempus-dormiet.fab",
+        "reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
     ] {
         let analysis = analyze_exemplum_for_mir_async(fixture);
         assert!(
@@ -5473,7 +5473,7 @@ fn async_fixture_family_analyzes_and_lowers_through_shared_path() {
 /// carrier temp) and discards the payload; the tempus:dormiet route survives.
 #[test]
 fn async_tempus_tacebit_lowers_provider_call_and_discards_payload() {
-    let analysis = analyze_exemplum_for_mir_async("ad/async-tempus-dormiet.fab");
+    let analysis = analyze_exemplum_for_mir_async("reference/concept/async-tempus-dormiet/async-tempus-dormiet.fab");
     let lowered =
         lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).expect("lower async tempus");
     let dump = crate::mir::dump_program(lowered.validated.program());
@@ -5492,7 +5492,7 @@ fn async_tempus_tacebit_lowers_provider_call_and_discards_payload() {
 /// into the awaited local (the shared payload-carrier fact).
 #[test]
 fn async_solum_await_const_binds_payload_carrier() {
-    let analysis = analyze_exemplum_for_mir_async("ad/async-solum-leget.fab");
+    let analysis = analyze_exemplum_for_mir_async("reference/concept/async-fs-leget/async-solum-leget.fab");
     let lowered = lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
         .expect("lower async solum leget");
     let dump = crate::mir::dump_program(lowered.validated.program());

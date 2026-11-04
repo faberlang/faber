@@ -3113,7 +3113,7 @@ fn zz_debug_presentation() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let source = std::fs::read_to_string(root.join("ad/serve-typed.fab")).unwrap();
+    let source = std::fs::read_to_string(root.join("reference/annotation/ad/serve-typed.fab")).unwrap();
     let session = Session::new(
         Config::default()
             .with_latin_locale()

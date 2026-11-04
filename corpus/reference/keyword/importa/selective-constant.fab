@@ -1,5 +1,5 @@
 +++ toml
-term = "import"
+term = "importa"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "importa_decl", "importa_sugar", "selective_import", "import_value_binding", "additive_expr"]
 category = "package"

@@ -188,7 +188,7 @@ fn run_faber_command(args: &[&str]) -> String {
 
 #[test]
 fn format_cmd_stdout_reparses_salve_munde() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let formatted = run_faber_format_stdout(&path);
     assert!(
         formatted.starts_with("+++"),
@@ -204,7 +204,7 @@ fn format_cmd_stdout_reparses_salve_munde() {
 
 #[test]
 fn format_cmd_stdout_is_idempotent_for_salve_munde() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let first = run_faber_format_stdout(&path);
     let temp_root = TempDir::new("faber-format", "idempotent-salve");
     let tmp = temp_root.join("salve.fab");

@@ -1,6 +1,6 @@
 +++
 term = "importa"
-kind = "reject"
+kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "selective_import", "import_value_binding", "incipit_stmt", "block_stmt", "nota_stmt"]
 category = "package"
 summary = "A selective import must name a member the imported module exports."

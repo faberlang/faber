@@ -577,7 +577,7 @@ fn format_width_wraps_the_long_lines_fixture() {
 /// together.
 #[test]
 fn format_width_1_wraps_real_exempla_without_changing_them() {
-    for relative in ["regex/literal.fab", "schema/schema.fab", "nota/gradus.fab"] {
+    for relative in ["reference/literal/literal/literal.fab", "reference/keyword/schema/schema.fab", "reference/keyword/nota/gradus.fab"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus")
             .join(relative);

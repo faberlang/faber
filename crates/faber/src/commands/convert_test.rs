@@ -126,14 +126,14 @@ main {
 
 #[test]
 fn convert_generic_class_revalidates_constructor_fields() {
-    let converted = convert_corpus_fixture_to_latin("generic/class.fab");
+    let converted = convert_corpus_fixture_to_latin("reference/concept/generic-class/class.fab");
     assert!(converted.contains("redde Pair<B, A> { a = ego.b, b = ego.a }"));
     assert!(converted.contains("redde Box<T> { v = x }"));
 }
 
 #[test]
 fn convert_implet_orderable_revalidates_in_latin() {
-    let converted = convert_corpus_fixture_to_latin("implet/implet-orderable.fab");
+    let converted = convert_corpus_fixture_to_latin("reference/keyword/implet/implet-orderable.fab");
     assert!(converted.contains("genus Person implet Orderable<Person>"));
     assert!(converted.contains("functio larger<T implet Orderable<T>>"));
     assert!(!converted.contains("def_4099"));
@@ -174,13 +174,13 @@ main {
 
 #[test]
 fn convert_intervallum_print_revalidates_stepped_value_in_latin() {
-    let converted = convert_corpus_fixture_to_latin("intervallum/print.fab");
+    let converted = convert_corpus_fixture_to_latin("reference/type/range/print.fab");
     assert!(converted.contains("intervallum<numerus, 3> stepped"));
 }
 
 #[test]
 fn convert_intervallum_stepped_value_revalidates_in_latin() {
-    let converted = convert_corpus_fixture_to_latin("intervallum/stepped-value.fab");
+    let converted = convert_corpus_fixture_to_latin("reference/type/intervallum/stepped-value.fab");
     assert!(converted.contains("intervallum<numerus, 2> evens"));
 }
 
@@ -214,7 +214,7 @@ fn convert_corpus_fixture_to_latin(relative: &str) -> String {
 
 #[test]
 fn convert_resolves_imports_in_corpus_fixture() {
-    let fixture = exempla("importa/default-minimal.fab");
+    let fixture = exempla("reference/keyword/importa/default-minimal.fab");
     let mut child = Command::new(faber_binary())
         .args(["convert", "--to", "la", "--stdout"])
         .arg(&fixture)
@@ -316,7 +316,7 @@ fn convert_thai_localizes_surface() {
 
 #[test]
 fn convert_la_emits_latin_surface() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
 
     let locale_output = run_faber_convert_stdout_with_args(&[
         "convert",
@@ -896,7 +896,7 @@ fn convert_localizes() {
 
 #[test]
 fn convert_check_passes_on_braced_futura_exempla() {
-    let path = exempla("annotation-sugar/futura-braced.fab");
+    let path = exempla("reference/annotation/futura/futura-braced.fab");
     let mut child = Command::new(faber_binary())
         .args([
             "convert",

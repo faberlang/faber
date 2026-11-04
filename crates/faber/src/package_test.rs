@@ -2355,14 +2355,14 @@ main {
 #[test]
 #[ignore = "assembles the emitted package IR with an external llvm-as; manual verifier proof"]
 fn package_mir_json_corpus_emits_verifier_valid_llvm() {
-    assert_package_corpus_llvm_smoke("json/json.fab", "package-json-corpus");
+    assert_package_corpus_llvm_smoke("reference/type/json/json.fab", "package-json-corpus");
 }
 
 #[cfg(feature = "mir-llvm")]
 #[test]
 #[ignore = "assembles the emitted package IR with an external llvm-as; manual verifier proof"]
 fn package_mir_stage4b_instans_emits_verifier_valid_llvm() {
-    assert_package_corpus_llvm_smoke("instans/instans.fab", "package-stage4b-instans");
+    assert_package_corpus_llvm_smoke("reference/keyword/instans/instans.fab", "package-stage4b-instans");
 }
 
 #[cfg(feature = "mir-llvm")]

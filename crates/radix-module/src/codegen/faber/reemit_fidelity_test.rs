@@ -607,10 +607,10 @@ fn optional_union_over_function_alias_keeps_the_alias_spelling() {
 #[test]
 fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
     let repros = [
-        "optionalis/optional-call-flatten.fab",
-        "optionalis/optional-call-mut.fab",
-        "optionalis/optional-call-order.fab",
-        "lista/find-optional-element.fab",
+        "reference/operator-group/question-paren/optional-call-flatten.fab",
+        "reference/operator-group/question-paren/optional-call-mut.fab",
+        "reference/operator-group/question-paren/optional-call-order.fab",
+        "reference/concept/reperta-over-optional-elements/find-optional-element.fab",
     ];
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     // Mirror the roundtrip lane: a default session for the authored source, a

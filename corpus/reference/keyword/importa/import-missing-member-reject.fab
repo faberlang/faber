@@ -1,6 +1,6 @@
 +++
 term = "importa"
-kind = "reject"
+kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "wildcard_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "package"
 summary = "A wildcard alias reaches only the members its module exports; calling a member the module never exports is a typecheck reject."

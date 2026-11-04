@@ -9,8 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const CASE: &str = "lista/methodi-reperta.fab";
-const CASE_ID: &str = "corpus/reference/concept/reperta/methodi-reperta.fab";
+const CASE: &str = "concept/reperta/methodi-reperta.fab";
+const CASE_ID: &str = "corpus/concept/reperta/methodi-reperta.fab";
 
 fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -70,7 +70,7 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["run", "--target", "runner"])
-            .arg(root.join("corpus").join(CASE))
+            .arg(root.join("corpus").join("reference").join(CASE))
             .current_dir(&root),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
@@ -119,7 +119,7 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     assert!(ts.status.success(), "TS execution failed: {ts:?}");
     assert!(ts.stderr.is_empty(), "TS stderr: {ts:?}");
     let expected = radix::module::driver::stream_section_text(
-        &fs::read_to_string(root.join("corpus").join(CASE)).expect("read corpus case"),
+        &fs::read_to_string(root.join("corpus").join("reference").join(CASE)).expect("read corpus case"),
         radix::module::driver::SectionStream::Stdout,
     )
     .expect("the corpus case carries a +++ stdout section")

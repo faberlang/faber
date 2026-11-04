@@ -68,7 +68,7 @@ pub(crate) fn code_only(code: &str) -> String {
 
 #[test]
 fn format_canonical_output_reparses_without_errors() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);
     let body = radix::module::driver::split_frontmatter(&formatted)
         .expect("split")
@@ -79,7 +79,7 @@ fn format_canonical_output_reparses_without_errors() {
 
 #[test]
 fn format_canonical_path_preserves_salve_munde_comments() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);
     assert!(
         formatted.contains("# incipit — canonical hello-world entry point"),
@@ -287,7 +287,7 @@ fn format_canonical_pipeline_preserves_and_reparses_comment_fixture() {
 
 #[test]
 fn format_test_gate_matches_reemit_pipeline_for_salve() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let source = fs::read_to_string(&path).expect("read");
     let name = path.display().to_string();
     let session = format_session(&path, None, &source).expect("session");
@@ -806,7 +806,7 @@ fn format_legacy_format_table_fails_as_unknown_table() {
 
 #[test]
 fn format_check_compare_keeps_frontmatter_in_baseline() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let compare = source_for_compare(&path, &raw);
     assert!(
@@ -817,7 +817,7 @@ fn format_check_compare_keeps_frontmatter_in_baseline() {
 
 #[test]
 fn format_write_reprepends_exact_frontmatter_slice() {
-    let path = exempla("incipit/salve-munde.fab");
+    let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let formatted = canonical_cli_pipeline(&path);
     let split = radix::module::driver::split_frontmatter(&raw).expect("split frontmatter");

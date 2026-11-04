@@ -1,6 +1,6 @@
 +++
 term = "importa"
-kind = "reject"
+kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "block_stmt", "call_expr", "call_suffix", "member_suffix", "argument_list", "expression", "nota_stmt"]
 category = "package"
 summary = "An unmarked top-level member of an imported module is module-private."
