@@ -354,22 +354,25 @@ merges those rows into the consumer reader pack when the library is imported.
 ### Annotation spelling is sealed too
 
 Annotation names are reader-surface spellings, not a locale-neutral escape hatch.
-Use the registered annotation value from the selected pack. For example, an
-English device source uses `@ kernel`; copying the Latin identity `@ nucleum`
-into that file is rejected with `PARSE018:wrong_locale_annotation` by the live
-binary. The same rule applies to annotation modifiers such as the shared-field
-surface (`@ shared` in the English `commune` exemplar). Resolve the file locale
+Use the registered annotation value from the selected pack. New English device
+source uses the `kernel name(...) { … }` declaration head (la `nucleum`,
+zh-Hans `内核`); the accepted legacy annotation is `@ kernel`. Copying the Latin
+legacy annotation `@ nucleum` into an English file is rejected with
+`PARSE018:wrong_locale_annotation` by the live binary. The same rule applies to
+annotation modifiers such as the shared-field surface (`@ shared` in the
+English `commune` exemplar). Resolve the file locale
 before deciding whether an annotation is legal, and do not infer the source
 locale from the diagnostic language.
 
-Probes against the live binary: an `en` `@ kernel` is accepted by the parser and
-the Latin `@ nucleum` is `PARSE018:wrong_locale_annotation`; a `zh-Hans`
+Recorded probes of the legacy annotation form against the live binary: an `en`
+`@ kernel` is accepted by the parser and the Latin `@ nucleum` is
+`PARSE018:wrong_locale_annotation`; a `zh-Hans`
 `@ nucleum` is the same `PARSE018` and `@ 内核` is accepted; in `la` the English
 `@ kernel` is not a wrong-locale case but `SEM018:annotatio_unknown_contract`
 (an unregistered annotation name). The shared-field annotation is `@ shared` in
 `en`; every other pack spells it `@ commune`.
 
-Closures have no signature-modifier slot: do not put `kernel`, `nucleum` or `libera` after closure parameters (it is a parse error). A closure inside a kernel needs no modifier; kernel legality comes from the enclosing `@ kernel` (la `@ nucleum`) declaration and the kernel checker. Annotation spellings stay locale-sealed as above.
+Closures have no signature-modifier slot: do not put `kernel`, `nucleum` or `libera` after closure parameters (it is a parse error). A closure inside a kernel needs no modifier; kernel legality comes from the enclosing `kernel` (la `nucleum`) declaration and the kernel checker. The legacy `@ kernel fn` / `@ nucleum functio` heads remain accepted and ordinary formatting preserves them; only explicit normalization (`--normalize-kernel-heads`) may rewrite them to the keyword head. Annotation spellings stay locale-sealed as above.
 
 ### `[diagnostics.*]`
 

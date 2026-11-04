@@ -544,9 +544,9 @@ The closure-signature modifier (`closure_modifier ::= 'libera' | 'nucleum'` in t
 was removed outright (the
 grammar rows left the EBNF). Closures carry no
 modifier slot. Closures inside kernels are legal with no modifier;
-kernel-ness is owned by the `@ kernel` (la `@ nucleum`) declaration annotations
-plus the check-time kernel legality pass. Kernel examples live in the kernel
-sections of `references/idioms.md`.
+kernel-ness is owned by the `kernel` (la `nucleum`) declaration head (or its
+accepted legacy annotation) plus the check-time kernel legality pass. Kernel
+examples live in the kernel sections of `references/idioms.md`.
 
 ## Async and Streams
 
@@ -650,6 +650,45 @@ Canonical tour: `corpus/reference/annotation/cli/cli.fab`.
 Rust owns the full application CLI framework; other targets carry at most a fail-closed root-scalar subset —
 see `faber targets` before promising another target runs a CLI program.
 
+## Kernel declarations
+
+The canonical head is `kernel` (la `nucleum`), replacing `fn` for a kernel:
+
+```text
+kernel name<T>(params) [relaxed|unsafe|fragment] [→ ret] [⇥ err] { … }
+```
+
+Here brackets denote optional clauses, not source tokens. The mode follows the
+parameter list and any function modifiers, before the optional return/error
+clauses; the body is required. Use at most one of `relaxed`, `unsafe` or
+`fragment` (la `laxus`, `intutus`, `fragment`). Other annotations still precede
+the head:
+
+```fab
+@ public
+kernel scale(f32 x) → f32 {
+    return x * 2.0
+}
+```
+
+`kernel` is claimed contextually only before a declaration-name/header shape;
+ordinary identifier uses and `kernel(...)` calls are not reserved. There is no
+`fn name(...) kernel` post-signature form. A kernel stays a function internally,
+with the existing kernel flag, fragment/tier and ordinary function parameters;
+the head adds no HIR family, launch form or capability. `@ conversion` must
+accept the kernel head or refuse it by name.
+
+- **Tiers:** `kernel name(...) { … }` is the default tier (IEEE-correct float math, every unproven index check kept), `kernel name(...) relaxed { … }` adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation, and `kernel name(...) unsafe { … }` includes `relaxed` and permits dropping unproven index checks (out-of-range is undefined behaviour). la `nucleum name(...)`, `nucleum name(...) laxus`, `nucleum name(...) intutus`. One ordered choice, never both tier words (`PARSE018 duplicate_nucleum_tier`); an unknown word is `unknown_nucleum_tier`, a tier on a fragment is `nucleum_tier_on_fragment`, on anything but a kernel function `nucleum_tier_non_kernel`. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier (they only lower a tier; no environment variable). Exemplars `corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab` still use accepted legacy annotations; tier contract: `docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`.
+- **Fragments:** `kernel helper(...) fragment { … }` (la `nucleum helper(...) fragment`) is a device-composition helper, not a dispatch entry or graphics `@ fragment`. It takes the tier of the entry that composes it and cannot also declare a tier.
+- **Kernel contracts in 1.17:** the tiers state permissions, not that every backend implements each one: Metal selects precise or fast math from the tier; CUDA does not yet select math by tier, so `--safe` is no precise-math guarantee there, and `unsafe` does not yet remove unproven index checks. Explicit source checks stay and integer and decimal results stay exact. **Kernel numeric widths:** `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel values (`nucleum_wide_integer` and `nucleum_d64` are retired); Metal carries wide integer lanes and decimals (stores round half-even to eight fractional digits; overflow and division by zero are device faults); unsupported operations or devices refuse by name; `f64` stays forbidden. A host-free kernel may declare `⇥ string`; another error type is `SEM008 nucleum_typed_error_channel`.
+
+**Accepted legacy form:** `@ kernel` followed by `fn` (la `@ nucleum` followed
+by `functio`) remains accepted, including tier and fragment annotations. Ordinary
+formatting preserves it; only explicit format/convert normalization
+(`--normalize-kernel-heads`) may rewrite it to the keyword head. A declaration
+carrying both the kernel annotation and the keyword head is a named error, never
+a silent merge.
+
 ## Annotations (general)
 
 Common annotations include:
@@ -660,8 +699,7 @@ Common annotations include:
 - compiler/runtime metadata: `@ radix lane "air" | "mir" | "hir-direct"`, `@ radix typus ...`, `@ rename ...` (la `@ verte ...`)
 - contracts/data: `@ annotation { target = fn }` (la `@ annotatio`), application `@ Contract { field = value }`, `@ json`, `@ json { name = "wire" }`
 - testing: `test "name" skip "why" | only | tag "x" | timeout N | bench | repeat N | flaky N | todo "why" | expect_failure { … }` are `test`/`describe` modifiers, not annotations (la `proba "name" omitte "why" | solum | tag "x" | temporis N | metior | repete N | fragilis N | futurum "why" | erratur { … }`, `probandum`); `expect_failure` expects a failure captured from the body (such as an assertion failure or runtime fault), not an error-channel escape; clean completion fails, while timeout, step-budget exhaustion and blocked/capability outcomes are not expected body failures
-- compute: `@ kernel` on device kernels, with an optional tier word: `@ kernel` (default tier: IEEE-correct float math, every unproven index check kept), `@ kernel relaxed` (adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero, float reassociation) and `@ kernel unsafe` (includes `relaxed` and drops the index checks the compiler cannot prove; an out-of-range access is undefined behaviour); la `@ nucleum`, `@ nucleum laxus`, `@ nucleum intutus` (provisional). One ordered choice, never both words (`PARSE018 duplicate_nucleum_tier`); an unknown word is `unknown_nucleum_tier`, a tier on a `fragment` is `nucleum_tier_on_fragment`, on anything but a kernel function `nucleum_tier_non_kernel`; the braced form carries `fragment` only. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier (they only lower a tier; no environment variable). Exemplars `corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab`; ruling `docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`
-- kernel contracts in 1.17: the tiers state permissions, not that every backend implements each one: Metal selects precise or fast math from the tier; CUDA does not yet select math by tier, so `--safe` is no precise-math guarantee there, and `unsafe` does not yet remove unproven index checks. Explicit source checks stay and integer and decimal results stay exact. **Kernel numeric widths:** `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel values (`nucleum_wide_integer` and `nucleum_d64` are retired); Metal carries wide integer lanes and decimals (stores round half-even to eight fractional digits; overflow and division by zero are device faults); unsupported operations or devices refuse by name; `f64` stays forbidden. A host-free kernel may declare `⇥ string`; another error type is `SEM008 nucleum_typed_error_channel`.
+- legacy compute annotations: `@ kernel fn`, `@ kernel relaxed fn`, `@ kernel unsafe fn` and `@ kernel fragment fn` (la `@ nucleum` with `functio`, tiers `laxus` / `intutus`) stay accepted; these snippets abbreviate the annotation followed by a function declaration. The braced form carries `fragment` only. Prefer the [kernel declaration head](#kernel-declarations) for new code; ordinary formatting does not normalize legacy heads.
 - availability: `@ unstable [TARGET] ["reason"]` (la `@ nondum`) marks a declaration planned but unavailable; with no `TARGET` it is unavailable on every target. A top-level `fn` or a `class` method marked this way may omit its block (`nondum_functio_decl`, `nondum_method_decl`); a signature-only `fn` or method without it is `PARSE012 function_body_absent`. The function or method may be declared and exported, but any use (call, call through an imported namespace or name, or taken as a value; for a method, a call through an instance, `self`, or an imported class) is `SEM017 nondum_function_for_target` (interface methods: `nondum_method_for_target`). Corpus: `corpus/reference/annotation/nondum/nondum-function.fab`, `nondum-method.fab`, `nondum.fab`
 
 Do not add `@ externa` or `@ subsidia` to current Norma/Triga/Gradus/Tela source.
@@ -676,7 +714,7 @@ corresponding idiom entry for:
 - shared union fields (`@ shared`, la `@ commune`)
 - generic class and explicit call-site application, including the newly landed
   `size` (la `magnitudo`) kind
-- kernel fragments (`@ kernel fragment`, la `@ nucleum fragment`) versus
+- kernel fragments (`kernel helper(...) fragment`, la `nucleum helper(...) fragment`) versus
   graphics `@ fragment`
 - tagged-union `variant` construction and `case` payload binding
 - recoverable `require`
