@@ -10,7 +10,8 @@
 //! Inputs are complete UTF-8 documents and optional filesystem context. Successful helpers return
 //! complete documents ready for comparison/write/stdout, not just emitted bodies. The compiler
 //! driver keeps HIR, presentation, and semantic arenas coherent internally; this layer never
-//! recombines them. Formatting keeps the raw frontmatter prefix; conversion updates its locale to
+//! recombines them. Formatting keeps the raw frontmatter prefix — re-labelling a legacy bare
+//! `+++` pair only when stream sections follow it; conversion updates its locale to
 //! match the output surface. Changed width wrapping is accepted only if another re-emission
 //! produces the same canonical body. This equality check is the implemented guard, not a general
 //! proof of semantic equivalence for arbitrary text.
@@ -730,9 +731,12 @@ fn source_locale_id(session: &Session) -> &str {
 /// Splice a canonical program into the original document, keeping every other section's bytes.
 ///
 /// The raw bytes before the program (header, earlier sections, the `+++ faber` line) and after it
-/// (later sections) are kept exactly and in order; the formatter never reorders sections. Unmarked
-/// input returns only the normalized body. This function never writes despite its name. Callers
-/// must supply a body emitted from this document, not section-inclusive output.
+/// (later sections) are kept exactly and in order; the formatter never reorders sections. One
+/// exception, from the corpus layout ruling (2026-11-04): a legacy bare `+++` … `+++` header is
+/// re-labelled `+++ toml` … `+++ faber` when the document also carries stream sections, because
+/// the bare pair is only for header-only files. Unmarked input returns only the normalized body.
+/// This function never writes despite its name. Callers must supply a body emitted from this
+/// document, not section-inclusive output.
 /// Empty/newline-only bodies normalize to empty; nonempty bodies end with exactly one `\n`.
 /// This normalizes LF bytes only: trailing spaces and CR bytes remain part of the body.
 ///
@@ -752,7 +756,8 @@ pub(super) fn formatted_source_for_write(
     // bytes from raw, rather than serializing parsed sections, preserves markers and line endings.
     let body_start = split.body_byte_offset as usize;
     let body_end = body_start + split.body.len();
-    let (prefix, suffix) = (&raw[..body_start], &raw[body_end..]);
+    let prefix = relabel_legacy_header_prefix(&raw[..body_start], split.frontmatter_text, !split.sections.is_empty());
+    let suffix = &raw[body_end..];
     // WHY: blank lines between sections are free, so a program followed by a section is
     // normalized to end with exactly one blank line before the next marker.
     let separator = if suffix.is_empty() || body.is_empty() {
@@ -761,6 +766,61 @@ pub(super) fn formatted_source_for_write(
         "\n"
     };
     Ok(format!("{prefix}{body}{separator}{suffix}"))
+}
+
+/// Re-label a legacy bare `+++` … `+++` header pair as `+++ toml` … `+++ faber`
+/// when the document carries other sections.
+///
+/// Layout ruling 5 of the corpus-extraction handoff (2026-11-04): the bare pair
+/// is the header form of header-only files, so a header that precedes stream
+/// sections gets the labelled markers. Only the two marker words change: the
+/// header's TOML bytes, its line endings (LF or CRLF), and everything after the
+/// prefix are preserved exactly. Any other shape — a labelled `+++ toml`
+/// header, a code-first file, or a legacy pair in a header-only document —
+/// returns the prefix unchanged, and the TOML region is cross-checked against
+/// the splitter's own slice so a mismatch keeps the original bytes. The
+/// rewritten document re-splits as a labelled header, so the rewrite happens at
+/// most once per file (idempotent).
+fn relabel_legacy_header_prefix(
+    prefix: &str,
+    frontmatter_text: Option<&str>,
+    has_sections: bool,
+) -> String {
+    if !has_sections {
+        return prefix.to_owned();
+    }
+    let Some(toml) = frontmatter_text else {
+        return prefix.to_owned();
+    };
+    // The legacy opener is exactly `+++` on line 1; a labelled header starts `+++ toml`.
+    let opener_ending = if prefix.starts_with("+++\r\n") {
+        "\r\n"
+    } else if prefix.starts_with("+++\n") {
+        "\n"
+    } else {
+        return prefix.to_owned();
+    };
+    // The closing bare `+++` is the prefix's final line: the program starts right
+    // after it, so a document with sections always ends the prefix with a line break.
+    let close_ending = if prefix.ends_with("\r\n") {
+        "\r\n"
+    } else if prefix.ends_with('\n') {
+        "\n"
+    } else {
+        return prefix.to_owned();
+    };
+    let toml_start = 3 + opener_ending.len();
+    let close_start = prefix.len() - close_ending.len() - 3;
+    if close_start < toml_start || prefix.get(toml_start..close_start) != Some(toml) {
+        return prefix.to_owned();
+    }
+    let mut rewritten = String::with_capacity(prefix.len() + 6);
+    rewritten.push_str("+++ toml");
+    rewritten.push_str(opener_ending);
+    rewritten.push_str(toml);
+    rewritten.push_str("+++ faber");
+    rewritten.push_str(close_ending);
+    rewritten
 }
 
 /// Reconstruct converted text with a locale matching its target body surface, without writing it.

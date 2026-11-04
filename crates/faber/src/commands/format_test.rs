@@ -927,9 +927,17 @@ fn formatted_source_for_write_keeps_sections_after_code_first_and_legacy_program
         "main {\n    print 4\n}\n\n+++ text stdout\n4\n"
     );
     let legacy = "+++\nlocale = \"en\"\n+++\nmain {}\n+++ text stdout\n\n";
+    // The bare pair is header-only form (layout ruling 5, 2026-11-04): with a
+    // stream section present the wrapper is re-labelled, TOML bytes unchanged.
     assert_eq!(
         formatted_source_for_write(path, legacy, "main {}\n").expect("format"),
-        "+++\nlocale = \"en\"\n+++\nmain {}\n\n+++ text stdout\n\n"
+        "+++ toml\nlocale = \"en\"\n+++ faber\nmain {}\n\n+++ text stdout\n\n"
+    );
+    // A legacy header in a header-only document keeps the bare pair.
+    let legacy_only = "+++\nlocale = \"en\"\n+++\nmain {}\n";
+    assert_eq!(
+        formatted_source_for_write(path, legacy_only, "main {}\n").expect("format"),
+        "+++\nlocale = \"en\"\n+++\nmain {}\n"
     );
 }
 
