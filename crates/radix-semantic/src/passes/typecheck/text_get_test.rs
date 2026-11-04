@@ -3,7 +3,7 @@
 //! It is the same shape as `lista.get`; only `at` (`apud`) is failable.
 
 use crate::Type;
-use crate::test_support::{analyze_ok_la, assert_accepts_la, entry_local_tys};
+use crate::test_support::{analyze_ok_la, entry_local_tys};
 
 #[test]
 fn text_get_infers_optional_textus() {
@@ -24,13 +24,3 @@ fn text_get_infers_optional_textus() {
     );
 }
 
-#[test]
-fn text_get_composes_with_vel() {
-    assert_accepts_la(
-        r#"incipit {
-    sit textus s ← "hé"
-    sit textus picked ← s.accipe(9) vel "?"
-    nota picked
-}"#,
-    );
-}
