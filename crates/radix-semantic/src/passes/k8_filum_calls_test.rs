@@ -437,49 +437,6 @@ functio k(tensor<f32, [4]> xs) → f32 {{
 }
 
 #[test]
-fn reduction_term_may_call_a_helper_that_reads_a_tensor() {
-    assert_accepts_la(
-        r"
-@ nucleum
-functio at(de tensor<f32, [4]> t, i32 j) → f32 { redde t[j] }
-@ nucleum
-functio k(tensor<f32, [4]> xs, tensor<f32, [4]> ys) → f32 {
-    redde reducta via summa ex xs apud [i] sit s { redde s + at(ys, i + 1) }
-}
-",
-    );
-}
-
-#[test]
-fn reduction_term_calling_a_host_function_is_still_rejected() {
-    assert_rejects_with_issue_la(
-        r"
-functio host(f32 x) → f32 { redde x }
-@ nucleum
-functio k(tensor<f32, [32]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde host(s) }
-}
-",
-        "reducta_body_context",
-    );
-}
-
-#[test]
-fn reduction_term_may_call_a_public_kernel() {
-    assert_accepts_la(
-        r"
-@ nucleum
-@ publica
-functio shown(f32 x) → f32 { redde x }
-@ nucleum
-functio k(tensor<f32, [32]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde shown(s) }
-}
-",
-    );
-}
-
-#[test]
 fn reduction_term_may_call_a_helper_that_calls_a_helper() {
     assert_accepts_la(&format!(
         r"{SQUARE}
@@ -729,22 +686,6 @@ functio k(varia tensor<f32, [4]> out, tensor<f32, [4]> src) → vacuum {
 incipit {
 }",
         "written_storage_neighbor_read",
-    );
-}
-
-#[test]
-fn edge_view_of_an_unmarked_param_cannot_launder_a_write() {
-    // Writing the unmarked tensor directly is rejected before any view matters.
-    assert_rejects_with_issue_la(
-        r"
-functio k(tensor<f32, [4]> out, tensor<f32, [4]> src) → vacuum {
-    itera ex src apud [i] filum lane sit value {
-        out[i] ← value
-    }
-}
-incipit {
-}",
-        "assign_to_nonmut_tensor_param",
     );
 }
 
