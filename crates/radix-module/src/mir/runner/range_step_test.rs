@@ -16,13 +16,6 @@ fn program(body: &str) -> String {
     format!("+++\nlocale = \"en\"\n+++\nmain {{\n{body}\n}}\n")
 }
 
-fn run_lines(name: &str, body: &str) -> Vec<String> {
-    let mut host = BufferHost::default();
-    run_source(&session(), name, &program(body), &mut host)
-        .unwrap_or_else(|error| panic!("{name} should run on the MIR runner: {error:?}"));
-    host.stdout_lines
-}
-
 fn issues(name: &str, body: &str) -> Vec<String> {
     let mut host = BufferHost::default();
     match run_source(&session(), name, &program(body), &mut host) {

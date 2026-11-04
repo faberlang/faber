@@ -22,16 +22,6 @@ fn dump(source: &str) -> String {
     dump_analyzed_unit(analyzed.application_view()).expect("MIR lowering succeeds")
 }
 
-fn run(source: &str) -> Vec<String> {
-    let mut host = BufferHost::default();
-    match run_source(&session(), "test.fab", source, &mut host) {
-        Ok(()) => host.stdout_lines,
-        Err(RunSourceError::Frontend(errors)) => panic!("frontend errors: {errors:?}"),
-        Err(RunSourceError::Mir(errors)) => panic!("MIR errors: {errors:?}"),
-        Err(RunSourceError::Stepper(errors)) => panic!("runner errors: {errors:?}"),
-    }
-}
-
 #[test]
 fn literal_width_methods_leave_no_deferred_op_in_the_program() {
     for width in 2..=4 {

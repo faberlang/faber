@@ -25,10 +25,6 @@ fn run_program(name: &str, source: &str) -> Vec<String> {
     host.stdout_lines
 }
 
-fn run_lines(name: &str, body: &str) -> Vec<String> {
-    run_program(name, &program(body))
-}
-
 /// The operator form dies at capacity: the run stops on the failed write and
 /// nothing after it runs. The method form in the twin test below reports the
 /// same overflow through the declared error channel instead.

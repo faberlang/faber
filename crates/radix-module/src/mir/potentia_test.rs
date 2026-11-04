@@ -32,13 +32,3 @@ fn integer_potentia_runner_handles_negative_base_and_zero_exponent() {
     }
 }
 
-fn run_lines(name: &str, source: &str) -> Vec<String> {
-    let mut host = BufferHost::default();
-    match run_source(&session(), name, source, &mut host) {
-        Ok(()) => host.stdout_lines,
-        Err(RunSourceError::Frontend(errors)) => panic!("fixture frontend errors: {errors:?}"),
-        Err(RunSourceError::Mir(errors)) => panic!("fixture MIR errors: {errors:?}"),
-        Err(RunSourceError::Stepper(errors)) => panic!("fixture runner errors: {errors:?}"),
-    }
-}
-

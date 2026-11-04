@@ -27,12 +27,6 @@ fn run_fixture_source(source: &str, host: &mut BufferHost) -> Result<(), Vec<Run
     })
 }
 
-fn run_lines(source: &str) -> Vec<String> {
-    let mut host = BufferHost::default();
-    run_fixture_source(source, &mut host).expect("runner runs saturating fixture");
-    host.stdout_lines
-}
-
 #[test]
 fn saturating_division_by_zero_is_an_integer_division_failure() {
     for body in ["nota level / zero", "nota level % zero", "nota level + 1 / zero"] {

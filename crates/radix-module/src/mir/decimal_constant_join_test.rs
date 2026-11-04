@@ -20,10 +20,6 @@ fn run(source: &str) -> Vec<String> {
     }
 }
 
-fn main_body(body: &str) -> Vec<String> {
-    run(&format!("incipit {{\nvaria d64 d ← 4.2\n{body}\n}}\n"))
-}
-
 #[test]
 fn decimal_constant_arithmetic_fills_a_d64_slot() {
     assert_eq!(run("incipit {\nsit d64 e ← 0.1 + 0.2\nnota e\n}\n"), ["0.3"]);
