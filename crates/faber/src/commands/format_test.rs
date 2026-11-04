@@ -942,6 +942,23 @@ fn formatted_source_for_write_keeps_sections_after_code_first_and_legacy_program
 }
 
 #[test]
+fn formatted_source_for_write_round_trips_an_empty_section_before_the_program() {
+    // An empty text section is an oracle (exactly-empty output, operator decision
+    // 2026-11-04), so formatting must keep it an empty section: the marker stays
+    // and the body stays empty — neither dropped nor filled.
+    let path = Path::new("test.fab");
+    let raw =
+        "+++ toml\nlocale = \"la\"\n\n+++ text stdout\n\n+++ text stderr\n\n+++ faber\nincipit {\n}\n";
+    let result = formatted_source_for_write(path, raw, "incipit {\n}\n").expect("format");
+    assert_eq!(result, raw);
+    // A second pass is a fixed point.
+    assert_eq!(
+        formatted_source_for_write(path, &result, "incipit {\n}\n").expect("reformat"),
+        result
+    );
+}
+
+#[test]
 fn converted_source_for_write_adds_a_labelled_header_to_a_sections_first_file() {
     let path = Path::new("test.fab");
     let raw = "+++ text stdout\nverum\n+++ faber\nincipit {}\n";
