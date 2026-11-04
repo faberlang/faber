@@ -503,8 +503,11 @@ fn a_single_file_case_header_carries_the_case_options() {
 
 #[test]
 fn the_rest_of_the_header_is_ignored_and_an_unknown_case_key_is_refused() {
-    let ignored =
-        "+++ toml\ncategory = \"c\"\nkind = \"k\"\nexplains = [\"a\"]\n+++ faber\nmain {\n}\n";
+    // The corpus/compiler half of the header — including a reject exemplum's
+    // `diagnostics` oracle (folded there from its `.expected` sidecar) — is not
+    // case schema; only the `[case]` table is.
+    let ignored = "+++ toml\ncategory = \"c\"\nkind = \"k\"\nexplains = [\"a\"]\n\
+diagnostics = [\"SEM010:axis_reduction_out_of_range\"]\n+++ faber\nmain {\n}\n";
     assert!(load_source(ignored, "runner").is_ok());
 
     let unknown = "+++ toml\n[case]\ncatagory = \"typo\"\n+++ faber\nmain {\n}\n";

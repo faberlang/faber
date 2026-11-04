@@ -9,6 +9,7 @@ use radix::module::driver::faber_format::test_gate::{
     canonical_format_once_with_session,
 };
 use radix::module::driver::reemit_faber;
+use radix::module::driver::split_frontmatter;
 use radix::module::locale::LocalePack;
 use std::fs;
 use std::io::{Read, Write};
@@ -900,6 +901,43 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
         result,
         "+++\nterm = \"test\"\n+++\nincipit {\n    nota \"ok\"\n}\n"
     );
+}
+
+/// Every in-tree corpus reject exemplum whose header carries a `diagnostics = [...]`
+/// oracle (folded there from its `.expected` sidecar, 2026-11-04) keeps that key
+/// byte-identical through the write splice; their programs are designed to be
+/// refused by analysis, so the splice — not a full format run — is the proof.
+#[test]
+fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
+    let mut files = Vec::new();
+    collect_fab_files(&exempla("."), &mut files);
+    files.sort();
+    let mut checked = 0;
+    for path in files {
+        let raw = fs::read_to_string(&path).expect("read exemplum");
+        let split = split_frontmatter(&raw).expect("splits");
+        let Some(header) = split.frontmatter_text else { continue };
+        if !header.contains("\ndiagnostics = [") && !header.starts_with("diagnostics = [") {
+            continue;
+        }
+        let spliced = formatted_source_for_write(&path, &raw, split.body)
+            .expect("splice keeps the document");
+        assert_eq!(spliced, raw, "header would change: {}", path.display());
+        checked += 1;
+    }
+    assert!(checked >= 48, "expected the folded reject exempla, found {checked}");
+}
+
+fn collect_fab_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("read corpus directory") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_fab_files(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("fab") {
+            out.push(path);
+        }
+    }
 }
 
 #[test]

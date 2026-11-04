@@ -95,7 +95,7 @@ main {
 4
 ```
 
-Tooling reads known header metadata such as `group`, `sectio`, `[probanda]`, and package keys consumed by `faber`.
+Tooling reads known header metadata such as `group`, `sectio`, `[probanda]`, and package keys consumed by `faber`. A reject exemplum keeps its oracle in the header as `diagnostics = ["CODE:issue", …]` (the stable identities `faber check` must draw; `scripta/grammar-reject-harness.py` enforces it, and a `kind = "reject"` file without the key fails `scripta/check-corpus-expected`).
 
 Line-start `§` file directives were removed. Inside quoted strings, `§` remains the string-template hole.
 
