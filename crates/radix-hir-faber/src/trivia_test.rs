@@ -1593,3 +1593,73 @@ fn recorded_in_place_numeric_twin_prints_the_method_call() {
 fn unrecorded_assignment_stays_an_assignment() {
     assert_eq!(render_in_place_twin(false, false), "1 ← 1 + 2");
 }
+
+// ── write_leading_trivia: blank-line runs before comments ─────────────────
+
+/// Render one trivia slice through the shared leading-trivia writer.
+fn render_leading_trivia(trivia: &[HirTrivia], interner: &Interner) -> String {
+    let mut writer = radix_codegen_shared::CodeWriter::new();
+    crate::trivia::write_leading_trivia(trivia, interner, &mut writer);
+    writer.finish()
+}
+
+#[test]
+fn blank_line_runs_before_a_comment_collapse_to_one() {
+    let mut interner = Interner::new();
+    // Boundary newline, then three authored blank lines, then a comment.
+    let trivia = vec![
+        newline(),
+        newline(),
+        newline(),
+        newline(),
+        comment(&mut interner, " after a run"),
+        newline(),
+    ];
+    assert_eq!(
+        render_leading_trivia(&trivia, &interner),
+        "\n# after a run\n"
+    );
+}
+
+#[test]
+fn a_single_blank_before_a_comment_and_none_at_all_are_kept() {
+    let mut interner = Interner::new();
+    let one = vec![newline(), newline(), comment(&mut interner, " one"), newline()];
+    assert_eq!(render_leading_trivia(&one, &interner), "\n# one\n");
+    let none = vec![newline(), comment(&mut interner, " none"), newline()];
+    assert_eq!(render_leading_trivia(&none, &interner), "# none\n");
+}
+
+#[test]
+fn a_run_between_two_comments_collapses_to_one_blank() {
+    let mut interner = Interner::new();
+    let trivia = vec![
+        newline(),
+        comment(&mut interner, " first"),
+        newline(),
+        newline(),
+        newline(),
+        comment(&mut interner, " second"),
+        newline(),
+    ];
+    assert_eq!(
+        render_leading_trivia(&trivia, &interner),
+        "# first\n\n# second\n"
+    );
+}
+
+#[test]
+fn blank_lines_after_the_final_comment_stay_as_written() {
+    let mut interner = Interner::new();
+    let trivia = vec![
+        newline(),
+        comment(&mut interner, " last"),
+        newline(),
+        newline(),
+        newline(),
+    ];
+    assert_eq!(
+        render_leading_trivia(&trivia, &interner),
+        "# last\n\n\n"
+    );
+}

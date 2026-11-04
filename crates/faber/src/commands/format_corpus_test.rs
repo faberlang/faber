@@ -485,7 +485,10 @@ fn format_width_60_roundtrips_format_corpus() {
                 .as_ref()
                 .expect("format corpus session locale pack");
             let split = radix::module::driver::split_frontmatter(&wrapped).expect("frontmatter");
-            let wrapped_body = &wrapped[split.body_byte_offset as usize..];
+            // The program body ends at the next section marker, not at EOF: a
+            // sectioned fixture's `+++ text …` lines are not Faber source.
+            let body_start = split.body_byte_offset as usize;
+            let wrapped_body = &wrapped[body_start..body_start + split.body.len()];
             if let Err(detail) = lex_parse_with_pack(wrapped_body, Some(pack)) {
                 failures.push(format!(
                     "{stem}@{columns}: wrapped body must re-parse: {detail}"

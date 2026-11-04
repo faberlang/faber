@@ -152,6 +152,20 @@ impl TriviaIndex {
             .is_some_and(|anchor| self.blank_before.contains(anchor))
     }
 
+    /// Whether the author left a blank line before this definition member (genus field,
+    /// method, or enum variant), with no comment in between.
+    ///
+    /// The same authored fact as [`Self::has_blank_line_before`], read through the
+    /// definition-owner map instead of the statement map: comment-bearing runs report
+    /// `false` because [`write_leading_trivia`] owns their blank lines, and the caller
+    /// decides whether a blank line belongs at this member boundary at all.
+    #[must_use]
+    pub fn has_blank_line_before_def(&self, def_id: DefId) -> bool {
+        self.by_def
+            .get(&def_id)
+            .is_some_and(|anchor| self.blank_before.contains(anchor))
+    }
+
     /// Borrow leading comments for a semantic definition such as a genus/implendum member.
     ///
     /// Returns `None` for an unmapped definition or an anchor with no indexed comments.
@@ -271,9 +285,12 @@ pub fn without_following_annotation(trivia: &[HirTrivia]) -> &[HirTrivia] {
 ///
 /// Every render slot is preceded by the emitter's own statement/construct
 /// newline, so the first stored boundary `Newline` would double the line break
-/// and is dropped. Remaining newlines are intentional blank lines. A comment's
-/// own terminating newline is written with the comment and absorbed, so a
-/// following stored `Newline` does not add a second line break.
+/// and is dropped. Remaining newlines are intentional blank lines. A run of
+/// them before a comment collapses to one blank line, matching the statement
+/// blank-line convention; blank lines after the final comment (before the
+/// owning construct) are reproduced as written. A comment's own terminating
+/// newline is written with the comment and absorbed, so a following stored
+/// `Newline` does not add a second line break.
 ///
 /// `CommentLine` payloads exclude the `#` prefix and must use `interner` from the same source
 /// analysis. The writer adds `#` and a terminating newline at its current indentation. Pending
@@ -296,7 +313,8 @@ pub fn write_leading_trivia(trivia: &[HirTrivia], interner: &Interner, writer: &
     for item in trivia {
         match item {
             HirTrivia::CommentLine { text, .. } => {
-                for _ in 0..pending_blank_lines {
+                // A run of authored blank lines before a comment normalizes to one.
+                if pending_blank_lines > 0 {
                     writer.newline();
                 }
                 pending_blank_lines = 0;
