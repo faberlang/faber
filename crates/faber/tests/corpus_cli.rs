@@ -1098,7 +1098,7 @@ fn probe_suite(suite_extra: &str, case_extra: &str) -> tempfile::TempDir {
         format!("version = 1\ncases_dir = \"cases\"\n{suite_extra}"),
     )
     .expect("write suite manifest");
-    fs::copy(smoke_case(), case.join("main.fab")).expect("copy source");
+    fs::write(case.join("main.fab"), HELLO).expect("write source");
     fs::write(
         case.join("case.toml"),
         format!("version = 1\ninput = \"main.fab\"\n{case_extra}"),
@@ -1259,7 +1259,7 @@ fn corpus_external_target_pins_a_wrong_exit_status() {
     let temp = tempfile::tempdir().expect("temporary suite");
     let case = temp.path().join("cases/ignored-exit");
     fs::create_dir_all(&case).expect("create case directory");
-    fs::copy(smoke_case(), case.join("main.fab")).expect("copy Faber source");
+    fs::write(case.join("main.fab"), HELLO).expect("write Faber source");
     let suite = |run: &str| {
         format!(
             "version = 1\ncases_dir = \"cases\"\n\n[targets.go]\nemit = \"go\"\nextension = \"go\"\nrun = [\"sh\", \"-c\", \"{run}\"]\n"
@@ -1525,7 +1525,7 @@ fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
 fn check_only_case(suite: &std::path::Path, name: &str) {
     let case = suite.join("cases").join(name);
     fs::create_dir_all(&case).expect("create case directory");
-    fs::copy(smoke_case(), case.join("main.fab")).expect("copy source");
+    fs::write(case.join("main.fab"), HELLO).expect("write source");
     fs::write(
         case.join("case.toml"),
         format!(
