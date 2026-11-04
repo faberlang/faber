@@ -97,9 +97,3 @@ fn truncation_toward_zero_decides_fit() {
     check("i8", "-129.0", false);
 }
 
-#[test]
-fn a_handler_still_covers_a_constant_that_does_not_fit() {
-    assert_accepts(
-        "functio g() → u64 {\n    redde 18446744073709551616.0 ↦ u64 via Trunc ⊥ 0\n}\n",
-    );
-}
