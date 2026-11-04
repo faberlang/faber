@@ -3,7 +3,10 @@
 //! Contract: the program is a bounded slice whose offset and length address the original bytes;
 //! every structural failure is a named [`FrontmatterError`] variant.
 
-use super::{FrontmatterError, SplitFrontmatter, TextSectionKind, split_frontmatter};
+use super::{
+    BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SplitFrontmatter,
+    split_frontmatter,
+};
 
 /// The program slice must be exactly the bytes its offset addresses.
 fn assert_program_addresses_source(source: &str, split: &SplitFrontmatter<'_>) {
@@ -48,8 +51,12 @@ fn legacy_header_with_sections_after_the_program() {
     assert_eq!(split.frontmatter_text, Some("locale = \"en\"\n"));
     assert_eq!(split.body, "main {}\n\n");
     assert_program_addresses_source(source, &split);
-    let kinds: Vec<_> = split.sections.iter().map(|section| section.kind).collect();
-    assert_eq!(kinds, [TextSectionKind::Stdin, TextSectionKind::Stdout]);
+    let kinds: Vec<_> = split
+        .sections
+        .iter()
+        .map(|section| section.stream)
+        .collect();
+    assert_eq!(kinds, [SectionStream::Stdin, SectionStream::Stdout]);
     assert_eq!(split.sections[1].content, "hello\n");
 }
 
@@ -80,7 +87,7 @@ fn code_first_program_before_sections() {
     assert_eq!(split.frontmatter_text, None);
     assert_eq!(split.body, "main {}\n\n");
     assert_eq!(split.body_byte_offset, 0);
-    assert_eq!(split.sections[0].kind, TextSectionKind::Stderr);
+    assert_eq!(split.sections[0].stream, SectionStream::Stderr);
     assert_eq!(split.sections[0].content, "warning\n");
     assert_eq!(split.sections[0].byte_offset as usize, source.find("warning").expect("payload"));
 }
@@ -92,11 +99,12 @@ fn sections_first_then_faber() {
     assert_eq!(split.frontmatter_text, None);
     assert_eq!(split.body, "main {}\n");
     assert_program_addresses_source(source, &split);
-    let kinds: Vec<_> = split.sections.iter().map(|section| section.kind).collect();
-    assert_eq!(
-        kinds,
-        [TextSectionKind::Stdin, TextSectionKind::Stdout, TextSectionKind::Stderr]
-    );
+    let kinds: Vec<_> = split
+        .sections
+        .iter()
+        .map(|section| section.stream)
+        .collect();
+    assert_eq!(kinds, [SectionStream::Stdin, SectionStream::Stdout, SectionStream::Stderr]);
 }
 
 #[test]
@@ -145,8 +153,8 @@ fn rejects_malformed_markers() {
 #[test]
 fn rejects_unknown_formats_and_names() {
     assert_eq!(
-        split_error("+++ json\n+++ faber\nmain {}"),
-        FrontmatterError::UnknownFormat { line: 1, format: "json".to_owned() }
+        split_error("+++ yaml\n+++ faber\nmain {}"),
+        FrontmatterError::UnknownFormat { line: 1, format: "yaml".to_owned() }
     );
     assert_eq!(
         split_error("+++ text other\n+++ faber\nmain {}"),
@@ -252,7 +260,7 @@ fn every_error_has_an_issue_and_help() {
         FrontmatterError::UnterminatedLegacyHeader,
         FrontmatterError::SourceTooLarge,
         FrontmatterError::MalformedMarker { line: 1, marker: "+++x".to_owned() },
-        FrontmatterError::UnknownFormat { line: 1, format: "json".to_owned() },
+        FrontmatterError::UnknownFormat { line: 1, format: "yaml".to_owned() },
         FrontmatterError::UnknownName { line: 1, format: "text".to_owned(), name: "x".to_owned() },
         FrontmatterError::DuplicateSection { line: 1, section: "faber".to_owned() },
         FrontmatterError::TomlNotFirstLine { line: 2 },
@@ -261,10 +269,113 @@ fn every_error_has_an_issue_and_help() {
         FrontmatterError::TomlClosedByBareMarker { line: 2 },
         FrontmatterError::MissingProgram,
         FrontmatterError::EmptyProgram { line: 1 },
+        FrontmatterError::Base64HashMissing { line: 1, actual: "00".to_owned() },
+        FrontmatterError::Base64HashMismatch { line: 1, actual: "00".to_owned() },
+        FrontmatterError::InvalidBase64 { line: 1, reason: "bad".to_owned() },
     ];
     let mut issues: Vec<_> = errors.iter().map(FrontmatterError::issue).collect();
     issues.sort_unstable();
     issues.dedup();
     assert_eq!(issues.len(), errors.len());
     assert!(errors.iter().all(|error| !error.help().is_empty()));
+}
+
+/// A `base64 <stream>` marker line with the correct digest for `bytes`, and its wrapped payload.
+fn base64_section(stream: &str, bytes: &[u8]) -> String {
+    format!(
+        "+++ base64 {stream} sha256:{}\n{}",
+        handroll::sha256_hex(bytes),
+        handroll::base64::encode_wrapped(bytes)
+    )
+}
+
+#[test]
+fn json_jsonl_and_base64_streams_split_with_their_format() {
+    let source = format!(
+        "main {{}}\n+++ json stdout\n{{\"a\": 1}}\n+++ jsonl stderr\n{{}}\n[]\n{}",
+        base64_section("stdin", b"hi\n")
+    );
+    let split = split_frontmatter(&source).expect("formats");
+    let shapes: Vec<_> = split
+        .sections
+        .iter()
+        .map(|section| (section.format, section.stream))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            (SectionFormat::Json, SectionStream::Stdout),
+            (SectionFormat::Jsonl, SectionStream::Stderr),
+            (SectionFormat::Base64, SectionStream::Stdin),
+        ]
+    );
+    assert_eq!(split.sections[0].bytes(), b"{\"a\": 1}\n");
+    assert_eq!(split.sections[2].bytes(), b"hi\n");
+    assert!(split.warnings.is_empty());
+}
+
+#[test]
+fn a_stream_appears_once_whatever_its_format() {
+    let error = split_error("main {}\n+++ text stdout\na\n+++ json stdout\n1\n");
+    assert_eq!(
+        error,
+        FrontmatterError::DuplicateSection { line: 4, section: "json stdout".to_owned() }
+    );
+}
+
+#[test]
+fn base64_digest_is_required_and_checked() {
+    let actual = handroll::sha256_hex(b"hi\n");
+    assert_eq!(
+        split_error("main {}\n+++ base64 stdout\naGkK\n"),
+        FrontmatterError::Base64HashMissing { line: 2, actual: actual.clone() }
+    );
+    let wrong = format!("main {{}}\n+++ base64 stdout sha256:{}\naGkK\n", "0".repeat(64));
+    assert_eq!(
+        split_error(&wrong),
+        FrontmatterError::Base64HashMismatch { line: 2, actual: actual.clone() }
+    );
+    let error = split_error(&wrong);
+    assert!(error.help().contains(&actual));
+
+    let bad = format!("main {{}}\n+++ base64 stdout sha256:{actual}\naGk!\n");
+    assert!(matches!(split_error(&bad), FrontmatterError::InvalidBase64 { line: 2, .. }));
+}
+
+#[test]
+fn digest_spelling_and_placement_are_strict() {
+    for source in [
+        "main {}\n+++ base64 stdout sha256:abc\naGkK\n",
+        "main {}\n+++ base64 stdout md5:00\naGkK\n",
+        "main {}\n+++ text stdout sha256:0000000000000000000000000000000000000000000000000000000000000000\nx\n",
+    ] {
+        assert!(
+            matches!(split_error(source), FrontmatterError::MalformedMarker { .. }),
+            "{source:?}"
+        );
+    }
+    assert_eq!(
+        split_error("main {}\n+++ json config\n{}\n"),
+        FrontmatterError::UnknownName { line: 2, format: "json".to_owned(), name: "config".to_owned() }
+    );
+}
+
+#[test]
+fn oversized_and_unwrapped_base64_warn_but_split() {
+    let big = vec![7u8; BASE64_SECTION_CAP + 1];
+    let source = format!("main {{}}\n{}", base64_section("stdout", &big));
+    let split = split_frontmatter(&source).expect("over the cap still splits");
+    assert_eq!(
+        split.warnings,
+        [SectionWarning::Base64OverCap { line: 2, bytes: BASE64_SECTION_CAP + 1 }]
+    );
+
+    let bytes = [1u8; 120];
+    let one_line = handroll::base64::encode_wrapped(&bytes).replace('\n', "");
+    let source = format!(
+        "main {{}}\n+++ base64 stdout sha256:{}\n{one_line}\n",
+        handroll::sha256_hex(bytes)
+    );
+    let split = split_frontmatter(&source).expect("unwrapped still splits");
+    assert_eq!(split.warnings, [SectionWarning::Base64LineTooLong { line: 2 }]);
 }

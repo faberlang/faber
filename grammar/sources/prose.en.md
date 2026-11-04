@@ -24,8 +24,9 @@ remain line-oriented trivia and must be removed or relocated safely by a compres
 Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a whole line
 that is exactly `+++`; `TOML_LINES` is the possibly empty sequence of complete
 TOML lines before the next marker line. `TOML_MARKER`, `FABER_MARKER` and
-`TEXT_MARKER` are the whole lines `+++ toml`, `+++ faber` and
-`+++ text stdin|stdout|stderr`; `TEXT_LINES` is the raw text of a text section. `NON_NEWLINE_TOKEN` means one
+`STREAM_MARKER` are the whole lines `+++ toml`, `+++ faber` and
+`+++ <format> <stream> [sha256:<hex>]`; `STREAM_LINES` is the raw text of a stream section.
+`NON_NEWLINE_TOKEN` means one
 ordinary source token other than a newline. `ANNOTATION_NAME` and
 `ANNOTATION_FIELD_NAME` are identifier spellings in annotation-owned contexts;
 they include spellings that are keywords in other contexts. `NO_NEWLINE` is a
@@ -35,19 +36,37 @@ logical line.
 ### File sections (`+++`)
 
 A source file may label parts of itself with section markers. A marker is a
-whole line `+++ <format> [<name>]`, with single spaces between the words. The
-markers are:
+whole line `+++ <format> [<name>] [hash]`, with single spaces between the words.
+The markers are:
 
 | Marker | Section |
 | --- | --- |
 | `+++ toml` | the TOML header; only on line 1 |
 | `+++ faber` | the program |
-| `+++ text stdin` | input fed to the program by test tooling |
-| `+++ text stdout` | expected standard output |
-| `+++ text stderr` | expected standard error |
+| `+++ <format> stdin` | input fed to the program by test tooling |
+| `+++ <format> stdout` | expected standard output |
+| `+++ <format> stderr` | expected standard error |
+
+A stream section's format says how its payload is written and compared:
+
+| Format | Payload | Compared |
+| --- | --- | --- |
+| `text` | text | under the whitespace rule below |
+| `json` | one JSON document | by value: key order and whitespace ignored, arrays in order, numbers by exact decimal value |
+| `jsonl` | one JSON document per line | line by line by value; blank lines ignored |
+| `base64` | standard Base64, hard-wrapped like email (76 characters) | as exact bytes |
+
+A `base64` marker ends with the SHA-256 digest of the decoded bytes,
+`+++ base64 stdout sha256:<64 lowercase hex>`. The compiler checks it; the
+error for a missing or wrong digest prints the right one, and the formatter
+never recomputes it. A `base64` section over 64 KiB decoded, or with lines wider
+than 76 characters, draws a warning: embedded payloads are for test cases, not
+an embedded file system. `base64` is how a test checks exact bytes, such as
+trailing spaces or a missing final newline, which the text rule ignores.
 
 Every marker opens a section. There are no closers: a section runs to the next
-marker line or the end of the file. Each section appears at most once, and the
+marker line or the end of the file. Each section, and each stream whatever its
+format, appears at most once, and the
 order is free, except that the header is always on line 1. Any other line that
 starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
@@ -77,7 +96,9 @@ errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
 `unknown_section_format`, `unknown_section_name`, `duplicate_section`,
 `toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
 `toml_closed_by_bare_marker`, `missing_faber_section`, `empty_faber_section`,
-`unterminated_legacy_header`, `byte_order_mark`).
+`unterminated_legacy_header`, `byte_order_mark`, `base64_hash_missing`,
+`base64_hash_mismatch`, `invalid_base64`); `base64_section_over_cap` and
+`base64_line_too_long` are `PARSE052` warnings.
 
 The header is parsed as a generic TOML document in the compiler driver — not
 parsed as Faber statements. Authors may attach arbitrary metadata keys; tooling
@@ -86,13 +107,16 @@ reads known keys such as `group`, `sectio`, and `[probanda]` via accessors.
 `[package]`, `[paths]`, and `[build]` remains `faber.toml`; conflicting
 header values are rejected in package mode.
 
-`faber corpus` feeds a `text stdin` section to the program, then closes stdin,
-and compares `text stdout` and `text stderr` with the program's output. Both
-sides of a comparison are normalized the same way: line endings read as LF;
+`faber corpus` feeds a stdin section to the program, then closes stdin, and
+compares stdout and stderr sections with the program's output by their format.
+Output that is not valid JSON against a `json` or `jsonl` section is its own
+failure. For `text`, both sides of a comparison are normalized the same way:
+line endings read as LF;
 trailing spaces and tabs at the end of a line, blank lines at the start or end
 of the section, and the final newline are ignored. Indentation, spacing inside a
 line, blank lines in the middle of a section and every other character are
-compared exactly. stdin is fed in that normalized form, with a final newline.
+compared exactly. A `text`, `json` or `jsonl` stdin is fed in that normalized
+form, with a final newline; a `base64` stdin is fed byte for byte.
 A stream given both as a section and elsewhere (a `.expected` sidecar, a
 `case.toml` key, or `--expected`) is an error naming both places.
 

@@ -1,13 +1,19 @@
 use super::{
     Fixture, normalize_section_stdin, normalize_section_text, read_input_sections, stdin_stream,
 };
+use radix::module::driver::SectionFormat;
 use std::fs;
 use std::process::Command;
 
 fn section(text: &str) -> Fixture {
+    section_of(SectionFormat::Text, text.as_bytes())
+}
+
+fn section_of(format: SectionFormat, bytes: &[u8]) -> Fixture {
     Fixture::Section {
-        origin: "case.fab: +++ text stdout".to_owned(),
-        text: text.to_owned(),
+        origin: format!("case.fab: +++ {} stdout", format.name()),
+        format,
+        bytes: bytes.to_vec(),
     }
 }
 
@@ -153,15 +159,15 @@ fn input_sections_are_collected_with_their_origin_and_raw_payload() {
     )
     .expect("write case");
     let sections = read_input_sections(&path).expect("sections split");
-    let Some(Fixture::Section { origin, text }) = sections.stdout else {
+    let Some(Fixture::Section { origin, bytes, .. }) = sections.stdout else {
         panic!("stdout section expected");
     };
-    assert_eq!(text, "x  \n\n");
+    assert_eq!(bytes, b"x  \n\n");
     assert_eq!(origin, format!("{}: +++ text stdout", path.display()));
-    let Some(Fixture::Section { text, .. }) = sections.stdin else {
+    let Some(Fixture::Section { bytes, .. }) = sections.stdin else {
         panic!("stdin section expected");
     };
-    assert_eq!(text, "in\r\n");
+    assert_eq!(bytes, b"in\r\n");
     assert!(sections.stderr.is_none());
 }
 
@@ -189,4 +195,125 @@ fn a_bad_section_layout_is_an_error_naming_the_file() {
         .expect("write duplicate");
     let error = read_input_sections(&path).expect_err("duplicate section is refused");
     assert!(error.contains(&path.display().to_string()), "{error}");
+}
+
+fn golden(format: SectionFormat, bytes: &[u8]) -> super::Golden {
+    section_of(format, bytes)
+        .read()
+        .expect("sections are in memory")
+}
+
+#[test]
+fn json_goldens_compare_by_value_and_name_invalid_output() {
+    let json = golden(SectionFormat::Json, b"{\"total\": 42, \"items\": [1, 2]}\n");
+    assert_eq!(
+        json.stdout_mismatch(b"{\"items\":[1,2],\"total\":42.0}"),
+        None
+    );
+    assert_eq!(
+        json.stdout_mismatch(b"{\"items\":[2,1],\"total\":42}"),
+        Some("stdout mismatch".to_owned())
+    );
+    let invalid = json
+        .stdout_mismatch(b"total 42")
+        .expect("invalid output fails");
+    assert!(invalid.starts_with("stdout is not valid JSON"), "{invalid}");
+}
+
+#[test]
+fn jsonl_goldens_compare_line_by_line_and_skip_blank_lines() {
+    let jsonl = golden(
+        SectionFormat::Jsonl,
+        b"{\"id\":1}\n\n{\"id\":2,\"ok\":true}\n",
+    );
+    assert_eq!(
+        jsonl.stdout_mismatch(b"{\"id\": 1}\n{\"ok\": true, \"id\": 2}\n\n"),
+        None
+    );
+    assert_eq!(
+        jsonl.stdout_mismatch(b"{\"id\":2,\"ok\":true}\n{\"id\":1}\n"),
+        Some("stdout mismatch".to_owned())
+    );
+    assert_eq!(
+        jsonl.stdout_mismatch(b"{\"id\":1}\n"),
+        Some("stdout mismatch".to_owned())
+    );
+    let invalid = jsonl
+        .stdout_mismatch(b"{\"id\":1}\nnope\n")
+        .expect("invalid line fails");
+    assert!(
+        invalid.starts_with("stdout line 2 is not valid JSON"),
+        "{invalid}"
+    );
+}
+
+#[test]
+fn base64_goldens_compare_exact_bytes_including_binary() {
+    let bytes = [0u8, 0xff, b' ', b'\n'];
+    let exact = golden(SectionFormat::Base64, &bytes);
+    assert_eq!(exact.stdout_mismatch(&bytes), None);
+    assert_eq!(
+        exact.stdout_mismatch(&bytes[..3]),
+        Some("stdout mismatch".to_owned())
+    );
+    // No whitespace rule: a trailing space or a missing final newline is a difference.
+    let exact = golden(SectionFormat::Base64, b"hi \n");
+    assert_eq!(
+        exact.stdout_mismatch(b"hi"),
+        Some("stdout mismatch".to_owned())
+    );
+}
+
+#[test]
+fn base64_stdin_is_fed_byte_for_byte() {
+    let bytes = b"  no normalization  \r\n\n";
+    let stream =
+        stdin_stream(Some(&section_of(SectionFormat::Base64, bytes))).expect("base64 stdin");
+    let output = Command::new("cat").stdin(stream).output().expect("run cat");
+    assert_eq!(output.stdout, bytes);
+}
+
+#[test]
+fn sections_of_every_format_load_from_a_fab_input() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("case.fab");
+    let payload = b"\x00\x01";
+    fs::write(
+        &path,
+        format!(
+            "main {{}}\n+++ json stdout\n{{\"a\": 1}}\n+++ jsonl stderr\n1\n2\n+++ base64 stdin sha256:{}\n{}",
+            handroll::sha256_hex(payload),
+            handroll::base64::encode_wrapped(payload)
+        ),
+    )
+    .expect("write case");
+    let sections = read_input_sections(&path).expect("load sections");
+    assert!(matches!(
+        sections.stdout,
+        Some(Fixture::Section {
+            format: SectionFormat::Json,
+            ..
+        })
+    ));
+    assert!(matches!(
+        sections.stderr,
+        Some(Fixture::Section {
+            format: SectionFormat::Jsonl,
+            ..
+        })
+    ));
+    let Some(Fixture::Section {
+        format: SectionFormat::Base64,
+        bytes,
+        origin,
+    }) = sections.stdin
+    else {
+        panic!("base64 stdin expected");
+    };
+    assert_eq!(bytes, payload);
+    assert!(origin.ends_with("+++ base64 stdin"), "{origin}");
+
+    fs::write(&path, "main {}\n+++ json stdout\n{oops}\n").expect("write case");
+    let error = read_input_sections(&path).expect_err("invalid JSON golden");
+    assert!(error.contains("not valid JSON"), "{error}");
 }

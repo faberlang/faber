@@ -831,7 +831,7 @@ fn compile_analyzes_only_the_faber_section() {
 fn compile_reports_named_file_section_rejections() {
     let session = test_session_la(Target::HirRust);
     let cases = [
-        ("+++ json\n+++ faber\nfunctio a() {}\n", "unknown_section_format"),
+        ("+++ yaml\n+++ faber\nfunctio a() {}\n", "unknown_section_format"),
         ("+++ text other\n+++ faber\nfunctio a() {}\n", "unknown_section_name"),
         ("+++text stdout\n+++ faber\nfunctio a() {}\n", "malformed_section_marker"),
         ("+++ faber\nfunctio a() {}\n+++ faber\nfunctio b() {}\n", "duplicate_section"),
@@ -854,6 +854,28 @@ fn compile_reports_named_file_section_rejections() {
             result.diagnostics
         );
     }
+}
+
+#[test]
+fn compile_warns_on_an_oversized_base64_section_and_still_succeeds() {
+    let session = test_session_la(Target::HirRust);
+    let bytes = vec![0u8; crate::driver::BASE64_SECTION_CAP + 1];
+    let source = format!(
+        "functio salve() {{}}\n+++ base64 stdout sha256:{}\n{}",
+        handroll::sha256_hex(&bytes),
+        handroll::base64::encode_wrapped(&bytes)
+    );
+    let result = compile(&session, "big.fab", &source, ModuleCompileRequest::default());
+
+    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+    let warning = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Some("PARSE052"))
+        .expect("cap warning");
+    assert_eq!(warning.issue(), Some("base64_section_over_cap"));
+    assert!(!warning.is_error());
+    assert_eq!(warning.line, Some(2));
 }
 
 #[test]

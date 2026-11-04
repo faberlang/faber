@@ -3,6 +3,7 @@ use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
     judge_pass, parse_case, run_bounded, run_case, runner_lower_args, runner_run_args, single_case,
 };
+use radix::module::driver::SectionFormat;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -314,7 +315,7 @@ fn load(source: &str, manifest: &str) -> Result<Case, String> {
 
 fn section_text(fixture: Option<&Fixture>) -> Option<&str> {
     match fixture {
-        Some(Fixture::Section { text, .. }) => Some(text),
+        Some(Fixture::Section { bytes, .. }) => std::str::from_utf8(bytes).ok(),
         _ => None,
     }
 }
@@ -471,11 +472,13 @@ fn section_goldens_are_judged_under_the_section_whitespace_rule() {
         exit_nonzero: false,
         stdout: Some(Fixture::Section {
             origin: "c.fab: +++ text stdout".to_owned(),
-            text: "total 42  \n\n".to_owned(),
+            format: SectionFormat::Text,
+            bytes: b"total 42  \n\n".to_vec(),
         }),
         stderr: Some(Fixture::Section {
             origin: "c.fab: +++ text stderr".to_owned(),
-            text: "\nwarn".to_owned(),
+            format: SectionFormat::Text,
+            bytes: b"\nwarn".to_vec(),
         }),
         stdout_contains: None,
         stderr_contains: None,

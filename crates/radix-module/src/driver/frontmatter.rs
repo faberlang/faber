@@ -1,10 +1,12 @@
 //! Splitting and validation of source-file sections before lexing.
 //!
-//! A `.fab` file may label parts of itself with whole-line markers `+++ <format> [<name>]`:
-//! an optional `+++ toml` header (line 1 only), the `+++ faber` program, and `+++ text stdin`,
-//! `+++ text stdout` and `+++ text stderr` fixtures. Every marker opens a section that runs to the
-//! next marker or the end of the file; each section appears at most once, in any order. The legacy
-//! bare `+++` pair on line 1 is exactly `+++ toml` … `+++ faber` and stays valid permanently.
+//! A `.fab` file may label parts of itself with whole-line markers `+++ <format> [<name>] [hash]`:
+//! an optional `+++ toml` header (line 1 only), the `+++ faber` program, and stream sections
+//! `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64` section carries its decoded
+//! bytes' digest as a third word, `sha256:<hex>`, checked here. Every marker opens a section that
+//! runs to the next marker or the end of the file; each section, and each stream, appears at most
+//! once, in any order. The legacy bare `+++` pair on line 1 is exactly `+++ toml` … `+++ faber` and
+//! stays valid permanently.
 //!
 //! Where the program is: without markers the whole file is the program; code before the first
 //! marker is the program; once a marker has appeared, the program needs its own `+++ faber`.
@@ -26,20 +28,64 @@ const BOM: char = '\u{FEFF}';
 const STRING_HINT: &str =
     "a line inside a multi-line string can't start with +++; build it with a template hole or a helper";
 
-/// Borrowed text-section payload and its byte offset in the original source.
+/// Decoded bytes above which a `base64` section draws a warning. Embedded payloads are for test
+/// cases, not an embedded file system; a larger one is the author's call.
+pub const BASE64_SECTION_CAP: usize = 64 * 1024;
+
+/// Borrowed stream-section payload and its byte offset in the original source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextSection<'a> {
+pub struct StreamSection<'a> {
+    /// How the payload is written and compared.
+    pub format: SectionFormat,
     /// Which stream the section describes.
-    pub kind: TextSectionKind,
+    pub stream: SectionStream,
     /// Exact bytes after its marker line and before the next marker, original line endings kept.
     pub content: &'a str,
     /// Byte offset at which `content` begins in the original file.
     pub byte_offset: u32,
 }
 
-/// The reserved `text` section names.
+impl StreamSection<'_> {
+    /// The payload's bytes: decoded for `base64` (already validated by the splitter), the raw
+    /// text otherwise.
+    #[must_use]
+    pub fn bytes(&self) -> Vec<u8> {
+        match self.format {
+            SectionFormat::Base64 => handroll::base64::decode(self.content).unwrap_or_default(),
+            SectionFormat::Text | SectionFormat::Json | SectionFormat::Jsonl => self.content.as_bytes().to_vec(),
+        }
+    }
+}
+
+/// How a stream section's payload is written, and so how it is fed or compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TextSectionKind {
+pub enum SectionFormat {
+    /// Text under the section whitespace rule ([`normalize_section_text`]).
+    Text,
+    /// One JSON document, compared by value.
+    Json,
+    /// One JSON document per non-blank line, compared line by line by value.
+    Jsonl,
+    /// Exact bytes, written as MIME-wrapped Base64 with a `sha256:` digest on the marker.
+    Base64,
+}
+
+impl SectionFormat {
+    /// The marker spelling of the format.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Json => "json",
+            Self::Jsonl => "jsonl",
+            Self::Base64 => "base64",
+        }
+    }
+}
+
+/// The reserved stream names a stream section can describe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SectionStream {
     /// Input fed to the program's standard input.
     Stdin,
     /// Expected standard output.
@@ -48,14 +94,68 @@ pub enum TextSectionKind {
     Stderr,
 }
 
-impl TextSectionKind {
-    /// The marker spelling, as written after `+++ `.
+impl SectionStream {
+    /// The marker spelling of the stream.
     #[must_use]
-    pub const fn marker(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            Self::Stdin => "text stdin",
-            Self::Stdout => "text stdout",
-            Self::Stderr => "text stderr",
+            Self::Stdin => "stdin",
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+}
+
+/// Non-fatal findings about a file's sections; reported as `PARSE052` warnings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionWarning {
+    /// A `base64` section decodes to more than [`BASE64_SECTION_CAP`] bytes.
+    Base64OverCap { line: usize, bytes: usize },
+    /// A `base64` payload line is wider than the MIME width of 76 characters.
+    Base64LineTooLong { line: usize },
+}
+
+impl SectionWarning {
+    /// Stable `PARSE052` issue name.
+    #[must_use]
+    pub const fn issue(&self) -> &'static str {
+        match self {
+            Self::Base64OverCap { .. } => "base64_section_over_cap",
+            Self::Base64LineTooLong { .. } => "base64_line_too_long",
+        }
+    }
+
+    /// One-based source line the warning points at.
+    #[must_use]
+    pub const fn line(&self) -> usize {
+        match self {
+            Self::Base64OverCap { line, .. } | Self::Base64LineTooLong { line } => *line,
+        }
+    }
+
+    /// English help text.
+    #[must_use]
+    pub fn help(&self) -> String {
+        match self {
+            Self::Base64OverCap { .. } => format!(
+                "embedded payloads are for test cases; keep a base64 section under {} KiB",
+                BASE64_SECTION_CAP / 1024
+            ),
+            Self::Base64LineTooLong { .. } => format!(
+                "wrap base64 at {} characters per line, as in email",
+                handroll::base64::MIME_LINE_WIDTH
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for SectionWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Base64OverCap { line, bytes } => {
+                write!(f, "line {line}: the base64 section decodes to {bytes} bytes")
+            }
+            Self::Base64LineTooLong { line } => write!(f, "line {line}: base64 line is wider than 76 characters"),
         }
     }
 }
@@ -70,8 +170,10 @@ pub struct SplitFrontmatter<'a> {
     pub body: &'a str,
     /// Byte offset at which `body` begins in the original source; zero for a code-first file.
     pub body_byte_offset: u32,
-    /// Validated `text` sections in file order.
-    pub sections: Vec<TextSection<'a>>,
+    /// Validated stream sections in file order.
+    pub sections: Vec<StreamSection<'a>>,
+    /// Non-fatal findings, in file order.
+    pub warnings: Vec<SectionWarning>,
 }
 
 /// Structural source-file failures, before TOML or Faber parsing.
@@ -106,6 +208,12 @@ pub enum FrontmatterError {
     MissingProgram,
     /// The program section holds only whitespace. `line` is its marker line.
     EmptyProgram { line: usize },
+    /// A `base64` marker has no `sha256:` digest; `actual` is the payload's digest.
+    Base64HashMissing { line: usize, actual: String },
+    /// A `base64` marker's digest does not match the decoded payload's, `actual`.
+    Base64HashMismatch { line: usize, actual: String },
+    /// A `base64` payload does not decode.
+    InvalidBase64 { line: usize, reason: String },
 }
 
 impl FrontmatterError {
@@ -126,6 +234,9 @@ impl FrontmatterError {
             Self::TomlClosedByBareMarker { .. } => "toml_closed_by_bare_marker",
             Self::MissingProgram => "missing_faber_section",
             Self::EmptyProgram { .. } => "empty_faber_section",
+            Self::Base64HashMissing { .. } => "base64_hash_missing",
+            Self::Base64HashMismatch { .. } => "base64_hash_mismatch",
+            Self::InvalidBase64 { .. } => "invalid_base64",
         }
     }
 
@@ -141,7 +252,10 @@ impl FrontmatterError {
             | Self::StrayBareMarker { line }
             | Self::MarkerInsideLegacyHeader { line }
             | Self::TomlClosedByBareMarker { line }
-            | Self::EmptyProgram { line } => Some(*line),
+            | Self::EmptyProgram { line }
+            | Self::Base64HashMissing { line, .. }
+            | Self::Base64HashMismatch { line, .. }
+            | Self::InvalidBase64 { line, .. } => Some(*line),
             Self::ByteOrderMark | Self::UnterminatedLegacyHeader | Self::SourceTooLarge | Self::MissingProgram => None,
         }
     }
@@ -154,6 +268,10 @@ impl FrontmatterError {
             Self::UnknownFormat { format, .. } => vec![("format", format.clone())],
             Self::UnknownName { format, name, .. } => vec![("format", format.clone()), ("name", name.clone())],
             Self::DuplicateSection { section, .. } => vec![("section", section.clone())],
+            Self::Base64HashMissing { actual, .. } | Self::Base64HashMismatch { actual, .. } => {
+                vec![("actual", actual.clone())]
+            }
+            Self::InvalidBase64 { reason, .. } => vec![("reason", reason.clone())],
             Self::ByteOrderMark
             | Self::UnterminatedLegacyHeader
             | Self::SourceTooLarge
@@ -176,13 +294,13 @@ impl FrontmatterError {
             }
             Self::SourceTooLarge => "split the file; sections must start within the first 4 GiB".to_owned(),
             Self::MalformedMarker { .. } | Self::StrayBareMarker { .. } => format!(
-                "write a marker as +++ toml, +++ faber, or +++ text stdin|stdout|stderr, with single spaces; {STRING_HINT}"
+                "write a marker as +++ toml, +++ faber, or +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
             ),
             Self::UnknownFormat { .. } => {
-                format!("section formats are toml, faber and text; {STRING_HINT}")
+                format!("section formats are toml, faber, text, json, jsonl and base64; {STRING_HINT}")
             }
             Self::UnknownName { .. } => {
-                "text sections are named stdin, stdout or stderr; toml and faber take no name".to_owned()
+                "stream sections are named stdin, stdout or stderr; toml and faber take no name".to_owned()
             }
             Self::DuplicateSection { .. } => "each section may appear once; merge or remove the repeat".to_owned(),
             Self::TomlNotFirstLine { .. } => "move the +++ toml header to line 1".to_owned(),
@@ -194,6 +312,12 @@ impl FrontmatterError {
             }
             Self::MissingProgram => "once a file has section markers, introduce the program with +++ faber".to_owned(),
             Self::EmptyProgram { .. } => "add Faber source to the program section".to_owned(),
+            Self::Base64HashMissing { actual, .. } | Self::Base64HashMismatch { actual, .. } => {
+                format!("end the marker with the payload's digest: sha256:{actual}")
+            }
+            Self::InvalidBase64 { .. } => {
+                "write standard Base64 with = padding, wrapped at 76 characters per line".to_owned()
+            }
         }
     }
 }
@@ -222,6 +346,11 @@ impl std::fmt::Display for FrontmatterError {
             }
             Self::MissingProgram => f.write_str("the file has section markers but no +++ faber program section"),
             Self::EmptyProgram { line } => write!(f, "line {line}: the program section is empty"),
+            Self::Base64HashMissing { line, .. } => write!(f, "line {line}: base64 section has no sha256 digest"),
+            Self::Base64HashMismatch { line, .. } => {
+                write!(f, "line {line}: base64 section digest does not match its payload")
+            }
+            Self::InvalidBase64 { line, reason } => write!(f, "line {line}: invalid base64: {reason}"),
         }
     }
 }
@@ -254,29 +383,34 @@ pub fn normalize_section_text(text: &str) -> String {
 
 /// What one marker line opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MarkerKind {
+enum MarkerKind<'a> {
     Bare,
     Toml,
     Faber,
-    Text(TextSectionKind),
+    /// A stream section; `digest` is the hex after `sha256:`, present only on `base64`.
+    Stream {
+        format: SectionFormat,
+        stream: SectionStream,
+        digest: Option<&'a str>,
+    },
 }
 
-impl MarkerKind {
+impl MarkerKind<'_> {
     /// Spelling after `+++ ` used in duplicate-section errors.
-    const fn section(self) -> &'static str {
+    fn section(self) -> String {
         match self {
-            Self::Bare => "",
-            Self::Toml => "toml",
-            Self::Faber => "faber",
-            Self::Text(kind) => kind.marker(),
+            Self::Bare => String::new(),
+            Self::Toml => "toml".to_owned(),
+            Self::Faber => "faber".to_owned(),
+            Self::Stream { format, stream, .. } => format!("{} {}", format.name(), stream.name()),
         }
     }
 }
 
 /// One recognized marker line.
 #[derive(Debug, Clone, Copy)]
-struct Marker {
-    kind: MarkerKind,
+struct Marker<'a> {
+    kind: MarkerKind<'a>,
     /// Byte offset of the marker line's first byte.
     start: usize,
     /// Byte offset just past the marker line and its line ending.
@@ -285,7 +419,7 @@ struct Marker {
     line: usize,
 }
 
-/// Split a source file into optional TOML metadata, one program slice, and text sections.
+/// Split a source file into optional TOML metadata, one program slice, and stream sections.
 ///
 /// GRAMMAR: `fab_file` in `grammar/sources/source.fg`. Marker-free input is returned unchanged as
 /// the program. Markers are recognized on physical lines with LF or CRLF endings; payloads are
@@ -294,7 +428,8 @@ struct Marker {
 /// # Errors
 ///
 /// Returns a named [`FrontmatterError`] for a leading BOM, malformed, unknown, misplaced or
-/// duplicate markers, a missing or empty program, or an unrepresentable offset.
+/// duplicate markers, a missing or empty program, a `base64` payload that does not decode or match
+/// its digest, or an unrepresentable offset.
 pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, FrontmatterError> {
     if source.starts_with(BOM) {
         return Err(FrontmatterError::ByteOrderMark);
@@ -306,6 +441,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             body: source,
             body_byte_offset: 0,
             sections: Vec::new(),
+            warnings: Vec::new(),
         });
     };
 
@@ -332,16 +468,17 @@ struct SectionCollector<'a> {
     frontmatter_text: Option<&'a str>,
     /// Program start, end, and the one-based line its marker sits on (1 for code-first).
     program: Option<(usize, usize, usize)>,
-    sections: Vec<TextSection<'a>>,
+    sections: Vec<StreamSection<'a>>,
+    warnings: Vec<SectionWarning>,
 }
 
 impl<'a> SectionCollector<'a> {
     const fn new(source: &'a str) -> Self {
-        Self { source, frontmatter_text: None, program: None, sections: Vec::new() }
+        Self { source, frontmatter_text: None, program: None, sections: Vec::new(), warnings: Vec::new() }
     }
 
     /// Consume the line-1 bare pair, record its header and program, and return the markers after it.
-    fn legacy_header<'m>(&mut self, markers: &'m [Marker]) -> Result<&'m [Marker], FrontmatterError> {
+    fn legacy_header<'m>(&mut self, markers: &'m [Marker<'a>]) -> Result<&'m [Marker<'a>], FrontmatterError> {
         let (opener, rest) = markers
             .split_first()
             .ok_or(FrontmatterError::UnterminatedLegacyHeader)?;
@@ -358,7 +495,7 @@ impl<'a> SectionCollector<'a> {
     }
 
     /// Record one labelled section running from `marker` to `end`.
-    fn section(&mut self, marker: Marker, end: usize, opened_with_toml: bool) -> Result<(), FrontmatterError> {
+    fn section(&mut self, marker: Marker<'a>, end: usize, opened_with_toml: bool) -> Result<(), FrontmatterError> {
         match marker.kind {
             MarkerKind::Bare if opened_with_toml && self.program.is_none() => {
                 Err(FrontmatterError::TomlClosedByBareMarker { line: marker.line })
@@ -371,11 +508,11 @@ impl<'a> SectionCollector<'a> {
             }
             MarkerKind::Faber if self.program.is_some() => Err(duplicate(marker)),
             MarkerKind::Faber => self.set_program(marker, end),
-            MarkerKind::Text(kind) => self.text(marker, kind, end),
+            MarkerKind::Stream { format, stream, digest } => self.stream(marker, (format, stream, digest), end),
         }
     }
 
-    fn set_program(&mut self, marker: Marker, end: usize) -> Result<(), FrontmatterError> {
+    fn set_program(&mut self, marker: Marker<'a>, end: usize) -> Result<(), FrontmatterError> {
         if self.source[marker.after_line..end].trim().is_empty() {
             return Err(FrontmatterError::EmptyProgram { line: marker.line });
         }
@@ -383,13 +520,46 @@ impl<'a> SectionCollector<'a> {
         Ok(())
     }
 
-    fn text(&mut self, marker: Marker, kind: TextSectionKind, end: usize) -> Result<(), FrontmatterError> {
-        if self.sections.iter().any(|section| section.kind == kind) {
+    fn stream(
+        &mut self,
+        marker: Marker<'a>,
+        (format, stream, digest): (SectionFormat, SectionStream, Option<&str>),
+        end: usize,
+    ) -> Result<(), FrontmatterError> {
+        if self.sections.iter().any(|section| section.stream == stream) {
             return Err(duplicate(marker));
+        }
+        let content = &self.source[marker.after_line..end];
+        if format == SectionFormat::Base64 {
+            self.check_base64(marker.line, content, digest)?;
         }
         let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
         self.sections
-            .push(TextSection { kind, content: &self.source[marker.after_line..end], byte_offset });
+            .push(StreamSection { format, stream, content, byte_offset });
+        Ok(())
+    }
+
+    /// Decode a `base64` payload, check its digest, and note cap and wrap-width warnings.
+    fn check_base64(&mut self, line: usize, content: &str, digest: Option<&str>) -> Result<(), FrontmatterError> {
+        let bytes = handroll::base64::decode(content)
+            .map_err(|error| FrontmatterError::InvalidBase64 { line, reason: error.to_string() })?;
+        let actual = handroll::sha256_hex(&bytes);
+        match digest {
+            None => return Err(FrontmatterError::Base64HashMissing { line, actual }),
+            Some(digest) if digest != actual => return Err(FrontmatterError::Base64HashMismatch { line, actual }),
+            Some(_) => {}
+        }
+        if bytes.len() > BASE64_SECTION_CAP {
+            self.warnings
+                .push(SectionWarning::Base64OverCap { line, bytes: bytes.len() });
+        }
+        if content
+            .lines()
+            .any(|text| text.trim_end().len() > handroll::base64::MIME_LINE_WIDTH)
+        {
+            self.warnings
+                .push(SectionWarning::Base64LineTooLong { line });
+        }
         Ok(())
     }
 
@@ -401,16 +571,17 @@ impl<'a> SectionCollector<'a> {
             body: &self.source[start..end],
             body_byte_offset,
             sections: self.sections,
+            warnings: self.warnings,
         })
     }
 }
 
-fn duplicate(marker: Marker) -> FrontmatterError {
-    FrontmatterError::DuplicateSection { line: marker.line, section: marker.kind.section().to_owned() }
+fn duplicate(marker: Marker<'_>) -> FrontmatterError {
+    FrontmatterError::DuplicateSection { line: marker.line, section: marker.kind.section() }
 }
 
 /// Find every line that starts with `+++` and classify it; any such line is a marker or an error.
-fn scan_markers(source: &str) -> Result<Vec<Marker>, FrontmatterError> {
+fn scan_markers(source: &str) -> Result<Vec<Marker<'_>>, FrontmatterError> {
     let mut markers = Vec::new();
     let mut start = 0;
     for (index, line) in source.split_inclusive('\n').enumerate() {
@@ -426,8 +597,8 @@ fn scan_markers(source: &str) -> Result<Vec<Marker>, FrontmatterError> {
     Ok(markers)
 }
 
-/// Classify one `+++`-prefixed line as `+++ <format> [<name>]` with single spaces between words.
-fn parse_marker(text: &str, line: usize) -> Result<MarkerKind, FrontmatterError> {
+/// Classify one `+++`-prefixed line as `+++ <format> [<name>] [hash]` with single spaces.
+fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterError> {
     if text == DELIMITER {
         return Ok(MarkerKind::Bare);
     }
@@ -440,19 +611,59 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind, FrontmatterError>
     {
         return Err(malformed());
     }
+    let unknown_name = |format: &str, name: &str| FrontmatterError::UnknownName {
+        line,
+        format: format.to_owned(),
+        name: name.to_owned(),
+    };
     match words.as_slice() {
         ["toml"] => Ok(MarkerKind::Toml),
         ["faber"] => Ok(MarkerKind::Faber),
-        ["text", "stdin"] => Ok(MarkerKind::Text(TextSectionKind::Stdin)),
-        ["text", "stdout"] => Ok(MarkerKind::Text(TextSectionKind::Stdout)),
-        ["text", "stderr"] => Ok(MarkerKind::Text(TextSectionKind::Stderr)),
-        [format @ ("toml" | "faber" | "text"), name] => {
-            Err(FrontmatterError::UnknownName { line, format: (*format).to_owned(), name: (*name).to_owned() })
+        [format @ ("toml" | "faber"), name, ..] => Err(unknown_name(format, name)),
+        [format, rest @ ..] => {
+            let format = stream_format(format)
+                .ok_or_else(|| FrontmatterError::UnknownFormat { line, format: (*format).to_owned() })?;
+            let (name, digest) = match (format, rest) {
+                (_, []) => return Err(unknown_name(format.name(), "")),
+                (SectionFormat::Base64, [name]) => (*name, None),
+                (SectionFormat::Base64, [name, hash]) => (*name, Some(sha256_digest(hash).ok_or_else(malformed)?)),
+                (_, [name]) => (*name, None),
+                _ => return Err(malformed()),
+            };
+            let stream = stream_name(name).ok_or_else(|| unknown_name(format.name(), name))?;
+            Ok(MarkerKind::Stream { format, stream, digest })
         }
-        ["text"] => Err(FrontmatterError::UnknownName { line, format: "text".to_owned(), name: String::new() }),
-        [format] | [format, _] => Err(FrontmatterError::UnknownFormat { line, format: (*format).to_owned() }),
-        _ => Err(malformed()),
+        [] => Err(malformed()),
     }
+}
+
+fn stream_format(word: &str) -> Option<SectionFormat> {
+    match word {
+        "text" => Some(SectionFormat::Text),
+        "json" => Some(SectionFormat::Json),
+        "jsonl" => Some(SectionFormat::Jsonl),
+        "base64" => Some(SectionFormat::Base64),
+        _ => None,
+    }
+}
+
+fn stream_name(word: &str) -> Option<SectionStream> {
+    match word {
+        "stdin" => Some(SectionStream::Stdin),
+        "stdout" => Some(SectionStream::Stdout),
+        "stderr" => Some(SectionStream::Stderr),
+        _ => None,
+    }
+}
+
+/// The lowercase hex of a `sha256:<64 hex>` word, or `None` when it is not spelled that way.
+fn sha256_digest(word: &str) -> Option<&str> {
+    let hex = word.strip_prefix("sha256:")?;
+    (hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+    .then_some(hex)
 }
 
 #[cfg(test)]

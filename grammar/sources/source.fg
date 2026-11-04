@@ -917,14 +917,15 @@ TOML_MARKER ::=
 @status capture-pending
 FABER_MARKER ::=
 
-# driver peels a whole line `+++ text stdin`, `+++ text stdout` or `+++ text stderr`
-# before lexing; any other line starting with +++ is an error
+# driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before
+# lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded
+# bytes; any other line starting with +++ is an error
 @status capture-pending
-TEXT_MARKER ::=
+STREAM_MARKER ::=
 
-# driver; raw lines of a text section, up to the next marker line or end of file
+# driver; raw lines of a stream section, up to the next marker line or end of file
 @status capture-pending
-TEXT_LINES ::=
+STREAM_LINES ::=
 
 # parser; identifier spelling after @, including keyword spellings
 @status capture-pending
@@ -957,8 +958,8 @@ fab_file       := frontmatter program file_section*
 frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
 toml_section  := TOML_MARKER NEWLINE TOML_LINES
 faber_section := FABER_MARKER NEWLINE program
-file_section  := text_section
-text_section  := TEXT_MARKER NEWLINE TEXT_LINES
+file_section  := stream_section
+stream_section := STREAM_MARKER NEWLINE STREAM_LINES
 program       := regio_decl? statement*
 # `regio_decl` (D7.7, en `module`): an optional file name, at most one, and
 # only as the file's first declaration — before any import or other
