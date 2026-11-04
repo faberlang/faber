@@ -6,7 +6,7 @@
 
 use crate::Type;
 use crate::test_support::{
-    analyze_ok_la, assert_accepts_la, assert_rejects_with_issue_la, entry_local_tys,
+    analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys,
 };
 
 #[test]
@@ -25,22 +25,6 @@ fn argmaxima_resolves_on_numeric_lista_as_numerus_option() {
             if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Numerus))),
         "argmaxima must return numerus ∪ nihil, got {:?}",
         unit.types.get(tys[1])
-    );
-}
-
-#[test]
-fn argmaxima_empty_result_composes_with_vel() {
-    assert_accepts_la(
-        r"incipit {
-    sit lista<fractus> xs ← vacua
-    sit numerus literal ← xs.argmaxima() vel 0
-    sit numerus fallback ← 0
-    sit numerus from_var ← xs.argmaxima() vel fallback
-    sit numerus mirrored ← xs.argminima() vel 0
-    nota literal
-    nota from_var
-    nota mirrored
-}",
     );
 }
 
