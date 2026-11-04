@@ -1,9 +1,11 @@
+use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    run_bounded, run_case, runner_lower_args, runner_run_args,
+    judge_pass, parse_case, run_bounded, run_case, runner_lower_args, runner_run_args, single_case,
 };
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -282,4 +284,226 @@ fn only_a_check_only_case_with_no_entry_takes_the_lower_standard() {
     let row = run_case(&library_case(true, Outcome::Pass, None), &other);
     assert_eq!(status(&row), "fail");
     assert_eq!(lower_calls(other_dir.path()), 0);
+}
+
+const PASS_PIN: &str = "\n[targets.runner]\noutcome = \"pass\"\n";
+
+/// A suite-shaped temp tree: `<root>/cases/c/case.toml` beside `main.fab`, returning the pieces
+/// `parse_case` takes.
+fn suite_case(source: &str, manifest: &str) -> (tempfile::TempDir, PathBuf, PathBuf, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases = dir.path().join("cases");
+    let case_dir = cases.join("c");
+    fs::create_dir_all(&case_dir).expect("case directory");
+    fs::write(case_dir.join("main.fab"), source).expect("write source");
+    fs::write(case_dir.join("case.toml"), manifest).expect("write manifest");
+    (dir, cases, case_dir.join("case.toml"), manifest.to_owned())
+}
+
+fn load(source: &str, manifest: &str) -> Result<Case, String> {
+    let (_dir, cases, manifest_path, text) = suite_case(source, manifest);
+    parse_case(
+        &text,
+        &manifest_path,
+        &cases,
+        "runner",
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+}
+
+fn section_text(fixture: Option<&Fixture>) -> Option<&str> {
+    match fixture {
+        Some(Fixture::Section { text, .. }) => Some(text),
+        _ => None,
+    }
+}
+
+const SECTIONED: &str =
+    "main {\n    print \"x\"\n}\n+++ text stdin\nin\n+++ text stdout\nx\n+++ text stderr\nerr\n";
+
+#[test]
+fn a_section_only_case_is_a_valid_pass_case() {
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let case = load(SECTIONED, &manifest).expect("sections supply the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+    assert_eq!(section_text(expect.stderr.as_ref()), Some("err\n"));
+    assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+
+    let only_stdout = "main {\n}\n+++ text stdout\n\n";
+    let case = load(only_stdout, &manifest).expect("one stream is enough");
+    assert!(case.expect.is_some_and(|item| item.stdout.is_some()));
+    assert!(case.stdin.is_none());
+}
+
+#[test]
+fn a_pass_case_without_sections_or_assertions_still_needs_an_oracle() {
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let error = load("main {\n}\n", &manifest)
+        .err()
+        .expect("no oracle anywhere");
+    assert!(error.contains("check_only"), "{error}");
+}
+
+#[test]
+fn a_stream_in_a_section_and_in_the_manifest_is_an_error_naming_both_places() {
+    let cases = [
+        (
+            "version = 1\ninput = \"main.fab\"\nstdin = \"in.txt\"\n",
+            "stdin",
+            "in.txt",
+        ),
+        (
+            "version = 1\ninput = \"main.fab\"\n[expect]\nstdout = \"out.expected\"\n",
+            "stdout",
+            "out.expected",
+        ),
+        (
+            "version = 1\ninput = \"main.fab\"\n[expect]\nstderr = \"err.expected\"\n",
+            "stderr",
+            "err.expected",
+        ),
+    ];
+    for (head, stream, file) in cases {
+        let manifest = format!("{head}{PASS_PIN}");
+        let error = load(SECTIONED, &manifest)
+            .err()
+            .expect("two places are refused");
+        assert!(error.contains(&format!("+++ text {stream}")), "{error}");
+        assert!(error.contains(file), "{error}");
+        assert!(
+            error.contains(&format!("{stream} is given in two places")),
+            "{error}"
+        );
+    }
+
+    // A per-target pin counts as a place just like the base table.
+    let pinned = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\n[targets.runner.expect]\nstdout = \"t.expected\"\n";
+    let error = load(SECTIONED, pinned).err().expect("target pin conflicts");
+    assert!(
+        error.contains("+++ text stdout") && error.contains("t.expected"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_section_layout_error_in_the_input_is_a_load_error_naming_the_file() {
+    let duplicate = "main {\n}\n+++ text stdout\na\n+++ text stdout\nb\n";
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let error = load(duplicate, &manifest).err().expect("duplicate section");
+    assert!(error.contains("main.fab"), "{error}");
+}
+
+fn bare_input(source: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("main.fab");
+    fs::write(&input, source).expect("write source");
+    (dir, input)
+}
+
+fn single(input: &Path, explicit: Option<&Path>) -> Result<Case, String> {
+    single_case(input, explicit).map_err(|error| error.message)
+}
+
+#[test]
+fn a_bare_input_with_a_stdout_section_uses_it_and_needs_no_sidecar() {
+    let (_dir, input) = bare_input(SECTIONED);
+    let case = single(&input, None).expect("section is the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+    assert_eq!(section_text(expect.stderr.as_ref()), Some("err\n"));
+    assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+}
+
+#[test]
+fn a_bare_input_without_sections_keeps_the_default_sidecar_even_when_missing() {
+    let (_dir, input) = bare_input("main {\n}\n");
+    let case = single(&input, None).expect("missing sidecar is not a load error");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(
+        expect.stdout,
+        Some(Fixture::File(input.with_extension("expected")))
+    );
+}
+
+#[test]
+fn a_stdout_section_and_a_sidecar_or_explicit_golden_are_two_places() {
+    let (dir, input) = bare_input(SECTIONED);
+    fs::write(input.with_extension("expected"), "x\n").expect("write sidecar");
+    let error = single(&input, None).err().expect("sidecar conflicts");
+    assert!(
+        error.contains("+++ text stdout") && error.contains("main.expected"),
+        "{error}"
+    );
+
+    let explicit = dir.path().join("other.golden");
+    let error = single(&input, Some(&explicit))
+        .err()
+        .expect("explicit golden conflicts");
+    assert!(
+        error.contains("+++ text stdout") && error.contains("other.golden"),
+        "{error}"
+    );
+    assert!(error.contains("--expected"), "{error}");
+}
+
+#[test]
+fn a_sidecar_beside_a_stdin_or_stderr_only_section_file_is_not_a_conflict() {
+    let (_dir, input) = bare_input("main {\n}\n+++ text stdin\nin\n");
+    fs::write(input.with_extension("expected"), "x\n").expect("write sidecar");
+    let case = single(&input, None).expect("stdin section does not claim stdout");
+    assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(
+        expect.stdout,
+        Some(Fixture::File(input.with_extension("expected")))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn section_goldens_are_judged_under_the_section_whitespace_rule() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut pinned = case(&[]);
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::Section {
+            origin: "c.fab: +++ text stdout".to_owned(),
+            text: "total 42  \n\n".to_owned(),
+        }),
+        stderr: Some(Fixture::Section {
+            origin: "c.fab: +++ text stderr".to_owned(),
+            text: "\nwarn".to_owned(),
+        }),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let run = |stdout: &str, stderr: &str| {
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        let expected = pinned.expect.as_ref().expect("oracle");
+        let stdout = expected.stdout.as_ref().map(Fixture::read).transpose();
+        let stderr = expected.stderr.as_ref().map(Fixture::read).transpose();
+        judge_pass(
+            &pinned,
+            stdout.expect("section").as_ref(),
+            stderr.expect("section").as_ref(),
+            &output,
+        )
+    };
+    assert_eq!(run("total 42\r\n", "warn\n").0, "pass");
+    assert_eq!(
+        run("  total 42\n", "warn\n"),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
+    assert_eq!(
+        run("total 42\n", "warn\n\nmore\n"),
+        ("fail", Some("stderr mismatch".to_owned()))
+    );
 }

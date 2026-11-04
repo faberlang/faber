@@ -52,7 +52,7 @@ exemplar first and match its spellings exactly.
 
 ## Core Shape
 
-Programs are statement sequences after optional `+++` TOML frontmatter peeled by the driver.
+Programs are statement sequences. The driver peels the optional `+++` TOML header and any file sections before lexing.
 
 Major statement families include:
 
@@ -63,9 +63,37 @@ Major statement families include:
 - entry and test forms: `main`, `async_main`, `test`, `describe` (la `incipit`, `incipiet`, `proba`, `probandum`)
 - inferred locals: `let`
 
-## File Frontmatter
+## File Header and Sections
 
-Optional `+++` TOML on line 1 is peeled by the driver before lexing; it is not token grammar. Tooling reads known metadata such as `group`, `sectio`, `[probanda]`, and package keys consumed by `faber`.
+A file may label parts of itself with whole-line markers `+++ <format> [<name>]` (single spaces). The driver peels them before lexing; they are not token grammar.
+
+| Marker | Section |
+| --- | --- |
+| `+++ toml` | TOML header, line 1 only |
+| `+++ faber` | the program |
+| `+++ text stdin` / `stdout` / `stderr` | input and expected output, read by `faber corpus` |
+
+- No markers: the whole file is the program (most files).
+- Code before the first marker is the program; sections may follow it.
+- Once a marker has appeared, the program needs its own `+++ faber`. Order is otherwise free; each section appears once; no closers.
+- The legacy bare pair `+++` … `+++` on line 1 is exactly `+++ toml` … `+++ faber` and stays valid. A bare `+++` anywhere else is an error, including after `+++ toml` (close it with `+++ faber`).
+- Any other line starting with `+++` is `PARSE052` with a named issue (`malformed_section_marker`, `unknown_section_format`, `duplicate_section`, `toml_not_first_line`, `missing_faber_section`, `empty_faber_section`, …). A multi-line string line starting with `+++` splits the file too: build it with a template hole.
+- `check`/`run`/`build` compile the program only; `format` rewrites the program only and keeps the other sections byte for byte, in order. Programs cannot read sections.
+- `faber corpus` feeds `text stdin` (normalized, then closed) and compares `text stdout`/`text stderr`, ignoring trailing spaces, edge blank lines, CRLF and the final newline on both sides. A stream given both as a section and as a sidecar, `case.toml` key or `--expected` is an error.
+
+```fab
++++
+locale = "en"
++++
+main {
+    print 2 + 2
+}
+
++++ text stdout
+4
+```
+
+Tooling reads known header metadata such as `group`, `sectio`, `[probanda]`, and package keys consumed by `faber`.
 
 Line-start `§` file directives were removed. Inside quoted strings, `§` remains the string-template hole.
 

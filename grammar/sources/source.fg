@@ -901,13 +901,30 @@ VECTOR_WIDTH_SUGAR ::=
 @status capture-pending
 MATRIX_WIDTH_SUGAR ::=
 
-# driver peels a line whose trimmed content is exactly +++ before lexing
+# driver peels a whole line that is exactly +++ before lexing (the legacy header pair)
 @status capture-pending
 FRONTMATTER_DELIMITER ::=
 
-# driver; TOML body between FRONTMATTER_DELIMITER lines
+# driver; TOML body between FRONTMATTER_DELIMITER lines, or of a +++ toml section
 @status capture-pending
 TOML_LINES ::=
+
+# driver peels a whole line that is exactly `+++ toml`, on line 1 only, before lexing
+@status capture-pending
+TOML_MARKER ::=
+
+# driver peels a whole line that is exactly `+++ faber` before lexing
+@status capture-pending
+FABER_MARKER ::=
+
+# driver peels a whole line `+++ text stdin`, `+++ text stdout` or `+++ text stderr`
+# before lexing; any other line starting with +++ is an error
+@status capture-pending
+TEXT_MARKER ::=
+
+# driver; raw lines of a text section, up to the next marker line or end of file
+@status capture-pending
+TEXT_LINES ::=
 
 # parser; identifier spelling after @, including keyword spellings
 @status capture-pending
@@ -926,8 +943,22 @@ NON_NEWLINE_TOKEN ::=
 NO_NEWLINE ::=
 @rewrite
 
-fab_file       := frontmatter? program
+# File sections. Without markers the whole file is the
+# program. Code before the first marker is the program. Once a marker has
+# appeared, the program needs its own `+++ faber` section. Each section
+# appears at most once, in any order, except that a header is always on line
+# 1. A section runs to the next marker line or the end of the file; there are
+# no closers. Markers are whole physical lines with no lexical context, so a
+# marker-shaped line inside a multi-line string still splits the file
+# (`PARSE052`, one issue per structural error).
+fab_file       := frontmatter program file_section*
+               | toml_section? file_section* faber_section file_section*
+               | program file_section*
 frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
+toml_section  := TOML_MARKER NEWLINE TOML_LINES
+faber_section := FABER_MARKER NEWLINE program
+file_section  := text_section
+text_section  := TEXT_MARKER NEWLINE TEXT_LINES
 program       := regio_decl? statement*
 # `regio_decl` (D7.7, en `module`): an optional file name, at most one, and
 # only as the file's first declaration — before any import or other

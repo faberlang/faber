@@ -62,7 +62,9 @@ pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
 /// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
-pub use frontmatter::{FrontmatterError, SplitFrontmatter, split_frontmatter};
+pub use frontmatter::{
+    FrontmatterError, SplitFrontmatter, TextSection, TextSectionKind, normalize_section_text, split_frontmatter,
+};
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "runner")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
@@ -71,7 +73,9 @@ pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
 pub use session::{Config, DeviceMode, LocalePackLoader, Session, SessionMemos, WarnPolicy};
-pub use source::{PeeledSource, SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
+pub use source::{
+    PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, source_load_diagnostic,
+};
 /// Caller-resolved target binding contracts implemented in `target_bindings`.
 pub use target_bindings::TargetBindings;
 

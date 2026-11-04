@@ -1,7 +1,8 @@
 //! `faber format` canonical pipeline: HIR re-emit at the source's own locale.
 
 use super::format::{
-    format_session, formatted_source_for_write, normalize_trailing_newline, source_for_compare,
+    converted_source_for_write, format_session, formatted_source_for_write,
+    normalize_trailing_newline, source_for_compare,
 };
 use radix::module::driver::faber_format::test_gate::{
     assert_canonical_idempotent_with_session, assert_canonical_reparses_with,
@@ -902,6 +903,52 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
 }
 
 #[test]
+fn formatted_source_for_write_keeps_sections_on_both_sides_of_the_program() {
+    let path = Path::new("test.fab");
+    let raw = "+++ toml\r\nlocale = \"en\"\r\n\r\n+++ text stdin\r\n  in  \r\n+++ faber\nmain {\n  print 1\n}\n\n\n+++ text stdout\r\n1  \r\n";
+    let result = formatted_source_for_write(path, raw, "main {\n    print 1\n}\n").expect("format");
+    assert_eq!(
+        result,
+        "+++ toml\r\nlocale = \"en\"\r\n\r\n+++ text stdin\r\n  in  \r\n+++ faber\nmain {\n    print 1\n}\n\n+++ text stdout\r\n1  \r\n"
+    );
+    // A second pass is a fixed point.
+    assert_eq!(
+        formatted_source_for_write(path, &result, "main {\n    print 1\n}\n").expect("reformat"),
+        result
+    );
+}
+
+#[test]
+fn formatted_source_for_write_keeps_sections_after_code_first_and_legacy_programs() {
+    let path = Path::new("test.fab");
+    let code_first = "main {\n  print 4\n}\n+++ text stdout\n4\n";
+    assert_eq!(
+        formatted_source_for_write(path, code_first, "main {\n    print 4\n}\n").expect("format"),
+        "main {\n    print 4\n}\n\n+++ text stdout\n4\n"
+    );
+    let legacy = "+++\nlocale = \"en\"\n+++\nmain {}\n+++ text stdout\n\n";
+    assert_eq!(
+        formatted_source_for_write(path, legacy, "main {}\n").expect("format"),
+        "+++\nlocale = \"en\"\n+++\nmain {}\n\n+++ text stdout\n\n"
+    );
+}
+
+#[test]
+fn converted_source_for_write_adds_a_labelled_header_to_a_sections_first_file() {
+    let path = Path::new("test.fab");
+    let raw = "+++ text stdout\nverum\n+++ faber\nincipit {}\n";
+    assert_eq!(
+        converted_source_for_write(path, raw, "incipit {}\n", "la").expect("convert"),
+        "+++ toml\nlocale = \"la\"\n\n+++ text stdout\nverum\n+++ faber\nincipit {}\n"
+    );
+    let code_first = "main {}\n+++ text stdout\nx\n";
+    assert_eq!(
+        converted_source_for_write(path, code_first, "main {}\n", "en").expect("convert"),
+        "+++\nlocale = \"en\"\n+++\nmain {}\n\n+++ text stdout\nx\n"
+    );
+}
+
+#[test]
 fn formatted_source_for_write_rejects_bad_frontmatter() {
     let path = Path::new("test.fab");
     // Missing closing +++
@@ -943,12 +990,11 @@ fn normalize_trailing_newline_handles_mixed_whitespace() {
 // ── formatted_source_for_write edge cases ─────────────────────────────────
 
 #[test]
-fn formatted_source_for_write_handles_empty_body() {
+fn formatted_source_for_write_rejects_a_header_without_a_program() {
+    // The legacy pair is `+++ toml` … `+++ faber`, and an empty program section is an error.
     let path = Path::new("test.fab");
     let raw = "+++\nterm = \"test\"\n+++\n";
-    let formatted_body = "";
-    let result = formatted_source_for_write(path, raw, formatted_body).expect("format source");
-    assert!(result.starts_with("+++\nterm = \"test\"\n+++\n"));
+    assert!(formatted_source_for_write(path, raw, "").is_err());
 }
 
 #[test]
@@ -1906,5 +1952,28 @@ fn format_cli_still_refuses_read_only_imported_argument() {
         fs::read_to_string(package.join(entry)).expect("read entry"),
         original,
         "a refused format must leave the file byte-identical"
+    );
+}
+
+#[test]
+fn format_reindents_a_program_section_and_keeps_every_other_section() {
+    // Shape of a program extracted from an embedded Rust test: indented code after `+++ faber`.
+    let header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n\n";
+    let source = format!(
+        "{header}+++ faber\n\n    functio f(numerus x) → numerus {{\n        redde x\n    }}\n\n    incipit {{\n        nota f(1)\n    }}\n"
+    );
+    let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &source);
+    assert!(success, "{stderr}");
+    assert_eq!(
+        stdout,
+        format!(
+            "{header}+++ faber\nfunctio f(numerus x) → numerus {{\n    redde x\n}}\n\nincipit {{\n    nota f(1)\n}}\n"
+        )
+    );
+    let (again, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &stdout);
+    assert!(success, "{stderr}");
+    assert_eq!(
+        again, stdout,
+        "formatting a sectioned file is a fixed point"
     );
 }

@@ -71,7 +71,8 @@ pub struct LoadedPackageSource {
     /// May be empty; equals `raw_source` when there is no frontmatter.
     pub body: String,
     /// Byte offset where `body` begins in `raw_source`; zero without frontmatter.
-    /// `body` is the exact suffix at this UTF-8 boundary, not rewritten source.
+    /// `body` is the program slice beginning at this UTF-8 boundary; later labelled sections
+    /// may follow it, so it is not necessarily the source suffix.
     /// Add this offset to a body-relative span to locate the same bytes in the raw file.
     pub body_byte_offset: u32,
     /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.

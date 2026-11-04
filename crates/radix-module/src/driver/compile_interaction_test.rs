@@ -818,6 +818,62 @@ fn compile_strips_frontmatter_before_analysis() {
 }
 
 #[test]
+fn compile_analyzes_only_the_faber_section() {
+    let session = test_session_la(Target::HirRust);
+    let source =
+        "+++ text stdin\nnot Faber source\n+++ faber\nfunctio salve() {}\n+++ text stdout\n}{ also not Faber\n";
+    let result = compile(&session, "sectioned.fab", source, ModuleCompileRequest::default());
+
+    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+}
+
+#[test]
+fn compile_reports_named_file_section_rejections() {
+    let session = test_session_la(Target::HirRust);
+    let cases = [
+        ("+++ json\n+++ faber\nfunctio a() {}\n", "unknown_section_format"),
+        ("+++ text other\n+++ faber\nfunctio a() {}\n", "unknown_section_name"),
+        ("+++text stdout\n+++ faber\nfunctio a() {}\n", "malformed_section_marker"),
+        ("+++ faber\nfunctio a() {}\n+++ faber\nfunctio b() {}\n", "duplicate_section"),
+        ("+++ faber\nfunctio a() {}\n+++ toml\nx = 1\n", "toml_not_first_line"),
+        ("+++ text stdout\nprose\n", "missing_faber_section"),
+        ("+++ faber\n\n+++ text stdout\nprose\n", "empty_faber_section"),
+        ("+++ toml\nx = 1\n+++\nfunctio a() {}\n", "toml_closed_by_bare_marker"),
+        ("functio a() {}\n+++\n", "stray_bare_marker"),
+    ];
+
+    for (source, issue) in cases {
+        let result = compile(&session, "malformed.fab", source, ModuleCompileRequest::default());
+        assert!(!result.success(), "section input should be rejected: {source:?}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == Some("PARSE052") && diagnostic.issue() == Some(issue)),
+            "expected PARSE052:{issue}, got {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn compile_diagnostics_point_into_a_program_between_sections() {
+    let session = test_session_la(Target::HirRust);
+    let body = "functio broken() {\n  incipit {\n    nota missing\n  }\n}\n";
+    let source = format!("+++ toml\nlocale = \"la\"\n+++ text stdin\nx\n+++ faber\n{body}+++ text stdout\ny\n");
+    let result = compile(&session, "sectioned.fab", &source, ModuleCompileRequest::default());
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Some("SEM001"))
+        .expect("undefined identifier diagnostic");
+
+    // Five header and section lines precede the program; its third line is file line 8.
+    assert_eq!(diagnostic.line, Some(8));
+    assert_eq!(diagnostic.source_line.as_deref(), Some("    nota missing"));
+}
+
+#[test]
 fn compile_rejects_invalid_frontmatter_toml() {
     let session = test_session_la(Target::HirRust);
     let source = "+++\nbad toml [[\n+++\n\nincipit {\n  nota 42\n}";
@@ -861,11 +917,19 @@ fn compile_rejects_c_style_line_comment() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_accepts_frontmatter_only_file() {
+fn compile_rejects_a_header_without_a_program() {
+    // The legacy pair is `+++ toml` … `+++ faber`, and an empty program section is an error.
     let session = test_session_la(Target::HirRust);
     let source = "+++\nkey = \"value\"\n+++";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
-    assert!(result.success(), "frontmatter-only file must succeed as empty program");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == Some("PARSE052") && diagnostic.issue() == Some("empty_faber_section")),
+        "{:?}",
+        result.diagnostics
+    );
 }
 
 // ── diagnostic rejection (phase-gating) ──
