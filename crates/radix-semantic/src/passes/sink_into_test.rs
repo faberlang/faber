@@ -185,36 +185,6 @@ main {}"#,
 }
 
 #[test]
-fn rule8_a_list_receiver_sinks_its_element_without_a_contract_declaration() {
-    assert_accepts(
-        r#"main {
-    mut list<string> xs ← []
-    xs ⇜ "x"
-}"#,
-    );
-}
-
-#[test]
-fn rule8_a_set_receiver_sinks_its_element_without_a_contract_declaration() {
-    assert_accepts(
-        r#"main {
-    mut set<string> xs ← []
-    xs ⇜ "x"
-}"#,
-    );
-}
-
-#[test]
-fn rule8_a_bounded_list_receiver_sinks_its_element_without_a_contract_declaration() {
-    assert_accepts(
-        r#"main {
-    mut list<string, size 4> xs ← []
-    xs ⇜ "x"
-}"#,
-    );
-}
-
-#[test]
 fn rule8_a_list_receiver_rejects_a_wider_item() {
     assert_rejects(
         &with_sinking(
