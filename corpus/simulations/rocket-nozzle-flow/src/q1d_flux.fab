@@ -1,0 +1,82 @@
++++
+locale = "en"
++++
+
+# One checked f32 HLLE component is emitted per face lane. Cell updates consume
+# this shared face value with opposite signs; this module does not write cells.
+
+@ kernel
+@ public
+fn flux_component<size F>(
+    tensor<f32, [F]> rho_left,
+    tensor<f32, [F]> momentum_left,
+    tensor<f32, [F]> energy_left,
+    tensor<f32, [F]> rho_right,
+    tensor<f32, [F]> momentum_right,
+    tensor<f32, [F]> energy_right,
+    f32 gamma,
+    i32 component,
+    mut tensor<f32, [F]> output
+) → void {
+    for from rho_left at [face] thread lane let density_l {
+        let f32 density_r ← rho_right[[face]]
+        let f32 momentum_l ← momentum_left[[face]]
+        let f32 momentum_r ← momentum_right[[face]]
+        let f32 energy_l ← energy_left[[face]]
+        let f32 energy_r ← energy_right[[face]]
+        let f32 velocity_l ← momentum_l / density_l
+        let f32 velocity_r ← momentum_r / density_r
+        let f32 pressure_l ← (gamma - 1.0) * (
+            energy_l - 0.5 * momentum_l * momentum_l / density_l
+        )
+        let f32 pressure_r ← (gamma - 1.0) * (
+            energy_r - 0.5 * momentum_r * momentum_r / density_r
+        )
+        let f32 sound_l ← (gamma * pressure_l / density_l).sqrt()
+        let f32 sound_r ← (gamma * pressure_r / density_r).sqrt()
+        let f32 enthalpy_l ← (energy_l + pressure_l) / density_l
+        let f32 enthalpy_r ← (energy_r + pressure_r) / density_r
+
+        let f32 sqrt_density_l ← density_l.sqrt()
+        let f32 sqrt_density_r ← density_r.sqrt()
+        let f32 roe_denominator ← sqrt_density_l + sqrt_density_r
+        let f32 roe_velocity ← (sqrt_density_l * velocity_l + sqrt_density_r * velocity_r) / roe_denominator
+        let f32 roe_enthalpy ← (sqrt_density_l * enthalpy_l + sqrt_density_r * enthalpy_r) / roe_denominator
+        let f32 roe_sound ← ((gamma - 1.0) * (roe_enthalpy - 0.5 * roe_velocity * roe_velocity)).sqrt()
+
+        let f32 speed_left ← (velocity_l - sound_l)
+            .minimum(velocity_r - sound_r)
+            .minimum(roe_velocity - roe_sound)
+        let f32 speed_right ← (velocity_l + sound_l)
+            .maximum(velocity_r + sound_r)
+            .maximum(roe_velocity + roe_sound)
+
+        mut f32 state_left ← density_l
+        mut f32 state_right ← density_r
+        mut f32 physical_flux_left ← momentum_l
+        mut f32 physical_flux_right ← momentum_r
+        if component ≡ 1 {
+            state_left ← momentum_l
+            state_right ← momentum_r
+            physical_flux_left ← momentum_l * velocity_l + pressure_l
+            physical_flux_right ← momentum_r * velocity_r + pressure_r
+        } elif component ≡ 2 {
+            state_left ← energy_l
+            state_right ← energy_r
+            physical_flux_left ← velocity_l * (energy_l + pressure_l)
+            physical_flux_right ← velocity_r * (energy_r + pressure_r)
+        }
+
+        if speed_left ≥ 0.0 {
+            output[[face]] ← physical_flux_left
+        } elif speed_right ≤ 0.0 {
+            output[[face]] ← physical_flux_right
+        } else {
+            output[[face]] ← (
+                speed_right * physical_flux_left
+                - speed_left * physical_flux_right
+                + speed_left * speed_right * (state_right - state_left)
+            ) / (speed_right - speed_left)
+        }
+    }
+}

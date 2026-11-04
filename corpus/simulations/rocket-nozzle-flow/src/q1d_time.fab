@@ -1,0 +1,88 @@
++++
+locale = "en"
++++
+# q1D acoustic-advection timestep kernels. Inputs are physical cells only.
+
+@ kernel
+@ public
+fn spectral_radii<size N>(
+    tensor<f32, [N]> density,
+    tensor<f32, [N]> momentum_x,
+    tensor<f32, [N]> total_energy,
+    tensor<f32, [N]> area_left,
+    tensor<f32, [N]> area_right,
+    tensor<f32, [N]> cell_volume,
+    f32 gamma,
+    mut tensor<f32, [N]> radius
+) → void {
+    for from density at [i] thread lane let rho {
+        let f32 momentum ← momentum_x[[i]]
+        let f32 pressure ← (gamma - 1.0) * (
+            total_energy[[i]] - 0.5 * momentum * momentum / rho
+        )
+        let f32 sound_speed ← (gamma * pressure / rho).sqrt()
+        let f32 velocity ← momentum / rho
+        let f32 face_radius ← (area_left[[i]] + area_right[[i]]) * (
+            velocity.abs() + sound_speed
+        )
+        radius[[i]] ← face_radius / cell_volume[[i]]
+    }
+}
+
+@ kernel
+@ public
+fn partial_maxima<size N>(tensor<f32, [N]> radius, mut tensor<f32, [32]> partials) → void {
+    for from partials at [block] thread lane let unused {
+        mut f32 block_maximum ← 0.0
+        # WHY: block and lane are each 0..31, so this address stays <=1023; the
+        # wrapping carrier avoids a trapping store without wrapping in-domain.
+        let wrapping<u32> block_index ← block ↦ wrapping<u32>
+        for range 0‥32 let lane {
+            let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
+            let wrapping<u32> cell ← block_index * 32 + lane_index
+            let int cell_index ← cell ↦ int ⊥ 0
+            let f32 candidate ← radius.get([cell_index]) ⊥ 0.0
+            if candidate ≻ block_maximum {
+                block_maximum ← candidate
+            }
+        }
+        partials[[block]] ← block_maximum
+    }
+}
+
+@ kernel
+@ public
+fn reduce_maximum(tensor<f32, [32]> partials, mut tensor<f32, [1]> maximum) → void {
+    maximum[0] ← reduce via max from partials at [i] thread lane let value {
+        return value
+    } coalesce 0.0
+}
+
+@ kernel
+@ public
+fn make_dt(tensor<f32, [1]> maximum, f32 cfl, mut tensor<f32, [1]> dt) → void {
+    dt[0] ← cfl / maximum[0]
+}
+
+@ kernel
+@ public
+fn consume_dt<size N>(
+    tensor<f32, [N]> radius,
+    tensor<f32, [1]> dt,
+    mut tensor<f32, [N]> consumed
+) → void {
+    for from radius at [i] thread lane let value {
+        consumed[[i]] ← dt[0] * value
+    }
+}
+
+@ public
+fn reduction_block_count(int cell_count) → int ⇥ string {
+    require cell_count ≻ 0 throw "q1d_time.cell_count_must_be_positive"
+    require cell_count ≺ 1025 throw "q1d_time.cell_count_exceeds_1024"
+    mut int count ← 0
+    for range 0‥32 let block {
+        if block * 32 ≺ cell_count then count ← count + 1
+    }
+    return count
+}

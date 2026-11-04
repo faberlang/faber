@@ -1,0 +1,20 @@
+[package]
+name = "a2-flood-smoke"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+# The smoke reaches the simulation package's own modules through the
+# manifest-declared template base, so it runs the checked solver sources
+# instead of a copy of them.
+[paths.templates]
+a2 = "../src"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"

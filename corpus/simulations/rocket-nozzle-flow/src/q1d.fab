@@ -1,0 +1,679 @@
++++
+locale = "en"
++++
+
+import from "./case" case_data
+import from "./gas" gas
+import from "./q1d_case" q1d_case
+import from "./q1d_geometry" q1d_geometry
+import from "./q1d_device_step" device_step
+import from "./q1d_report" report
+import from "./q1d_checkpoint" checkpoint
+
+const f64 PI = 3.141592653589793238462643383279502884
+
+@ kernel
+@ public
+fn initialize_uniform<size N>(
+    mut tensor<f32, [N]> density,
+    mut tensor<f32, [N]> momentum_x,
+    mut tensor<f32, [N]> total_energy,
+    f32 initial_density,
+    f32 initial_momentum_x,
+    f32 initial_total_energy
+) → void {
+    for from density at [cell] thread lane let unused {
+        density[[cell]] ← initial_density
+        momentum_x[[cell]] ← initial_momentum_x
+        total_energy[[cell]] ← initial_total_energy
+    }
+}
+
+@ public
+fn run_case(
+    case_data.Case input_case,
+    string case_content,
+    int segment_steps,
+    string resume_path
+) → void ⇥ string {
+    let int cells ← selected_cells(input_case)
+    let q1d_geometry.Geometry source_geometry ← q1d_geometry.build_geometry(input_case, cells)
+    let q1d_case.NormalizedCase normalized ← q1d_case.normalize_case(input_case, source_geometry)
+    const size N ← normalized.geometry.cells
+    const size F ← N + 1
+
+    mut tensor<f32, [N]> density ← tf32[N] {}
+    mut tensor<f32, [N]> momentum_x ← tf32[N] {}
+    mut tensor<f32, [N]> total_energy ← tf32[N] {}
+    mut tensor<f32, [N]> center_x ← tf32[N] {}
+    mut tensor<f32, [F]> face_x ← tf32[F] {}
+    mut tensor<f32, [F]> face_area ← tf32[F] {}
+    mut tensor<f32, [N]> cell_volume ← tf32[N] {}
+
+    for range 0‥N let cell {
+        center_x[[cell]] ← normalized.geometry.cell_center_over_rt[cell]
+        cell_volume[[cell]] ← normalized.geometry.cell_volume_over_rt3[cell]
+    }
+    for range 0‥F let face {
+        face_x[[face]] ← normalized.geometry.face_x_over_rt[face]
+        face_area[[face]] ← normalized.geometry.face_area_over_rt2[face]
+    }
+
+    mut list<f32> start_density ← empty
+    mut list<f32> start_momentum_x ← empty
+    mut list<f32> start_total_energy ← empty
+    mut device_step.CaseRunSeed seed ← device_step.fresh_case_run_seed()
+    if resume_path ≢ "" {
+        let checkpoint.Checkpoint saved ← checkpoint.load_checkpoint(
+            resume_path, case_content, cells, normalized.horizon_over_t0
+        )
+        if saved.version ≢ 1 or saved.cells ≢ cells
+            or saved.state_density.length() ≢ N
+            or saved.state_momentum_x.length() ≢ N
+            or saved.state_total_energy.length() ≢ N {
+            throw "q1d_checkpoint.loaded_shape_mismatch"
+        }
+        seed ← saved.seed
+        for range 0‥N let cell {
+            let f32 rho ← saved.state_density[cell]
+            let f32 mx ← saved.state_momentum_x[cell]
+            let f32 energy ← saved.state_total_energy[cell]
+            density[[cell]] ← rho
+            momentum_x[[cell]] ← mx
+            total_energy[[cell]] ← energy
+            start_density.append(rho)
+            start_momentum_x.append(mx)
+            start_total_energy.append(energy)
+        }
+    } else {
+        initialize_uniform(
+            mut density, mut momentum_x, mut total_energy,
+            normalized.initial_rho_over_rho0,
+            normalized.initial_mx_over_rho0_v0,
+            normalized.initial_energy_over_p0
+        )
+        for range 0‥N let cell {
+            start_density.append(normalized.initial_rho_over_rho0)
+            start_momentum_x.append(normalized.initial_mx_over_rho0_v0)
+            start_total_energy.append(normalized.initial_energy_over_p0)
+        }
+    }
+
+    mut f64 total_volume ← 0.0
+    mut f64 source_total_volume ← 0.0
+    for range 0‥N let cell {
+        total_volume ← total_volume + (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64)
+        source_total_volume ← source_total_volume
+            + normalized.source_geometry.cell_volume[cell] / normalized.scales.volume_m3
+    }
+    mut int effective_segment_steps ← segment_steps
+    if effective_segment_steps ≤ 0 {
+        effective_segment_steps ← input_case.numerics.max_steps
+    }
+    let f64 mdot_choked_scale ← source_total_volume / normalized.flow_through_time_over_t0
+    let i32 order ← reconstruction_order(input_case)
+    let device_step.CaseRunOptions options ← device_step.CaseRunOptions {
+        cfl = input_case.numerics.cfl ↦ f32,
+        horizon = normalized.horizon_over_t0,
+        diagnostic_interval = normalized.diagnostic_interval_over_t0,
+        snapshot_interval = normalized.snapshot_interval_over_t0,
+        flow_through_time = normalized.flow_through_time_over_t0,
+        total_volume = total_volume,
+        mdot_choked_scale = mdot_choked_scale,
+        thrust_scale = PI,
+        max_steps = input_case.numerics.max_steps,
+        segment_steps = effective_segment_steps,
+        max_retries = input_case.numerics.max_retries_per_step,
+        steady_enabled = input_case.time_control.stop_policy ≡ "steady_or_horizon"
+    }
+
+    let f64 start_time ← seed.time
+    let int start_accepted_steps ← seed.accepted_steps
+    let int start_rejected_attempts ← seed.rejected_attempts
+    let report.StockTotals start_stock ← report.stock_totals(
+        start_density, start_momentum_x, start_total_energy,
+        normalized.geometry.cell_volume_over_rt3,
+        normalized.scales.mass_storage_kg,
+        normalized.scales.mass_storage_kg * normalized.scales.velocity_m_s,
+        normalized.scales.energy_J
+    )
+    if not start_stock.valid {
+        throw start_stock.issue
+    }
+
+    let device_step.CaseBatchResult result ← device_step.advance_case_batch(
+        mut density, mut momentum_x, mut total_energy,
+        center_x, face_x, face_area, cell_volume,
+        normalized.gamma,
+        normalized.stagnation_pressure_over_p0,
+        normalized.stagnation_density_over_rho0,
+        normalized.ambient_pressure_over_p0,
+        order,
+        options,
+        seed
+    )
+
+    mut list<f32> final_density ← empty
+    mut list<f32> final_momentum_x ← empty
+    mut list<f32> final_total_energy ← empty
+    for range 0‥N let cell {
+        final_density.append(density[[cell]])
+        final_momentum_x.append(momentum_x[[cell]])
+        final_total_energy.append(total_energy[[cell]])
+    }
+    let report.StockTotals end_stock ← report.stock_totals(
+        final_density, final_momentum_x, final_total_energy,
+        normalized.geometry.cell_volume_over_rt3,
+        normalized.scales.mass_storage_kg,
+        normalized.scales.mass_storage_kg * normalized.scales.velocity_m_s,
+        normalized.scales.energy_J
+    )
+    if not end_stock.valid {
+        throw end_stock.issue
+    }
+
+    emit_trace_header(input_case, normalized, cells)
+    emit_run_summary(result, start_time, start_rejected_attempts, normalized)
+    emit_convergence(result, normalized)
+    emit_time_history(result, start_time, start_accepted_steps, normalized, input_case.numerics.cfl)
+    emit_diagnostics(result, normalized)
+    emit_terminal_measure(result, normalized)
+    emit_snapshot_budgets(result, normalized, input_case)
+    emit_endpoint_stock(start_time, result.reached_time, start_stock, end_stock, normalized)
+    emit_geometry(normalized, cells)
+    emit_faces(normalized, cells)
+    emit_endpoint_profiles(
+        start_time, start_density, start_momentum_x, start_total_energy,
+        result.reached_time, final_density, final_momentum_x, final_total_energy,
+        normalized, input_case
+    )
+    emit_scheduled_snapshots(result, normalized, input_case)
+    if result.seed.initialized {
+        emit_checkpoint(result.seed, final_density, final_momentum_x, final_total_energy)
+    }
+
+    if result.issue ≢ "" {
+        throw result.issue
+    }
+    return
+}
+
+fn selected_cells(case_data.Case input_case) → int ⇥ string {
+    for from input_case.mesh.levels let level {
+        if level.id ≡ input_case.mesh.selected_level {
+            return level.internal_axial_cells
+        }
+    }
+    throw "q1d.selected_mesh_level_missing"
+}
+
+fn reconstruction_order(case_data.Case input_case) → i32 ⇥ string {
+    if input_case.numerics.reconstruction ≡ "first_order" {
+        return 0 ↦ i32
+    }
+    if input_case.numerics.reconstruction ≡ "muscl_monotone" {
+        return 1 ↦ i32
+    }
+    throw "q1d.unsupported_reconstruction"
+}
+
+fn emit_trace_header(case_data.Case input_case, q1d_case.NormalizedCase normalized, int cells) → void {
+    print "q1d_trace,version,1"
+    print "scope,q1d_verification,not_result_v1"
+    print "case,id,§,schema_version,§"(input_case.case_id, input_case.schema_version)
+    print "mesh,selected_level,§,cells,§,flow_model,q1d_axisymmetric"(input_case.mesh.selected_level, cells)
+    print "observable_basis,name,basis"
+    print "observable_basis,exit_mass_flow,one_sided_nozzle_interior_state_trace"
+    print "observable_basis,thrust,one_sided_nozzle_interior_state_trace"
+    print "scales,time_s,§,pressure_Pa,§,temperature_K,§,density_kg_m3,§,velocity_m_s,§,throat_radius_m,§"(
+        normalized.scales.time_s,
+        normalized.scales.pressure_Pa,
+        normalized.scales.temperature_K,
+        normalized.scales.density_kg_m3,
+        normalized.scales.velocity_m_s,
+        normalized.scales.throat_radius_m
+    )
+}
+
+fn emit_run_summary(
+        device_step.CaseBatchResult result,
+    f64 start_time,
+    int start_rejected_attempts,
+    q1d_case.NormalizedCase normalized
+) → void {
+    let f64 time_s ← result.reached_time * normalized.scales.time_s
+    let int segment_steps ← result.accepted_dt.length()
+    let int segment_retries ← result.rejected_attempts - start_rejected_attempts
+    print "run,termination,§,classification,§,issue,§,complete,§,accepted_steps,§,segment_accepted_steps,§,rejected_attempts,§,segment_rejected_attempts,§,start_time_s,§,time_s,§,start_time_over_t0,§,time_over_t0,§"(
+        result.termination,
+        result.classification,
+        result.issue,
+        result.complete,
+        result.seed.accepted_steps,
+        segment_steps,
+        result.seed.rejected_attempts,
+        segment_retries,
+        start_time * normalized.scales.time_s,
+        time_s,
+        start_time,
+        result.reached_time
+    )
+    return
+}
+
+fn emit_convergence(device_step.CaseBatchResult result, q1d_case.NormalizedCase normalized) → void {
+    print "convergence,classification,§,residual_initial,§,residual_final,§,residual_ratio,§,ratio_status,§,steady_assessed,§,steady_passed,§,mass_flow_relative_change,§,thrust_relative_change,§,steady_window_start_s,§,steady_window_end_s,§"(
+        result.classification,
+        result.residual_initial,
+        result.terminal_residual,
+        result.residual_ratio,
+        result.residual_ratio_status,
+        result.steady_assessed,
+        result.steady_passed,
+        result.mass_flow_relative_change,
+        result.thrust_relative_change,
+        result.steady_window_start * normalized.scales.time_s,
+        result.steady_window_end * normalized.scales.time_s
+    )
+    return
+}
+
+fn emit_time_history(
+        device_step.CaseBatchResult result,
+    f64 start_time,
+    int start_accepted_steps,
+    q1d_case.NormalizedCase normalized,
+    float cfl
+) → void {
+    print "time_history,accepted_step,time_s,time_over_t0,dt_s,dt_over_t0,cfl,retries"
+    mut f64 clock ← start_time
+    for range 0‥result.accepted_dt.length() let step {
+        let f32 dt32 ← result.accepted_dt[step]
+        let f64 dt ← dt32 ↦ f64
+        clock ← clock + dt
+        print "time_history,§,§,§,§,§,§,§"(
+            start_accepted_steps + step + 1,
+            clock * normalized.scales.time_s,
+            clock,
+            dt * normalized.scales.time_s,
+            dt,
+            cfl,
+            result.retry_counts[step]
+        )
+    }
+    return
+}
+
+fn emit_diagnostics(device_step.CaseBatchResult result, q1d_case.NormalizedCase normalized) → void {
+    print "diagnostic,time_s,time_over_t0,residual_normalized,exit_mass_flow_kg_s,thrust_N"
+    for range 0‥result.seed.diagnostic_times.length() let index {
+        let f64 time ← result.seed.diagnostic_times[index]
+        print "diagnostic,§,§,§,§,§"(
+            time * normalized.scales.time_s,
+            time,
+            result.seed.diagnostic_residuals[index],
+            result.seed.diagnostic_mass_flow[index] * normalized.scales.mass_flow_kg_s,
+            result.seed.diagnostic_thrust[index] * normalized.scales.thrust_N
+        )
+    }
+    return
+}
+
+fn emit_terminal_measure(device_step.CaseBatchResult result, q1d_case.NormalizedCase normalized) → void {
+    print "terminal,time_s,§,time_over_t0,§,residual_normalized,§,exit_mass_flow_kg_s,§,thrust_N,§"(
+        result.reached_time * normalized.scales.time_s,
+        result.reached_time,
+        result.terminal_residual,
+        result.terminal_mass_flow * normalized.scales.mass_flow_kg_s,
+        result.terminal_thrust * normalized.scales.thrust_N
+    )
+    return
+}
+
+fn emit_snapshot_budgets(
+    device_step.CaseBatchResult result,
+    q1d_case.NormalizedCase normalized,
+    case_data.Case input_case
+) → void ⇥ string {
+    print "budget,interval_index,interval_start_s,interval_end_s,accepted_steps,mass_storage_kg,mass_boundary_stage0_kg,mass_boundary_stage1_kg,mass_source_stage0_kg,mass_source_stage1_kg,mass_defect_kg,mass_absolute_boundary_stage0_kg,mass_absolute_boundary_stage1_kg,mass_absolute_boundary_flux_kg,mass_normalization_floor_kg,mass_normalized_abs_defect,axial_momentum_storage_kg_m_s,axial_momentum_boundary_stage0_kg_m_s,axial_momentum_boundary_stage1_kg_m_s,axial_momentum_source_stage0_kg_m_s,axial_momentum_source_stage1_kg_m_s,axial_momentum_defect_kg_m_s,total_energy_storage_J,total_energy_boundary_stage0_J,total_energy_boundary_stage1_J,total_energy_source_stage0_J,total_energy_source_stage1_J,total_energy_defect_J,total_energy_absolute_boundary_stage0_J,total_energy_absolute_boundary_stage1_J,total_energy_absolute_boundary_flux_J,total_energy_normalization_floor_J,total_energy_normalized_abs_defect,valid,issue"
+    let int cells ← normalized.geometry.cells
+    let int snapshot_count ← result.snapshot_times.length()
+    if result.snapshot_density.length() ≢ snapshot_count * cells
+        or result.snapshot_momentum_x.length() ≢ snapshot_count * cells
+        or result.snapshot_total_energy.length() ≢ snapshot_count * cells {
+        throw "q1d.snapshot_state_shape_mismatch"
+    }
+    if snapshot_count ≺ 2 {
+        if result.accepted_dt.length() ≢ 0 {
+            throw "q1d.snapshot_endpoints_missing"
+        }
+        return
+    }
+
+    let f64 gamma ← input_case.model.gamma ↦ f64
+    let f64 exponent ← (gamma + 1.0) / (2.0 * (gamma - 1.0))
+    let f64 choked_factor ← PI * gamma.sqrt() * (2.0 / (gamma + 1.0)).power(exponent)
+    let f64 mdot_choked ← choked_factor * normalized.scales.mass_flow_kg_s
+    let f64 cp_T0 ← gamma / (gamma - 1.0)
+        * (input_case.model.Rgas_J_kg_K ↦ f64)
+        * normalized.scales.temperature_K
+
+    mut int step_cursor ← 0
+    for range 0‥snapshot_count - 1 let interval {
+        let f64 interval_start ← result.snapshot_times[interval]
+        let f64 interval_end ← result.snapshot_times[interval + 1]
+        mut f64 interval_clock ← interval_start
+        mut list<f32> interval_dt ← empty
+        mut list<f32> interval_diagnostics ← empty
+        while step_cursor ≺ result.accepted_dt.length() and interval_clock ≺ interval_end {
+            let f32 accepted_dt ← result.accepted_dt[step_cursor]
+            interval_dt.append(accepted_dt)
+            let int diagnostic_offset ← step_cursor * 14
+            for range 0‥14 let slot {
+                interval_diagnostics.append(result.boundary_diagnostics[diagnostic_offset + slot])
+            }
+            interval_clock ← interval_clock + (accepted_dt ↦ f64)
+            step_cursor ← step_cursor + 1
+        }
+        if interval_dt.length() ≡ 0 or interval_clock ≢ interval_end {
+            throw "q1d.snapshot_interval_step_partition_mismatch"
+        }
+        let report.StockTotals start ← stock_at_snapshot(result, interval, normalized)
+        let report.StockTotals end ← stock_at_snapshot(result, interval + 1, normalized)
+        let report.BudgetInterval budget ← report.interval_budget(
+            interval_dt,
+            interval_diagnostics,
+            normalized.geometry.face_area_over_rt2,
+            normalized.scales.time_s,
+            normalized.scales.mass_storage_kg,
+            normalized.scales.mass_storage_kg * normalized.scales.velocity_m_s,
+            normalized.scales.energy_J,
+            start,
+            end,
+            interval_start * normalized.scales.time_s,
+            interval_end * normalized.scales.time_s,
+            mdot_choked,
+            cp_T0
+        )
+        if not budget.valid {
+            print "budget_error,interval_index,§,issue,§"(interval, budget.issue)
+            throw budget.issue
+        }
+        emit_budget_record(interval, budget)
+    }
+    if step_cursor ≢ result.accepted_dt.length() {
+        throw "q1d.unassigned_accepted_steps_in_budget"
+    }
+    return
+}
+
+fn stock_at_snapshot(
+    device_step.CaseBatchResult result,
+    int snapshot,
+    q1d_case.NormalizedCase normalized
+) → report.StockTotals {
+    let int cells ← normalized.geometry.cells
+    let int offset ← snapshot * cells
+    mut list<f32> density ← empty
+    mut list<f32> momentum_x ← empty
+    mut list<f32> total_energy ← empty
+    for range 0‥cells let cell {
+        density.append(result.snapshot_density[offset + cell])
+        momentum_x.append(result.snapshot_momentum_x[offset + cell])
+        total_energy.append(result.snapshot_total_energy[offset + cell])
+    }
+    return report.stock_totals(
+        density, momentum_x, total_energy,
+        normalized.geometry.cell_volume_over_rt3,
+        normalized.scales.mass_storage_kg,
+        normalized.scales.mass_storage_kg * normalized.scales.velocity_m_s,
+        normalized.scales.energy_J
+    )
+}
+
+fn emit_budget_record(int interval_index, report.BudgetInterval budget) → void {
+    print "budget,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§,§"(
+        interval_index,
+        budget.interval_start_s,
+        budget.interval_end_s,
+        budget.accepted_steps,
+        budget.mass_storage_kg,
+        budget.mass_boundary_stage0_kg,
+        budget.mass_boundary_stage1_kg,
+        budget.mass_source_stage0_kg,
+        budget.mass_source_stage1_kg,
+        budget.mass_defect_kg,
+        budget.mass_absolute_boundary_stage0_kg,
+        budget.mass_absolute_boundary_stage1_kg,
+        budget.mass_absolute_boundary_flux_kg,
+        budget.mass_normalization_floor_kg,
+        budget.mass_normalized_abs_defect,
+        budget.axial_momentum_storage_kg_m_s,
+        budget.axial_momentum_boundary_stage0_kg_m_s,
+        budget.axial_momentum_boundary_stage1_kg_m_s,
+        budget.axial_momentum_source_stage0_kg_m_s,
+        budget.axial_momentum_source_stage1_kg_m_s,
+        budget.axial_momentum_defect_kg_m_s,
+        budget.energy_storage_J,
+        budget.energy_boundary_stage0_J,
+        budget.energy_boundary_stage1_J,
+        budget.energy_source_stage0_J,
+        budget.energy_source_stage1_J,
+        budget.energy_defect_J,
+        budget.energy_absolute_boundary_stage0_J,
+        budget.energy_absolute_boundary_stage1_J,
+        budget.energy_absolute_boundary_flux_J,
+        budget.energy_normalization_floor_J,
+        budget.energy_normalized_abs_defect,
+        budget.valid,
+        budget.issue
+    )
+    return
+}
+
+fn emit_endpoint_stock(
+    f64 start_time,
+    f64 end_time,
+    report.StockTotals start_stock,
+    report.StockTotals end_stock,
+    q1d_case.NormalizedCase normalized
+) → void {
+    print "stock,endpoint,time_s,time_over_t0,mass_kg,axial_momentum_kg_m_s,total_energy_J"
+    print "stock,start,§,§,§,§,§"(
+        start_time * normalized.scales.time_s,
+        start_time,
+        start_stock.mass_kg,
+        start_stock.axial_momentum_kg_m_s,
+        start_stock.total_energy_J
+    )
+    print "stock,end,§,§,§,§,§"(
+        end_time * normalized.scales.time_s,
+        end_time,
+        end_stock.mass_kg,
+        end_stock.axial_momentum_kg_m_s,
+        end_stock.total_energy_J
+    )
+    return
+}
+
+fn emit_geometry(q1d_case.NormalizedCase normalized, int cells) → void {
+    print "geometry,cell,x_host_m,cell_volume_host_m3,x_runtime_m,cell_volume_runtime_m3"
+    for range 0‥cells let cell {
+        print "geometry,§,§,§,§,§"(
+            cell,
+            normalized.source_geometry.cell_center[cell],
+            normalized.source_geometry.cell_volume[cell],
+            (normalized.geometry.cell_center_over_rt[cell] ↦ f64) * normalized.scales.throat_radius_m,
+            (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64) * normalized.scales.volume_m3
+        )
+    }
+    return
+}
+
+fn emit_faces(q1d_case.NormalizedCase normalized, int cells) → void {
+    print "face,face_index,x_host_m,area_host_m2,x_runtime_m,area_runtime_m2"
+    for range 0‥cells + 1 let face {
+        print "face,§,§,§,§,§"(
+            face,
+            normalized.source_geometry.face_x[face],
+            normalized.source_geometry.face_area[face],
+            (normalized.geometry.face_x_over_rt[face] ↦ f64) * normalized.scales.throat_radius_m,
+            (normalized.geometry.face_area_over_rt2[face] ↦ f64) * normalized.scales.area_m2
+        )
+    }
+    return
+}
+
+fn emit_endpoint_profiles(
+    f64 start_time,
+    list<f32> start_density,
+    list<f32> start_momentum_x,
+    list<f32> start_total_energy,
+    f64 end_time,
+    list<f32> end_density,
+    list<f32> end_momentum_x,
+    list<f32> end_total_energy,
+    q1d_case.NormalizedCase normalized,
+    case_data.Case input_case
+) → void ⇥ string {
+    print "profile,endpoint,time_s,time_over_t0,cell,x_host_m,cell_volume_host_m3,cell_volume_runtime_m3,rho_kg_m3,momentum_x_kg_m2_s,total_energy_J_m3,ux_m_s,pressure_Pa,temperature_K"
+    emit_profile("start", start_time, start_density, start_momentum_x, start_total_energy, normalized, input_case)
+    emit_profile("end", end_time, end_density, end_momentum_x, end_total_energy, normalized, input_case)
+    return
+}
+
+fn emit_profile(
+    string endpoint,
+    f64 time,
+    list<f32> density,
+    list<f32> momentum_x,
+    list<f32> total_energy,
+    q1d_case.NormalizedCase normalized,
+    case_data.Case input_case
+) → void ⇥ string {
+    let int cells ← normalized.geometry.cells
+    let f64 gamma ← input_case.model.gamma ↦ f64
+    let f64 gas_constant ← input_case.model.Rgas_J_kg_K ↦ f64
+    for range 0‥cells let cell {
+        let f64 rho ← (density[cell] ↦ f64) * normalized.scales.density_kg_m3
+        let f64 mx ← (momentum_x[cell] ↦ f64)
+            * normalized.scales.density_kg_m3 * normalized.scales.velocity_m_s
+        let f64 energy ← (total_energy[cell] ↦ f64) * normalized.scales.pressure_Pa
+        let gas.ConservedState state ← gas.ConservedState {
+            density = rho,
+            momentum_x = mx,
+            momentum_r = 0.0,
+            total_energy = energy
+        }
+        let gas.PrimitiveState primitive ← gas.conserved_to_primitive_f64(state, gamma)
+        let f64 temperature ← primitive.pressure / (primitive.density * gas_constant)
+        print "profile,§,§,§,§,§,§,§,§,§,§,§,§,§"(
+            endpoint,
+            time * normalized.scales.time_s,
+            time,
+            cell,
+            normalized.source_geometry.cell_center[cell],
+            normalized.source_geometry.cell_volume[cell],
+            (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64) * normalized.scales.volume_m3,
+            rho,
+            mx,
+            energy,
+            primitive.velocity_x,
+            primitive.pressure,
+            temperature
+        )
+    }
+    return
+}
+
+fn emit_scheduled_snapshots(
+    device_step.CaseBatchResult result,
+    q1d_case.NormalizedCase normalized,
+    case_data.Case input_case
+) → void ⇥ string {
+    print "snapshot,index,time_s,time_over_t0"
+    print "snapshot_profile,snapshot_index,time_s,time_over_t0,cell,x_host_m,cell_volume_host_m3,cell_volume_runtime_m3,rho_kg_m3,momentum_x_kg_m2_s,total_energy_J_m3,ux_m_s,pressure_Pa,temperature_K"
+    for range 0‥result.snapshot_times.length() let snapshot {
+        let f64 time ← result.snapshot_times[snapshot]
+        print "snapshot,§,§,§"(snapshot, time * normalized.scales.time_s, time)
+        emit_flat_snapshot_profile(snapshot, time, result, normalized, input_case)
+    }
+    return
+}
+
+fn emit_flat_snapshot_profile(
+    int snapshot,
+    f64 time,
+    device_step.CaseBatchResult result,
+    q1d_case.NormalizedCase normalized,
+    case_data.Case input_case
+) → void ⇥ string {
+    let int cells ← normalized.geometry.cells
+    let int offset ← snapshot * cells
+    let f64 gamma ← input_case.model.gamma ↦ f64
+    let f64 gas_constant ← input_case.model.Rgas_J_kg_K ↦ f64
+    for range 0‥cells let cell {
+        let f64 rho ← (result.snapshot_density[offset + cell] ↦ f64) * normalized.scales.density_kg_m3
+        let f64 mx ← (result.snapshot_momentum_x[offset + cell] ↦ f64)
+            * normalized.scales.density_kg_m3 * normalized.scales.velocity_m_s
+        let f64 energy ← (result.snapshot_total_energy[offset + cell] ↦ f64) * normalized.scales.pressure_Pa
+        let gas.ConservedState state ← gas.ConservedState {
+            density = rho,
+            momentum_x = mx,
+            momentum_r = 0.0,
+            total_energy = energy
+        }
+        let gas.PrimitiveState primitive ← gas.conserved_to_primitive_f64(state, gamma)
+        let f64 temperature ← primitive.pressure / (primitive.density * gas_constant)
+        print "snapshot_profile,§,§,§,§,§,§,§,§,§,§,§,§,§"(
+            snapshot,
+            time * normalized.scales.time_s,
+            time,
+            cell,
+            normalized.source_geometry.cell_center[cell],
+            normalized.source_geometry.cell_volume[cell],
+            (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64) * normalized.scales.volume_m3,
+            rho,
+            mx,
+            energy,
+            primitive.velocity_x,
+            primitive.pressure,
+            temperature
+        )
+    }
+    return
+}
+
+fn emit_checkpoint(
+    device_step.CaseRunSeed seed,
+    list<f32> density,
+    list<f32> momentum_x,
+    list<f32> total_energy
+) → void {
+    print "checkpoint,version,1"
+    print "checkpoint,time_over_t0,§,accepted_steps,§,rejected_attempts,§,residual_initial,§,next_diagnostic_time,§,next_snapshot_time,§"(
+        seed.time,
+        seed.accepted_steps,
+        seed.rejected_attempts,
+        seed.residual_initial,
+        seed.next_diagnostic_time,
+        seed.next_snapshot_time
+    )
+    print "checkpoint_diagnostic,time_over_t0,residual_normalized,exit_mass_flow_normalized,thrust_normalized"
+    for range 0‥seed.diagnostic_times.length() let index {
+        print "checkpoint_diagnostic,§,§,§,§"(
+            seed.diagnostic_times[index],
+            seed.diagnostic_residuals[index],
+            seed.diagnostic_mass_flow[index],
+            seed.diagnostic_thrust[index]
+        )
+    }
+    print "checkpoint_state,cell,density_bits,momentum_x_bits,total_energy_bits"
+    for range 0‥density.length() let cell {
+        let u32 rho_bits ← (density[cell] ↦ b32) ↦ u32
+        let u32 mx_bits ← (momentum_x[cell] ↦ b32) ↦ u32
+        let u32 energy_bits ← (total_energy[cell] ↦ b32) ↦ u32
+        print "checkpoint_state,§,§,§,§"(cell, rho_bits, mx_bits, energy_bits)
+    }
+    return
+}

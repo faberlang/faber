@@ -1,0 +1,123 @@
++++
+locale = "en"
++++
+
+@ kernel
+fn minmod_gradient(f32 left, f32 right) → f32 {
+    if left * right ≤ 0.0 then return 0.0
+    return left.abs() ≺ right.abs() ✓ left ✗ right
+}
+
+@ kernel
+fn limited_slope(f32 q_left, f32 q, f32 q_right, f32 x_left, f32 x, f32 x_right) → f32 {
+    mut f32 left_gradient ← 0.0
+    mut f32 right_gradient ← 0.0
+    if x ≻ x_left {
+        left_gradient ← (q - q_left) / (x - x_left)
+    }
+    if x_right ≻ x {
+        right_gradient ← (q_right - q) / (x_right - x)
+    }
+    return minmod_gradient(left_gradient, right_gradient)
+}
+
+@ kernel
+fn pressure_from_conserved(f32 density, f32 momentum_x, f32 total_energy, f32 gamma) → f32 {
+    return (gamma - 1.0) * (
+        total_energy - 0.5 * momentum_x * momentum_x / density
+    )
+}
+
+@ kernel
+fn positive_slope_factor(f32 value, f32 slope, f32 face_offset, f32 current_factor) → f32 {
+    let f32 face_value ← value + slope * face_offset
+    if face_value ≤ 0.0 {
+        let f32 factor ← 0.99 * value / (0.0 - slope * face_offset)
+        return factor ≺ current_factor ✓ factor ✗ current_factor
+    }
+    return current_factor
+}
+
+@ kernel
+fn select_primitive_component(i32 component, f32 density, f32 velocity, f32 pressure) → f32 {
+    if component ≡ 0 {
+        return density
+    }
+    if component ≡ 1 {
+        return velocity
+    }
+    return pressure
+}
+
+@ kernel
+@ public
+fn reconstruct_component<size N>(
+    tensor<f32, [N]> density,
+    tensor<f32, [N]> momentum_x,
+    tensor<f32, [N]> total_energy,
+    tensor<f32, [N]> center_x,
+    tensor<f32, [N]> left_face_x,
+    tensor<f32, [N]> right_face_x,
+    f32 gamma,
+    i32 component,
+    i32 side,
+    i32 order,
+    mut tensor<f32, [N]> output
+) → void {
+    # Clamped views make the endpoint neighbor equal to the center. The
+    # corresponding zero distance leaves that one-sided gradient at zero.
+    let tensor<f32, [N]> density_west ← density.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> density_east ← density.shift([1]).edge<clamp>()
+    let tensor<f32, [N]> momentum_west ← momentum_x.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> momentum_east ← momentum_x.shift([1]).edge<clamp>()
+    let tensor<f32, [N]> energy_west ← total_energy.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> energy_east ← total_energy.shift([1]).edge<clamp>()
+    let tensor<f32, [N]> center_west ← center_x.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> center_east ← center_x.shift([1]).edge<clamp>()
+
+    for from density at [i] thread lane let value {
+        let f32 rho ← density[[i]]
+        let f32 mx ← momentum_x[[i]]
+        let f32 energy ← total_energy[[i]]
+        let f32 x ← center_x[[i]]
+
+        let f32 rho_left ← density_west[[i]]
+        let f32 rho_right ← density_east[[i]]
+        let f32 mx_left ← momentum_west[[i]]
+        let f32 mx_right ← momentum_east[[i]]
+        let f32 energy_left ← energy_west[[i]]
+        let f32 energy_right ← energy_east[[i]]
+        let f32 x_left ← center_west[[i]]
+        let f32 x_right ← center_east[[i]]
+
+        let f32 velocity ← mx / rho
+        let f32 velocity_left ← mx_left / rho_left
+        let f32 velocity_right ← mx_right / rho_right
+        let f32 pressure ← pressure_from_conserved(rho, mx, energy, gamma)
+        let f32 pressure_left ← pressure_from_conserved(rho_left, mx_left, energy_left, gamma)
+        let f32 pressure_right ← pressure_from_conserved(rho_right, mx_right, energy_right, gamma)
+
+        let f32 rho_slope ← limited_slope(rho_left, rho, rho_right, x_left, x, x_right)
+        let f32 velocity_slope ← limited_slope(velocity_left, velocity, velocity_right, x_left, x, x_right)
+        let f32 pressure_slope ← limited_slope(pressure_left, pressure, pressure_right, x_left, x, x_right)
+
+        # One cell factor is shared by density, velocity, and pressure. Its
+        # positivity bounds come from both physical faces and never alter E.
+        let f32 left_offset ← left_face_x[[i]] - x
+        let f32 right_offset ← right_face_x[[i]] - x
+        mut f32 factor ← 1.0
+        factor ← positive_slope_factor(rho, rho_slope, left_offset, factor)
+        factor ← positive_slope_factor(rho, rho_slope, right_offset, factor)
+        factor ← positive_slope_factor(pressure, pressure_slope, left_offset, factor)
+        factor ← positive_slope_factor(pressure, pressure_slope, right_offset, factor)
+
+        let f32 center_value ← select_primitive_component(component, rho, velocity, pressure)
+        let f32 component_slope ← select_primitive_component(component, rho_slope, velocity_slope, pressure_slope)
+        let f32 face_offset ← side ≡ 0 ✓ left_offset ✗ right_offset
+        mut f32 reconstructed ← center_value
+        if order ≡ 1 {
+            reconstructed ← center_value + factor * component_slope * face_offset
+        }
+        output[[i]] ← reconstructed
+    }
+}

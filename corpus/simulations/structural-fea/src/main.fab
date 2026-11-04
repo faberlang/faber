@@ -1,0 +1,23 @@
++++
+locale = "en"
++++
+
+import from "norma:process" process
+import from "./mesh" mesh
+import from "./element" element
+import from "./solve" solve
+import from "./report" report
+
+main {
+    do {
+        let mesh.Problem problem ← mesh.arguments(process.argv())
+        let mesh.Mesh model ← mesh.make(problem)
+        let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, problem.young, problem.poisson)
+        let solve.Solution result ← solve.run(model, stiffness)
+        report.write(model, stiffness, result)
+    }
+    catch err {
+        print "structural-fea: §"(err)
+        process.exit_process(1)
+    }
+}
