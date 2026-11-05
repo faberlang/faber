@@ -1,3 +1,4 @@
++++ faber test
 # http/server.proba — import-resolution fixture for norma:http/server
 #
 # Behavior cases live in src/http/server.fab. Live stream I/O is

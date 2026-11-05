@@ -93,13 +93,34 @@ pub fn self_import_source_line(
             .unwrap_or(latin)
             .to_owned()
     };
+    // A member whose spelling this file's reader claims as a keyword (the en
+    // surface `empty` for `vacua`, `get` for `accipe`, ...) cannot appear in an
+    // identifier slot, so the synthesized line leaves it out; a test that needs
+    // such a name writes its own qualified import instead.
+    let nameable = |name: &str| -> bool {
+        match pack {
+            Some(pack) => {
+                radix_module::lexer::KeywordPack::keyword_latin_key(pack, name).is_none()
+            }
+            // Without a pack the parse falls back to the canonical registry spellings.
+            None => radix_module::lexer::keyword_token_kind(name).is_none(),
+        }
+    };
+    let names = exported
+        .iter()
+        .filter(|name| nameable(name))
+        .cloned()
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return None;
+    }
     Some(format!(
         "{} {} \"{}\" {} {}",
         spelling("importa"),
         spelling("ex"),
         path_specifier,
         spelling("fixum"),
-        exported.join(", "),
+        names.join(", "),
     ))
 }
 

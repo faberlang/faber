@@ -1566,6 +1566,16 @@ fn load_package_with_session(
             _ => true,
         }
     };
+    let fab_test_section_allowed = |path: &Path| -> bool {
+        include_proba
+            && match proba_filter {
+                Some(filter) if !filter.is_empty() => {
+                    filter.allows_path(&source_root_for_filter, path)
+                }
+                _ => true,
+            }
+    };
+
     let initial_files = if spec.entry.is_dir() {
         let all = package_source_files(&spec.entry, include_proba)?;
         // When `faber test --include/--exclude` selects proba files, seed only
@@ -1604,12 +1614,19 @@ fn load_package_with_session(
             ]);
         }
         // Product graph starts at the entry file. For `faber test`, also walk
-        // `source_root` for `*.proba` so colocated test files are not orphaned
-        // when nothing imports them (they must not be importable).
+        // `source_root` for `*.proba` and for `.fab` files carrying a
+        // `+++ faber test` section, so colocated tests are not orphaned when
+        // nothing imports them (test sources must not be importable).
         let mut files = vec![spec.entry.clone()];
         if include_proba {
             for path in package_source_files(&source_root_for_filter, true)? {
                 if is_proba_source_path(&path) && proba_allowed(&path) {
+                    files.push(path);
+                } else if path != spec.entry
+                    && path.extension().and_then(|extension| extension.to_str()) == Some("fab")
+                    && fab_test_section_allowed(&path)
+                    && path_has_test_section(&path)
+                {
                     files.push(path);
                 }
             }
@@ -1628,15 +1645,6 @@ fn load_package_with_session(
     // Every path some import resolved to, with its first import edge. A test-only
     // file in this map is an attempted import of a file with no importable program.
     let mut imported_targets: BTreeMap<PathBuf, (PathBuf, Span)> = BTreeMap::new();
-    let fab_test_section_allowed = |path: &Path| -> bool {
-        include_proba
-            && match proba_filter {
-                Some(filter) if !filter.is_empty() => {
-                    filter.allows_path(&source_root_for_filter, path)
-                }
-                _ => true,
-            }
-    };
 
     while let Some(path) = queue.pop_front() {
         // Queue and side-table deduplication use lexical keys, despite the
@@ -1840,6 +1848,18 @@ fn load_package_with_session(
         }
         Ok(files)
     }
+}
+
+/// Whether a readable `.fab` file carries a `+++ faber test` section.
+///
+/// A seeding probe for test discovery, not a validation: read and split failures
+/// count as `false` so loading owns their diagnostics. This reads the whole file.
+fn path_has_test_section(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|raw| {
+        radix_module::driver::split_frontmatter(&raw)
+            .map(|split| split.test.is_some())
+            .unwrap_or(false)
+    })
 }
 
 /// Named refusal for importing a file whose only Faber section is a test.
