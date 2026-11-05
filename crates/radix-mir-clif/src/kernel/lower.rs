@@ -383,9 +383,7 @@ fn compile_internal(
         let config = module.isa().frontend_config();
         lowerer.builder.finalize(config);
     }
-    module
-        .define_function(id, &mut ctx)
-        .map_err(define_error)?;
+    module.define_function(id, &mut ctx).map_err(define_error)?;
     Ok((id, faults))
 }
 
@@ -1017,10 +1015,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let computed = self.libm_unary(function, value);
                 let magnitude = self.builder.ins().fabs(computed);
                 let infinity = self.builder.ins().f64const(f64::INFINITY);
-                let non_finite =
-                    self.builder
-                        .ins()
-                        .fcmp(FloatCC::UnorderedOrGreaterThanOrEqual, magnitude, infinity);
+                let non_finite = self.builder.ins().fcmp(
+                    FloatCC::UnorderedOrGreaterThanOrEqual,
+                    magnitude,
+                    infinity,
+                );
                 self.branch_if(non_finite, self.fatal_arithmetic);
                 self.round_result(computed, ty)
             }
@@ -1185,10 +1184,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirBinOp::Lt => Some((FloatCC::LessThan, IntCC::SignedLessThan)),
             MirBinOp::Gt => Some((FloatCC::GreaterThan, IntCC::SignedGreaterThan)),
             MirBinOp::LtEq => Some((FloatCC::LessThanOrEqual, IntCC::SignedLessThanOrEqual)),
-            MirBinOp::GtEq => Some((
-                FloatCC::GreaterThanOrEqual,
-                IntCC::SignedGreaterThanOrEqual,
-            )),
+            MirBinOp::GtEq => Some((FloatCC::GreaterThanOrEqual, IntCC::SignedGreaterThanOrEqual)),
             _ => None,
         };
         if let Some((cc, _)) = comparison {
@@ -1247,12 +1243,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// The operand as a binary32 value when that loses nothing: a binary32
     /// value, or a literal that survives the round trip.
-    fn exact_f32(
-        &mut self,
-        operand: &MirOperand,
-        value: Value,
-        carrier: Carrier,
-    ) -> Option<Value> {
+    fn exact_f32(&mut self, operand: &MirOperand, value: Value, carrier: Carrier) -> Option<Value> {
         match (operand, carrier) {
             (_, Carrier::F32) => Some(value),
             (MirOperand::Constant(MirConstant::Float(literal)), _)
@@ -1506,7 +1497,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 // binary32 rounding: never a direct i64 to f32 conversion.
                 let as_float = self.builder.ins().fcvt_from_sint(types::F64, value);
                 if width == NumericWidth::F32 {
-                    (self.builder.ins().fdemote(types::F32, as_float), Carrier::F32)
+                    (
+                        self.builder.ins().fdemote(types::F32, as_float),
+                        Carrier::F32,
+                    )
                 } else {
                     (as_float, Carrier::Float)
                 }
@@ -2336,11 +2330,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         match binding.codec {
             // A binary32 cell takes the binary32 value as is: the store
             // boundary's rounding already happened when the value was made.
-            CellCodec::F32
-            | CellCodec::F64
-            | CellCodec::I64
-            | CellCodec::U64
-            | CellCodec::Bool => {
+            CellCodec::F32 | CellCodec::F64 | CellCodec::I64 | CellCodec::U64 | CellCodec::Bool => {
                 self.builder
                     .ins()
                     .store(MemFlagsData::new(), value, address, 0);
@@ -2439,10 +2429,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// result is then an f32 value), otherwise the f64 as is.
     fn round_result(&mut self, value: Value, ty: MirType) -> Result<Scalar, String> {
         if rounds_f32(self.types, ty) {
-            Ok((
-                self.builder.ins().fdemote(types::F32, value),
-                Carrier::F32,
-            ))
+            Ok((self.builder.ins().fdemote(types::F32, value), Carrier::F32))
         } else {
             Ok((value, Carrier::Float))
         }
