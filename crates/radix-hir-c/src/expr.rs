@@ -2200,9 +2200,9 @@ impl Emitter<'_> {
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
     /// `wide` selects modular intermediate helpers only on the runtime path; folded results
-    /// still pass through `int` and its cap. With two constants, zero divisors, `i128`
-    /// overflow, and results outside the cap reject. A constant zero divisor with a dynamic
-    /// dividend instead reaches a runtime helper. Both operands must be integer carriers;
+    /// still pass through `int` and its cap. With two constants, an `i128` overflow and a
+    /// result outside the cap reject, while a constant zero divisor reaches the runtime
+    /// helper and faults as the runner does. Both operands must be integer carriers;
     /// earlier dispatch owns text concatenation, decimal operations, and float arithmetic.
     fn arithmetic(
         &mut self,
@@ -2237,12 +2237,11 @@ impl Emitter<'_> {
         let (Some(a), Some(b)) = (l.constant, r.constant) else {
             return self.runtime_arithmetic(op, helper, name, l, r, wide);
         };
-        if b == 0 {
-            match op {
-                HirBinOp::Div => return Err(unsupported("integer division by zero")),
-                HirBinOp::Mod => return Err(unsupported("integer remainder by zero")),
-                _ => {}
-            }
+        // A constant zero divisor still faults at run time: the runner runs
+        // the division and reports it, so folding must not turn it into an
+        // emission refusal. Send the pair through the runtime helper.
+        if b == 0 && matches!(op, HirBinOp::Div | HirBinOp::Mod) {
+            return self.runtime_arithmetic(op, helper, name, l, r, wide);
         }
         match fold(a, b) {
             Some(value) => self.int(value),
