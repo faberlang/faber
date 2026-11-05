@@ -52,6 +52,8 @@ pub mod library_module;
 pub mod list_window_gate;
 /// Typed HIR recognition and refusal of selected list operator shapes.
 pub mod lista_lift_gate;
+/// Read-only structural selection of top-level lane regions in analyzed HIR.
+pub mod lane_region;
 /// HIR declaration spelling recovery and lexical binding classification.
 pub mod names;
 /// Type admission and unlowered ranged-value rejection; see the module contracts.
