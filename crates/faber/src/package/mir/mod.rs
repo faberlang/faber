@@ -28,6 +28,10 @@
 pub mod cpu_proba;
 #[cfg(feature = "runner")]
 mod manifest;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+mod registry_source;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub use registry_source::{LazySystemRegistry, RegistrySource};
 
 #[cfg(test)]
 #[path = "mir_test.rs"]
@@ -1691,65 +1695,6 @@ fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub fn system_device_registry() -> radix_device_core::registry::DeviceRegistry {
     system_device_registry_spanning(MetalSpan::Unspanned, 1)
-}
-
-/// Where the device registry of a kernel-gated route comes from.
-///
-/// The gated routes ([`run_package_on_gpu_session_if_kernels`]) prepare a package before they
-/// admit a device, so they ask for the registry only once the package is known to declare
-/// kernels. An injected [`radix_device_core::registry::DeviceRegistry`] is its own source; a
-/// [`LazySystemRegistry`] defers building (and thus probing and opening the system GPUs) until
-/// the first request.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-pub trait RegistrySource {
-    /// The registry to admit from; built on first use.
-    fn registry(&mut self) -> &mut radix_device_core::registry::DeviceRegistry;
-}
-
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-impl RegistrySource for radix_device_core::registry::DeviceRegistry {
-    fn registry(&mut self) -> &mut radix_device_core::registry::DeviceRegistry {
-        self
-    }
-}
-
-/// A [`system_device_registry_spanning`] registry built on first use.
-///
-/// Opening the system GPUs loads the driver and takes tens of milliseconds, which a package that
-/// declares no kernels must not pay.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-pub struct LazySystemRegistry {
-    metal_span: MetalSpan,
-    cuda_partitions: u32,
-    built: Option<radix_device_core::registry::DeviceRegistry>,
-}
-
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-impl LazySystemRegistry {
-    /// A registry that [`system_device_registry_spanning`] will build with these arguments.
-    #[must_use]
-    pub const fn new(metal_span: MetalSpan, cuda_partitions: u32) -> Self {
-        Self {
-            metal_span,
-            cuda_partitions,
-            built: None,
-        }
-    }
-
-    /// Whether any request has built the registry yet.
-    #[must_use]
-    pub const fn is_built(&self) -> bool {
-        self.built.is_some()
-    }
-}
-
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-impl RegistrySource for LazySystemRegistry {
-    fn registry(&mut self) -> &mut radix_device_core::registry::DeviceRegistry {
-        let (metal_span, cuda_partitions) = (self.metal_span, self.cuda_partitions);
-        self.built
-            .get_or_insert_with(|| system_device_registry_spanning(metal_span, cuda_partitions))
-    }
 }
 
 /// Memory/queue model to install when registering the first available Metal device.
