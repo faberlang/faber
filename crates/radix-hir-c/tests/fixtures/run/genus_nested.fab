@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Genera that hold a list, a boolean and another genus; display recurses,
 # a method builds text in the arena, and a genus passed to a function is the
 # caller's genus.

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "redde"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
@@ -10,7 +10,7 @@ aliases = ["return"]
 related = ["textus", "functio"]
 locale = "en"
 no_expected = "declaration-only"
-+++
++++ faber
 # =============================================================================
 # redde — Function returning a string literal via redde "textus".
 # =============================================================================

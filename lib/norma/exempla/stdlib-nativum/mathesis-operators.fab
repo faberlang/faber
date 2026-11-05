@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "mathesis-operators"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "mathesis operator catalog vs glyph and receiver method parity."
 syntax = "mathesis.add | x.added"
 related = ["mathesis", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 
 
 # stdlib-nativum/mathesis-operators — catalog + glyph + receiver parity

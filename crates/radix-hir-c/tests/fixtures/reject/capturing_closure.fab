@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A closure that reads an enclosing binding needs a closure struct this subset
 # does not emit, so it is rejected by name.
 

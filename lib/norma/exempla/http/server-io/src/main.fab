@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Exemplum server: stream N SSE frames over one connection with O(1)
 # in-language memory (each write is the current event only). Mode `stall`
 # writes large frames so a stalled reader blocks the write loop.

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "cede"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "cede_stmt", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["cede", "cursor", "fiunt", "fient"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:cede_requires_generator"
-+++
++++ faber
 # =============================================================================
 # cede — yielding outside a generator body is a check error
 # =============================================================================

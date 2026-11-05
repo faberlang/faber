@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "lista"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["lista", "⊘", "÷"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:lista_divide_requires_glyph"
-+++
++++ faber
 # Dividing two lists with `/` is refused by name.
 # The operator does not select elementwise division.
 # The elementwise division forms have dedicated operators.

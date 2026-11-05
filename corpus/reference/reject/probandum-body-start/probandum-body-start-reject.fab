@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "probandum body start"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "probandum_decl", "probandum_body", "proba_stmt", "block_stmt", "adfirma_stmt"]
@@ -9,7 +9,7 @@ related = ["probandum", "proba"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:probandum_body_start"
-+++
++++ faber
 
 describe "d" test "t" {
     assert true

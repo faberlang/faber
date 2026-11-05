@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # An intermediate beyond the representation cap traps even though it is never
 # stored: (2^63 - 1) * 4 exceeds 2^64 - 1.
 main {

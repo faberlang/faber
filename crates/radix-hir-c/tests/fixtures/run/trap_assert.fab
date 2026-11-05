@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A failed assertion aborts with its message; stdout so far stays written.
 main {
     print "start"

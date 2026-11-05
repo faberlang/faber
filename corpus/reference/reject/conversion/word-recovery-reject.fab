@@ -1,4 +1,4 @@
-+++
++++ toml
 kind = "reject"
 no_expected = "rejects"
 diagnostic = "SEM016:word_conversio_recovery_unsupported"
@@ -10,7 +10,7 @@ summary = "A conversion into a policy word is total, so a recovery slot is not a
 syntax = "n ↦ wrapping<u8> ⊥ 0 — rejected; wrapping and saturating conversions are total"
 related = ["↦", "⊥", "wrapping", "saturating"]
 locale = "en"
-+++
++++ faber
 # =============================================================================
 # Policy-word recovery — total conversions have no failure to recover from.
 # =============================================================================

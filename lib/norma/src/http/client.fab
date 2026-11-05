@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http/client.fab — HTTP client verbs
 #
 # Public import: import from "norma:http/client" client

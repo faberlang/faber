@@ -1,11 +1,11 @@
-+++
++++ toml
 term = "shader-contract-local-structs"
 kind = "concept"
 category = "library"
 canonical = true
 summary = "Current-compiler-clean local structures and stage entries for the generic shader-contract surface."
 locale = "la"
-+++
++++ faber
 
 # =============================================================================
 # shader-contract-local-structs — compilable-now generic fixture subset (U4-A)

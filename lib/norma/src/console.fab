@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # console.fab - Console Device (stdin/stdout/stderr)
 #
 # Etymology: console — shared base / meeting place; Latin locale spelling `consolum`.

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # u5 — `trap` over `→ void ⇥ E`: the `R` slot stays the explicit `void`
 # (it is a slot, not a member to normalize away), so `returned` and

@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./aeqdsk" aeqdsk
 
 # Host-only f64 preparation keeps finite-difference work outside the device query path.

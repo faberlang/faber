@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "d64 literal range"
 kind = "reject"
 no_expected = "rejects"
@@ -10,7 +10,7 @@ summary = "A d64 literal is checked against the scaled i64 carrier maximum, not 
 syntax = "let d64 big ← 92233720368.54775808"
 related = ["d64", "numerus"]
 locale = "en"
-+++
++++ faber
 # =============================================================================
 # d64 literal range — the scaled carrier sets the maximum
 # =============================================================================

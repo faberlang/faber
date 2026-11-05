@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 @ public
 class Problem {
     let string mode

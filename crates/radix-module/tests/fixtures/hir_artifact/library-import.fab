@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "la"
-+++
++++ faber
 
 # U4.1 fixture: library-import
 # Imports a library module — exercises LibraryRegistry, ResolverSnapshot, ResolvedUseIndex.

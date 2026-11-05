@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "chorda"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Delimiter-leading document split into opaque metadata and corpus wire
 syntax = "split_frontmatter(<documentum>, <delimiter>)"
 related = ["chorda", "toml", "textus"]
 locale = "en"
-+++
++++ faber
 # chorda/diducta — front-block document split
 #
 # Structural split only: returns [metadataWire, corpusWire] for downstream parsers.

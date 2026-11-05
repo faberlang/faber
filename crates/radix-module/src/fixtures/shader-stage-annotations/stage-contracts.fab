@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # Fixture library module `zqstage:stage`: stage and IO annotation contracts.
 # The compiler core names none of these words; the library's WGSL bindings

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "operandus"
 explains = ["operandus"]
 kind = "keyword"
@@ -10,7 +10,7 @@ syntax = "@ operandus [ceteri] <type> <binding> [descriptio \"...\"] [ubique] [v
 related = ["optio", "cli", "imperium", "ceteri", "ubique"]
 locale = "en"
 no_expected = "prints-nothing"
-+++
++++ faber
 # =============================================================================
 # operandus — Declares a CLI operand annotation.
 # =============================================================================

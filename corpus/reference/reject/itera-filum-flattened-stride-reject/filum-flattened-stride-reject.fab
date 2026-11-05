@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "itera-filum-flattened-stride-reject"
 kind = "reject"
 category = "loop"
@@ -7,7 +7,7 @@ canonical = false
 summary = "A flattened lane address is refused when its stride is smaller than the serial offset range."
 no_expected = "rejects"
 diagnostic = "SEM010:filum_independence_unproven"
-+++
++++ faber
 
 # Every address is in bounds, but adjacent lanes' four-element ranges overlap:
 # a stride of two does not establish lane ownership.

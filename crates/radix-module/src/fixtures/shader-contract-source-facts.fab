@@ -1,11 +1,11 @@
-+++
++++ toml
 term = "shader-contract-source-facts"
 kind = "concept"
 category = "library"
 canonical = true
 summary = "Triga-free source facts exercising the generic WGSL shader-contract surface."
 locale = "la"
-+++
++++ faber
 
 # =============================================================================
 # shader-contract-source-facts — generic shader-contract fixture (U4-A)

@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 # Canonical English names remain accepted (missing-row fallback).
 
 importa ex "norma:text" chorda

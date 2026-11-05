@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "numerus"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["numerus", "fractus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE040:numeric_wrapper_retired"
-+++
++++ faber
 
 # =============================================================================
 # numerus — Retired wrapped numeric type with a float marker (expect parse error).

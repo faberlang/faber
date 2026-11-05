@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http/server.fab — HTTP/1.1 listener over provider http:* routes
 #
 # Public import: import from "norma:http/server" server

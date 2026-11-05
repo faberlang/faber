@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "list<b8>"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["list<b8>", "scriptum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:octeti_literal_template_application"
-+++
++++ faber
 # =============================================================================
 # list<b8> — a byte-list literal is not a callable template
 # =============================================================================

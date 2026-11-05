@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./orbita" orbita
 
 # Campus praescriptus, non aequilibrium ex solutore.

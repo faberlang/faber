@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Sets are the list storage under the set contract: `add` keeps the element
 # unique, `delete` removes by value, the algebra returns a new set, and
 # `↦ list` materializes a new list. Element order is unspecified, so a

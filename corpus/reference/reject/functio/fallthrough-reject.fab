@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "functio"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["redde", "si"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM033:control_flow_fallthrough"
-+++
++++ faber
 # =============================================================================
 # functio — every path of a value-returning function returns
 # =============================================================================

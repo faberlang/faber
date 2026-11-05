@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `[1, spread xs, 4]`: the length is known only at run time, so the list is
 # built by pushing each element in source order.
 main {

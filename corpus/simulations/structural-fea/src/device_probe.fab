@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "norma:process" process
 
 import from "./device_kernels" kernels

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "test count modifier"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "proba_stmt", "block_stmt", "adfirma_stmt", "literal"]
@@ -9,7 +9,7 @@ related = ["proba", "repete", "temporis", "fragilis"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:test_modifier_integer"
-+++
++++ faber
 
 test "t" repeat {
     assert true

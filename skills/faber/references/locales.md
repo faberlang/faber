@@ -69,9 +69,10 @@ These two fragments therefore use different locale surfaces, not different
 Faber versions:
 
 ```fab
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 
 fn echo(string value) → string {
   return value
@@ -83,9 +84,10 @@ main {
 ```
 
 ```fab
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 
 functio echo(textus value) → textus {
   redde value
@@ -185,12 +187,13 @@ rows come from `<lib>/locale/<id>/pack.toml` at import time.
 
 ### File frontmatter
 
-Frontmatter is TOML between `+++` delimiters. It must begin on line 1:
+Frontmatter is a TOML header that opens with `+++ toml` on line 1; the program follows its `+++ faber` marker:
 
 ```fab
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 
 fn greet() {
   print "Hello"

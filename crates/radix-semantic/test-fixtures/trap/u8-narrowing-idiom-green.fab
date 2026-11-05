@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # u8 — the ruled idiom over a trap: annotate the tagged result and read it
 # with the variant arms. (The retired form spelled its annotation

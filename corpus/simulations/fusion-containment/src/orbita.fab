@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 # Quaestio finita cellae: conversione fracti ad integrum non eget.
 nucleum cella(f32 q) → i32 {
     varia i32 i ← 0

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A non-capturing closure is a synthesized top-level C function; its value is a
 # C function pointer, called indirectly with the same hidden arena a direct
 # call gets.

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "matrix"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "expression"]
@@ -9,7 +9,7 @@ related = ["tensor"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:expression_type_mismatch"
-+++
++++ faber
 # =============================================================================
 # matrix — matrix<T, [R, C]> is not a tensor<T, [R, C]> alias
 # =============================================================================

@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 term = "implendum"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "A class that implements an interface must declare every interface method."
 no_expected = "rejects"
 diagnostic = "SEM010:implet_missing_method"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: `Circulus` implements
 # `Figurabile` without declaring `depinge`.

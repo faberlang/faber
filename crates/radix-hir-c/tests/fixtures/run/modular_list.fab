@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `list<wrapping<W>>`: the element is the plain width, its store reduces
 # modulo 2^W, its read widens, and `get` carries the word's optional.
 

@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./aeqdsk" aeqdsk
 
 importa ex "./paratio_sparc" paratio_sparc

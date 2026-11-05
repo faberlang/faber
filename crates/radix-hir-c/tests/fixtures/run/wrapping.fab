@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `wrapping<W>` reduces modulo 2^W at the store and `saturating<W>` clamps
 # there; arithmetic is exact until the store. Shifts, bitwise not, negation,
 # division and the rounded conversions all land through the same store.

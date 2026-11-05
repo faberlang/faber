@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # json/solve.fab — recursive-descent JSON parser
 #
 # The parser is ordinary Faber. It builds a codec-neutral `value` tree, then

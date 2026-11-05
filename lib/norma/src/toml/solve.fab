@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # toml/solve.fab — recursive-descent TOML parser
 #
 # Ordinary Faber. Builds a codec-neutral `value` tree. Comments, dotted

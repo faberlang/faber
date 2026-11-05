@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # The width applies at the store: printing first, then the store traps.
 main {
     mut int n ← 9223372036854775807

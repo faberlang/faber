@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "⌈x⌋"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "unary_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["⌊x⌋", "⌈x⌉", "⌊x⌉"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:ceiling_floor_delimiters"
-+++
++++ faber
 # =============================================================================
 # ⌈x⌋ — Mixed rounding delimiters are a named error.
 # =============================================================================

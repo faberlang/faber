@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # N5: HTTP listen/port/stop on the leaf, plus client URL split.
 # Avoid `norma:http/server` here: it pulls `chunked.encode`, whose Rust
 # emit currently returns `&Vec<u8>` from a `Vec<u8>` function.

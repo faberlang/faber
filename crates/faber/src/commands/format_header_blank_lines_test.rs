@@ -128,11 +128,14 @@ fn canonical_header_is_a_byte_identical_fixed_point() {
 }
 
 #[test]
-fn header_only_legacy_pair_keeps_its_exact_bytes() {
-    // A bare pair in a header-only file keeps its bytes, messy blank lines
-    // included: the pair is that file's whole marker budget.
+fn header_only_legacy_pair_is_relabelled_with_canonical_blank_lines() {
+    // A bare pair in a header-only file is re-labelled (operator direction
+    // 2026-11-05), then gets the canonical header blank lines.
     let source = "+++\nlocale = \"en\"\n\n\n[t]\nx = 1\n+++\nmain {\n    print \"hello\"\n}\n";
-    assert_eq!(format_idempotent(source), source);
+    assert_eq!(
+        format_idempotent(source),
+        "+++ toml\nlocale = \"en\"\n\n[t]\nx = 1\n\n+++ faber\nmain {\n    print \"hello\"\n}\n"
+    );
 }
 
 #[test]

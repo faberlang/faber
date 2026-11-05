@@ -1,11 +1,11 @@
-+++
++++ toml
 term = "shader-contract-bound-call"
 kind = "concept"
 category = "library"
 canonical = true
 summary = "Fragment stage body that calls a bound library function through a library import (SS-2B2)."
 locale = "la"
-+++
++++ faber
 
 # Fragment stage body calling a library function. The library `zqlib:shade`
 # is written into a temp library home by the driver test; the call arrives in

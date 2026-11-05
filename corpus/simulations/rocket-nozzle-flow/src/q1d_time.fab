@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # q1D acoustic-advection timestep kernels. Inputs are physical cells only.
 
 @ public

@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 # Latin consumer of this library. Keywords are Latin.
 # Public members come from locale/la/pack.toml.
 

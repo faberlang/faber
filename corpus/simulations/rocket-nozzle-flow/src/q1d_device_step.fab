@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "./q1d_device_fields" device_fields
 
 import from "./q1d_step" q1d_step

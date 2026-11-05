@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Float methods: rounding to an integer (toward zero as well as floor, ceiling
 # and ties-to-even) and the float-valued absolute, sign, minimum and maximum.
 main {

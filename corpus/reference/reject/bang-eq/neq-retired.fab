@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "≢"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "equality", "equality_tail", "et_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["≢", "≡"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:neq_glyph_retired"
-+++
++++ faber
 # =============================================================================
 # ≢ — The glyph ≠ is retired; ≢ is the one negation of ≡.
 # =============================================================================

@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # N4a: text, encoding, toml, and hmac on both runtimes.
 
 import from "norma:text" text

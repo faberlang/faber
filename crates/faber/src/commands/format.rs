@@ -900,11 +900,7 @@ pub(super) fn formatted_source_for_write(
     // bytes from raw, rather than serializing parsed sections, preserves markers and line endings.
     let body_start = split.body_byte_offset as usize;
     let body_end = body_start + split.body.len();
-    let prefix = rewrite_header_prefix(
-        &raw[..body_start],
-        split.frontmatter_text,
-        !split.sections.is_empty(),
-    );
+    let prefix = rewrite_header_prefix(&raw[..body_start], split.frontmatter_text);
     let suffix = &raw[body_end..];
     // WHY: blank lines between sections are free, so a program followed by a section is
     // normalized to end with exactly one blank line before the next marker.
@@ -916,27 +912,17 @@ pub(super) fn formatted_source_for_write(
     Ok(format!("{prefix}{body}{separator}{suffix}"))
 }
 
-/// Re-label a legacy bare `+++` … `+++` header pair as `+++ toml` … `+++ faber`
-/// when the document carries other sections.
+/// Re-label a legacy bare `+++` … `+++` header pair as `+++ toml` … `+++ faber`.
 ///
-/// Layout ruling 5 of the corpus-extraction handoff (2026-11-04): the bare pair
-/// is the header form of header-only files, so a header that precedes stream
-/// sections gets the labelled markers. Only the two marker words change: the
-/// header's TOML bytes, its line endings (LF or CRLF), and everything after the
-/// prefix are preserved exactly. Any other shape — a labelled `+++ toml`
-/// header, a code-first file, or a legacy pair in a header-only document —
-/// returns the prefix unchanged, and the TOML region is cross-checked against
-/// the splitter's own slice so a mismatch keeps the original bytes. The
-/// rewritten document re-splits as a labelled header, so the rewrite happens at
-/// most once per file (idempotent).
-fn relabel_legacy_header_prefix(
-    prefix: &str,
-    frontmatter_text: Option<&str>,
-    has_sections: bool,
-) -> String {
-    if !has_sections {
-        return prefix.to_owned();
-    }
+/// The labelled header is the one canonical form (operator direction 2026-11-05, superseding
+/// layout ruling 5 of the corpus-extraction handoff, which kept the bare pair for header-only
+/// files). Only the two marker words change: the header's TOML bytes, its line endings (LF or
+/// CRLF), and everything after the prefix are preserved exactly. Any other shape — a labelled
+/// `+++ toml` header or a code-first file — returns the prefix unchanged, and the TOML region is
+/// cross-checked against the splitter's own slice so a mismatch keeps the original bytes. The
+/// rewritten document re-splits as a labelled header, so the rewrite happens at most once per
+/// file (idempotent).
+fn relabel_legacy_header_prefix(prefix: &str, frontmatter_text: Option<&str>) -> String {
     let Some(toml) = frontmatter_text else {
         return prefix.to_owned();
     };
@@ -974,17 +960,11 @@ fn relabel_legacy_header_prefix(
 /// Rewrite a program's byte prefix: the legacy re-labelling, then the canonical header
 /// blank-line placement. Both rulings hook in here because both own the same region — the bytes
 /// before the program — and both read the splitter's frontmatter slice as the header's source of
-/// truth. `has_sections` gates both rewrites the same way: a header-only legacy file keeps its
-/// exact bytes.
-fn rewrite_header_prefix(
-    prefix: &str,
-    frontmatter_text: Option<&str>,
-    has_sections: bool,
-) -> String {
+/// truth.
+fn rewrite_header_prefix(prefix: &str, frontmatter_text: Option<&str>) -> String {
     canonical_header_prefix(
-        &relabel_legacy_header_prefix(prefix, frontmatter_text, has_sections),
+        &relabel_legacy_header_prefix(prefix, frontmatter_text),
         frontmatter_text,
-        has_sections,
     )
 }
 
@@ -1065,19 +1045,15 @@ impl<'a> HeaderPrefixShape<'a> {
 
 /// Canonicalize the header's blank lines (operator ruling, 2026-11-04): exactly one blank line
 /// between top-level TOML tables and before the marker that follows the header; every other
-/// header byte — keys, order, comments, values, line endings — preserved. A header-only legacy
-/// bare pair keeps its exact bytes (it is that file's whole marker budget, layout ruling 5).
+/// header byte — keys, order, comments, values, line endings — preserved. A bare pair that the
+/// re-labelling left alone (its TOML slice did not cross-check) keeps its exact bytes.
 /// Blank lines inside the intermediate `rest` region are stream-section payload territory and
 /// stay untouched: inserting there could change a `base64` section's digest or a text payload.
-fn canonical_header_prefix(
-    prefix: &str,
-    frontmatter_text: Option<&str>,
-    has_sections: bool,
-) -> String {
+fn canonical_header_prefix(prefix: &str, frontmatter_text: Option<&str>) -> String {
     let Some(shape) = HeaderPrefixShape::parse(prefix, frontmatter_text) else {
         return prefix.to_owned();
     };
-    if shape.opener_word == "+++" && !has_sections {
+    if shape.opener_word == "+++" {
         return prefix.to_owned();
     }
     let toml = classify_header_toml_lines(shape.toml)
@@ -1329,11 +1305,7 @@ pub(super) fn header_only_source_for_write(path: &Path, raw: &str) -> Result<Str
     radix::module::driver::parse_file_frontmatter(toml)
         .map_err(|error| format!("{name}: header is not valid TOML: {error}"))?;
     let body_start = split.body_byte_offset as usize;
-    let prefix = rewrite_header_prefix(
-        &raw[..body_start],
-        split.frontmatter_text,
-        !split.sections.is_empty(),
-    );
+    let prefix = rewrite_header_prefix(&raw[..body_start], split.frontmatter_text);
     Ok(format!("{prefix}{}", &raw[body_start..]))
 }
 
@@ -1368,12 +1340,12 @@ pub(super) fn converted_source_for_write(
 fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, String> {
     let split = split_frontmatter(source).map_err(|error| error.to_string())?;
     let Some(frontmatter) = split.frontmatter_text else {
-        // EDGE: a file that opens with a section marker has no code prefix to put after a bare
-        // header pair, so it gets a labelled header instead.
+        // EDGE: a file that opens with a section marker already labels its program, so the new
+        // header goes in front of it; a marker-free file gets the header and a `+++ faber` marker.
         if source.starts_with("+++ ") {
             return Ok(format!("+++ toml\nlocale = \"{locale}\"\n\n{source}"));
         }
-        return Ok(format!("+++\nlocale = \"{locale}\"\n+++\n{source}"));
+        return Ok(format!("+++ toml\nlocale = \"{locale}\"\n\n+++ faber\n{source}"));
     };
 
     let mut updated = String::with_capacity(frontmatter.len());

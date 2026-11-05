@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "mutabilitas"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "type_annotation", "base_type", "expression", "literal", "array_literal", "itera_stmt", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["sit", "varia"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE010:binder_fixum_retired"
-+++
++++ faber
 # =============================================================================
 # mutabilitas — const binders are retired
 # =============================================================================

@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./aeqdsk" aeqdsk
 
 functio imprime(textus genus, lista<fractus> values) → vacuum {

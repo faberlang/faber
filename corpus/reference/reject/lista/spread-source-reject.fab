@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "lista"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["lista", "spread"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:array_spread_requires_lista"
-+++
++++ faber
 # A spread source must be a list.
 # `[spread 1]` is refused because an integer is not a list.
 # The spread marker requires a list-valued source.

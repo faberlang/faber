@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # websocket.fab — WebSocket client and HTTP-upgrade accept
 #
 # Public import: import from "norma:websocket" websocket

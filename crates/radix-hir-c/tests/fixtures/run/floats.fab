@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Floats (binary64): arithmetic, the runner's display rules, the floored %,
 # ÷ on integers, rounding (ties to even, saturating), exact int/float
 # comparison, and floats through functions, lists, templates and a genus.

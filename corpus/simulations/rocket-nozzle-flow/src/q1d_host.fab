@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "./q1d_host_fields" q1d_fields
 
 @ public

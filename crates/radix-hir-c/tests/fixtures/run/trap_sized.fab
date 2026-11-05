@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # The store into a u8 traps with the width's own name and the store's position.
 main {
     let u8 a ← 200

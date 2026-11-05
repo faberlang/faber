@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 fn pair() → int ∪ string {
     return 5
 }

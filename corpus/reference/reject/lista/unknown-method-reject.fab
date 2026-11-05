@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "lista"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["lista", "methodi"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:unknown_method"
-+++
++++ faber
 # =============================================================================
 # lista — Calling a method a list does not have is refused by name.
 # =============================================================================

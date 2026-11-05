@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http/headers.fab — HTTP header map
 #
 # Public import: import from "norma:http/headers" headers

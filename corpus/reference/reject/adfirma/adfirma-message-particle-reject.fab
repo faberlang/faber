@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "adfirma"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "block_stmt", "adfirma_stmt", "expression", "literal", "equality", "equality_tail"]
@@ -9,7 +9,7 @@ related = ["proba", "fac", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:adfirma_message_particle"
-+++
++++ faber
 # =============================================================================
 # adfirma — the message needs its panic particle
 # =============================================================================

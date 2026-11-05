@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # The `copy` marker (R7): a bind or a call argument deep-duplicates. A list
 # gets a fresh arena array; a genus is duplicated field by field, so a list
 # field inside it is not shared.

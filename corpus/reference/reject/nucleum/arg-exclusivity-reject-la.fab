@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "nucleum"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "shape_suffix", "fixum_decl", "incipit_stmt", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "transfer", "redde_stmt"]
@@ -10,7 +10,7 @@ related = ["nucleum", "mutabilitas", "tensor"]
 locale = "la"
 no_expected = "rejects"
 diagnostic = "SEM057:kernel_argument_overlap"
-+++
++++ faber
 # =============================================================================
 # nucleum — kernel argument exclusivity rejects overlap (la)
 # =============================================================================

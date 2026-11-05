@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 main {
     let b8 one8 ← 0x01
     let b16 one16 ← 0x0001

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "idonea"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE020:fac_modifier_redundant"
-+++
++++ faber
 # Composition uses nested blocks, never stacked modifiers.
 main {
     do eligible all { pass }

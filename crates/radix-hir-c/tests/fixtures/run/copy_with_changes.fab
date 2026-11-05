@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `Genus { … } from source` copies every omitted field shallowly from the
 # source and applies the given entries as overrides; the source may be any
 # postfix expression, such as a call. The source itself is unchanged.

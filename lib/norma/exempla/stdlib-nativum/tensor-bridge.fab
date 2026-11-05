@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "tensor"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "norma:tensor bridge catalog — flatten, construct, product."
 syntax = "norma:tensor — flatten | construct | product"
 related = ["tensor", "lista"]
 locale = "en"
-+++
++++ faber
 # stdlib-nativum/tensor-bridge — norma:tensor bridge and construction helpers
 #
 # EXPECTED OUTPUT:

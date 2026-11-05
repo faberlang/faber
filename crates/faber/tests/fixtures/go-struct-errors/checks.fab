@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A class payload must cross the error channel without losing its fields.
 @ public
 class Failure {

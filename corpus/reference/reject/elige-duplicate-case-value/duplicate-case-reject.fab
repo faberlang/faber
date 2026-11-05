@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "elige duplicate case value"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "elige_stmt", "casu_elige_clause", "ceterum_clause", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["elige", "casu", "ceterum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM042:duplicate_literal"
-+++
++++ faber
 # =============================================================================
 # elige duplicate case value — one value, one arm
 # =============================================================================

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "mathesis"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Native norma:mathesis catalog — constants, clamp, transcendentals."
 syntax = "norma:mathesis"
 related = ["mathesis", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 # stdlib-nativum/mathesis — native scalar math catalog
 #
 # EXPECTED OUTPUT:

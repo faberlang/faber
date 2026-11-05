@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./nativitas" nativitas
 
 importa ex "./fluxus" fluxus

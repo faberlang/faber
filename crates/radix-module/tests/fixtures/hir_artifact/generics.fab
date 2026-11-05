@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "la"
-+++
++++ faber
 
 # U4.1 fixture: generics
 # Generic function and type — exercises TypeTable, generic parameter paths.

@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 term = "sort-unordered-reject-en"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "A source with no natural order needs a body that returns a key."
 no_expected = "rejects"
 diagnostic = "SEM010:sort_source_unordered"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: Person has no natural order
 # and the sort has no body.

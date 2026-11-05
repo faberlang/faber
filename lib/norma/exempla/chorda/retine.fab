@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "chorda"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Predicate and interval cord filtering."
 syntax = "keep_if(<cord>, <predicate>) | keep_between(<cord>, <lo>, <hi>) | drop_between(<cord>, <lo>, <hi>)"
 related = ["chorda", "textus"]
 locale = "en"
-+++
++++ faber
 # chorda/retenta — predicate and interval cord filtering
 #
 # Filter ≠ clamp: retention walks scalars; it does not snap a whole cord to an interval endpoint.

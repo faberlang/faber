@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "vector<T, size N>"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "figura", "redde_stmt", "expression", "incipit_stmt", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["vector<T, size N>", "vf32[N]", "size"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:vector_width_needs_size"
-+++
++++ faber
 # =============================================================================
 # vector<T, N> — the bare lane count is retired
 # =============================================================================
