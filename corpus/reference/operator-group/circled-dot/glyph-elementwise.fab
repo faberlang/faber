@@ -31,8 +31,6 @@ locale = "en"
 # See also: tensor, vector, matrix
 # =============================================================================
 
-
-
 # ⊙ on vectors, matrices, and tensors (identical shapes)
 #
 # WHY: `⊙` is the elementwise product glyph. Identical built-in shapes multiply

@@ -33,7 +33,6 @@ n/a
 # See also: ↦, list<b8>, textus, chorda
 # =============================================================================
 
-
 # conversio — textus/ascii ↔ list<b8> (byte conversions)
 #
 # WHY: `↦ list<b8>` and `↦ textus`/`↦ ascii` are the standard Faber conversion

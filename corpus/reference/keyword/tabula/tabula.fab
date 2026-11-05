@@ -33,9 +33,6 @@ none
 # See also: lista, copia, ∷, itera
 # =============================================================================
 
-
-
-
 # tabula<K,V> declaration, vacua, and keyed lookup
 #
 # varia tabula<K,V> nomen ← vacua   -- typed empty map (forma innata)

@@ -34,9 +34,6 @@ Vale
 # See also: fixum, ←, ↑
 # =============================================================================
 
-
-
-
 # Mutable and immutable variable declarations
 #
 # varia <nomen> ← <expr>   -- mutable binding (may reassign)

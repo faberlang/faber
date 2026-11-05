@@ -14,23 +14,24 @@ locale = "en"
 [0.0, 1.0, 3.0, 6.0]
 
 +++ faber
-
 # A scan preserves the source shape and includes the current term by default.
 # An exclusive sum emits the identity before incorporating each current term.
-@ kernel
 @ public
-fn prefixes(tf32[4] xs) → tf32[4] {
-    return scan via sum from xs at [i] thread lane let value { return value }
+kernel prefixes(tf32[4] xs) → tf32[4] {
+    return scan via sum from xs at [i] order asc thread lane let value {
+        return value
+    }
 }
 
-@ kernel
 @ public
-fn prior_prefixes(tf32[4] xs) → tf32[4] {
-    return scan via sum total exclusive from xs at [i] thread lane let value { return value }
+kernel prior_prefixes(tf32[4] xs) → tf32[4] {
+    return scan via sum total exclusive from xs at [i] order asc thread lane let value {
+        return value
+    }
 }
 
 test "inclusive and exclusive prefixes" {
-    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tf32[4] inc ← prefixes(xs)
     let tf32[4] exc ← prior_prefixes(xs)
     assert inc[[0]] ≅ 1.0
@@ -44,7 +45,7 @@ test "inclusive and exclusive prefixes" {
 }
 
 main {
-    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     print prefixes(xs)
     print prior_prefixes(xs)
 }

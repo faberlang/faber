@@ -48,7 +48,6 @@ A
 # See also: ↦, ⊥, Bits, Code, list<b8>
 # =============================================================================
 
-
 # conversio — via HINT clause
 #
 # <expr> ↦ <type> via HINT ⊥ <default>

@@ -27,7 +27,6 @@ locale = "en"
 # See also: sparsa, tensor, vacua
 # =============================================================================
 
-
 # sparsa — declaration shell for sparse<T, Figura>
 #
 # sparse<T, Figura> name ← vacua

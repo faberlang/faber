@@ -42,7 +42,6 @@ test "and mirrors the incipit smoke" {
 # See also: aut, non
 # =============================================================================
 
-
 # et — logical AND on bivalent operands (short-circuit)
 #
 # <bivalens> et <bivalens>

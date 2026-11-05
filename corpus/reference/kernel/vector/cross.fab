@@ -25,9 +25,8 @@ locale = "en"
 
 
 
-@ kernel
 @ public
-fn transversum(f32 x) → f32 {
+kernel transversum(f32 x) → f32 {
     let vf32[3] a ← [x, 2.0, 3.0] ↦ vector<f32, size 3>
     let vf32[3] b ← [4.0, 5.0, 6.0] ↦ vector<f32, size 3>
     let vf32[3] c ← a.cross(b)

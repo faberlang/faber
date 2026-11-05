@@ -45,7 +45,7 @@ locale = "en"
 main {
     # f32 little-endian: 1.0 is 00 00 80 3f, -2.0 is 00 00 00 c0.
     let tensor<f32, [2]> floats ← [1.0, -2.0] ↦ tensor<f32, [2]>
-    let lb8 floats_le ← floats ↦ lb8 via Le
+    let lb8 floats_le ← floats ↦ list<b8> via Le
     print floats_le
 
     # u16 big-endian over a rank-two tensor, row-major.

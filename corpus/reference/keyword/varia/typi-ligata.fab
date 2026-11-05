@@ -38,9 +38,6 @@ true
 # See also: varia, fixum, ←
 # =============================================================================
 
-
-
-
 # Typed variable declarations (type-first syntax)
 #
 # varia <type> <nomen> ← <expr>   -- typed mutable

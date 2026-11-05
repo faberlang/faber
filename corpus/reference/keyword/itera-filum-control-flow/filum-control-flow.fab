@@ -40,16 +40,14 @@ related = ["apud", "itera", "filum", "thread", "perge", "rumpe"]
 #   the 2×2 grid after the lanes ran, with the lane over 2.5 skipped (left 0)
 #   and every other lane written as its value plus 2 (the inner loop stops at 2).
 
-@ kernel
-fn lane_total(tf32[32] a) → f32 {
+kernel lane_total(tf32[32] a) → f32 {
     return reduce via sum from a at [i] thread lane let v {
         return v
     }
 }
 
-@ kernel
 @ public
-fn entry(tf32[32] a, mut tensor<f32, [1]> out) → void {
+kernel entry(tf32[32] a, mut tensor<f32, [1]> out) → void {
     out[0] ← lane_total(a)
 }
 

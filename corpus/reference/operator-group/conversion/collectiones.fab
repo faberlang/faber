@@ -32,7 +32,6 @@ locale = "en"
 # See also: ↦, lista, copia, tabula, tensor
 # =============================================================================
 
-
 # conversio — cross-collection conversions
 #
 # WHY: `↦` owns the normal expectation for collection bridges. `lista ↦ copia`

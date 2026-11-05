@@ -34,7 +34,6 @@ a: 1 b: -1
 # See also: dum, et, aut
 # =============================================================================
 
-
 # dum — compound conditions (et / aut)
 #
 # dum <cond1> et <cond2> { <body> }

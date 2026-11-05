@@ -32,15 +32,13 @@ no_expected = "needs-device"
 # See also: nucleum, mutabilitas, tensor
 # =============================================================================
 
-@ nucleum
 @ publica
-functio axpy(varia tf32[3] y, tf32[3] x) → vacuum {
+nucleum axpy(varia tf32[3] y, tf32[3] x) → vacuum {
     y ⇇ x
 }
 
-@ nucleum
 @ publica
-functio add2(tf32[3] a, tf32[3] b) → f32 {
+nucleum add2(tf32[3] a, tf32[3] b) → f32 {
     redde a[[0]] + b[[0]]
 }
 

@@ -28,9 +28,6 @@ locale = "en"
 # See also: lista, copia, ∷, itera
 # =============================================================================
 
-
-
-
 # tabula<K,V> access and mutation intrinsics
 #
 # puncta.put(k, v) | puncta.get(k) | puncta.has(k)   -- get/put

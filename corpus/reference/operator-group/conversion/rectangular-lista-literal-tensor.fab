@@ -29,7 +29,6 @@ locale = "en"
 # See also: ↦, lista, tensor, Figura
 # =============================================================================
 
-
 # conversio — rectangular nested lista literal to tensor
 #
 # WHY: both the nested literal and the target Figura witness a complete rank-2

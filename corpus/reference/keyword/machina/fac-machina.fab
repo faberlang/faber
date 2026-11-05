@@ -35,9 +35,8 @@ no_expected = "declaration-only"
 # See also: fac, cape, omnia, nucleum
 # =============================================================================
 
-@ nucleum
 @ publica
-functio bump(tensor<f32, [4]> dom, varia tensor<f32, [4]> t, i32 step) → vacuum {
+nucleum bump(tensor<f32, [4]> dom, varia tensor<f32, [4]> t, i32 step) → vacuum {
     itera ex dom apud [i] filum lane sit v {
         t[[i]] ← v + (step ↦ f32)
     }

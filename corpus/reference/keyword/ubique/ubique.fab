@@ -26,8 +26,6 @@ locale = "en"
 # See also: optio, operandus
 # =============================================================================
 
-
-
 # ubique — global CLI option flag
 #
 # GRAMMAR:

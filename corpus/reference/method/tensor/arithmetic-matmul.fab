@@ -34,8 +34,6 @@ locale = "en"
 # See also: tensor, fractus, lista
 # =============================================================================
 
-
-
 # tensor rank-2 matrix multiply
 #
 # WHY: matmul is the linear-algebra cornerstone the tensor arithmetic family

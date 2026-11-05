@@ -28,9 +28,6 @@ locale = "en"
 # See also: tensor, lista
 # =============================================================================
 
-
-
-
 # tensor — declaration shell for tensor<T, Figura>
 #
 # tensor<T, []> name ← vacua

@@ -36,15 +36,13 @@ no_expected = "needs-device"
 # See also: nucleum, mutabilitas, tensor
 # =============================================================================
 
-@ kernel
 @ public
-fn axpy(mut tf32[3] y, tf32[3] x) → void {
+kernel axpy(mut tf32[3] y, tf32[3] x) → void {
     y ⇇ x
 }
 
-@ kernel
 @ public
-fn add2(tf32[3] a, tf32[3] b) → f32 {
+kernel add2(tf32[3] a, tf32[3] b) → f32 {
     return a[[0]] + b[[0]]
 }
 

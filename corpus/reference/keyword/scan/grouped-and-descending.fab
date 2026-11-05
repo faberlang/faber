@@ -15,23 +15,24 @@ locale = "en"
 [9.0, 12.0, 8.0, 10.0, 5.0, 6.0]
 
 +++ faber
-
 # Grouped scans keep one accumulator for each key, including recurring keys.
-@ kernel
 @ public
-fn parity_prefixes(tf32[6] xs) → tf32[6] {
-    return scan via sum from xs at [i] per i % 2 thread lane let value { return value }
+kernel parity_prefixes(tf32[6] xs) → tf32[6] {
+    return scan via sum from xs at [i] per (i % 2) order asc thread lane let value {
+        return value
+    }
 }
 
 # Descending changes traversal, not the positions of the emitted results.
-@ kernel
 @ public
-fn suffixes(tf32[4] xs) → tf32[4] {
-    return scan via sum from xs at [i] order desc thread lane let value { return value }
+kernel suffixes(tf32[4] xs) → tf32[4] {
+    return scan via sum from xs at [i] order desc thread lane let value {
+        return value
+    }
 }
 
 test "recurring keys keep their accumulators" {
-    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tf32[6]
+    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
     let tf32[6] ys ← parity_prefixes(xs)
     assert ys[[0]] ≅ 1.0
     assert ys[[1]] ≅ 2.0
@@ -42,7 +43,7 @@ test "recurring keys keep their accumulators" {
 }
 
 test "descending traversal keeps source positions" {
-    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tf32[4] ys ← suffixes(xs)
     assert ys[[0]] ≅ 10.0
     assert ys[[1]] ≅ 9.0
@@ -52,14 +53,15 @@ test "descending traversal keeps source positions" {
 
 # A finite key domain need not start at zero. Recurring negative keys retain
 # independent accumulators even while traversing the source in reverse.
-@ kernel
 @ public
-fn offset_parity_suffixes(tf32[6] xs) → tf32[6] {
-    return scan via sum from xs at [i] per i % 2 - 3 order desc thread lane let value { return value }
+kernel offset_parity_suffixes(tf32[6] xs) → tf32[6] {
+    return scan via sum from xs at [i] per (i % 2 - 3) order desc thread lane let value {
+        return value
+    }
 }
 
 test "offset grouped keys accumulate during descending traversal" {
-    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tf32[6]
+    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
     let tf32[6] ys ← offset_parity_suffixes(xs)
     assert ys[[0]] ≅ 9.0
     assert ys[[1]] ≅ 12.0
@@ -70,8 +72,8 @@ test "offset grouped keys accumulate during descending traversal" {
 }
 
 main {
-    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tf32[6]
-    let tf32[4] ys ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    let tf32[4] ys ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     print parity_prefixes(xs)
     print suffixes(ys)
     print offset_parity_suffixes(xs)

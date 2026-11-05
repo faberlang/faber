@@ -20,7 +20,7 @@ caught
 # go_bare_conversio_in_failable_context.
 
 fn checked(bool gate, d64 top) → bool ⇥ string {
-    return gate and (((top + 1.0) ↦ d64) ≻ top)
+    return gate and ((top + 1.0) ↦ d64) ≻ top
 }
 
 main {

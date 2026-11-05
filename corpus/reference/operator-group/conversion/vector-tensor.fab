@@ -27,7 +27,6 @@ locale = "en"
 # See also: ↦, vector, tensor, Figura
 # =============================================================================
 
-
 # conversio — vector to tensor
 #
 # WHY: a vector is the rank-1 register form of a tensor, so the conversion

@@ -32,7 +32,6 @@ ignotum
 # See also: elige, redde, functio
 # =============================================================================
 
-
 # elige — early returns in functions
 #
 # elige <expr> {

@@ -28,8 +28,6 @@ locale = "en"
 # See also: tensor, fractus, lista
 # =============================================================================
 
-
-
 # tensor reductions — summa (element-type fold) and media (float mean)
 #
 # WHY: summa reduces to the element type (integer overflow is author

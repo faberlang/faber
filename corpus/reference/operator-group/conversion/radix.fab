@@ -29,7 +29,6 @@ locale = "en"
 # See also: ↦, numerus, textus
 # =============================================================================
 
-
 # conversio — radix-parameterized integer parsing
 #
 # <textus> ↦ i32 via Hex|Bin|Oct

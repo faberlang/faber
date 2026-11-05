@@ -24,9 +24,6 @@ no_expected = "traps-by-design"
 # See also: tensor, structa
 # =============================================================================
 
-
-
-
 # tensor — hard-error method policy
 #
 # EXPECTED failure:

@@ -27,7 +27,6 @@ locale = "en"
 # See also: ↦, lista, matrix, tensor
 # =============================================================================
 
-
 # conversio — flat lista to matrix
 #
 # WHY: the target matrix type witnesses both element type and register shape, so
