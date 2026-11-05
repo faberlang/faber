@@ -6,9 +6,11 @@
 //! semantic types, and resource bindings must refer to the same MIR snapshot; these routines do
 //! not validate the program or establish backend availability.
 //!
-//! Read windows require a guarded one-dimensional lane domain and recognized lane writes on every
-//! returning in-range path. All visited read branches contribute offsets, without clipping the
-//! window to source conditions. The separate sum recognizer accepts only an ungrouped i32 grid
+//! Read windows require a guarded lane domain with literal extents and recognized lane writes on
+//! every returning in-range path. Rank-one reads are `lane + constant`; higher-rank reads reduce
+//! through the lowered row-major recombination to per-axis canonical-coordinate offsets with
+//! constant strides. All visited read branches contribute offsets, without clipping the window
+//! to source conditions. The separate sum recognizer accepts only an ungrouped i32 grid
 //! sum whose inline term or uniquely resolved helper returns the input value through copies.
 //! Unsupported shapes, unknown effects, or incomplete proofs return `None` for the whole result.
 //!
@@ -57,18 +59,22 @@ pub struct LaneReadMap {
     pub bounds_guard_required: bool,
 }
 
-/// Analyze fixed one-dimensional read offsets for tensor-backed signature resources.
+/// Analyze fixed read offsets for tensor-backed signature resources over one lane domain.
 ///
-/// `source` must name the tensor parameter defining a rank-one lane domain. `validation` and
-/// `signature` must describe `function`; a recognized lane entry guard is required. Results follow
-/// increasing binding order, omitting resources without a source local, such as fault records.
-/// `Some(empty)` means no tensor-backed resources were considered, not an unknown analysis.
+/// `source` must name the tensor parameter defining the lane domain; its extents must be literal.
+/// `validation` and `signature` must describe `function`; a recognized lane entry guard is
+/// required. Results follow increasing binding order, omitting resources without a source local,
+/// such as fault records. `Some(empty)` means no tensor-backed resources were considered, not an
+/// unknown analysis.
 ///
-/// Each visited tensor-coordinate read must be expressible as `lane + constant`, including nested
-/// constant additions and the recognized `lane * 1` form. Reads from all branches contribute to the
-/// inclusive min/max range, even if source conditions exclude an edge. Every writable resource
-/// also needs recognized lane-coordinate stores and a store on each returning in-range path.
-/// A store through a read-only binding or a read through a write-only binding refuses the result.
+/// A rank-one read must be expressible as `lane + constant`, including nested constant additions
+/// and the recognized `lane * 1` form. A higher-rank read must peel, through the lowered
+/// row-major recombination, into per-axis coordinates that each equal the canonical axis
+/// construction plus at most one constant, with the strides the addressed tensor's own literal
+/// extents supply. Reads from all branches contribute to the inclusive min/max range, even if
+/// source conditions exclude an edge. Every writable resource also needs recognized
+/// lane-coordinate stores and a store on each returning in-range path. A store through a
+/// read-only binding or a read through a write-only binding refuses the result.
 ///
 /// `None` means an unsupported domain, unknown index/resource/effect, offset overflow, or missing
 /// write coverage; no incomplete map is returned. This function performs no I/O and does not
@@ -83,9 +89,6 @@ pub fn lane_read_maps(
 ) -> Option<Vec<LaneReadMap>> {
     let proof = LaneIndexProof::new(function, validation)?;
     proof.lane?;
-    if proof.tensor_dims(source)?.len() != 1 {
-        return None;
-    }
     let writes = lane_write_maps(function, validation, signature, source)?;
     let mut places = IndexPlaces::default();
     places.visit_function(function);
@@ -124,9 +127,6 @@ pub fn lane_read_maps(
             if target != local {
                 continue;
             }
-            if tensor_dims.len() != 1 {
-                return None;
-            }
             if *store {
                 has_store = true;
                 continue;
@@ -134,7 +134,7 @@ pub fn lane_read_maps(
             if resource.access == MirKernelResourceAccess::Write {
                 return None;
             }
-            let offset = lane_offset(&proof.eval_operand(index, 0))?;
+            let offset = read_offset(&proof, index, &tensor_dims)?;
             offsets.push(offset);
             bounds_guard_required |= !proof.guards(place, false).is_empty();
         }
@@ -754,6 +754,91 @@ fn lane_offset(sym: &Sym) -> Option<i64> {
         },
         Sym::Const(_) | Sym::Dim(_) | Sym::Div(_, _) | Sym::Mod(_, _) | Sym::Opaque => None,
     }
+}
+
+/// Signed linearized element offset of one indexed read relative to the global lane.
+///
+/// Rank-one reads stay on the established `lane + constant` form. Higher-rank reads peel the
+/// lowered row-major recombination tree with [`LaneIndexProof::coordinates`] — which already
+/// checks each peeled stride against the addressed tensor's own extent — and extract each
+/// axis's constant offset against the canonical axis coordinate, so the composite offset is
+/// `lane + Σ axis_offset · stride` with literal strides. Nonliteral extents, coordinates that
+/// are not the canonical axis plus a constant, and offset overflow return `None`; no partial
+/// footprint is produced.
+fn read_offset(proof: &LaneIndexProof<'_>, index: &MirOperand, dims: &[Sym]) -> Option<i64> {
+    let flat = proof.eval_operand(index, 0);
+    if flat == Sym::Lane {
+        return Some(0);
+    }
+    if dims.len() == 1 {
+        return lane_offset(&flat);
+    }
+    let axes = proof.coordinates(index, dims)?;
+    let mut offset = 0i64;
+    for (axis, (coordinate, _extent)) in axes.iter().enumerate() {
+        let stride = stride_after(axis, dims)?;
+        let contribution =
+            axis_offset(&proof.eval_operand(coordinate, 0), axis, dims)?.checked_mul(stride)?;
+        offset = offset.checked_add(contribution)?;
+    }
+    Some(offset)
+}
+
+/// The product of the extents after `axis`, which the recombination multiplies axis `axis` by.
+///
+/// Nonliteral extents return `None`: a symbolic stride cannot yield a constant offset envelope.
+fn stride_after(axis: usize, dims: &[Sym]) -> Option<i64> {
+    let mut stride = 1i64;
+    for extent in &dims[axis + 1..] {
+        match extent {
+            Sym::Const(extent) => stride = stride.checked_mul(*extent)?,
+            _ => return None,
+        }
+    }
+    Some(stride)
+}
+
+/// The constant offset one peeled coordinate carries relative to its canonical axis coordinate.
+///
+/// A literal coordinate contributes itself; otherwise the coordinate must be the canonical axis
+/// construction plus at most one constant summand. Everything else, including generic extents
+/// under the canonical form, returns `None`.
+fn axis_offset(sym: &Sym, axis: usize, dims: &[Sym]) -> Option<i64> {
+    if let Sym::Const(value) = sym {
+        return Some(*value);
+    }
+    let (base, offset) = match sym {
+        Sym::Add(lhs, rhs) => match (lhs.as_ref(), rhs.as_ref()) {
+            (Sym::Const(value), other) => (other, *value),
+            (other, Sym::Const(value)) => (other, *value),
+            _ => return None,
+        },
+        _ => (sym, 0i64),
+    };
+    if canonical_axis(axis, dims).as_ref() == Some(base) {
+        Some(offset)
+    } else {
+        None
+    }
+}
+
+/// The canonical coordinate of `axis`: the lane divided down by every later extent, then reduced
+/// modulo this extent for axes after zero — the same construction the proof's axis recognition
+/// accepts for a proven coordinate.
+///
+/// Any nonliteral extent returns `None`, mirroring the constant-offset requirement.
+fn canonical_axis(axis: usize, dims: &[Sym]) -> Option<Sym> {
+    if dims.iter().any(|extent| !matches!(extent, Sym::Const(_))) {
+        return None;
+    }
+    let mut expected = Sym::Lane;
+    for later in (axis + 1..dims.len()).rev() {
+        expected = Sym::Div(Box::new(expected), Box::new(dims[later].clone()));
+    }
+    if axis > 0 {
+        expected = Sym::Mod(Box::new(expected), Box::new(dims[axis].clone()));
+    }
+    Some(expected)
 }
 
 /// Whether an otherwise unclassified indexed place has a tensor-typed local or temporary base.
