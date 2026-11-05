@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Bounded lists: a literal is as long as it is written, an ascription makes it
 # growable, an empty bounded list has its capacity, and a push at capacity
 # ends the program.

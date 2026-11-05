@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "iace"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["iace", "⊥", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:default_requires_failable"
-+++
++++ faber
 # =============================================================================
 # iace — a ⊥ default with no failable call or conversion before it
 # =============================================================================

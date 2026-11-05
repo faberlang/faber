@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Enumerations and tagged unions: ordo conversions, structural equality,
 # variant patterns binding payload fields, display of every variant shape.
 enum Color {

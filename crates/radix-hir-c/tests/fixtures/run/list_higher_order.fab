@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Higher-order list methods over a non-capturing closure: filter, map,
 # reduce, cumulate, all and any.
 

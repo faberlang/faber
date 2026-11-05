@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # An argument is stored into its parameter's width.
 fn id(i16 x) → i16 {
     return x

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "intervallum"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["intervallum", "range"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:intervallum_arity"
-+++
++++ faber
 
 # The range type accepts one bound type and at most one step type. Writing a
 # third type argument is refused rather than silently dropped, because the

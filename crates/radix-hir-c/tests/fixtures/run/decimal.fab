@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # d64: exact decimal arithmetic at the scaled carrier, the shortest display,
 # and the conversio rows (decimal -> i64 via HalfEven, integer -> d64,
 # fractus -> d64, decimal -> fractus).

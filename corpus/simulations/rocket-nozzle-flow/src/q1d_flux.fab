@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # One checked f32 HLLE component is emitted per face lane. Cell updates consume
 # this shared face value with opposite signs; this module does not write cells.
 

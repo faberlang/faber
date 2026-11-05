@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # fault.fab - I/O Fault Union
 #
 # Etymology: fault — the failed I/O crossing, materialized as a value;

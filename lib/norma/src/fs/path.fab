@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # fs/path.fab — pure pathname operations
 #
 # Etymology: fs/path — pathname operations; Latin module spelling `solum/path`.

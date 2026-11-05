@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Point id = 4*i + 2*j + k: xi outermost, zeta innermost, negative before positive.
 @ public
 fn natural(int point) → list<f64> {

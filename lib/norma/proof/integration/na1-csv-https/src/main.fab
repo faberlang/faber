@@ -1,7 +1,3 @@
-+++
-locale = "en"
-+++
-
 # NA1: CSV → JSON → HTTPS POST → file. Serve and client are separate
 # processes because leaves are blocking (one-thread accept vs POST).
 # Generate ca.pem / cert.pem / key.pem in this directory first:

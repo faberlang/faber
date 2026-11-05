@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "↦"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["↦", "via", "bits"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:conversio_via_bits_retired"
-+++
++++ faber
 # =============================================================================
 # via Bits — retired spelling for a bit-pattern route
 # =============================================================================

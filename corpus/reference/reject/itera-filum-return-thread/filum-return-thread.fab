@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 term = "itera-filum-return-thread"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "`return thread` ends one lane of a `thread` loop; written anywhere else it is refused."
 no_expected = "rejects"
 diagnostic = "SEM010:return_thread_outside_lane"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: `return thread` (la `redde
 # filum`) ends the current lane of a `thread` loop, from any depth of that lane's

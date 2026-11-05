@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Exact integer arithmetic over variables, both loop jumps, and the logical
 # operators. Values below are chosen so floor division and remainder differ
 # from C's truncating `/` and `%`.

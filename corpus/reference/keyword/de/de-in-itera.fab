@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "de"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "itera_stmt", "nota_stmt"]
@@ -9,7 +9,7 @@ syntax = "de <expression>"
 related = ["ex", "in"]
 locale = "en"
 no_expected = "nondeterministic-by-design"
-+++
++++ faber
 # =============================================================================
 # de — Introduces borrowed iteration or borrowed parameters.
 # =============================================================================

@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http/response.fab — HTTP response
 #
 # Public import: import from "norma:http/response" response

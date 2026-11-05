@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Canonical module: norma:net/listener; Latin locale spelling: auscultator.
 
 # net/listener.fab — TCP listener

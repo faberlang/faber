@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "sparsa"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["sparsa", "tensor"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:sparsa_element_non_numeric"
-+++
++++ faber
 
 # =============================================================================
 # sparsa — sparse rejects non-numeric element types in v1.

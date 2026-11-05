@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Public/export markers carry visibility, not runtime behavior or C linkage.
 
 @ public

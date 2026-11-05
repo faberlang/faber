@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Fixed motion-search vector emitter. This entry point exercises only the
 # diagnostic wrapper around inter.sad and inter.choose_motion; it is not used
 # by the encoder's normal package entry point.

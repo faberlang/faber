@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # q1D Euler/SSP-RK2 component updates and bounded step acceptance policy.
 
 @ public

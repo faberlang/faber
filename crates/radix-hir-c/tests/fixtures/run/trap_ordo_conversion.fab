@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A number no ordo member has ends the program with the runner's abort text;
 # what was printed before it stays written.
 enum Level {

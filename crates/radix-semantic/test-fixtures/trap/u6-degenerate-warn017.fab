@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # u6 — empty error channel: nothing inside can fail, so the `T` slot types
 # as the uninhabited `never` and WARN036 (`trap_error_channel_empty`) fires

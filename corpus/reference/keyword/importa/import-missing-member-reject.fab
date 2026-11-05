@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "importa"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "wildcard_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["importa", "publica", "ut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:namespace_missing_export"
-+++
++++ faber
 # =============================================================================
 # importa - an alias reaches the module's exported surface, nothing else
 # =============================================================================

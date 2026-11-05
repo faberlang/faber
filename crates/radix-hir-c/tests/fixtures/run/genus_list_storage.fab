@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 class Point {
     mut int x = 0
     mut list<Point> links

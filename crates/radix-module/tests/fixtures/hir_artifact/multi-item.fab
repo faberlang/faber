@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "la"
-+++
++++ faber
 
 # U4.1 fixture: multi-item
 # Two functions where one calls the other — exercises cross-references in HirItem graph.

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "tempus"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "norma:tempus wire catalog, civil projection, strict construct."
 syntax = "norma:tempus — parse | render | year | construct"
 related = ["instans", "stdlib-nativum", "tempus"]
 locale = "en"
-+++
++++ faber
 # stdlib-nativum/tempus-civil — norma:tempus wire + civil surface
 #
 # EXPECTED OUTPUT:

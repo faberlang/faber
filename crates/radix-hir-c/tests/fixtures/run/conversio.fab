@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Conversions between the scalar classes: parsing text, narrowing, rounding
 # hints, and recovery. Failures without a recovery have their own fixtures.
 main {

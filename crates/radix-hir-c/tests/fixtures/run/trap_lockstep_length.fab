@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A lockstep walk over sources of unequal length aborts
 # `itera lockstep sources must have equal length`, as the runner does.
 main {

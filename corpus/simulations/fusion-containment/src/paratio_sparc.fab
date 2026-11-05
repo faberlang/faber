@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./aeqdsk" aeqdsk
 
 genus Reticulum {

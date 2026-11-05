@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `x ∈ xs` / `x ∉ xs` over a list is the list family's `contains`; the element
 # class picks the family, so text and integer lists both work.
 main {

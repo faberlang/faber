@@ -1,4 +1,4 @@
-+++
++++ toml
 kind = "reject"
 no_expected = "rejects"
 diagnostic = "SEM016:conversio_via_unknown_hint"
@@ -10,7 +10,7 @@ summary = "A conversion hint must be one of the fixed supported words; unknown h
 syntax = "\"ff\" ↦ i32 via Base16 — rejected; write via Hex"
 related = ["↦", "via"]
 locale = "en"
-+++
++++ faber
 # =============================================================================
 # Unknown conversion hint — a name is refused, never silently reinterpreted.
 # =============================================================================

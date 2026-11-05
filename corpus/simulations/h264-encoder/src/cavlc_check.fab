@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Standalone CAVLC vector emitter. Build this file directly with the package
 # modules when validating the residual writer; it is not part of the encoder's
 # normal entry path.

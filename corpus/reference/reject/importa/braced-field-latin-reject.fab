@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "importa"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_record", "import_field_list", "import_field", "ex_field", "nota_stmt", "expression", "literal"]
@@ -10,7 +10,7 @@ related = ["importa", "ex"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE050:wrong_locale_import_field"
-+++
++++ faber
 # =============================================================================
 # importa — Latin record field word in an en file (expect parse error)
 # =============================================================================

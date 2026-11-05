@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "aleator"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "norma:aleator entropy API contract tests."
 syntax = "norma:aleator — random_float | random_int | random_bytes | uuid | seed (all ad-routed)"
 related = ["aleator", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 
 # stdlib-nativum/aleator — norma:aleator entropy API contract tests
 #

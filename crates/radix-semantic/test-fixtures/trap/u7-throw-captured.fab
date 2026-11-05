@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # u7 — an explicit `throw` inside the body is an alternate exit toward the
 # same `T` slot; it wraps into `thrown { error }` and never reaches

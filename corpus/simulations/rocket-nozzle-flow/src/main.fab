@@ -1,7 +1,3 @@
-+++
-locale = "en"
-+++
-
 import from "norma:fs" fs
 import from "norma:process" process
 import from "./case" case_data

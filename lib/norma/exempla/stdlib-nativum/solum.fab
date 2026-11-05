@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "solum"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "norma:solum filesystem API contract tests."
 syntax = "norma:solum — glob (native) | stat (mori) | path api"
 related = ["solum", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 
 # stdlib-nativum/solum — norma:solum filesystem API contract tests
 #

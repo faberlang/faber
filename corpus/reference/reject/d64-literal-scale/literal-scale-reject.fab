@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "d64 literal scale"
 kind = "reject"
 no_expected = "rejects"
@@ -10,7 +10,7 @@ summary = "A d64 literal cannot carry a ninth fractional digit because its scale
 syntax = "let d64 fine ← 0.000000001"
 related = ["d64", "numerus"]
 locale = "en"
-+++
++++ faber
 # =============================================================================
 # d64 literal scale — precision loss is refused, never rounded
 # =============================================================================

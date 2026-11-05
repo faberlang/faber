@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Diagnostic transcript emitter for the isolated chroma reconstruction stage.
 # Five fixed planes are run at every slice QP; this is not encoder wiring.
 import from "./chroma_stage" chroma_stage

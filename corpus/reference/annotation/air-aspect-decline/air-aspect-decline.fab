@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "air-aspect-decline"
 kind = "annotation"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "binding_decl", "itera_stmt", "range_expr", "range_tail", "redde_stmt", "additive_expr", "expression", "literal", "nota_stmt"]
@@ -9,7 +9,7 @@ syntax = "itera ab <runtime range>; return <a + b>"
 related = ["radix-lane", "itera", "ab", "air-aspect-admit"]
 locale = "en"
 no_expected = "declaration-only"
-+++
++++ faber
 # =============================================================================
 # air-aspect-decline — declined AIR proof-aspect shapes.
 # =============================================================================

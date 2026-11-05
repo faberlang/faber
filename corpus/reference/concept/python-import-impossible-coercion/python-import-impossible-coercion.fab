@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 term = "python_import_impossible_coercion"
 kind = "concept"
@@ -8,7 +8,7 @@ summary = "A target-native import value the target runtime cannot coerce into th
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "import_target", "named_import", "incipit_stmt", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "nota_stmt", "member_suffix", "expression"]
 no_expected = "rejects"
 diagnostic = "SEM017:import_target_bound"
-+++
++++ faber
 # The impossible coercion: the scalar door converts at the target's runtime
 # (`int(...)` here), so a value the target cannot convert is a run-time
 # failure with the target's own diagnostic — `int('/')` on os.path's

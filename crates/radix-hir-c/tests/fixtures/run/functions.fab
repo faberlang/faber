@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Recursion, call order, booleans through the locale display tokens, module
 # constants, and a function without a result.
 const int LIMIT = 10

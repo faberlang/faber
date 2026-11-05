@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "reverse"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "First native stdlib body wired through norma:chorda."
 syntax = "reverse(<cord>)"
 related = ["chorda", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 
 
 # stdlib-nativum/retorta — first native stdlib body via norma:chorda

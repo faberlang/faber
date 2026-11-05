@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "./error_conversio" conversion
 
 # Executed package entry: the converted error reaches the destination union.

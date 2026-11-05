@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "↦"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
@@ -10,7 +10,7 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:lista_to_textus_unsupported"
 ruling = "05ac0534"
-+++
++++ faber
 # =============================================================================
 # bounded lista to bounded textus — rejected route
 # =============================================================================

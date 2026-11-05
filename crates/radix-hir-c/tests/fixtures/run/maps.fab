@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Maps (`tabula<K,V>`) are arena pointers over parallel key/value lists. Keys
 # are unique, a bracket read traps `tabula missing key`, `get` is the checked
 # optional, and key order is unspecified, so projections are sorted.

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `ascii` is an ASCII-only text; `ascii<size N>` and `string<size N>` are bounded text.
 # The bytes are the same counted UTF-8 value a `string` is, the typechecker
 # proves a literal fits, and a run-time `↦ string<size N>` checks the capacity.

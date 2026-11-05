@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # toml/serialize.fab — TOML wire serializer
 #
 # Ordinary Faber. Renders a codec-neutral value tree as TOML text.

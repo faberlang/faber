@@ -1,11 +1,11 @@
-+++
++++ toml
 term = "shader-contract-vertex-uv"
 kind = "concept"
 category = "library"
 canonical = true
 summary = "Vertex stage body that reads the predefined `uv` stage name (SS-U1)."
 locale = "la"
-+++
++++ faber
 
 # Vertex stage body reading the predefined stage-scoped `uv` name (vec2<f32>).
 # The `uv` vertex attribute is declared through the generic `vertex_layout` role.

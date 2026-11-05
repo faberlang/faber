@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "./transform" transform
 
 main {

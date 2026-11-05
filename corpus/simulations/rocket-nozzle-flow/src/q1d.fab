@@ -1,7 +1,3 @@
-+++
-locale = "en"
-+++
-
 import from "./case" case_data
 import from "./gas" gas
 import from "./q1d_case" q1d_case

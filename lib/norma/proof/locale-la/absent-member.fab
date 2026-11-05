@@ -1,7 +1,3 @@
-+++
-locale = "la"
-+++
-
 # Negative: a missing export fails after the namespace resolves.
 # Expected: SEM004.namespace_missing_export.
 

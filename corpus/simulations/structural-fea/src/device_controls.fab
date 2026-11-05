@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "./element" element
 
 import from "./mesh" mesh

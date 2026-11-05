@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "./gas" gas
 
 import from "./q1d_reconstruct" reconstruction

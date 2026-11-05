@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "d64 increment"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "assignment", "place", "inc_dec_stmt", "expression", "literal"]
@@ -10,7 +10,7 @@ related = ["numerus", "d64"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:postfix_inc_dec_numerus_operand"
-+++
++++ faber
 # =============================================================================
 # d64 increment — postfix ↑/↓ reject on decimal operands
 # =============================================================================

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "class constant store"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "genus_const_decl", "type_annotation", "base_type", "incipit_stmt", "block_stmt", "assignment", "place", "expression", "literal", "member_suffix", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["fixum", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM020:assignment_to_const_member"
-+++
++++ faber
 # =============================================================================
 # class constant store — a store into a const member is a check error
 # =============================================================================

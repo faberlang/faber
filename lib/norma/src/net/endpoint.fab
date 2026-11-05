@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Canonical module: norma:net/endpoint; Latin locale spelling: terminus.
 
 # net/endpoint.fab — TCP endpoint type

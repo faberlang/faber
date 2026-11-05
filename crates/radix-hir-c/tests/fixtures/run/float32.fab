@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `f32` (binary32): a literal is the front end's folded binary32 value,
 # arithmetic rounds per operation, display is the shortest binary32
 # round-trip (with `.0` on an integral value), and conversions go through the

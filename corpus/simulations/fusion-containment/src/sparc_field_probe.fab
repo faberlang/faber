@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./campus_sparc" campus_sparc
 
 incipit argumenta args {

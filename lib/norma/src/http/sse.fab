@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http/sse.fab — Server-Sent Events codec
 #
 # Public import: import from "norma:http/sse" sse

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "chorda"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Trust-boundary narrowing and whitespace cleanup on cords."
 syntax = "try_to_ascii(<cord>) | collapse_spaces(<cord>) | to_ascii(<cord>)"
 related = ["stdlib-nativum", "textus", "ascii"]
 locale = "en"
-+++
++++ faber
 
 
 # chorda/angustata — trust-boundary narrowing and whitespace cleanup

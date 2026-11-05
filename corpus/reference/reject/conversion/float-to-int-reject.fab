@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "↦"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "expression", "literal", "nota_stmt"]
@@ -11,7 +11,7 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:float_to_integer_requires_rounding"
 ruling = "ea7cfde1"
-+++
++++ faber
 # =============================================================================
 # float to integer — rejected without a rounding choice
 # =============================================================================

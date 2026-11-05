@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 main {
     mut int n ← 7
     mut int z ← 0

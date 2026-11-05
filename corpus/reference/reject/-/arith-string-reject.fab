@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "-"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "additive_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["numerus", "textus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:numeric_operands_required"
-+++
++++ faber
 # =============================================================================
 # - — arithmetic wants numbers
 # =============================================================================

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Bitwise `∧ ∨ ⊻` and the shifts `⇐ ⇒`: exact and range-checked, never C
 # `int64_t` arithmetic. `i64::MIN ^ u64::MAX` can leave the representation cap,
 # so every result goes through the runtime's cap check as the runner's does.

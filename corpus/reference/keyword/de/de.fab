@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "de"
 explains = ["de"]
 kind = "keyword"
@@ -10,7 +10,7 @@ syntax = "de <expression>"
 related = ["ex", "in"]
 locale = "en"
 no_expected = "nondeterministic-by-design"
-+++
++++ faber
 # =============================================================================
 # de — Introduces borrowed iteration or borrowed parameters.
 # =============================================================================

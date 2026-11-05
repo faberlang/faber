@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "varia"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "hole_type", "assignment", "place", "additive_expr", "expression", "literal", "nota_stmt", "si_stmt", "arm"]
@@ -10,7 +10,7 @@ related = ["varia", "si", "←"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM058:possibly_uninitialized"
-+++
++++ faber
 # =============================================================================
 # varia — A deferred mut binding must be assigned on every path before a read.
 # =============================================================================

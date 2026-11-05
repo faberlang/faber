@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "fac"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "assignment", "place", "comparison", "additive_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["fac", "cape", "dum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE020:fac_cape_after_dum"
-+++
++++ faber
 # =============================================================================
 # fac — the error handler precedes the loop condition
 # =============================================================================

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "chorda"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Assertion-based tests for chorda UTF-8 mechanical trio: encode, decod
 syntax = "encode | decode | try_decode"
 related = ["chorda", "textus", "list<b8>", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 
 # chorda/mechanica — UTF-8 mechanical trio contract tests
 #

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Conditionals as values, elif chains, do-while with continue and break,
 # increment and decrement, assert, and comparisons of text and booleans.
 fn grade(int points) → string {

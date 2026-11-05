@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "tensor"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "vel_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:tensor_formata_element_count_mismatch"
-+++
++++ faber
 
 # =============================================================================
 # tensor — formata reshape with a mismatched element count is rejected

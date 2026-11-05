@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "la"
 term = "itera-reduce-source-reject"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "A bare reduce expression is refused as a loop source; bind it to a name first."
 no_expected = "rejects"
 diagnostic = "PARSE030:itera_source_sort_reduce_unbound"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: a reduce expression is never
 # written in a loop header. Bind the reduced value to a name, then loop over it.

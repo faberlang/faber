@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A type-level constant (`const T X = e`) is read through the type name, not
 # from an instance, even when its initializer is a folded expression. The
 # constant is never an instance member, so a construction does not set it.

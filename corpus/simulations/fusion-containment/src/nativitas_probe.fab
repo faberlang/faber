@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./nativitas" nativitas
 
 functio imprime(u64 semen, u64 id) → vacuum ⇥ textus {

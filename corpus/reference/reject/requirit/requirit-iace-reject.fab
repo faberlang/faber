@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "requirit"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "requirit_stmt", "equality", "equality_tail", "expression", "literal", "incipit_stmt"]
@@ -10,7 +10,7 @@ related = ["requirit", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:requirit_iace"
-+++
++++ faber
 # =============================================================================
 # requirit — a require guard must name its payload
 # =============================================================================

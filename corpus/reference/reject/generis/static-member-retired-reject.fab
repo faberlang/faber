@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "generis"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "type_annotation", "base_type", "incipit_stmt", "block_stmt", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["fixum", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE010:static_member_retired"
-+++
++++ faber
 # =============================================================================
 # generis — the static member word is retired
 # =============================================================================

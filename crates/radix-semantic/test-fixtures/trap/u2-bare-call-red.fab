@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # u2 — absent all three answers (⇥ declaration, fac/cape handler, trap), a
 # bare failable call in a non-⇥ function still fails SEM011.

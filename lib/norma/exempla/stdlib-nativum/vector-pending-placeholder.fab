@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "vector"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "norma:vector pending placeholder calls are rejected before runtime."
 syntax = "norma:vector — create | shuffle rejected until implemented"
 related = ["vector", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 
 
 # stdlib-nativum/vector-pending-placeholder — expected compile failure

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "ad"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "annotation", "ad_handler_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "block_stmt", "redde_stmt", "expression", "incipit_stmt", "literal"]
@@ -9,7 +9,7 @@ related = ["ad", "call"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:ad_handler_multiple_routes"
-+++
++++ faber
 # =============================================================================
 # ad — a handler serves one route, not two
 # =============================================================================
