@@ -42,7 +42,7 @@ pub const MAX_PACKAGE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{
     Config, FileFrontmatter, peel_raw_source, section_warning_diagnostics, source_load_diagnostic,
-    source_reads_as_other_locale,
+    source_reads_as_other_locale, split_frontmatter,
 };
 use radix_module::lexer::Interner;
 use radix_module::syntax::Program;
@@ -379,7 +379,6 @@ pub fn load_package_test_section(
     path: &Path,
     locale_probe_path: &Path,
     raw_source: &str,
-    appended_source: Option<&str>,
     manifest: Option<&FaberManifest>,
     config: &Config,
     locale_loader: LocaleLoader,
@@ -401,34 +400,67 @@ pub fn load_package_test_section(
     } = peeled;
     // Section warnings carry physical lines, so they go in before any body-relative adjustment.
     diagnostics.extend(section_warning_diagnostics(&display_name, &warnings));
-    let test = test?;
-    // Loader-synthesized statements (the implicit self-import) are appended after
-    // the authored test source: authored diagnostic lines keep pointing at their
-    // physical lines, and a diagnostic on the synthesized statement itself lands
-    // just past the section's last authored line.
-    let mut body = test.content.to_owned();
-    if let Some(appended) = appended_source
-        && !appended.is_empty()
-    {
-        if !body.ends_with('\n') {
-            body.push('\n');
-        }
-        body.push('\n');
-        body.push_str(appended);
-        body.push('\n');
-    }
+    let Some(test) = test else {
+        return None;
+    };
     load_peeled_body(
         path,
         locale_probe_path,
         raw_source.to_owned(),
         frontmatter,
-        body,
+        test.content.to_owned(),
         test.byte_offset,
         manifest,
         config,
         locale_loader,
         diagnostics,
     )
+}
+
+/// Append loader-synthesized statements to a parsed test section and re-parse.
+///
+/// The implicit self-import binds every public program name, so a name the test
+/// section itself declares (a local helper sharing a module export's spelling)
+/// is dropped from the synthesized list: the authored local wins, exactly as it
+/// would for a sibling file that spelled the selective import around its own
+/// helper. Returns the re-parsed unit, or `None` after appending diagnostics.
+pub fn append_test_section_source(
+    path: &Path,
+    locale_probe_path: &Path,
+    raw_source: &str,
+    unit: &mut LoadedPackageSource,
+    appended_source: Option<&str>,
+    manifest: Option<&FaberManifest>,
+    config: &Config,
+    locale_loader: LocaleLoader,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<()> {
+    let Some(appended) = appended_source.filter(|appended| !appended.is_empty()) else {
+        return Some(());
+    };
+    let split = split_frontmatter(raw_source).ok()?;
+    let test = split.test?;
+    let mut body = unit.body.clone();
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    body.push('\n');
+    body.push_str(appended);
+    body.push('\n');
+    let body_byte_offset = test.byte_offset;
+    *unit = load_peeled_body(
+        path,
+        locale_probe_path,
+        raw_source.to_owned(),
+        unit.frontmatter.clone(),
+        body,
+        body_byte_offset,
+        manifest,
+        config,
+        locale_loader,
+        diagnostics,
+    )?;
+    Some(())
 }
 
 /// Shared body of the program and test-section loaders: validate, lex, parse.

@@ -702,7 +702,8 @@ pub fn analyze_with_cli(
     resolver.set_namespace_seams_from_strings(&config.namespace_seams, interner);
     resolver.set_namespace_declarations_from_strings(&config.namespace_declarations, interner);
     if let Some(specifier) = config.self_test_import.as_deref() {
-        resolver.set_self_test_import(specifier, interner);
+        let symbol = resolver.set_self_test_import(specifier, interner);
+        debug_assert_eq!(interner.resolve(symbol), specifier);
     }
 
     // Establish the AST-level symbol graph before any pass tries to bind names.

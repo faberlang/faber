@@ -1,0 +1,11 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+diagnostics = ["PARSE001:adfirma_else_rejected"]
+
++++ faber
+main {
+    assert 1 ≡ 1 else "m"
+}

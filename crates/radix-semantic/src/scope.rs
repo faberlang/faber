@@ -2960,8 +2960,10 @@ impl Resolver {
     /// `specifier` is the exact spelling of the synthesized selective import
     /// (`./<stem>`); it must match a key installed into the namespace tables by
     /// the same contract. Setting it twice keeps the last value.
-    pub fn set_self_test_import(&mut self, specifier: &str, interner: &mut Interner) {
-        self.self_test_import = Some(interner.intern(specifier));
+    pub fn set_self_test_import(&mut self, specifier: &str, interner: &mut Interner) -> LexSymbol {
+        let symbol = interner.intern(specifier);
+        self.self_test_import = Some(symbol);
+        symbol
     }
 
     /// Rejection issue for a name that resolves nowhere but is declared (and not

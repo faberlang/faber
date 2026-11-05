@@ -1,0 +1,18 @@
++++
+category = "console"
+term = "sections"
+kind = "case"
+locale = "la"
++++
+functio par(numerus n) → bivalens {
+    redde n % 2 ≡ 0
+}
+
+incipit {
+    nota par(4)
+    nota par(7)
+}
+
++++ text stdout
+verum
+falsum

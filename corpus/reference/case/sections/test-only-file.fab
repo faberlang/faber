@@ -1,0 +1,14 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+diagnostics = ["PKG001:test_only_source"]
+
++++ faber test
+# A test-only file: its only Faber section is the tests, so there is no
+# program to build, run, or import. `faber test` runs it; `faber run`,
+# `faber build`, and `faber check` name the refusal.
+test "arithmetic holds without a program section" {
+    assert 2 + 2 ≡ 4
+}

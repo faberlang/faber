@@ -1,0 +1,25 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+
++++ text stdin
+first
+second
+
++++ faber
+main {
+    mut int count ← 0
+    while true {
+        let string ∪ none next ← line
+        if next ≡ null {
+            break
+        }
+        count ← count + 1
+    }
+    print "lines §"(count)
+}
+
++++ text stdout
+lines 2

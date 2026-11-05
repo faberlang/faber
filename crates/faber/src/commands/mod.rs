@@ -878,10 +878,22 @@ fn refuse_test_only_source(name: &str, source: &str) {
     if radix::module::driver::split_frontmatter(source)
         .is_ok_and(|split| split.is_test_only())
     {
-        eprintln!(
-            "error: {name}: this file holds only a `+++ faber test` section; there is no program to check, build, or run; use `faber test`"
+        // A structured refusal: the `PKG001:test_only_source` identity is the
+        // oracle corpus reject cases and `faber explain` read.
+        let diagnostic = radix::module::diagnostics::Diagnostic::error(format!(
+            "{name}: this file holds only a `+++ faber test` section; there is no program to check, build, or run"
+        ))
+        .with_code("PKG001")
+        .with_file(name.to_owned())
+        .with_arg("issue", "test_only_source")
+        .with_arg("remediation", "use_faber_test")
+        .with_help("run its tests with `faber test`");
+        faber_cli::postprocess::print_diagnostics(
+            std::slice::from_ref(&diagnostic),
+            radix::services::DiagnosticMode::Diagnostics,
+            None,
         );
-        exit_status::exit_usage();
+        exit_status::exit_for_diagnostic(&diagnostic);
     }
 }
 

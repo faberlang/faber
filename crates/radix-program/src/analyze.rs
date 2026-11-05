@@ -76,8 +76,8 @@ use crate::manifest::read_manifest;
 use crate::modules::module_segments_for_file;
 use crate::paths::normalize_path;
 use crate::source_files::{
-    is_proba_source_path, load_package_source, load_package_test_section, package_source_files,
-    LoadedPackageSource,
+    append_test_section_source, is_proba_source_path, load_package_source, load_package_test_section,
+    package_source_files, LoadedPackageSource,
 };
 use crate::test_sections::{self_import_path, self_import_source_line, test_section_unit_path};
 use crate::test_source_filter::TestSourceFilter;
@@ -1673,29 +1673,49 @@ fn load_package_with_session(
                 // program section's public top-level names, rendered in this
                 // file's reader spellings and appended to the test source so the
                 // tests see exactly what a separate file would see. Sugar, not
-                // extra access: non-public names are not in the line.
-                let self_import_line = (!test_only)
-                    .then(|| self_import_path(&canonical))
-                    .flatten()
-                    .and_then(|specifier| {
-                        let exported = program_export_surface(&loaded.program, &loaded.interner)
-                            .into_iter()
-                            .filter(|(_, tier)| *tier == VisibilityTier::Publica)
-                            .map(|(name, _)| name)
-                            .collect::<Vec<_>>();
-                        self_import_source_line(&specifier, &exported, loaded.locale_pack.as_ref())
-                    });
+                // extra access: non-public names are not in the line, and a name
+                // the tests declare themselves stays out of it too, so an
+                // authored helper that shares an export's spelling wins.
                 let unit_path = test_section_unit_path(&canonical);
-                if let Some(unit) = load_package_test_section(
+                if let Some(mut unit) = load_package_test_section(
                     &unit_path,
                     &canonical,
                     &loaded.raw_source,
-                    self_import_line.as_deref(),
                     compiler_manifest.as_ref(),
                     &session.config,
                     seams.locale_loader,
                     &mut diagnostics,
                 ) {
+                    if !test_only
+                        && let Some(specifier) = self_import_path(&canonical)
+                    {
+                        let test_declared =
+                            program_declaration_surface(&unit.program, &unit.interner);
+                        let exported = program_export_surface(&loaded.program, &loaded.interner)
+                            .into_iter()
+                            .filter(|(name, tier)| {
+                                *tier == VisibilityTier::Publica && !test_declared.contains_key(name)
+                            })
+                            .map(|(name, _)| name)
+                            .collect::<Vec<_>>();
+                        if let Some(line) =
+                            self_import_source_line(&specifier, &exported, loaded.locale_pack.as_ref())
+                            && append_test_section_source(
+                                &unit_path,
+                                &canonical,
+                                &loaded.raw_source,
+                                &mut unit,
+                                Some(&line),
+                                compiler_manifest.as_ref(),
+                                &session.config,
+                                seams.locale_loader,
+                                &mut diagnostics,
+                            )
+                            .is_none()
+                        {
+                            continue;
+                        }
+                    }
                     let segments = test_section_module_segments(
                         &spec.source_root,
                         &canonical,

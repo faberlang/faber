@@ -1,0 +1,18 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+no_expected = "declaration-only"
+
++++ faber
+# Text helpers shared by the quote service.
+#
+# A plain library module: no markers needed, the whole file is the program.
+# A file like this carries no tests and prints nothing; its run oracle is the
+# clean exit of a module with no `main`.
+
+@ public
+fn cents(int amount) → string {
+    return "§.§"(amount / 100, amount % 100)
+}
