@@ -1638,3 +1638,112 @@ fn function_sig_binder_rejects_sponte_mismatch() {
         &mut seen,
     ));
 }
+
+#[test]
+fn held_type_index_answers_like_a_fresh_one_after_the_table_grows() {
+    // `Array(alias_of_numerus)` equals `Array(numerus)` but sits in another fingerprint bucket, so
+    // a lookup finds it only by the arena scan. Once an exact `Array(numerus)` is appended outside
+    // the indexed path, a fresh index answers with the exact entry (its bucket comes first). A held
+    // index must catch up with the growth instead of replaying its earlier scan answer.
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let alias = types.intern(Type::Alias(DefId(7), numerus));
+    let aliased_array = types.intern(Type::Array(alias));
+    let held = ExistingTypeIndex::build(&types);
+    let candidate = Type::Array(numerus);
+
+    assert_eq!(held.find(&types, &candidate), Some(aliased_array));
+
+    let exact_array = types.intern(Type::Array(numerus));
+    assert_ne!(exact_array, aliased_array);
+    let fresh = ExistingTypeIndex::build(&types);
+    assert_eq!(fresh.find(&types, &candidate), Some(exact_array));
+    assert_eq!(held.find(&types, &candidate), Some(exact_array));
+
+    // A miss is not sticky either: a candidate absent now is found once it is appended.
+    let textus = types.primitive(Primitive::Textus);
+    let absent = Type::Option(textus);
+    assert_eq!(held.find(&types, &absent), None);
+    let option = types.intern(absent.clone());
+    assert_eq!(held.find(&types, &absent), Some(option));
+}
+
+#[test]
+fn an_empty_type_index_indexes_the_table_on_first_use() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let array = types.intern(Type::Array(numerus));
+    let lazy = ExistingTypeIndex::default();
+
+    assert_eq!(lazy.find(&types, &Type::Array(numerus)), Some(array));
+}
+
+#[test]
+fn one_held_index_serves_a_batch_exactly_like_an_index_per_call() {
+    // Instantiate a mix of new and repeated shapes against one held index, with unrelated growth
+    // between calls, and against an index rebuilt for every call on a copy of the same table. The
+    // results and the resulting arenas must match: reuse changes cost, not the types produced.
+    let mut held_types = TypeTable::new();
+    let t = held_types.intern(Type::Param(Symbol(41)));
+    let numerus = held_types.primitive(Primitive::Numerus);
+    let textus = held_types.primitive(Primitive::Textus);
+    let fractus = held_types.primitive(Primitive::Fractus);
+    let array_t = held_types.intern(Type::Array(t));
+    let map_t = held_types.intern(Type::Map(t, numerus));
+    let option_array_t = held_types.intern(Type::Option(array_t));
+    let mut fresh_types = held_types.clone();
+    let held = ExistingTypeIndex::build(&held_types);
+
+    let generics = [
+        array_t,
+        map_t,
+        option_array_t,
+        array_t,
+        option_array_t,
+        map_t,
+    ];
+    let witnesses = [numerus, textus, numerus, fractus, textus, textus];
+    for (step, (generic, witness)) in generics.into_iter().zip(witnesses).enumerate() {
+        let mut bindings = MirGenericBindings::default();
+        bindings.insert(Symbol(41), MirType::semantic(witness));
+        let shapes = MirShapeBindings::default();
+        let span = Span::default();
+        let with_held = instantiate_generic_type_with_shapes_with_index(
+            &mut held_types,
+            MirType::semantic(generic),
+            &bindings,
+            &shapes,
+            span,
+            &held,
+        )
+        .expect("held-index instantiation");
+        let per_call = instantiate_generic_type_with_shapes(
+            &mut fresh_types,
+            MirType::semantic(generic),
+            &bindings,
+            &shapes,
+            span,
+        )
+        .expect("per-call instantiation");
+        assert_eq!(with_held, per_call, "step {step}");
+        assert_eq!(
+            held_types.type_count(),
+            fresh_types.type_count(),
+            "step {step}"
+        );
+
+        // Growth that bypasses the index, applied to both tables.
+        if step % 2 == 0 {
+            held_types.intern(Type::Set(witness));
+            fresh_types.intern(Type::Set(witness));
+        }
+    }
+    for index in 0..held_types.type_count() {
+        let id = type_id_at(index);
+        assert_eq!(
+            held_types.get(id),
+            fresh_types.get(id),
+            "arena entry {index}"
+        );
+    }
+}
