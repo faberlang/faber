@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
+grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
 +++ base64 stdin sha256:fe6d6011fd4c94a025660d7bacaf1ca9c799bff49abb8eaf258a8d905f64b23a
 b25lICAKdHdvCg==
