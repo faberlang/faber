@@ -68,6 +68,28 @@ replacement: it implements constrained-baseline syntax, one macroblock per
 slice, integer-pixel P16x16 search, and no CABAC, B pictures, rate control or
 fractional motion.
 
+## Reference implementations and benchmark
+
+`reference/` holds the Python-family baseline of the same encode process and
+the measurement harness:
+
+- `reference/clipgen.py` — the Python twin of `src/clipgen.fab`; generates the
+  checked fixture bytes (SHA-256 matches PROVENANCE).
+- `reference/h264_reference.py` — pure-Python port of the encode process.
+- `reference/h264_numba.py` — Numba `njit` port on numpy arrays,
+  single-threaded by construction (no `parallel`, no `prange`).
+- `reference/faber-bench/` — runner-route bench package for the serial path.
+- `reference/bench_h264.py` — agreement and timing harness.
+
+The agreement contract is **exact bytes**: at both the corpus fixture
+(16×16×2) and the 256×128×12 measurement clip (QP 28), the pure-Python, Numba
+and Faber routes produce identical streams and reconstructions; at the
+fixture they equal the checked `expected/` artifacts (whose SHA-256 values
+are recorded above). Timing numbers are report material only and are never
+committed. The Faber runner route is the interpreter executing the serial
+path — never quote it as compiled Faber speed; the released-binary Rust route
+is recorded in the acceptance CPU measurements below.
+
 ## CPU measurements
 
 The table uses the same native encoder source and a generated 256×128,
