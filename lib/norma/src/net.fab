@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # net.fab - Network Socket Device (TCP)
 #
 # Public import: import from "norma:net" net

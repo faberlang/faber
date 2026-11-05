@@ -42,7 +42,10 @@ fn de_exemplar_runs_map_keys_then_bounded_list_indices() {
 fn itera_de_exemplar_runs_keys_lookups_and_bounded_list_indices() {
     let lines = run_lines(
         "reference/keyword/de/de-in-itera.fab",
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/de/de-in-itera.fab")),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/reference/keyword/de/de-in-itera.fab"
+        )),
     );
     assert_eq!(lines.len(), 9);
     assert_unordered_lines(&lines[..2], &["nomen", "urbs"]);

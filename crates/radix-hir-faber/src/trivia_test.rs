@@ -1624,7 +1624,12 @@ fn blank_line_runs_before_a_comment_collapse_to_one() {
 #[test]
 fn a_single_blank_before_a_comment_and_none_at_all_are_kept() {
     let mut interner = Interner::new();
-    let one = vec![newline(), newline(), comment(&mut interner, " one"), newline()];
+    let one = vec![
+        newline(),
+        newline(),
+        comment(&mut interner, " one"),
+        newline(),
+    ];
     assert_eq!(render_leading_trivia(&one, &interner), "\n# one\n");
     let none = vec![newline(), comment(&mut interner, " none"), newline()];
     assert_eq!(render_leading_trivia(&none, &interner), "# none\n");
@@ -1658,8 +1663,5 @@ fn blank_lines_after_the_final_comment_stay_as_written() {
         newline(),
         newline(),
     ];
-    assert_eq!(
-        render_leading_trivia(&trivia, &interner),
-        "# last\n\n\n"
-    );
+    assert_eq!(render_leading_trivia(&trivia, &interner), "# last\n\n\n");
 }

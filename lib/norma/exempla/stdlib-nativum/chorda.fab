@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "chorda"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Native stdlib chorda v1 subset: cord and UTF-8 mechanical trio."
 syntax = "norma:chorda — encode | decode | try_decode"
 related = ["chorda", "stdlib-nativum", "textus"]
 locale = "en"
-+++
++++ faber
 
 
 # stdlib-nativum/chorda — chorda v1 subset (cord + UTF-8 mechanical trio)

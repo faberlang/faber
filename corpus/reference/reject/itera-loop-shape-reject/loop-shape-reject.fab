@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 term = "itera-loop-shape-reject"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "A method that changes a collection's shape inside a loop over that collection is refused at check time."
 no_expected = "rejects"
 diagnostic = "SEM011:loop_collection_shape_change"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: `xs.append(x)` changes the
 # shape of the list that the loop is walking. Methods are checked; a bracket

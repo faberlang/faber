@@ -66,4 +66,3 @@ fn nan_pattern_is_rejected_in_elige() {
         "nan_pattern",
     );
 }
-

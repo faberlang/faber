@@ -37,6 +37,7 @@ radix-mir-fmir = { path = "../radix-mir-fmir" }
 # MSL + CUDA NVVM/PTX) the faber device-program constructor consumes through
 # the shared radix-mir surface. Build-time only — never a runtime dependency.
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-metal`.
+radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-llvm`.
 radix-mir-runner = { path = "../radix-mir-runner", optional = true }
 # gpu-reset C1-e: the in-process device seam (`package::host_factory`) opens
@@ -66,6 +67,7 @@ unicode-ident = "1"
 tar = "0.4"
 semver = "1"
 handroll = { path = "../handroll" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
 # Shared native leaves (core-norma N2): plan-time `solum:*` classification.
 faber-leaf = { path = "../faber-leaf" }
 # `faber run --target clif-jit` runs the program in this process: the CLIF
@@ -99,7 +101,7 @@ hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
 hir-c = ["radix/hir-c", "runner"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
-mir-clif = ["radix/mir-clif", "dep:faber-host-clif"]
+mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
 runner = ["radix/runner", "dep:radix-mir-runner", "dep:proba", "proba/runner"]
 
 [lints]

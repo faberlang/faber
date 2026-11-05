@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A list passed to a function is the caller's list (binds alias, R1), and a
 # list built in a function outlives the call in main's arena.
 fn fill(mut list<int> xs, int count) {

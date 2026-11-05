@@ -86,7 +86,7 @@ pub(crate) fn rejected_construct(name: &str, source: &str) -> String {
 ///
 /// `body` must not already contain frontmatter; it is not parsed or escaped here.
 pub(crate) fn inline(body: &str) -> String {
-    format!("+++\nlocale = \"en\"\n+++\n{body}\n")
+    format!("+++ toml\nlocale = \"en\"\n+++ faber\n{body}\n")
 }
 
 /// Compile an English source body and normalize literal references in its C output.

@@ -32,12 +32,14 @@ pub mod abi;
 /// A capable verdict means no known gap was found by that walk, not guaranteed emission.
 pub mod capability;
 mod emit;
+/// Cranelift lane kernels for the CPU device (native chunk executors).
+pub mod kernel;
 mod lower;
 
 /// Emission entry points and their owned object/error carriers, implemented in `emit`.
 ///
 /// Prefer `emit_object` or `emit_jit` for compiler output; `emit_program` requires prepared facts.
-pub use emit::{ClifError, ClifObject, emit_jit, emit_object, emit_program};
+pub use emit::{ClifError, ClifObject, emit_jit, emit_jit_with_device, emit_object, emit_program};
 /// Lowering-owned JIT image and aggregate metadata used at the emission boundary.
 ///
 /// `JitProgram` owns finalized code and exposes its unsafe-to-call entry; `StructMeta` supplies

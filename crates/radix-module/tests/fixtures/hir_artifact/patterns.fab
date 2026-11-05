@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "la"
-+++
++++ faber
 
 # U4.1 fixture: patterns
 # Match expression with multiple arms — exercises HirArm, pattern lowering.

@@ -549,6 +549,9 @@ pub(crate) struct DeviceCpuWorkMetadata {
     pub(crate) observed_chunks: u64,
     pub(crate) unobserved_chunks: u64,
     pub(crate) evaluator_invocations: u64,
+    /// Lanes a compiled native chunk executor ran; the difference to
+    /// `evaluator_invocations` ran through the interpreted engine.
+    pub(crate) native_evaluations: u64,
     pub(crate) idle_chunks: u64,
     pub(crate) submissions: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1162,6 +1165,7 @@ impl DeviceMetadata {
                             observed_chunks: coverage.work.observed_chunks,
                             unobserved_chunks: coverage.work.unobserved_chunks,
                             evaluator_invocations: coverage.work.evaluator_invocations,
+                            native_evaluations: coverage.work.native_evaluations,
                             idle_chunks: coverage.work.idle_chunks,
                             submissions: coverage.work.submissions,
                             queue_residence_ns: coverage.work.queue_residence_ns,

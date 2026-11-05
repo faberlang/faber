@@ -122,11 +122,12 @@ pub fn reset_execution_state() {
 }
 /// Host conversation-route adapter implemented in `routes.rs`.
 pub use routes::serve_route;
+/// Runtime carriers and display context defined in [`value`].
+pub use runtime::{recoverable_shape_expression_value, tensor_value_kind};
 /// Configure this thread's shuffle generator; implementation lives in `shuffle.rs`.
 pub use shuffle::configure_shuffle_seed;
 /// Execution measurement carriers defined in [`stats`].
 pub use stats::{FunctionStats, IntrinsicStats, RunnerStats};
-/// Runtime carriers and display context defined in [`value`].
 pub use value::{FieldOrder, MapKey, Text, Value};
 
 use fast_plan::{FastBlock, FastOp, FastOpKind, FastOperand, PlanSlot};

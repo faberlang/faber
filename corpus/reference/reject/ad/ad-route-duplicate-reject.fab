@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "ad"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "return_clause", "type_annotation", "base_type", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
@@ -9,7 +9,7 @@ related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM005:ad_route_duplicate"
-+++
++++ faber
 # =============================================================================
 # ad — a route is served once per program
 # =============================================================================

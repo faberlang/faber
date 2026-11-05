@@ -161,9 +161,10 @@ The stable core:
 faber check <file-or-package>        # full check; prints ok or diagnostics; exit 65 on error
 cat file.fab | faber check -         # stdin, import-free sources only; reads en unless frontmatter says otherwise
 faber run <file-or-package>          # MIR runner by default (`faber run -` is not supported; see the run routes below)
-faber -c '+++
+faber -c '+++ toml
 locale = "en"
-+++
+
++++ faber
 main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
 faber test <file-or-package>         # test cases on the runner: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike
 faber parse <file>                   # parse-only AST JSON (`faber lex|hir|mir|emit` likewise)

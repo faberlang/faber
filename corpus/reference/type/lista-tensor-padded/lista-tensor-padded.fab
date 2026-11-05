@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "lista-tensor-padded"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "shape_suffix", "type_arguments", "type_argument", "expression", "conversio_expr", "assignment", "itera_stmt", "member_suffix", "nota_stmt"]
@@ -9,7 +9,7 @@ syntax = "xs ↦ tensor<T, [N]> [⊥ fill]"
 related = ["lista", "tensor", "itera", "ex"]
 locale = "en"
 no_expected = "declaration-only"
-+++
++++ faber
 # =============================================================================
 # lista-tensor-padded — Route C padded-snapshot conversio (AEU-5).
 # =============================================================================

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # An exact constant beyond `i64` is a runtime trap at its store, not an emit
 # rejection: the runner prints everything before the store and then exits 1
 # with the store's position, and so does the emitted program.

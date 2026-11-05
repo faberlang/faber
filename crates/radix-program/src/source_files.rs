@@ -501,7 +501,10 @@ fn load_peeled_body(
     // source frontmatter; the product default is not a declaration.
     let locale_declared = config.locale_pack_explicit
         || manifest.is_some_and(|manifest| manifest.locale.locale.is_some())
-        || frontmatter.as_ref().and_then(FileFrontmatter::locale_result).is_some();
+        || frontmatter
+            .as_ref()
+            .and_then(FileFrontmatter::locale_result)
+            .is_some();
     // Keep earlier files' diagnostics untouched when translating body-relative
     // lines back to physical lines, including an inserted wrong-locale note.
     let source_diagnostic_start = diagnostics.len();

@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "norma:fs" charta
 
 importa ex "./campus_sparc" campus_sparc

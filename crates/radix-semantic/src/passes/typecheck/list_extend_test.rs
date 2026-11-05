@@ -1,7 +1,7 @@
 //! Contracts for the list join `extende` (en `extend`): one list of the
 //! receiver's element type appended in place to a plain `lista<T>` receiver.
 
-use crate::test_support::{assert_rejects_with_issue_la};
+use crate::test_support::assert_rejects_with_issue_la;
 
 #[test]
 fn extende_rejects_a_different_element_type() {
@@ -23,4 +23,3 @@ fn extende_rejects_a_different_element_type() {
         "argument_type_mismatch",
     );
 }
-

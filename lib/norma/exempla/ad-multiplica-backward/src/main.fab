@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Exemplum: ad-multiply-backward
 #
 # Same-shape elementwise multiply with AIR lane backward annotation.

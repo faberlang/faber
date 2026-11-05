@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "ref-optional-scalar"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "ref_decl"]
@@ -9,7 +9,7 @@ related = ["ref", "optional", "varia"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:scalar_access_marker"
-+++
++++ faber
 
 # =============================================================================
 # mutabilitas — no `ref` over an optional scalar

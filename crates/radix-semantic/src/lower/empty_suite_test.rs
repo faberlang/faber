@@ -1,7 +1,7 @@
 //! A suite that holds no test case lowers to no items; it is not an
 //! executable statement, so it must not report `unhandled_statement_kind`.
 
-use crate::test_support::{analyze_and_get_diagnostics};
+use crate::test_support::analyze_and_get_diagnostics;
 
 fn issues(source: &str) -> Vec<String> {
     analyze_and_get_diagnostics(source)
@@ -18,4 +18,3 @@ fn empty_probandum_suite_lowers_without_diagnostics() {
         "empty suite reported {found:?}, expected no diagnostics"
     );
 }
-

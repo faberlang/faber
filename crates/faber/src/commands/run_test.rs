@@ -60,8 +60,8 @@ fn single_fab_file_detection() {
 
 #[test]
 fn salve_munde_is_single_fab_file() {
-    let fab =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/incipit/salve-munde.fab");
+    let fab = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/incipit/salve-munde.fab");
     assert!(is_single_fab_file(&fab));
 }
 
@@ -1084,8 +1084,8 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
 
 #[test]
 fn device_mode_source_run_config_retains_selected_policy() {
-    let package =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/acceptance/kernel-eligibility-spike");
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/acceptance/kernel-eligibility-spike");
     for input in [
         &package,
         &package.join("faber.toml"),

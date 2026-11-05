@@ -3,7 +3,7 @@
 //! `erratum<T>` resolves as a one-field generic genus (`payload: T`). `catch`
 //! still binds the payload `T` of a `⇥ T` channel, never the carrier.
 
-use crate::test_support::{analyze_source};
+use crate::test_support::analyze_source;
 use crate::{Primitive, TypeId};
 use radix_hir::visit::{HirVisitor, walk_cape, walk_program};
 

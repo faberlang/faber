@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "mutabilitas"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "functio_decl", "param_list", "parameter", "func_modifier", "argument_list", "argument"]
@@ -9,7 +9,7 @@ related = ["mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM052:mutable_borrow_conflict"
-+++
++++ faber
 # =============================================================================
 # mutabilitas — overlapping mut arguments (MU-4)
 # =============================================================================

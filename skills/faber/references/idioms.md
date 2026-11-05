@@ -265,10 +265,10 @@ main {
 ## Exempla Comment Headers
 
 Runnable exempla (`corpus/<term>/<name>.fab`, one file each, with an optional `+++ text stdout`
-section for the expected stdout) open with `+++` TOML frontmatter and a `#` banner:
+section for the expected stdout) open with a `+++ toml` header and a `#` banner:
 
 ```fab
-+++
++++ toml
 term = "itera"
 kind = "keyword"
 category = "control-flow"
@@ -277,7 +277,8 @@ summary = "Cartesian walk of two ranges with two binders."
 syntax = "for range <a> ‥ <b>, <c> ‥ <d> let <i>, <j> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
-+++
+
++++ faber
 # =============================================================================
 # <name> — one-line description.
 # =============================================================================

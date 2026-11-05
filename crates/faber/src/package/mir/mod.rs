@@ -156,15 +156,20 @@ fn device_section_builder(
             .iter()
             .find(|function| function.id == *id)
             .and_then(|function| function.name)
-            .map_or_else(|| id.0.to_string(), |s| lowered.interner.resolve(s).to_owned());
-        return Err(vec![mir_issue_diag(
-            diagnostic_path,
-            super::device::TARGET_REQUIREMENTS_ISSUE,
-            located.clone(),
-        )
-        .with_arg("target", "Metal")
-        .with_arg("kernel", kernel_name)
-        .with_arg("detail", located)]);
+            .map_or_else(
+                || id.0.to_string(),
+                |s| lowered.interner.resolve(s).to_owned(),
+            );
+        return Err(vec![
+            mir_issue_diag(
+                diagnostic_path,
+                super::device::TARGET_REQUIREMENTS_ISSUE,
+                located.clone(),
+            )
+            .with_arg("target", "Metal")
+            .with_arg("kernel", kernel_name)
+            .with_arg("detail", located),
+        ]);
     }
     let device_inputs = resolve_device_inputs(prepared, lowered, &program, diagnostic_path)?;
     let selection = prepared.device_selection.unwrap_or(DeviceSelection::Auto);
@@ -1014,8 +1019,8 @@ impl DeviceRunPhases {
 /// The runner's residency hook shares this ownership; image-build and module-compile clocks are
 /// kept outside execution time. Dropping all owners releases this session's resources.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-struct SessionDispatcher {
-    dispatcher: std::rc::Rc<std::cell::RefCell<super::device::SessionKernelDispatcher>>,
+pub(crate) struct SessionDispatcher {
+    pub(crate) dispatcher: std::rc::Rc<std::cell::RefCell<super::device::SessionKernelDispatcher>>,
     image_build_ns: u64,
     image_timing: super::device::DeviceImageTiming,
     module_compile_ns: u64,
@@ -1035,7 +1040,7 @@ struct SessionDispatcher {
 /// yields `E_DEVICE_NONE_ADMITTED`; individual omissions/refusals are kept for named call failures.
 /// Setup can mutate shared CPU image state and does not undo that installation on later failure.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-fn session_dispatcher(
+pub(crate) fn session_dispatcher(
     input: &Path,
     admitted: AdmittedDeviceSession,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
@@ -1101,9 +1106,7 @@ fn session_dispatcher(
                     .device_function_metadata
                     .get(id)
                     .and_then(|row| row.width_refusal)
-                    .and_then(|refusal| {
-                        super::device::width_refusal_location(input, refusal)
-                    });
+                    .and_then(|refusal| super::device::width_refusal_location(input, refusal));
                 match location {
                     Some(at) => format!("{reason} ({at})"),
                     None => reason.clone(),
@@ -1500,7 +1503,7 @@ pub fn package_declares_kernels(config: &Config, input: &Path) -> Result<bool, V
 /// `shader_stage` is the one authority for "declares a kernel"; no attribute
 /// scan answers it.
 #[cfg(feature = "runner")]
-fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirUnit<'_>) -> bool {
+pub(crate) fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirUnit<'_>) -> bool {
     lowered
         .validated
         .program()

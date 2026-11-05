@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # sink.fab - Sinking contract
 #
 # `Sink<T>` is the one sinking contract (English name per D1.5). A type opts

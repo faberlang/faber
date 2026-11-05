@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "toml"
 kind = "existing-home"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Required-key validation via valor.require_strings(valor, list<string>
 syntax = "valor.require_strings(doc, [\"id\", \"name\"])"
 related = ["valor", "toml", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 # stdlib-nativum/toml-exige-claves — multi-key exige_claves
 #
 # EXPECTED OUTPUT:

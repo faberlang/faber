@@ -118,6 +118,9 @@ fn compile_jit(
 /// `input` paths are accepted; package routing normalizes them before compilation.
 /// `device_mode` is forwarded to compiler configuration, not proof that the JIT
 /// supports every requested device operation; unsupported shapes still decline.
+/// `analysis` is the caller's interpreter-shaped configuration for the kernel-package
+/// device route, or `None` when that configuration failed (the generic compile then
+/// reports the failure); builds without the device runtime ignore it.
 ///
 /// Compilation reads source/package/locale inputs. On acceptance, warnings are
 /// rendered with `diagnostic_mode` before program execution. `program_args` are
@@ -130,9 +133,24 @@ pub fn cmd_run_clif_jit(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     device_mode: radix::module::driver::DeviceMode,
+    analysis: Option<(
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    )>,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
+    // Kernel packages take the device-session bridge route: the host half
+    // JIT-compiles against the bridge symbols and kernels dispatch through the
+    // same CPU session the interpreted device route drives. Preparation runs
+    // exactly like the interpreter's device route (arguments bound, script
+    // inputs resolved to their package), and only a unit that actually declares
+    // a compute-stage function claims the route; anything else falls through
+    // to the generic kernel-free JIT compile unchanged. Claimed failures are
+    // final on this explicit target.
+    let _ = &analysis;
+    #[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+    super::clif_device::run_if_kernel_package(analysis, input, program_args, diagnostic_mode);
     match compile_jit(input, locale, diagnostics_locale, device_mode) {
         JitCompile::ConfigFailed(diagnostic) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&*diagnostic),
@@ -212,7 +230,7 @@ pub fn run_default_engine_or_decline(
 /// The runtime returns on normal completion after arena cleanup and stdout
 /// flushing; this function then exits explicitly. Runtime traps and uncaught
 /// failures can exit before that return. No Rust panic is required for either path.
-fn run_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+pub(super) fn run_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
     // C-ABI `(arena pointer) -> i32` function. `run_program` supplies a live
     // root arena and initializes process-wide runtime state. The borrowed image

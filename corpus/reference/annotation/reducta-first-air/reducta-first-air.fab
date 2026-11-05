@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "reducta-first-air"
 kind = "annotation"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "shape_suffix", "redde_stmt", "reducta_expr", "reducta_op", "reducta_body", "optional_suffix", "expression", "literal"]
@@ -9,7 +9,7 @@ syntax = "@ radix lane \"air\"; reducta via prima ex <bounded source> sit <binde
 related = ["reducta", "nihil", "tensor"]
 locale = "la"
 no_expected = "declaration-only"
-+++
++++ faber
 # =============================================================================
 # reducta via prima (AIR lane) — bounded-source admission rows.
 # =============================================================================

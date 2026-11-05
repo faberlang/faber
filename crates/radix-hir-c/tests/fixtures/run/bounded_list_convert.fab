@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `list<T> ↦ list<T, size N>`: a fixed-capacity copy, or the `⊥` fallback when the
 # source is longer. `↤` converts then stores in one step.
 

@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A narrowing conversion out of range ends the program.
 main {
     let int big ← 300

@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 import from "norma:crypto" crypto
 
 # Native Faber SHA-2 proof package.

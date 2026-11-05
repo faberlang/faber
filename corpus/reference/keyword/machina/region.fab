@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "machina"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fac_stmt", "fac_modifier", "cape_clause", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ aliases = ["fac machina"]
 related = ["fac", "cape", "omnia", "nucleum"]
 locale = "en"
 no_expected = "declaration-only"
-+++
++++ faber
 # =============================================================================
 # do device — a checked device-resident region
 # =============================================================================

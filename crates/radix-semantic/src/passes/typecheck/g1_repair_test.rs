@@ -323,4 +323,3 @@ fn u64_with_an_untyped_constant_still_joins() {
         U64_SIGNED,
     );
 }
-

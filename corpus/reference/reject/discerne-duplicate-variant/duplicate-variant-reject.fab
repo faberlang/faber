@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "discerne duplicate variant"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["discerne", "casu", "union"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM042:duplicate_variant"
-+++
++++ faber
 
 # =============================================================================
 # discerne duplicate variant — matching one variant twice is a check error

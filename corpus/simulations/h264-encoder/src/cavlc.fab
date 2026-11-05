@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Baseline CAVLC writer. `coeffs` is a zig-zag scan in scan order and
 # `max_coeff` is the 4-coefficient chroma-DC block, the 15-coefficient
 # chroma-AC scan excluding DC, or a 16-coefficient 4x4 block. The implementation

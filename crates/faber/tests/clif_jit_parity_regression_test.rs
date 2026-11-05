@@ -23,8 +23,13 @@ fn run(source: &Path, engine: &str) -> Output {
 
 /// The corpus case's stdout section as the bytes a run prints, if it carries one.
 fn golden_section(case: &str) -> Option<Vec<u8>> {
-    let source =
-        fs::read_to_string(root().join("corpus").join("reference").join(format!("{case}.fab"))).expect("corpus case");
+    let source = fs::read_to_string(
+        root()
+            .join("corpus")
+            .join("reference")
+            .join(format!("{case}.fab")),
+    )
+    .expect("corpus case");
     radix::module::driver::stream_section_text(
         &source,
         radix::module::driver::SectionStream::Stdout,
@@ -89,16 +94,29 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
             0,
             "",
         ),
-        ("keyword/functio/sponte-vel", "optional parameter omission", 0, ""),
+        (
+            "keyword/functio/sponte-vel",
+            "optional parameter omission",
+            0,
+            "",
+        ),
         (
             "keyword/sponte/call-defaults",
             "optional parameter omission",
             0,
             "Mx A\nDr A\n1\n7\n31\n23\n6\n",
         ),
-        ("operator-group/cup/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
+        (
+            "operator-group/cup/mut-param",
+            "mutable union parameter",
+            0,
+            "3\n20\n3\n",
+        ),
     ] {
-        let source = root().join("corpus").join("reference").join(format!("{case}.fab"));
+        let source = root()
+            .join("corpus")
+            .join("reference")
+            .join(format!("{case}.fab"));
         let runner = run(&source, "runner");
         assert_eq!(runner.status.code(), Some(status), "{case}: {runner:?}");
         let expected = if stdout.is_empty() {
@@ -128,7 +146,10 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
         ("operator-group/inf-valor/inf-valor", 0),
         ("operator-group/itera/range-runtime-step", 70),
     ] {
-        let source = root().join("corpus").join("reference").join(format!("{case}.fab"));
+        let source = root()
+            .join("corpus")
+            .join("reference")
+            .join(format!("{case}.fab"));
         let runner = run(&source, "runner");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(status), "{case}: {runner:?}");
@@ -147,7 +168,10 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         "annotation/air-struct-literal/air-struct-literal",
         "annotation/reducta-first-air/reducta-first-air",
     ] {
-        let source = root().join("corpus").join("reference").join(format!("{case}.fab"));
+        let source = root()
+            .join("corpus")
+            .join("reference")
+            .join(format!("{case}.fab"));
         let jit = run(&source, "clif-jit");
         assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
         if golden_section(case).is_some() {

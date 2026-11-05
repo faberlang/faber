@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Value dispatch: integers (including negative), text, a default, and a switch inside a loop that breaks out.
 fn classify(int n) → string {
     switch n {

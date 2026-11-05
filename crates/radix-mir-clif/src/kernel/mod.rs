@@ -1,0 +1,180 @@
+//! Cranelift lane kernels for the CPU device: a chunk executor compiled from
+//! device-form MIR behind the frozen native boundary of `radix-device-cpu`.
+//!
+//! [`compile_lane_kernel`] lowers one admitted lane-grid kernel body (the same
+//! shape-folded `ValidatedMir` function the interpreted CPU engine runs) into a
+//! self-contained native entry with no runtime imports: it takes the chunk's
+//! lane interval and packed launch arguments, runs the per-lane body with the
+//! interpreter's exact semantics, writes only into each write target's private
+//! scratch, and reports one [`abi`]-shaped status record. Publication,
+//! commit order, cross-chunk overlap refusal and fault delivery stay in the
+//! existing CPU runtime; this module only replaces the per-lane interpreter.
+//!
+//! WHY byte-identity is the contract: the interpreter computes narrow floats
+//! as operands rounded to binary32, the operation in f64, and the result
+//! rounded back (`radix-mir-runner` `float_binop`); integer arithmetic is
+//! exact in i64 with floor division and divisor-sign remainder. The lowering
+//! mirrors those laws statement for statement, so a compiled chunk and an
+//! interpreted chunk produce identical bytes, including reduction fold order
+//! once `FilumReduce` is admitted.
+//!
+//! TARGET: this module serves the CPU device engine; GPU lane emitters
+//! (Metal, NVVM) are separate backends with their own fault channels.
+
+pub mod abi;
+mod lower;
+
+use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
+use radix_types::TypeTable;
+
+pub use abi::ChunkEntry;
+
+/// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
+/// the CPU device's `ElementKind` scalar members. Vector-lane elements are not
+/// admitted yet and decline at the adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellCodec {
+    /// One 0/1 byte.
+    Bool,
+    /// Binary32 cell.
+    F32,
+    /// Binary64 cell.
+    F64,
+    /// Signed 8-bit cell.
+    I8,
+    /// Signed 32-bit cell.
+    I32,
+    /// Signed 64-bit cell.
+    I64,
+    /// Unsigned 8-bit cell.
+    U8,
+    /// Unsigned 32-bit cell.
+    U32,
+    /// Unsigned 64-bit cell.
+    U64,
+}
+
+impl CellCodec {
+    /// Cell width in bytes.
+    #[must_use]
+    pub const fn width(self) -> u32 {
+        match self {
+            Self::Bool | Self::F32 | Self::I32 | Self::U32 => 4,
+            Self::F64 | Self::I64 | Self::U64 => 8,
+            Self::I8 | Self::U8 => 1,
+        }
+    }
+}
+
+/// What one launch binding carries, in launch binding order.
+#[derive(Clone, Debug)]
+pub enum BindingFact {
+    /// Inline scalar parameter bytes.
+    Scalar {
+        /// Cell codec of the inline bytes.
+        codec: CellCodec,
+    },
+    /// Dense tensor buffer; `extent_args` names the binding index of each
+    /// axis's little-endian u32 extent scalar, axis order.
+    Tensor {
+        /// Element cell codec.
+        codec: CellCodec,
+        /// Binding index of each axis extent scalar.
+        extent_args: Vec<usize>,
+    },
+    /// The recoverable fault record binding (written by the runtime wrapper,
+    /// never by compiled bodies).
+    FaultRecord,
+    /// A binding the compiled body does not touch (scratch, outputs).
+    Opaque,
+}
+
+/// How one MIR parameter of the kernel body is fed, in parameter order.
+#[derive(Clone, Debug)]
+pub enum ParamSeed {
+    /// Lane parameter seeded from the chunk's global X lane each iteration.
+    Lane { local: MirLocalId },
+    /// Lane builtin fixed at zero (global Y/Z); the grid is one-dimensional.
+    LaneZero { local: MirLocalId },
+    /// Scalar parameter loaded once per chunk from its binding.
+    Scalar { local: MirLocalId, binding: usize },
+    /// Tensor parameter: its local is a place base resolved to a binding.
+    Tensor { local: MirLocalId, binding: usize },
+}
+
+/// One lane-kernel compilation request: the body, its parameter wiring, and
+/// the launch binding facts. All ids must belong to `validated`'s program.
+pub struct LaneKernelRequest<'a> {
+    /// Shape-folded program containing the kernel body and any facts.
+    pub validated: &'a ValidatedMir<'a>,
+    /// Coherent semantic types of the same program.
+    pub types: &'a TypeTable,
+    /// Interner resolving the program's symbols (recoverable site texts).
+    pub interner: &'a radix_lexer::Interner,
+    /// The kernel body function.
+    pub function: MirFunctionId,
+    /// Parameter wiring in MIR parameter order.
+    pub params: Vec<ParamSeed>,
+    /// Launch binding facts in binding order.
+    pub bindings: Vec<BindingFact>,
+    /// `(word index, thrown text)` recoverable pairs in reflection order.
+    pub recoverable: Vec<(u32, String)>,
+}
+
+/// A compiled lane-kernel chunk executor. Keep the value alive as long as the
+/// entry pointer may be called: dropping it releases the executable mapping.
+///
+/// The image is frozen at construction (definitions are finalized before the
+/// value is returned), so sharing the handle across threads is sound; the
+/// owner must still outlive every call of [`LaneKernelJit::entry`].
+pub struct LaneKernelJit {
+    /// Finalized executable image owning the entry's code.
+    #[expect(
+        dead_code,
+        reason = "keeps the executable mapping behind `entry` alive"
+    )]
+    image: SyncFrozenImage,
+    /// The finalized chunk entry inside `image`.
+    entry: ChunkEntry,
+}
+
+/// The finalized JIT image, shareable across worker threads.
+///
+/// # Safety
+///
+/// `JITModule` is `Send` but not `Sync` because building it uses interior
+/// mutability. Construction finalizes all definitions before the wrapper is
+/// formed, and nothing touches the module again until drop; concurrent users
+/// only call the plain function pointer in generated, immutable code. The
+/// owner must drop the wrapper only after every entry call has returned.
+struct SyncFrozenImage(
+    #[expect(dead_code, reason = "dropped last, releasing the mapping")]
+    Box<cranelift_jit::JITModule>,
+);
+
+unsafe impl Send for SyncFrozenImage {}
+unsafe impl Sync for SyncFrozenImage {}
+
+impl LaneKernelJit {
+    /// The compiled chunk entry. Calling it is subject to the native-boundary
+    /// contract in `radix-device-cpu/src/native.rs`: live descriptor views for
+    /// the whole call, writes only through scratch pointers.
+    #[must_use]
+    pub fn entry(&self) -> ChunkEntry {
+        self.entry
+    }
+}
+
+/// Compile one lane-grid kernel into a native chunk executor.
+///
+/// Returns `Err(reason)` for any body shape this lowering does not admit; the
+/// caller keeps the interpreted engine for that kernel (a decline is a routing
+/// fact, not a diagnostic).
+///
+/// # Panics
+///
+/// Dependency panics (JIT finalization) are not caught; incoherent type or
+/// function ids can panic in arena lookup, like the host JIT route.
+pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, String> {
+    lower::compile(request)
+}

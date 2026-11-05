@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 fn probe() → string ⇥ _ {
     return "x"
 }

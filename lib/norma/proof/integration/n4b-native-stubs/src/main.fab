@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # N4b: stat, spawn, interval, and plaintext TCP listen on both runtimes.
 
 import from "norma:fs" fs

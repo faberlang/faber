@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "optio"
 explains = ["optio"]
 kind = "keyword"
@@ -10,7 +10,7 @@ syntax = "@ optio <binding> [brevis \"x\"] [longum \"name\"] [typus <type>] [des
 related = ["operandus", "cli", "imperium", "ubique", "vel"]
 locale = "en"
 no_expected = "prints-nothing"
-+++
++++ faber
 # =============================================================================
 # optio — Declares a CLI option annotation.
 # =============================================================================

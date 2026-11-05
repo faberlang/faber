@@ -2,7 +2,7 @@
 //! compile error when the exponent is a constant, and never an error on a
 //! `fractus` receiver (IEEE `pow`).
 
-use super::test_support::{assert_rejects_with_issue_la};
+use super::test_support::assert_rejects_with_issue_la;
 
 const ISSUE: &str = "potentia_exponent_negative";
 
@@ -17,4 +17,3 @@ fn constant_negative_exponent_on_an_integer_receiver_is_a_compile_error() {
         assert_rejects_with_issue_la(source, ISSUE);
     }
 }
-

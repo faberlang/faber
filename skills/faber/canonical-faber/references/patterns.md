@@ -765,9 +765,10 @@ non-preferred · Evidence: repeating the package default in every file is boiler
 
 ```text
 # ✗ every src file repeating the package default
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 fn greet() → string { … }
 
 # ✓ faber.toml — stated once for the whole package

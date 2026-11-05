@@ -7,7 +7,7 @@
 //! conversion for dynamic patterns is unchanged. Assertions are structured
 //! (acceptance), never message text.
 
-use crate::test_support::{assert_accepts};
+use crate::test_support::assert_accepts;
 
 #[test]
 fn engine_specific_patterns_pass_check_unchecked() {
@@ -20,4 +20,3 @@ fn engine_specific_patterns_pass_check_unchecked() {
 // `_ /pat/` is an inferred-constructor hole: it takes its type from the
 // expected type and is named when no expected type exists (BUG-01). The
 // explicit `regex /pat/` form stays self-typed.
-

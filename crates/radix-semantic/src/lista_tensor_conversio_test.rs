@@ -339,4 +339,3 @@ fn lista_tensor_conversio_rejects_rank_two_target_whose_leading_dim_matches_capa
     );
     assert_eq!(padded_literal_facts(lista, tensor, &types), None);
 }
-

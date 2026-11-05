@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "ascii"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["ascii", "textus", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:argument_type_mismatch"
-+++
++++ faber
 # =============================================================================
 # ascii<size N> argument to a text method — rejected
 # =============================================================================

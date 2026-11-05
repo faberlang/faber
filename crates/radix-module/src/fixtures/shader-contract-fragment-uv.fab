@@ -1,11 +1,11 @@
-+++
++++ toml
 term = "shader-contract-fragment-uv"
 kind = "concept"
 category = "library"
 canonical = true
 summary = "Fragment stage body that reads the predefined `uv` stage name (SS-U1)."
 locale = "la"
-+++
++++ faber
 
 # Fragment stage body reading the predefined stage-scoped `uv` name (vec2<f32>).
 # The `uv` varying is declared through the generic `varying` contract role.

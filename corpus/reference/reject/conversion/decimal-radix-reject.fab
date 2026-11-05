@@ -1,4 +1,4 @@
-+++
++++ toml
 kind = "reject"
 no_expected = "rejects"
 diagnostic = "SEM016:decimal_radix_hint_rejected"
@@ -10,7 +10,7 @@ summary = "Rejected route: radix hints are integer machinery and do not apply to
 syntax = "\"ff\" ↦ d64 via Hex — rejected; use \"ff\" ↦ i32 via Hex or plain decimal text"
 related = ["↦", "via", "d64"]
 locale = "en"
-+++
++++ faber
 # =============================================================================
 # decimal radix hint — a scaled decimal has no radix digits
 # =============================================================================

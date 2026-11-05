@@ -21,4 +21,3 @@ fn store_over_the_bound_traps_with_the_rust_text() {
         "got: {error:?}"
     );
 }
-

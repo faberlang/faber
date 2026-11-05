@@ -42,6 +42,9 @@ mod cargo;
 #[cfg(feature = "mir-clif")]
 /// Native object/runtime linking for the Cranelift build route.
 pub(crate) mod clif_build;
+
+#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+mod clif_device;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 mod clif_jit;
 #[cfg(feature = "device-runtime")]

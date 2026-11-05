@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "queue<T, size N>"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "nota_stmt", "expression", "literal"]
@@ -10,7 +10,7 @@ related = ["stack<T, size N>", "string<size N>", "ascii<size N>", "size"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:capacity_needs_size"
-+++
++++ faber
 # =============================================================================
 # queue<T, N> / stack<T, N> / string<N> / ascii<N> — the bare capacity is retired
 # =============================================================================

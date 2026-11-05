@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "↦"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "array_literal", "conversio_expr", "expression", "literal", "nota_stmt"]
@@ -9,7 +9,7 @@ syntax = "<lista> ↦ <tensor-type-with-literal-Figura>"
 related = ["↦", "⇥", "⊥", "fac", "cape", "tensor", "Figura"]
 locale = "en"
 no_expected = "traps-by-design"
-+++
++++ faber
 # =============================================================================
 # ↦ — An unhandled length mismatch ends the run.
 # =============================================================================

@@ -24,4 +24,3 @@ fn run(source: &str) -> Vec<String> {
 fn decimal_constant_arithmetic_fills_a_d64_slot() {
     assert_eq!(run("incipit {\nsit d64 e ← 0.1 + 0.2\nnota e\n}\n"), ["0.3"]);
 }
-

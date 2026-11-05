@@ -119,7 +119,8 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     assert!(ts.status.success(), "TS execution failed: {ts:?}");
     assert!(ts.stderr.is_empty(), "TS stderr: {ts:?}");
     let expected = radix::module::driver::stream_section_text(
-        &fs::read_to_string(root.join("corpus").join("reference").join(CASE)).expect("read corpus case"),
+        &fs::read_to_string(root.join("corpus").join("reference").join(CASE))
+            .expect("read corpus case"),
         radix::module::driver::SectionStream::Stdout,
     )
     .expect("the corpus case carries a +++ stdout section")

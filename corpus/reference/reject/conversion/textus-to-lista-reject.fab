@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "↦"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "expression", "literal", "nota_stmt"]
@@ -11,7 +11,7 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:textus_to_lista_unsupported"
 ruling = "5dccc092"
-+++
++++ faber
 # =============================================================================
 # textus to lista — rejected route
 # =============================================================================

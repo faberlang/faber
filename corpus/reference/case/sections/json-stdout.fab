@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
+grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
 +++ json stdout
 {"total": 42, "items": [1, 2], "label": "café"}

@@ -1,7 +1,3 @@
-+++
-locale = "en"
-+++
-
 # NA2: HTTPS JSON, SSE, WebSocket echo, and /stop. Serve and client
 # are separate processes because leaves are blocking.
 # Generate ca.pem / cert.pem / key.pem in this directory first:

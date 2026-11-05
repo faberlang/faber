@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 @ public
 class CompensatedSum {
     let f64 sum

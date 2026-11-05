@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "exitus"
 explains = ["exitus"]
 kind = "keyword"
@@ -10,7 +10,7 @@ syntax = "incipit argumenta <name> exitus <expr> <block>"
 related = ["incipit", "incipiet", "argumenta"]
 locale = "en"
 no_expected = "prints-nothing"
-+++
++++ faber
 # =============================================================================
 # exitus — Sets the exit code or exit expression for an entry point
 # =============================================================================

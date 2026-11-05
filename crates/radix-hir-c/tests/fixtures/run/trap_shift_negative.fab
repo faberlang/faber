@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A runtime negative shift count traps `negative shift count`, as the runner's
 # `faber::exact::shr` does. A constant count is a frontend error instead.
 fn ident(int x) → int {

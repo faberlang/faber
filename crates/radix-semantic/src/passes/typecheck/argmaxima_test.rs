@@ -5,9 +5,7 @@
 //! (`radix-mir-runner/src/arg_extremum_test.rs`).
 
 use crate::Type;
-use crate::test_support::{
-    analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys,
-};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
 
 #[test]
 fn argmaxima_resolves_on_numeric_lista_as_numerus_option() {

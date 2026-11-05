@@ -21,9 +21,18 @@ fn unit_paths_pair_with_their_file_and_keep_its_directory() {
 
 #[test]
 fn self_import_path_uses_the_sibling_spelling() {
-    assert_eq!(self_import_path(Path::new("/pkg/src/metrics.fab")).as_deref(), Some("./metrics"));
-    assert_eq!(self_import_path(Path::new("metrics.fab")).as_deref(), Some("./metrics"));
-    assert_eq!(self_import_path(Path::new("/pkg/src/main.fab")).as_deref(), Some("./main"));
+    assert_eq!(
+        self_import_path(Path::new("/pkg/src/metrics.fab")).as_deref(),
+        Some("./metrics")
+    );
+    assert_eq!(
+        self_import_path(Path::new("metrics.fab")).as_deref(),
+        Some("./metrics")
+    );
+    assert_eq!(
+        self_import_path(Path::new("/pkg/src/main.fab")).as_deref(),
+        Some("./main")
+    );
 }
 
 #[test]

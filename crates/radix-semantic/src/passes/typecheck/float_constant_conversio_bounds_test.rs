@@ -96,4 +96,3 @@ fn truncation_toward_zero_decides_fit() {
     check("i8", "-128.9", true);
     check("i8", "-129.0", false);
 }
-

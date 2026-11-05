@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Canonical module: norma:text; Latin locale spelling: chorda.
 
 # text.fab — public Faber text library (cord operations + mechanical verbs)

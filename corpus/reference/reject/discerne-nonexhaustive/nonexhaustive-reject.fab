@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "discerne nonexhaustive"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["discerne", "casu", "omnia"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM040:missing_variants"
-+++
++++ faber
 
 # =============================================================================
 # discerne nonexhaustive — a missing union variant is a check error

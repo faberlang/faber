@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "itera-ex-bounded-lista"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "assignment", "itera_stmt", "nota_stmt"]
@@ -9,7 +9,7 @@ syntax = "for from list<T, size N> let x { }"
 related = ["lista", "ex", "itera", "longitudo"]
 locale = "en"
 no_expected = "declaration-only"
-+++
++++ faber
 # =============================================================================
 # itera-ex-bounded-lista — Route B runtime-len lista iteration.
 # =============================================================================

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "si"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "unary_expr", "proba_stmt", "adfirma_stmt", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["sin", "secus", "ergo"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:secus_si_else_if"
-+++
++++ faber
 # =============================================================================
 # si — the `else if` spelling is refused
 #

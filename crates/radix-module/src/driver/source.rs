@@ -20,8 +20,7 @@
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 use super::frontmatter::{
-    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, TestSection,
-    split_frontmatter,
+    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, TestSection, split_frontmatter,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;

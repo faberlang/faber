@@ -133,7 +133,8 @@ fn convert_generic_class_revalidates_constructor_fields() {
 
 #[test]
 fn convert_implet_orderable_revalidates_in_latin() {
-    let converted = convert_corpus_fixture_to_latin("reference/keyword/implet/implet-orderable.fab");
+    let converted =
+        convert_corpus_fixture_to_latin("reference/keyword/implet/implet-orderable.fab");
     assert!(converted.contains("genus Person implet Orderable<Person>"));
     assert!(converted.contains("functio larger<T implet Orderable<T>>"));
     assert!(!converted.contains("def_4099"));

@@ -46,4 +46,3 @@ incipit {{
     ));
     assert_eq!(lines, vec![r#"["a", "c", "l", "m"]"#, r#"["l", "m", "a", "c"]"#, "[]"]);
 }
-

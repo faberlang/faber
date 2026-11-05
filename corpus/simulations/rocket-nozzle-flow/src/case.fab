@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Public typed representation of canonical rocket nozzle cases.
 
 import from "norma:fs" fs

@@ -1076,12 +1076,10 @@ fn single_file_spec(
     let (header, diagnostics) = match sections.header.as_deref() {
         None => (None, Vec::new()),
         Some(text) => {
-            let mut table: toml::Table = toml::from_str(text).map_err(|error| {
-                format!("{id}: invalid header in {}: {error}", input.display())
-            })?;
-            let diagnostics = header_diagnostics(&table).map_err(|reason| {
-                format!("{id}: {reason} in {}", input.display())
-            })?;
+            let mut table: toml::Table = toml::from_str(text)
+                .map_err(|error| format!("{id}: invalid header in {}: {error}", input.display()))?;
+            let diagnostics = header_diagnostics(&table)
+                .map_err(|reason| format!("{id}: {reason} in {}", input.display()))?;
             let header = table
                 .remove("case")
                 .map(toml::Value::try_into::<CaseHeader>)
@@ -1126,9 +1124,9 @@ fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
     let Some(value) = table.get("diagnostics") else {
         return Ok(Vec::new());
     };
-    let raw = value
-        .as_array()
-        .ok_or_else(|| "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned())?;
+    let raw = value.as_array().ok_or_else(|| {
+        "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned()
+    })?;
     if raw.is_empty() {
         return Err("diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned());
     }
@@ -1147,7 +1145,9 @@ fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
             ));
         };
         let shaped = !code.is_empty()
-            && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
             && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
             && !issue.is_empty()
             && issue
@@ -2123,7 +2123,8 @@ fn judge_output_expectations(
     // case keeps the exact comparison: stderr is then the program's own output
     // (`warn`, `debug`), which every target must reproduce byte for byte.
     if expected.exit == 0
-        && let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
+        && let Some(reason) =
+            expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
     {
         Some(reason)
     } else if expected

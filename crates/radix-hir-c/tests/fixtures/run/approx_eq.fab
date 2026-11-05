@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `≈` / `≉` is the exact integer tolerance rule `10^9 · |a − b| ≤ max(|a|, |b|)`
 # (and `1e-9 · max` between floats); `≅` / `≇` is exact value equality across
 # numeric widths, never rounding an integer to a float.

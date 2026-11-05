@@ -555,7 +555,7 @@ impl PassConfig {
             fold_literal_floats: true,
             deny_kernel_tiers: false,
             infer_kernel_helpers: false,
-        self_test_import: None,
+            self_test_import: None,
         }
     }
 

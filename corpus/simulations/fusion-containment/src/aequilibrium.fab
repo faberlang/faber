@@ -1,6 +1,3 @@
-+++
-locale = "la"
-+++
 importa ex "./orbita" orbita
 
 # Aequilibrium exatum familiae Grad-Shafranov; vide EQUILIBRIUM.md.

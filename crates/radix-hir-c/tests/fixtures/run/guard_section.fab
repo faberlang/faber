@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `guard { if <cond> { return x } }` is a sequential early-exit section: each
 # clause is an `if` whose body may return from the function. The main body runs
 # only when no clause returned.

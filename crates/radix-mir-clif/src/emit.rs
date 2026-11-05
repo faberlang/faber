@@ -27,7 +27,7 @@ use radix_mir::{MirProgram, MirType, ValidatedMir};
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{Type, TypeTable};
 
-use crate::capability::{SLUG_CLIF_SUBSET, classify_clif_reachable};
+use crate::capability::{DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable};
 use crate::lower::{JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit};
 
 /// Owned relocatable object for the compiler process's host triple, not a linked executable.
@@ -125,10 +125,16 @@ struct Prepared {
 ///
 /// Classification precedes type-table extension so it inspects the validated input, not a
 /// backend-adjusted approximation. An absent display-token entry uses the English defaults.
-/// Returns a first-gap `ClifError` on rejection, before invoking Cranelift. The separate
-/// interner must own every symbol inspected by naming, including names in unused functions.
-/// The helper trusts validation's metadata maps rather than checking them again.
-fn prepare(validated: &ValidatedMir<'_>, interner: &Interner) -> Result<Prepared, ClifError> {
+/// `device` admits bridge-backed device shapes for the JIT route; object preparation passes
+/// `None` and keeps every device shape refused. Returns a first-gap `ClifError` on rejection,
+/// before invoking Cranelift. The separate interner must own every symbol inspected by naming,
+/// including names in unused functions. The helper trusts validation's metadata maps rather
+/// than checking them again.
+fn prepare(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
     // Use explicit-entry selection, not the naming API's fallback to an arbitrary unit function:
@@ -136,7 +142,9 @@ fn prepare(validated: &ValidatedMir<'_>, interner: &Interner) -> Result<Prepared
     let entry = MirNames::new(program, types, interner)
         .explicit_entry_function()
         .map(|function| function.id);
-    if let Lowerability::Rejected(gaps) = classify_clif_reachable(validated, entry, interner) {
+    if let Lowerability::Rejected(gaps) =
+        classify_clif_reachable(validated, entry, interner, device)
+    {
         return Err(ClifError::from_gaps(&gaps));
     }
     let tokens = match entry {
@@ -243,7 +251,7 @@ pub fn emit_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner)?;
+    let prepared = prepare(validated, interner, None)?;
     emit_program(
         validated.program(),
         &prepared.table,
@@ -293,7 +301,38 @@ pub fn emit_jit(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
 ) -> Result<JitProgram, ClifError> {
-    let prepared = prepare(validated, interner)?;
+    emit_jit_inner(validated, interner, runtime, None)
+}
+
+/// [`emit_jit`] with an embedder-installed device-session route.
+///
+/// `device` lists the functions the embedder's kernel dispatcher serves; their calls lower
+/// to the [`crate::abi::device`] bridge symbols and their bodies are neither classified nor
+/// emitted, and dense tensor host values, the tensor collection operations, shape checks
+/// and extent reads become admissible. The runtime table must then also carry the bridge
+/// symbols the lowered program declares; the JIT completeness check enforces that by name
+/// before finalization. Everything else about [`emit_jit`] applies unchanged.
+///
+/// # Errors
+///
+/// As [`emit_jit`]; a shape-check descriptor with field-axis expressions declines by name.
+pub fn emit_jit_with_device(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    device: &DeviceRoute,
+) -> Result<JitProgram, ClifError> {
+    emit_jit_inner(validated, interner, runtime, Some(device))
+}
+
+/// Shared JIT emission over an optional device route; see the public entries above.
+fn emit_jit_inner(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    device: Option<&DeviceRoute>,
+) -> Result<JitProgram, ClifError> {
+    let prepared = prepare(validated, interner, device)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
     // code and data, so these preparation-owned types and strings need not escape this call.
     let input = ProgramInput {
@@ -303,6 +342,7 @@ pub fn emit_jit(
         interner,
         entry: prepared.entry,
         tokens: prepared.tokens.clone(),
+        device,
     };
     lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline.shape))
 }
@@ -515,6 +555,7 @@ pub fn emit_program(
         interner,
         entry,
         tokens,
+        device: None,
     };
     lower_program(&input)
         .map(|bytes| ClifObject { bytes })

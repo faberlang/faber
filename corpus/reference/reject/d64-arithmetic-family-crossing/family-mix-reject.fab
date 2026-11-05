@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "d64 arithmetic family crossing"
 kind = "reject"
 no_expected = "rejects"
@@ -10,7 +10,7 @@ summary = "Arithmetic does not implicitly mix a d64 value with a typed integer o
 syntax = "d + whole"
 related = ["d64", "numerus", "↦"]
 locale = "en"
-+++
++++ faber
 # =============================================================================
 # d64 arithmetic family crossing — typed operands need explicit conversion
 # =============================================================================

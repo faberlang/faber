@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Sized integers: stores check the range, reads widen, u64 reaches 2^64 - 1,
 # and a sized field, parameter and result all go through the same check.
 class Pixel {

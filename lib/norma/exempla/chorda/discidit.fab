@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "chorda"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "Limited split and suffix helpers on cords."
 syntax = "split_n(<cord>, <delimiter>, <limit>)"
 related = ["chorda", "textus"]
 locale = "en"
-+++
++++ faber
 
 
 # chorda — limited split and residuum helpers

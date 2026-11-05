@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # Canonical module: norma:net/connection; Latin locale spelling: connexus.
 
 # net/connection.fab — TCP socket (connected byte stream)

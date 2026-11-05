@@ -1076,8 +1076,12 @@ fn reject_kernel_target_requirements(
                     if let KernelRequirementFailure::UnsupportedFloatWidth { span, width }
                     | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } = failure
                     {
-                        width_refusals
-                            .push(format!("`{}` value at bytes {}..{}", width.faber_marker(), span.start, span.end));
+                        width_refusals.push(format!(
+                            "`{}` value at bytes {}..{}",
+                            width.faber_marker(),
+                            span.start,
+                            span.end
+                        ));
                         first_span.get_or_insert(*span);
                     }
                 }

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "list<T, size N>"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["list<T, size lo ‥ hi>", "size", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:list_count_needs_size"
-+++
++++ faber
 # =============================================================================
 # list<T, N> — the bare count is retired
 # =============================================================================

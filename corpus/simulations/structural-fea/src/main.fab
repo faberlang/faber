@@ -1,7 +1,3 @@
-+++
-locale = "en"
-+++
-
 import from "norma:process" process
 import from "./mesh" mesh
 import from "./element" element

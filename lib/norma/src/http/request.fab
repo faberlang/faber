@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http/request.fab — received HTTP request
 #
 # Public import: import from "norma:http/request" request

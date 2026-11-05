@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # error-conversio — one declared conversion replaces administrative wrappers.
 #
 # The source error is deliberately small so the propagation seam stays visible.

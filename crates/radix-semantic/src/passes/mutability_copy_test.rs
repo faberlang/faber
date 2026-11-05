@@ -4,7 +4,7 @@
 //! sources usable. Own transfer remains consuming, and nested markers stay
 //! rejected at the type boundary.
 
-use crate::test_support::{analyze_ok_la};
+use crate::test_support::analyze_ok_la;
 
 #[test]
 fn copy_bind_is_independent_and_source_stays_live() {
@@ -67,4 +67,3 @@ incipit {
 ",
     );
 }
-

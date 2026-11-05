@@ -1,6 +1,3 @@
-+++
-locale = "en"
-+++
 # http.fab — HTTP facade (directory form)
 #
 # Public import: import from "norma:http" http

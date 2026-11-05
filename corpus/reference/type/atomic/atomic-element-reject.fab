@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "atomic"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt"]
@@ -9,7 +9,7 @@ related = ["numerus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:atomic_element"
-+++
++++ faber
 # =============================================================================
 # atomic — atomic<T> v1 accepts only i32 and u32 elements
 # =============================================================================

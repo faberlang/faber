@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A written step that is not positive aborts when the loop is entered.
 main {
     mut int step ← 0

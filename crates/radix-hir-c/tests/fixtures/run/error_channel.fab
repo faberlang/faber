@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 fn risky(int n) → int ⇥ string {
     if n ≻ 3 { throw "too big" }
     return n + 1

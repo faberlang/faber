@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "√"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "unary_expr", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["radical-scalar", "radical-tensor"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:unknown_method"
-+++
++++ faber
 
 # =============================================================================
 # √ — the radical is sugar for `.sqrt()`, never wider.

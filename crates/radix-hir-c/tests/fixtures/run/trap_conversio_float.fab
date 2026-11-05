@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # A float too large for any integer ends the program.
 main {
     let float f ← 1e30

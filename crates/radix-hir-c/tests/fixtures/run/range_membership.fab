@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # `x ∈ a‥b` is `a <= x < b`; `x ∈ a…b` includes the end; `x ∈ a before b` is
 # the explicit exclusive form; `∉` negates the whole test.
 

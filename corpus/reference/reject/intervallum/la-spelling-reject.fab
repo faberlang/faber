@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "intervallum"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["intervallum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE040:wrong_locale_type"
-+++
++++ faber
 
 # =============================================================================
 # intervallum — Latin range type word in an en file (expect parse error).

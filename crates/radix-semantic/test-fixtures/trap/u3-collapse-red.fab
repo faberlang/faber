@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 
 # u3 — same success and error type: legal under the tagged form (ruling
 # f9d8a611), because `R` and `T` are separate slots and the variants carry

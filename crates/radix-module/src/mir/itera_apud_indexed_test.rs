@@ -76,4 +76,3 @@ incipit {
 }"#);
     assert_eq!(sorted(lines), ["east 5", "west 7"]);
 }
-

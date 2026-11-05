@@ -227,9 +227,10 @@ print 3
     assert_eq!(format_idempotent(source), source);
 }
 
-const LA_PROBE: &str = "+++
+const LA_PROBE: &str = "+++ toml
 locale = \"la\"
-+++
+
++++ faber
 functio adde(numerus a, numerus b) → numerus {
     sit numerus s ← a + b
 
@@ -249,9 +250,10 @@ incipit {
 }
 ";
 
-const LA_PROBE_FORMATTED: &str = "+++
+const LA_PROBE_FORMATTED: &str = "+++ toml
 locale = \"la\"
-+++
+
++++ faber
 functio adde(numerus a, numerus b) → numerus {
     sit numerus s ← a + b
 

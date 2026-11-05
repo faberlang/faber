@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "en"
 term = "itera-loop-shape-reject-map-delete"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "A delete inside a loop over that same map is refused at check time."
 no_expected = "rejects"
 diagnostic = "SEM011:loop_collection_shape_change"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: `m.delete("a")` takes a key
 # out of the map that the loop is walking, so the loop would walk a shape

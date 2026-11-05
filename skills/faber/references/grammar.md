@@ -79,7 +79,7 @@ Stream formats: `text` (whitespace rule below), `json` (one document, compared b
 - No markers: the whole file is the program (most files).
 - Code before the first marker is the program; sections may follow it.
 - Once a marker has appeared, at least one Faber section is required: `+++ faber` (program), `+++ faber test` (tests), or both. Order is otherwise free; each section appears once; no closers. `test` is reserved on `faber` markers beside the stream names.
-- The legacy bare pair `+++` … `+++` on line 1 is exactly `+++ toml` … `+++ faber` and stays valid. A bare `+++` anywhere else is an error, including after `+++ toml` (close it with `+++ faber`).
+- The legacy bare pair `+++` … `+++` on line 1 reads exactly as `+++ toml` … `+++ faber`. It is still accepted while files migrate, and `faber format` rewrites it to the labelled form; write the labelled form. A bare `+++` anywhere else is an error, including after `+++ toml` (close it with `+++ faber`).
 - Any other line starting with `+++` is `PARSE052` with a named issue (`malformed_section_marker`, `unknown_section_format`, `duplicate_section`, `toml_not_first_line`, `missing_faber_section`, `empty_faber_section`, `empty_faber_test_section`, …). A multi-line string line starting with `+++` splits the file too: build it with a template hole; the marker-placement errors carry that hint.
 - `check`/`run`/`build` compile the program only and never compile a test section; `format` rewrites the program only and keeps the other sections byte for byte, in order. Programs cannot read sections.
 
@@ -93,9 +93,10 @@ Stream formats: `text` (whitespace rule below), `json` (one document, compared b
 - `faber corpus` feeds a stdin section (text formats normalized, `base64` byte for byte, then closed) and compares stdout/stderr sections by format; `text` ignores trailing spaces, edge blank lines, CRLF and the final newline on both sides, and output that is not valid JSON against `json`/`jsonl` is its own failure. One stream has one section, whatever its format; a stream given both as a section and as a sidecar, `case.toml` key or `--expected` is an error.
 
 ```fab
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 main {
     print 2 + 2
 }

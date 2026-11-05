@@ -706,16 +706,13 @@ fn attach_backend_refusals(
             };
             refused = refused.with(backend);
             if width_refusal.is_none()
-                && let Some(failure) = report
-                    .failures
-                    .iter()
-                    .find_map(|failure| match failure {
-                        KernelRequirementFailure::UnsupportedFloatWidth { span, width }
-                        | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } => {
-                            Some(MirKernelWidthRefusal { span: *span, width: *width })
-                        }
-                        _ => None,
-                    })
+                && let Some(failure) = report.failures.iter().find_map(|failure| match failure {
+                    KernelRequirementFailure::UnsupportedFloatWidth { span, width }
+                    | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } => {
+                        Some(MirKernelWidthRefusal { span: *span, width: *width })
+                    }
+                    _ => None,
+                })
             {
                 width_refusal = Some(failure);
             }

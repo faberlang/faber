@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "codex"
 kind = "concept"
 category = "stdlib"
@@ -7,7 +7,7 @@ summary = "norma:encoding encoding/decoding API contract tests."
 syntax = "norma:encoding — base64 | hex | url"
 related = ["encoding", "stdlib-nativum"]
 locale = "en"
-+++
++++ faber
 # stdlib-nativum/codex — norma:encoding encoding/decoding API contract tests
 #
 # N4a: all public functions are ordinary Faber bodies.

@@ -533,9 +533,13 @@ fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
 @ ad 'x:y'\n";
     for target in ["runner", "clif-jit", "go"] {
         let case = load_source(source, target).expect("the header oracle loads");
-        assert!(case.target.rejects, "{target}: refusal is the tested behavior");
+        assert!(
+            case.target.rejects,
+            "{target}: refusal is the tested behavior"
+        );
         assert_eq!(
-            case.target.reject_tokens, ["SEM005:ad_route_duplicate"],
+            case.target.reject_tokens,
+            ["SEM005:ad_route_duplicate"],
             "{target}: the tokens ride the synthesized pin"
         );
         assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
@@ -566,7 +570,10 @@ fn an_explicit_pin_overrides_the_header_diagnostics_oracle() {
     )]);
     let case =
         parse_source_case(&file, &cases, "go", &groups).expect("the header key still applies");
-    assert!(!case.target.reject_tokens.is_empty(), "group does not beat it");
+    assert!(
+        !case.target.reject_tokens.is_empty(),
+        "group does not beat it"
+    );
 }
 
 #[test]
@@ -683,9 +690,11 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
     };
     use super::judge_reject_tokens;
     // Refused with every token, on either stream: the rejection is the oracle.
-    let (status, reason) =
-        judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\nerror[SEM010:y]\n"))
-            .expect("judged");
+    let (status, reason) = judge_reject_tokens(
+        &reject,
+        &output(1, "", "error[SEM005:x]\nerror[SEM010:y]\n"),
+    )
+    .expect("judged");
     assert_eq!((status, reason.as_deref()), ("rejected", None));
     let (status, reason) =
         judge_reject_tokens(&reject, &output(1, "error[SEM005:x] error[SEM010:y]", ""))

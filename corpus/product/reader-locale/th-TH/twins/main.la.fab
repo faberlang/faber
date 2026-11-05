@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "la"
-+++
++++ faber
 functio ต้อนรับ(textus who) → textus {
     sit textus line ← "ขอต้อนรับ, §!"(who)
     redde line

@@ -1,4 +1,4 @@
-+++
++++ toml
 locale = "la"
 term = "sort-tensor-reject"
 kind = "reject"
@@ -8,7 +8,7 @@ canonical = false
 summary = "A tensor cannot be the source of a sort expression."
 no_expected = "rejects"
 diagnostic = "SEM010:sort_tensor_unsupported"
-+++
++++ faber
 
 # This exemplum intentionally fails to compile: a tensor source is refused.
 incipit {

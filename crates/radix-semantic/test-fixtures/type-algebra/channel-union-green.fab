@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 fn load(string path) → string ⇥ int ∪ string {
     return "data"
 }

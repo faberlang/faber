@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Text built at run time in the arena: concatenation, templates with
 # sequential and indexed holes, holes showing exact values and booleans, a
 # function returning built text, and text grown in a loop.

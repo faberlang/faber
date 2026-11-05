@@ -99,9 +99,7 @@ pub fn self_import_source_line(
     // such a name writes its own qualified import instead.
     let nameable = |name: &str| -> bool {
         match pack {
-            Some(pack) => {
-                radix_module::lexer::KeywordPack::keyword_latin_key(pack, name).is_none()
-            }
+            Some(pack) => radix_module::lexer::KeywordPack::keyword_latin_key(pack, name).is_none(),
             // Without a pack the parse falls back to the canonical registry spellings.
             None => radix_module::lexer::keyword_token_kind(name).is_none(),
         }

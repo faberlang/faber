@@ -7,8 +7,7 @@
 //! Literal and dynamic sources take the same path (no literal fold, no
 //! pattern length cap). Assertions are structured (code, issue, args).
 
-use crate::test_support::{
-    self, analyze_source_la, };
+use crate::test_support::{self, analyze_source_la};
 
 const ISSUE: &str = "failable_conversio_requires_handler";
 
@@ -44,4 +43,3 @@ fn dynamic_pattern_in_plain_function_requires_handler() {
 fn literal_pattern_in_plain_function_requires_handler() {
     assert_unhandled(r#"functio f() → regex { redde "\\d+" ↦ regex }"#, "textus");
 }
-

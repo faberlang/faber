@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "bits"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
@@ -10,7 +10,7 @@ related = ["bits", "↦"]
 locale = "la"
 no_expected = "rejects"
 diagnostic = "SEM011:bits_operand_mismatch"
-+++
++++ faber
 # =============================================================================
 # bits — A bits value does not mix with a number or another width.
 # =============================================================================

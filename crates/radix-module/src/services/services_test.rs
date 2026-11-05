@@ -75,7 +75,10 @@ fn wgsl_output_reflection(result: crate::CompileResult) -> (String, crate::mir::
     (wgsl_output.code.clone(), reflection)
 }
 
-const OMNIA_EXEMPLUM: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/omnia/omnia.fab"));
+const OMNIA_EXEMPLUM: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../corpus/reference/keyword/omnia/omnia.fab"
+));
 
 fn assert_json_object_keys(value: &serde_json::Value, expected: &[&str]) {
     let object = value.as_object().expect("json object");

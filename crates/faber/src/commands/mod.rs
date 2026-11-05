@@ -875,9 +875,7 @@ fn print_inspection(result: radix::services::SourceInspection) {
 /// of silently succeeding over an empty program. Formatting is exempt: the
 /// formatter preserves a file's sections as written.
 fn refuse_test_only_source(name: &str, source: &str) {
-    if radix::module::driver::split_frontmatter(source)
-        .is_ok_and(|split| split.is_test_only())
-    {
+    if radix::module::driver::split_frontmatter(source).is_ok_and(|split| split.is_test_only()) {
         // A structured refusal: the `PKG001:test_only_source` identity is the
         // oracle corpus reject cases and `faber explain` read.
         let diagnostic = radix::module::diagnostics::Diagnostic::error(format!(

@@ -137,4 +137,3 @@ fn bounded_octeti_window_all_widths_round_trip() {
         }
     }
 }
-

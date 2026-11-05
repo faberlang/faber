@@ -50,4 +50,3 @@ fn literal_width_methods_leave_no_deferred_op_in_the_program() {
         }
     }
 }
-

@@ -76,8 +76,8 @@ use crate::manifest::read_manifest;
 use crate::modules::module_segments_for_file;
 use crate::paths::normalize_path;
 use crate::source_files::{
-    append_test_section_source, is_proba_source_path, load_package_source, load_package_test_section,
-    package_source_files, LoadedPackageSource,
+    LoadedPackageSource, append_test_section_source, is_proba_source_path, load_package_source,
+    load_package_test_section, package_source_files,
 };
 use crate::test_sections::{self_import_path, self_import_source_line, test_section_unit_path};
 use crate::test_source_filter::TestSourceFilter;
@@ -893,17 +893,15 @@ fn analyze_package_spec_with_deadline(
                     // A test-section unit self-imports its program section's public
                     // items under the sibling specifier; only units with a program
                     // section beside the tests get the implicit import.
-                    self_test_import: (crate::test_sections::is_test_section_unit_path(
-                        &file.path,
-                    ))
-                    .then(|| {
-                        crate::test_sections::program_path_of_test_unit(&file.path)
-                            .filter(|program_path| files_by_path.contains_key(program_path))
-                            .and_then(|program_path| {
-                                crate::test_sections::self_import_path(&program_path)
-                            })
-                    })
-                    .flatten(),
+                    self_test_import: (crate::test_sections::is_test_section_unit_path(&file.path))
+                        .then(|| {
+                            crate::test_sections::program_path_of_test_unit(&file.path)
+                                .filter(|program_path| files_by_path.contains_key(program_path))
+                                .and_then(|program_path| {
+                                    crate::test_sections::self_import_path(&program_path)
+                                })
+                        })
+                        .flatten(),
                 },
             },
             &kernel_template_admissions,
@@ -1360,7 +1358,9 @@ fn program_roots(
 /// carries test metadata. This does not select individual cases or interpret
 /// ignored/focused test annotations.
 fn node_is_test_root(node: &AnalyzedProgramNode) -> bool {
-    if is_proba_source_path(&node.path) || crate::test_sections::is_test_section_unit_path(&node.path) {
+    if is_proba_source_path(&node.path)
+        || crate::test_sections::is_test_section_unit_path(&node.path)
+    {
         return true;
     }
     node.analysis.hir.items.iter().any(|item| {
@@ -1694,32 +1694,33 @@ fn load_package_with_session(
                     seams.locale_loader,
                     &mut diagnostics,
                 ) {
-                    if !test_only
-                        && let Some(specifier) = self_import_path(&canonical)
-                    {
+                    if !test_only && let Some(specifier) = self_import_path(&canonical) {
                         let test_declared =
                             program_declaration_surface(&unit.program, &unit.interner);
                         let exported = program_export_surface(&loaded.program, &loaded.interner)
                             .into_iter()
                             .filter(|(name, tier)| {
-                                *tier == VisibilityTier::Publica && !test_declared.contains_key(name)
+                                *tier == VisibilityTier::Publica
+                                    && !test_declared.contains_key(name)
                             })
                             .map(|(name, _)| name)
                             .collect::<Vec<_>>();
-                        if let Some(line) =
-                            self_import_source_line(&specifier, &exported, loaded.locale_pack.as_ref())
-                            && append_test_section_source(
-                                &unit_path,
-                                &canonical,
-                                &loaded.raw_source,
-                                &mut unit,
-                                Some(&line),
-                                compiler_manifest.as_ref(),
-                                &session.config,
-                                seams.locale_loader,
-                                &mut diagnostics,
-                            )
-                            .is_none()
+                        if let Some(line) = self_import_source_line(
+                            &specifier,
+                            &exported,
+                            loaded.locale_pack.as_ref(),
+                        ) && append_test_section_source(
+                            &unit_path,
+                            &canonical,
+                            &loaded.raw_source,
+                            &mut unit,
+                            Some(&line),
+                            compiler_manifest.as_ref(),
+                            &session.config,
+                            seams.locale_loader,
+                            &mut diagnostics,
+                        )
+                        .is_none()
                         {
                             continue;
                         }
@@ -1735,9 +1736,9 @@ fn load_package_with_session(
             }
             if test_only {
                 if let Some((importer, span)) = imported_targets.get(&canonical) {
-                    diagnostics.push(
-                        test_only_import_forbidden_diagnostic(&canonical, importer, *span),
-                    );
+                    diagnostics.push(test_only_import_forbidden_diagnostic(
+                        &canonical, importer, *span,
+                    ));
                 } else if canonical == spec.entry && !include_proba {
                     // Non-test mode naming a test-only entry: no program to build or run.
                     diagnostics.push(test_only_entry_diagnostic(&canonical));

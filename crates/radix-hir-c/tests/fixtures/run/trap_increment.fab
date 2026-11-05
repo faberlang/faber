@@ -1,6 +1,6 @@
-+++
++++ toml
 locale = "en"
-+++
++++ faber
 # Increment narrows like an assignment and traps with the same text.
 main {
     mut int x ← 9223372036854775807

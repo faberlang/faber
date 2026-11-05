@@ -1,8 +1,6 @@
 //! Semantic laws for ordered prefix scans.
 
-use crate::test_support::{
-    assert_rejects_with_issue_la, compile_and_get_result_la,
-};
+use crate::test_support::{assert_rejects_with_issue_la, compile_and_get_result_la};
 use radix_hir::{HirExpressionKind, HirItemKind, HirScanKeyDomain, HirStatementKind};
 use radix_types::NumericWidth;
 
