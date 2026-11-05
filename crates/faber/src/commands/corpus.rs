@@ -2115,7 +2115,15 @@ fn judge_output_expectations(
     {
         return Some(reason);
     }
-    if let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
+    // Trap-stderr ruling (operator 2026-11-04): a nonzero expected exit is judged
+    // by the exit status, plus a code or class fragment pinned through
+    // `stderr_contains`. The trap's stderr wording is the runner's own text and
+    // legitimately differs across targets, so a `text stderr` section on a trap
+    // case documents the reference wording instead of judging it. A clean-exit
+    // case keeps the exact comparison: stderr is then the program's own output
+    // (`warn`, `debug`), which every target must reproduce byte for byte.
+    if expected.exit == 0
+        && let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
     {
         Some(reason)
     } else if expected
