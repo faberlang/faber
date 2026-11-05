@@ -71,7 +71,7 @@ pub struct LaneReadMap {
 /// and the recognized `lane * 1` form. A higher-rank read must peel, through the lowered
 /// row-major recombination, into per-axis coordinates that each equal the canonical axis
 /// construction plus at most one constant, with the strides the addressed tensor's own literal
-/// extents supply. Reads from all branches contribute to the inclusive min/max range, even if
+/// extents supply; a literal coordinate is an absolute position and refuses the whole result. Reads from all branches contribute to the inclusive min/max range, even if
 /// source conditions exclude an edge. Every writable resource also needs recognized
 /// lane-coordinate stores and a store on each returning in-range path. A store through a
 /// read-only binding or a read through a write-only binding refuses the result.
@@ -762,9 +762,9 @@ fn lane_offset(sym: &Sym) -> Option<i64> {
 /// lowered row-major recombination tree with [`LaneIndexProof::coordinates`] — which already
 /// checks each peeled stride against the addressed tensor's own extent — and extract each
 /// axis's constant offset against the canonical axis coordinate, so the composite offset is
-/// `lane + Σ axis_offset · stride` with literal strides. Nonliteral extents, coordinates that
-/// are not the canonical axis plus a constant, and offset overflow return `None`; no partial
-/// footprint is produced.
+/// `lane + Σ axis_offset · stride` with literal strides. Nonliteral extents, literal
+/// coordinates (absolute positions, not lane-relative), coordinates that are not the canonical
+/// axis plus a constant, and offset overflow return `None`; no partial footprint is produced.
 fn read_offset(proof: &LaneIndexProof<'_>, index: &MirOperand, dims: &[Sym]) -> Option<i64> {
     let flat = proof.eval_operand(index, 0);
     if flat == Sym::Lane {
@@ -800,14 +800,13 @@ fn stride_after(axis: usize, dims: &[Sym]) -> Option<i64> {
 
 /// The constant offset one peeled coordinate carries relative to its canonical axis coordinate.
 ///
-/// A literal coordinate contributes itself; otherwise the coordinate must be the canonical axis
-/// construction plus at most one constant summand. Everything else, including generic extents
-/// under the canonical form, returns `None`.
+/// The coordinate must be the canonical axis construction plus at most one constant summand.
+/// A literal coordinate is an absolute position, not a lane-relative offset — `[[r, 0]]` reads
+/// element `lane − c·stride`, which no constant envelope can cover — so it refuses. Everything
+/// else, including generic extents under the canonical form, returns `None`.
 fn axis_offset(sym: &Sym, axis: usize, dims: &[Sym]) -> Option<i64> {
-    if let Sym::Const(value) = sym {
-        return Some(*value);
-    }
     let (base, offset) = match sym {
+        Sym::Const(_) => return None,
         Sym::Add(lhs, rhs) => match (lhs.as_ref(), rhs.as_ref()) {
             (Sym::Const(value), other) => (other, *value),
             (other, Sym::Const(value)) => (other, *value),
