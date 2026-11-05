@@ -955,7 +955,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 if carrier == Carrier::F32 && rounds_f32(self.types, ty) {
                     return Ok((self.builder.ins().fneg(value), Carrier::F32));
                 }
-                let wide = self.to_f64(value, carrier)?;
+                let wide = self.widen_to_f64(value, carrier)?;
                 let negated = self.builder.ins().fneg(wide);
                 self.round_result(negated, ty)
             }
@@ -976,7 +976,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let operand = if narrow {
                     value
                 } else {
-                    self.to_f64(value, carrier)?
+                    self.widen_to_f64(value, carrier)?
                 };
                 let zero = if narrow {
                     self.builder.ins().f32const(0.0)
@@ -998,7 +998,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             (MirUnOp::Exp | MirUnOp::Log, Carrier::Float | Carrier::F32) => {
                 // Domain: `ln` needs a positive operand. Both refuse a
                 // non-finite result, like the runner's `result.is_finite()`.
-                let value = self.to_f64(value, carrier)?;
+                let value = self.widen_to_f64(value, carrier)?;
                 if op == MirUnOp::Log {
                     let zero = self.builder.ins().f64const(0.0);
                     let refused =
@@ -1195,13 +1195,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             if let (Some(a), Some(b)) = narrow {
                 return Ok((self.builder.ins().fcmp(cc, a, b), Carrier::Bool));
             }
-            let a = self.to_f64(a, a_carrier)?;
-            let b = self.to_f64(b, b_carrier)?;
+            let a = self.widen_to_f64(a, a_carrier)?;
+            let b = self.widen_to_f64(b, b_carrier)?;
             return Ok((self.builder.ins().fcmp(cc, a, b), Carrier::Bool));
         }
         let narrow_mod = op == MirBinOp::Mod && rounds_f32(self.types, ty);
-        let a = self.to_f64(a, a_carrier)?;
-        let b = self.to_f64(b, b_carrier)?;
+        let a = self.widen_to_f64(a, a_carrier)?;
+        let b = self.widen_to_f64(b, b_carrier)?;
         let computed = match op {
             MirBinOp::Add => self.builder.ins().fadd(a, b),
             MirBinOp::Sub => self.builder.ins().fsub(a, b),
@@ -1310,7 +1310,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         } else {
             (b, a, a_carrier)
         };
-        let float_value = self.to_f64(float_value, float_carrier)?;
+        let float_value = self.widen_to_f64(float_value, float_carrier)?;
         let as_float = self.builder.ins().fcvt_from_sint(types::F64, int_value);
         let cc = match op {
             MirBinOp::Eq => FloatCC::Equal,
@@ -1386,7 +1386,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                         (self.builder.ins().sqrt(value), Carrier::F32)
                     }
                     _ => {
-                        let wide = self.to_f64(value, carrier)?;
+                        let wide = self.widen_to_f64(value, carrier)?;
                         let computed = match function {
                             MirMathFunction::Abs => self.builder.ins().fabs(wide),
                             MirMathFunction::Sqrt => self.builder.ins().sqrt(wide),
@@ -1509,11 +1509,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 if width == NumericWidth::F32 {
                     (self.coerce(value, carrier, Carrier::F32)?, Carrier::F32)
                 } else {
-                    (self.to_f64(value, carrier)?, Carrier::Float)
+                    (self.widen_to_f64(value, carrier)?, Carrier::Float)
                 }
             }
             (Family::Float(_), Family::Int(width), carrier) if carrier.is_float() => {
-                let wide = self.to_f64(value, carrier)?;
+                let wide = self.widen_to_f64(value, carrier)?;
                 return self.lower_float_to_int(destination, conversion, wide, width);
             }
             (Family::Int(_), Family::Int(_), Carrier::Int) => {
@@ -1810,7 +1810,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let result = self.builder.ins().call(term.callee.func, &call_args);
         let result = self.builder.inst_results(result)[0];
         let result = if term.callee.result.is_float() {
-            self.to_f64(result, term.callee.result)?
+            self.widen_to_f64(result, term.callee.result)?
         } else {
             result
         };
@@ -2019,7 +2019,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     /// A float value as an f64.
-    fn to_f64(&mut self, value: Value, carrier: Carrier) -> Result<Value, String> {
+    fn widen_to_f64(&mut self, value: Value, carrier: Carrier) -> Result<Value, String> {
         self.coerce(value, carrier, Carrier::Float)
     }
 
