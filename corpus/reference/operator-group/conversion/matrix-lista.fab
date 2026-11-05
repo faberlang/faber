@@ -27,7 +27,6 @@ locale = "en"
 # See also: ↦, matrix, lista, tensor
 # =============================================================================
 
-
 # conversio — matrix to flat lista
 #
 # WHY: dropping the Figura leaves an unbounded flat lista of the cells in

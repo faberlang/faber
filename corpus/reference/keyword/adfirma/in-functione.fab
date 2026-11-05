@@ -29,7 +29,6 @@ locale = "en"
 # See also: adfirma, functio
 # =============================================================================
 
-
 # adfirma — assertions in functions
 #
 # adfirma <condition>

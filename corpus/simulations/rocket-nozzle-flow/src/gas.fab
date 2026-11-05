@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Host f64 state relations and q1D device f32 helpers.
 
 @ public
@@ -21,15 +20,15 @@ class ConservedState {
 }
 
 fn finite_f64(f64 value) → bool {
-    let u64 raw_bits ← value ↦ b64 ↦ u64
-    let u64 exponent_bits ← (raw_bits ⇒ 52) ∧ (2047 ∷ u64)
-    return exponent_bits ≢ (2047 ∷ u64)
+    let u64 raw_bits ← (value ↦ b64) ↦ u64
+    let u64 exponent_bits ← raw_bits ⇒ 52 ∧ 2047 ∷ u64
+    return exponent_bits ≢ 2047 ∷ u64
 }
 
 fn finite_f32(f32 value) → bool {
-    let u32 raw_bits ← value ↦ b32 ↦ u32
-    let u32 exponent_bits ← (raw_bits ⇒ 23) ∧ (255 ∷ u32)
-    return exponent_bits ≢ (255 ∷ u32)
+    let u32 raw_bits ← (value ↦ b32) ↦ u32
+    let u32 exponent_bits ← raw_bits ⇒ 23 ∧ 255 ∷ u32
+    return exponent_bits ≢ 255 ∷ u32
 }
 
 fn require_finite_f64(f64 value, string issue) → void ⇥ string {
@@ -81,18 +80,11 @@ fn primitive_to_conserved_f64(PrimitiveState state, f64 gamma) → ConservedStat
     let f64 momentum_r ← state.density * state.velocity_r
     require_finite_f64(momentum_x, "gas.nonfinite_momentum_x")
     require_finite_f64(momentum_r, "gas.nonfinite_momentum_r")
-    let f64 kinetic_energy ← 0.5 * state.density * (
-        state.velocity_x * state.velocity_x + state.velocity_r * state.velocity_r
-    )
+    let f64 kinetic_energy ← 0.5 * state.density * (state.velocity_x * state.velocity_x + state.velocity_r * state.velocity_r)
     let f64 total_energy ← state.pressure / (gamma - 1.0) + kinetic_energy
     require_finite_f64(kinetic_energy, "gas.nonfinite_kinetic_energy")
     require_finite_f64(total_energy, "gas.nonfinite_total_energy")
-    return ConservedState {
-        density = state.density,
-        momentum_x = momentum_x,
-        momentum_r = momentum_r,
-        total_energy = total_energy
-    }
+    return ConservedState { density = state.density, momentum_x = momentum_x, momentum_r = momentum_r, total_energy = total_energy }
 }
 
 @ public
@@ -102,16 +94,10 @@ fn pressure_f64(ConservedState state, f64 gamma) → f64 ⇥ string {
     require_finite_f64(state.momentum_r, "gas.nonfinite_momentum_r")
     require_finite_f64(state.total_energy, "gas.nonfinite_total_energy")
     require_gamma(gamma)
-    let f64 kinetic_energy ← 0.5 * (
-        state.momentum_x * state.momentum_x + state.momentum_r * state.momentum_r
-    ) / state.density
+    let f64 kinetic_energy ← 0.5 * (state.momentum_x * state.momentum_x + state.momentum_r * state.momentum_r) / state.density
     require_finite_f64(kinetic_energy, "gas.nonfinite_kinetic_energy")
     let f64 internal_energy ← state.total_energy - kinetic_energy
-    require_positive_f64(
-        internal_energy,
-        "gas.nonfinite_internal_energy",
-        "gas.nonpositive_internal_energy"
-    )
+    require_positive_f64(internal_energy, "gas.nonfinite_internal_energy", "gas.nonpositive_internal_energy")
     let f64 pressure ← (gamma - 1.0) * internal_energy
     require_positive_f64(pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
     return pressure
@@ -124,12 +110,7 @@ fn conserved_to_primitive_f64(ConservedState state, f64 gamma) → PrimitiveStat
     let f64 velocity_r ← state.momentum_r / state.density
     require_finite_f64(velocity_x, "gas.nonfinite_velocity_x")
     require_finite_f64(velocity_r, "gas.nonfinite_velocity_r")
-    return PrimitiveState {
-        density = state.density,
-        velocity_x = velocity_x,
-        velocity_r = velocity_r,
-        pressure = pressure
-    }
+    return PrimitiveState { density = state.density, velocity_x = velocity_x, velocity_r = velocity_r, pressure = pressure }
 }
 
 @ public
@@ -138,11 +119,7 @@ fn sound_speed_f64(f64 density, f64 pressure, f64 gamma) → f64 ⇥ string {
     require_positive_f64(pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
     require_gamma(gamma)
     let f64 sound_speed_squared ← gamma * pressure / density
-    require_positive_f64(
-        sound_speed_squared,
-        "gas.nonfinite_sound_speed_squared",
-        "gas.sound_speed_underflow"
-    )
+    require_positive_f64(sound_speed_squared, "gas.nonfinite_sound_speed_squared", "gas.sound_speed_underflow")
     let f64 result ← sound_speed_squared.sqrt()
     require_positive_f64(result, "gas.nonfinite_sound_speed", "gas.sound_speed_underflow")
     return result
@@ -156,9 +133,7 @@ fn total_enthalpy_f64(PrimitiveState state, f64 gamma) → f64 ⇥ string {
     require_positive_f64(state.pressure, "gas.nonfinite_pressure", "gas.nonpositive_pressure")
     require_gamma(gamma)
     let f64 thermal ← gamma / (gamma - 1.0) * state.pressure / state.density
-    let f64 kinetic ← 0.5 * (
-        state.velocity_x * state.velocity_x + state.velocity_r * state.velocity_r
-    )
+    let f64 kinetic ← 0.5 * (state.velocity_x * state.velocity_x + state.velocity_r * state.velocity_r)
     require_finite_f64(thermal, "gas.nonfinite_thermal_enthalpy")
     require_finite_f64(kinetic, "gas.nonfinite_kinetic_energy")
     let f64 result ← thermal + kinetic
@@ -166,29 +141,16 @@ fn total_enthalpy_f64(PrimitiveState state, f64 gamma) → f64 ⇥ string {
     return result
 }
 
-@ kernel
 @ public
-fn pressure_lanes<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> momentum_x,
-    tensor<f32, [N]> total_energy,
-    f32 gamma,
-    mut tensor<f32, [N]> pressure
-) → void {
+kernel pressure_lanes<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, mut tensor<f32, [N]> pressure) → void {
     for from density at [i] thread lane let rho {
         let f32 kinetic_energy ← 0.5 * momentum_x[[i]] * momentum_x[[i]] / rho
         pressure[[i]] ← (gamma - 1.0) * (total_energy[[i]] - kinetic_energy)
     }
 }
 
-@ kernel
 @ public
-fn sound_speed_lanes<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> pressure,
-    f32 gamma,
-    mut tensor<f32, [N]> sound_speed
-) → void {
+kernel sound_speed_lanes<size N>(tensor<f32, [N]> density, tensor<f32, [N]> pressure, f32 gamma, mut tensor<f32, [N]> sound_speed) → void {
     for from density at [i] thread lane let rho {
         sound_speed[[i]] ← (gamma * pressure[[i]] / rho).sqrt()
     }

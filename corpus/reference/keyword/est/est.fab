@@ -38,7 +38,6 @@ aliud est
 # See also: non est, ≡
 # =============================================================================
 
-
 # est — type and null checks
 #
 # <expr> is none (la est nihil) — none-type check (lowers to is_nil)

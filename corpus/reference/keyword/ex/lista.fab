@@ -45,7 +45,6 @@ locale = "en"
 # See also: de, ut, ceteri
 # =============================================================================
 
-
 # destructura — lista destructuring patterns
 #
 # sit [a, b, c] ← lista

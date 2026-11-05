@@ -36,8 +36,7 @@ locale = "la"
 # See also: nucleum, annotation-sugar
 # =============================================================================
 
-@ nucleum { fragment = verum }
-functio umbra() → vacuum {
+nucleum umbra() fragment → vacuum {
 }
 
 functio identitas(numerus x) → numerus {

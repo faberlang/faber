@@ -45,7 +45,6 @@ nigrum
 # See also: de, ut, ceteri
 # =============================================================================
 
-
 # destructura — field destructuring with `ex`
 #
 # ex <expr> sit <field>, ...

@@ -1,15 +1,15 @@
 +++
 locale = "en"
 +++
-
 # Standalone CAVLC vector emitter. Build this file directly with the package
 # modules when validating the residual writer; it is not part of the encoder's
 # normal entry path.
 
 import from "./bits" bits
+
 import from "./cavlc" cavlc
 
-fn emit(string name, list<int> scan, int n_c, int max_coeff) {
+fn emit(string name, list<int> scan, int n_c, int max_coeff) → void {
     mut bits.Bits out ← bits.bits_new()
     out.used ← out.used
     let cavlc.CavlcResult result ← cavlc.cavlc_write(mut out, scan, n_c, max_coeff)

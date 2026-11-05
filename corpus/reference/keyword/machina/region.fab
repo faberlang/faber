@@ -35,9 +35,8 @@ no_expected = "declaration-only"
 # See also: fac, cape, omnia, nucleum
 # =============================================================================
 
-@ kernel
 @ public
-fn bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {
+kernel bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {
     for from dom at [i] thread lane let v {
         t[[i]] ← v + (step ↦ f32)
     }

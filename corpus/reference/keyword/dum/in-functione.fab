@@ -30,7 +30,6 @@ potentia post 1000: 1024
 # See also: dum, functio
 # =============================================================================
 
-
 # dum — loops inside functions
 #
 # dum <condition> { <body> }

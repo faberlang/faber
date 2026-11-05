@@ -50,7 +50,6 @@ true
 # See also: ↦, fractus, int, conversio/bits-conversio.fab
 # =============================================================================
 
-
 # EXPECTED OUTPUT:
 #   verum
 #   falsum

@@ -8,9 +8,8 @@
 #
 # The same lane body over `f32` or `i64` checks. A scalar-only kernel (no tensor) is
 # refused too; the tensor form below is what the swarm needs.
-@ kernel
 @ public
-fn step(tensor<d64, [4]> x, mut tensor<d64, [4]> y) → void {
+kernel step(tensor<d64, [4]> x, mut tensor<d64, [4]> y) → void {
     for from x at [i] thread lane let v {
         let d64 w ← v * v + 1.5
         y[[i]] ← w

@@ -15,9 +15,8 @@
 # the scale normalisation. The swarm device package compares against named `const d64` values instead.
 const d64 TEN = 10.0
 
-@ kernel
 @ public
-fn k<size N>(tensor<d64, [N]> xs, tensor<d64, [N]> ys, mut tensor<i32, [N]> o1, mut tensor<i32, [N]> o2, mut tensor<i32, [N]> o3, mut tensor<i32, [N]> o4, mut tensor<i32, [N]> o5, mut tensor<i32, [N]> o6) → void {
+kernel k<size N>(tensor<d64, [N]> xs, tensor<d64, [N]> ys, mut tensor<i32, [N]> o1, mut tensor<i32, [N]> o2, mut tensor<i32, [N]> o3, mut tensor<i32, [N]> o4, mut tensor<i32, [N]> o5, mut tensor<i32, [N]> o6) → void {
     for from xs at [i] thread lane let x {
         let d64 y ← ys[[i]]
         o1[[i]] ← x ≺ y ✓ 1 ✗ 0

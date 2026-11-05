@@ -5,7 +5,9 @@
 # even. This module is intentionally separate from the I4x4 integration path.
 
 import from "./bits" bits
+
 import from "./cavlc" cavlc
+
 import from "./transform" transform
 
 @ public
@@ -22,16 +24,16 @@ fn clamp_index(int x, int n) → int {
     return x.maximum(0).minimum(n - 1)
 }
 
-fn put_block_byte(mut list<b8> out, int index, int value) {
-    out[index] ← ((transform.clamp_byte(value) ↦ u8 ⊥ 0) ↦ b8)
+fn put_block_byte(mut list<b8> out, int index, int value) → void {
+    out[index] ← (transform.clamp_byte(value) ↦ u8 ⊥ 0) ↦ b8
 }
 
 # Search reaches four luma samples in either direction (two in chroma). The
 # replicated border lets each candidate use local indexing with the old clamps.
 fn luma_window(list<b8> reference, int width, int height, int mb_x, int mb_y) → list<b8> {
     mut list<b8> window ← empty
-    for range 0‥24 let y {
-        for range 0‥24 let x {
+    for range 0 ‥ 24 let y {
+        for range 0 ‥ 24 let x {
             let int rx ← clamp_index(mb_x * 16 + x - 4, width)
             let int ry ← clamp_index(mb_y * 16 + y - 4, height)
             window.append(reference[ry * width + rx])
@@ -47,10 +49,10 @@ fn motion_window(list<b8> reference, int width, int height, int mb_x, int mb_y) 
     let int cheight ← height / 2
     let int ubase ← width * height
     let int vbase ← ubase + cwidth * cheight
-    for range 0‥2 let plane {
+    for range 0 ‥ 2 let plane {
         let int base ← plane ≡ 0 ✓ ubase ✗ vbase
-        for range 0‥12 let y {
-            for range 0‥12 let x {
+        for range 0 ‥ 12 let y {
+            for range 0 ‥ 12 let x {
                 let int rx ← clamp_index(mb_x * 8 + x - 2, cwidth)
                 let int ry ← clamp_index(mb_y * 8 + y - 2, cheight)
                 window.append(reference[base + ry * cwidth + rx])
@@ -62,8 +64,8 @@ fn motion_window(list<b8> reference, int width, int height, int mb_x, int mb_y) 
 
 fn sad(list<b8> source, list<b8> reference, int dx, int dy) → int {
     mut int total ← 0
-    for range 0‥16 let y {
-        for range 0‥16 let x {
+    for range 0 ‥ 16 let y {
+        for range 0 ‥ 16 let x {
             let int a ← (source[y * 16 + x] ↦ u8) ↦ int
             let int b ← (reference[(y + dy + 4) * 24 + x + dx + 4] ↦ u8) ↦ int
             let int d ← a - b
@@ -75,15 +77,15 @@ fn sad(list<b8> source, list<b8> reference, int dx, int dy) → int {
 
 fn build_prediction(list<b8> reference, int dx, int dy) → list<b8> {
     mut list<b8> prediction ← empty
-    for range 0‥16 let y {
-        for range 0‥16 let x {
+    for range 0 ‥ 16 let y {
+        for range 0 ‥ 16 let x {
             prediction.append(reference[(y + dy + 4) * 24 + x + dx + 4])
         }
     }
-    for range 0‥2 let plane {
+    for range 0 ‥ 2 let plane {
         let int base ← 576 + plane * 144
-        for range 0‥8 let y {
-            for range 0‥8 let x {
+        for range 0 ‥ 8 let y {
+            for range 0 ‥ 8 let x {
                 prediction.append(reference[base + (y + dy / 2 + 2) * 12 + x + dx / 2 + 2])
             }
         }
@@ -135,16 +137,16 @@ fn inspect_motion(list<b8> source, list<b8> reference, int width, int height, in
 fn n_c(list<int> counts, int bx, int by) → int {
     let bool left ← bx ≻ 0
     let bool top ← by ≻ 0
-    if left and top then return (counts[(by / 4) * 4 + bx / 4 - 1] + counts[((by / 4) - 1) * 4 + bx / 4] + 1) / 2
-    if left then return counts[(by / 4) * 4 + bx / 4 - 1]
-    if top then return counts[((by / 4) - 1) * 4 + bx / 4]
+    if left and top then return (counts[by / 4 * 4 + bx / 4 - 1] + counts[(by / 4 - 1) * 4 + bx / 4] + 1) / 2
+    if left then return counts[by / 4 * 4 + bx / 4 - 1]
+    if top then return counts[(by / 4 - 1) * 4 + bx / 4]
     return 0
 }
 
-fn encode_luma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list<b8> reconstruction, int bx, int by, int qp, mut list<int> counts) {
+fn encode_luma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list<b8> reconstruction, int bx, int by, int qp, mut list<int> counts) → void {
     mut list<int> residual ← empty
-    for range 0‥4 let y {
-        for range 0‥4 let x {
+    for range 0 ‥ 4 let y {
+        for range 0 ‥ 4 let x {
             let int src ← (source[(by * 4 + y) * 16 + bx * 4 + x] ↦ u8) ↦ int
             let int pred ← (prediction[(by * 4 + y) * 16 + bx * 4 + x] ↦ u8) ↦ int
             residual.append(src - pred)
@@ -159,24 +161,24 @@ fn encode_luma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list
     counts[by * 4 + bx] ← result.total_coeff
     let list<int> dequantized ← transform.dequantize4(quantized, qp)
     let list<int> restored ← transform.inverse4(dequantized)
-    for range 0‥4 let y {
-        for range 0‥4 let x {
+    for range 0 ‥ 4 let y {
+        for range 0 ‥ 4 let x {
             let int pred ← (prediction[(by * 4 + y) * 16 + bx * 4 + x] ↦ u8) ↦ int
             put_block_byte(mut reconstruction, (by * 4 + y) * 16 + bx * 4 + x, pred + restored[y * 4 + x])
         }
     }
 }
 
-fn encode_chroma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list<b8> reconstruction, int plane, int qp) {
+fn encode_chroma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list<b8> reconstruction, int plane, int qp) → void {
     let int src_base ← plane ≡ 0 ✓ 256 ✗ 320
     mut list<int> sums ← empty
-    for range 0‥2 let by {
-        for range 0‥2 let bx {
+    for range 0 ‥ 2 let by {
+        for range 0 ‥ 2 let bx {
             mut int total ← 0
-            for range 0‥4 let y {
-                for range 0‥4 let x {
-                    let int src ← ((source[src_base + (by * 4 + y) * 8 + bx * 4 + x] ↦ u8) ↦ int)
-                    let int pred ← ((prediction[src_base + (by * 4 + y) * 8 + bx * 4 + x] ↦ u8) ↦ int)
+            for range 0 ‥ 4 let y {
+                for range 0 ‥ 4 let x {
+                    let int src ← (source[src_base + (by * 4 + y) * 8 + bx * 4 + x] ↦ u8) ↦ int
+                    let int pred ← (prediction[src_base + (by * 4 + y) * 8 + bx * 4 + x] ↦ u8) ↦ int
                     total ← total + src - pred
                 }
             }
@@ -187,13 +189,13 @@ fn encode_chroma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut li
     cavlc.cavlc_write(mut out, levels, -1, 4)
     let list<int> dc ← transform.chroma_dc_inverse(levels, qp)
     let int dst_base ← plane ≡ 0 ✓ 256 ✗ 320
-    for range 0‥2 let by {
-        for range 0‥2 let bx {
+    for range 0 ‥ 2 let by {
+        for range 0 ‥ 2 let bx {
             let int block ← by * 2 + bx
-            for range 0‥4 let y {
-                for range 0‥4 let x {
-                    let int pred ← ((prediction[dst_base + (by * 4 + y) * 8 + bx * 4 + x] ↦ u8) ↦ int)
-                    put_block_byte(mut reconstruction, dst_base + (by * 4 + y) * 8 + bx * 4 + x, pred + ((dc[block] + 32) ⇒ 6))
+            for range 0 ‥ 4 let y {
+                for range 0 ‥ 4 let x {
+                    let int pred ← (prediction[dst_base + (by * 4 + y) * 8 + bx * 4 + x] ↦ u8) ↦ int
+                    put_block_byte(mut reconstruction, dst_base + (by * 4 + y) * 8 + bx * 4 + x, pred + (dc[block] + 32 ⇒ 6))
                 }
             }
         }
@@ -224,15 +226,17 @@ fn encode_mb(int frame_num, int mb_index, int qp, list<b8> source, list<b8> refe
     bits.bits_put_ue(mut out, 19)
     bits.bits_put_se(mut out, 0)
     mut list<b8> reconstruction ← empty
-    for range 0‥384 let i { reconstruction.append(((128 ↦ u8 ⊥ 0) ↦ b8)) }
+    for range 0 ‥ 384 let i {
+        reconstruction.append((128 ↦ u8 ⊥ 0) ↦ b8)
+    }
     mut list<int> counts ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let list<int> bx_order ← [0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3]
     let list<int> by_order ← [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3]
-    for range 0‥16 let block {
+    for range 0 ‥ 16 let block {
         encode_luma(mut out, source, prediction, mut reconstruction, bx_order[block], by_order[block], qp, mut counts)
     }
     encode_chroma(mut out, source, prediction, mut reconstruction, 0, qp)
     encode_chroma(mut out, source, prediction, mut reconstruction, 1, qp)
     bits.bits_trailing(mut out)
-    return InterResult { stream = bits.annex_b(0x41 ↦ u8, out) ↦ list<b8>, reconstruction = reconstruction, dx = dx, dy = dy }
+    return InterResult { stream = bits.annex_b(65 ↦ u8, out) ↦ list<b8>, reconstruction = reconstruction, dx = dx, dy = dy }
 }

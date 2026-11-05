@@ -27,8 +27,6 @@ locale = "en"
 # See also: tensor, fractus, lista
 # =============================================================================
 
-
-
 # tensor elementwise arithmetic — canonical + / - / ⊙
 #
 # WHY: tensor operators lower by radix into faber::Tensor<T> kernels. Same-shape

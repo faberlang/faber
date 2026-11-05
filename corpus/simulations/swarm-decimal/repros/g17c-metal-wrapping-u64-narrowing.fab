@@ -9,9 +9,8 @@
 # turns the remainder into a decimal. The 64-bit to 32-bit step also fails at check time for the
 # int and wrapping forms: `(r ↦ int ⊥ 0) - 100000000` is `nucleum_wide_intermediate` plus
 # `nucleum_trapping_store` (the range of `r` is not bounded by `h % 200000001`).
-@ kernel
 @ public
-fn k<size N>(tensor<u64, [N]> xs, mut tensor<d64, [N]> o) → void {
+kernel k<size N>(tensor<u64, [N]> xs, mut tensor<d64, [N]> o) → void {
     for from xs at [i] thread lane let x {
         let wrapping<u64> w ← x ↦ wrapping<u64>
         let wrapping<u64> r ← w % 200000001

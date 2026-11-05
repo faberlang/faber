@@ -27,7 +27,6 @@ locale = "en"
 # See also: sparsa, tensor, ↦
 # =============================================================================
 
-
 # sparsa — same-shape dense/sparse conversio
 #
 # WHY: `↦` changes representation only. Element type and Figura must match.

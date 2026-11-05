@@ -37,8 +37,6 @@ test "verum stands alone as a truthy condition" {
 # See also: falsum, nihil
 # =============================================================================
 
-
-
 # verum — true literal
 #
 # GRAMMAR:

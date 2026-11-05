@@ -5,23 +5,20 @@ importa ex "./aeqdsk" aeqdsk
 
 importa ex "./paratio_sparc" paratio_sparc
 
-@ nucleum
-functio hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
+nucleum hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
     sit f32 a ← 2.0 * (p0 - p1) + m0 + m1
     sit f32 b ← 3.0 * (p1 - p0) - 2.0 * m0 - m1
     redde ((a * t + b) * t + m0) * t + p0
 }
 
-@ nucleum
-functio derivata_hermitiana(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
+nucleum derivata_hermitiana(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
     sit f32 a ← 2.0 * (p0 - p1) + m0 + m1
     sit f32 b ← 3.0 * (p1 - p0) - 2.0 * m0 - m1
     redde (3.0 * a * t + 2.0 * b) * t + m0
 }
 
 # Bounded integer search avoids f32-to-i64 conversion in Metal lowering.
-@ nucleum
-functio cellula(f32 coordinata, i64 ultima) → i64 {
+nucleum cellula(f32 coordinata, i64 ultima) → i64 {
     varia i64 index ← 0
     dum index ≺ ultima et ((index + 1) ↦ f32) ≤ coordinata {
         index ← index + 1
@@ -31,8 +28,7 @@ functio cellula(f32 coordinata, i64 ultima) → i64 {
 
 # Each node vector stores value, R derivative, Z derivative, mixed derivative.
 # The result is [value, d/dR, d/dZ].
-@ nucleum
-functio componentis(vf32[4] n00, vf32[4] n10, vf32[4] n01, vf32[4] n11, f32 u, f32 v, f32 dr, f32 dz) → vf32[3] {
+nucleum componentis(vf32[4] n00, vf32[4] n10, vf32[4] n01, vf32[4] n11, f32 u, f32 v, f32 dr, f32 dz) → vf32[3] {
     sit f32 valor_z0 ← hermite(n00[0], n10[0], dr * n00[1], dr * n10[1], u)
     sit f32 valor_z1 ← hermite(n01[0], n11[0], dr * n01[1], dr * n11[1], u)
     sit f32 z_derivata_z0 ← hermite(n00[2], n10[2], dr * n00[3], dr * n10[3], u)
@@ -50,17 +46,15 @@ functio componentis(vf32[4] n00, vf32[4] n10, vf32[4] n01, vf32[4] n11, f32 u, f
 
 # This private lane helper returns [psi, Br, Bphi, Bz]. Bphi is its own
 # natural-spline component; it is never reconstructed as F(interpolated psi)/R.
-@ nucleum
-functio campum(vf32[4] psi00, vf32[4] psi10, vf32[4] psi01, vf32[4] psi11, vf32[4] bphi00, vf32[4] bphi10, vf32[4] bphi01, vf32[4] bphi11, f32 u, f32 v, f32 radius, f32 dr, f32 dz) → vf32[4] {
+nucleum campum(vf32[4] psi00, vf32[4] psi10, vf32[4] psi01, vf32[4] psi11, vf32[4] bphi00, vf32[4] bphi10, vf32[4] bphi01, vf32[4] bphi11, f32 u, f32 v, f32 radius, f32 dr, f32 dz) → vf32[4] {
     sit vf32[3] psi ← componentis(psi00, psi10, psi01, psi11, u, v, dr, dz)
     sit vf32[3] bphi ← componentis(bphi00, bphi10, bphi01, bphi11, u, v, dr, dz)
     sit vf32[4] exitus ← [psi[0], -psi[2] / radius, bphi[0], psi[1] / radius] ↦ vector<f32, magnitudo 4>
     redde exitus
 }
 
-@ nucleum
 @ publica
-functio interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 8]> coefficientes, tensor<f32, [N]> radii, tensor<f32, [N]> altitudines, varia tensor<f32, [N]> psi_exitu, varia tensor<f32, [N]> br_exitu, varia tensor<f32, [N]> bphi_exitu, varia tensor<f32, [N]> bz_exitu, f32 r_min, f32 z_min, f32 dr, f32 dz) → vacuum {
+nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 8]> coefficientes, tensor<f32, [N]> radii, tensor<f32, [N]> altitudines, varia tensor<f32, [N]> psi_exitu, varia tensor<f32, [N]> br_exitu, varia tensor<f32, [N]> bphi_exitu, varia tensor<f32, [N]> bz_exitu, f32 r_min, f32 z_min, f32 dr, f32 dz) → vacuum {
     itera ex radii apud [q] filum lane sit radius {
         sit f32 altitudo ← altitudines[[q]]
         varia f32 qr ← (radius - r_min) / dr
@@ -258,14 +252,12 @@ fixum numerus ORBIT_STATUS_FIELD_EXIT = 3
 
 fixum numerus ORBIT_MAX_STEPS = 16384
 
-@ nucleum
-functio finitus_f32(f32 valor) → bivalens {
+nucleum finitus_f32(f32 valor) → bivalens {
     sit f32 maximum ← 3.4028234663852886e38
     redde valor ≤ maximum et valor ≥ -maximum
 }
 
-@ nucleum
-functio arctangens_unitarius(f32 valor) → f32 {
+nucleum arctangens_unitarius(f32 valor) → f32 {
     varia f32 signum ← 1.0
     varia f32 x ← valor
     si x ≺ 0.0 {
@@ -289,8 +281,7 @@ functio arctangens_unitarius(f32 valor) → f32 {
     redde signum * (offset + x * polynomial)
 }
 
-@ nucleum
-functio arctangens_duorum(f32 y, f32 x) → f32 {
+nucleum arctangens_duorum(f32 y, f32 x) → f32 {
     si x ≅ 0.0 et y ≅ 0.0 ergo redde 0.0
     sit f32 abs_x ← x.absolutum()
     sit f32 abs_y ← y.absolutum()
@@ -313,8 +304,7 @@ functio arctangens_duorum(f32 y, f32 x) → f32 {
 
 # The five-value return has a validity word before any tensor access.  The
 # kernel also checks the midpoint independently before selecting a field mode.
-@ nucleum
-functio campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> coefficientes, f32 radius, f32 z, f32 r_min, f32 z_min, f32 dr, f32 dz) → vf32[4] {
+nucleum campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> coefficientes, f32 radius, f32 z, f32 r_min, f32 z_min, f32 dr, f32 dz) → vf32[4] {
     sit f32 r_max ← r_min + ((NR - 1) ↦ f32) * dr
     sit f32 z_max ← z_min + ((NZ - 1) ↦ f32) * dz
     si non finitus_f32(radius) aut non finitus_f32(z) aut radius ≤ 0.0 ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
@@ -349,8 +339,7 @@ functio campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> c
 
 # Return [hit, fraction, one-based segment, R, Z]. Internal duplicate points
 # keep their slot; only a zero-length edge is skipped during the search.
-@ nucleum
-functio intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, [M]> vertices, i64 count) → vf32[4] {
+nucleum intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, [M]> vertices, i64 count) → vf32[4] {
     si count ≺ 3 aut count ≻ M / 2 aut r0 ≡ r1 et z0 ≡ z1 ergo redde [-1.0, -1.0, -1.0, -1.0] ↦ vector<f32, magnitudo 4>
     sit f32 dr ← r1 - r0
     sit f32 dz ← z1 - z0
@@ -419,9 +408,8 @@ functio intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, 
     redde [closest, closest_segment, closest_r, closest_z] ↦ vector<f32, magnitudo 4>
 }
 
-@ nucleum
 @ publica
-functio integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, magnitudo W>(tensor<f32, [NR, NZ, 8]> coefficientes, tensor<f32, [N, 6]> launches, tensor<f32, [L]> lcfs, tensor<f32, [W]> wall, tensor<i64, [N]> ordines, tensor<f32, [8]> orbit_f32_settings, tensor<i64, [4]> orbit_i64_settings, varia tensor<vector<f32, magnitudo 4>, [N]> position_momentum_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> axial_momentum_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> energy_lcfs_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> lcfs_wall_hit_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> wall_event_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> wall_segment_exitu) → vacuum {
+nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, magnitudo W>(tensor<f32, [NR, NZ, 8]> coefficientes, tensor<f32, [N, 6]> launches, tensor<f32, [L]> lcfs, tensor<f32, [W]> wall, tensor<i64, [N]> ordines, tensor<f32, [8]> orbit_f32_settings, tensor<i64, [4]> orbit_i64_settings, varia tensor<vector<f32, magnitudo 4>, [N]> position_momentum_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> axial_momentum_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> energy_lcfs_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> lcfs_wall_hit_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> wall_event_exitu, varia tensor<vector<f32, magnitudo 4>, [N]> wall_segment_exitu) → vacuum {
     itera ex ordines apud [particle] filum lane sit ordo {
         sit i64 lcfs_count ← orbit_i64_settings[[0]]
         sit i64 wall_count ← orbit_i64_settings[[1]]

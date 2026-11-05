@@ -120,9 +120,8 @@ fn batch_result(bool complete, int accepted_steps, f32 requested_dt, f32 last_tr
 
 # Fixed 32 blocks cover the configured <=1024-cell q1D extent. Padding reads
 # coalesce to zero. These partials keep the momentum source resident.
-@ kernel
 @ public
-fn momentum_source_partials<size N, size F>(tensor<f32, [N]> cell_pressure, tensor<f32, [F]> face_area, mut tensor<f32, [32]> partials) → void {
+kernel momentum_source_partials<size N, size F>(tensor<f32, [N]> cell_pressure, tensor<f32, [F]> face_area, mut tensor<f32, [32]> partials) → void {
     for from partials at [block] thread lane let unused {
         mut f32 block_sum ← 0.0
         let wrapping<u32> block_index ← block ↦ wrapping<u32>
@@ -139,9 +138,8 @@ fn momentum_source_partials<size N, size F>(tensor<f32, [N]> cell_pressure, tens
     }
 }
 
-@ kernel
 @ public
-fn sum_momentum_source(tensor<f32, [32]> partials, mut tensor<f32, [1]> source) → void {
+kernel sum_momentum_source(tensor<f32, [32]> partials, mut tensor<f32, [1]> source) → void {
     for from source at [slot] thread lane let unused {
         mut f32 total ← 0.0
         for range 0 ‥ 32 let block {
@@ -151,9 +149,8 @@ fn sum_momentum_source(tensor<f32, [32]> partials, mut tensor<f32, [1]> source) 
     }
 }
 
-@ kernel
 @ public
-fn gather_flux_pair<size F>(tensor<f32, [F]> face_flux, f32 output_offset, mut tensor<f32, [14]> diagnostics) → void {
+kernel gather_flux_pair<size F>(tensor<f32, [F]> face_flux, f32 output_offset, mut tensor<f32, [14]> diagnostics) → void {
     for from diagnostics at [slot] thread lane let unused {
         let f32 selected_slot ← slot ↦ f32
         if selected_slot ≡ output_offset {
@@ -165,9 +162,8 @@ fn gather_flux_pair<size F>(tensor<f32, [F]> face_flux, f32 output_offset, mut t
     }
 }
 
-@ kernel
 @ public
-fn gather_source_value(tensor<f32, [1]> source, f32 output_slot, mut tensor<f32, [14]> diagnostics) → void {
+kernel gather_source_value(tensor<f32, [1]> source, f32 output_slot, mut tensor<f32, [14]> diagnostics) → void {
     for from diagnostics at [slot] thread lane let unused {
         let f32 selected_slot ← slot ↦ f32
         if selected_slot ≡ output_slot {
@@ -177,9 +173,8 @@ fn gather_source_value(tensor<f32, [1]> source, f32 output_slot, mut tensor<f32,
 }
 
 # Prepare the left/right metric pairs once for the resident adaptive batch.
-@ kernel
 @ public
-fn prepare_area_pairs<size N, size F>(tensor<f32, [F]> face_area, mut tensor<f32, [N]> area_left, mut tensor<f32, [N]> area_right) → void {
+kernel prepare_area_pairs<size N, size F>(tensor<f32, [F]> face_area, mut tensor<f32, [N]> area_left, mut tensor<f32, [N]> area_right) → void {
     for from area_left at [cell] thread lane let unused {
         area_left[[cell]] ← face_area[[cell]]
         area_right[[cell]] ← face_area[[cell + 1]]
@@ -188,9 +183,8 @@ fn prepare_area_pairs<size N, size F>(tensor<f32, [F]> face_area, mut tensor<f32
 
 # Three positive component sums are reduced on device. The host combines only
 # the three scalars with the case's f64 total volume and flow-through time.
-@ kernel
 @ public
-fn residual_partial_component<size N>(tensor<f32, [N]> cell_volume, tensor<f32, [N]> component_rhs, mut tensor<f32, [32]> partials) → void {
+kernel residual_partial_component<size N>(tensor<f32, [N]> cell_volume, tensor<f32, [N]> component_rhs, mut tensor<f32, [32]> partials) → void {
     for from partials at [block] thread lane let unused {
         let wrapping<u32> block_index ← block ↦ wrapping<u32>
         mut f32 total ← 0.0
@@ -206,9 +200,8 @@ fn residual_partial_component<size N>(tensor<f32, [N]> cell_volume, tensor<f32, 
     }
 }
 
-@ kernel
 @ public
-fn reduce_residual_components(tensor<f32, [32]> mass_partials, tensor<f32, [32]> momentum_partials, tensor<f32, [32]> energy_partials, mut tensor<f32, [3]> totals) → void {
+kernel reduce_residual_components(tensor<f32, [32]> mass_partials, tensor<f32, [32]> momentum_partials, tensor<f32, [32]> energy_partials, mut tensor<f32, [3]> totals) → void {
     let f32 zero ← 0.0
     let f32 one ← 1.0
     for from totals at [component] thread lane let unused {
@@ -230,9 +223,8 @@ fn reduce_residual_components(tensor<f32, [32]> mass_partials, tensor<f32, [32]>
 }
 
 # One-sided outlet observables use the last nozzle-interior conserved state.
-@ kernel
 @ public
-fn outlet_observables<size N, size F>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [F]> face_area, f32 gamma, f32 ambient_pressure, mut tensor<f32, [2]> observables) → void {
+kernel outlet_observables<size N, size F>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [F]> face_area, f32 gamma, f32 ambient_pressure, mut tensor<f32, [2]> observables) → void {
     for from observables at [slot] thread lane let unused {
         let f32 rho ← density[[N - 1]]
         let f32 momentum ← momentum_x[[N - 1]]

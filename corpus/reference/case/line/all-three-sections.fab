@@ -24,7 +24,7 @@ main {
             break
         }
         do {
-            total ← total + ((next coalesce "") ↦ int)
+            total ← total + (next coalesce "" ↦ int)
         }
         catch err {
             warn "skipped: «§»"(next coalesce "")

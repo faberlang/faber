@@ -32,30 +32,19 @@ fn run_probe() → void ⇥ string {
     let list<f32> material ← partial_prepare.material_parameters(model)
     let list<f32> displacement_values ← prepare.probe_values(physical, padded)
     let tensor<f32, [size padded]> u ← displacement_values ↦ tensor<f32, [size padded]>
-    let tensor<f32, [size q_count]> sample_domain ← prepare.zero_values(q_count) ↦ tensor<f32,
-        [size q_count]>
+    let tensor<f32, [size q_count]> sample_domain ← prepare.zero_values(q_count) ↦ tensor<f32, [size q_count]>
     let tensor<f32, [6]> component_domain ← partial_prepare.component_domain()
-    mut tensor<f32, [size q_count, 6]> strain ← prepare.zero_values(6 * q_count) ↦ tensor<f32,
-        [size q_count, 6]>
-    mut tensor<f32, [size q_count, 6]> stress ← prepare.zero_values(6 * q_count) ↦ tensor<f32,
-        [size q_count, 6]>
+    mut tensor<f32, [size q_count, 6]> strain ← prepare.zero_values(6 * q_count) ↦ tensor<f32, [size q_count, 6]>
+    mut tensor<f32, [size q_count, 6]> stress ← prepare.zero_values(6 * q_count) ↦ tensor<f32, [size q_count, 6]>
     mut tensor<f32, [size padded]> raw ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
-    mut tensor<f32, [size padded]> projected ← prepare.zero_values(padded) ↦ tensor<f32,
-        [size padded]>
-    mut tensor<f32, [size q_count]> von_mises ← prepare.zero_values(q_count) ↦ tensor<f32,
-        [size q_count]>
-    mut tensor<f32, [size q_count]> energy ← prepare.zero_values(q_count) ↦ tensor<f32,
-        [size q_count]>
-    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1],
-        material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
-    partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32,
-        cells, material[3], 0, mut raw)
-    partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32,
-        cells, material[3], 1, mut projected)
-    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1],
-        material[2], problem.nx, problem.ny, problem.nz, cells, 1, mut strain, mut stress)
-    partial.partial_recover(strain, stress, physical_samples, material[3], mut von_mises,
-        mut energy)
+    mut tensor<f32, [size padded]> projected ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
+    mut tensor<f32, [size q_count]> von_mises ← prepare.zero_values(q_count) ↦ tensor<f32, [size q_count]>
+    mut tensor<f32, [size q_count]> energy ← prepare.zero_values(q_count) ↦ tensor<f32, [size q_count]>
+    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
+    partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut raw)
+    partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 1, mut projected)
+    partial.partial_samples(sample_domain, component_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 1, mut strain, mut stress)
+    partial.partial_recover(strain, stress, physical_samples, material[3], mut von_mises, mut energy)
     for range 0 ‥ 216 let i {
         let int axis ← i % 3
         let int local_a ← i / 3 % 8
@@ -80,8 +69,7 @@ fn run_probe() → void ⇥ string {
     for range 0 ‥ 9 let sample {
         for range 0 ‥ 8 let local_a {
             for range 0 ‥ 3 let axis {
-                print "gradient,§0,§1,§2,§3"(sample, local_a, axis, gradients[[sample, local_a,
-                    axis]])
+                print "gradient,§0,§1,§2,§3"(sample, local_a, axis, gradients[[sample, local_a, axis]])
             }
         }
     }
@@ -89,11 +77,7 @@ fn run_probe() → void ⇥ string {
         print "action,§0,§1,§2,§3"(dof, u[dof], raw[dof], projected[dof])
     }
     for range 0 ‥ q_count let sample {
-        print "sample,§0,§1,§2,§3,§4,§5,§6,§7,§8,§9,§10,§11,§12,§13,§14"(sample, strain[[sample,
-            0]], strain[[sample, 1]], strain[[sample, 2]], strain[[sample, 3]], strain[[sample, 4]],
-            strain[[sample, 5]], stress[[sample, 0]], stress[[sample, 1]], stress[[sample, 2]],
-            stress[[sample, 3]], stress[[sample, 4]], stress[[sample, 5]], von_mises[sample],
-            energy[sample])
+        print "sample,§0,§1,§2,§3,§4,§5,§6,§7,§8,§9,§10,§11,§12,§13,§14"(sample, strain[[sample, 0]], strain[[sample, 1]], strain[[sample, 2]], strain[[sample, 3]], strain[[sample, 4]], strain[[sample, 5]], stress[[sample, 0]], stress[[sample, 1]], stress[[sample, 2]], stress[[sample, 3]], stress[[sample, 4]], stress[[sample, 5]], von_mises[sample], energy[sample])
     }
 }
 

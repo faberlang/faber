@@ -29,8 +29,6 @@ locale = "en"
 # See also: vector
 # =============================================================================
 
-
-
 # vector × vector → perpendicular vector (width 3 only)
 #
 # WHY: `×` is pinned to the width-3 cross product in Phase 1. `emit_vector_transversum`

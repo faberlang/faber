@@ -37,7 +37,6 @@ caught
 # See also: ↦, list<b8>, tensor
 # =============================================================================
 
-
 # conversio — list<b8> ↦ tensor<E, [shape]> via Be|Le
 #
 # GRAMMAR:

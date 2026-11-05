@@ -31,9 +31,6 @@ locale = "en"
 # See also: ante, …
 # =============================================================================
 
-
-
-
 # usque — inclusive upper bound for range iteration
 #
 # itera ab <initium> usque <finis> <binder> { … }   -- both endpoints included

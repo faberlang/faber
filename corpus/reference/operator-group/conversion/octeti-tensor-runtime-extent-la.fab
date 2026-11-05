@@ -39,7 +39,6 @@ caught
 # See also: ↦, lista<b8>, tensor, magnitudo
 # =============================================================================
 
-
 # conversio — lista<b8> ↦ tensor<E, [N, magnitudo n]> via Be|Le
 #
 # EXPECTED stdout: see octeti-tensor-runtime-extent-la.expected

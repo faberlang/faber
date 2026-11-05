@@ -39,7 +39,6 @@ locale = "en"
 # See also: ↦, ⊥, list<b8>, lista, tensor
 # =============================================================================
 
-
 # conversio — list<b8> fixture → LE decode → lista ↦ tensor<f32, [2, 8]>
 #
 # WHY: GGUF/safetensors (and the parked production readers) meet the static

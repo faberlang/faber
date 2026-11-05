@@ -10,9 +10,8 @@
 # Check error, so identical on `reference`, `cpu` and `metal`. The kernel envelope is
 # a language rule (crates/radix-semantic/src/passes/kernel_requirements.rs), not a
 # device limit, so this is a finding for the design, not a defect to patch around.
-@ kernel
 @ public
-fn blocks(tensor<i64, [4]> x, mut tensor<i64, [4]> y) → void {
+kernel blocks(tensor<i64, [4]> x, mut tensor<i64, [4]> y) → void {
     for from x at [i] thread lane let v {
         mut i64 acc ← v
         acc ← acc / 100000000
@@ -20,9 +19,8 @@ fn blocks(tensor<i64, [4]> x, mut tensor<i64, [4]> y) → void {
     }
 }
 
-@ kernel
 @ public
-fn rng(tensor<u32, [4]> x, mut tensor<u32, [4]> y) → void {
+kernel rng(tensor<u32, [4]> x, mut tensor<u32, [4]> y) → void {
     for from x at [i] thread lane let v {
         mut wrapping<u64> z ← v ↦ wrapping<u64>
         z ← z + 11400714819323198485

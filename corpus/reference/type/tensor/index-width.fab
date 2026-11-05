@@ -30,9 +30,6 @@ locale = "en"
 # See also: tensor, lista, accipe, ponde
 # =============================================================================
 
-
-
-
 # tensor — index vectors accept i64-fit integer widths (DEFER-064)
 # STYLE: lu32 / tf32 sugar — numeric corpus; see docs/design/numeric-type-sugar.md
 #

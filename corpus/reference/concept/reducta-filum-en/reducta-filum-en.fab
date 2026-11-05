@@ -47,65 +47,56 @@ true
 #   the kernel reductions below run: max, min, product, argmax, argmin, count,
 #   any, all over one list.
 
-@ kernel
-fn t_max(tf32[32] a) → f32 {
+kernel t_max(tf32[32] a) → f32 {
     return reduce via max from a at [i] thread lane let s {
         return s
     }
 }
 
-@ kernel
-fn t_min(tf32[32] a) → f32 {
+kernel t_min(tf32[32] a) → f32 {
     return reduce via min from a at [i] thread lane let s {
         return s
     }
 }
 
-@ kernel
-fn t_product(tf32[32] a) → f32 {
+kernel t_product(tf32[32] a) → f32 {
     return reduce via product from a at [i] thread lane let s {
         return s
     }
 }
 
-@ kernel
-fn t_argmax(tf32[32] a) → i32 {
+kernel t_argmax(tf32[32] a) → i32 {
     return reduce via argmax from a at [i] thread lane let s {
         return s
     }
 }
 
-@ kernel
-fn t_argmin(tf32[32] a) → i32 {
+kernel t_argmin(tf32[32] a) → i32 {
     return reduce via argmin from a at [i] thread lane let s {
         return s
     }
 }
 
-@ kernel
-fn t_count(tf32[32] a) → i32 {
+kernel t_count(tf32[32] a) → i32 {
     return reduce via count from a at [i] thread lane let s {
         return s ≻ 2.0
     }
 }
 
-@ kernel
-fn t_any(tf32[32] a) → bool {
+kernel t_any(tf32[32] a) → bool {
     return reduce via any from a at [i] thread lane let s {
         return s ≻ 3.5
     }
 }
 
-@ kernel
-fn t_all(tf32[32] a) → bool {
+kernel t_all(tf32[32] a) → bool {
     return reduce via all from a at [i] thread lane let s {
         return s ≻ 0.5
     }
 }
 
-@ kernel
 @ public
-fn entry(tf32[32] a, mut tensor<f32, [8]> out) → void {
+kernel entry(tf32[32] a, mut tensor<f32, [8]> out) → void {
     out[0] ← t_max(a)
     out[1] ← t_min(a)
     out[2] ← t_product(a)

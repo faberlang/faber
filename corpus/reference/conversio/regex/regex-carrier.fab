@@ -31,7 +31,6 @@ rejected: lookahead
 # See also: ↦, regex, textus, ascii
 # =============================================================================
 
-
 # conversio — regex carrier construction
 #
 # WHY: `↦ regex` is failable. A pattern that does not compile fails the

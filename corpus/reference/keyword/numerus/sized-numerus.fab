@@ -30,9 +30,6 @@ locale = "en"
 # See also: numerus, fractus, instans
 # =============================================================================
 
-
-
-
 # bare numerus/fractus width markers
 #
 # WHY: a bare marker (`i32`, `u64`, `f32`) carries the explicit target width in type position.

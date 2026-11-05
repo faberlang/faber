@@ -31,9 +31,6 @@ locale = "en"
 # See also: tensor, lista, magnitudo
 # =============================================================================
 
-
-
-
 # tensor — v1 intrinsic catalog (forma, accipe, ponde, reple, crea, sectio, materialize, structa, planata)
 #
 # STYLE: numeric/tensor sugar (f32, tf32[2, 3]) — preferred in tensor corpus;

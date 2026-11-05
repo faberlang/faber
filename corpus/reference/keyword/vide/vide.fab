@@ -26,9 +26,6 @@ locale = "en"
 # See also: scribe, mone
 # =============================================================================
 
-
-
-
 # vide diagnostic output
 #
 # vide <expr>  -- emit a vide-style inspection diagnostic (distinct from nota/mone)

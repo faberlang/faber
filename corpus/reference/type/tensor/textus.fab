@@ -27,9 +27,6 @@ alpha
 # See also: tensor, textus
 # =============================================================================
 
-
-
-
 # tensor<textus, [N]> — universal container with non-numeric elements
 #
 # WHY: element type is unrestricted; indexing works uniformly. Arithmetic intrinsics

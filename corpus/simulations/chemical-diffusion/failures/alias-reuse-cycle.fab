@@ -1,15 +1,13 @@
 # Minimal CPU device reproducer for the output/input buffer cycle recorded in GAPS.md.
-@ kernel
 @ public
-fn react(tensor<f32, [4]> old, mut tensor<f32, [4]> stage) → void {
+kernel react(tensor<f32, [4]> old, mut tensor<f32, [4]> stage) → void {
     for from old at [i] thread lane let value {
         stage[[i]] ← value + 1.0
     }
 }
 
-@ kernel
 @ public
-fn finish(tensor<f32, [4]> stage, mut tensor<f32, [4]> old) → void {
+kernel finish(tensor<f32, [4]> stage, mut tensor<f32, [4]> old) → void {
     for from stage at [i] thread lane let value {
         old[[i]] ← value * 2.0
     }

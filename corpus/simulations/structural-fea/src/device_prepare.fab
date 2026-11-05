@@ -17,8 +17,7 @@ fn padded_dofs(int physical) → int {
 
 @ public
 fn element_stiffness(mesh.Mesh model) → tensor<f32, [24, 24]> ⇥ string {
-    let list<f64> stiffness64 ← element.stiffness(model.hx, model.hy, model.hz, model.problem.young,
-        model.problem.poisson)
+    let list<f64> stiffness64 ← element.stiffness(model.hx, model.hy, model.hz, model.problem.young, model.problem.poisson)
     mut list<f32> stiffness32 ← []
     for range 0 ‥ stiffness64.length() let i {
         let f32 value ← stiffness64[i] ↦ f32

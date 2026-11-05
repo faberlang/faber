@@ -29,8 +29,6 @@ locale = "en"
 # See also: vector, matrix
 # =============================================================================
 
-
-
 # vector ⊗ vector → matrix (rank sum)
 #
 # WHY: `⊗` is the outer/Kronecker glyph. Phase 1 registers vector ⊗ vector →

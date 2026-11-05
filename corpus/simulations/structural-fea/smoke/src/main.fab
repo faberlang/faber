@@ -59,7 +59,7 @@ main {
     mut list<f64> diagonal ← [1.0]
     for range 1 ‥ nodes let i {
         stiffness.append(k)
-        diagonal.append((i ≺ nodes - 1) ✓ (2.0 * k) ✗ k)
+        diagonal.append(i ≺ nodes - 1 ✓ 2.0 * k ✗ k)
     }
     # The chain hangs from the fixed first node; only the tip carries the load.
     mut list<f64> u ← []
@@ -67,7 +67,7 @@ main {
     mut list<f64> z ← []
     for range 0 ‥ nodes let i {
         u.append(0.0)
-        let f64 value ← (i ≡ nodes - 1) ✓ load ✗ 0.0
+        let f64 value ← i ≡ nodes - 1 ✓ load ✗ 0.0
         r.append(value)
         z.append(value / diagonal[i])
     }
@@ -80,7 +80,9 @@ main {
     for range 0 ‥ 8 let step {
         # A converged chain (rz = 0) keeps its displacement: the step would
         # divide 0 by 0, so the remaining steps hold the solved state.
-        if rz ≡ 0.0 then continue
+        if rz ≡ 0.0 {
+            continue
+        }
         let list<f64> product ← element_apply(stiffness, direction)
         let f64 alpha ← rz / dot(direction, product)
         for range 0 ‥ nodes let i {

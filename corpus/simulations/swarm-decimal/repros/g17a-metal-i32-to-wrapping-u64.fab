@@ -8,9 +8,8 @@
 # The same conversion from a u32 element (`tensor<u32, [N]>`) runs on Metal, so the signed
 # widening to an unsigned 64-bit word is the unsupported case. The swarm port passes ids and the
 # tick as u32 instead.
-@ kernel
 @ public
-fn k<size N>(tensor<i32, [N]> xs, mut tensor<d64, [N]> o) → void {
+kernel k<size N>(tensor<i32, [N]> xs, mut tensor<d64, [N]> o) → void {
     for from xs at [i] thread lane let x {
         let wrapping<u64> w ← x ↦ wrapping<u64>
         o[[i]] ← (w ↦ d64) * 0.5

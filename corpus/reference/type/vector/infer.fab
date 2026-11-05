@@ -25,8 +25,6 @@ locale = "en"
 # See also: vector, generic, magnitudo
 # =============================================================================
 
-
-
 # vector width inference
 
 fn make<elem, size N>() → vector<elem, _> {

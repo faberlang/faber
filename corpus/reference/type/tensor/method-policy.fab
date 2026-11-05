@@ -34,9 +34,6 @@ locale = "en"
 # See also: tensor, accipe, ponde, lista
 # =============================================================================
 
-
-
-
 # tensor — method policy parity
 #
 # EXPECTED stdout:

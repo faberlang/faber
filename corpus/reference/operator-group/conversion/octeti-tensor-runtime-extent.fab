@@ -38,7 +38,6 @@ caught
 # See also: ↦, list<b8>, tensor, magnitudo
 # =============================================================================
 
-
 # conversio — list<b8> ↦ tensor<E, [N, size n]> via Be|Le
 #
 # GRAMMAR:

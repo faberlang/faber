@@ -36,9 +36,6 @@ true
 # See also: non, est, non est
 # =============================================================================
 
-
-
-
 # unarius — negation, logical not, sign comparisons, and optional presence
 #
 # -<expr>  non <bivalens>  <expr> > 0  <expr> < 0

@@ -30,9 +30,6 @@ t: faber
 # See also: typus, discerne, discretio
 # =============================================================================
 
-
-
-
 # Inline value unions and discerne on discretio
 #
 # typus Valor = numerus ∪ textus models a non-nullable ad-hoc union.

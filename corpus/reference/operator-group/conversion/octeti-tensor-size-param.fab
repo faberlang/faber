@@ -40,7 +40,6 @@ caught
 # See also: ↦, list<b8>, tensor, size
 # =============================================================================
 
-
 # conversio — list<b8> ↦ tensor<E, [N]> via Be|Le
 #
 # GRAMMAR:

@@ -4,6 +4,7 @@ locale = "en"
 # Public typed representation of canonical rocket nozzle cases.
 
 import from "norma:fs" fs
+
 import from "norma:json" codec
 
 @ public
@@ -189,9 +190,7 @@ fn text_field(map<string, value> fields, string key, string path) → string ⇥
 
 fn integer_field(map<string, value> fields, string key, string path) → int ⇥ string {
     let value raw ← required(fields, key, path)
-    if raw is int {
-        return raw ↦ int ⊥ 0
-    }
+    if raw is int then return raw ↦ int ⊥ 0
     if raw is inf {
         throw "CASE001 number_out_of_range: " + path + "." + key
     }
@@ -199,9 +198,9 @@ fn integer_field(map<string, value> fields, string key, string path) → int ⇥
 }
 
 fn finite_float(float number) → bool {
-    let u64 bits ← number ↦ b64 ↦ u64
-    let u64 exponent ← (bits ⇒ 52) ∧ (2047 ∷ u64)
-    return exponent ≢ (2047 ∷ u64)
+    let u64 bits ← (number ↦ b64) ↦ u64
+    let u64 exponent ← bits ⇒ 52 ∧ 2047 ∷ u64
+    return exponent ≢ 2047 ∷ u64
 }
 
 fn numeric_value(value raw, string path) → float ⇥ string {
@@ -266,15 +265,7 @@ fn parse_model(value raw) → CaseModel ⇥ string {
     if pressure_ratio ≺ 1e-3 or pressure_ratio ≥ 1.0 {
         throw "CASE001 ambient_ratio_out_of_range"
     }
-    return CaseModel {
-        flow_model = flow_model,
-        gamma = gamma,
-        Rgas_J_kg_K = gas_constant,
-        stagnation_pressure_Pa = p0,
-        stagnation_temperature_K = t0,
-        ambient_pressure_Pa = pa,
-        ambient_temperature_K = ta
-    }
+    return CaseModel { flow_model = flow_model, gamma = gamma, Rgas_J_kg_K = gas_constant, stagnation_pressure_Pa = p0, stagnation_temperature_K = t0, ambient_pressure_Pa = pa, ambient_temperature_K = ta }
 }
 
 fn parse_contour(value raw) → Contour ⇥ string {
@@ -294,13 +285,7 @@ fn parse_contour(value raw) → Contour ⇥ string {
     }
     let list<ContourNode> nodes ← parse_contour_nodes(raw_nodes)
     validate_contour_shape(nodes, throat_index, declared_area_ratio)
-    return Contour {
-        family = family,
-        interpolation = interpolation,
-        nodes = nodes,
-        throat_node_index = throat_index,
-        exit_area_ratio = declared_area_ratio
-    }
+    return Contour { family = family, interpolation = interpolation, nodes = nodes, throat_node_index = throat_index, exit_area_ratio = declared_area_ratio }
 }
 
 fn parse_contour_nodes(value raw_nodes) → list<ContourNode> ⇥ string {
@@ -335,7 +320,7 @@ fn validate_contour_shape(list<ContourNode> nodes, int throat_index, float decla
     mut float throat_radius ← 0.0
     mut int computed_throat_index ← -1
     mut int throat_count ← 0
-    for range 0‥nodes.length() let node_index {
+    for range 0 ‥ nodes.length() let node_index {
         let ContourNode node ← nodes[node_index]
         if node_index ≡ 0 or node.radius_m ≺ throat_radius {
             throat_radius ← node.radius_m
@@ -357,7 +342,9 @@ fn validate_contour_shape(list<ContourNode> nodes, int throat_index, float decla
     let float radius_ratio ← exit_node.radius_m / throat_radius
     let float actual_area_ratio ← radius_ratio * radius_ratio
     mut float area_ratio_error ← actual_area_ratio - declared_area_ratio
-    if area_ratio_error ≺ 0.0 then area_ratio_error ← -area_ratio_error
+    if area_ratio_error ≺ 0.0 {
+        area_ratio_error ← -area_ratio_error
+    }
     if area_ratio_error ≻ 1e-12 * declared_area_ratio {
         throw "CASE001 exit_area_ratio_mismatch"
     }
@@ -385,13 +372,7 @@ fn parse_mesh(value raw, Contour contour) → Mesh ⇥ string {
         throw "CASE001 ambient_radial_growth_below_one"
     }
     let list<MeshLevel> levels ← parse_mesh_levels(required(fields, "levels", "mesh"))
-    return Mesh {
-        selected_level = selected_level,
-        plume_length_m = plume_length,
-        outer_radius_m = outer_radius,
-        ambient_radial_growth = ambient_growth,
-        levels = levels
-    }
+    return Mesh { selected_level = selected_level, plume_length_m = plume_length, outer_radius_m = outer_radius, ambient_radial_growth = ambient_growth, levels = levels }
 }
 
 fn parse_mesh_levels(value raw_levels) → list<MeshLevel> ⇥ string {
@@ -403,7 +384,7 @@ fn parse_mesh_levels(value raw_levels) → list<MeshLevel> ⇥ string {
         throw "CASE001 invalid_mesh_levels"
     }
     mut list<MeshLevel> levels ← empty
-    for range 0‥3 let index {
+    for range 0 ‥ 3 let index {
         levels.append(parse_mesh_level(level_values[index], index))
     }
     return levels
@@ -434,13 +415,7 @@ fn parse_mesh_level(value raw_level, int index) → MeshLevel ⇥ string {
     if axial ≢ expected_axial or radial ≢ expected_radial or plume_axial ≢ expected_axial or plume_ambient ≢ expected_radial {
         throw "CASE001 invalid_mesh_level_dimensions: mesh.levels." + id
     }
-    return MeshLevel {
-        id = id,
-        internal_axial_cells = axial,
-        internal_radial_cells = radial,
-        plume_axial_cells = plume_axial,
-        plume_ambient_radial_cells = plume_ambient
-    }
+    return MeshLevel { id = id, internal_axial_cells = axial, internal_radial_cells = radial, plume_axial_cells = plume_axial, plume_ambient_radial_cells = plume_ambient }
 }
 
 fn parse_boundary_conditions(value raw) → BoundaryConditions ⇥ string {
@@ -475,14 +450,7 @@ fn parse_boundary_conditions(value raw) → BoundaryConditions ⇥ string {
     require_equal(annulus, "ambient_reservoir_characteristic", "boundary_conditions.plume_upstream_annulus")
     let string far_field ← text_field(fields, "plume_far_field", "boundary_conditions")
     require_equal(far_field, "ambient_characteristic", "boundary_conditions.plume_far_field")
-    return BoundaryConditions {
-        wall = wall,
-        axis = axis,
-        chamber_inlet = chamber,
-        nozzle_exit_interface = NozzleExitInterface { kind = exit_kind },
-        plume_upstream_annulus = annulus,
-        plume_far_field = far_field
-    }
+    return BoundaryConditions { wall = wall, axis = axis, chamber_inlet = chamber, nozzle_exit_interface = NozzleExitInterface { kind = exit_kind }, plume_upstream_annulus = annulus, plume_far_field = far_field }
 }
 
 fn parse_initial_condition(value raw) → InitialCondition ⇥ string {
@@ -504,12 +472,7 @@ fn parse_initial_condition(value raw) → InitialCondition ⇥ string {
     }
     let float ux ← numeric_value(velocity_values[0], "initial_condition.velocity_m_s[0]")
     let float ur ← numeric_value(velocity_values[1], "initial_condition.velocity_m_s[1]")
-    return InitialCondition {
-        kind = kind,
-        pressure_Pa = pressure,
-        temperature_K = temperature,
-        velocity_m_s = [ux, ur]
-    }
+    return InitialCondition { kind = kind, pressure_Pa = pressure, temperature_K = temperature, velocity_m_s = [ux, ur] }
 }
 
 fn parse_numerics(value raw) → Numerics ⇥ string {
@@ -535,14 +498,7 @@ fn parse_numerics(value raw) → Numerics ⇥ string {
     if max_steps ≤ 0 {
         throw "CASE001 nonpositive_max_steps"
     }
-    return Numerics {
-        flux = flux,
-        reconstruction = reconstruction,
-        time_integrator = time_integrator,
-        cfl = cfl,
-        max_retries_per_step = retries,
-        max_steps = max_steps
-    }
+    return Numerics { flux = flux, reconstruction = reconstruction, time_integrator = time_integrator, cfl = cfl, max_retries_per_step = retries, max_steps = max_steps }
 }
 
 fn parse_steady_criterion(value raw) → SteadyCriterion ⇥ string {
@@ -555,12 +511,7 @@ fn parse_steady_criterion(value raw) → SteadyCriterion ⇥ string {
     if residual ≢ 1e-4 or observable_change ≢ 1e-3 or window ≢ 5.0 or endpoint_window ≢ 0.1 {
         throw "CASE001 steady_threshold_mismatch"
     }
-    return SteadyCriterion {
-        residual_ratio_max = residual,
-        observable_relative_change_max = observable_change,
-        window_flow_through_times = window,
-        endpoint_average_flow_through_times = endpoint_window
-    }
+    return SteadyCriterion { residual_ratio_max = residual, observable_relative_change_max = observable_change, window_flow_through_times = window, endpoint_average_flow_through_times = endpoint_window }
 }
 
 fn validate_transient_average(value raw) → void ⇥ string {
@@ -644,13 +595,7 @@ fn parse_time_control(value raw, string intended_regime, value raw_transient) �
     else {
         throw "CASE001 invalid_intended_regime"
     }
-    return TimeControl {
-        stop_policy = stop_policy,
-        max_physical_time_s = horizon,
-        snapshot_interval_s = snapshot_interval,
-        diagnostic_interval_s = diagnostic_interval,
-        steady_criterion = steady
-    }
+    return TimeControl { stop_policy = stop_policy, max_physical_time_s = horizon, snapshot_interval_s = snapshot_interval, diagnostic_interval_s = diagnostic_interval, steady_criterion = steady }
 }
 
 fn parse_case(value document) → Case ⇥ string {
@@ -684,18 +629,5 @@ fn parse_case(value document) → Case ⇥ string {
     if intended_regime ≡ "unsteady" {
         throw "CASE001 unsteady_not_supported"
     }
-    return Case {
-        schema = schema,
-        schema_version = version,
-        case_id = case_id,
-        intended_regime = intended_regime,
-        model = model,
-        contour = contour,
-        mesh = mesh,
-        boundary_conditions = boundaries,
-        initial_condition = initial,
-        numerics = numerics,
-        time_control = time_control,
-        transient_average_is_null = raw_transient is none
-    }
+    return Case { schema = schema, schema_version = version, case_id = case_id, intended_regime = intended_regime, model = model, contour = contour, mesh = mesh, boundary_conditions = boundaries, initial_condition = initial, numerics = numerics, time_control = time_control, transient_average_is_null = raw_transient is none }
 }

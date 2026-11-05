@@ -1,15 +1,12 @@
 +++
 locale = "en"
 +++
-
-@ kernel
-fn minmod_gradient(f32 left, f32 right) → f32 {
+kernel minmod_gradient(f32 left, f32 right) → f32 {
     if left * right ≤ 0.0 then return 0.0
     return left.abs() ≺ right.abs() ✓ left ✗ right
 }
 
-@ kernel
-fn limited_slope(f32 q_left, f32 q, f32 q_right, f32 x_left, f32 x, f32 x_right) → f32 {
+kernel limited_slope(f32 q_left, f32 q, f32 q_right, f32 x_left, f32 x, f32 x_right) → f32 {
     mut f32 left_gradient ← 0.0
     mut f32 right_gradient ← 0.0
     if x ≻ x_left {
@@ -21,15 +18,11 @@ fn limited_slope(f32 q_left, f32 q, f32 q_right, f32 x_left, f32 x, f32 x_right)
     return minmod_gradient(left_gradient, right_gradient)
 }
 
-@ kernel
-fn pressure_from_conserved(f32 density, f32 momentum_x, f32 total_energy, f32 gamma) → f32 {
-    return (gamma - 1.0) * (
-        total_energy - 0.5 * momentum_x * momentum_x / density
-    )
+kernel pressure_from_conserved(f32 density, f32 momentum_x, f32 total_energy, f32 gamma) → f32 {
+    return (gamma - 1.0) * (total_energy - 0.5 * momentum_x * momentum_x / density)
 }
 
-@ kernel
-fn positive_slope_factor(f32 value, f32 slope, f32 face_offset, f32 current_factor) → f32 {
+kernel positive_slope_factor(f32 value, f32 slope, f32 face_offset, f32 current_factor) → f32 {
     let f32 face_value ← value + slope * face_offset
     if face_value ≤ 0.0 {
         let f32 factor ← 0.99 * value / (0.0 - slope * face_offset)
@@ -38,32 +31,14 @@ fn positive_slope_factor(f32 value, f32 slope, f32 face_offset, f32 current_fact
     return current_factor
 }
 
-@ kernel
-fn select_primitive_component(i32 component, f32 density, f32 velocity, f32 pressure) → f32 {
-    if component ≡ 0 {
-        return density
-    }
-    if component ≡ 1 {
-        return velocity
-    }
+kernel select_primitive_component(i32 component, f32 density, f32 velocity, f32 pressure) → f32 {
+    if component ≡ 0 then return density
+    if component ≡ 1 then return velocity
     return pressure
 }
 
-@ kernel
 @ public
-fn reconstruct_component<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> momentum_x,
-    tensor<f32, [N]> total_energy,
-    tensor<f32, [N]> center_x,
-    tensor<f32, [N]> left_face_x,
-    tensor<f32, [N]> right_face_x,
-    f32 gamma,
-    i32 component,
-    i32 side,
-    i32 order,
-    mut tensor<f32, [N]> output
-) → void {
+kernel reconstruct_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [N]> center_x, tensor<f32, [N]> left_face_x, tensor<f32, [N]> right_face_x, f32 gamma, i32 component, i32 side, i32 order, mut tensor<f32, [N]> output) → void {
     # Clamped views make the endpoint neighbor equal to the center. The
     # corresponding zero distance leaves that one-sided gradient at zero.
     let tensor<f32, [N]> density_west ← density.shift([-1]).edge<clamp>()

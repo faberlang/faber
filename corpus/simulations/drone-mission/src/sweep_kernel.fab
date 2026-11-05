@@ -19,31 +19,18 @@
 #
 # Error codes (per flight): 0 ok, 1 pack_collapse, 2 pack_empty, 3 vortex_ring,
 # 4 step_limit. A flight that errs stops; its statistics are not meaningful.
-@ kernel
 @ public
-fn fly_scenarios<size N, size A>(
-    tensor<f32, [N]> payload,
-    tensor<f32, [N]> dist,
-    tensor<i32, [N]> ac,
-    tensor<f32, [A, 16]> prm,
-    tensor<f32, [10, 8]> ph,
-    tensor<f32, [8]> ocv_soc,
-    tensor<f32, [8]> ocv_volts,
-    tensor<f32, [8]> env,
-    mut tensor<i32, [N]> out_ok,
-    mut tensor<i32, [N]> out_err_nom,
-    mut tensor<i32, [N]> out_err_fail,
-    mut tensor<f32, [N]> out_takeoff,
-    mut tensor<f32, [N]> out_max_cur,
-    mut tensor<f32, [N]> out_final_soc,
-    mut tensor<f32, [N]> out_min_fail
-) → void {
+kernel fly_scenarios<size N, size A>(tensor<f32, [N]> payload, tensor<f32, [N]> dist, tensor<i32, [N]> ac, tensor<f32, [A, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> ocv_soc, tensor<f32, [8]> ocv_volts, tensor<f32, [8]> env, mut tensor<i32, [N]> out_ok, mut tensor<i32, [N]> out_err_nom, mut tensor<i32, [N]> out_err_fail, mut tensor<f32, [N]> out_takeoff, mut tensor<f32, [N]> out_max_cur, mut tensor<f32, [N]> out_final_soc, mut tensor<f32, [N]> out_min_fail) → void {
     for from payload at [i] thread lane let pay {
         # The aircraft index is bounded before it addresses prm (the integer envelope);
         # an index past the table still faults on the bounds guard.
         mut i32 a ← ac[[i]]
-        if a ≺ 0 then a ← 0
-        if a ≻ 1000 then a ← 1000
+        if a ≺ 0 {
+            a ← 0
+        }
+        if a ≻ 1000 {
+            a ← 1000
+        }
         let f32 d ← dist[[i]]
         let f32 n_rotors ← prm[[a, 0]]
         let f32 lost ← prm[[a, 1]]
@@ -73,7 +60,7 @@ fn fly_scenarios<size N, size A>(
         mut f32 s_soc ← 0.0
         mut f32 s_minf ← ∞
 
-        for range 0‥2 let flight {
+        for range 0 ‥ 2 let flight {
             mut f32 soc ← env[[2]]
             mut f32 t ← 0.0
             mut f32 alt ← 0.0
@@ -99,13 +86,19 @@ fn fly_scenarios<size N, size A>(
                     let f32 wind ← ph[[p, 6]]
                     let bool final ← q ≤ rate * dts
                     mut f32 dt ← dts
-                    if final then dt ← q / rate
+                    if final {
+                        dt ← q / rate
+                    }
                     let f32 mass ← base_kg + pay * carry
 
                     # Open-circuit voltage: first segment with soc <= s1 (clamped to 0..1).
                     mut f32 sc ← soc
-                    if sc ≺ 0.0 then sc ← 0.0
-                    if sc ≻ 1.0 then sc ← 1.0
+                    if sc ≺ 0.0 {
+                        sc ← 0.0
+                    }
+                    if sc ≻ 1.0 {
+                        sc ← 1.0
+                    }
                     mut f32 cell ← ocv_volts[[7]]
                     mut i32 k ← 0
                     mut i32 seek ← 1
@@ -125,27 +118,29 @@ fn fly_scenarios<size N, size A>(
 
                     # Air density at the step-start altitude.
                     let f32 h_abs ← site_alt + alt
-                    let f32 x ← 1.0 - (0.0065 * h_abs) / 288.15
+                    let f32 x ← 1.0 - 0.0065 * h_abs / 288.15
                     let f32 x2 ← x * x
                     let f32 x4 ← x2 * x2
                     let f32 pr ← 101325.0 * (x4 * x * x.sqrt().sqrt())
-                    let f32 tk ← (temp_c + 273.15) - 0.0065 * (h_abs - site_alt)
+                    let f32 tk ← temp_c + 273.15 - 0.0065 * (h_abs - site_alt)
                     let f32 rho ← pr / (287.05 * tk)
 
                     mut f32 n_act ← n_rotors
-                    if failed then n_act ← n_rotors - lost
+                    if failed {
+                        n_act ← n_rotors - lost
+                    }
                     mut f32 weight ← 0.0
                     mut f32 p_elec ← p_av
                     if ground ≺ 0.5 {
                         weight ← mass * 9.80665
                         let f32 v_air ← vg + wind
-                        let f32 drag ← (0.5 * rho * cda) * (v_air * v_air)
+                        let f32 drag ← 0.5 * rho * cda * (v_air * v_air)
                         let f32 thrust ← (weight * weight + drag * drag).sqrt()
                         let f32 t_r ← thrust / n_act
-                        let f32 vh ← (t_r / ((2.0 * rho) * area)).sqrt()
+                        let f32 vh ← (t_r / (2.0 * rho * area)).sqrt()
                         mut f32 vi ← vh
-                        for range 0‥48 let g {
-                            let f32 f ← (vh * vh) / (v_air * v_air + (vc + vi) * (vc + vi)).sqrt()
+                        for range 0 ‥ 48 let g {
+                            let f32 f ← vh * vh / (v_air * v_air + (vc + vi) * (vc + vi)).sqrt()
                             vi ← 0.5 * (vi + f)
                         }
                         if vc + vi ≤ 0.0 {
@@ -153,7 +148,7 @@ fn fly_scenarios<size N, size A>(
                         }
                         else {
                             let f32 mu ← v_air / v_tip
-                            let f32 p_ind ← n_act * ((t_r * (vc + vi)) / fm)
+                            let f32 p_ind ← n_act * (t_r * (vc + vi) / fm)
                             let f32 p_prof ← n_act * (k_prof * rho * area * (v_tip * v_tip * v_tip) * (1.0 + 4.65 * (mu * mu)))
                             let f32 p_par ← drag * v_air
                             p_elec ← (p_ind + p_prof + p_par) / eta + p_av
@@ -170,12 +165,18 @@ fn fly_scenarios<size N, size A>(
                             if ground ≺ 0.5 {
                                 let f32 kv ← vterm / v_ref
                                 let f32 tmax ← tmax_ref * (kv * kv) * (rho / 1.225)
-                                let f32 margin ← (n_act * tmax) / weight
-                                if steps ≡ 1 then take ← margin
-                                if failed and margin ≺ minf then minf ← margin
+                                let f32 margin ← n_act * tmax / weight
+                                if steps ≡ 1 {
+                                    take ← margin
+                                }
+                                if failed and margin ≺ minf {
+                                    minf ← margin
+                                }
                             }
-                            if cur ≻ curmax then curmax ← cur
-                            let f32 soc_n ← soc - (cur * dt) / (3600.0 * cap_ah)
+                            if cur ≻ curmax {
+                                curmax ← cur
+                            }
+                            let f32 soc_n ← soc - cur * dt / (3600.0 * cap_ah)
                             if soc_n ≤ 0.0 {
                                 err ← 2
                             }
@@ -187,7 +188,9 @@ fn fly_scenarios<size N, size A>(
                                     p ← p + 1
                                     if p ≺ 10 {
                                         q ← ph[[p, 2]]
-                                        if p ≡ 2 or p ≡ 7 then q ← d
+                                        if p ≡ 2 or p ≡ 7 {
+                                            q ← d
+                                        }
                                     }
                                 }
                                 else {
@@ -201,10 +204,18 @@ fn fly_scenarios<size N, size A>(
             # The loop-carried code is rebuilt from constants before it is stored: a store
             # of the carried variable itself is a nucleum_trapping_store (GAPS.md).
             mut i32 code ← 0
-            if err ≡ 1 then code ← 1
-            if err ≡ 2 then code ← 2
-            if err ≡ 3 then code ← 3
-            if err ≡ 4 then code ← 4
+            if err ≡ 1 {
+                code ← 1
+            }
+            if err ≡ 2 {
+                code ← 2
+            }
+            if err ≡ 3 {
+                code ← 3
+            }
+            if err ≡ 4 {
+                code ← 4
+            }
             if flight ≡ 0 {
                 n_ok ← err ≡ 0
                 out_err_nom[[i]] ← code

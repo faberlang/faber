@@ -35,7 +35,9 @@ fn transform_block(list<int> source, list<int> prediction, int block) → list<i
 
 fn reconstruct_block(list<int> prediction, int block, int mapped_qp, int dc, list<int> ac) → list<int> {
     mut list<int> restored_levels ← empty
-    for range 0 ‥ 16 let i { restored_levels.append(0) }
+    for range 0 ‥ 16 let i {
+        restored_levels.append(0)
+    }
     for range 0 ‥ 15 let i {
         restored_levels[AC_ZIGZAG[i]] ← ac[i]
     }
@@ -68,17 +70,23 @@ fn reconstruct(list<int> source, list<int> prediction, int qp) → ChromaStageRe
     for range 0 ‥ 4 let block {
         let list<int> data ← transform_block(source, prediction, block)
         sums.append(data[0])
-        for range 0 ‥ 16 let i { blocks.append(data[i + 1]) }
+        for range 0 ‥ 16 let i {
+            blocks.append(data[i + 1])
+        }
     }
     let list<int> dc_levels ← transform.chroma_dc_quant(sums, qp)
     let list<int> dc_coefficients ← transform.chroma_dc_inverse(dc_levels, qp)
     mut list<list<int>> ac_scans ← empty
     mut list<int> pixels ← empty
-    for range 0 ‥ 64 let i { pixels.append(0) }
+    for range 0 ‥ 64 let i {
+        pixels.append(0)
+    }
 
     for range 0 ‥ 4 let block {
         mut list<int> natural ← empty
-        for range 0 ‥ 16 let i { natural.append(blocks[block * 16 + i]) }
+        for range 0 ‥ 16 let i {
+            natural.append(blocks[block * 16 + i])
+        }
         let list<int> quantized ← transform.quantize4(natural, mapped_qp)
         let list<int> scan ← transform.zigzag4(quantized)
         mut list<int> ac ← empty

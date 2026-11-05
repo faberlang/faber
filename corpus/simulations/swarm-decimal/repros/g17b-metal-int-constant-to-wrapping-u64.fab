@@ -6,9 +6,8 @@
 #      32/64-bit number to f32 or an integer widening
 #
 # A wrapping<u64> constant (`const wrapping<u64> SEEDW = 20261028`) runs on Metal; the port uses it.
-@ kernel
 @ public
-fn k<size N>(tensor<u32, [N]> xs, mut tensor<d64, [N]> o) → void {
+kernel k<size N>(tensor<u32, [N]> xs, mut tensor<d64, [N]> o) → void {
     for from xs at [i] thread lane let x {
         let wrapping<u64> w ← 20261028 ↦ wrapping<u64>
         o[[i]] ← (w ↦ d64) + 0.5

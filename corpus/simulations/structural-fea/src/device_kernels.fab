@@ -1,10 +1,7 @@
 +++
 locale = "en"
 +++
-@ kernel
-fn element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, wrapping<i64> nx_extent,
-    wrapping<i64> ny_extent, wrapping<i64> ex, wrapping<i64> ey, wrapping<i64> ez, wrapping<i64> a,
-    wrapping<i64> axis) → f32 ⇥ string {
+kernel element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, wrapping<i64> nx_extent, wrapping<i64> ny_extent, wrapping<i64> ex, wrapping<i64> ey, wrapping<i64> ez, wrapping<i64> a, wrapping<i64> axis) → f32 ⇥ string {
     let i64 row ← (3 * a + axis) ↦ i64
     mut f32 total ← 0.0
     for range 0 ‥ 8 let b {
@@ -28,10 +25,7 @@ fn element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, wrap
     return total
 }
 
-@ kernel
-fn jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrapping<i64> ny,
-    wrapping<i64> nz, wrapping<i64> ix, wrapping<i64> iy, wrapping<i64> iz,
-    wrapping<i64> axis) → f32 ⇥ string {
+kernel jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrapping<i64> ny, wrapping<i64> nz, wrapping<i64> ix, wrapping<i64> iy, wrapping<i64> iz, wrapping<i64> axis) → f32 ⇥ string {
     let wrapping<i64> zero ← 0 ↦ wrapping<i64>
     mut f32 total ← 0.0
     for range 0 ‥ 8 let a {
@@ -53,10 +47,8 @@ fn jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrapping<i
     return total
 }
 
-@ kernel
 @ public
-fn matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 nz,
-    i32 physical_dofs, i32 projected, mut tensor<f32, [P]> out) → void ⇥ string {
+kernel matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 nz, i32 physical_dofs, i32 projected, mut tensor<f32, [P]> out) → void ⇥ string {
     for from u at [d] thread lane let lane_value {
         let i64 nx64 ← nx
         let i64 ny64 ← ny
@@ -89,9 +81,7 @@ fn matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 nx, i
                     let i64 ey ← iy - oy
                     let i64 ez ← iz - oz
                     if ex ≥ 0 and ex ≺ nx64 and ey ≥ 0 and ey ≺ ny64 and ez ≥ 0 and ez ≺ nz64 {
-                        total ← total + element_row<size P>(u, stiffness, nx_extent ↦ wrapping<i64>,
-                            ny_extent ↦ wrapping<i64>, ex ↦ wrapping<i64>, ey ↦ wrapping<i64>,
-                            ez ↦ wrapping<i64>, a ↦ wrapping<i64>, axis ↦ wrapping<i64>)
+                        total ← total + element_row<size P>(u, stiffness, nx_extent ↦ wrapping<i64>, ny_extent ↦ wrapping<i64>, ex ↦ wrapping<i64>, ey ↦ wrapping<i64>, ez ↦ wrapping<i64>, a ↦ wrapping<i64>, axis ↦ wrapping<i64>)
                     }
                 }
                 out[d] ← total
@@ -100,11 +90,8 @@ fn matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 nx, i
     }
 }
 
-@ kernel
 @ public
-fn initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 nz, i32 physical_dofs,
-    f32 fx, f32 fy, f32 fz, mut tensor<f32, [P]> diagonal, mut tensor<f32, [P]> rhs, mut tensor<f32,
-    [P]> free) → void ⇥ string {
+kernel initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 nz, i32 physical_dofs, f32 fx, f32 fy, f32 fz, mut tensor<f32, [P]> diagonal, mut tensor<f32, [P]> rhs, mut tensor<f32, [P]> free) → void ⇥ string {
     for from diagonal at [d] thread lane let lane_value {
         let i64 nx64 ← nx
         let i64 ny64 ← ny
@@ -133,9 +120,7 @@ fn initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 nz, i
                 free[d] ← 0.0
             }
             else {
-                diagonal[d] ← jacobi_diagonal(stiffness, nx64 ↦ wrapping<i64>, ny64 ↦ wrapping<i64>,
-                    nz64 ↦ wrapping<i64>, ix ↦ wrapping<i64>, iy ↦ wrapping<i64>,
-                    iz ↦ wrapping<i64>, axis ↦ wrapping<i64>)
+                diagonal[d] ← jacobi_diagonal(stiffness, nx64 ↦ wrapping<i64>, ny64 ↦ wrapping<i64>, nz64 ↦ wrapping<i64>, ix ↦ wrapping<i64>, iy ↦ wrapping<i64>, iz ↦ wrapping<i64>, axis ↦ wrapping<i64>)
                 free[d] ← 1.0
                 if ix ≡ nx64 {
                     mut f32 force ← fz
@@ -160,26 +145,22 @@ fn initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 nz, i
     }
 }
 
-@ kernel
 @ public
-fn copy<size D>(tensor<f32, [D]> source, mut tensor<f32, [D]> out) → void {
+kernel copy<size D>(tensor<f32, [D]> source, mut tensor<f32, [D]> out) → void {
     for from source at [i] thread lane let value {
         out[i] ← value
     }
 }
 
-@ kernel
 @ public
-fn clear<size D>(tensor<f32, [D]> domain, mut tensor<f32, [D]> out) → void {
+kernel clear<size D>(tensor<f32, [D]> domain, mut tensor<f32, [D]> out) → void {
     for from domain at [i] thread lane let value {
         out[i] ← 0.0
     }
 }
 
-@ kernel
 @ public
-fn precondition<size D>(tensor<f32, [D]> residual, tensor<f32, [D]> diagonal, tensor<f32, [D]> free,
-    mut tensor<f32, [D]> out) → void {
+kernel precondition<size D>(tensor<f32, [D]> residual, tensor<f32, [D]> diagonal, tensor<f32, [D]> free, mut tensor<f32, [D]> out) → void {
     let f32 zero ← 0.0
     for from residual at [i] thread lane let value {
         if free[i] ≡ zero {
@@ -191,10 +172,8 @@ fn precondition<size D>(tensor<f32, [D]> residual, tensor<f32, [D]> diagonal, te
     }
 }
 
-@ kernel
 @ public
-fn advance<size D>(tensor<f32, [D]> direction, tensor<f32, [D]> product, tensor<f32, [D]> free,
-    f32 alpha, mut tensor<f32, [D]> u, mut tensor<f32, [D]> residual) → void {
+kernel advance<size D>(tensor<f32, [D]> direction, tensor<f32, [D]> product, tensor<f32, [D]> free, f32 alpha, mut tensor<f32, [D]> u, mut tensor<f32, [D]> residual) → void {
     let f32 zero ← 0.0
     for from direction at [i] thread lane let value {
         if free[i] ≢ zero {
@@ -204,10 +183,8 @@ fn advance<size D>(tensor<f32, [D]> direction, tensor<f32, [D]> product, tensor<
     }
 }
 
-@ kernel
 @ public
-fn direction<size D>(tensor<f32, [D]> z, tensor<f32, [D]> free, f32 beta, mut tensor<f32,
-    [D]> p) → void {
+kernel direction<size D>(tensor<f32, [D]> z, tensor<f32, [D]> free, f32 beta, mut tensor<f32, [D]> p) → void {
     let f32 zero ← 0.0
     for from z at [i] thread lane let value {
         if free[i] ≡ zero {
@@ -219,9 +196,8 @@ fn direction<size D>(tensor<f32, [D]> z, tensor<f32, [D]> free, f32 beta, mut te
     }
 }
 
-@ kernel
 @ public
-fn dot<size D>(tensor<f32, [D]> a, tensor<f32, [D]> b, mut tensor<f32, [1]> out) → void {
+kernel dot<size D>(tensor<f32, [D]> a, tensor<f32, [D]> b, mut tensor<f32, [1]> out) → void {
     out[0] ← reduce via sum from a at [i] thread lane let x {
         return x * b[i]
     }
