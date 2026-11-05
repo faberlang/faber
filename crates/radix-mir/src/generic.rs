@@ -47,7 +47,7 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{
     FuncSig, IndexExpr, IndexId, ParamType, Type, TypeId, TypeTable, i64s_from_literal_index,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 
 /// Exact message used when read-only substitution cannot find an existing type or index term.
@@ -845,9 +845,10 @@ pub fn instantiate_existing_generic_type_with_shapes(
 ///
 /// The result and substitution rules are those of
 /// [`instantiate_existing_generic_type_with_shapes`], without a full-table index build per call.
-/// `index` must reflect this table's current contents; it cannot be shared across unrelated tables
-/// or retained across unrecorded mutations. Arena structure stays unchanged, but lookups can
-/// populate the index's resolution memo and the type table's comparison caches.
+/// `index` must have been built from, or only ever used with, this table; it catches up with any
+/// entries appended since its last use but cannot be shared across unrelated tables. Arena
+/// structure stays unchanged, but lookups can populate the index's resolution memo and the type
+/// table's comparison caches.
 ///
 /// # Errors
 /// Returns [`MirGenericError`] at `span` for an unbound type parameter, missing reconstructed
@@ -915,9 +916,10 @@ pub fn instantiate_generic_type_with_shapes(
 /// Mutable instantiation with a reusable, table-specific [`ExistingTypeIndex`].
 ///
 /// Applies the rules of [`instantiate_generic_type_with_shapes`] while sharing lookup work across
-/// a batch. Build `index` from `types` before the batch and grow the semantic table only through
-/// this indexed instantiation path while reusing it. Interned types are recorded in the index and
-/// cached misses are discarded; unrelated mutation or another table requires a fresh index.
+/// a batch. Build `index` from `types` (or start from `ExistingTypeIndex::default()`, which indexes
+/// lazily) and keep it paired with that table for the batch. Interned types are recorded in the
+/// index and cached misses are discarded; types appended by any other means are picked up on the
+/// next lookup, which also discards the resolution memo. Another table requires a fresh index.
 /// Symbolic sizes and structurally retained arithmetic failures are not rejected here.
 ///
 /// # Errors
@@ -954,15 +956,27 @@ pub fn instantiate_generic_type_with_shapes_with_index(
 /// are supported. In particular, interval steps and function generic declaration lists are not
 /// compared. Reuse through this index is not an independent proof of full semantic equality.
 ///
+/// The index follows its table: every lookup first publishes the arena entries appended since the
+/// previous lookup, in arena order, so the buckets always equal those of a fresh [`Self::build`].
+/// One index can therefore serve a whole pass, however the table grows in between; growth that did
+/// not go through the indexed interning path also discards the resolution memo, so a held index
+/// answers exactly as a freshly built one would. The arena is append-only; an index must still stay
+/// paired with its original table.
+///
 /// Interior mutability memoizes both hits and misses through shared references. Indexed mutable
-/// instantiation records new types and drops misses, keeping hits. The index has no arena identity
-/// or version check: callers must keep it paired with its original table and rebuild after any
-/// semantic-table mutation outside that path. It does not index shape terms or own their arena.
+/// instantiation records new types and drops misses, keeping hits. It does not index shape terms
+/// or own their arena.
+#[derive(Default)]
 pub struct ExistingTypeIndex {
     // Preserve all hash collisions and verify candidates against the accompanying table.
     by_fingerprint: RefCell<FxHashMap<u64, Vec<TypeId>>>,
-    // A cached None is valid only until the indexed interning path grows the table.
-    candidate_resolutions: RefCell<FxHashMap<Type, Option<TypeId>>>,
+    // Length of the arena prefix already published to `by_fingerprint`.
+    indexed_len: Cell<usize>,
+    // Candidate to first accepted match. A hit stays valid while the arena only grows through the
+    // indexed interning path, because new entries are appended after every earlier match.
+    resolved: RefCell<FxHashMap<Type, TypeId>>,
+    // Candidates with no supported match. Valid only until the arena grows.
+    missed: RefCell<FxHashSet<Type>>,
 }
 
 impl ExistingTypeIndex {
@@ -970,18 +984,48 @@ impl ExistingTypeIndex {
     ///
     /// Construction scans `types` in arena order without interning nodes. The resulting IDs are
     /// meaningful only with that table; no borrow ties the index's lifetime to the table, so the
-    /// caller must enforce the affinity and mutation rules on [`ExistingTypeIndex`].
+    /// caller must enforce the affinity rule on [`ExistingTypeIndex`].
     #[must_use]
     pub fn build(types: &TypeTable) -> Self {
-        let mut by_fingerprint: FxHashMap<u64, Vec<TypeId>> = FxHashMap::default();
-        for index in 0..types.type_count() {
-            let id = type_id_at(index);
-            let fingerprint = type_fingerprint(types.get(id));
-            by_fingerprint.entry(fingerprint).or_default().push(id);
+        let index = Self::default();
+        index.publish_appended(types);
+        index
+    }
+
+    /// Publish arena entries appended since the last publication, in arena order. Returns whether
+    /// anything was published. A table shorter than the published prefix cannot be this index's
+    /// table; start over rather than answer from foreign IDs.
+    fn publish_appended(&self, types: &TypeTable) -> bool {
+        let end = types.type_count();
+        let mut start = self.indexed_len.get();
+        if end < start {
+            self.by_fingerprint.borrow_mut().clear();
+            self.resolved.borrow_mut().clear();
+            self.missed.borrow_mut().clear();
+            start = 0;
         }
-        Self {
-            by_fingerprint: RefCell::new(by_fingerprint),
-            candidate_resolutions: RefCell::new(FxHashMap::default()),
+        if start == end {
+            return false;
+        }
+        let mut by_fingerprint = self.by_fingerprint.borrow_mut();
+        for index in start..end {
+            let id = type_id_at(index);
+            by_fingerprint
+                .entry(type_fingerprint(types.get(id)))
+                .or_default()
+                .push(id);
+        }
+        self.indexed_len.set(end);
+        true
+    }
+
+    /// Catch up with the table before a lookup. An entry appended outside the indexed interning
+    /// path can be a better bucket match than a memoized scan result, and can turn a memoized
+    /// miss into a hit, so publishing one drops the memo.
+    fn sync(&self, types: &TypeTable) {
+        if self.publish_appended(types) {
+            self.resolved.borrow_mut().clear();
+            self.missed.borrow_mut().clear();
         }
     }
 
@@ -989,8 +1033,12 @@ impl ExistingTypeIndex {
     ///
     /// `None` means no supported match was found, not that semantic equivalence is impossible.
     fn find(&self, types: &TypeTable, candidate: &Type) -> Option<TypeId> {
-        if let Some(&resolution) = self.candidate_resolutions.borrow().get(candidate) {
-            return resolution;
+        self.sync(types);
+        if let Some(&resolution) = self.resolved.borrow().get(candidate) {
+            return Some(resolution);
+        }
+        if self.missed.borrow().contains(candidate) {
+            return None;
         }
         let fingerprint = type_fingerprint(candidate);
         let resolution = self
@@ -1008,9 +1056,11 @@ impl ExistingTypeIndex {
                     type_matches_candidate(types, id, candidate).then_some(id)
                 })
             });
-        self.candidate_resolutions
-            .borrow_mut()
-            .insert(candidate.clone(), resolution);
+        if let Some(id) = resolution {
+            self.resolved.borrow_mut().insert(candidate.clone(), id);
+        } else {
+            self.missed.borrow_mut().insert(candidate.clone());
+        }
         resolution
     }
 
@@ -1018,17 +1068,9 @@ impl ExistingTypeIndex {
     ///
     /// Earlier hits remain valid because this path only appends semantic nodes.
     fn record_intern(&self, types: &TypeTable, candidate: &Type, id: TypeId) {
-        self.candidate_resolutions
-            .borrow_mut()
-            .retain(|_, resolution| resolution.is_some());
-        self.candidate_resolutions
-            .borrow_mut()
-            .insert(candidate.clone(), Some(id));
-        self.by_fingerprint
-            .borrow_mut()
-            .entry(type_fingerprint(types.get(id)))
-            .or_default()
-            .push(id);
+        self.publish_appended(types);
+        self.missed.borrow_mut().clear();
+        self.resolved.borrow_mut().insert(candidate.clone(), id);
     }
 }
 
