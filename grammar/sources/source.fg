@@ -917,6 +917,15 @@ TOML_MARKER ::=
 @status capture-pending
 FABER_MARKER ::=
 
+# driver peels a whole line that is exactly `+++ faber test` before lexing;
+# `test` is reserved on faber sections beside the reserved stream names
+# stdin/stdout/stderr. The test section is compiled and run only by
+# `faber test`; a file whose only Faber section is the tests is a test-only
+# file (its first marker line declares what the file is), which nothing
+# imports and `faber run`/`faber build` refuse or skip
+@status capture-pending
+FABER_TEST_MARKER ::=
+
 # driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before
 # lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded
 # bytes; any other line starting with +++ is an error
@@ -944,20 +953,30 @@ NON_NEWLINE_TOKEN ::=
 NO_NEWLINE ::=
 @rewrite
 
-# File sections. Without markers the whole file is the
-# program. Code before the first marker is the program. Once a marker has
-# appeared, the program needs its own `+++ faber` section. Each section
-# appears at most once, in any order, except that a header is always on line
-# 1. A section runs to the next marker line or the end of the file; there are
-# no closers. Markers are whole physical lines with no lexical context, so a
+# File sections (want; test sections want). Without markers
+# the whole file is the program. Code before the first marker is the program.
+# Once a marker has appeared, at least one Faber section is required: the
+# program's own `+++ faber`, the tests' `+++ faber test`, or both. Each
+# section appears at most once, in any order, except that a header is always
+# on line 1. A section runs to the next marker line or the end of the file;
+# there are no closers. A test section sees its file's program section the
+# way a separate sibling file would: the public items only, in scope by name.
+# Markers are whole physical lines with no lexical context, so a
 # marker-shaped line inside a multi-line string still splits the file
 # (`PARSE052`, one issue per structural error).
 fab_file       := frontmatter program file_section*
                | toml_section? file_section* faber_section file_section*
                | program file_section*
+               | faber_test_section file_section*
+               | toml_section? file_section* faber_section file_section* faber_test_section file_section*
+               | toml_section? file_section* faber_test_section file_section* faber_section file_section*
+               | frontmatter faber_test_section file_section*
+               | program file_section* faber_test_section file_section*
+               | faber_test_section file_section* faber_section file_section*
 frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
 toml_section  := TOML_MARKER NEWLINE TOML_LINES
 faber_section := FABER_MARKER NEWLINE program
+faber_test_section := FABER_TEST_MARKER NEWLINE statement*
 file_section  := stream_section
 stream_section := STREAM_MARKER NEWLINE STREAM_LINES
 program       := regio_decl? statement*
