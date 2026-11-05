@@ -186,16 +186,24 @@ python3 corpus/acceptance/fusion-containment/run_partitions.py \
 ```
 
 `--device reference` is the plain sequential oracle route. The CPU and Metal
-device routes need the released Faber binary: `crates/faber/src/package/device/`
-is excluded from the open-source export. The installed Faber 1.17.0 executable
-reported the Metal and CUDA device paths, and the reference, CPU and Metal
-fixture runs passed. CUDA was not run on an NVIDIA host and is not claimed for
-this example. This checkout does not contain a 1.18.0 released archive, so the
-retained route receipt verifies the installed 1.17.0 executable only.
+device routes run from the build in this repository: the `cargo build -p faber`
+above produces the `target/debug/faber` that serves them, and timed runs use
+the release build (`cargo build -p faber --release`, then
+`target/release/faber ...`). All three fixture routes were verified with that
+in-repo build of this tree (2026-11-05 simulation lane, worktree compiler at
+the frozen base). CUDA was not run on an NVIDIA host and is not claimed for
+this example. The older instruction that device routes "need the released
+Faber binary" described the October pre-reorg state, when the device seam was
+excluded from the open-source export; it is history, not instruction, and the
+retained route receipt verifies that historical installed 1.17.0 executable
+only.
 
 The single timing table below reports end-to-end process wall time, not kernel
-time or a portable performance claim. The first three rows use the released 1.17.0 executable and the 256-particle
-fixture. The partition-driver rows use the in-tree debug executable and the
+time or a portable performance claim. The first three rows are the retained
+2026-10-30 measurements made with the then-released 1.17.0 executable on the
+256-particle fixture — historical evidence, kept as captured; the current
+in-repo build serves all three routes. The partition-driver rows use the
+in-tree debug executable and the
 same `magna.fab` source with 1,024 particles: they all produced wall-bin counts
 `[142, 387, 334, 13, 148]` and matched the sampled binary64 oracle. The
 partition driver retained stdout, stderr, stats and a hash-bound receipt.
