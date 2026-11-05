@@ -34,7 +34,7 @@ use radix_hir::{
     HirScribeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::Symbol;
-use radix_types::BitsWidth;
+use radix_types::{BitsWidth, Primitive, Type};
 
 impl Emitter<'_> {
     /// Append an effect-position block at one additional indentation level.
@@ -579,6 +579,19 @@ impl Emitter<'_> {
         let Some(ty) = catch.binding_ty else {
             return Err(unsupported("catch binding without a resolved type"));
         };
+        // An unpinned payload (the analysis's ignotum) has no C carrier to
+        // declare. Leave the name out of the locals: a handler that reads it
+        // refuses by name, and a handler that only runs on the fault — the
+        // loop-continue shape — needs nothing.
+        {
+            let mut raw = self.types.peel_access_marker(ty).1;
+            while let Type::Alias(_, inner) = self.types.get(raw) {
+                raw = *inner;
+            }
+            if matches!(self.types.get(raw), Type::Primitive(Primitive::Ignotum)) {
+                return Ok(());
+            }
+        }
         let class = classify(self.types, ty)?;
         self.need_class(class);
         let c_type = self.c_type(class)?;
