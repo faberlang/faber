@@ -53,4 +53,3 @@ fn trapped_variant_arms_bind_applied_payload_witnesses() {
         "unknown_method",
     );
 }
-

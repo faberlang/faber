@@ -2121,9 +2121,9 @@ pub fn compile_package_metal_text(
                             .functions
                             .iter()
                             .find(|function| {
-                                function.name.is_some_and(|name| {
-                                    lowered.interner.resolve(name) == shape
-                                })
+                                function
+                                    .name
+                                    .is_some_and(|name| lowered.interner.resolve(name) == shape)
                             })
                             .and_then(|function| {
                                 lowered

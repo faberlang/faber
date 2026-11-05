@@ -1543,7 +1543,10 @@ fn octeti_unify_exemplum_mir_validates() {
 
 #[test]
 fn validates_valor_array_carrier_aggregate() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/conversio/valor/valor-tensor.fab");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/conversio/valor/valor-tensor.fab"
+    );
     let source = std::fs::read_to_string(path).expect("read valor tensor exemplum");
     let unit = analyze(&source);
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())

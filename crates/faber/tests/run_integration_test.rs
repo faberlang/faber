@@ -3839,7 +3839,10 @@ fn run_cpu_device_matmul_kernels_match_the_reference() {
 fn run_cpu_device_caught_kernel_errors_match_the_reference() {
     for mode in ["1", "2"] {
         assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-throw", &["9", "6", mode]);
-        assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-get-set", &["7", "5", mode]);
+        assert_cpu_device_matches_reference(
+            "corpus/acceptance/c4-kernel-get-set",
+            &["7", "5", mode],
+        );
     }
     for mode in ["5", "6"] {
         assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-throw", &["9", "6", mode]);

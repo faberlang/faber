@@ -41,4 +41,3 @@ fn tensor_family_conversio_tensor_to_vector_runs() {
     );
     assert_eq!(ok(&body), ["2.0"]);
 }
-

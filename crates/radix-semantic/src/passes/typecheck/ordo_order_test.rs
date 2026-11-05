@@ -5,7 +5,7 @@
 //! comparison's left operand so lowering converts both operands to those
 //! integers. Different enum definitions keep the ordinary mismatch path.
 
-use crate::test_support::{analyze_ok_la};
+use crate::test_support::analyze_ok_la;
 
 const STATUS: &str = "ordo Status { pendens = 10, actum, finitum = -3, deletum }\n";
 
@@ -24,4 +24,3 @@ fn ordo_order_compare_typechecks() {
     let values: Vec<i64> = rows.iter().map(|(_, value)| *value).collect();
     assert_eq!(values, vec![10, 11, -3, -2]);
 }
-

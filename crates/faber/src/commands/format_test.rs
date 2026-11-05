@@ -271,7 +271,8 @@ fn format_canonical_pipeline_preserves_and_reparses_comment_fixture() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create scratch");
     let path = dir.join("comment.fab");
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\n# lead comment\n\nmain {\n  print \"ok\"\n}\n";
+    let source =
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n# lead comment\n\nmain {\n  print \"ok\"\n}\n";
     fs::write(&path, source).expect("write");
     let formatted = canonical_cli_pipeline(&path);
     let session = format_session(&path, None, source).expect("session");

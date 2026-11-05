@@ -99,4 +99,3 @@ fn const_binding_accepts_non_mutating_method_call() {
         "incipit {\n sit Contador k ← Contador { n = 1 }\n nota k.lege()\n}\n",
     ));
 }
-

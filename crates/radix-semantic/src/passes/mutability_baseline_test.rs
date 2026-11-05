@@ -6,7 +6,7 @@
 //! immutable binding is a reassignment-class error, so the old shallow-const
 //! pin now asserts the rejection.
 
-use crate::test_support::{analyze_ok_la};
+use crate::test_support::analyze_ok_la;
 
 #[test]
 fn baseline_alias_on_bind_is_legal() {

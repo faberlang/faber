@@ -240,4 +240,3 @@ fn a_caller_waits_for_the_local_site_inside_its_callee() {
         .collect();
     assert_eq!(names, ["k", "SUMMA"]);
 }
-

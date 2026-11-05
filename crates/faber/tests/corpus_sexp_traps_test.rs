@@ -145,7 +145,10 @@ fn corpus_sexp_eager_build_rejects_runtime_trap() {
     let rows = records(&output);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let row = &rows[0];
-    assert_eq!(row["case"], "corpus/existing-home/tabula/reads-map.fab", "{row}");
+    assert_eq!(
+        row["case"], "corpus/existing-home/tabula/reads-map.fab",
+        "{row}"
+    );
     assert_eq!(row["status"], "fail", "{row}");
     assert_eq!(row["phase"], "build", "{row}");
     let reason = row["reason"].as_str().expect("build failure reason");

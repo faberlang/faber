@@ -31,4 +31,3 @@ fn integer_potentia_runner_handles_negative_base_and_zero_exponent() {
         Err(RunSourceError::Stepper(errors)) => panic!("fixture runner errors: {errors:?}"),
     }
 }
-

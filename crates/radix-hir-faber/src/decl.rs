@@ -544,7 +544,12 @@ impl super::FaberCodegen<'_> {
     /// run carries a comment (`write_member_trivia` owns its blank lines) or the
     /// author wrote none. Callers pass `follows_member` false for the first
     /// member so no blank line follows an opening brace.
-    fn write_authored_member_blank_line(&self, def_id: DefId, follows_member: bool, writer: &mut CodeWriter) {
+    fn write_authored_member_blank_line(
+        &self,
+        def_id: DefId,
+        follows_member: bool,
+        writer: &mut CodeWriter,
+    ) {
         if follows_member
             && self.trivia.for_def(def_id).is_none()
             && self.trivia.has_blank_line_before_def(def_id)

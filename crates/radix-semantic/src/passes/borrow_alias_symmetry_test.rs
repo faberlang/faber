@@ -126,4 +126,3 @@ fn write_to_the_source_while_a_deep_alias_is_mutably_borrowed_is_rejected() {
 // =============================================================================
 // A shared view borrow on an alias is not an alias conflict
 // =============================================================================
-

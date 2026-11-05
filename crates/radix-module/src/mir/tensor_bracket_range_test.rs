@@ -62,4 +62,3 @@ fn vector_bracket_range_step_slice_runs() {
     );
     assert_eq!(ok(&body), ["1.0", "3.0"]);
 }
-

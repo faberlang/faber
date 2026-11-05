@@ -23,4 +23,3 @@ fn text_get_infers_optional_textus() {
         unit.types.get(tys[1])
     );
 }
-

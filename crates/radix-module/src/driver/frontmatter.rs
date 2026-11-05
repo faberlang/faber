@@ -340,14 +340,13 @@ impl FrontmatterError {
                 format!("section formats are toml, faber, text, json, jsonl and base64; {STRING_HINT}")
             }
             Self::UnknownName { .. } => {
-                "stream sections are named stdin, stdout or stderr; toml takes no name, and faber takes only test".to_owned()
+                "stream sections are named stdin, stdout or stderr; toml takes no name, and faber takes only test"
+                    .to_owned()
             }
-            Self::DuplicateSection { .. } => format!(
-                "each section may appear once; merge or remove the repeat; {STRING_HINT}"
-            ),
-            Self::TomlNotFirstLine { .. } => format!(
-                "move the +++ toml header to line 1; {STRING_HINT}"
-            ),
+            Self::DuplicateSection { .. } => {
+                format!("each section may appear once; merge or remove the repeat; {STRING_HINT}")
+            }
+            Self::TomlNotFirstLine { .. } => format!("move the +++ toml header to line 1; {STRING_HINT}"),
             Self::MarkerInsideLegacyHeader { .. } => {
                 "close the bare +++ header before starting another section".to_owned()
             }
@@ -355,7 +354,8 @@ impl FrontmatterError {
                 "start the program with +++ faber; a bare +++ closes only a bare +++ header".to_owned()
             }
             Self::MissingProgram => {
-                "once a file has section markers, introduce the program with +++ faber or the tests with +++ faber test".to_owned()
+                "once a file has section markers, introduce the program with +++ faber or the tests with +++ faber test"
+                    .to_owned()
             }
             Self::EmptyProgram { .. } => "add Faber source to the program section".to_owned(),
             Self::EmptyTest { .. } => "add Faber test source to the test section".to_owned(),
@@ -391,7 +391,9 @@ impl std::fmt::Display for FrontmatterError {
             Self::TomlClosedByBareMarker { line } => {
                 write!(f, "line {line}: a bare +++ cannot close a +++ toml header")
             }
-            Self::MissingProgram => f.write_str("the file has section markers but no +++ faber program or test section"),
+            Self::MissingProgram => {
+                f.write_str("the file has section markers but no +++ faber program or test section")
+            }
             Self::EmptyProgram { line } => write!(f, "line {line}: the program section is empty"),
             Self::EmptyTest { line } => write!(f, "line {line}: the test section is empty"),
             Self::Base64HashMissing { line, .. } => write!(f, "line {line}: base64 section has no sha256 digest"),
@@ -549,14 +551,7 @@ struct SectionCollector<'a> {
 
 impl<'a> SectionCollector<'a> {
     const fn new(source: &'a str) -> Self {
-        Self {
-            source,
-            frontmatter_text: None,
-            program: None,
-            test: None,
-            sections: Vec::new(),
-            warnings: Vec::new(),
-        }
+        Self { source, frontmatter_text: None, program: None, test: None, sections: Vec::new(), warnings: Vec::new() }
     }
 
     /// Consume the line-1 bare pair, record its header and program, and return the markers after it.
@@ -609,13 +604,8 @@ impl<'a> SectionCollector<'a> {
         if self.source[marker.after_line..end].trim().is_empty() {
             return Err(FrontmatterError::EmptyTest { line: marker.line });
         }
-        let byte_offset =
-            u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
-        self.test = Some(TestSection {
-            content: &self.source[marker.after_line..end],
-            byte_offset,
-            line: marker.line,
-        });
+        let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
+        self.test = Some(TestSection { content: &self.source[marker.after_line..end], byte_offset, line: marker.line });
         Ok(())
     }
 

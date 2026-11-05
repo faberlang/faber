@@ -9,4 +9,3 @@
 // --- bridges: vector<T, size N> ↦ vector<U, size N> ----------------------------------
 
 // --- bounded lista<T, magnitudo N> ↦ vector<T, size N> (non-literal) ----------------------
-

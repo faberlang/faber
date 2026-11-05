@@ -74,4 +74,3 @@ fn computed_negative_step_traps_at_run_time() {
     assert!(host.stdout_lines.is_empty());
     assert!(host.last_abort.is_some());
 }
-

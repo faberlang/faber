@@ -82,4 +82,3 @@ fn projected_decimal_beside_a_huge_integer_does_not_trap() {
         ["verum", "falsum"]
     );
 }
-

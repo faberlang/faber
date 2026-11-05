@@ -95,4 +95,3 @@ fn decimal_modes_round_ties_negatives_and_fractions() {
         ]
     );
 }
-

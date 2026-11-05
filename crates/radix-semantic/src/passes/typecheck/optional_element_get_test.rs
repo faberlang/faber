@@ -10,9 +10,7 @@
 //! Fixtures use the latin spellings (the unit-test harness has no en pack).
 
 use crate::Primitive;
-use crate::test_support::{
-    analyze_ok_la, analyze_source_la,     entry_local_tys,
-};
+use crate::test_support::{analyze_ok_la, analyze_source_la, entry_local_tys};
 
 const ISSUE: &str = "optional_into_plain_cell";
 

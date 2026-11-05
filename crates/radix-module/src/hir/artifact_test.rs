@@ -617,7 +617,8 @@ fn insere_local_static_loads() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/operator-group/insere/insere-local.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/operator-group/insere/insere-local.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("insere-local fixture reads");
     let session = Session::new(
@@ -647,7 +648,8 @@ fn finite_nan_scalar_round_trips() {
     use radix_hir::{HirExpression, HirOwnerRef, HirStatement};
     use std::collections::HashSet;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/conversio/finite/finite-nan.fab");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/conversio/finite/finite-nan.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("finite-nan fixture reads");
     let session = Session::new(
@@ -715,7 +717,8 @@ fn serve_typed_round_trips() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/annotation/ad/serve-typed.fab");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/annotation/ad/serve-typed.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("serve-typed fixture reads");
     let session = Session::new(

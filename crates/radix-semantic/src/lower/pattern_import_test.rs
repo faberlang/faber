@@ -14,8 +14,7 @@ use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceStructExport, InterfaceStructField,
     InterfaceTypeSnapshot,
 };
-use crate::test_support::{
-    analyze_source_with_import_contract, };
+use crate::test_support::analyze_source_with_import_contract;
 
 /// Producer-shaped file interface: a public genus with one field exports as a
 /// `Struct`, exactly as the CLI export assembly records `genus Circle` today.
@@ -126,4 +125,3 @@ functio area(geo.Circle ∪ nihil u) → numerus {
         "expected unknown_variant, got: {diagnostics:?}"
     );
 }
-

@@ -1263,7 +1263,11 @@ main {}
         "no CPU or CUDA refusal row exists to narrow f64"
     );
     for report in &kernel.target_reports {
-        assert!(!report.admitted, "{:?}: {:?}", report.target, report.failures);
+        assert!(
+            !report.admitted,
+            "{:?}: {:?}",
+            report.target, report.failures
+        );
         // The refusal names the width by name; nothing else is refused.
         for failure in &report.failures {
             assert!(

@@ -333,8 +333,7 @@ fn test_sections_are_unique_and_must_not_be_empty() {
 #[test]
 fn a_stream_section_satisfies_the_faber_section_rule_with_a_test() {
     // A test section alone satisfies "at least one Faber section" beside stream sections.
-    let split = split_frontmatter("+++ faber test\nt {}\n\n+++ text stdout\nout\n")
-        .expect("test plus stream");
+    let split = split_frontmatter("+++ faber test\nt {}\n\n+++ text stdout\nout\n").expect("test plus stream");
     assert!(split.is_test_only());
     assert_eq!(split.sections[0].content, "out\n");
 }
@@ -364,8 +363,7 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
     assert!(split.body.contains("fn cents"));
 
     // 2. Code first, no header: the program runs to the first marker.
-    let split = split_frontmatter("main {\n    print 2 + 2\n}\n\n+++ text stdout\n4\n")
-        .expect("example 2 splits");
+    let split = split_frontmatter("main {\n    print 2 + 2\n}\n\n+++ text stdout\n4\n").expect("example 2 splits");
     assert_eq!(split.body, "main {\n    print 2 + 2\n}\n\n");
     assert!(split.test.is_none());
     assert_eq!(split.sections[0].content, "4\n");
@@ -393,7 +391,10 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
     )
     .expect("example 5 splits");
     assert!(split.body.contains("fn double"));
-    assert_eq!(split.test.expect("example 5 has tests").content, "test \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n");
+    assert_eq!(
+        split.test.expect("example 5 has tests").content,
+        "test \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n"
+    );
     assert!(!split.is_test_only());
 
     // 6. A test-only file.
@@ -450,10 +451,8 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
 
     // 12. A documented limit of the whitespace rule: the trailing blank stdin
     // line is normalized away, so the fed stream has two lines, not three.
-    let split = split_frontmatter(
-        "+++ text stdin\nfirst\nsecond\n\n+++ faber\nmain { … counts lines read … }\n",
-    )
-    .expect("example 12 splits");
+    let split = split_frontmatter("+++ text stdin\nfirst\nsecond\n\n+++ faber\nmain { … counts lines read … }\n")
+        .expect("example 12 splits");
     let fed = super::normalize_section_text(split.sections[0].content);
     assert_eq!(fed, "first\nsecond");
 }

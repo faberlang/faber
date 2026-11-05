@@ -1345,7 +1345,9 @@ fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, Stri
         if source.starts_with("+++ ") {
             return Ok(format!("+++ toml\nlocale = \"{locale}\"\n\n{source}"));
         }
-        return Ok(format!("+++ toml\nlocale = \"{locale}\"\n\n+++ faber\n{source}"));
+        return Ok(format!(
+            "+++ toml\nlocale = \"{locale}\"\n\n+++ faber\n{source}"
+        ));
     };
 
     let mut updated = String::with_capacity(frontmatter.len());
