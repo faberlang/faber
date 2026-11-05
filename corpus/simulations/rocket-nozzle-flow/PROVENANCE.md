@@ -14,12 +14,15 @@
   measurements. The copy exists so the public smoke does not depend on the
   unexported `corpus/acceptance/` tree; it must stay byte-identical to the checked
   case.
-- `smoke/` is new with this inventory entry: a small route smoke that runs
-  the package's own loader, geometry builder and host solver through the
+- `smoke/` is the suite-served route smoke (the `a2-flood` pattern). It runs
+  the package's own loader, geometry builder and device solver through the
   manifest-declared template base (`[paths.templates] q1d = "../src"`), so no
-  solver source is duplicated. the stdout section of `smoke/src/main.fab` is the real
-  reference-route output of the 24-step run; the CPU device route prints the
-  same bytes because all smoke work is host binary64 computation.
+  solver source is duplicated. The stdout section of `smoke/src/main.fab` is
+  the real reference-route output of its slice — the p89 case at the
+  authored `coarse` mesh level (64 axial cells), four accepted SSP-RK2
+  steps, quantized to integers for route robustness. The reference and
+  multicore CPU routes were verified to print the same bytes; the smoke
+  makes no Metal-route equality claim.
 - The public adaptive q1D device entry is implemented, and the canonical p89
   Metal run is in progress. The README records that status and the remaining
   refinement and multidimensional stages. No completed steady/horizon result,
