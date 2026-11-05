@@ -1,37 +1,78 @@
 +++ text stdout
-fusion fixture workload checksum 258.2
+summary,0,256,1000,36.0,96.0,84.0,2.0,38.0,0.0000030398369,99007.0
+sample,0,2.0,179.0,1.2141185,-2.3306015,0.95000064,-0.4840778,0.27930322,0.2592837,0.00000017881393
+sample,36,2.0,414.0,-1.1542609,-2.6234274,0.9924285,-0.12984793,0.34470657,0.21732381,0.0
+sample,72,4.0,58.0,3.7074468,-0.47233596,-0.68313015,0.38881606,-0.19342397,0.2373465,0.00000023841858
+sample,109,1.0,412.0,0.10014627,3.463651,0.8939118,-0.19856158,-0.12073177,0.3398754,0.0000014901161
+sample,145,2.0,592.0,-1.2892321,-1.657634,0.43652403,0.30400535,-0.12026626,-0.106457755,0.0000009536743
+sample,182,1.0,846.0,-1.3626182,-3.1886363,0.8865361,-0.09141796,0.20242961,0.16413243,0.0000009536743
+sample,218,0.0,1000.0,2.0900958,-2.1085377,0.5826975,-0.01553016,-0.065266185,-0.22971451,0.00000059604645
+sample,255,1.0,9.0,3.9976134,0.13139144,0.05988787,0.30972242,0.2867556,0.1833587,0.00000023841858
 
 +++ faber
-# Route smoke for the fusion fixture's command-line workload. The checked
-# argument fixture supplies particle count, batch count, and starting ID.
-import from "norma:fs" fs
+# Route smoke for the fusion-containment simulation member: the checked
+# 256-particle fixture workload (`fixtures/magna-256.args` = `256 1 0`) run
+# through the package's own solver modules over the manifest template base, so
+# the suite case, the route smokes and a plain `faber run` all execute the same
+# checked `orbita.integra` kernel and the checked reduction kernels that
+# produced `fixtures/magna-256.expected`. The driver below is magna.fab's
+# launch graph with the fixture operands in place of the CLI arguments.
+#
+#   faber run --device reference corpus/simulations/fusion-containment/smoke
+#   faber run --device cpu --threads 2 corpus/simulations/fusion-containment/smoke
+#   faber run --device metal corpus/simulations/fusion-containment/smoke
 
-@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
-    output ⇇ input * factor
+importa ex "§fusion/orbita" orbita
+importa ex "§fusion/magna" magna
+
+# Campus toroidicus praescriptus: campus in magna.fab (casus 1).
+functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
+    itera ab 0 ‥ 33 sit i {
+        sit f64 r ← 2.0 + (i ↦ f64) / 16.0
+        itera ab 0 ‥ 33 sit j {
+            sit f64 z ← -1.0 + (j ↦ f64) / 16.0
+            tabula[[i, j, 0]] ← -0.3 * z / r ↦ f32
+            tabula[[i, j, 1]] ← 3.0 / r ↦ f32
+            tabula[[i, j, 2]] ← 0.3 * (r - 3.0) / r ↦ f32
+        }
+    }
 }
 
-fn checksum(tf32[4] values) → f32 {
-    let f32 zero ← 0.0
-    mut f32 total ← 0.0
-    for range 0 ‥ 4 let i {
-        total ← total + values[[i]] coalesce zero * ((i + 1) ↦ f32)
+incipit {
+    fixum magnitudo N ← 256
+    varia tensor<f32, [33, 33, 3]> tabula ← tf32[33, 33, 3] {}
+    campus(varia tabula)
+    sit tensor<f32, [magnitudo N]> dominium ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N, 6]> initia ← tf32[magnitudo N, 6] {}
+    varia tensor<f32, [magnitudo N]> muri ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> gradus_ultimi ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> loca_x ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> loca_y ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> loca_z ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> velocitates_x ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> velocitates_y ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> velocitates_z ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> errores_energiae ← tf32[magnitudo N] {}
+    varia tensor<f32, [1]> summa ← tf32[1] {}
+    magna.semina(0 ↦ i32, varia initia)
+    orbita.integra(dominium, initia, tabula, 1000, 0.05, 0, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores_energiae)
+    magna.census(muri, -0.5, 0.5, varia summa)
+    sit f32 m0 ← summa[0]
+    magna.census(muri, 0.5, 1.5, varia summa)
+    sit f32 m1 ← summa[0]
+    magna.census(muri, 1.5, 2.5, varia summa)
+    sit f32 m2 ← summa[0]
+    magna.census(muri, 2.5, 3.5, varia summa)
+    sit f32 m3 ← summa[0]
+    magna.census(muri, 3.5, 4.5, varia summa)
+    sit f32 m4 ← summa[0]
+    magna.error_maximus(errores_energiae, varia summa)
+    sit f32 error ← summa[0]
+    magna.gradus_totales(gradus_ultimi, varia summa)
+    sit f32 gradus ← summa[0]
+    nota "summary,§,§,1000,§,§,§,§,§,§,§"(0, N, m0, m1, m2, m3, m4, error, gradus)
+    itera ab 0 ‥ 8 sit q {
+        sit numerus i ← q * (N - 1) / 7
+        nota "sample,§,§,§,§,§,§,§,§,§,§"(i, muri[[i]], gradus_ultimi[[i]], loca_x[[i]], loca_y[[i]], loca_z[[i]], velocitates_x[[i]], velocitates_y[[i]], velocitates_z[[i]], errores_energiae[[i]])
     }
-    return total
-}
-
-main {
-    let string fixture ← fs.read_file("corpus/simulations/fusion-containment/fixtures/magna-256.args") ⊥ ""
-    let list<string> values ← fixture.trim().split(" ")
-    if values.length() ≢ 3 {
-        panic "invalid magna-256.args fixture"
-    }
-    let int particles ← values[0] ↦ int
-    let int batches ← values[1] ↦ int
-    let int offset ← values[2] ↦ int
-    let list<f32> data ← [particles ↦ f32, batches ↦ f32, offset ↦ f32, 0.05]
-    let tf32[4] input ← data ↦ tensor<f32, [4]>
-    mut tf32[4] output ← tf32[4] {}
-    scale_into(input, 1.0, mut output)
-    print "fusion fixture workload checksum §"(checksum(output))
 }

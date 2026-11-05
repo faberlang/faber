@@ -110,6 +110,26 @@ self-checks against the 256-particle fixture numbers). These are same-host
 ratios under the measurement rules of `performance/README.md`; they are
 not a general language-performance score.
 
+## Reference baselines and harnesses (`reference/`)
+
+The sim tree carries its own Python-family reference under
+[`reference/`](reference/): `orbit_baseline.py` implements the same
+simulation process as `src/{magna,orbita}.fab` twice — a vectorized NumPy
+path (masked stepping over the alive population) and a Numba `@njit` path
+(one lane per particle, `prange`, a `--single` serial mode,
+`error_model='numpy'`) — in binary32 with the Faber kernel's operand order.
+`compare_baseline.py` states and checks the agreement tolerance against any
+Faber transcript (wall-class counts exact, per-sample steps within one,
+totals within 10⁻⁶ relative, positions 5×10⁻⁴ absolute at equal steps,
+energy drift 10⁻⁴ absolute; the documented FMA wall-boundary flips are
+reported, never gated away). `bench_routes.py` times the same workload
+across routes in fresh interleaved processes (warmup discarded, medians with
+p10/p90, environment recorded) and refuses to write its output inside the
+repository: run outcomes and timing tables are report material, never
+commits. The baseline agrees with the fixture transcript at 256 particles
+and with the Metal and rust routes at 1,048,576 inside that tolerance; the
+retained 2026-11-04 receipts above remain the historical record.
+
 ## Published equilibrium field probe
 
 [`src/campus_publicus.fab`](src/campus_publicus.fab) reads the vendored
@@ -166,16 +186,24 @@ python3 corpus/acceptance/fusion-containment/run_partitions.py \
 ```
 
 `--device reference` is the plain sequential oracle route. The CPU and Metal
-device routes need the released Faber binary: `crates/faber/src/package/device/`
-is excluded from the open-source export. The installed Faber 1.17.0 executable
-reported the Metal and CUDA device paths, and the reference, CPU and Metal
-fixture runs passed. CUDA was not run on an NVIDIA host and is not claimed for
-this example. This checkout does not contain a 1.18.0 released archive, so the
-retained route receipt verifies the installed 1.17.0 executable only.
+device routes run from the build in this repository: the `cargo build -p faber`
+above produces the `target/debug/faber` that serves them, and timed runs use
+the release build (`cargo build -p faber --release`, then
+`target/release/faber ...`). All three fixture routes were verified with that
+in-repo build of this tree (2026-11-05 simulation lane, worktree compiler at
+the frozen base). CUDA was not run on an NVIDIA host and is not claimed for
+this example. The older instruction that device routes "need the released
+Faber binary" described the October pre-reorg state, when the device seam was
+excluded from the open-source export; it is history, not instruction, and the
+retained route receipt verifies that historical installed 1.17.0 executable
+only.
 
 The single timing table below reports end-to-end process wall time, not kernel
-time or a portable performance claim. The first three rows use the released 1.17.0 executable and the 256-particle
-fixture. The partition-driver rows use the in-tree debug executable and the
+time or a portable performance claim. The first three rows are the retained
+2026-10-30 measurements made with the then-released 1.17.0 executable on the
+256-particle fixture — historical evidence, kept as captured; the current
+in-repo build serves all three routes. The partition-driver rows use the
+in-tree debug executable and the
 same `magna.fab` source with 1,024 particles: they all produced wall-bin counts
 `[142, 387, 334, 13, 148]` and matched the sampled binary64 oracle. The
 partition driver retained stdout, stderr, stats and a hash-bound receipt.
@@ -214,18 +242,20 @@ needs compiler-tooling follow-up, not a Faber language change.
 
 ## Quick route smoke
 
-The small route package reads the existing `fixtures/magna-256.args` values
-and performs a deterministic four-lane device checksum. It is a cheap check of
-the reference, CPU, and Metal routes; the full 256-particle integration remains
-covered by the commands above. Run these from the repository root:
+The smoke package runs the checked 256-particle fixture workload
+(`fixtures/magna-256.args` = `256 1 0`) through the package's own solver
+modules over a manifest template base — `magna.fab`'s launch graph with the
+fixture operands in place of the CLI arguments — and pins the fixture
+transcript as the `+++ text stdout` oracle inside `smoke/src/main.fab`. It is
+the served `sim/fusion-containment` case of the full corpus suite and a cheap
+check of the reference, CPU, and Metal routes; all three print the same
+nine-line transcript byte-identically. Run these from the repository root:
 
 ```sh
 target/debug/faber run --device reference corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device metal corpus/simulations/fusion-containment/smoke
 ```
-
-All routes print `fusion fixture workload checksum 258.2`.
 
 ---
 
