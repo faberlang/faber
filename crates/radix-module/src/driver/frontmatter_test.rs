@@ -269,6 +269,7 @@ fn every_error_has_an_issue_and_help() {
         FrontmatterError::TomlClosedByBareMarker { line: 2 },
         FrontmatterError::MissingProgram,
         FrontmatterError::EmptyProgram { line: 1 },
+        FrontmatterError::EmptyTest { line: 1 },
         FrontmatterError::Base64HashMissing { line: 1, actual: "00".to_owned() },
         FrontmatterError::Base64HashMismatch { line: 1, actual: "00".to_owned() },
         FrontmatterError::InvalidBase64 { line: 1, reason: "bad".to_owned() },
@@ -278,6 +279,72 @@ fn every_error_has_an_issue_and_help() {
     issues.dedup();
     assert_eq!(issues.len(), errors.len());
     assert!(errors.iter().all(|error| !error.help().is_empty()));
+}
+
+#[test]
+fn a_test_section_splits_beside_the_program_in_any_order() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ faber test\ntest \"t\" {}\n";
+    let split = split_frontmatter(source).expect("program plus test section");
+    assert_eq!(split.body, "main {}\n\n");
+    let test = split.test.expect("test section present");
+    assert_eq!(test.content, "test \"t\" {}\n");
+    assert_eq!(test.line, 7);
+    assert!(!split.is_test_only());
+
+    // Test first, program after: the free-order rule.
+    let source = "+++ faber test\ntest \"t\" {}\n\n+++ faber\nmain {}\n";
+    let split = split_frontmatter(source).expect("test before program");
+    assert_eq!(split.body, "main {}\n");
+    assert_eq!(split.test.expect("test section").content, "test \"t\" {}\n\n");
+}
+
+#[test]
+fn a_test_only_file_is_valid_and_carries_no_program() {
+    let source = "+++ faber test\nimport from \"./metrics\" metrics\n\ntest \"accuracy\" {}\n";
+    let split = split_frontmatter(source).expect("test-only file");
+    assert!(split.is_test_only());
+    assert_eq!(split.body, "");
+    let test = split.test.expect("test section");
+    assert_eq!(test.content, "import from \"./metrics\" metrics\n\ntest \"accuracy\" {}\n");
+    assert_eq!(test.line, 1);
+}
+
+#[test]
+fn code_first_program_may_carry_a_test_section() {
+    let source = "main { print 1 }\n\n+++ faber test\ntest \"t\" {}\n";
+    let split = split_frontmatter(source).expect("code-first program with tests");
+    assert_eq!(split.body, "main { print 1 }\n\n");
+    assert_eq!(split.test.expect("test").line, 3);
+    assert!(!split.is_test_only());
+}
+
+#[test]
+fn test_sections_are_unique_and_must_not_be_empty() {
+    assert_eq!(
+        split_error("+++ faber test\nt {}\n+++ faber test\nu {}\n"),
+        FrontmatterError::DuplicateSection { line: 3, section: "faber test".to_owned() }
+    );
+    assert_eq!(
+        split_error("+++ faber test\n+++ faber\nmain {}\n"),
+        FrontmatterError::EmptyTest { line: 1 }
+    );
+}
+
+#[test]
+fn a_stream_section_satisfies_the_faber_section_rule_with_a_test() {
+    // A test section alone satisfies "at least one Faber section" beside stream sections.
+    let split = split_frontmatter("+++ faber test\nt {}\n\n+++ text stdout\nout\n")
+        .expect("test plus stream");
+    assert!(split.is_test_only());
+    assert_eq!(split.sections[0].content, "out\n");
+}
+
+#[test]
+fn faber_takes_only_the_reserved_test_name() {
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n+++ faber other\nt {}\n"),
+        FrontmatterError::UnknownName { line: 3, format: "faber".to_owned(), name: "other".to_owned() }
+    );
 }
 
 /// A `base64 <stream>` marker line with the correct digest for `bytes`, and its wrapped payload.

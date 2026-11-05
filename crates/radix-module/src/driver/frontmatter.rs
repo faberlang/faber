@@ -1,15 +1,19 @@
 //! Splitting and validation of source-file sections before lexing.
 //!
 //! A `.fab` file may label parts of itself with whole-line markers `+++ <format> [<name>] [hash]`:
-//! an optional `+++ toml` header (line 1 only), the `+++ faber` program, and stream sections
-//! `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64` section carries its decoded
-//! bytes' digest as a third word, `sha256:<hex>`, checked here. Every marker opens a section that
-//! runs to the next marker or the end of the file; each section, and each stream, appears at most
-//! once, in any order. The legacy bare `+++` pair on line 1 is exactly `+++ toml` … `+++ faber` and
-//! stays valid permanently.
+//! an optional `+++ toml` header (line 1 only), the `+++ faber` program, the `+++ faber test`
+//! tests, and stream sections `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
+//! section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here. Every
+//! marker opens a section that runs to the next marker or the end of the file; each section, and
+//! each stream, appears at most once, in any order. The legacy bare `+++` pair on line 1 is
+//! exactly `+++ toml` … `+++ faber` and stays valid permanently.
 //!
 //! Where the program is: without markers the whole file is the program; code before the first
 //! marker is the program; once a marker has appeared, the program needs its own `+++ faber`.
+//! `test` is reserved on `faber` sections beside the stream names: a file may hold one
+//! `+++ faber test` section alongside its program, in any order, and a file whose only section
+//! is `+++ faber test` (its first line) is a test-only file. Markers require at least one Faber
+//! section, program or test.
 //!
 //! All returned slices borrow the original UTF-8 source and no bytes are rewritten, so offsets stay
 //! valid for diagnostic translation. The program has both a start (`body_byte_offset`) and an end
@@ -43,6 +47,21 @@ pub struct StreamSection<'a> {
     pub content: &'a str,
     /// Byte offset at which `content` begins in the original file.
     pub byte_offset: u32,
+}
+
+/// Borrowed `+++ faber test` payload and its position in the original source.
+///
+/// The test section is source text, not a compared fixture: `faber test` parses and runs it
+/// against the file's program section, while `faber build`, `faber run` and importers of the
+/// file never compile it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestSection<'a> {
+    /// Exact Faber test source after the marker line and before the next marker.
+    pub content: &'a str,
+    /// Byte offset at which `content` begins in the original file.
+    pub byte_offset: u32,
+    /// One-based physical line of the `+++ faber test` marker.
+    pub line: usize,
 }
 
 impl StreamSection<'_> {
@@ -167,13 +186,27 @@ pub struct SplitFrontmatter<'a> {
     /// `None` means no header; `Some("")` is an explicitly empty header.
     pub frontmatter_text: Option<&'a str>,
     /// Program-only slice. Sections may follow it, so it is not necessarily the source suffix.
+    /// Empty for a test-only file, whose only Faber section is the test.
     pub body: &'a str,
     /// Byte offset at which `body` begins in the original source; zero for a code-first file.
+    /// For a test-only file this points at the test section's first byte.
     pub body_byte_offset: u32,
+    /// The file's `+++ faber test` section, when it has one.
+    pub test: Option<TestSection<'a>>,
     /// Validated stream sections in file order.
     pub sections: Vec<StreamSection<'a>>,
     /// Non-fatal findings, in file order.
     pub warnings: Vec<SectionWarning>,
+}
+
+impl SplitFrontmatter<'_> {
+    /// Whether the file is test-only: it has a test section and no program. Such a file must
+    /// start with the `+++ faber test` marker (the first line declares what the file is);
+    /// nothing imports it and `faber run` refuses it.
+    #[must_use]
+    pub fn is_test_only(&self) -> bool {
+        self.test.is_some() && self.body.trim().is_empty()
+    }
 }
 
 /// Structural source-file failures, before TOML or Faber parsing.
@@ -204,10 +237,13 @@ pub enum FrontmatterError {
     MarkerInsideLegacyHeader { line: usize },
     /// `+++ toml` is closed by a bare `+++` instead of `+++ faber`.
     TomlClosedByBareMarker { line: usize },
-    /// Markers were found but no program: neither code before them nor a `+++ faber` section.
+    /// Markers were found but no Faber section: neither code before them, a `+++ faber`
+    /// section, nor a `+++ faber test` section.
     MissingProgram,
     /// The program section holds only whitespace. `line` is its marker line.
     EmptyProgram { line: usize },
+    /// The `+++ faber test` section holds only whitespace. `line` is its marker line.
+    EmptyTest { line: usize },
     /// A `base64` marker has no `sha256:` digest; `actual` is the payload's digest.
     Base64HashMissing { line: usize, actual: String },
     /// A `base64` marker's digest does not match the decoded payload's, `actual`.
@@ -234,6 +270,7 @@ impl FrontmatterError {
             Self::TomlClosedByBareMarker { .. } => "toml_closed_by_bare_marker",
             Self::MissingProgram => "missing_faber_section",
             Self::EmptyProgram { .. } => "empty_faber_section",
+            Self::EmptyTest { .. } => "empty_faber_test_section",
             Self::Base64HashMissing { .. } => "base64_hash_missing",
             Self::Base64HashMismatch { .. } => "base64_hash_mismatch",
             Self::InvalidBase64 { .. } => "invalid_base64",
@@ -253,6 +290,7 @@ impl FrontmatterError {
             | Self::MarkerInsideLegacyHeader { line }
             | Self::TomlClosedByBareMarker { line }
             | Self::EmptyProgram { line }
+            | Self::EmptyTest { line }
             | Self::Base64HashMissing { line, .. }
             | Self::Base64HashMismatch { line, .. }
             | Self::InvalidBase64 { line, .. } => Some(*line),
@@ -280,7 +318,8 @@ impl FrontmatterError {
             | Self::MarkerInsideLegacyHeader { .. }
             | Self::TomlClosedByBareMarker { .. }
             | Self::MissingProgram
-            | Self::EmptyProgram { .. } => Vec::new(),
+            | Self::EmptyProgram { .. }
+            | Self::EmptyTest { .. } => Vec::new(),
         }
     }
 
@@ -300,18 +339,25 @@ impl FrontmatterError {
                 format!("section formats are toml, faber, text, json, jsonl and base64; {STRING_HINT}")
             }
             Self::UnknownName { .. } => {
-                "stream sections are named stdin, stdout or stderr; toml and faber take no name".to_owned()
+                "stream sections are named stdin, stdout or stderr; toml takes no name, and faber takes only test".to_owned()
             }
-            Self::DuplicateSection { .. } => "each section may appear once; merge or remove the repeat".to_owned(),
-            Self::TomlNotFirstLine { .. } => "move the +++ toml header to line 1".to_owned(),
+            Self::DuplicateSection { .. } => format!(
+                "each section may appear once; merge or remove the repeat; {STRING_HINT}"
+            ),
+            Self::TomlNotFirstLine { .. } => format!(
+                "move the +++ toml header to line 1; {STRING_HINT}"
+            ),
             Self::MarkerInsideLegacyHeader { .. } => {
                 "close the bare +++ header before starting another section".to_owned()
             }
             Self::TomlClosedByBareMarker { .. } => {
                 "start the program with +++ faber; a bare +++ closes only a bare +++ header".to_owned()
             }
-            Self::MissingProgram => "once a file has section markers, introduce the program with +++ faber".to_owned(),
+            Self::MissingProgram => {
+                "once a file has section markers, introduce the program with +++ faber or the tests with +++ faber test".to_owned()
+            }
             Self::EmptyProgram { .. } => "add Faber source to the program section".to_owned(),
+            Self::EmptyTest { .. } => "add Faber test source to the test section".to_owned(),
             Self::Base64HashMissing { actual, .. } | Self::Base64HashMismatch { actual, .. } => {
                 format!("end the marker with the payload's digest: sha256:{actual}")
             }
@@ -344,8 +390,9 @@ impl std::fmt::Display for FrontmatterError {
             Self::TomlClosedByBareMarker { line } => {
                 write!(f, "line {line}: a bare +++ cannot close a +++ toml header")
             }
-            Self::MissingProgram => f.write_str("the file has section markers but no +++ faber program section"),
+            Self::MissingProgram => f.write_str("the file has section markers but no +++ faber program or test section"),
             Self::EmptyProgram { line } => write!(f, "line {line}: the program section is empty"),
+            Self::EmptyTest { line } => write!(f, "line {line}: the test section is empty"),
             Self::Base64HashMissing { line, .. } => write!(f, "line {line}: base64 section has no sha256 digest"),
             Self::Base64HashMismatch { line, .. } => {
                 write!(f, "line {line}: base64 section digest does not match its payload")
@@ -410,6 +457,7 @@ enum MarkerKind<'a> {
     Bare,
     Toml,
     Faber,
+    FaberTest,
     /// A stream section; `digest` is the hex after `sha256:`, present only on `base64`.
     Stream {
         format: SectionFormat,
@@ -425,6 +473,7 @@ impl MarkerKind<'_> {
             Self::Bare => String::new(),
             Self::Toml => "toml".to_owned(),
             Self::Faber => "faber".to_owned(),
+            Self::FaberTest => "faber test".to_owned(),
             Self::Stream { format, stream, .. } => format!("{} {}", format.name(), stream.name()),
         }
     }
@@ -463,6 +512,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             frontmatter_text: None,
             body: source,
             body_byte_offset: 0,
+            test: None,
             sections: Vec::new(),
             warnings: Vec::new(),
         });
@@ -491,13 +541,21 @@ struct SectionCollector<'a> {
     frontmatter_text: Option<&'a str>,
     /// Program start, end, and the one-based line its marker sits on (1 for code-first).
     program: Option<(usize, usize, usize)>,
+    test: Option<TestSection<'a>>,
     sections: Vec<StreamSection<'a>>,
     warnings: Vec<SectionWarning>,
 }
 
 impl<'a> SectionCollector<'a> {
     const fn new(source: &'a str) -> Self {
-        Self { source, frontmatter_text: None, program: None, sections: Vec::new(), warnings: Vec::new() }
+        Self {
+            source,
+            frontmatter_text: None,
+            program: None,
+            test: None,
+            sections: Vec::new(),
+            warnings: Vec::new(),
+        }
     }
 
     /// Consume the line-1 bare pair, record its header and program, and return the markers after it.
@@ -531,6 +589,8 @@ impl<'a> SectionCollector<'a> {
             }
             MarkerKind::Faber if self.program.is_some() => Err(duplicate(marker)),
             MarkerKind::Faber => self.set_program(marker, end),
+            MarkerKind::FaberTest if self.test.is_some() => Err(duplicate(marker)),
+            MarkerKind::FaberTest => self.set_test(marker, end),
             MarkerKind::Stream { format, stream, digest } => self.stream(marker, (format, stream, digest), end),
         }
     }
@@ -540,6 +600,21 @@ impl<'a> SectionCollector<'a> {
             return Err(FrontmatterError::EmptyProgram { line: marker.line });
         }
         self.program = Some((marker.after_line, end, marker.line));
+        Ok(())
+    }
+
+    /// Record the `+++ faber test` section running from `marker` to `end`.
+    fn set_test(&mut self, marker: Marker<'a>, end: usize) -> Result<(), FrontmatterError> {
+        if self.source[marker.after_line..end].trim().is_empty() {
+            return Err(FrontmatterError::EmptyTest { line: marker.line });
+        }
+        let byte_offset =
+            u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
+        self.test = Some(TestSection {
+            content: &self.source[marker.after_line..end],
+            byte_offset,
+            line: marker.line,
+        });
         Ok(())
     }
 
@@ -587,12 +662,23 @@ impl<'a> SectionCollector<'a> {
     }
 
     fn finish(self) -> Result<SplitFrontmatter<'a>, FrontmatterError> {
-        let (start, end, _) = self.program.ok_or(FrontmatterError::MissingProgram)?;
-        let body_byte_offset = u32::try_from(start).map_err(|_| FrontmatterError::SourceTooLarge)?;
+        // Markers require at least one Faber section, program or test: a test-only file
+        // (its first line is the `+++ faber test` marker) is a complete file.
+        let (body, body_byte_offset) = match self.program {
+            Some((start, end, _)) => {
+                let offset = u32::try_from(start).map_err(|_| FrontmatterError::SourceTooLarge)?;
+                (&self.source[start..end], offset)
+            }
+            None => match self.test {
+                Some(test) => ("", test.byte_offset),
+                None => return Err(FrontmatterError::MissingProgram),
+            },
+        };
         Ok(SplitFrontmatter {
             frontmatter_text: self.frontmatter_text,
-            body: &self.source[start..end],
+            body,
             body_byte_offset,
+            test: self.test,
             sections: self.sections,
             warnings: self.warnings,
         })
@@ -642,6 +728,7 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterEr
     match words.as_slice() {
         ["toml"] => Ok(MarkerKind::Toml),
         ["faber"] => Ok(MarkerKind::Faber),
+        ["faber", "test"] => Ok(MarkerKind::FaberTest),
         [format @ ("toml" | "faber"), name, ..] => Err(unknown_name(format, name)),
         [format, rest @ ..] => {
             let format = stream_format(format)
