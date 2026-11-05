@@ -1,6 +1,6 @@
 //! `faber format` re-labels a legacy bare `+++` … `+++` header as
-//! `+++ toml` … `+++ faber` when the document carries other sections; a
-//! header-only file keeps the bare pair (layout ruling 5, 2026-11-04). A
+//! `+++ toml` … `+++ faber`, with or without other sections (operator
+//! direction 2026-11-05, superseding layout ruling 5). A
 //! re-labelled or labelled header also gets the canonical marker blank line:
 //! exactly one blank line between the header's content and `+++ faber`
 //! (blank-line ruling, 2026-11-04).
@@ -78,7 +78,7 @@ fn legacy_header_is_relabelled_when_sections_follow() {
 }
 
 #[test]
-fn legacy_header_stays_bare_in_a_header_only_file() {
+fn legacy_header_is_relabelled_in_a_header_only_file() {
     let source = "+++
 locale = \"en\"
 +++
@@ -86,7 +86,15 @@ main {
     print \"hello\"
 }
 ";
-    assert_eq!(format_idempotent(source), source);
+    let expected = "+++ toml
+locale = \"en\"
+
++++ faber
+main {
+    print \"hello\"
+}
+";
+    assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]

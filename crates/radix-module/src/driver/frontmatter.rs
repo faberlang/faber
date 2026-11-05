@@ -5,8 +5,9 @@
 //! tests, and stream sections `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
 //! section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here. Every
 //! marker opens a section that runs to the next marker or the end of the file; each section, and
-//! each stream, appears at most once, in any order. The legacy bare `+++` pair on line 1 is
-//! exactly `+++ toml` … `+++ faber` and stays valid permanently.
+//! each stream, appears at most once, in any order. The legacy bare `+++` pair on line 1 reads
+//! exactly as `+++ toml` … `+++ faber`; it is still accepted while files migrate, and
+//! `faber format` rewrites it to the labelled form.
 //!
 //! Where the program is: without markers the whole file is the program; code before the first
 //! marker is the program; once a marker has appeared, the program needs its own `+++ faber`.

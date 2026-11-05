@@ -271,7 +271,7 @@ fn format_canonical_pipeline_preserves_and_reparses_comment_fixture() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create scratch");
     let path = dir.join("comment.fab");
-    let source = "+++\nlocale = \"en\"\n+++\n# lead comment\n\nmain {\n  print \"ok\"\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\n# lead comment\n\nmain {\n  print \"ok\"\n}\n";
     fs::write(&path, source).expect("write");
     let formatted = canonical_cli_pipeline(&path);
     let session = format_session(&path, None, source).expect("session");
@@ -385,9 +385,9 @@ pub(crate) fn run_faber_format_stdout_with_args(args: &[&str]) -> String {
 /// semantic analysis, so locale regression fixtures must name real
 /// identifiers). Latin-identity surface, read under the la reader (the
 /// product-default en pack is pack-authoritative).
-pub(crate) const VALID_BLOCK_SOURCE: &str = "+++\nlocale = \"la\"\n+++\nfunctio gradus(numerus x) → numerus {\n    si x ≻ 0 {\n        redde x\n    } sin x ≡ 0 {\n        redde 0\n    } secus {\n        redde 0 - x\n    }\n}\n";
+pub(crate) const VALID_BLOCK_SOURCE: &str = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio gradus(numerus x) → numerus {\n    si x ≻ 0 {\n        redde x\n    } sin x ≡ 0 {\n        redde 0\n    } secus {\n        redde 0 - x\n    }\n}\n";
 
-pub(crate) const EN_TYPES_SOURCE: &str = "+++\nlocale = \"en\"\n+++\nfn pack(int n, float x, string name, list<b8> buf) → string {\n    let int count ← n\n    let float scale ← x\n    let string label ← name\n    let list<b8> payload ← buf\n    print count\n    print scale\n    print label\n    print payload.length()\n    return label\n}\n";
+pub(crate) const EN_TYPES_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn pack(int n, float x, string name, list<b8> buf) → string {\n    let int count ← n\n    let float scale ← x\n    let string label ← name\n    let list<b8> payload ← buf\n    print count\n    print scale\n    print label\n    print payload.length()\n    return label\n}\n";
 
 /// Need: `faber format --stdout` on an en-frontmatter source must
 /// keep English type spellings (the author engine relatinized them).
@@ -465,7 +465,7 @@ fn format_cli_comment_fixture_reparses() {
     let fixture = std::env::temp_dir().join("faber-format-comment-unit.fab");
     fs::write(
         &fixture,
-        "+++\nlocale = \"en\"\n+++\n# lead comment\n\nmain {\n  print \"ok\"\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n# lead comment\n\nmain {\n  print \"ok\"\n}\n",
     )
     .expect("write comment fixture");
 
@@ -488,7 +488,7 @@ fn format_cli_comment_fixture_reparses() {
 /// source (the same canonical pipeline, different input mode).
 #[test]
 fn format_stdin_roundtrip_matches_canonical_pipeline() {
-    let source = "+++\nlocale = \"la\"\n+++\nincipit {\n  nota \"ok\"\n}\n";
+    let source = "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {\n  nota \"ok\"\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-stdin-roundtrip.fab");
     fs::write(&fixture, source).expect("write roundtrip fixture");
     let expected = run_faber_format_stdout(&fixture);
@@ -534,13 +534,13 @@ fn format_stdin_en_source_keeps_english_surface() {
 /// Need: the named-tuple loss probe, verbatim. Labels are an
 /// identity-erased alias layer, so canonical re-emission used to rewrite
 /// `tuple<gx: int, gw: int>` to `tuple<int, int>` and `pair.gw` to `pair[1]`.
-const NAMED_TUPLE_LABEL_PROBE: &str = "+++\nlocale = \"en\"\n+++\nmain {\n    let tuple<gx: int, gw: int> pair ← tuple<gx: int, gw: int> [1, 2]\n    print pair.gw\n}\n";
+const NAMED_TUPLE_LABEL_PROBE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let tuple<gx: int, gw: int> pair ← tuple<gx: int, gw: int> [1, 2]\n    print pair.gw\n}\n";
 
 /// The live Gradus shape the loss was first found in
 /// (`gradus/src/gradient.fab`): generic shape parameters, tensor element
 /// types, a labeled tuple binding, and a by-label read. The genus field and
 /// the generic return type also cover the named aggregate positions.
-const GRADUS_SHAPED_TUPLE_LABEL_PROBE: &str = "+++\nlocale = \"en\"\n+++\nclass GradPack<size R, size C> {\n    mut tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> grads\n}\n\nfn backward<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [R, C]> w) → tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> {\n    let tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> grads ← tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> [x, w]\n    return grads\n}\n\nfn pick_w<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [R, C]> w) → tensor<f32, [R, C]> {\n    let tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> grads ← tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> [x, w]\n    return grads.grad_w\n}\n";
+const GRADUS_SHAPED_TUPLE_LABEL_PROBE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass GradPack<size R, size C> {\n    mut tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> grads\n}\n\nfn backward<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [R, C]> w) → tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> {\n    let tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> grads ← tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> [x, w]\n    return grads\n}\n\nfn pick_w<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [R, C]> w) → tensor<f32, [R, C]> {\n    let tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> grads ← tuple<grad_x: tensor<f32, [R, C]>, grad_w: tensor<f32, [R, C]>> [x, w]\n    return grads.grad_w\n}\n";
 
 /// A source that already is canonical output must format to itself — for the
 /// named-tuple probes that is exactly the labels-and-label-access assertion.
@@ -598,7 +598,7 @@ fn format_stdin_preserves_gradus_shaped_generic_tuple_labels() {
 /// class field default. Each source is canonical, so it must format to itself.
 #[test]
 fn format_stdin_preserves_comments_in_expression_owned_blocks() {
-    const FRONT: &str = "+++\nlocale = \"la\"\n+++\n";
+    const FRONT: &str = "+++ toml\nlocale = \"la\"\n\n+++ faber\n";
     const BODIES: [(&str, &str, &str); 3] = [
         // (kind, block-opening head, body statement)
         ("closure", "clausura → vacuum {", "tacet"),
@@ -704,12 +704,12 @@ fn format_stdout_rejects_multiple_files() {
     let second = std::env::temp_dir().join("faber-format-multi-b.fab");
     fs::write(
         &first,
-        "+++\nlocale = \"en\"\n+++\nmain {\n  print \"a\"\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n  print \"a\"\n}\n",
     )
     .expect("write first fixture");
     fs::write(
         &second,
-        "+++\nlocale = \"en\"\n+++\nmain {\n  print \"b\"\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n  print \"b\"\n}\n",
     )
     .expect("write second fixture");
 
@@ -747,7 +747,7 @@ fn format_stdout_rejects_multiple_files() {
 #[test]
 fn format_write_flag_writes_in_place() {
     let fixture = std::env::temp_dir().join("faber-format-write-flag.fab");
-    let unformatted = "+++\nlocale = \"en\"\n+++\nmain {\n  print \"ok\"\n}\n";
+    let unformatted = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n  print \"ok\"\n}\n";
     fs::write(&fixture, unformatted).expect("write fixture");
 
     let expected = run_faber_format_stdout(&fixture);
@@ -895,11 +895,11 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
     let raw = "+++\nterm = \"test\"\n+++\nincipit {\n  nota \"ok\"\n}\n";
     let formatted_body = "incipit {\n    nota \"ok\"\n}\n";
     let result = formatted_source_for_write(path, raw, formatted_body).expect("format source");
-    assert!(result.starts_with("+++\nterm = \"test\"\n+++\n"));
+    assert!(result.starts_with("+++ toml\nterm = \"test\"\n\n+++ faber\n"));
     assert!(result.contains("incipit {"));
     assert_eq!(
         result,
-        "+++\nterm = \"test\"\n+++\nincipit {\n    nota \"ok\"\n}\n"
+        "+++ toml\nterm = \"test\"\n\n+++ faber\nincipit {\n    nota \"ok\"\n}\n"
     );
 }
 
@@ -970,19 +970,17 @@ fn formatted_source_for_write_keeps_sections_after_code_first_and_legacy_program
         "main {\n    print 4\n}\n\n+++ text stdout\n4\n"
     );
     let legacy = "+++\nlocale = \"en\"\n+++\nmain {}\n+++ text stdout\n\n";
-    // The bare pair is header-only form (layout ruling 5, 2026-11-04): with a
-    // stream section present the wrapper is re-labelled, TOML bytes unchanged
-    // except the one blank line before the `+++ faber` marker (blank-line
-    // ruling, 2026-11-04).
+    // The bare pair is re-labelled, TOML bytes unchanged except the one blank
+    // line before the `+++ faber` marker (blank-line ruling, 2026-11-04).
     assert_eq!(
         formatted_source_for_write(path, legacy, "main {}\n").expect("format"),
         "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ text stdout\n\n"
     );
-    // A legacy header in a header-only document keeps the bare pair.
+    // A header-only document is re-labelled too (operator direction 2026-11-05).
     let legacy_only = "+++\nlocale = \"en\"\n+++\nmain {}\n";
     assert_eq!(
         formatted_source_for_write(path, legacy_only, "main {}\n").expect("format"),
-        "+++\nlocale = \"en\"\n+++\nmain {}\n"
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n"
     );
 }
 
@@ -1013,7 +1011,7 @@ fn converted_source_for_write_adds_a_labelled_header_to_a_sections_first_file() 
     let code_first = "main {}\n+++ text stdout\nx\n";
     assert_eq!(
         converted_source_for_write(path, code_first, "main {}\n", "en").expect("convert"),
-        "+++\nlocale = \"en\"\n+++\nmain {}\n\n+++ text stdout\nx\n"
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ text stdout\nx\n"
     );
 }
 
@@ -1076,14 +1074,14 @@ fn formatted_source_for_write_handles_no_frontmatter_with_empty_raw() {
 // ── FD-1: format refuses to drop source constructs ────────────────────────
 
 /// A suite hook (`setup`) that HIR does not carry.
-pub(crate) const HOOK_SOURCE: &str = "+++\nlocale = \"en\"\n+++\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {}\n";
+pub(crate) const HOOK_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {}\n";
 
 /// A top-level statement beside an explicit `main`: analysis rejects it
 /// (`SEM008:top_level_statement_beside_entry`) before format can drop it.
-const BESIDE_SOURCE: &str = "+++\nlocale = \"en\"\n+++\nconst int aetas = 25\n\nif aetas ∈ 0‥100 {\n    print \"in range\"\n}\n\nmain {\n    print \"main\"\n}\n";
+const BESIDE_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\nif aetas ∈ 0‥100 {\n    print \"in range\"\n}\n\nmain {\n    print \"main\"\n}\n";
 
 /// The hook fixture without the hook: nothing is lost, so format succeeds.
-const CONTROL_SOURCE: &str = "+++\nlocale = \"en\"\n+++\nconst int aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
+const CONTROL_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
 
 pub(crate) fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::process::Output {
     let mut child = Command::new(faber_binary())
@@ -1237,7 +1235,7 @@ fn format_control_file_unchanged() {
 /// to the `.transpose()` method form.
 #[test]
 fn format_cli_keeps_the_transpose_glyph() {
-    let source = "+++\nlocale = \"en\"\n+++\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b)ᵀ.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b)ᵀ.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-glyph-transpose-cli.fab");
     fs::write(&fixture, source).expect("write glyph transpose fixture");
 
@@ -1265,8 +1263,8 @@ fn format_cli_keeps_the_transpose_glyph() {
 /// re-parses.
 #[test]
 fn format_cli_round_trips_rounding_and_transpose_glyphs() {
-    let english = "+++\nlocale = \"en\"\n+++\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n\nmain {\n    let float half ← 2.5\n    print ⌊half⌋\n    print ⌈half⌉\n    print ⌊half⌉\n}\n";
-    let latin = "+++\nlocale = \"la\"\n+++\nfunctio versa(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    redde aᵀ.materialize()\n}\n\nincipit {\n    sit fractus dimidium ← 2.5\n    nota ⌊dimidium⌋\n    nota ⌈dimidium⌉\n    nota ⌊dimidium⌉\n}\n";
+    let english = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n\nmain {\n    let float half ← 2.5\n    print ⌊half⌋\n    print ⌈half⌉\n    print ⌊half⌉\n}\n";
+    let latin = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio versa(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    redde aᵀ.materialize()\n}\n\nincipit {\n    sit fractus dimidium ← 2.5\n    nota ⌊dimidium⌋\n    nota ⌈dimidium⌉\n    nota ⌊dimidium⌉\n}\n";
 
     for (locale, source, pack) in [("en", english, english_pack()), ("la", latin, latin_pack())] {
         let fixture =
@@ -1292,7 +1290,7 @@ fn format_cli_round_trips_rounding_and_transpose_glyphs() {
 /// (`a.add(2)`) instead of respelling it as the desugared `a ← a + 2`.
 #[test]
 fn format_cli_keeps_the_in_place_numeric_twin() {
-    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    mut int a ← 1\n    a.add(2)\n    a.negate()\n    print a\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    mut int a ← 1\n    a.add(2)\n    a.negate()\n    print a\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-numeric-twin-cli.fab");
     fs::write(&fixture, source).expect("write numeric twin fixture");
 
@@ -1317,7 +1315,7 @@ fn format_cli_keeps_the_in_place_numeric_twin() {
 // ── FMT-1: report by default, `--write` applies ───────────────────────────
 
 /// Drifted source: formats to a different (canonical) layout.
-const DRIFT_SOURCE: &str = "+++\nlocale = \"en\"\n+++\nmain {\n  print \"ok\"\n}\n";
+const DRIFT_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n  print \"ok\"\n}\n";
 
 fn run_faber_in(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(faber_binary())
@@ -1524,7 +1522,7 @@ fn format_usage_errors_exit_sixty_four() {
 
 // ── membership-glyph 3a: `∈` / `∉` survive the format round trip ──────────
 
-const MEMBERSHIP_EN_SOURCE: &str = "+++\nlocale = \"en\"\n+++\nmain {\n    let list<int> xs ← [1, 2]\n    if 1 ∈ xs {\n        print \"in\"\n    }\n    if 3 ∉ xs {\n        print \"out\"\n    }\n    if 5 ∉ 0 ‥ 10 {\n        print \"outside\"\n    }\n}\n";
+const MEMBERSHIP_EN_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    if 1 ∈ xs {\n        print \"in\"\n    }\n    if 3 ∉ xs {\n        print \"out\"\n    }\n    if 5 ∉ 0 ‥ 10 {\n        print \"outside\"\n    }\n}\n";
 
 #[test]
 fn format_stdin_keeps_membership_glyphs_at_the_source_locale() {
@@ -1553,7 +1551,7 @@ fn format_stdin_keeps_membership_glyphs_at_the_source_locale() {
 fn format_stdin_keeps_a_negated_glyph_membership_as_a_negation() {
     // `not (x ∈ xs)` is a unary not over `∈`: the glyph is printed and the
     // negation stays a negation (no `∉` is invented).
-    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    let list<int> xs ← [1, 2]\n    if not (3 ∈ xs) {\n        print \"out\"\n    }\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    if not (3 ∈ xs) {\n        print \"out\"\n    }\n}\n";
     let (stdout, stderr, success) = run_faber_format_stdin(source);
     assert!(success, "{stderr}");
     assert!(stdout.contains("if not (3 ∈ xs) {"), "{stdout}");
@@ -1660,7 +1658,7 @@ fn format_width_invalid_manifest_value_is_refused() {
 #[test]
 fn format_width_stdin_uses_only_the_flag() {
     // Stdin has no package, so the source names its own locale.
-    let source = format!("+++\nlocale = \"la\"\n+++\n{WIDTH_SOURCE}");
+    let source = format!("+++ toml\nlocale = \"la\"\n\n+++ faber\n{WIDTH_SOURCE}");
     let plain = run_faber_capture(&["format", "--stdin"], Some(&source));
     assert!(plain.status.success(), "{plain:?}");
     assert!(
@@ -1689,11 +1687,11 @@ fn format_resolves_import_locale_through_loader_without_root() {
     let provider = dir.path().join("valida.fab");
     fs::write(
         &provider,
-        "+++\nlocale = \"la\"\n+++\n\n@ publica\nfunctio nomen(textus s) → textus {\n    redde s\n}\n",
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\n\n@ publica\nfunctio nomen(textus s) → textus {\n    redde s\n}\n",
     )
     .expect("write provider");
     let path = dir.path().join("main.fab");
-    let source = "+++\nlocale = \"en\"\n+++\nimport from \"./valida\" valida\n\nmain {\n    print valida.nomen(\"a\")\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./valida\" valida\n\nmain {\n    print valida.nomen(\"a\")\n}\n";
     fs::write(&path, source).expect("write main");
 
     let mut session = format_session(&path, None, source).expect("format session");

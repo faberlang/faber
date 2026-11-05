@@ -239,7 +239,7 @@ fn build_entry_body(comment_header: &str, fab_source: &str, locale: Option<&str>
 /// interpolates any supplied locale literally, without TOML escaping or locale validation.
 fn with_source_locale_frontmatter(source: &str, locale: Option<&str>) -> String {
     match locale {
-        Some(locale) => format!("+++\nlocale = \"{locale}\"\n+++\n{source}"),
+        Some(locale) => format!("+++ toml\nlocale = \"{locale}\"\n+++ faber\n{source}"),
         None => source.to_owned(),
     }
 }
