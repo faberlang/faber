@@ -45,6 +45,7 @@ mod convert;
 mod decimal_methods;
 mod entry_shims;
 mod jit;
+pub(crate) use jit::jit_libcall_symbols;
 mod lift;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.

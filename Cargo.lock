@@ -621,6 +621,7 @@ dependencies = [
  "radix-hir-faber",
  "radix-hygiene",
  "radix-mir",
+ "radix-mir-clif",
  "radix-mir-fmir",
  "radix-mir-runner",
  "radix-semantic",

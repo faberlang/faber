@@ -168,10 +168,10 @@ impl JitProgram {
 
 /// Supply known libc/libm addresses for Cranelift's lowered memory and floating-point operations.
 ///
-/// These addresses avoid relying on dynamic lookup for the listed helpers and also satisfy the
-/// explicit import-name check. `JITBuilder::with_isa` still retains its platform lookup fallback;
+/// These addresses avoid relying on dynamic lookup for the listed helpers and also satisfy
+/// the explicit import-name check. `JITBuilder::with_isa` still retains its platform lookup fallback;
 /// registering this table does not constrain all compiler-generated relocation targets.
-fn libcall_symbols() -> Vec<(&'static str, *const u8)> {
+pub(crate) fn jit_libcall_symbols() -> Vec<(&'static str, *const u8)> {
     use std::ffi::c_void;
     unsafe extern "C" {
         fn memcpy(dest: *mut c_void, src: *const c_void, count: usize) -> *mut c_void;
@@ -242,14 +242,14 @@ pub fn lower_program_jit(
 ) -> Result<JitProgram, Decline> {
     let isa = host_isa(false)?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
-    builder.symbols(libcall_symbols());
+    builder.symbols(jit_libcall_symbols());
     builder.symbols(runtime.iter().copied());
     let mut module = JITModule::new(builder);
     let incipit = lower_module(&mut module, input, EntryMode::InProcess)?;
     let provided: FxHashSet<&str> = runtime
         .iter()
         .map(|(name, _)| *name)
-        .chain(libcall_symbols().into_iter().map(|(name, _)| name))
+        .chain(jit_libcall_symbols().into_iter().map(|(name, _)| name))
         .collect();
     // Refuse missing declared imports before relocation; do not let platform lookup silently
     // supply a runtime entry that the embedding host did not explicitly provide.

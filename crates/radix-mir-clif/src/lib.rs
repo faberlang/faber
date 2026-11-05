@@ -32,6 +32,8 @@ pub mod abi;
 /// A capable verdict means no known gap was found by that walk, not guaranteed emission.
 pub mod capability;
 mod emit;
+/// Cranelift lane kernels for the CPU device (native chunk executors).
+pub mod kernel;
 mod lower;
 
 /// Emission entry points and their owned object/error carriers, implemented in `emit`.
