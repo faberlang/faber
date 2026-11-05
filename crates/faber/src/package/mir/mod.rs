@@ -28,6 +28,10 @@
 pub mod cpu_proba;
 #[cfg(feature = "runner")]
 mod manifest;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+mod registry_source;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub use registry_source::{LazySystemRegistry, RegistrySource};
 
 #[cfg(test)]
 #[path = "mir_test.rs"]
@@ -758,12 +762,55 @@ fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
 /// failures. Recorded runtime failures retain partial receipts; unclaimed preparation failures
 /// are deliberately deferred to the caller's fallback route.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Sized>(
+pub fn run_package_on_device_session_if_kernels<
+    H: radix_mir_runner::Host + ?Sized,
+    R: RegistrySource,
+>(
     config: &Config,
     input: &Path,
-    registry: &mut radix_device_core::registry::DeviceRegistry,
+    registry: &mut R,
     host: &mut H,
     collect_stats: bool,
+) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
+    run_package_on_gpu_session_if_kernels(
+        config,
+        input,
+        DeviceSelection::Auto,
+        registry,
+        host,
+        collect_stats,
+        CpuDeviceShape::default(),
+    )
+}
+
+/// Try a GPU session for `selection` (`auto`, `metal` or `cuda`) without claiming a kernel-free
+/// package: the same single-preparation route as [`run_package_on_device_session_if_kernels`],
+/// for any GPU selection and partition shape.
+///
+/// Prepares and binds the package once; that unit decides whether kernels are declared and, if
+/// so, is the unit the device runs, so a kernel program is analyzed and lowered once however it
+/// was selected. Admission happens after preparation: a kernel-free package neither builds the
+/// registry (see [`RegistrySource`]) nor opens a device, and an unavailable explicit device is
+/// reported after preparation succeeds rather than before it. `Ok(None)` declines.
+///
+/// A preparation failure is arbitrated by the host-form probe, which an explicit GPU selection
+/// answers "claim" on when the probe itself fails (the device route reports the diagnostics) and
+/// `auto` answers "decline" (the reference route reports them).
+///
+/// # Errors
+/// As [`run_package_on_device_session_shaped`] for a claimed input.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub fn run_package_on_gpu_session_if_kernels<
+    H: radix_mir_runner::Host + ?Sized,
+    R: RegistrySource,
+>(
+    config: &Config,
+    input: &Path,
+    selection: DeviceSelection,
+    registry: &mut R,
+    host: &mut H,
+    collect_stats: bool,
+    shape: CpuDeviceShape,
 ) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
@@ -781,9 +828,9 @@ pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Siz
             }
             Ok(run_declared_kernels_on_device_session(
                 input,
-                DeviceSelection::Auto,
-                registry,
-                CpuDeviceShape::default(),
+                selection,
+                registry.registry(),
+                shape,
                 lowered,
                 validated,
                 exit_code,
@@ -795,17 +842,18 @@ pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Siz
     );
     // The bound preparation can fail before yielding metadata. Reprobe in host form so a
     // device-form refusal cannot make a declared-kernel package silently take reference execution.
+    let claim_on_probe_error = selection != DeviceSelection::Auto;
     match prepared {
         Ok(outcome) => outcome,
-        Err(_) if package_declares_kernels(config, input).unwrap_or(false) => {
+        Err(_) if package_declares_kernels(config, input).unwrap_or(claim_on_probe_error) => {
             run_package_on_device_session_shaped(
                 config,
                 input,
-                DeviceSelection::Auto,
-                registry,
+                selection,
+                registry.registry(),
                 host,
                 collect_stats,
-                CpuDeviceShape::default(),
+                shape,
             )
             .map(Some)
         }
@@ -1310,7 +1358,7 @@ on the CPU device",
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
     input: &Path,
-    admitted: AdmittedDeviceSession,
+    mut admitted: AdmittedDeviceSession,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     validated: &radix::module::mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
@@ -1322,6 +1370,9 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
 
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
+    // Per-launch device timing is reported only in run statistics, and it
+    // slows every host observation point; ask for it only when it is wanted.
+    admitted.session.set_gpu_timing(collect_stats);
     let SessionDispatcher {
         dispatcher,
         image_build_ns,
