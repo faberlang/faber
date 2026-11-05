@@ -888,7 +888,7 @@ pub(crate) fn admit_device_session(
 /// backend from the admitted class; multi-partition GPU sessions need lane-range images.
 /// Admission/session failures and nanosecond overflow return diagnostics; no image is built yet.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-fn open_device_session(
+pub(crate) fn open_device_session(
     input: &Path,
     selection: DeviceSelection,
     registry: &mut radix_device_core::registry::DeviceRegistry,
@@ -1175,6 +1175,12 @@ on the CPU device",
     // The CPU lane image must resolve before the session compiles its token.
     if let Some(cpu) = &image.cpu {
         super::device::CpuLaneEngine::shared().install(cpu);
+        // A kernel the native compiler declined runs on the slower interpreted lane engine:
+        // say so once per kernel, or refuse the run under strict engine mode.
+        #[cfg(feature = "mir-clif")]
+        for (kernel, reason) in &cpu.native_declines {
+            crate::engine_route::note_lane_interpreter(kernel, reason)?;
+        }
     }
     let extents = image.extents;
     let empty_reductions = image.empty_reductions;
@@ -1630,7 +1636,7 @@ impl Default for CpuDeviceShape {
 /// Return half the available parallelism as a nonzero worker count, clamped to `u32`.
 /// A failed OS query falls back to one; this implementation always returns `Some`.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
+pub(crate) fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     std::num::NonZeroU32::new(u32::try_from(cores / 2).unwrap_or(u32::MAX).max(1))
 }

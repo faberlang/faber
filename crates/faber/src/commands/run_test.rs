@@ -42,6 +42,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         stats_file: None,
         shuffle_seed: None,
         debug: false,
+        strict_engine: false,
         no_diagnostics: false,
         deny_warnings: false,
         deny: Vec::new(),
@@ -1100,5 +1101,106 @@ fn device_mode_source_run_config_retains_selected_policy() {
                 .0;
             assert_eq!(config.device_mode, mode);
         }
+    }
+}
+
+// ── default-engine routing: which options keep the interpreter, and why ─────
+
+#[cfg(feature = "mir-clif")]
+mod default_engine_fallback_tests {
+    use super::*;
+    use faber_cli::engine_route::HostFallback;
+
+    fn plain_file(label: &str, text: &str) -> PathBuf {
+        let dir = temp_dir(label);
+        let path = dir.join("main.fab");
+        std::fs::write(&path, text).expect("write source");
+        path
+    }
+
+    #[test]
+    fn the_reference_device_is_the_oracle_and_names_no_fallback() {
+        let path = plain_file("oracle", "main { print 1 }\n");
+        let mut args = run_args(path.clone(), Some(DeviceChoice::Reference));
+        assert_eq!(default_engine_fallback(&args, &path), None);
+        // The oracle stays quiet even when other interpreter-only options ride along.
+        args.stats = true;
+        args.shuffle_seed = Some(3);
+        assert_eq!(default_engine_fallback(&args, &path), None);
+    }
+
+    #[test]
+    fn interpreter_only_options_name_their_reason() {
+        let path = plain_file("options", "main { print 1 }\n");
+        let mut args = run_args(path.clone(), None);
+        args.stats = true;
+        assert_eq!(
+            default_engine_fallback(&args, &path),
+            Some(HostFallback::Stats)
+        );
+        args.stats = false;
+        args.stats_file = Some(PathBuf::from("stats.json"));
+        assert_eq!(
+            default_engine_fallback(&args, &path),
+            Some(HostFallback::Stats)
+        );
+        args.stats_file = None;
+        args.shuffle_seed = Some(7);
+        assert_eq!(
+            default_engine_fallback(&args, &path),
+            Some(HostFallback::ShuffleSeed)
+        );
+    }
+
+    #[test]
+    fn a_zip_archive_names_the_package_route() {
+        let dir = temp_dir("archive");
+        let archive = dir.join("pack.zip");
+        std::fs::write(&archive, b"not read by the routing probe").expect("write archive");
+        let args = run_args(archive.clone(), None);
+        assert_eq!(
+            default_engine_fallback(&args, &archive),
+            Some(HostFallback::Archive)
+        );
+    }
+
+    #[test]
+    fn a_cli_entry_and_a_sibling_import_name_their_reasons() {
+        let cli = plain_file(
+            "cli-entry",
+            "@ cli \"tool\"\n@ option verbose long \"verbose\" type bool\nmain args args {\n  print args.verbose\n}\n",
+        );
+        assert_eq!(
+            default_engine_fallback(&run_args(cli.clone(), None), &cli),
+            Some(HostFallback::CliEntry)
+        );
+        let imports = plain_file(
+            "sibling-import",
+            "import from \"./jobs\" jobs\n\nmain { print jobs.answer() }\n",
+        );
+        assert_eq!(
+            default_engine_fallback(&run_args(imports.clone(), None), &imports),
+            Some(HostFallback::FileImports)
+        );
+    }
+
+    #[test]
+    fn a_route_error_and_a_test_only_file_are_left_to_the_interpreter_to_report() {
+        let path = plain_file("route-error", "main { print 1 }\n");
+        let mut args = run_args(path.clone(), Some(DeviceChoice::Metal));
+        args.threads = Some(2);
+        assert_eq!(
+            default_engine_fallback(&args, &path),
+            None,
+            "`--threads` outside the cpu device is a usage error the interpreter route reports"
+        );
+        let test_only = plain_file(
+            "test-only",
+            "+++ faber test\nfn answer() \u{2192} int { return 42 }\n",
+        );
+        assert_eq!(
+            default_engine_fallback(&run_args(test_only.clone(), None), &test_only),
+            None
+        );
     }
 }

@@ -11,9 +11,12 @@
 //! FMIR filenames. Cluster placement takes precedence over ordinary engine selection and requires
 //! the CPU device-session route. Otherwise an explicit target delegates to its engine; an absent
 //! compiled-target feature is a usage error. With no target, eligible inputs try Cranelift JIT when
-//! compiled in. Only a compile-time decline permits interpretation: an execution failure is never
-//! retried. Runner-only options, ZIP archives, CLI entries, and certain imports prevent this JIT
-//! attempt; enabled device-session probing also keeps kernel inputs on the runner.
+//! compiled in; a program that declares kernels runs its host half on the JIT against the device
+//! session the resolved `--device`, `--threads` and `--partitions` select. Only a compile-time
+//! decline permits interpretation: an execution failure is never retried. Runner-only options,
+//! ZIP archives, CLI entries, and certain imports prevent this JIT attempt. Every landing on the
+//! interpreter other than `--device reference` is announced once (`ENGINE001`) before the program
+//! starts, and `--strict-engine` or `[run] strict-engine` turns it into a refusal.
 //!
 //! Interpretation accepts packages, manifestless files, and extracted ZIP packages. Parsed numeric
 //! CLI counts must be positive; route resolution checks device/worker/partition compatibility
@@ -96,6 +99,20 @@ pub(super) fn cmd_run(args: RunArgs) {
         exit_status::exit_usage();
     }
 
+    // Fallbacks are announced (or, under strict engine mode, refused) from several depths of the
+    // run, so the policy and the pack that renders it are installed once, before any route.
+    faber_cli::engine_route::configure(
+        package::resolve_strict_engine(args.strict_engine, &input_path),
+        analysis_config(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+        )
+        .ok()
+        .and_then(|(_, pack)| pack),
+    );
+
     // Cluster topology owns placement and admission; letting an ordinary engine claim the run
     // first would ignore the requested worker endpoints and their budgets.
     if args.cluster.is_some() {
@@ -111,10 +128,12 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
     }
 
-    match args.target {
+    // `Some` is a fallback to the interpreter that is announced before it starts; `None` is the
+    // oracle (`--device reference`), or a failure the interpreter route reports without running.
+    let fallback = match args.target {
         // An explicit interpreter and a default-engine decline converge here; keep their execution
         // and failure handling shared so fallback cannot acquire different semantics.
-        Some(crate::cli::RunTarget::Runner) => {}
+        Some(crate::cli::RunTarget::Runner) => None,
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
@@ -185,31 +204,10 @@ pub(super) fn cmd_run(args: RunArgs) {
             );
             exit_status::exit_usage();
         }
-        None => {
-            // The default engine tries clif-jit first and falls back to the
-            // MIR runner on any compile-time decline. Explicit reference runs
-            // stay on the runner; another explicit device may use JIT when
-            // package probing confirms there are no kernels.
-            #[cfg(feature = "mir-clif")]
-            if default_engine_takes_clif_jit(&args, &input_path) {
-                match package::run_default_engine_or_decline(
-                    &input_path,
-                    args.locale.as_deref(),
-                    args.diagnostics_locale.as_deref(),
-                    args.device_mode.to_compiler(),
-                    &args.args,
-                    args.debug,
-                ) {
-                    Some(never) => match never {},
-                    None => {
-                        if args.debug {
-                            eprintln!("debug: engine: runner (clif-jit declined at compile time)");
-                        }
-                    }
-                }
-            }
-        }
-    }
+        // The default engine tries the Cranelift JIT first and falls back to the MIR interpreter on
+        // any compile-time decline. Explicit reference runs stay on the interpreter.
+        None => default_engine_fallback(&args, &input_path),
+    };
 
     if let Some(seed) = args.shuffle_seed {
         if !radix::module::mir::configure_shuffle_seed(seed) {
@@ -237,6 +235,10 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
     };
 
+    if let Some(reason) = &fallback {
+        faber_cli::engine_route::note_host_interpreter(reason);
+    }
+
     interpret_path(
         &input_path,
         &args.args,
@@ -252,78 +254,63 @@ pub(super) fn cmd_run(args: RunArgs) {
     );
 }
 
-/// Whether the no-target route may attempt JIT compilation without dropping runner-only behavior.
+/// Run the no-target route's JIT attempt, or say why the run belongs to the interpreter.
 ///
-/// A true result is eligibility, not a guarantee that compilation will accept the program. This
-/// probe reads package/source information and may prepare a package to detect kernels; it does not
-/// execute the entry. It does not govern explicit `--target clif-jit` requests.
+/// `None` means the interpreter route follows without an announcement: `--device reference` is
+/// the oracle by request, and a route-resolution, configuration, source or device-admission
+/// failure is reported by the interpreter route itself before any program code runs. `Some`
+/// names why the host half will execute on the slow MIR interpreter. An accepted JIT image owns
+/// the process and never returns.
 ///
-/// Device, worker, or partition requests normally stay on the interpreter/device path. A resolved
-/// non-reference device is the exception for kernel-free inputs: those run on the ordinary host
-/// engine, and the probe below ensures a device session is never used for them. Reference always
-/// selects the MIR runner. Statistics, shuffle-seed requests, ZIP archives, recognized CLI entries,
-/// and manifestless files with imports also keep the interpreted package path.
+/// Options only the interpreter serves (statistics, shuffle seeds, ZIP archives, recognized CLI
+/// entries, and manifestless files with sibling imports) skip the attempt with their reason. Every
+/// other input is attempted: a program that declares kernels runs its host half on the JIT against
+/// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
+/// other program compiles as one host program. Nothing here prepares the package a second time to
+/// choose the route: the kernel route decides from its single preparation.
 ///
-/// Route-resolution and enabled device-config failures stay on the interpreter path so its normal
-/// reporting owns the diagnostic. Best-effort declaration probes are not semantic admission;
-/// compile-time declines from the JIT still fall back if an unsupported input passes this filter.
+/// A declined attempt can still read and analyze inputs but never executes program code.
 /// Cluster placement is handled before this helper is called.
-#[cfg(feature = "mir-clif")]
-fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
-    if args.device == Some(DeviceChoice::Auto)
-        || args.threads.is_some()
-        || args.partitions.is_some()
-        || args.stats
-        || args.stats_file.is_some()
-        || args.shuffle_seed.is_some()
-        || super::archive::is_zip_archive(input_path)
-    {
-        return false;
-    }
-    let selection = match resolve_route_options(args, input_path) {
-        Ok((selection, _)) => selection,
-        Err(_) => return false,
+fn default_engine_fallback(
+    args: &RunArgs,
+    input_path: &Path,
+) -> Option<faber_cli::engine_route::HostFallback> {
+    use faber_cli::engine_route::HostFallback;
+    // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
+    let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
+        return None;
     };
     if selection == DeviceSelection::Reference {
-        return false;
+        return None;
     }
-    // The interpreter's package CLI route binds authored operands and options. The JIT route does
-    // not bind those option values, so running there could silently use defaults.
-    if input_declares_cli_entry(input_path) {
-        return false;
+    if args.stats || args.stats_file.is_some() {
+        return Some(HostFallback::Stats);
     }
-    // A lone `.fab` file that imports a sibling module links through the
-    // package route on the interpreter (`norma:` and kernel imports are its
-    // exceptions); the single-file clif compile resolves no file imports, so
-    // those files keep the runner rather than silently unlink them.
-    if package::manifestless_file_declares_non_kernel_import(input_path) {
-        return false;
+    if args.shuffle_seed.is_some() {
+        return Some(HostFallback::ShuffleSeed);
     }
-    // A test-only file has nothing to run; the interpreter route names that
-    // refusal, so the JIT must not silently run its empty program.
-    if package::manifestless_file_is_test_only(input_path) {
-        return false;
+    if super::archive::is_zip_archive(input_path) {
+        return Some(HostFallback::Archive);
     }
-    if selection != DeviceSelection::Auto {
-        let Ok((config, _)) = script_package_config(
-            input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
-            args.safe,
-        ) else {
-            return false;
-        };
-        // A non-reference device is only a request to use device execution when this program
-        // actually declares kernels. Kernel-free inputs use the default host engine instead,
-        // without opening the selected device.
-        return matches!(
-            package::mir::package_declares_kernels(&config, input_path),
-            Ok(false)
-        );
-    }
-    #[cfg(feature = "device-runtime")]
+    #[cfg(feature = "mir-clif")]
     {
+        // The interpreter's package CLI route binds authored operands and options. The JIT route
+        // does not bind those option values, so running there could silently use defaults.
+        if input_declares_cli_entry(input_path) {
+            return Some(HostFallback::CliEntry);
+        }
+        // A lone `.fab` file that imports a sibling module links through the package route on
+        // the interpreter (`norma:` and kernel imports are its exceptions); the single-file clif
+        // compile resolves no file imports, so those files keep the interpreter rather than
+        // silently unlink them.
+        if package::manifestless_file_declares_non_kernel_import(input_path) {
+            return Some(HostFallback::FileImports);
+        }
+        // A test-only file has nothing to run; the interpreter route names that refusal, so the
+        // JIT must not silently run its empty program.
+        if package::manifestless_file_is_test_only(input_path) {
+            return None;
+        }
         let Ok((config, _)) = script_package_config(
             input_path,
             args.locale.as_deref(),
@@ -331,13 +318,31 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
             args.device_mode.to_compiler(),
             args.safe,
         ) else {
-            return false;
+            return None;
         };
-        if device_session_selected(&config, input_path, DeviceSelection::Auto) {
-            return false;
+        let routing = package::KernelRouting {
+            config: &config,
+            selection,
+            shape: cpu_device_shape(args, workers),
+        };
+        match package::run_default_engine_or_decline(
+            input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            &args.args,
+            args.debug,
+            Some(&routing),
+        ) {
+            package::DefaultDecline::Announce(reason) => Some(reason),
+            package::DefaultDecline::Silent => None,
         }
     }
-    true
+    #[cfg(not(feature = "mir-clif"))]
+    {
+        let _ = workers;
+        Some(HostFallback::NoJitInBuild)
+    }
 }
 
 /// Return source-run refusal guidance for existing files ending in `.fmir` or `.fmir.txt`.
@@ -381,7 +386,6 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
 /// `cluster_configuration_invalid`; the original diagnostic's structured class is not preserved.
 /// Execution failures keep the service diagnostics and are not retried. Diagnostics go to stderr;
 /// success returns, while failures and artifact-write errors terminate the process.
-#[cfg_attr(not(feature = "device-runtime"), allow(unused_variables))]
 #[cfg(feature = "device-runtime")]
 fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::DiagnosticMode) {
     let fail = |message: String| -> ! {
@@ -424,6 +428,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         None
     };
     let mut host = StdioHost::with_argumenta(args.args.clone());
+    faber_cli::engine_route::note_host_interpreter(&faber_cli::engine_route::HostFallback::Cluster);
     let started = Instant::now();
     match package::cluster::run_package(
         &config,

@@ -1104,6 +1104,17 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
+    /// Refuse every slow engine fallback instead of announcing it. By default a run that
+    /// the Cranelift JIT declines, or that uses an option only the interpreter serves
+    /// (`--stats`, `--shuffle-seed`, a zip archive, an `@ cli` entry), prints one
+    /// `ENGINE001` line and runs on the slow MIR interpreter, and a CPU kernel the native
+    /// compiler declines prints one `ENGINE002` line per kernel. With this flag each of
+    /// those is an error with the same reason and exit status 69, before the program
+    /// runs. `--device reference` is the interpreter by request and is never refused.
+    /// `[run] strict-engine = true` in `faber.toml` sets it for the package
+    #[arg(long = "strict-engine")]
+    pub strict_engine: bool,
+
     /// Promote all warning diagnostics to errors
     #[arg(long)]
     pub deny_warnings: bool,

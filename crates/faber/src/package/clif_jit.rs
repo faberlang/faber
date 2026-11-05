@@ -9,9 +9,10 @@
 //!
 //! Compilation first returns an image or an unprinted failure. The explicit JIT
 //! command reports failures and never falls back. The command layer may also try
-//! the default engine for eligible runs: any compile/configuration failure then
-//! declines silently for interpretation. Once an image starts, no fallback is
-//! possible; retrying would duplicate program output and effects.
+//! the default engine for eligible runs: a compile-time decline then returns a
+//! [`DefaultDecline`] for interpretation, which the command announces before the
+//! interpreter starts. Once an image starts, no fallback is possible; retrying
+//! would duplicate program output and effects.
 //!
 //! Accepted images keep their executable code alive across the runtime call.
 //! The runtime installs arguments and a root arena, then flushes output and returns
@@ -23,7 +24,6 @@
 //! and interpreter fallback; this module only distinguishes compile decline from
 //! the irreversible handoff to an accepted image.
 
-use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 
 use radix::module::codegen::Target;
@@ -184,26 +184,51 @@ pub fn cmd_run_clif_jit(
     }
 }
 
+/// How the default engine left a run it did not execute on the JIT.
+///
+/// Only a compile-time outcome produces one of these; an accepted image owns the process and never
+/// returns. The caller then interprets the input exactly as the ordinary MIR-runner fallback does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DefaultDecline {
+    /// The JIT, or its kernel-package route, declined: the interpreter runs the program, and the
+    /// caller announces this reason before it starts.
+    Announce(crate::engine_route::HostFallback),
+    /// There is nothing to announce: the input does not compile or configure, or its device cannot
+    /// be admitted, and the interpreter route reports that failure itself without running anything.
+    Silent,
+}
+
+/// Kernel-package routing facts for the default engine: the interpreter-shaped configuration the
+/// device route prepares with, the resolved device selection and the worker/partition shape.
+pub struct KernelRouting<'a> {
+    /// Interpreter-shaped analysis configuration (reader locale, safe-kernel tier, device mode).
+    pub config: &'a radix::module::driver::Config,
+    /// The resolved device selection; never `reference`, which the caller keeps on the oracle.
+    pub selection: radix::program::mir::DeviceSelection,
+    /// CPU workers and partitions the device session is opened with.
+    pub shape: crate::package::mir::CpuDeviceShape,
+}
+
 /// The clif-jit half of `faber run` without `--target`.
 ///
-/// Compiles through the same route as [`cmd_run_clif_jit`] and, when the
-/// compiler returns a JIT image, runs it exactly as the explicit target does.
-/// `None` means the lane declined at compile time — nothing has been printed
-/// and no program code has run — and the caller must then interpret the input
-/// exactly as the ordinary MIR-runner fallback does. The fallback is decided only from that
-/// compile-time result: a program that accepted and then trapped or exited
-/// nonzero on the JIT owns its process inside `run_image` and is never
-/// re-run, so there is no double output and no second side effect.
+/// A program that declares kernels (`kernels` is `Some`) first takes the kernel-package route:
+/// the host half JIT-compiles against the device-session bridge and kernels dispatch through the
+/// same session the interpreted device route opens, on the resolved device with its worker and
+/// partition shape. Any other program compiles through the same route as [`cmd_run_clif_jit`].
+/// When the compiler returns a JIT image the program runs exactly as the explicit target runs
+/// it and this function never returns. A [`DefaultDecline`] means the lane declined at compile
+/// time, nothing program-visible has run, and the caller must interpret the input as the
+/// ordinary MIR-runner fallback does. The fallback is decided only from that compile-time
+/// result: a program that accepted and then trapped or exited nonzero on the JIT owns its
+/// process inside `run_image` and is never re-run, so there is no double output and no second
+/// side effect.
 ///
-/// `note` (the run `--debug` switch) names the engine on stderr on acceptance;
-/// the note never writes stdout. The caller decides whether this route is eligible;
-/// this function does not inspect other run options. Locale overrides have the
-/// same meanings as for `cmd_run_clif_jit`.
-///
-/// Configuration failures also produce `None`. An accepted image discards compile
-/// diagnostics, including warnings, before execution. `Some(Infallible)` is never
-/// constructed: the only returning path is `None`; acceptance exits the process.
-/// Declining can still read/analyze/compile inputs, but never executes program code.
+/// `note` (the run `--debug` switch) names the engine on stderr on acceptance; the note never
+/// writes stdout. The caller decides whether this route is eligible; this function does not
+/// inspect other run options. Locale overrides have the same meanings as for
+/// `cmd_run_clif_jit`. An accepted image discards compile diagnostics, including warnings,
+/// before execution. Declining can still read/analyze/compile inputs, but never executes
+/// program code.
 pub fn run_default_engine_or_decline(
     input: &Path,
     locale: Option<&str>,
@@ -211,18 +236,108 @@ pub fn run_default_engine_or_decline(
     device_mode: radix::module::driver::DeviceMode,
     program_args: &[String],
     note: bool,
-) -> Option<Infallible> {
-    let JitCompile::Accepted { image, .. } =
-        compile_jit(input, locale, diagnostics_locale, device_mode)
-    else {
-        return None;
-    };
-    if note {
-        eprintln!("debug: engine: clif-jit (default)");
+    kernels: Option<&KernelRouting<'_>>,
+) -> DefaultDecline {
+    if let Some(routing) = kernels
+        && let Err(decline) = try_kernel_route(routing, input, program_args, note)
+    {
+        return decline;
     }
-    // Keep compile warnings on the explicit target's reporting surface. The
-    // default route must not add engine-dependent diagnostics to program stderr.
-    run_image(&image, program_args);
+    let (diagnostics, locale_pack) =
+        match compile_jit(input, locale, diagnostics_locale, device_mode) {
+            JitCompile::Accepted { image, .. } => {
+                if note {
+                    eprintln!("debug: engine: clif-jit (default)");
+                }
+                // Keep compile warnings on the explicit target's reporting surface. The
+                // default route must not add engine-dependent diagnostics to program stderr.
+                run_image(&image, program_args);
+            }
+            JitCompile::ConfigFailed(_) => return DefaultDecline::Silent,
+            JitCompile::Declined {
+                diagnostics,
+                locale_pack,
+            } => (diagnostics, locale_pack),
+        };
+    let _ = locale_pack;
+    decline_for(&diagnostics)
+}
+
+/// Classify a compile-time decline: a failure of the source itself is the interpreter route's to
+/// report, while anything else is the JIT's own refusal and is announced with its text.
+fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
+    let mut errors = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error());
+    let Some(first) = errors.next() else {
+        return DefaultDecline::Announce(crate::engine_route::HostFallback::JitDeclined(
+            "the compiler produced no executable image".to_owned(),
+        ));
+    };
+    let source_failure = |diagnostic: &Diagnostic| {
+        use radix::module::diagnostics::DiagnosticPhase as Phase;
+        // A target-lane refusal is raised during analysis but is the JIT lane's own restriction.
+        diagnostic.code != Some("TARGETLANE001")
+            && matches!(
+                diagnostic.phase,
+                Phase::Io
+                    | Phase::Lex
+                    | Phase::Parse
+                    | Phase::Resolve
+                    | Phase::Lower
+                    | Phase::Typecheck
+                    | Phase::Analysis
+            )
+    };
+    if source_failure(first) && errors.all(source_failure) {
+        return DefaultDecline::Silent;
+    }
+    DefaultDecline::Announce(crate::engine_route::HostFallback::JitDeclined(
+        first.message.clone(),
+    ))
+}
+
+/// Try the kernel-package route of the default engine.
+///
+/// The route prepares the package once and decides from that preparation, so a kernel program is
+/// never analyzed and lowered a second time just to choose the engine. `Ok` means the route did
+/// not claim the input (no kernel after preparation), so the generic kernel-free compile
+/// follows. An accepted image never returns. In a build with no device runtime a kernel program
+/// has no JIT route: this build probes the declaration and declines it by name.
+fn try_kernel_route(
+    routing: &KernelRouting<'_>,
+    input: &Path,
+    program_args: &[String],
+    note: bool,
+) -> Result<(), DefaultDecline> {
+    #[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+    {
+        use super::clif_device::{DefaultKernelRoute, run_default_kernel_package};
+        return match run_default_kernel_package(
+            routing.config,
+            input,
+            program_args,
+            routing.selection,
+            routing.shape,
+            note,
+        ) {
+            DefaultKernelRoute::NotClaimed => Ok(()),
+            DefaultKernelRoute::Deferred => Err(DefaultDecline::Silent),
+            DefaultKernelRoute::Declined(reason) => Err(DefaultDecline::Announce(
+                crate::engine_route::HostFallback::KernelHostDeclined(reason),
+            )),
+        };
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (program_args, note);
+        match super::mir::package_declares_kernels(routing.config, input) {
+            Ok(true) => Err(DefaultDecline::Announce(
+                crate::engine_route::HostFallback::NoDeviceRuntime,
+            )),
+            Ok(false) | Err(_) => Ok(()),
+        }
+    }
 }
 
 /// Hand the process to the JIT image and exit with the program's own status.
