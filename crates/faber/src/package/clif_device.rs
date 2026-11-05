@@ -406,7 +406,7 @@ fn open_selected_device_session(
             let cpu = CpuDeviceShape {
                 workers: shape
                     .workers
-                    .or_else(crate::package::mir::default_cpu_workers),
+                    .or_else(crate::package::mir::registry::default_cpu_workers),
                 ..shape
             };
             let mut registry = crate::package::mir::cpu_device_registry(cpu.workers);
