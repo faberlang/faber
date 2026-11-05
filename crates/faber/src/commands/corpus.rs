@@ -566,7 +566,7 @@ enum ChildError {
 impl ChildError {
     /// The row-level phrasing of the failure: `what` names the step ("runner",
     /// "Rust emit", …), so a timeout says which bound was exceeded.
-    fn describe(&self, what: &str) -> String {
+    pub(super) fn describe(&self, what: &str) -> String {
         match self {
             Self::Io(error) => format!("cannot start {what}: {error}"),
             Self::Timeout(limit, _) => {
@@ -1076,12 +1076,10 @@ fn single_file_spec(
     let (header, diagnostics) = match sections.header.as_deref() {
         None => (None, Vec::new()),
         Some(text) => {
-            let mut table: toml::Table = toml::from_str(text).map_err(|error| {
-                format!("{id}: invalid header in {}: {error}", input.display())
-            })?;
-            let diagnostics = header_diagnostics(&table).map_err(|reason| {
-                format!("{id}: {reason} in {}", input.display())
-            })?;
+            let mut table: toml::Table = toml::from_str(text)
+                .map_err(|error| format!("{id}: invalid header in {}: {error}", input.display()))?;
+            let diagnostics = header_diagnostics(&table)
+                .map_err(|reason| format!("{id}: {reason} in {}", input.display()))?;
             let header = table
                 .remove("case")
                 .map(toml::Value::try_into::<CaseHeader>)
@@ -1126,9 +1124,9 @@ fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
     let Some(value) = table.get("diagnostics") else {
         return Ok(Vec::new());
     };
-    let raw = value
-        .as_array()
-        .ok_or_else(|| "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned())?;
+    let raw = value.as_array().ok_or_else(|| {
+        "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned()
+    })?;
     if raw.is_empty() {
         return Err("diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned());
     }
@@ -1147,7 +1145,9 @@ fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
             ));
         };
         let shaped = !code.is_empty()
-            && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
             && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
             && !issue.is_empty()
             && issue
@@ -2065,7 +2065,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 
 /// Arguments after the `faber` executable for the library-shaped standard: check the
 /// program and lower it to validated MIR without executing anything.
-fn runner_lower_args(case: &Case) -> Vec<String> {
+pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
     vec![
         "check".to_owned(),
         "--lower".to_owned(),
@@ -2077,7 +2077,7 @@ fn runner_lower_args(case: &Case) -> Vec<String> {
 /// verdict. This uses a stderr substring, not structured diagnostic identity, and does not prove
 /// that no-entry was the sole failure. `rejects` pins are excluded because their refusal itself
 /// must be judged, not replaced with a successful lowering check.
-fn is_library_shaped(case: &Case, output: &Output) -> bool {
+pub(super) fn is_library_shaped(case: &Case, output: &Output) -> bool {
     !case.target.rejects
         && case.expect.as_ref().is_some_and(|item| item.check_only)
         && !output.status.success()
@@ -2087,7 +2087,7 @@ fn is_library_shaped(case: &Case, output: &Output) -> bool {
 /// The library-shaped standard: a case that checks must also lower. `check --lower`
 /// exits zero only when analysis passed and the MIR validator accepted the lowering. This judge
 /// deliberately inspects only status; it does not compare the original run's output or its oracle.
-fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
+pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
     if lowered.status.success() {
         ("pass", None)
     } else {
@@ -2123,7 +2123,8 @@ fn judge_output_expectations(
     // case keeps the exact comparison: stderr is then the program's own output
     // (`warn`, `debug`), which every target must reproduce byte for byte.
     if expected.exit == 0
-        && let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
+        && let Some(reason) =
+            expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
     {
         Some(reason)
     } else if expected
