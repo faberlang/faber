@@ -39,9 +39,15 @@ float64 scalar model; the CPU run is the exact f32 kernel oracle and GPU
 statistics use the stated tolerance in the retained acceptance receipts. No
 partitioned run is claimed here.
 
-**Device routes require the released `faber` binary.** The open-source build
-excludes the device route implementation. The reference interpreter is not a
-device route and does not need the released binary.
+**Use the compiler built in your checkout.** Every route above — reference,
+cpu, metal, cuda — runs with the `faber` binary built from the repository you
+stand in (`cargo build -p faber`; use `--release` for anything timed). This
+paragraph replaced an older note that required the released `faber` binary for
+device routes: that was true in October 2026, before the corpus reorg, and is
+stale — the in-repository rust emitter and device implementation run the
+whole corpus from a worktree build. Never time through an installed release
+binary; it is ancient relative to the tree and its emitters cannot build
+current packages.
 
 ## Recorded device timings
 

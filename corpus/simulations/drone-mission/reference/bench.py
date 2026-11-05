@@ -18,7 +18,10 @@ Without --faber, only the baseline variants are timed. With --faber, the whole
 route matrix of the report is measured: the golden process on the runner and
 rust routes, and the sweep's grid and bisection on the reference/cpu/metal
 device routes (metal only if the host exposes it; failures are reported as
-unavailable, not skipped silently).
+unavailable, not skipped silently). Pass the worktree-built compiler in
+release mode (`target/release/faber`): everything timed goes through it, the
+emitted rust artifact is built `--release`, and the runner row is labeled as
+the interpreter it is.
 """
 from __future__ import annotations
 
@@ -161,9 +164,11 @@ def main():
         row, _ = faber_seconds(faber, [faber, "run", str(sim_root)], a.reps, a.warmup, str(sim_root))
         print_row("runner route (interpreter, whole process)", row)
         with tempfile.TemporaryDirectory(prefix="drone-bench-") as tmp:
-            built = subprocess.run([faber, "build", "-t", "rust", "-o", tmp, str(sim_root)],
+            # Release mode for anything timed: the emitted artifact is built
+            # --release, and the timing rows say so.
+            built = subprocess.run([faber, "build", "-t", "rust", "--release", "-o", tmp, str(sim_root)],
                                    capture_output=True, text=True, cwd=tmp)
-            exe = sim_root / "target" / "debug" / "drone-mission"
+            exe = sim_root / "target" / "release" / "drone-mission"
             if built.returncode != 0 or not exe.exists():
                 alt = Path(tmp) / "drone-mission"
                 exe = alt if alt.exists() else None
@@ -178,7 +183,7 @@ def main():
                     subprocess.run([str(exe)], capture_output=True, check=True)
                     rows.append((time.perf_counter() - t0) * 1000.0)
                 print_row("rust route (emitted binary, whole process)", stat_row(rows),
-                          "  dev profile as compare.py builds it")
+                          "  release profile")
 
         print("== faber routes: sweep grid + bisection (device)")
         for threads in a.threads.split(","):
