@@ -39,9 +39,15 @@ float64 scalar model; the CPU run is the exact f32 kernel oracle and GPU
 statistics use the stated tolerance in the retained acceptance receipts. No
 partitioned run is claimed here.
 
-**Device routes require the released `faber` binary.** The open-source build
-excludes the device route implementation. The reference interpreter is not a
-device route and does not need the released binary.
+**Use the compiler built in your checkout.** Every route above — reference,
+cpu, metal, cuda — runs with the `faber` binary built from the repository you
+stand in (`cargo build -p faber`; use `--release` for anything timed). This
+paragraph replaced an older note that required the released `faber` binary for
+device routes: that was true in October 2026, before the corpus reorg, and is
+stale — the in-repository rust emitter and device implementation run the
+whole corpus from a worktree build. Never time through an installed release
+binary; it is ancient relative to the tree and its emitters cannot build
+current packages.
 
 ## Recorded device timings
 
@@ -57,6 +63,33 @@ part of the public export.
 
 The receipts do not preserve comparable reference or CPU timer samples, so no
 timing is stated for those routes.
+
+## Python-family baselines (reference/)
+
+`reference/` also carries the fastest honest Python-family implementations of
+the two processes the package runs, for the correctness-and-performance lane:
+
+- `mission_numba.py` — the golden process (trace, summary, rules) as typed
+  scalar loops under Numba `@njit`, float64, `drone.py`'s operation order.
+  Its three sections are byte-identical to the golden files and to the Faber
+  runner and rust routes (see `test_baselines.py`).
+- `sweep_numba.py` — the device sweep process (972-scenario grid launch and
+  the 12-search batched bisection) as `@njit(parallel=True)` typed loops over
+  scenarios, float32, `sweep_kernel.fab`'s operation order. Its grid output is
+  byte-identical to the `--device cpu`, `--device reference` and `--device
+  metal` runs, and it satisfies the `sweep_compare.py` contract against the
+  f64 scalar reference.
+- `mission_numpy.py` and `sweep_numpy.py` — the NumPy-lockstep batching
+  variants of the same two processes (all probes advance per step, masked
+  lanes). They reproduce the same bytes but lose the timing contest on both
+  processes; they are kept as the measurement that documents why the
+  typed-loop shape is the honest baseline for this workload.
+- `bench.py` — the timing harness (medians, p10/p90, warmup discarded,
+  refuses battery power, optional full Faber route matrix via `--faber`).
+  Its output is report material and never commits.
+- `test_baselines.py` — the byte-exactness and contract tests for all of the
+  above (`python3 -m unittest discover -s corpus/simulations/drone-mission/reference`
+  also discovers it; it needs numpy and numba on sys.path).
 
 ## Checks and expected output
 
