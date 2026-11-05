@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
+grammar = ["fab_file"]
 +++
 main {
     let wrapping<u32> max ← 4294967295

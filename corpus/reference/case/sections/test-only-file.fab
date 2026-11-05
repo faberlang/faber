@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
+grammar = ["fab_file"]
 diagnostics = ["PKG001:test_only_source"]
 
 +++ faber test

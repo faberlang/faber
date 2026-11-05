@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
+grammar = ["fab_file"]
 exit = 70
 no_expected = "traps-by-design"
 

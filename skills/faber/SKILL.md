@@ -162,7 +162,7 @@ faber -c '+++
 locale = "en"
 +++
 main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
-faber test <file-or-package>         # proba cases on the runner
+faber test <file-or-package>         # test cases on the runner: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike
 faber parse <file>                   # parse-only AST JSON (`faber lex|hir|mir|emit` likewise)
 faber init <dir>                     # scaffold: faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)

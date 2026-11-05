@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "la"
+grammar = ["fab_file"]
 +++
 functio par(numerus n) → bivalens {
     redde n % 2 ≡ 0
