@@ -189,6 +189,47 @@ impl Emitter<'_> {
         }
     }
 
+    /// Emit the failable map read `apud(key)`: the checked out-parameter
+    /// lookup, faulting the channel with the at-report text on a missing key
+    /// instead of trapping. Presence and the value read share one helper call,
+    /// so the admitted path reads the value the lookup already found.
+    ///
+    /// # Errors
+    /// Propagates key lowering, sequencing, and C-type/family errors.
+    pub(crate) fn map_at_read(
+        &mut self,
+        map: Operand,
+        k: Elem,
+        v: Elem,
+        args: &[HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let [key] = args else {
+            return Err(unsupported("map read without one key"));
+        };
+        let key = self.element(&key.expr, k)?;
+        let mut operands = [map, key];
+        let prelude = self.sequence(&mut operands)?;
+        let [map, key] = operands;
+        let (map, key) = (map.text, key.text);
+        self.need_class(Ty::Map(k, v));
+        self.support.need(Helper::List(v, ListOp::New));
+        let suffix = self.map_suffix(k, v)?;
+        let slot = format!("faber_v{}", self.temps);
+        self.temps += 1;
+        let c_type = self.elem_c_type(v)?;
+        let payload = self.text_literal(crate::expr::AT_OUT_OF_RANGE)?;
+        let route = self.fault_route(&payload);
+        let call = format!("faber_map_{suffix}_get({map}, {key}, &{slot})");
+        let body = format!("{c_type} {slot} = 0; if (!{call}) {{ {route} }} {slot};");
+        // A statement body is only an expression through the extension wrapper,
+        // even when the sequencing prelude is empty.
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::from(v.ty()),
+        )
+        .with_effect(true))
+    }
+
     /// Emit bracket access using a checked out-parameter lookup.
     /// The caller must supply the base's classified key/value pair; the key is checked through
     /// `element`, while the base class is not rechecked here. Receiver/key effects are sequenced.
@@ -324,7 +365,14 @@ impl Emitter<'_> {
                 );
                 Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(true))
             }
-            IntrinsicMirKind::Collection(MirCollectionOp::Index) => self.map_get(map, k, v, args),
+            IntrinsicMirKind::Collection(MirCollectionOp::Index) => {
+                // The failable read faults the channel with the at-report
+                // payload instead of trapping, exactly as the runner reports.
+                if entry.failable && entry.faber_name == "apud" {
+                    return self.map_at_read(map, k, v, args);
+                }
+                self.map_get(map, k, v, args)
+            }
             IntrinsicMirKind::Collection(MirCollectionOp::Contains) => {
                 let [key] = args else {
                     return Err(unsupported("map has without one key"));

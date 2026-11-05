@@ -198,6 +198,15 @@ impl Emitter<'_> {
                     && index(&operands[1])
                     && entry.return_kind != IntrinsicReturnKind::OptionTextus =>
             {
+                // The failable read faults the channel with the at-report
+                // payload instead of trapping, exactly as the runner reports.
+                if entry.failable && entry.faber_name == "apud" {
+                    let effect = operands.iter().any(|operand| operand.effect);
+                    let mut operands = operands;
+                    let prelude = self.sequence(&mut operands)?;
+                    let [base, position] = [operands[0].text.clone(), operands[1].text.clone()];
+                    return self.text_at_read(prelude, base, position, effect);
+                }
                 Call::At
             }
             _ => return Err(unsupported("text method outside the subset")),
@@ -214,6 +223,39 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(effect))
+    }
+
+    /// Emit the failable text read `apud(i)`: a code-point bounds guard that
+    /// faults the channel with the at-report text, then the allocating at
+    /// helper on the admitted path. The length is the text header's code-point
+    /// count, so the guard and the helper agree on what the index may address.
+    ///
+    /// # Errors
+    /// Propagates literal-pooling errors.
+    pub(crate) fn text_at_read(
+        &mut self,
+        prelude: String,
+        base: String,
+        position: String,
+        effect: bool,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::TextAlloc);
+        let payload = self.text_literal(crate::expr::AT_OUT_OF_RANGE)?;
+        let route = self.fault_route(&payload);
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let body = format!(
+            "const char *{slot} = 0; \
+            if (({position}) < 0 || (faber_i128)({position}) >= (faber_i128)faber_text_hdr({base})->cps) {{ {route} }} \
+            else {{ {slot} = faber_text_at(faber_a, {base}, {position}); }} {slot};"
+        );
+        // A statement body is only an expression through the extension wrapper,
+        // even when the sequencing prelude is empty.
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Text,
+        )
+        .with_effect(effect))
     }
 
     /// Emit a trapping text index read as a one-code-point text value.

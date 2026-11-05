@@ -245,6 +245,11 @@ pub(crate) fn c_int64(value: i64) -> String {
     }
 }
 
+/// The report text of a failed `at` read (`apud`): the same payload the MIR
+/// lowering reports (`diagnostic_at_out_of_range` in `radix-module`), so a
+/// handler or `⊥` default sees the runner's failure on this route.
+pub(crate) const AT_OUT_OF_RANGE: &str = "at: index out of range or key missing";
+
 impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
     ///
@@ -552,6 +557,9 @@ impl Emitter<'_> {
             HirExpressionKind::Clausura(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
             }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                self.call_default(body, default, expr)
+            }
             HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
             other => Err(unsupported(construct_name(other))),
         }
@@ -692,6 +700,89 @@ impl Emitter<'_> {
             Value::from(class),
         )
         .with_effect(effect))
+    }
+
+    /// Emit `call ⊥ default` as one statement expression: the call runs under a fresh
+    /// local `faber_chan`, so every fault it emits routes to this expression's handler
+    /// instead of the enclosing context, and a set channel evaluates the default into
+    /// the bound result. The default is emitted inside the failure branch — lazily
+    /// evaluated at run time — and its own failures take the enclosing route unchanged,
+    /// matching the analysis contract that `⊥` contains the call, not the fallback.
+    /// Works over any single-expression call body: a direct call, a method read such as
+    /// `xs.apud(i)`, or a checked window.
+    ///
+    /// # Errors
+    /// Rejects a body with statements or no tail expression, a missing result type, or
+    /// a default of another value class; propagates emission failures from the call and
+    /// the default.
+    fn call_default(
+        &mut self,
+        body: &radix_hir::HirBlock,
+        default: &HirExpression,
+        expr: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        if !body.statements.is_empty() {
+            return Err(unsupported("call default body with statements"));
+        }
+        let Some(call_expr) = body.expr.as_deref() else {
+            return Err(unsupported("call default without a call"));
+        };
+        let Some(ty) = expr.ty else {
+            return Err(unsupported("call default without a resolved type"));
+        };
+        let class = classify(self.types, ty)?;
+        self.support.need(Helper::Trap);
+        let channel = format!("faber_c{}", self.temps);
+        self.temps += 1;
+        self.channels.push(channel.clone());
+        let value = self.expr(call_expr);
+        let popped = self.channels.pop();
+        debug_assert_eq!(popped.as_deref(), Some(channel.as_str()));
+        let value = value?;
+        if value.value == Value::Void {
+            // A void call keeps statement shape: success falls through the same
+            // `if` the failure path reaches by its handler label.
+            let default_value = self.expr(default)?;
+            let default_value = self.settle(default_value, class)?;
+            if default_value.value != Value::from(class) {
+                return Err(unsupported("call default of another value class"));
+            }
+            let handler = if self.channel_handlers.remove(&channel) {
+                format!("{channel}_handler:; ")
+            } else {
+                String::new()
+            };
+            let text = wrap(
+                &format!("faber_chan {channel} = {{false, NULL}}; "),
+                &format!(
+                    "{}; {handler}if ({channel}.set) {{ {}; }}",
+                    value.text, default_value.text
+                ),
+            );
+            return Ok(Operand::new(text, Value::Void).with_effect(true));
+        }
+        // Bind the call's value first, so the handler label follows one complete
+        // declaration statement and the default overwrites only on failure.
+        let mut result = Operand::new(value.text, value.value);
+        let declaration = self.bind(&mut result)?;
+        let default_value = self.expr(default)?;
+        let default_value = self.settle(default_value, class)?;
+        if default_value.value != Value::from(class) {
+            return Err(unsupported("call default of another value class"));
+        }
+        let handler = if self.channel_handlers.remove(&channel) {
+            format!("{channel}_handler:; ")
+        } else {
+            String::new()
+        };
+        let text = wrap(
+            &format!("faber_chan {channel} = {{false, NULL}}; {declaration}"),
+            &format!(
+                "{handler}if ({channel}.set) {{ {} = {}; }} {}",
+                result.text, default_value.text, result.text
+            ),
+        );
+        Ok(Operand::new(text, value.value).with_effect(true))
     }
 
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
@@ -1084,8 +1175,26 @@ impl Emitter<'_> {
             }
             _ => {}
         }
+        // An unhandled text-payload fault aborts with the payload itself, the
+        // runner's unhandled form; other payload classes keep the generic trap.
+        let unhandled = match err {
+            Some(Ty::Text) => {
+                let channel_name = channel.as_deref().unwrap_or_default();
+                self.support.need(Helper::Trap);
+                Some(format!(
+                    "faber_abort((const char *)({channel_name}).value);"
+                ))
+            }
+            _ => None,
+        };
         let has_channel = channel.is_some();
-        let text = self.invoke_channel(&prelude, call, value, channel.as_deref())?;
+        let text = self.invoke_channel(
+            &prelude,
+            call,
+            value,
+            channel.as_deref(),
+            unhandled.as_deref(),
+        )?;
         // A boolean result carries its own parentheses like every truth operand.
         let text = if value == Value::Truth && prelude.is_empty() && !has_channel {
             format!("({text})")
@@ -1196,6 +1305,32 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// The failure route for one raised channel fault whose payload is text: the
+    /// active handler's channel and its label, else the caller's `faber_e` and
+    /// `faber_fail`, else a trap with the payload. Callers place the returned
+    /// statements behind their own guard and never assume the route returns. A
+    /// handled route names the handler label, so registration in
+    /// `channel_handlers` is what makes the enclosing block emit that label.
+    pub(crate) fn fault_route(&mut self, payload: &str) -> String {
+        if let Some(active_channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(active_channel.clone());
+            return format!(
+                "{active_channel} = (faber_chan){{true, (const void *)({payload})}}; goto {active_channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        self.support.need(Helper::Trap);
+        format!("faber_trap({payload});")
+    }
+
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
     /// `channel = None` only wraps the sequencing prelude. Otherwise a set error first
     /// jumps to the active handler, or propagates to the caller's channel, or traps when
@@ -1207,6 +1342,7 @@ impl Emitter<'_> {
         call: String,
         value: Value,
         channel: Option<&str>,
+        unhandled: Option<&str>,
     ) -> Result<String, CodegenError> {
         if let Some(channel) = channel {
             let caller_has_channel = self
@@ -1220,6 +1356,8 @@ impl Emitter<'_> {
                 )
             } else if caller_has_channel {
                 format!("if ({channel}.set) {{ *faber_e = {channel}; goto faber_fail; }}")
+            } else if let Some(with_payload) = unhandled {
+                format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
                 format!("if ({channel}.set) faber_trap(\"unhandled error\");")
@@ -1906,7 +2044,14 @@ impl Emitter<'_> {
             }
             return self.float_binary(op, l, r);
         }
-        let wide = ty.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))));
+        // A word operand runs in the modular ring, whose reduction is the
+        // identity inside the exact window, so the helpers agree with the
+        // ether there — and the zero divisor traps as the modular failure the
+        // runner reports, not the checked numerus one.
+        let modular = |t: Option<radix_types::TypeId>| {
+            t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
+        };
+        let wide = modular(ty) || modular(left.ty) || modular(right.ty);
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod => {
@@ -2055,9 +2200,9 @@ impl Emitter<'_> {
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
     /// `wide` selects modular intermediate helpers only on the runtime path; folded results
-    /// still pass through `int` and its cap. With two constants, zero divisors, `i128`
-    /// overflow, and results outside the cap reject. A constant zero divisor with a dynamic
-    /// dividend instead reaches a runtime helper. Both operands must be integer carriers;
+    /// still pass through `int` and its cap. With two constants, an `i128` overflow and a
+    /// result outside the cap reject, while a constant zero divisor reaches the runtime
+    /// helper and faults as the runner does. Both operands must be integer carriers;
     /// earlier dispatch owns text concatenation, decimal operations, and float arithmetic.
     fn arithmetic(
         &mut self,
@@ -2092,12 +2237,11 @@ impl Emitter<'_> {
         let (Some(a), Some(b)) = (l.constant, r.constant) else {
             return self.runtime_arithmetic(op, helper, name, l, r, wide);
         };
-        if b == 0 {
-            match op {
-                HirBinOp::Div => return Err(unsupported("integer division by zero")),
-                HirBinOp::Mod => return Err(unsupported("integer remainder by zero")),
-                _ => {}
-            }
+        // A constant zero divisor still faults at run time: the runner runs
+        // the division and reports it, so folding must not turn it into an
+        // emission refusal. Send the pair through the runtime helper.
+        if b == 0 && matches!(op, HirBinOp::Div | HirBinOp::Mod) {
+            return self.runtime_arithmetic(op, helper, name, l, r, wide);
         }
         match fold(a, b) {
             Some(value) => self.int(value),
@@ -2250,9 +2394,19 @@ impl Emitter<'_> {
         };
         match fold_bitwise(op, a, b) {
             Some(value) => self.int(value),
-            None => Err(unsupported(
-                "integer constant beyond the 64-bit representation cap",
-            )),
+            // A pair the folder cannot hold (a shift past the exact window, a
+            // negative count) still runs: the runner evaluates it and faults,
+            // so the pair reaches the same runtime helper a dynamic operand
+            // pair takes.
+            None => {
+                self.support.need(Helper::Bitwise);
+                let effect = l.effect || r.effect;
+                let mut operands = [l, r];
+                let prelude = self.sequence(&mut operands)?;
+                let [l, r] = operands;
+                let text = wrap(&prelude, &format!("{name}({}, {})", l.text, r.text));
+                Ok(Operand::new(text, Value::Exact).with_effect(effect))
+            }
         }
     }
 

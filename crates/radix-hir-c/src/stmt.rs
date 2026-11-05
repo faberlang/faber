@@ -22,7 +22,7 @@
 //! traps, arena operations, and error-channel transfers happen in the C program.
 
 use crate::error::unsupported;
-use crate::expr::{Operand, Value, construct_name};
+use crate::expr::{Operand, Value, construct_name, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::items::Returns;
 use crate::ty::{Ty, classify, int_width_of_bits};
@@ -34,7 +34,7 @@ use radix_hir::{
     HirScribeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::Symbol;
-use radix_types::BitsWidth;
+use radix_types::{BitsWidth, Primitive, Type};
 
 impl Emitter<'_> {
     /// Append an effect-position block at one additional indentation level.
@@ -407,6 +407,7 @@ impl Emitter<'_> {
             } => self.switch(out, scrutinees, arms),
             HirExpressionKind::Block(block) => self.plain_block(out, block),
             HirExpressionKind::Handled { body, catch } => self.handled(out, body, catch),
+            HirExpressionKind::SinkInto { sink, item } => self.sink_into(out, sink, item),
             HirExpressionKind::Loop(block) => self.loop_block(out, block),
             HirExpressionKind::Panic(message) => {
                 let message = self.expr(message)?;
@@ -422,6 +423,62 @@ impl Emitter<'_> {
             }
             other => Err(unsupported(construct_name(other))),
         }
+    }
+
+    /// Emit `place ⇜ item` as one mutation statement: an append for a list
+    /// (duplicates kept) and an insert for a set (no-op when present). The
+    /// item follows the receiver's element store rule; receiver and item are
+    /// sequenced so the sink order stays left to right. A bounded receiver's
+    /// capacity is not rechecked here: the sink family's contract rules are
+    /// analysis-side, and the runtime push covers the admitted element.
+    ///
+    /// # Errors
+    /// Rejects a sink place that is not a list or a set; propagates item
+    /// store and sequencing errors.
+    fn sink_into(
+        &mut self,
+        out: &mut String,
+        sink: &HirExpression,
+        item: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        let place = self.expr(sink)?;
+        let (call, prelude) = match place.value {
+            Value::List(elem) => {
+                let item = self.element(item, elem)?;
+                let mut operands = [place, item];
+                let prelude = self.sequence(&mut operands)?;
+                let [place, item] = operands;
+                self.support.need(Helper::List(elem, ListOp::Push));
+                (
+                    format!(
+                        "faber_list_{}_push(faber_a, {}, {});",
+                        self.elem_suffix(elem)?,
+                        place.text,
+                        item.text
+                    ),
+                    prelude,
+                )
+            }
+            Value::Set(elem) => {
+                let item = self.element(item, elem)?;
+                let mut operands = [place, item];
+                let prelude = self.sequence(&mut operands)?;
+                let [place, item] = operands;
+                self.support.need(Helper::List(elem, ListOp::New));
+                (
+                    format!(
+                        "faber_set_{}_add(faber_a, {}, {});",
+                        self.elem_suffix(elem)?,
+                        place.text,
+                        item.text
+                    ),
+                    prelude,
+                )
+            }
+            _ => return Err(unsupported("sink into a place that is not a list or a set")),
+        };
+        self.line(out, &wrap(&prelude, &call));
+        Ok(())
     }
 
     /// Settle an error payload and leave through the nearest installed channel.
@@ -522,6 +579,19 @@ impl Emitter<'_> {
         let Some(ty) = catch.binding_ty else {
             return Err(unsupported("catch binding without a resolved type"));
         };
+        // An unpinned payload (the analysis's ignotum) has no C carrier to
+        // declare. Leave the name out of the locals: a handler that reads it
+        // refuses by name, and a handler that only runs on the fault — the
+        // loop-continue shape — needs nothing.
+        {
+            let mut raw = self.types.peel_access_marker(ty).1;
+            while let Type::Alias(_, inner) = self.types.get(raw) {
+                raw = *inner;
+            }
+            if matches!(self.types.get(raw), Type::Primitive(Primitive::Ignotum)) {
+                return Ok(());
+            }
+        }
         let class = classify(self.types, ty)?;
         self.need_class(class);
         let c_type = self.c_type(class)?;

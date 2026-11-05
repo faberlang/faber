@@ -566,7 +566,7 @@ enum ChildError {
 impl ChildError {
     /// The row-level phrasing of the failure: `what` names the step ("runner",
     /// "Rust emit", …), so a timeout says which bound was exceeded.
-    fn describe(&self, what: &str) -> String {
+    pub(super) fn describe(&self, what: &str) -> String {
         match self {
             Self::Io(error) => format!("cannot start {what}: {error}"),
             Self::Timeout(limit, _) => {
@@ -2065,7 +2065,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 
 /// Arguments after the `faber` executable for the library-shaped standard: check the
 /// program and lower it to validated MIR without executing anything.
-fn runner_lower_args(case: &Case) -> Vec<String> {
+pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
     vec![
         "check".to_owned(),
         "--lower".to_owned(),
@@ -2077,7 +2077,7 @@ fn runner_lower_args(case: &Case) -> Vec<String> {
 /// verdict. This uses a stderr substring, not structured diagnostic identity, and does not prove
 /// that no-entry was the sole failure. `rejects` pins are excluded because their refusal itself
 /// must be judged, not replaced with a successful lowering check.
-fn is_library_shaped(case: &Case, output: &Output) -> bool {
+pub(super) fn is_library_shaped(case: &Case, output: &Output) -> bool {
     !case.target.rejects
         && case.expect.as_ref().is_some_and(|item| item.check_only)
         && !output.status.success()
@@ -2087,7 +2087,7 @@ fn is_library_shaped(case: &Case, output: &Output) -> bool {
 /// The library-shaped standard: a case that checks must also lower. `check --lower`
 /// exits zero only when analysis passed and the MIR validator accepted the lowering. This judge
 /// deliberately inspects only status; it does not compare the original run's output or its oracle.
-fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
+pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
     if lowered.status.success() {
         ("pass", None)
     } else {
