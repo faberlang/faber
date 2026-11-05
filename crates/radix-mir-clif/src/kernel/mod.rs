@@ -129,6 +129,10 @@ pub struct LaneKernelRequest<'a> {
 /// owner must still outlive every call of [`LaneKernelJit::entry`].
 pub struct LaneKernelJit {
     /// Finalized executable image owning the entry's code.
+    #[expect(
+        dead_code,
+        reason = "keeps the executable mapping behind `entry` alive"
+    )]
     image: SyncFrozenImage,
     /// The finalized chunk entry inside `image`.
     entry: ChunkEntry,
@@ -143,7 +147,10 @@ pub struct LaneKernelJit {
 /// formed, and nothing touches the module again until drop; concurrent users
 /// only call the plain function pointer in generated, immutable code. The
 /// owner must drop the wrapper only after every entry call has returned.
-struct SyncFrozenImage(Box<cranelift_jit::JITModule>);
+struct SyncFrozenImage(
+    #[expect(dead_code, reason = "dropped last, releasing the mapping")]
+    Box<cranelift_jit::JITModule>,
+);
 
 unsafe impl Send for SyncFrozenImage {}
 unsafe impl Sync for SyncFrozenImage {}
