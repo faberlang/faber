@@ -148,7 +148,9 @@ pub(crate) use cargo::{
 pub use cargo::emit_generated_crate;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
-pub use clif_jit::{cmd_run_clif_jit, run_default_engine_or_decline};
+pub use clif_jit::{
+    DefaultDecline, KernelRouting, cmd_run_clif_jit, run_default_engine_or_decline,
+};
 #[cfg(feature = "mir-clif")]
 /// Cranelift package compilation entry point owned by `cmd`.
 pub use cmd::compile_clif_package_input;
@@ -188,7 +190,7 @@ pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
     ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
-    resolve_format_width, resolve_safe_kernels,
+    resolve_format_width, resolve_safe_kernels, resolve_strict_engine,
 };
 #[cfg(feature = "runner")]
 /// Runner device/provider configuration resolution owned by `manifest`.

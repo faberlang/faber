@@ -3057,7 +3057,13 @@ fn trap_exit(label: &str, source: &str) -> (Option<i32>, String) {
     let file = write_single_file(label, source);
     let (_stdout, stderr, status) =
         run_faber_status(&["run", file.to_str().expect("utf8 source path")]);
-    let line = stderr.lines().next().unwrap_or_default().to_owned();
+    // A program the JIT declines runs on the interpreter behind its one engine note; the trap
+    // line is the first line of the program's own diagnostics.
+    let line = stderr
+        .lines()
+        .find(|line| !line.starts_with("info[ENGINE00"))
+        .unwrap_or_default()
+        .to_owned();
     (status.code(), line)
 }
 

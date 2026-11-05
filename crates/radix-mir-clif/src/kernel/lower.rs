@@ -49,10 +49,35 @@ const ENTRY_NAME: &str = "faber_clif_lane_chunk";
 enum Carrier {
     /// Exact integer in an i64 value.
     Int,
-    /// Float in an f64 value (binary32-rounded per operation when narrow).
+    /// Float in an f64 value (a wide float, or a narrow one without a native form).
     Float,
+    /// Binary32 float in an f32 value. A slot or value whose declared type is
+    /// `f32` travels as a native f32: the interpreter rounds both operands to
+    /// binary32, computes in f64 and rounds the result back, which equals the
+    /// hardware f32 operation for `+ - * /` and `sqrt` (binary64 carries more
+    /// than twice binary32's precision plus two bits, so the double rounding
+    /// is innocuous). Conversions to and from f64 are exact in one direction
+    /// and the interpreter's own rounding in the other.
+    F32,
     /// Boolean flag in an i8 value.
     Bool,
+}
+
+impl Carrier {
+    /// The Cranelift type a value of this carrier has.
+    const fn clif_type(self) -> types::Type {
+        match self {
+            Self::Int => types::I64,
+            Self::Float => types::F64,
+            Self::F32 => types::F32,
+            Self::Bool => types::I8,
+        }
+    }
+
+    /// Whether this carrier holds a float of either width.
+    const fn is_float(self) -> bool {
+        matches!(self, Self::Float | Self::F32)
+    }
 }
 
 /// Addressable slot keys: locals and temps share the variable namespace.
@@ -106,6 +131,99 @@ fn host_isa() -> Result<std::sync::Arc<dyn TargetIsa>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// The libm entry points a kernel body may call. The interpreter evaluates
+/// the same math through the platform libm (`f64::exp` and friends), so the
+/// native call returns the same bits.
+#[derive(Clone, Copy)]
+struct LibmRefs {
+    exp: cranelift_codegen::ir::FuncRef,
+    ln: cranelift_codegen::ir::FuncRef,
+    log10: cranelift_codegen::ir::FuncRef,
+    sin: cranelift_codegen::ir::FuncRef,
+    cos: cranelift_codegen::ir::FuncRef,
+    tan: cranelift_codegen::ir::FuncRef,
+    cbrt: cranelift_codegen::ir::FuncRef,
+    fmod: cranelift_codegen::ir::FuncRef,
+}
+
+/// Addresses of the libm functions a kernel body imports.
+fn libm_symbols() -> Vec<(&'static str, *const u8)> {
+    unsafe extern "C" {
+        fn exp(value: f64) -> f64;
+        fn log(value: f64) -> f64;
+        fn log10(value: f64) -> f64;
+        fn sin(value: f64) -> f64;
+        fn cos(value: f64) -> f64;
+        fn tan(value: f64) -> f64;
+        fn cbrt(value: f64) -> f64;
+        fn fmod(left: f64, right: f64) -> f64;
+    }
+    vec![
+        ("exp", exp as *const u8),
+        ("log", log as *const u8),
+        ("log10", log10 as *const u8),
+        ("sin", sin as *const u8),
+        ("cos", cos as *const u8),
+        ("tan", tan as *const u8),
+        ("cbrt", cbrt as *const u8),
+        ("fmod", fmod as *const u8),
+    ]
+}
+
+/// Declare the libm imports in the module and bring them into `func`.
+fn declare_libm(
+    module: &mut JITModule,
+    func: &mut cranelift_codegen::ir::Function,
+) -> Result<LibmRefs, String> {
+    let mut unary = module.make_signature();
+    unary.params.push(AbiParam::new(types::F64));
+    unary.returns.push(AbiParam::new(types::F64));
+    let mut binary = module.make_signature();
+    binary.params.push(AbiParam::new(types::F64));
+    binary.params.push(AbiParam::new(types::F64));
+    binary.returns.push(AbiParam::new(types::F64));
+    let mut import = |name: &str, signature: &cranelift_codegen::ir::Signature| {
+        let id = module
+            .declare_function(name, Linkage::Import, signature)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(module.declare_func_in_func(id, func))
+    };
+    Ok(LibmRefs {
+        exp: import("exp", &unary)?,
+        ln: import("log", &unary)?,
+        log10: import("log10", &unary)?,
+        sin: import("sin", &unary)?,
+        cos: import("cos", &unary)?,
+        tan: import("tan", &unary)?,
+        cbrt: import("cbrt", &unary)?,
+        fmod: import("fmod", &binary)?,
+    })
+}
+
+/// Dependency error text for a failed definition. Cranelift's `Display` for a
+/// verifier failure is only "Verifier errors"; the decline reason must carry
+/// the findings, since a verifier error is a lowering bug that otherwise
+/// vanishes into a silent interpreted fallback.
+fn define_error(error: cranelift_module::ModuleError) -> String {
+    match error {
+        cranelift_module::ModuleError::Compilation(cranelift_codegen::CodegenError::Verifier(
+            errors,
+        )) => format!("verifier: {errors}"),
+        other => other.to_string(),
+    }
+}
+
+/// Flags for loads of launch-invariant data: the argument descriptor rows and
+/// the extent words they point at. The caller keeps them valid and unchanged
+/// for the whole call, so the loads cannot trap, never alias a store and may be
+/// merged or hoisted out of the lane loop.
+fn descriptor_flags() -> MemFlagsData {
+    MemFlagsData::new()
+        .with_readonly()
+        .with_notrap()
+        .with_can_move()
+}
+
 /// usize widening of a u32 count (usize is at least 32 bits).
 fn usize_from_u32_saturating(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
@@ -125,6 +243,7 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let isa = host_isa()?;
     let mut jit = JITBuilder::with_isa(isa.clone(), default_libcall_names());
     jit.symbols(crate::lower::jit_libcall_symbols());
+    jit.symbols(libm_symbols());
     let mut module = JITModule::new(jit);
     let pointer = isa.pointer_type();
 
@@ -133,14 +252,21 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let mut collector = TermCollector::default();
     use radix_mir::visit::MirVisitor as _;
     collector.visit_function(function);
-    let mut term_ids =
-        FxHashMap::<radix_mir::MirFunctionId, (cranelift_module::FuncId, bool)>::default();
+    let mut term_ids = FxHashMap::<
+        radix_mir::MirFunctionId,
+        (cranelift_module::FuncId, bool, Vec<Carrier>, Carrier),
+    >::default();
     for term_id in &collector.functions {
         let Some(term_function) = program.functions.iter().find(|f| f.id == *term_id) else {
             return Err("reduce term function is not in the program".to_owned());
         };
         let (id, faults) = compile_internal(&mut module, request, term_function, pointer)?;
-        term_ids.insert(*term_id, (id, faults));
+        let mut params = Vec::with_capacity(term_function.params.len());
+        for param in &term_function.params {
+            params.push(carrier_of(request.types, param.ty)?);
+        }
+        let result = carrier_of(request.types, term_function.return_ty)?;
+        term_ids.insert(*term_id, (id, faults, params, result));
     }
 
     let mut signature = module.make_signature();
@@ -158,12 +284,20 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let mut ctx = module.make_context();
     ctx.func.signature = signature;
     // Import each helper into the chunk function before the builder owns it.
-    let mut term_refs =
-        FxHashMap::<radix_mir::MirFunctionId, (cranelift_codegen::ir::FuncRef, bool)>::default();
-    for (term_id, (func_id, faults)) in &term_ids {
-        let reference = module.declare_func_in_func(*func_id, &mut ctx.func);
-        term_refs.insert(*term_id, (reference, *faults));
+    let mut term_refs = FxHashMap::<radix_mir::MirFunctionId, TermRef>::default();
+    for (term_id, (func_id, faults, params, result)) in &term_ids {
+        let func = module.declare_func_in_func(*func_id, &mut ctx.func);
+        term_refs.insert(
+            *term_id,
+            TermRef {
+                func,
+                faults: *faults,
+                params: params.clone(),
+                result: *result,
+            },
+        );
     }
+    let libm = declare_libm(&mut module, &mut ctx.func)?;
     let mut fb_ctx = FunctionBuilderContext::new();
     {
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
@@ -174,6 +308,7 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
             pointer,
             EntryKind::Chunk,
             term_refs,
+            libm,
         )?;
         lowerer.emit()?;
         lowerer.builder.seal_all_blocks();
@@ -182,7 +317,7 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     }
     module
         .define_function(entry_id, &mut ctx)
-        .map_err(|e| e.to_string())?;
+        .map_err(define_error)?;
     module.finalize_definitions().map_err(|e| e.to_string())?;
     let code = module.get_finalized_function(entry_id);
     // SAFETY: the definition was declared
@@ -210,11 +345,7 @@ fn compile_internal(
     let mut signature = module.make_signature();
     for param in &function.params {
         let carrier = carrier_of(request.types, param.ty)?;
-        signature.params.push(AbiParam::new(match carrier {
-            Carrier::Int => types::I64,
-            Carrier::Float => types::F64,
-            Carrier::Bool => types::I8,
-        }));
+        signature.params.push(AbiParam::new(carrier.clif_type()));
     }
     if matches!(
         request.types.get(function.return_ty.semantic_id()),
@@ -223,11 +354,7 @@ fn compile_internal(
         signature.returns = Vec::new();
     } else {
         let carrier = carrier_of(request.types, function.return_ty)?;
-        signature.returns.push(AbiParam::new(match carrier {
-            Carrier::Int => types::I64,
-            Carrier::Float => types::F64,
-            Carrier::Bool => types::I8,
-        }));
+        signature.returns.push(AbiParam::new(carrier.clif_type()));
     }
     signature.params.push(AbiParam::new(pointer));
     let name = format!("{ENTRY_NAME}_term_{}", function.id.0);
@@ -236,6 +363,7 @@ fn compile_internal(
         .map_err(|e| e.to_string())?;
     let mut ctx = module.make_context();
     ctx.func.signature = signature;
+    let libm = declare_libm(module, &mut ctx.func)?;
     let mut fb_ctx = FunctionBuilderContext::new();
     let faults;
     {
@@ -247,6 +375,7 @@ fn compile_internal(
             pointer,
             EntryKind::Internal,
             FxHashMap::default(),
+            libm,
         )?;
         lowerer.emit()?;
         faults = lowerer.faults_possible;
@@ -256,7 +385,7 @@ fn compile_internal(
     }
     module
         .define_function(id, &mut ctx)
-        .map_err(|e| e.to_string())?;
+        .map_err(define_error)?;
     Ok((id, faults))
 }
 
@@ -299,16 +428,29 @@ impl radix_mir::visit::MirVisitor for TermCollector {
     }
 }
 
+/// A compiled term helper, imported into the function that calls it.
+#[derive(Clone)]
+struct TermRef {
+    /// The callee inside the calling function.
+    func: cranelift_codegen::ir::FuncRef,
+    /// Whether the helper can fault (the caller checks its status word).
+    faults: bool,
+    /// Carrier of each declared parameter, in order (the status pointer
+    /// follows them and is not listed).
+    params: Vec<Carrier>,
+    /// Carrier of the returned value.
+    result: Carrier,
+}
+
 /// A compiled term helper a reduce calls.
 struct TermCall {
-    /// Imported callee inside the chunk function.
-    func_ref: cranelift_codegen::ir::FuncRef,
+    /// The helper as imported into the chunk function.
+    callee: TermRef,
     /// Capture operands evaluated per element, in order.
     captures: Vec<MirOperand>,
-    /// Result carrier of the term.
+    /// Carrier the fold accumulates in: f64 for either float width (the
+    /// narrow case rounds after each combine), else the term's own.
     carrier: Carrier,
-    /// Whether the helper can fault (caller checks its status word).
-    faults: bool,
 }
 
 /// One lowering pass over one kernel body.
@@ -343,7 +485,9 @@ struct KernelLowerer<'a, 'f> {
     /// Entry shape of this function.
     entry_kind: EntryKind,
     /// Compiled internal term functions by their MIR id.
-    term_refs: FxHashMap<radix_mir::MirFunctionId, (cranelift_codegen::ir::FuncRef, bool)>,
+    term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
+    /// The libm imports available to this function's body.
+    libm: LibmRefs,
     /// Set when this function emitted any guard that can fault.
     faults_possible: bool,
     /// Scaffolding blocks.
@@ -362,7 +506,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         function: &'a MirFunction,
         pointer: types::Type,
         entry_kind: EntryKind,
-        term_refs: FxHashMap<radix_mir::MirFunctionId, (cranelift_codegen::ir::FuncRef, bool)>,
+        term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
+        libm: LibmRefs,
     ) -> Result<Self, String> {
         // The tensor-parameter map is the chunk function's own local space;
         // internal helpers must not inherit it (ids collide across functions).
@@ -424,13 +569,15 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 // no scalar carrier; bodies never read it as a value.
                 return Ok(());
             }
-            let carrier = carrier_of(request.types, ty)?;
-            let clif_ty = match carrier {
-                Carrier::Int => types::I64,
-                Carrier::Float => types::F64,
-                Carrier::Bool => types::I8,
+            // A slot with no scalar carrier (a bounded array or other aggregate
+            // the device form left behind, such as a dead shift-offset literal)
+            // gets no variable. A body that reads or writes it declines at
+            // that access ("undeclared slot"); a body that never touches it
+            // lowers.
+            let Ok(carrier) = carrier_of(request.types, ty) else {
+                return Ok(());
             };
-            let variable = builder.declare_var(clif_ty);
+            let variable = builder.declare_var(carrier.clif_type());
             slots.insert(key, (variable, carrier));
             Ok(())
         };
@@ -464,6 +611,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             statement_values: FxHashMap::default(),
             entry_kind,
             term_refs,
+            libm,
             faults_possible: false,
             lane,
             fault_detail,
@@ -483,7 +631,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn emit(&mut self) -> Result<(), String> {
         match self.entry_kind {
             EntryKind::Chunk => {
-                self.emit_entry();
+                self.emit_entry()?;
                 self.emit_body_blocks()?;
                 self.emit_lane_next();
                 self.emit_exits();
@@ -500,7 +648,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     /// Entry block: read parameters, decode scalar bindings once per chunk.
-    fn emit_entry(&mut self) {
+    fn emit_entry(&mut self) -> Result<(), String> {
         let entry = self.builder.create_block();
         self.builder.append_block_params_for_function_params(entry);
         self.builder.switch_to_block(entry);
@@ -528,9 +676,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 BindingFact::Scalar { codec } => cell_carrier(*codec),
                 _ => continue,
             };
-            if slot_carrier == carrier {
-                self.builder.def_var(variable, value);
-            }
+            let value = self.coerce(value, carrier, slot_carrier)?;
+            self.builder.def_var(variable, value);
         }
         let lane_start = params[0];
         let lane = self.builder.ins().uextend(types::I64, lane_start);
@@ -540,6 +687,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let no_fault = self.builder.ins().iconst(types::I64, 0);
         self.builder.def_var(self.fault_detail, no_fault);
         self.builder.ins().jump(self.loop_head, &[]);
+        Ok(())
     }
 
     /// Internal entry: parameters become block parameters of the carrier
@@ -558,12 +706,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             else {
                 continue;
             };
-            let expected = match carrier {
-                Carrier::Int => types::I64,
-                Carrier::Float => types::F64,
-                Carrier::Bool => types::I8,
-            };
-            let _ = expected;
+            let _ = carrier;
             let value = params[next];
             next += 1;
             self.builder.def_var(variable, value);
@@ -656,7 +799,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .iconst(types::I32, i64::from(abi::LANE_NONE));
         let zero = self.builder.ins().iconst(types::I32, 0);
         self.store_status(kind, lane, zero);
-        self.builder.ins().return_(&[]);
+        self.emit_exit_return();
 
         self.builder.switch_to_block(self.recoverable_exit);
         let kind = self
@@ -668,7 +811,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let slot = self.builder.use_var(self.fault_detail);
         let slot32 = self.builder.ins().ireduce(types::I32, slot);
         self.store_status(kind, lane32, slot32);
-        self.builder.ins().return_(&[]);
+        self.emit_exit_return();
 
         for (block, reason) in [
             (self.fatal_bounds, abi::FATAL_BOUNDS),
@@ -683,8 +826,28 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             let lane32 = self.builder.ins().ireduce(types::I32, lane);
             let reason = self.builder.ins().iconst(types::I32, i64::from(reason));
             self.store_status(kind, lane32, reason);
-            self.builder.ins().return_(&[]);
+            self.emit_exit_return();
         }
+    }
+
+    /// Return from an exit block. A chunk entry returns nothing; an internal
+    /// helper's signature still declares its value, so a faulting path returns
+    /// a zero of that type as the poison value (the caller reads the status
+    /// words before it uses the result).
+    fn emit_exit_return(&mut self) {
+        let returns = self.builder.func.signature.returns.clone();
+        let mut poison = Vec::with_capacity(returns.len());
+        for abi in &returns {
+            let value = if abi.value_type == types::F64 {
+                self.builder.ins().f64const(0.0)
+            } else if abi.value_type == types::F32 {
+                self.builder.ins().f32const(0.0)
+            } else {
+                self.builder.ins().iconst(abi.value_type, 0)
+            };
+            poison.push(value);
+        }
+        self.builder.ins().return_(&poison);
     }
 
     /// Write the three little-endian status words.
@@ -748,10 +911,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 .ok_or("kernel tensor projection")?
                 .clone();
             let index = self.eval_int_operand(&operand)?;
-            let (computed, carrier) = self.lower_value(value)?;
-            return self.store_tensor_cell(&owned, index, computed, carrier);
+            let cell = cell_carrier(owned.codec);
+            let computed = self.lower_value_as(value, cell)?;
+            return self.store_tensor_cell(&owned, index, computed);
         }
-        let (computed, carrier) = self.lower_value(value)?;
         if !place.projections.is_empty() {
             return Err("kernel body place projection".to_owned());
         }
@@ -761,9 +924,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .get(&key)
             .copied()
             .ok_or("assignment to undeclared slot")?;
-        if slot_carrier != carrier {
-            return Err("assignment carrier mismatch".to_owned());
-        }
+        let computed = self.lower_value_as(value, slot_carrier)?;
         self.builder.def_var(variable, computed);
         Ok(())
     }
@@ -792,8 +953,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 Ok((self.builder.ins().isub(zero, value), Carrier::Int))
             }
-            (MirUnOp::Neg, Carrier::Float) => {
-                let negated = self.builder.ins().fneg(value);
+            (MirUnOp::Neg, Carrier::Float | Carrier::F32) => {
+                if carrier == Carrier::F32 && rounds_f32(self.types, ty) {
+                    return Ok((self.builder.ins().fneg(value), Carrier::F32));
+                }
+                let wide = self.to_f64(value, carrier)?;
+                let negated = self.builder.ins().fneg(wide);
                 self.round_result(negated, ty)
             }
             (MirUnOp::Not, Carrier::Bool) => {
@@ -805,7 +970,61 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let minus_one = self.builder.ins().iconst(types::I64, -1);
                 Ok((self.builder.ins().isub(minus_one, value), Carrier::Int))
             }
-            _ => Err("kernel body unary operation".to_owned()),
+            (MirUnOp::Sqrt, Carrier::Float | Carrier::F32) => {
+                // The runner refuses a negative or NaN operand (`v >= 0.0`
+                // fails); the native chunk reports the same refusal as fatal
+                // arithmetic instead of returning NaN.
+                let narrow = carrier == Carrier::F32 && rounds_f32(self.types, ty);
+                let operand = if narrow {
+                    value
+                } else {
+                    self.to_f64(value, carrier)?
+                };
+                let zero = if narrow {
+                    self.builder.ins().f32const(0.0)
+                } else {
+                    self.builder.ins().f64const(0.0)
+                };
+                let refused = self
+                    .builder
+                    .ins()
+                    .fcmp(FloatCC::UnorderedOrLessThan, operand, zero);
+                self.branch_if(refused, self.fatal_arithmetic);
+                let root = self.builder.ins().sqrt(operand);
+                if narrow {
+                    Ok((root, Carrier::F32))
+                } else {
+                    self.round_result(root, ty)
+                }
+            }
+            (MirUnOp::Exp | MirUnOp::Log, Carrier::Float | Carrier::F32) => {
+                // Domain: `ln` needs a positive operand. Both refuse a
+                // non-finite result, like the runner's `result.is_finite()`.
+                let value = self.to_f64(value, carrier)?;
+                if op == MirUnOp::Log {
+                    let zero = self.builder.ins().f64const(0.0);
+                    let refused =
+                        self.builder
+                            .ins()
+                            .fcmp(FloatCC::UnorderedOrLessThanOrEqual, value, zero);
+                    self.branch_if(refused, self.fatal_arithmetic);
+                }
+                let function = if op == MirUnOp::Exp {
+                    self.libm.exp
+                } else {
+                    self.libm.ln
+                };
+                let computed = self.libm_unary(function, value);
+                let magnitude = self.builder.ins().fabs(computed);
+                let infinity = self.builder.ins().f64const(f64::INFINITY);
+                let non_finite =
+                    self.builder
+                        .ins()
+                        .fcmp(FloatCC::UnorderedOrGreaterThanOrEqual, magnitude, infinity);
+                self.branch_if(non_finite, self.fatal_arithmetic);
+                self.round_result(computed, ty)
+            }
+            _ => Err(format!("kernel body unary operation {op:?} on {carrier:?}")),
         }
     }
 
@@ -820,12 +1039,16 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let (b, b_carrier) = self.eval_operand(rhs)?;
         match (a_carrier, b_carrier) {
             (Carrier::Int, Carrier::Int) => self.int_binary(op, a, b),
-            (Carrier::Float, Carrier::Float) => self.float_binary(op, a, b, ty),
+            (x, y) if x.is_float() && y.is_float() => {
+                self.float_binary(op, (lhs, a, a_carrier), (rhs, b, b_carrier), ty)
+            }
             (Carrier::Bool, Carrier::Bool) => self.bool_binary(op, a, b),
-            (Carrier::Int, Carrier::Float) | (Carrier::Float, Carrier::Int) => {
+            (Carrier::Int, f) | (f, Carrier::Int) if f.is_float() => {
                 self.int_float_compare(op, a, a_carrier, b, b_carrier)
             }
-            _ => Err("kernel body boolean arithmetic".to_owned()),
+            _ => Err(format!(
+                "kernel body mixed operands {op:?} {a_carrier:?} {b_carrier:?}"
+            )),
         }
     }
 
@@ -848,7 +1071,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirBinOp::Gt => compare(self, IntCC::SignedGreaterThan),
             MirBinOp::LtEq => compare(self, IntCC::SignedLessThanOrEqual),
             MirBinOp::GtEq => compare(self, IntCC::SignedGreaterThanOrEqual),
-            _ => return Err("kernel body integer operation".to_owned()),
+            _ => return Err(format!("kernel body integer operation {op:?}")),
         })
     }
 
@@ -922,58 +1145,160 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.seal_block(continue_block);
     }
 
-    /// Narrow float law: operands rounded to binary32, operation in f64,
-    /// result rounded back — the runner's `float_binop`, never fused.
+    /// Float arithmetic and comparison.
+    ///
+    /// A narrow (`f32`) result is computed natively in binary32 from operands
+    /// rounded to binary32 -- the interpreter's law (operands rounded, the
+    /// operation in f64, the result rounded back), which the hardware f32
+    /// operation reproduces exactly for `+ - * /`. Everything else is f64:
+    /// a binary32 operand widens exactly, so comparisons and wide arithmetic
+    /// see the same numbers the interpreter does. A comparison whose operands
+    /// are both exactly representable in binary32 skips the widening.
     fn float_binary(
         &mut self,
         op: MirBinOp,
-        a: Value,
-        b: Value,
+        lhs: (&MirOperand, Value, Carrier),
+        rhs: (&MirOperand, Value, Carrier),
         ty: MirType,
     ) -> Result<Scalar, String> {
+        let (lhs_operand, a, a_carrier) = lhs;
+        let (rhs_operand, b, b_carrier) = rhs;
         if rounds_f32(self.types, ty)
             && matches!(
                 op,
                 MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div
             )
         {
-            let a = self.round_f32(a);
-            let b = self.round_f32(b);
+            let a = self.as_f32(lhs_operand, a, a_carrier)?;
+            let b = self.as_f32(rhs_operand, b, b_carrier)?;
             let computed = match op {
                 MirBinOp::Add => self.builder.ins().fadd(a, b),
                 MirBinOp::Sub => self.builder.ins().fsub(a, b),
                 MirBinOp::Mul => self.builder.ins().fmul(a, b),
                 _ => self.builder.ins().fdiv(a, b),
             };
-            return Ok((self.round_f32(computed), Carrier::Float));
+            return Ok((computed, Carrier::F32));
         }
-        let compare =
-            |this: &mut Self, cc: FloatCC| (this.builder.ins().fcmp(cc, a, b), Carrier::Bool);
-        Ok(match op {
-            MirBinOp::Add => (self.builder.ins().fadd(a, b), Carrier::Float),
-            MirBinOp::Sub => (self.builder.ins().fsub(a, b), Carrier::Float),
-            MirBinOp::Mul => (self.builder.ins().fmul(a, b), Carrier::Float),
-            MirBinOp::Div => (self.builder.ins().fdiv(a, b), Carrier::Float),
-            MirBinOp::Eq => compare(self, FloatCC::Equal),
-            MirBinOp::NotEq => compare(self, FloatCC::NotEqual),
-            MirBinOp::Lt => compare(self, FloatCC::LessThan),
-            MirBinOp::Gt => compare(self, FloatCC::GreaterThan),
-            MirBinOp::LtEq => compare(self, FloatCC::LessThanOrEqual),
-            MirBinOp::GtEq => compare(self, FloatCC::GreaterThanOrEqual),
-            _ => return Err("kernel body float operation".to_owned()),
-        })
+        let comparison = match op {
+            MirBinOp::Eq => Some((FloatCC::Equal, IntCC::Equal)),
+            MirBinOp::NotEq => Some((FloatCC::NotEqual, IntCC::NotEqual)),
+            MirBinOp::Lt => Some((FloatCC::LessThan, IntCC::SignedLessThan)),
+            MirBinOp::Gt => Some((FloatCC::GreaterThan, IntCC::SignedGreaterThan)),
+            MirBinOp::LtEq => Some((FloatCC::LessThanOrEqual, IntCC::SignedLessThanOrEqual)),
+            MirBinOp::GtEq => Some((
+                FloatCC::GreaterThanOrEqual,
+                IntCC::SignedGreaterThanOrEqual,
+            )),
+            _ => None,
+        };
+        if let Some((cc, _)) = comparison {
+            let narrow = (
+                self.exact_f32(lhs_operand, a, a_carrier),
+                self.exact_f32(rhs_operand, b, b_carrier),
+            );
+            if let (Some(a), Some(b)) = narrow {
+                return Ok((self.builder.ins().fcmp(cc, a, b), Carrier::Bool));
+            }
+            let a = self.to_f64(a, a_carrier)?;
+            let b = self.to_f64(b, b_carrier)?;
+            return Ok((self.builder.ins().fcmp(cc, a, b), Carrier::Bool));
+        }
+        let narrow_mod = op == MirBinOp::Mod && rounds_f32(self.types, ty);
+        let a = self.to_f64(a, a_carrier)?;
+        let b = self.to_f64(b, b_carrier)?;
+        let computed = match op {
+            MirBinOp::Add => self.builder.ins().fadd(a, b),
+            MirBinOp::Sub => self.builder.ins().fsub(a, b),
+            MirBinOp::Mul => self.builder.ins().fmul(a, b),
+            MirBinOp::Div => self.builder.ins().fdiv(a, b),
+            MirBinOp::Mod => {
+                // Operands round to binary32 first when the result is narrow;
+                // the divisor-sign remainder itself stays in f64 (the
+                // correction add is not a binary32 operation).
+                let (a, b) = if narrow_mod {
+                    (self.round_f32(a), self.round_f32(b))
+                } else {
+                    (a, b)
+                };
+                self.float_floor_rem(a, b)
+            }
+            _ => return Err(format!("kernel body float operation {op:?}")),
+        };
+        if narrow_mod {
+            let narrow = self.builder.ins().fdemote(types::F32, computed);
+            return Ok((narrow, Carrier::F32));
+        }
+        Ok((computed, Carrier::Float))
+    }
+
+    /// An operand as binary32: a binary32 value as is, a wider one rounded the
+    /// way the interpreter rounds an operand, a literal folded.
+    fn as_f32(
+        &mut self,
+        operand: &MirOperand,
+        value: Value,
+        carrier: Carrier,
+    ) -> Result<Value, String> {
+        if let MirOperand::Constant(MirConstant::Float(literal)) = operand {
+            return Ok(self.builder.ins().f32const(*literal as f32));
+        }
+        self.coerce(value, carrier, Carrier::F32)
+    }
+
+    /// The operand as a binary32 value when that loses nothing: a binary32
+    /// value, or a literal that survives the round trip.
+    fn exact_f32(
+        &mut self,
+        operand: &MirOperand,
+        value: Value,
+        carrier: Carrier,
+    ) -> Option<Value> {
+        match (operand, carrier) {
+            (_, Carrier::F32) => Some(value),
+            (MirOperand::Constant(MirConstant::Float(literal)), _)
+                if f64::from(*literal as f32).to_bits() == literal.to_bits() =>
+            {
+                Some(self.builder.ins().f32const(*literal as f32))
+            }
+            _ => None,
+        }
+    }
+
+    /// One libm call on a single f64 argument.
+    fn libm_unary(&mut self, function: cranelift_codegen::ir::FuncRef, value: Value) -> Value {
+        let call = self.builder.ins().call(function, &[value]);
+        self.builder.inst_results(call)[0]
+    }
+
+    /// Divisor-sign float remainder, the runner's `float_floor_rem`: libm
+    /// `fmod`, then a zero takes the divisor's sign and a remainder on the
+    /// other side of zero from the divisor shifts by the divisor once.
+    fn float_floor_rem(&mut self, a: Value, b: Value) -> Value {
+        let call = self.builder.ins().call(self.libm.fmod, &[a, b]);
+        let rest = self.builder.inst_results(call)[0];
+        let zero = self.builder.ins().f64const(0.0);
+        let exact = self.builder.ins().fcmp(FloatCC::Equal, rest, zero);
+        let signed_zero = self.builder.ins().fcopysign(zero, b);
+        let rest_negative = self.builder.ins().fcmp(FloatCC::LessThan, rest, zero);
+        let divisor_negative = self.builder.ins().fcmp(FloatCC::LessThan, b, zero);
+        let differ = self.builder.ins().bxor(rest_negative, divisor_negative);
+        let shifted = self.builder.ins().fadd(rest, b);
+        let adjusted = self.builder.ins().select(differ, shifted, rest);
+        self.builder.ins().select(exact, signed_zero, adjusted)
     }
 
     fn bool_binary(&mut self, op: MirBinOp, a: Value, b: Value) -> Result<Scalar, String> {
         Ok(match op {
-            MirBinOp::BitAnd => (self.builder.ins().band(a, b), Carrier::Bool),
-            MirBinOp::BitOr => (self.builder.ins().bor(a, b), Carrier::Bool),
+            // MIR `And`/`Or` are eager: both operands are already evaluated
+            // (source short-circuit is CFG), so they are plain flag algebra.
+            MirBinOp::And | MirBinOp::BitAnd => (self.builder.ins().band(a, b), Carrier::Bool),
+            MirBinOp::Or | MirBinOp::BitOr => (self.builder.ins().bor(a, b), Carrier::Bool),
             MirBinOp::Eq => (self.builder.ins().icmp(IntCC::Equal, a, b), Carrier::Bool),
             MirBinOp::NotEq => (
                 self.builder.ins().icmp(IntCC::NotEqual, a, b),
                 Carrier::Bool,
             ),
-            _ => return Err("kernel body boolean operation".to_owned()),
+            _ => return Err(format!("kernel body boolean operation {op:?}")),
         })
     }
 
@@ -989,11 +1314,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         b: Value,
         _b_carrier: Carrier,
     ) -> Result<Scalar, String> {
-        let (int_value, float_value) = if a_carrier == Carrier::Int {
-            (a, b)
+        let (int_value, float_value, float_carrier) = if a_carrier == Carrier::Int {
+            (a, b, _b_carrier)
         } else {
-            (b, a)
+            (b, a, a_carrier)
         };
+        let float_value = self.to_f64(float_value, float_carrier)?;
         let as_float = self.builder.ins().fcvt_from_sint(types::F64, int_value);
         let cc = match op {
             MirBinOp::Eq => FloatCC::Equal,
@@ -1002,7 +1328,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirBinOp::Gt => FloatCC::GreaterThan,
             MirBinOp::LtEq => FloatCC::LessThanOrEqual,
             MirBinOp::GtEq => FloatCC::GreaterThanOrEqual,
-            _ => return Err("kernel body cross-family arithmetic".to_owned()),
+            _ => return Err(format!("kernel body cross-family arithmetic {op:?}")),
         };
         let (left, right) = if a_carrier == Carrier::Int {
             (as_float, float_value)
@@ -1051,17 +1377,40 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     return Err("kernel scalar math arity".to_owned());
                 };
                 let (value, carrier) = self.eval_operand(operand)?;
-                if carrier != Carrier::Float {
+                if !carrier.is_float() {
                     return Err("kernel scalar math carrier".to_owned());
                 }
-                let computed = match function {
-                    MirMathFunction::Abs => self.builder.ins().fabs(value),
-                    MirMathFunction::Sqrt => self.builder.ins().sqrt(value),
-                    _ => return Err("kernel scalar math function".to_owned()),
-                };
                 let destination = destination.ok_or("kernel scalar math without destination")?;
-                let (rounded, carrier) = self.round_to_place(computed, destination)?;
-                self.store_slot(destination, rounded, carrier)
+                // `abs` is exact in either width; `sqrt` of a binary32 value into
+                // a binary32 destination is the hardware f32 square root (the
+                // interpreter's f64 root rounded back is identical). Everything
+                // else computes in f64 and rounds to the destination.
+                let narrow = carrier == Carrier::F32
+                    && rounds_f32(self.types, self.place_type(destination)?);
+                let (computed, computed_carrier) = match function {
+                    MirMathFunction::Abs if carrier == Carrier::F32 => {
+                        (self.builder.ins().fabs(value), Carrier::F32)
+                    }
+                    MirMathFunction::Sqrt if narrow => {
+                        (self.builder.ins().sqrt(value), Carrier::F32)
+                    }
+                    _ => {
+                        let wide = self.to_f64(value, carrier)?;
+                        let computed = match function {
+                            MirMathFunction::Abs => self.builder.ins().fabs(wide),
+                            MirMathFunction::Sqrt => self.builder.ins().sqrt(wide),
+                            MirMathFunction::Cbrt => self.libm_unary(self.libm.cbrt, wide),
+                            MirMathFunction::Exp => self.libm_unary(self.libm.exp, wide),
+                            MirMathFunction::Ln => self.libm_unary(self.libm.ln, wide),
+                            MirMathFunction::Log10 => self.libm_unary(self.libm.log10, wide),
+                            MirMathFunction::Sin => self.libm_unary(self.libm.sin, wide),
+                            MirMathFunction::Cos => self.libm_unary(self.libm.cos, wide),
+                            MirMathFunction::Tan => self.libm_unary(self.libm.tan, wide),
+                        };
+                        self.round_to_place(computed, destination)?
+                    }
+                };
+                self.store_slot(destination, computed, computed_carrier)
             }
             MirIntrinsic::Collection(MirCollectionOp::Absolute) => {
                 let [operand] = call.args.as_slice() else {
@@ -1070,10 +1419,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let (value, carrier) = self.eval_operand(operand)?;
                 let destination = destination.ok_or("kernel absolute without destination")?;
                 match carrier {
-                    Carrier::Float => {
+                    Carrier::Float | Carrier::F32 => {
+                        // Exact in either width; the store widens or keeps it.
                         let computed = self.builder.ins().fabs(value);
-                        let (rounded, carrier) = self.round_to_place(computed, destination)?;
-                        self.store_slot(destination, rounded, carrier)
+                        self.store_slot(destination, computed, carrier)
                     }
                     Carrier::Int => {
                         let zero = self.builder.ins().iconst(types::I64, 0);
@@ -1094,19 +1443,31 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 };
                 let (a, a_carrier) = self.eval_operand(lhs)?;
                 let (b, b_carrier) = self.eval_operand(rhs)?;
+                let destination = destination.ok_or("kernel extremum without destination")?;
+                if a_carrier.is_float() && b_carrier.is_float() {
+                    // Both operands move to the destination's width first:
+                    // rounding is monotone, so the larger of the rounded pair
+                    // is the rounded larger, and ties keep the same value.
+                    let want = if rounds_f32(self.types, self.place_type(destination)?) {
+                        Carrier::F32
+                    } else {
+                        Carrier::Float
+                    };
+                    let a = self.eval_operand_as(lhs, want)?;
+                    let b = self.eval_operand_as(rhs, want)?;
+                    let computed = self.extremum_float(a, b, take_greater);
+                    return self.store_slot(destination, computed, want);
+                }
                 if a_carrier != b_carrier {
                     return Err("kernel extremum carrier mismatch".to_owned());
                 }
-                let destination = destination.ok_or("kernel extremum without destination")?;
-                let (computed, carrier) = match a_carrier {
-                    Carrier::Float => {
-                        let computed = self.extremum_float(a, b, take_greater);
-                        self.round_to_place(computed, destination)?
+                match a_carrier {
+                    Carrier::Int => {
+                        let computed = self.extremum_int(a, b, take_greater);
+                        self.store_slot(destination, computed, Carrier::Int)
                     }
-                    Carrier::Int => (self.extremum_int(a, b, take_greater), Carrier::Int),
-                    Carrier::Bool => return Err("kernel extremum boolean".to_owned()),
-                };
-                self.store_slot(destination, computed, carrier)
+                    _ => Err("kernel extremum boolean".to_owned()),
+                }
             }
             MirIntrinsic::Convert(conversion) => {
                 self.lower_convert(destination, conversion, &call.args)
@@ -1139,38 +1500,36 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         };
         let (value, carrier) = self.eval_operand(operand)?;
         let destination = destination.ok_or("kernel conversion without destination")?;
-        let computed = match (source, target, carrier) {
+        let (computed, computed_carrier) = match (source, target, carrier) {
             (Family::Int(_), Family::Float(width), Carrier::Int) => {
+                // Two roundings, like the interpreter's `as f64` then
+                // binary32 rounding: never a direct i64 to f32 conversion.
                 let as_float = self.builder.ins().fcvt_from_sint(types::F64, value);
                 if width == NumericWidth::F32 {
-                    self.round_f32(as_float)
+                    (self.builder.ins().fdemote(types::F32, as_float), Carrier::F32)
                 } else {
-                    as_float
+                    (as_float, Carrier::Float)
                 }
             }
-            (Family::Float(_), Family::Float(width), Carrier::Float) => {
+            (Family::Float(_), Family::Float(width), carrier) if carrier.is_float() => {
                 if width == NumericWidth::F32 {
-                    self.round_f32(value)
+                    (self.coerce(value, carrier, Carrier::F32)?, Carrier::F32)
                 } else {
-                    value
+                    (self.to_f64(value, carrier)?, Carrier::Float)
                 }
             }
-            (Family::Float(_), Family::Int(width), Carrier::Float) => {
-                return self.lower_float_to_int(destination, conversion, value, width);
+            (Family::Float(_), Family::Int(width), carrier) if carrier.is_float() => {
+                let wide = self.to_f64(value, carrier)?;
+                return self.lower_float_to_int(destination, conversion, wide, width);
             }
             (Family::Int(_), Family::Int(_), Carrier::Int) => {
                 // Same-carrier integer conversions keep the exact value; the
                 // width applies at the store boundary.
-                value
+                (value, Carrier::Int)
             }
             _ => return Err("kernel conversion family".to_owned()),
         };
-        let carrier = if matches!(target, Family::Float(_)) {
-            Carrier::Float
-        } else {
-            Carrier::Int
-        };
-        self.store_slot(destination, computed, carrier)
+        self.store_slot(destination, computed, computed_carrier)
     }
 
     /// Guarded float-to-integer conversion with the mandatory recovery value.
@@ -1269,7 +1628,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let Some(MirOperand::Constant(MirConstant::Function(term_id))) = args.last() else {
             return Err("kernel reduce term body".to_owned());
         };
-        let Some((func_ref, faults)) = self.term_refs.get(term_id).copied() else {
+        let Some(callee) = self.term_refs.get(term_id).cloned() else {
             return Err("kernel reduce term is not compiled".to_owned());
         };
         let captures: Vec<MirOperand> = match op.term_captures {
@@ -1283,7 +1642,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             None => Vec::new(),
         };
-        let carrier = carrier_of(self.types, op.term_ty)?;
+        let carrier = match carrier_of(self.types, op.term_ty)? {
+            Carrier::F32 => Carrier::Float,
+            other => other,
+        };
         let destination = destination.ok_or("kernel reduce without destination")?;
 
         // Identity value for the empty fold (evaluated even when unused, like
@@ -1291,6 +1653,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         // launch error, relayed as fatal arithmetic.
         let empty_block = self.builder.create_block();
         let first_block = self.builder.create_block();
+        let merge_block = self.builder.create_block();
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_empty = self.builder.ins().icmp(IntCC::Equal, total, zero);
         self.builder
@@ -1312,10 +1675,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
         // The loop.
         let term = TermCall {
-            func_ref,
+            callee,
             captures: captures.clone(),
             carrier,
-            faults,
         };
 
         let loop_head = self.builder.create_block();
@@ -1369,6 +1731,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.def_var(index_variable, next_index);
         self.builder.ins().jump(loop_head, &[]);
 
+        // Both the folded and the empty-domain paths rejoin at `merge_block`,
+        // where the statements after the reduction continue.
         self.builder.switch_to_block(done_block);
         match term.carrier {
             Carrier::Float => {
@@ -1380,17 +1744,21 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.store_slot(destination, acc, Carrier::Int)
             }
         }?;
+        self.builder.ins().jump(merge_block, &[]);
 
         self.builder.switch_to_block(empty_block);
         if has_identity {
             let (identity, carrier) = self.eval_operand(&args[1 + rank])?;
-            self.store_slot(destination, identity, carrier)
+            self.store_slot(destination, identity, carrier)?;
+            self.builder.ins().jump(merge_block, &[]);
         } else {
             // The interpreter errors on an empty identity-less fold; relay
             // the same failure as the chunk's fatal arithmetic exit.
+            self.faults_possible = true;
             self.builder.ins().jump(self.fatal_arithmetic, &[]);
-            Ok(())
         }
+        self.builder.switch_to_block(merge_block);
+        Ok(())
     }
 
     /// One element's term value at `linear`: load the cell, decompose the
@@ -1402,23 +1770,34 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         term: &TermCall,
         linear: Value,
     ) -> Result<Value, String> {
-        // Coordinates: last axis fastest, like the interpreter's walk.
+        // Coordinates: last axis fastest, like the interpreter's walk. The
+        // fold only reaches an element when `linear < total` and `total` (the
+        // product of the extents) is nonzero, so every extent is positive and
+        // `linear` is non-negative: unsigned division is the floor division
+        // with no divisor guard, and a rank-1 coordinate is `linear` itself.
         let mut coordinates = Vec::with_capacity(extents.len());
-        let mut rest = linear;
-        for extent in extents.iter().rev() {
-            let coordinate = self.floor_remainder(rest, *extent)?;
-            rest = self.floor_division(rest, *extent)?;
-            coordinates.push(coordinate);
+        if let [_] = extents {
+            coordinates.push(linear);
+        } else {
+            let mut rest = linear;
+            for extent in extents.iter().rev() {
+                coordinates.push(self.builder.ins().urem(rest, *extent));
+                rest = self.builder.ins().udiv(rest, *extent);
+            }
+            coordinates.reverse();
         }
-        coordinates.reverse();
-        let element = self.load_tensor_cell(binding, linear)?.0;
-        let mut call_args = Vec::with_capacity(term.captures.len() + coordinates.len() + 2);
-        for capture in &term.captures {
-            let (value, _) = self.eval_operand(capture)?;
-            call_args.push(value);
+        let (element, element_carrier) = self.load_tensor_cell(binding, linear)?;
+        let params = term.callee.params.clone();
+        if params.len() != term.captures.len() + coordinates.len() + 1 {
+            return Err("kernel reduce term arity".to_owned());
+        }
+        let mut call_args = Vec::with_capacity(params.len() + 1);
+        for (capture, want) in term.captures.iter().zip(&params) {
+            call_args.push(self.eval_operand_as(capture, *want)?);
         }
         call_args.extend(coordinates.iter().copied());
-        call_args.push(element);
+        let element_want = params[params.len() - 1];
+        call_args.push(self.coerce(element, element_carrier, element_want)?);
         // The fault-status word lives in a stack slot the helper writes on a
         // guard; zero it before every call and relay a nonzero word.
         let slot = self
@@ -1434,9 +1813,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .ins()
             .store(MemFlagsData::new(), zero32, slot_addr, 0);
         call_args.push(slot_addr);
-        let result = self.builder.ins().call(term.func_ref, &call_args);
+        let result = self.builder.ins().call(term.callee.func, &call_args);
         let result = self.builder.inst_results(result)[0];
-        if term.faults {
+        let result = if term.callee.result.is_float() {
+            self.to_f64(result, term.callee.result)?
+        } else {
+            result
+        };
+        if term.callee.faults {
             let faulted = self
                 .builder
                 .ins()
@@ -1544,7 +1928,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirTerminatorKind::Return(Some(operand)) => match self.entry_kind {
                 EntryKind::Chunk => Err("kernel lane return value".to_owned()),
                 EntryKind::Internal => {
-                    let (value, _) = self.eval_operand(operand)?;
+                    let want = carrier_of(self.types, self.function.return_ty)?;
+                    let value = self.eval_operand_as(operand, want)?;
                     self.builder.ins().return_(&[value]);
                     Ok(())
                 }
@@ -1626,6 +2011,44 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     // ---- Operand and place evaluation ----
+
+    /// Move a value between float carriers: f64 to f32 is the interpreter's
+    /// own binary32 rounding, f32 to f64 is exact. Any other pairing is a body
+    /// shape this lowering does not model.
+    fn coerce(&mut self, value: Value, from: Carrier, to: Carrier) -> Result<Value, String> {
+        Ok(match (from, to) {
+            _ if from == to => value,
+            (Carrier::Float, Carrier::F32) => self.builder.ins().fdemote(types::F32, value),
+            (Carrier::F32, Carrier::Float) => self.builder.ins().fpromote(types::F64, value),
+            _ => return Err(format!("kernel carrier mismatch {from:?} to {to:?}")),
+        })
+    }
+
+    /// A float value as an f64.
+    fn to_f64(&mut self, value: Value, carrier: Carrier) -> Result<Value, String> {
+        self.coerce(value, carrier, Carrier::Float)
+    }
+
+    /// An operand as `target`; a float literal folds straight to the target
+    /// width instead of converting at run time.
+    fn eval_operand_as(&mut self, operand: &MirOperand, target: Carrier) -> Result<Value, String> {
+        if target == Carrier::F32
+            && let MirOperand::Constant(MirConstant::Float(literal)) = operand
+        {
+            return Ok(self.builder.ins().f32const(*literal as f32));
+        }
+        let (value, carrier) = self.eval_operand(operand)?;
+        self.coerce(value, carrier, target)
+    }
+
+    /// A value as `target`, folding literals like [`Self::eval_operand_as`].
+    fn lower_value_as(&mut self, value: &MirValue, target: Carrier) -> Result<Value, String> {
+        if let MirValueKind::Operand(operand) = &value.kind {
+            return self.eval_operand_as(operand, target);
+        }
+        let (computed, carrier) = self.lower_value(value)?;
+        self.coerce(computed, carrier, target)
+    }
 
     fn eval_operand(&mut self, operand: &MirOperand) -> Result<Scalar, String> {
         match operand {
@@ -1736,9 +2159,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .get(&key)
             .copied()
             .ok_or("store to undeclared slot")?;
-        if slot_carrier != carrier {
-            return Err("store carrier mismatch".to_owned());
-        }
+        let value = self.coerce(value, carrier, slot_carrier)?;
         self.builder.def_var(variable, value);
         Ok(())
     }
@@ -1790,13 +2211,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Load a typed cell from `address`, widening into the carrier.
     fn load_cell(&mut self, codec: CellCodec, address: Value) -> Value {
         match codec {
-            CellCodec::F32 => {
-                let cell = self
-                    .builder
-                    .ins()
-                    .load(types::F32, MemFlagsData::new(), address, 0);
-                self.builder.ins().fpromote(types::F64, cell)
-            }
+            CellCodec::F32 => self
+                .builder
+                .ins()
+                .load(types::F32, MemFlagsData::new(), address, 0),
             CellCodec::F64 => self
                 .builder
                 .ins()
@@ -1836,7 +2254,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let read_ptr = self.binding_read_ptr(index);
         self.builder
             .ins()
-            .load(types::I32, MemFlagsData::new(), read_ptr, 0)
+            .load(types::I32, descriptor_flags(), read_ptr, 0)
     }
 
     /// Byte offset of binding `index`'s descriptor row.
@@ -1866,7 +2284,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let address = self.builder.ins().iadd(base, offset);
         self.builder
             .ins()
-            .load(self.pointer, MemFlagsData::new(), address, 0)
+            .load(self.pointer, descriptor_flags(), address, 0)
     }
 
     /// Load the scratch pointer of binding `index` (write targets only).
@@ -1876,7 +2294,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let address = self.builder.ins().iadd(base, offset);
         self.builder
             .ins()
-            .load(self.pointer, MemFlagsData::new(), address, 8)
+            .load(self.pointer, descriptor_flags(), address, 8)
     }
 
     /// Load the byte length of binding `index`.
@@ -1886,7 +2304,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let address = self.builder.ins().iadd(base, offset);
         self.builder
             .ins()
-            .load(types::I64, MemFlagsData::new(), address, 16)
+            .load(types::I64, descriptor_flags(), address, 16)
     }
 
     // ---- Tensor cell access ----
@@ -1904,30 +2322,25 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         Ok((value, cell_carrier(binding.codec)))
     }
 
-    /// Checked flat store into the binding's private scratch.
+    /// Checked flat store into the binding's private scratch. `value` already
+    /// has the cell's carrier (callers coerce through `lower_value_as`).
     fn store_tensor_cell(
         &mut self,
         binding: &TensorBinding,
         index: Value,
         value: Value,
-        carrier: Carrier,
     ) -> Result<(), String> {
-        if cell_carrier(binding.codec) != carrier {
-            return Err("kernel tensor store carrier".to_owned());
-        }
         let total = self.total_elements(binding);
         self.bounds_guard(index, total);
         let address = self.cell_address_scratch(binding, index);
         match binding.codec {
-            CellCodec::F32 => {
-                // Store boundary: binary32 rounding applies exactly here,
-                // never per operation.
-                let cell = self.builder.ins().fdemote(types::F32, value);
-                self.builder
-                    .ins()
-                    .store(MemFlagsData::new(), cell, address, 0);
-            }
-            CellCodec::F64 | CellCodec::I64 | CellCodec::U64 | CellCodec::Bool => {
+            // A binary32 cell takes the binary32 value as is: the store
+            // boundary's rounding already happened when the value was made.
+            CellCodec::F32
+            | CellCodec::F64
+            | CellCodec::I64
+            | CellCodec::U64
+            | CellCodec::Bool => {
                 self.builder
                     .ins()
                     .store(MemFlagsData::new(), value, address, 0);
@@ -2016,20 +2429,20 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.ins().fpromote(types::F64, narrow)
     }
 
-    /// Round a computed float to a destination place's declared width.
+    /// Round a computed f64 to a destination place's declared width.
     fn round_to_place(&mut self, value: Value, place: &MirPlace) -> Result<Scalar, String> {
         let ty = self.place_type(place)?;
-        if rounds_f32(self.types, ty) {
-            Ok((self.round_f32(value), Carrier::Float))
-        } else {
-            Ok((value, Carrier::Float))
-        }
+        self.round_result(value, ty)
     }
 
-    /// Round a computed float for a value type.
+    /// Round a computed f64 for a value type: binary32 for an `f32` type (the
+    /// result is then an f32 value), otherwise the f64 as is.
     fn round_result(&mut self, value: Value, ty: MirType) -> Result<Scalar, String> {
         if rounds_f32(self.types, ty) {
-            Ok((self.round_f32(value), Carrier::Float))
+            Ok((
+                self.builder.ins().fdemote(types::F32, value),
+                Carrier::F32,
+            ))
         } else {
             Ok((value, Carrier::Float))
         }
@@ -2069,6 +2482,7 @@ fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
         | SemanticType::SizedNumeric(Primitive::Numerus, _)
         | SemanticType::ModularWord(_)
         | SemanticType::SaturatingWord(_) => Ok(Carrier::Int),
+        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Carrier::F32),
         SemanticType::Primitive(Primitive::Fractus)
         | SemanticType::SizedNumeric(Primitive::Fractus, _)
         | SemanticType::PolicyFloat(_, _) => Ok(Carrier::Float),
@@ -2091,7 +2505,8 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
 /// Cell carrier of a codec.
 fn cell_carrier(codec: CellCodec) -> Carrier {
     match codec {
-        CellCodec::F32 | CellCodec::F64 => Carrier::Float,
+        CellCodec::F32 => Carrier::F32,
+        CellCodec::F64 => Carrier::Float,
         CellCodec::Bool => Carrier::Bool,
         _ => Carrier::Int,
     }

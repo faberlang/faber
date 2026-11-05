@@ -110,3 +110,32 @@ pub fn serialized_by_backend_spec() -> DiagnosticSpec {
         help: None,
     }
 }
+
+/// Return `ENGINE001` for a run whose host half executes on the MIR interpreter, with no generic help.
+///
+/// The default run route prefers the Cranelift JIT and only falls back to the interpreter, which
+/// is far slower. The note names the cause in its `detail` fact (a JIT decline text, an option the
+/// JIT does not serve, or a build without the JIT). The `refused` issue is the same fact as an
+/// error, produced when strict engine mode forbids the fallback. The code reports a routing
+/// decision; it does not describe a fault in the program.
+#[must_use]
+pub fn host_interpreter_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "ENGINE001",
+        help: None,
+    }
+}
+
+/// Return `ENGINE002` for a device kernel that runs on the interpreted lane engine, with no generic help.
+///
+/// The CPU device compiles each lane kernel to native code; a kernel the compiler declines keeps
+/// the slower interpreted lane engine. The note carries the `kernel` name and the decline in its
+/// `detail` fact; the `refused` issue is the strict-engine-mode error. One note is reported per
+/// kernel per process, never per launch.
+#[must_use]
+pub fn lane_interpreter_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "ENGINE002",
+        help: None,
+    }
+}
