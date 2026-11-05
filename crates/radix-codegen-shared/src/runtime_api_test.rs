@@ -345,9 +345,9 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirTypeScript))
         .collect();
-    // The 24 exact-integer helpers of `exact.ts`: 16 shared with Rust or Go and
-    // 8 of the TypeScript runtime's own.
-    assert_eq!(rows.len(), 24);
+    // The exact-integer helpers of `exact.ts`: the 24 arithmetic rows plus
+    // the literal-past-carrier trap the `number` carrier needs.
+    assert_eq!(rows.len(), 25);
     let mut spelled: Vec<String> = rows
         .iter()
         .map(|row| spell_any(Target::HirTypeScript, row))
@@ -358,6 +358,7 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         "add",
         "and",
         "chk",
+        "chkLiteral",
         "clamp",
         "div",
         "floatRem",
@@ -1083,7 +1084,8 @@ fn modulus_rows_cover_every_ring_operation_and_width_for_typescript() {
         .iter()
         .filter(|item| item.ns == Namespace::Modulus)
         .collect();
-    assert_eq!(rows.len(), 96);
+    // 12 ring operations per width plus the two checked 64-bit stores.
+    assert_eq!(rows.len(), 98);
     let refs = RuntimeRefs::default();
     for width in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] {
         for operation in [

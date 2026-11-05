@@ -55,9 +55,9 @@ pub fn reject_lista_lift(
     if matches!(target, Target::HirFaber) {
         return Ok(());
     }
-    // Python has a separate admission exemption; do not infer support for other
-    // target identities from this expression-shape check.
-    if matches!(target, Target::HirPython) {
+    // Python and TypeScript carry their own admission exemptions; do not
+    // infer support for other target identities from this shape check.
+    if matches!(target, Target::HirPython | Target::HirTypeScript) {
         return Ok(());
     }
     let mut gate = Gate { types, found: None };
