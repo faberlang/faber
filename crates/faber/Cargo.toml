@@ -67,6 +67,7 @@ unicode-ident = "1"
 tar = "0.4"
 semver = "1"
 handroll = { path = "../handroll" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
 # Shared native leaves (core-norma N2): plan-time `solum:*` classification.
 faber-leaf = { path = "../faber-leaf" }
 # `faber run --target clif-jit` runs the program in this process: the CLIF

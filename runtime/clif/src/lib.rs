@@ -1235,6 +1235,30 @@ pub unsafe extern "C" fn __faber_clif_v1_list_get(
     }
 }
 
+/// Read the element's tag at `index`; an index out of range ends the run.
+///
+/// The embedder's device bridge reads mixed tagged cells back; generated code
+/// itself knows its tags statically and keeps using [`__faber_clif_v1_list_get`].
+///
+/// # Safety
+///
+/// `list` is a live runtime list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_tag(
+    _arena: *const Arena,
+    list: *const List,
+    index: i64,
+) -> i32 {
+    let list = unsafe { list_ref(list) };
+    match usize::try_from(index)
+        .ok()
+        .and_then(|at| list.items.get(at))
+    {
+        Some((tag, _)) => tag,
+        None => index_out_of_bounds(index),
+    }
+}
+
 /// Overwrite the element at `index`; an index out of range ends the run.
 ///
 /// # Safety

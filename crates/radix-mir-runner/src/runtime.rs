@@ -6335,7 +6335,17 @@ fn tensor_value(data: Vec<Value>, shape: Vec<i64>, span: Span) -> Result<Value, 
 /// Construct contiguous storage with a dense hint preserving carriers and finite values; NaN
 /// payloads may change. `None` keeps boxed cells. Rejects negative dimensions/stride overflow,
 /// not shape/backing mismatch. Nested values remain shared.
-fn tensor_value_kind(
+/// Build one contiguous tensor value from element values, an optional dense backing
+/// kind and a shape, validating exactly as the interpreter's tensor construction does.
+///
+/// Public for the clif device bridge, which must construct host tensors with the
+/// oracle's own stride and dimension checks rather than a parallel implementation.
+///
+/// # Errors
+///
+/// Rejects negative dimensions or unrepresentable contiguous strides, exactly as
+/// the interpreter's tensor construction does.
+pub fn tensor_value_kind(
     data: Vec<Value>,
     kind: Option<DenseKind>,
     shape: Vec<i64>,
@@ -7033,7 +7043,17 @@ fn shape_expression_value(
 }
 
 /// Reclassify extent errors with the recoverable shape issue, retaining messages.
-fn recoverable_shape_expression_value(
+/// Evaluate one shape expression against call arguments, mapping evaluation failures
+/// to the interpreter's recoverable shape error.
+///
+/// Public for the clif device bridge, which evaluates serialized shape checks with
+/// the oracle's own semantics instead of a parallel implementation.
+///
+/// # Errors
+///
+/// Maps an inevaluable expression (bad argument index, negative witness, nonintegral
+/// division, overflow) to the interpreter's recoverable shape error.
+pub fn recoverable_shape_expression_value(
     expression: &MirShapeExpr,
     arguments: &[Value],
     span: Span,

@@ -95,6 +95,14 @@ pub(super) fn define_entry_shims(
                 status = builder.ins().ireduce(types::I32, code);
             }
         }
+        // A device-session route finishes before the status leaves: flush launched work,
+        // surface an unhandled recoverable fault, and release the session. The bridge
+        // symbol belongs to the embedder's table; a device-free program never declares it.
+        if state.input.device.is_some() {
+            let finish = state.runtime_id(&abi::device::DEVICE_FINISH)?;
+            let finish_ref = state.module.declare_func_in_func(finish, builder.func);
+            builder.ins().call(finish_ref, &[arena]);
+        }
         builder.ins().return_(&[status]);
         builder.seal_all_blocks();
         builder.finalize(state.module.isa().frontend_config());

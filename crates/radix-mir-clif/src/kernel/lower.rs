@@ -1230,6 +1230,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let Some(source) = args.first() else {
             return Err("kernel reduce arity".to_owned());
         };
+        // A grid reduce carries one extent operand per source axis before any
+        // identity or term operands; a shorter call is a shape this lowering
+        // does not model and declines rather than slices.
+        if args.len() < 1 + rank {
+            return Err("kernel reduce arity".to_owned());
+        }
         let MirOperand::Place(source_place) = source else {
             return Err("kernel reduce source".to_owned());
         };

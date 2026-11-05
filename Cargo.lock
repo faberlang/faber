@@ -624,6 +624,7 @@ dependencies = [
  "radix-mir-clif",
  "radix-mir-fmir",
  "radix-mir-runner",
+ "radix-runtime-contract",
  "radix-semantic",
  "radix-types",
  "semver",

@@ -137,6 +137,10 @@ pub const TAG_TEXT: i64 = 3;
 pub const TAG_BITS: i64 = 4;
 /// Tagged-cell discriminator for a runtime list handle, also used for tuples.
 pub const TAG_LIST: i64 = 8;
+/// Tagged-cell discriminator for a device-bridge tensor registry handle, used only in
+/// [`device`] bridge calls. The payload is the same nonzero `i64` handle a tensor value
+/// carries inside generated code; zero is never a live tensor.
+pub const TAG_TENSOR: i64 = 19;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
@@ -437,6 +441,14 @@ pub const LIST_PUSH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_push",
     params: &[Ptr, I32, I64],
     ret: None,
+};
+/// Read one element's tag: (list, zero-based index) -> tag. Companion to
+/// [`LIST_GET`] for embedder bridges that must re-discriminate mixed cells;
+/// an index out of range ends the run.
+pub const LIST_TAG: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_tag",
+    params: &[Ptr, I64],
+    ret: Some(I32),
 };
 /// Append every element of the second list to the first.
 pub const LIST_EXTEND: RuntimeSymbol = RuntimeSymbol {
@@ -1454,12 +1466,202 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Device-session bridge imports for JIT execution of kernel packages (surface H).
+///
+/// Unlike the rest of this catalogue these symbols have no `runtime/clif` implementation:
+/// the embedding product installs them into the JIT symbol table together with the generic
+/// runtime, backed by an in-process device session. They are declared only by programs
+/// lowered with a device route (see [`crate::capability`]); object emission never
+/// references them, and the JIT completeness check requires the embedder's table to
+/// carry every one the lowering declared. Argument tags reuse the `TAG_*` discriminants
+/// above; [`TAG_TENSOR`] names the bridge-owned tensor registry handle that is also the
+/// plain `i64` carrier of a tensor value inside generated code.
+///
+/// Element kinds are small non-negative codes over the dense backing kinds a tensor cell
+/// can carry, in the order documented on [`DENSE_KIND_*`]. They select storage only; the
+/// numerics law (rounding at boundaries) belongs to the bridge implementation.
+pub mod device {
+    use super::{I32, I64, Ptr, RuntimeSymbol};
+
+    /// Dense backing kind code: IEEE binary32 read as a widened float.
+    pub const DENSE_KIND_F32: i64 = 0;
+    /// Dense backing kind code: IEEE binary64.
+    pub const DENSE_KIND_F64: i64 = 1;
+    /// Dense backing kind code: signed 32-bit integer.
+    pub const DENSE_KIND_I32: i64 = 2;
+    /// Dense backing kind code: signed 64-bit integer.
+    pub const DENSE_KIND_I64: i64 = 3;
+    /// Dense backing kind code: unsigned byte.
+    pub const DENSE_KIND_U8: i64 = 4;
+    /// Dense backing kind code: unsigned 32-bit integer.
+    pub const DENSE_KIND_U32: i64 = 5;
+    /// Dense backing kind code: unsigned 64-bit integer.
+    pub const DENSE_KIND_U64: i64 = 6;
+    /// Dense backing kind code: boolean byte, exactly zero or one.
+    pub const DENSE_KIND_BOOL: i64 = 7;
+
+    /// Create one tensor of the given element kind, filled from one tagged cell:
+    /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
+    /// The handle is nonzero and owned by the bridge registry for the run's lifetime.
+    /// Negative or nonintegral shape cells, or unrepresentable strides, terminate the run
+    /// exactly as the interpreter's `tensor_create` internal errors do.
+    pub const TENSOR_CREATE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_create",
+        params: &[I32, I64, Ptr, I64],
+        ret: Some(I64),
+    };
+    /// Read one element by coordinate list (checked): (handle, index list) -> element bits.
+    /// The element carrier is selected by the static tensor element type at the call site:
+    /// float elements return the `f64` carrier of the stored (possibly binary32-rounded)
+    /// value as raw bits; integer and boolean elements return their widened `i64` carrier.
+    /// An out-of-range or wrong-rank index terminates the run like the interpreter's
+    /// checked read; reads first make the backing host-current through the session.
+    pub const TENSOR_GET: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Write one element by coordinate list: (handle, index list, value tag, value bits).
+    /// Out-of-range or wrong-rank indexes terminate the run like the interpreter's store;
+    /// the write invalidates any device-resident copy of the backing.
+    pub const TENSOR_SET: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_set",
+        params: &[I64, Ptr, I32, I64],
+        ret: None,
+    };
+    /// The empty tensor: () -> handle. The aggregate construction form carries
+    /// no elements by construction (the interpreter admits only vacua), so this
+    /// is the whole construction surface.
+    pub const TENSOR_EMPTY: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_empty",
+        params: &[],
+        ret: Some(I64),
+    };
+    /// Read one axis extent: (handle, zero-based axis) -> extent. An out-of-range axis
+    /// terminates the run like the interpreter's extent read.
+    pub const TENSOR_EXTENT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_extent",
+        params: &[I64, I32],
+        ret: Some(I64),
+    };
+    /// Evaluate serialized shape-check obligations against tagged call arguments:
+    /// (descriptor bytes, byte length, argument list) -> zero when every relation holds.
+    /// A nonzero return is a shape mismatch and terminates the run with the interpreter's
+    /// shape-mismatch failure; malformed descriptors are an embedder contract violation.
+    /// The descriptor encoding is [`encode_shape_check`].
+    pub const TENSOR_SHAPE_CHECK: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_shape_check",
+        params: &[Ptr, I64, Ptr],
+        ret: Some(I32),
+    };
+    /// Route one call to a device function through the embedder's kernel dispatcher:
+    /// (function ordinal, mutable-argument mask, argument list) -> result list. The
+    /// argument list carries one tagged cell per declared parameter; bit `i` of the mask
+    /// marks parameter `i` mutable. The result list carries one tagged cell per set mask
+    /// bit in declaration order (that parameter's final value), then the return value
+    /// when the callee's declared result is not unit. A dispatcher failure terminates
+    /// the run with its device error.
+    pub const DEVICE_CALL: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_call",
+        params: &[I64, I64, Ptr],
+        ret: Some(Ptr),
+    };
+    /// The process argument vector as one fresh list of text cells: () -> list handle.
+    /// Serves the `processus::argv` provider route, which the interpreter resolves from
+    /// the host's captured program arguments; the bridge does the same.
+    pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_entry_args",
+        params: &[],
+        ret: Some(Ptr),
+    };
+    /// Finish the device session at program end: flush launched work, deliver leftover
+    /// recoverable faults as the unhandled-fault failure, and release device resources.
+    /// Called by the generated entry shim after the entry returns, before the run status.
+    pub const DEVICE_FINISH: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_finish",
+        params: &[],
+        ret: None,
+    };
+}
+
+/// Encode one shape-check obligation set as descriptor bytes for
+/// [`device::TENSOR_SHAPE_CHECK`].
+///
+/// The wire format is a length-prefixed recursive encoding of extent expressions:
+/// one relation count, one binding count, then for each relation two expressions and
+/// for each binding its parameter ordinal then one expression. An expression is a one-byte opcode followed by its
+/// fixed payload: `0` literal (`u64` little-endian), `1` scalar argument (`u32` index),
+/// `2` tensor axis (`u32` argument, `u32` axis), `3` product (child count, then children),
+/// `4` affine (child, `i128` offset), `5` exact divide (child, `u64` divisor). Field-axis
+/// expressions (`tensor.field[a, b].axis n`) have no opcode and are not encodable: the
+/// capability walk refuses them before lowering, so the bridge never sees one. The
+/// decoder reconstructs [`radix_mir::MirShapeExpr`] values and evaluates them with the
+/// runner's own expression evaluator, keeping failure semantics oracle-exact.
+///
+/// Returns `None` for a field-axis expression, which callers treat as a named decline.
+pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec<u8>> {
+    fn expr(bytes: &mut Vec<u8>, expression: &radix_mir::MirShapeExpr) -> Option<()> {
+        use radix_mir::MirShapeExpr;
+        match expression {
+            MirShapeExpr::Literal(value) => {
+                bytes.push(0);
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            MirShapeExpr::ScalarArgument { argument } => {
+                bytes.push(1);
+                bytes.extend_from_slice(&argument.to_le_bytes());
+            }
+            MirShapeExpr::TensorAxis { argument, axis } => {
+                bytes.push(2);
+                bytes.extend_from_slice(&argument.to_le_bytes());
+                bytes.extend_from_slice(&axis.to_le_bytes());
+            }
+            MirShapeExpr::Product(factors) => {
+                bytes.push(3);
+                let count = u32::try_from(factors.len()).ok()?;
+                bytes.extend_from_slice(&count.to_le_bytes());
+                for factor in factors {
+                    expr(bytes, factor)?;
+                }
+            }
+            MirShapeExpr::Affine { base, offset } => {
+                bytes.push(4);
+                expr(bytes, base)?;
+                bytes.extend_from_slice(&offset.to_le_bytes());
+            }
+            MirShapeExpr::Divide { numerator, divisor } => {
+                bytes.push(5);
+                expr(bytes, numerator)?;
+                bytes.extend_from_slice(&divisor.to_le_bytes());
+            }
+            MirShapeExpr::TensorFieldAxis { .. } => return None,
+        }
+        Some(())
+    }
+    let mut bytes = Vec::new();
+    let relations = u32::try_from(check.relations.len()).ok()?;
+    let bindings = u32::try_from(check.size_bindings.len()).ok()?;
+    bytes.extend_from_slice(&relations.to_le_bytes());
+    bytes.extend_from_slice(&bindings.to_le_bytes());
+    for relation in &check.relations {
+        expr(&mut bytes, &relation.left)?;
+        expr(&mut bytes, &relation.right)?;
+    }
+    for binding in &check.size_bindings {
+        bytes.extend_from_slice(&binding.parameter.to_le_bytes());
+        expr(&mut bytes, &binding.witness)?;
+    }
+    Some(bytes)
+}
+
 /// Runtime import catalogue whose names must match the `runtime/clif` exports.
 ///
 /// Lowering declares only the symbols it uses, not this whole slice. Catalogue order is
 /// not a numeric symbol identity or a required declaration order. The ABI name tests
 /// compare this catalogue with runtime source exports in both directions; they do not
 /// compare parameter/result types, call the functions or establish runtime behavior.
+/// The [`device`] bridge symbols are deliberately absent: no `runtime/clif` export
+/// backs them, and only embedder-installed JIT tables resolve them.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAIN,
     PRINT_I64,
@@ -1500,6 +1702,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_EXTEND,
     LIST_LEN,
     LIST_GET,
+    LIST_TAG,
     LIST_SET,
     LIST_CONTAINS,
     LIST_REVERSED,

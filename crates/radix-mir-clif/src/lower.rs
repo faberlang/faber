@@ -14,6 +14,7 @@
 //! decimal methods, list lifts and wide arithmetic; `entry_shims.rs` wraps entries and `jit.rs`
 //! finishes objects/images. MIR arrives via `radix-mir-lower`, `radix-mir` and `capability.rs`.
 
+use crate::capability::DeviceRoute;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot,
@@ -28,9 +29,9 @@ use radix_mir::{
     MirCallee, MirCaptureMode, MirClosureEnvironment, MirClosureEnvironmentId, MirCollectionOp,
     MirConstant, MirConversion, MirDiagnosticKind, MirFunction, MirFunctionId, MirIntrinsic,
     MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp, MirParamMode,
-    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirSermoOp, MirStatement,
-    MirStatementKind, MirSwitchCase, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
-    MirValue, MirValueId, MirValueKind,
+    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind, MirRuntimeCall, MirSermoOp,
+    MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
 };
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{
@@ -159,6 +160,11 @@ pub struct ProgramInput<'a> {
     pub entry: Option<MirFunctionId>,
     /// True/false/none/tuple display words, installed by the entry shim.
     pub tokens: [String; 4],
+    /// Device-session route: dispatch targets lower to the bridge's device-call symbol
+    /// and are never emitted as host functions. `None` lowers the program device-free;
+    /// the embedder must then have installed the [`crate::abi::device`] symbols for any
+    /// tensor value the capability walk admitted, which only a route admits.
+    pub device: Option<&'a DeviceRoute>,
 }
 
 /// Physical carriers, not semantic types: integers may be wide between stores; handles are `i64`.
@@ -200,6 +206,10 @@ pub(crate) enum Rep {
     Inf,
     /// Instant handle with nanosecond count and precision.
     Ins,
+    /// Device-bridge tensor registry handle; nonzero `i64`, zero only before binding.
+    /// Reachable only when the capability walk admitted tensor types through a device
+    /// route, so object emission and bridge-less JIT images never carry one.
+    Tensor,
     /// No physical value or ABI return.
     Unit,
 }
@@ -225,7 +235,8 @@ impl Rep {
             | Self::Map
             | Self::Set
             | Self::Func
-            | Self::Tuple => Some(types::I64),
+            | Self::Tuple
+            | Self::Tensor => Some(types::I64),
             Self::Unit => None,
         }
     }
@@ -345,7 +356,45 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
+        // A dense tensor is a bridge registry handle; the element selects the dense cell
+        // kind both the creation call and the bridge agree on. Matrix, sparse and atomic
+        // device values have no bridge carrier and keep falling through.
+        Type::Tensor(element, _) if dense_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
         _ => Err(Decline::new("non-scalar value")),
+    }
+}
+
+/// Dense backing-kind code for a tensor element, or `None` when the element has no dense
+/// carrier. Mirrors the runner's dense-kind derivation (aliases peel; booleans, floats by
+/// width, and the integer widths with a dense cell participate; everything else does not)
+/// over the wire codes documented in [`crate::abi::device`].
+pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    use crate::abi::device as device_abi;
+    match table.get(element) {
+        Type::Alias(_, inner) => dense_kind_code(table, *inner),
+        Type::Primitive(Primitive::Bivalens) => Some(device_abi::DENSE_KIND_BOOL),
+        Type::Primitive(Primitive::Fractus) => Some(device_abi::DENSE_KIND_F64),
+        Type::Primitive(Primitive::Numerus) => Some(device_abi::DENSE_KIND_I64),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => {
+            Some(device_abi::DENSE_KIND_F32)
+        }
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
+            Some(device_abi::DENSE_KIND_F64)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32) => {
+            Some(device_abi::DENSE_KIND_I32)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
+            Some(device_abi::DENSE_KIND_I64)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8) => Some(device_abi::DENSE_KIND_U8),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32) => {
+            Some(device_abi::DENSE_KIND_U32)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => {
+            Some(device_abi::DENSE_KIND_U64)
+        }
+        _ => None,
     }
 }
 
@@ -429,6 +478,16 @@ struct ModuleState<'a> {
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
     sermo_handles: FxHashSet<TypeId>,
+}
+
+impl ModuleState<'_> {
+    /// Whether `function` is a device dispatch target: never emitted, always routed
+    /// through the bridge's device-call symbol. No device route means no targets.
+    fn device_target(&self, function: MirFunctionId) -> bool {
+        self.input
+            .device
+            .is_some_and(|device| device.dispatch_targets.contains(&function))
+    }
 }
 
 /// Use `SermoOpen` result types as conversation identities.
@@ -538,6 +597,12 @@ impl ModuleState<'_> {
     fn function_id(&mut self, id: MirFunctionId) -> Lowered<FuncId> {
         if let Some(found) = self.functions.get(&id) {
             return Ok(*found);
+        }
+        // A dispatch target has no host body to declare; calls to it route through the
+        // bridge before ever reaching here, so arriving means a non-call reference
+        // (a function constant or the entry) tried to make the device body a host value.
+        if self.device_target(id) {
+            return Err(Decline::new("device function as host value"));
         }
         let function = self
             .input
@@ -1188,7 +1253,8 @@ impl FunctionLower<'_, '_> {
             | Rep::Map
             | Rep::Set
             | Rep::Func
-            | Rep::Tuple => Some(self.builder.ins().iconst(types::I64, 0)),
+            | Rep::Tuple
+            | Rep::Tensor => Some(self.builder.ins().iconst(types::I64, 0)),
             Rep::Unit => None,
         }
     }
@@ -1538,6 +1604,7 @@ impl FunctionLower<'_, '_> {
             Rep::Record => abi::TAG_STRUCT,
             Rep::Opt => abi::TAG_OPT,
             Rep::Map | Rep::Set => abi::TAG_MAP,
+            Rep::Tensor => abi::TAG_TENSOR,
             Rep::Unit => return Err(Decline::new("unit list element")),
         })
     }
@@ -4176,11 +4243,28 @@ impl FunctionLower<'_, '_> {
                 MirAggregateKind::ClosureEnvironment(id) => {
                     self.construct_environment(destination, id, aggregate)
                 }
-                MirAggregateKind::Tensor
-                | MirAggregateKind::SparseTensor
-                | MirAggregateKind::Matrix => Err(Decline::new("aggregate construction")),
+                MirAggregateKind::Tensor => self.construct_empty_tensor(destination, aggregate),
+                MirAggregateKind::SparseTensor | MirAggregateKind::Matrix => {
+                    Err(Decline::new("aggregate construction"))
+                }
             },
         }
+    }
+
+    /// Construct the empty tensor aggregate: the interpreter admits only the
+    /// elementless form, so the bridge's empty-tensor symbol is the whole surface.
+    fn construct_empty_tensor(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        if !matches!(&aggregate.fields, MirAggregateFields::Ordered(items) if items.is_empty()) {
+            return Err(Decline::new("tensor construct with elements"));
+        }
+        let handle = self
+            .call_runtime(&abi::device::TENSOR_EMPTY, &[])?
+            .expect("tensor empty returns a handle");
+        self.define_result(destination, Some(handle), Rep::Tensor)
     }
 
     /// Resolve direct/closure/unique definition or function-value calls; ordinary direct calls
@@ -4220,6 +4304,10 @@ impl FunctionLower<'_, '_> {
             }
             MirCallee::Definition { .. } => return Err(Decline::new("indirect call")),
         };
+        // Dispatch targets route through the device-session bridge, never a local body.
+        if self.state.device_target(id) {
+            return self.device_call(destination, id, args);
+        }
         let reference = self.function_ref(id)?;
         let params: Vec<Rep> = {
             let callee = self
@@ -4275,6 +4363,123 @@ impl FunctionLower<'_, '_> {
         {
             let (variable, _) = self.place_slot(destination)?;
             self.builder.def_var(variable, *result);
+        }
+        Ok(())
+    }
+
+    /// Route one call to a dispatch target through the bridge's device-call symbol.
+    ///
+    /// Arguments become one tagged cell per declared parameter (integers, floats and
+    /// booleans by their scalar carriers, tensors by registry handle); the result list
+    /// carries each mutable parameter's final value in declaration order, then the
+    /// return value when the callee's result is not unit. Mutable write-back stores
+    /// through the caller places, mirroring the interpreter's dispatch contract.
+    /// Failable device calls, mutable arguments without caller places, and non-scalar
+    /// argument or result carriers decline by name: the bridge marshals exactly these
+    /// cells.
+    fn device_call(
+        &mut self,
+        destination: Option<&MirPlace>,
+        id: MirFunctionId,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let callee = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .ok_or_else(|| Decline::new("unknown callee"))?;
+        if callee.error_ty.is_some() {
+            return Err(Decline::new("failable device call"));
+        }
+        // Lane parameters are launch builtins the dispatcher seeds, never call
+        // arguments; the interpreter filters them the same way before dispatch.
+        let params = callee
+            .params
+            .iter()
+            .filter(|param| param.mode != MirParamMode::Lane)
+            .collect::<Vec<_>>();
+        if args.len() != params.len() {
+            return Err(Decline::new("device call arity"));
+        }
+        let mut cells = Vec::with_capacity(args.len());
+        for (param, arg) in params.iter().zip(args) {
+            let rep = rep_of(self.state.input.types, param.ty)?;
+            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
+                return Err(Decline::new("device call argument representation"));
+            }
+            if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
+                return Err(Decline::new("device call mutable argument place"));
+            }
+            cells.push((rep, param.ty, arg));
+        }
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .expect("list new returns a handle");
+        for &(rep, ty, arg) in &cells {
+            let (value, have) = self.scalar(arg)?;
+            let value = self.coerce(value, have, rep)?;
+            // A float argument carries the value its own store already rounded; the tag
+            // alone records the declared width for the bridge's cell decode.
+            let tag = self.cell_tag_value(rep, ty)?;
+            let bits = self.element_bits(value, rep);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        }
+        let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
+        let mut mutable_mask = 0u64;
+        for (index, param) in params.iter().enumerate() {
+            if param.mode == MirParamMode::MutRef {
+                mutable_mask |= 1 << index;
+            }
+        }
+        let mask_bits = i64::try_from(mutable_mask)
+            .map_err(|_| Decline::new("device call mutable mask width"))?;
+        let mask = self.builder.ins().iconst(types::I64, mask_bits);
+        let results = self
+            .call_runtime(&abi::device::DEVICE_CALL, &[function, mask, list])?
+            .expect("device call returns a result list");
+        // Mutable write-back cells come first, in the same declaration order
+        // the mask bits name; only those arguments have a result cell.
+        let mut result_index = 0usize;
+        for (index, &(rep, _, arg)) in cells.iter().enumerate() {
+            if mutable_mask >> index & 1 == 0 {
+                continue;
+            }
+            let cell = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(result_index)
+                    .map_err(|_| Decline::new("device call result width"))?,
+            );
+            result_index += 1;
+            let bits = self
+                .call_runtime(&abi::LIST_GET, &[results, cell])?
+                .expect("list get returns bits");
+            let value = self.element_value(bits, rep);
+            let MirOperand::Place(place) = arg else {
+                return Err(Decline::new("device call mutable argument place"));
+            };
+            let (variable, _) = self.place_slot(place)?;
+            self.builder.def_var(variable, value);
+        }
+        if destination.is_some() && rep_of(self.state.input.types, callee.return_ty)? != Rep::Unit {
+            let rep = rep_of(self.state.input.types, callee.return_ty)?;
+            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
+                return Err(Decline::new("device call result representation"));
+            }
+            let cell = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(result_index)
+                    .map_err(|_| Decline::new("device call result width"))?,
+            );
+            let bits = self
+                .call_runtime(&abi::LIST_GET, &[results, cell])?
+                .expect("list get returns bits");
+            let value = self.element_value(bits, rep);
+            let destination = destination.expect("checked above");
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, value);
         }
         Ok(())
     }
@@ -4607,6 +4812,24 @@ impl FunctionLower<'_, '_> {
             }
             MirIntrinsic::SermoOpen => self.runtime_sermo_open(destination, call),
             MirIntrinsic::SermoSetOpener => self.runtime_sermo_set_opener(call),
+            MirIntrinsic::Collection(
+                op @ (MirCollectionOp::TensorCreate
+                | MirCollectionOp::TensorGet
+                | MirCollectionOp::TensorSet),
+            ) => self.tensor_collection(destination, *op, call, &call.args),
+            MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
+            MirIntrinsic::Provider(provider)
+                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                    && self.state.input.interner.resolve(provider.name) == "argv" =>
+            {
+                let Some(destination) = destination else {
+                    return Err(Decline::new("entry args without destination"));
+                };
+                let list = self
+                    .call_runtime(&abi::device::ENTRY_ARGS, &[])?
+                    .expect("entry args returns a list");
+                self.define_result(destination, Some(list), Rep::List)
+            }
             MirIntrinsic::Collection(op) => self.collection_op(destination, *op, &call.args),
             MirIntrinsic::TypeCheck(op) => {
                 let ([operand], Some(destination)) = (call.args.as_slice(), destination) else {
@@ -4641,6 +4864,147 @@ impl FunctionLower<'_, '_> {
             }
             _ => Err(Decline::new("runtime call")),
         }
+    }
+
+    /// Lower the bridge-backed tensor collection operations: creation by fill and shape,
+    /// checked coordinate reads and coordinate writes. The element carrier comes from the
+    /// call's result type (creation) or the receiver's element type (reads/writes); the
+    /// shape and index operands are runtime lists of integer cells the bridge validates
+    /// with the interpreter's own failure behavior. Optional reads decline by name.
+    fn tensor_collection(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        match op {
+            MirCollectionOp::TensorCreate => {
+                let [_, fill, shape] = args else {
+                    return Err(Decline::new("tensor create arity"));
+                };
+                let Some(destination) = destination else {
+                    return Err(Decline::new("tensor create without destination"));
+                };
+                let Type::Tensor(element, _) =
+                    self.state.input.types.get(call.return_ty.semantic_id())
+                else {
+                    return Err(Decline::new("tensor create result type"));
+                };
+                let kind = dense_kind_code(self.state.input.types, *element)
+                    .ok_or_else(|| Decline::new("tensor create element"))?;
+                let element_ty = MirType::semantic(*element);
+                let (fill, rep) = self.element_operand(fill, element_ty)?;
+                let tag = self.cell_tag_value(rep, element_ty)?;
+                let bits = self.element_bits(fill, rep);
+                let (shape, shape_rep) = self.scalar(shape)?;
+                if shape_rep != Rep::List {
+                    return Err(Decline::new("tensor create shape operand"));
+                }
+                let kind = self.builder.ins().iconst(types::I64, kind);
+                let handle = self
+                    .call_runtime(&abi::device::TENSOR_CREATE, &[tag, bits, shape, kind])?
+                    .expect("tensor create returns a handle");
+                self.define_result(destination, Some(handle), Rep::Tensor)
+            }
+            MirCollectionOp::TensorGet => {
+                let [receiver, index] = args else {
+                    return Err(Decline::new("tensor get arity"));
+                };
+                let Some(destination) = destination else {
+                    return Err(Decline::new("tensor get without destination"));
+                };
+                if matches!(
+                    self.state.input.types.get(call.return_ty.semantic_id()),
+                    Type::Option(_)
+                ) {
+                    return Err(Decline::new("device tensor optional read"));
+                }
+                let (handle, handle_rep) = self.scalar(receiver)?;
+                if handle_rep != Rep::Tensor {
+                    return Err(Decline::new("tensor get receiver"));
+                }
+                let element = self.tensor_element_type(receiver)?;
+                let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::List {
+                    return Err(Decline::new("tensor get index operand"));
+                }
+                let bits = self
+                    .call_runtime(&abi::device::TENSOR_GET, &[handle, index])?
+                    .expect("tensor get returns bits");
+                let value = self.element_value(bits, rep);
+                self.define_result(destination, Some(value), rep)
+            }
+            MirCollectionOp::TensorSet => {
+                let [receiver, index, value] = args else {
+                    return Err(Decline::new("tensor set arity"));
+                };
+                let (handle, handle_rep) = self.scalar(receiver)?;
+                if handle_rep != Rep::Tensor {
+                    return Err(Decline::new("tensor set receiver"));
+                }
+                let element = self.tensor_element_type(receiver)?;
+                let element_ty = MirType::semantic(element);
+                let (value, rep) = self.element_operand(value, element_ty)?;
+                let tag = self.cell_tag_value(rep, element_ty)?;
+                let bits = self.element_bits(value, rep);
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::List {
+                    return Err(Decline::new("tensor set index operand"));
+                }
+                self.call_runtime(&abi::device::TENSOR_SET, &[handle, index, tag, bits])?;
+                Ok(())
+            }
+            _ => Err(Decline::new("device collection operation")),
+        }
+    }
+
+    /// The element type of a tensor-typed operand's storage, or a named decline.
+    fn tensor_element_type(&self, operand: &MirOperand) -> Lowered<TypeId> {
+        let ty = self.operand_type(operand)?;
+        match self.state.input.types.get(ty.semantic_id()) {
+            Type::Tensor(element, _) => Ok(*element),
+            _ => Err(Decline::new("tensor operand type")),
+        }
+    }
+
+    /// Evaluate one serialized shape-check obligation set against the call's operands.
+    ///
+    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
+    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
+    /// the lowering itself never sees a failure path, exactly like the interpreter's own
+    /// fatal shape-mismatch error.
+    fn tensor_shape_check(&mut self, check: &MirShapeCheck, args: &[MirOperand]) -> Lowered<()> {
+        let bytes = crate::abi::encode_shape_check(check)
+            .ok_or_else(|| Decline::new("field-axis shape check"))?;
+        let data = self.state.string_data(&bytes)?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        let descriptor = self.builder.ins().symbol_value(self.state.pointer, global);
+        let length = self.builder.ins().iconst(
+            types::I64,
+            i64::try_from(bytes.len()).map_err(|_| Decline::new("shape check length"))?,
+        );
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .expect("list new returns a handle");
+        for argument in args {
+            let (value, rep) = self.scalar(argument)?;
+            let tag = self
+                .builder
+                .ins()
+                .iconst(types::I32, Self::element_tag(rep)?);
+            let bits = self.element_bits(value, rep);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        }
+        self.call_runtime(
+            &abi::device::TENSOR_SHAPE_CHECK,
+            &[descriptor, length, list],
+        )?;
+        Ok(())
     }
 
     /// Pass literal route as raw bytes/length; refuse MIR handler routes.
@@ -4874,6 +5238,9 @@ impl FunctionLower<'_, '_> {
             }
             Rep::Func => return Err(Decline::new("function value as text")),
             Rep::Tuple => return Err(Decline::new("tuple as text")),
+            // The interpreter renders a tensor through its dense cells; the bridge has no
+            // display symbol yet, so a tensor reaching text form declines by name.
+            Rep::Tensor => return Err(Decline::new("tensor display")),
             Rep::Unit => return Err(Decline::new("unit rendered as text")),
         };
         rendered.ok_or_else(|| Decline::new("text rendering result"))
@@ -5863,6 +6230,7 @@ impl FunctionLower<'_, '_> {
             }
             Rep::Func => return Err(Decline::new("function value print")),
             Rep::Tuple => return Err(Decline::new("tuple print")),
+            Rep::Tensor => return Err(Decline::new("tensor print")),
             Rep::Unit => return Err(Decline::new("unit print")),
         }
         Ok(())
@@ -6010,7 +6378,17 @@ impl FunctionLower<'_, '_> {
                 Ok((Some(computed), rep))
             }
             MirValueKind::Closure(closure) => Ok((Some(self.closure_value(closure)?), Rep::Func)),
-            MirValueKind::TensorExtent { .. } => Err(Decline::new("value kind")),
+            MirValueKind::TensorExtent { tensor, axis } => {
+                let (handle, rep) = self.scalar(tensor)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("extent of a non-tensor"));
+                }
+                let axis = self.builder.ins().iconst(types::I32, i64::from(*axis));
+                let extent = self
+                    .call_runtime(&abi::device::TENSOR_EXTENT, &[handle, axis])?
+                    .expect("tensor extent returns a value");
+                Ok((Some(extent), Rep::Int))
+            }
         }?;
         let (computed, rep) = match (computed, rep) {
             (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)), rep),
@@ -6242,6 +6620,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Set
             | Rep::Func
             | Rep::Tuple
+            | Rep::Tensor
             | Rep::Unit => Err(Decline::new(format!(
                 "operands of {a_rep:?} representation"
             ))),
