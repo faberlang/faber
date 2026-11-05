@@ -1111,6 +1111,16 @@ mod default_engine_fallback_tests {
     use super::*;
     use faber_cli::engine_route::HostFallback;
 
+    /// The reason the no-target route leaves `path` to the interpreter, `None` for the oracle or
+    /// a failure the interpreter reports itself. None of these inputs is a kernel program, so the
+    /// route never finishes the run itself.
+    fn interpreter_reason(args: &RunArgs, path: &Path) -> Option<HostFallback> {
+        match default_engine_route(args, path, radix::services::DiagnosticMode::Normal) {
+            EngineRoute::Interpret(reason) => reason,
+            EngineRoute::Finished => panic!("a kernel-free input must not finish in the JIT route"),
+        }
+    }
+
     fn plain_file(label: &str, text: &str) -> PathBuf {
         let dir = temp_dir(label);
         let path = dir.join("main.fab");
@@ -1122,11 +1132,11 @@ mod default_engine_fallback_tests {
     fn the_reference_device_is_the_oracle_and_names_no_fallback() {
         let path = plain_file("oracle", "main { print 1 }\n");
         let mut args = run_args(path.clone(), Some(DeviceChoice::Reference));
-        assert_eq!(default_engine_fallback(&args, &path), None);
+        assert_eq!(interpreter_reason(&args, &path), None);
         // The oracle stays quiet even when other interpreter-only options ride along.
         args.stats = true;
         args.shuffle_seed = Some(3);
-        assert_eq!(default_engine_fallback(&args, &path), None);
+        assert_eq!(interpreter_reason(&args, &path), None);
     }
 
     #[test]
@@ -1134,20 +1144,14 @@ mod default_engine_fallback_tests {
         let path = plain_file("options", "main { print 1 }\n");
         let mut args = run_args(path.clone(), None);
         args.stats = true;
-        assert_eq!(
-            default_engine_fallback(&args, &path),
-            Some(HostFallback::Stats)
-        );
+        assert_eq!(interpreter_reason(&args, &path), Some(HostFallback::Stats));
         args.stats = false;
         args.stats_file = Some(PathBuf::from("stats.json"));
-        assert_eq!(
-            default_engine_fallback(&args, &path),
-            Some(HostFallback::Stats)
-        );
+        assert_eq!(interpreter_reason(&args, &path), Some(HostFallback::Stats));
         args.stats_file = None;
         args.shuffle_seed = Some(7);
         assert_eq!(
-            default_engine_fallback(&args, &path),
+            interpreter_reason(&args, &path),
             Some(HostFallback::ShuffleSeed)
         );
     }
@@ -1159,7 +1163,7 @@ mod default_engine_fallback_tests {
         std::fs::write(&archive, b"not read by the routing probe").expect("write archive");
         let args = run_args(archive.clone(), None);
         assert_eq!(
-            default_engine_fallback(&args, &archive),
+            interpreter_reason(&args, &archive),
             Some(HostFallback::Archive)
         );
     }
@@ -1171,7 +1175,7 @@ mod default_engine_fallback_tests {
             "@ cli \"tool\"\n@ option verbose long \"verbose\" type bool\nmain args args {\n  print args.verbose\n}\n",
         );
         assert_eq!(
-            default_engine_fallback(&run_args(cli.clone(), None), &cli),
+            interpreter_reason(&run_args(cli.clone(), None), &cli),
             Some(HostFallback::CliEntry)
         );
         let imports = plain_file(
@@ -1179,7 +1183,7 @@ mod default_engine_fallback_tests {
             "import from \"./jobs\" jobs\n\nmain { print jobs.answer() }\n",
         );
         assert_eq!(
-            default_engine_fallback(&run_args(imports.clone(), None), &imports),
+            interpreter_reason(&run_args(imports.clone(), None), &imports),
             Some(HostFallback::FileImports)
         );
     }
@@ -1190,7 +1194,7 @@ mod default_engine_fallback_tests {
         let mut args = run_args(path.clone(), Some(DeviceChoice::Metal));
         args.threads = Some(2);
         assert_eq!(
-            default_engine_fallback(&args, &path),
+            interpreter_reason(&args, &path),
             None,
             "`--threads` outside the cpu device is a usage error the interpreter route reports"
         );
@@ -1199,7 +1203,7 @@ mod default_engine_fallback_tests {
             "+++ faber test\nfn answer() \u{2192} int { return 42 }\n",
         );
         assert_eq!(
-            default_engine_fallback(&run_args(test_only.clone(), None), &test_only),
+            interpreter_reason(&run_args(test_only.clone(), None), &test_only),
             None
         );
     }

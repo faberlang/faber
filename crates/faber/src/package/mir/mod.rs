@@ -905,7 +905,7 @@ pub(crate) struct AdmittedDeviceSession {
     /// Formatted discovery line without a newline; printing is controlled by the admission route.
     pub(crate) receipt: String,
     /// Time spent opening and admitting the session, in nanoseconds.
-    admit_ns: u64,
+    pub(crate) admit_ns: u64,
     /// Whether to capture kernel calls instead of applying successful entry exit handling.
     pub(crate) trace_kernels: bool,
 }
@@ -1368,19 +1368,58 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
     collect_stats: bool,
     prepare_ns: u64,
 ) -> Result<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
-    use std::time::Instant;
-
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
     // Per-launch device timing is reported only in run statistics, and it
     // slows every host observation point; ask for it only when it is wanted.
     admitted.session.set_gpu_timing(collect_stats);
+    let built = session_dispatcher(input, admitted, lowered, validated)?;
+    run_dispatched_device_session(
+        input,
+        built,
+        admit_ns,
+        trace_kernels,
+        lowered,
+        validated,
+        exit_code,
+        host,
+        collect_stats,
+        prepare_ns,
+    )
+}
+
+/// Dispatch the argument-bound host entry over a dispatcher that is already built.
+///
+/// This is the second half of [`run_admitted_device_session`], split out so a caller that built
+/// the dispatcher for another purpose (the JIT host attempt, which may decline) can run the
+/// interpreter over that same prepared unit and live dispatcher instead of preparing and building
+/// again. `admit_ns` and `trace_kernels` are the admitted session's own facts; the dispatcher
+/// already owns the session, so GPU timing was fixed when it was built.
+///
+/// # Errors
+/// As [`run_admitted_device_session`], less admission and image construction, which already ran.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
+    input: &Path,
+    built: SessionDispatcher,
+    admit_ns: u64,
+    trace_kernels: bool,
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    validated: &radix::module::mir::ValidatedMir<'_>,
+    exit_code: Option<i32>,
+    host: &mut H,
+    collect_stats: bool,
+    prepare_ns: u64,
+) -> Result<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
+    use std::time::Instant;
+
     let SessionDispatcher {
         dispatcher,
         image_build_ns,
         image_timing,
         module_compile_ns,
-    } = session_dispatcher(input, admitted, lowered, validated)?;
+    } = built;
     let interner = validated
         .validation()
         .interner

@@ -206,7 +206,10 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
         // The default engine tries the Cranelift JIT first and falls back to the MIR interpreter on
         // any compile-time decline. Explicit reference runs stay on the interpreter.
-        None => default_engine_fallback(&args, &input_path),
+        None => match default_engine_route(&args, &input_path, diagnostic_mode) {
+            EngineRoute::Interpret(fallback) => fallback,
+            EngineRoute::Finished => return,
+        },
     };
 
     if let Some(seed) = args.shuffle_seed {
@@ -214,10 +217,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             eprintln!("note: shuffle seed already configured; the first value stays in effect");
         }
     }
-    #[cfg(all(feature = "device-runtime", target_os = "macos"))]
-    if args.debug {
-        radix_device_metal::set_report_counters(true);
-    }
+    enable_device_counter_report(args.debug);
 
     // Resolve device policy before interpretation so unsupported combinations produce a structured
     // refusal instead of launching with a silently ignored worker or partition count.
@@ -254,76 +254,93 @@ pub(super) fn cmd_run(args: RunArgs) {
     );
 }
 
+/// What the no-target route's JIT attempt left for `cmd_run` to do.
+enum EngineRoute {
+    /// The interpreter route follows. `Some` names why the host half executes on the slow MIR
+    /// interpreter, to be announced before it starts; `None` is the oracle (`--device reference`)
+    /// or a failure the interpreter route reports itself without running anything.
+    Interpret(Option<faber_cli::engine_route::HostFallback>),
+    /// The run is over: the JIT refused the host half of a kernel program and the interpreter
+    /// already ran it, over the package preparation the JIT attempt had made. A failure of that
+    /// run has been reported and ended the process.
+    Finished,
+}
+
 /// Run the no-target route's JIT attempt, or say why the run belongs to the interpreter.
 ///
-/// `None` means the interpreter route follows without an announcement: `--device reference` is
-/// the oracle by request, and a route-resolution, configuration, source or device-admission
-/// failure is reported by the interpreter route itself before any program code runs. `Some`
-/// names why the host half will execute on the slow MIR interpreter. An accepted JIT image owns
-/// the process and never returns.
+/// `EngineRoute::Interpret(None)` means the interpreter route follows without an announcement:
+/// `--device reference` is the oracle by request, and a route-resolution, configuration, source or
+/// device-admission failure is reported by the interpreter route itself before any program code
+/// runs. `Interpret(Some(_))` names why the host half will execute on the slow MIR interpreter.
+/// An accepted JIT image owns the process and never returns.
 ///
 /// Options only the interpreter serves (statistics, shuffle seeds, ZIP archives, recognized CLI
 /// entries, and manifestless files with sibling imports) skip the attempt with their reason. Every
 /// other input is attempted: a program that declares kernels runs its host half on the JIT against
 /// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
 /// other program compiles as one host program. Nothing here prepares the package a second time to
-/// choose the route: the kernel route decides from its single preparation.
+/// choose the route: the kernel route decides from its single preparation, and when it must
+/// interpret a kernel program it does so over that same preparation (`Finished`).
 ///
-/// A declined attempt can still read and analyze inputs but never executes program code.
-/// Cluster placement is handled before this helper is called.
-fn default_engine_fallback(
+/// A declined attempt can still read and analyze inputs but never executes program code, except
+/// the kernel route's own interpreter run. Cluster placement is handled before this helper is
+/// called.
+fn default_engine_route(
     args: &RunArgs,
     input_path: &Path,
-) -> Option<faber_cli::engine_route::HostFallback> {
+    diagnostic_mode: radix::services::DiagnosticMode,
+) -> EngineRoute {
     use faber_cli::engine_route::HostFallback;
     // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
     let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
-        return None;
+        return EngineRoute::Interpret(None);
     };
     if selection == DeviceSelection::Reference {
-        return None;
+        return EngineRoute::Interpret(None);
     }
     if args.stats || args.stats_file.is_some() {
-        return Some(HostFallback::Stats);
+        return EngineRoute::Interpret(Some(HostFallback::Stats));
     }
     if args.shuffle_seed.is_some() {
-        return Some(HostFallback::ShuffleSeed);
+        return EngineRoute::Interpret(Some(HostFallback::ShuffleSeed));
     }
     if super::archive::is_zip_archive(input_path) {
-        return Some(HostFallback::Archive);
+        return EngineRoute::Interpret(Some(HostFallback::Archive));
     }
     #[cfg(feature = "mir-clif")]
     {
         // The interpreter's package CLI route binds authored operands and options. The JIT route
         // does not bind those option values, so running there could silently use defaults.
         if input_declares_cli_entry(input_path) {
-            return Some(HostFallback::CliEntry);
+            return EngineRoute::Interpret(Some(HostFallback::CliEntry));
         }
         // A lone `.fab` file that imports a sibling module links through the package route on
         // the interpreter (`norma:` and kernel imports are its exceptions); the single-file clif
         // compile resolves no file imports, so those files keep the interpreter rather than
         // silently unlink them.
         if package::manifestless_file_declares_non_kernel_import(input_path) {
-            return Some(HostFallback::FileImports);
+            return EngineRoute::Interpret(Some(HostFallback::FileImports));
         }
         // A test-only file has nothing to run; the interpreter route names that refusal, so the
         // JIT must not silently run its empty program.
         if package::manifestless_file_is_test_only(input_path) {
-            return None;
+            return EngineRoute::Interpret(None);
         }
-        let Ok((config, _)) = script_package_config(
+        let Ok((config, diagnostics_locale_pack)) = script_package_config(
             input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             args.safe,
         ) else {
-            return None;
+            return EngineRoute::Interpret(None);
         };
+        let counters = || enable_device_counter_report(args.debug);
         let routing = package::KernelRouting {
             config: &config,
             selection,
             shape: cpu_device_shape(args, workers),
+            before_interpreter: &counters,
         };
         match package::run_default_engine_or_decline(
             input_path,
@@ -334,14 +351,38 @@ fn default_engine_fallback(
             args.debug,
             Some(&routing),
         ) {
-            package::DefaultDecline::Announce(reason) => Some(reason),
-            package::DefaultDecline::Silent => None,
+            package::DefaultDecline::Announce(reason) => EngineRoute::Interpret(Some(reason)),
+            package::DefaultDecline::Silent => EngineRoute::Interpret(None),
+            package::DefaultDecline::Interpreted(Ok(())) => EngineRoute::Finished,
+            // The interpreted device route's failure, reported as `interpret_path` reports it.
+            package::DefaultDecline::Interpreted(Err(diagnostics)) => {
+                eprint_run_diagnostics(
+                    &diagnostics,
+                    diagnostic_mode,
+                    diagnostics_locale_pack.as_ref(),
+                    eprint_route_diagnostics,
+                );
+                exit_status::exit_for_run_diagnostics(&diagnostics);
+            }
         }
     }
     #[cfg(not(feature = "mir-clif"))]
     {
-        let _ = workers;
-        Some(HostFallback::NoJitInBuild)
+        let _ = (workers, diagnostic_mode);
+        EngineRoute::Interpret(Some(HostFallback::NoJitInBuild))
+    }
+}
+
+/// Turn on Metal's end-of-run counters report when `--debug` asks for it.
+///
+/// Only the interpreter route reports them, so this runs when the interpreter is about to start:
+/// from `cmd_run` for an interpreter run, and from the kernel route when the JIT's refusal hands
+/// the run to the interpreter. Without the Metal device runtime it does nothing.
+fn enable_device_counter_report(debug: bool) {
+    let _ = debug;
+    #[cfg(all(feature = "device-runtime", target_os = "macos"))]
+    if debug {
+        radix_device_metal::set_report_counters(true);
     }
 }
 
