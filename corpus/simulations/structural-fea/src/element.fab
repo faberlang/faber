@@ -36,12 +36,10 @@ fn stiffness(f64 hx, f64 hy, f64 hz, f64 young, f64 poisson) → list<f64> {
                 let list<f64> gradient ← shape_gradients(xi, eta, zeta, hx, hy, hz)
                 for range 0 ‥ 8 let a {
                     for range 0 ‥ 8 let b {
-                        let f64 dot ← gradient[3 * a] * gradient[3 * b] + gradient[3 * a + 1] *
-                            gradient[3 * b + 1] + gradient[3 * a + 2] * gradient[3 * b + 2]
+                        let f64 dot ← gradient[3 * a] * gradient[3 * b] + gradient[3 * a + 1] * gradient[3 * b + 1] + gradient[3 * a + 2] * gradient[3 * b + 2]
                         for range 0 ‥ 3 let i {
                             for range 0 ‥ 3 let j {
-                                mut f64 value ← lame_lambda * gradient[3 * a + i] * gradient[3 * b +
-                                    j] + mu * gradient[3 * a + j] * gradient[3 * b + i]
+                                mut f64 value ← lame_lambda * gradient[3 * a + i] * gradient[3 * b + j] + mu * gradient[3 * a + j] * gradient[3 * b + i]
                                 if i ≡ j {
                                     value ← value + mu * dot
                                 }
@@ -60,8 +58,7 @@ fn stiffness(f64 hx, f64 hy, f64 hz, f64 young, f64 poisson) → list<f64> {
 # Stress at natural coordinates, in xx,yy,zz,xy,yz,xz order.
 # Shear strains are engineering strains.
 @ public
-fn stress_at(list<f64> local_u, f64 hx, f64 hy, f64 hz, f64 young, f64 poisson, f64 xi, f64 eta,
-    f64 zeta) → list<f64> {
+fn stress_at(list<f64> local_u, f64 hx, f64 hy, f64 hz, f64 young, f64 poisson, f64 xi, f64 eta, f64 zeta) → list<f64> {
     let list<f64> gradient ← shape_gradients(xi, eta, zeta, hx, hy, hz)
     mut f64 exx ← 0.0
     mut f64 eyy ← 0.0
@@ -86,8 +83,7 @@ fn stress_at(list<f64> local_u, f64 hx, f64 hy, f64 hz, f64 young, f64 poisson, 
     let f64 lame_lambda ← young * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson))
     let f64 mu ← young / (2.0 * (1.0 + poisson))
     let f64 pressure ← lame_lambda * (exx + eyy + ezz)
-    return [pressure + 2.0 * mu * exx, pressure + 2.0 * mu * eyy, pressure + 2.0 * mu * ezz,
-        mu * gxy, mu * gyz, mu * gxz]
+    return [pressure + 2.0 * mu * exx, pressure + 2.0 * mu * eyy, pressure + 2.0 * mu * ezz, mu * gxy, mu * gyz, mu * gxz]
 }
 
 # The existing center field uses the same recovery at the cell center.
@@ -101,6 +97,5 @@ fn von_mises(list<f64> sigma) → f64 {
     let f64 dxy ← sigma[0] - sigma[1]
     let f64 dyz ← sigma[1] - sigma[2]
     let f64 dzx ← sigma[2] - sigma[0]
-    return √ (0.5 * (dxy * dxy + dyz * dyz + dzx * dzx) + 3.0 * (sigma[3] * sigma[3] + sigma[4] *
-        sigma[4] + sigma[5] * sigma[5]))
+    return √ (0.5 * (dxy * dxy + dyz * dyz + dzx * dzx) + 3.0 * (sigma[3] * sigma[3] + sigma[4] * sigma[4] + sigma[5] * sigma[5]))
 }

@@ -4,17 +4,17 @@ locale = "la"
 # Unus interpolans psi bicubicus; derivatae eius dant Br et Bz.
 # Axis tabulae: R, Z, [psi, psi_R, psi_Z, psi_RZ]. G saltem 3.
 @ publica
-functio tabula<magnitudo G>(varia tensor<f32, [G, G, 4]> data) {
+functio tabula<magnitudo G>(varia tensor<f32, [G, G, 4]> data) → vacuum {
     sit f64 h ← 2.0 / ((G - 1) ↦ f64)
-    itera ab 0‥G sit i {
+    itera ab 0 ‥ G sit i {
         sit f64 r ← 2.0 + (i ↦ f64) * h
-        itera ab 0‥G sit j {
+        itera ab 0 ‥ G sit j {
             sit f64 z ← -1.0 + (j ↦ f64) * h
             sit f64 d ← r * r - 9.0
             data[[i, j, 0]] ← (0.03125 * d * d + 0.125 * r * r * z * z) ↦ f32
             data[[i, j, 1]] ← (0.125 * r * d + 0.25 * r * z * z) ↦ f32
-            data[[i, j, 2]] ← (0.25 * r * r * z) ↦ f32
-            data[[i, j, 3]] ← (0.5 * r * z) ↦ f32
+            data[[i, j, 2]] ← 0.25 * r * r * z ↦ f32
+            data[[i, j, 3]] ← 0.5 * r * z ↦ f32
         }
     }
 }
@@ -48,7 +48,7 @@ functio cella(f32 q, i64 ultima) → i64 {
 @ publica
 @ nucleum
 functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 component) → f32 {
-    si component ≡ 1 { redde 3.0 / r }
+    si component ≡ 1 ergo redde 3.0 / r
     sit i64 ultima ← G - 2
     sit f32 scala ← ((G - 1) ↦ f32) * 0.5
     sit f32 h ← 1.0 / scala

@@ -21,8 +21,7 @@ fn negative_node(int axis, int pair) → int {
     return pair
 }
 
-fn append_gradient_point(f64 xi, f64 eta, f64 zeta, int sample, mesh.Mesh model,
-    mut list<f32> values) → void ⇥ string {
+fn append_gradient_point(f64 xi, f64 eta, f64 zeta, int sample, mesh.Mesh model, mut list<f32> values) → void ⇥ string {
     let list<f64> source ← element.shape_gradients(xi, eta, zeta, model.hx, model.hy, model.hz)
     for range 0 ‥ 3 let axis {
         for range 0 ‥ 4 let pair {
@@ -94,16 +93,14 @@ fn material_parameters(mesh.Mesh model) → list<f32> ⇥ string {
     let f32 lambda_modulus ← lambda64 ↦ f32
     let f32 mu ← mu64 ↦ f32
     let f32 det ← det64 ↦ f32
-    if not mesh.finite(normal ↦ f64) or not mesh.finite(lambda_modulus ↦ f64) or not mesh.finite(mu
-        ↦ f64) or not mesh.finite(det ↦ f64) {
+    if not mesh.finite(normal ↦ f64) or not mesh.finite(lambda_modulus ↦ f64) or not mesh.finite(mu ↦ f64) or not mesh.finite(det ↦ f64) {
         throw "FEA016 partial_material_f32_nonfinite"
     }
     let f64 normal_wide ← normal ↦ f64
     let f64 lambda_wide ← lambda_modulus ↦ f64
     let f64 mu_wide ← mu ↦ f64
     let f64 det_wide ← det ↦ f64
-    if normal_wide - lambda_wide ≤ 0.0 or normal_wide + 2.0 * lambda_wide ≤ 0.0 or mu_wide ≤ 0.0 or
-        det_wide ≤ 0.0 {
+    if normal_wide - lambda_wide ≤ 0.0 or normal_wide + 2.0 * lambda_wide ≤ 0.0 or mu_wide ≤ 0.0 or det_wide ≤ 0.0 {
         throw "FEA017 partial_material_f32_not_spd"
     }
     return [normal, lambda_modulus, mu, det]

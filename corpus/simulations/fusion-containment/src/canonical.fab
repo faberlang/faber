@@ -4,8 +4,7 @@ locale = "la"
 # Diagnostica P_phi nativa. Campus directus est instrumentum diagnosticum;
 # tabula 33x33 exercet viam productionis eiusdem.
 
-@ nucleum
-functio cella(f32 q) → i32 {
+nucleum cella(f32 q) → i32 {
     varia i32 i ← 0
     dum i ≺ 31 et ((i + 1) ↦ f32) ≤ q {
         i ← i + 1
@@ -13,8 +12,7 @@ functio cella(f32 q) → i32 {
     redde i.maximus(0).minimus(31)
 }
 
-@ nucleum
-functio interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32 u, f32 w) → f32 {
+nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32 u, f32 w) → f32 {
     sit i32 i ← ir.maximus(0).minimus(31)
     sit i32 j ← iz.maximus(0).minimus(31)
     sit i32 k ← pars.maximus(0).minimus(2)
@@ -23,12 +21,11 @@ functio interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32
     redde a * (1.0 - w) + b * w
 }
 
-@ nucleum
-functio pars_campi(tensor<f32, [33, 33, 3]> tabula, f32 x, f32 y, f32 z, i32 analyticus, i32 pars) → f32 {
+nucleum pars_campi(tensor<f32, [33, 33, 3]> tabula, f32 x, f32 y, f32 z, i32 analyticus, i32 pars) → f32 {
     sit f32 radius ← (x * x + y * y).radix()
     si analyticus ≡ 1 {
-        si pars ≡ 0 { redde -0.25 * radius * z }
-        si pars ≡ 1 { redde 3.0 / radius }
+        si pars ≡ 0 ergo redde -0.25 * radius * z
+        si pars ≡ 1 ergo redde 3.0 / radius
         redde 0.125 * (radius * radius - 9.0) + 0.25 * z * z
     }
     sit f32 qr ← ((radius - 2.0) * 16.0).maximus(0.0).minimus(32.0)
@@ -40,17 +37,15 @@ functio pars_campi(tensor<f32, [33, 33, 3]> tabula, f32 x, f32 y, f32 z, i32 ana
     redde interpola(tabula, ir, iz, pars, u, w)
 }
 
-@ nucleum
-functio momentum(f32 x, f32 y, f32 z, f32 vx, f32 vy, i32 fluxus_signum) → f32 {
+nucleum momentum(f32 x, f32 y, f32 z, f32 vx, f32 vy, i32 fluxus_signum) → f32 {
     sit f32 radius2 ← x * x + y * y
     sit f32 differentia ← radius2 - 9.0
     sit f32 psi ← 0.03125 * differentia * differentia + 0.125 * radius2 * z * z
     redde x * vy - y * vx + (fluxus_signum ↦ f32) * psi
 }
 
-@ nucleum
 @ publica
-functio integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [33, 33, 3]> tabula, f32 delta_t, i32 summa_graduum, i32 analyticus, i32 synchronizatus, i32 fluxus_signum, varia tensor<f32, [N]> maxima, varia tensor<f32, [N]> normalizata, varia tensor<f32, [N]> numeri_sample) → vacuum {
+nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [33, 33, 3]> tabula, f32 delta_t, i32 summa_graduum, i32 analyticus, i32 synchronizatus, i32 fluxus_signum, varia tensor<f32, [N]> maxima, varia tensor<f32, [N]> normalizata, varia tensor<f32, [N]> numeri_sample) → vacuum {
     itera ex semina apud [p] filum lane sit semen {
         varia f32 x ← initia[[p, 0]]
         varia f32 y ← initia[[p, 1]]
@@ -149,19 +144,19 @@ functio integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
     }
 }
 
-functio campus(varia tensor<f32, [33, 33, 3]> tabula) {
-    itera ab 0‥33 sit i {
+functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
+    itera ab 0 ‥ 33 sit i {
         sit f64 r ← 2.0 + (i ↦ f64) / 16.0
-        itera ab 0‥33 sit j {
+        itera ab 0 ‥ 33 sit j {
             sit f64 z ← -1.0 + (j ↦ f64) / 16.0
-            tabula[[i, j, 0]] ← (-0.25 * r * z) ↦ f32
-            tabula[[i, j, 1]] ← (3.0 / r) ↦ f32
+            tabula[[i, j, 0]] ← -0.25 * r * z ↦ f32
+            tabula[[i, j, 1]] ← 3.0 / r ↦ f32
             tabula[[i, j, 2]] ← (0.125 * (r * r - 9.0) + 0.25 * z * z) ↦ f32
         }
     }
 }
 
-functio experimentum(textus nomen, f32 delta_t, i32 summa_graduum, i32 analyticus, i32 synchronizatus, i32 fluxus_signum) {
+functio experimentum(textus nomen, f32 delta_t, i32 summa_graduum, i32 analyticus, i32 synchronizatus, i32 fluxus_signum) → vacuum {
     varia tensor<f32, [33, 33, 3]> tabula ← tf32[33, 33, 3] {}
     campus(varia tabula)
     varia tensor<f32, [4]> semina ← tf32[4] {}
@@ -194,11 +189,11 @@ functio experimentum(textus nomen, f32 delta_t, i32 summa_graduum, i32 analyticu
     initia[[3, 3]] ← -0.25
     initia[[3, 4]] ← 0.0
     initia[[3, 5]] ← 0.1
-    itera ab 0‥4 sit i {
+    itera ab 0 ‥ 4 sit i {
         semina[[i]] ← i ↦ f32
     }
     integra(semina, initia, tabula, delta_t, summa_graduum, analyticus, synchronizatus, fluxus_signum, varia maxima, varia normalizata, varia numeri_sample)
-    itera ab 0‥4 sit i {
+    itera ab 0 ‥ 4 sit i {
         nota "metric,§,§,§,§,§,§,§,§"(nomen, delta_t, i, maxima[[i]], normalizata[[i]], numeri_sample[[i]], synchronizatus, fluxus_signum)
     }
 }

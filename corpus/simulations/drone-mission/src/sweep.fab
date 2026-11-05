@@ -15,11 +15,15 @@
 # The kernel is f32 (f64 is a refused kernel value, GAPS.md); the host holds the
 # search state in f64 as the host port does.
 import from "norma:time" time
+
 import from "./data" data
+
 import from "./sweep_kernel" kernel
 
 const float PI = 3.141592653589793
+
 const list<float> SUMMARY_DISTANCES_M = [1000.0, 2000.0, 3000.0]
+
 const list<float> SUMMARY_PAYLOADS_KG = [1.0, 2.0, 3.0]
 
 fn num(float x) → string {
@@ -47,10 +51,10 @@ fn aircraft_row(data.Aircraft ac, int r, mut tensor<f32, [2, 16]> prm) → void 
     prm[[r, 9]] ← ac.ns ↦ f32
     prm[[r, 10]] ← area ↦ f32
     prm[[r, 11]] ← (ac.airframe_kg + ac.pack_kg) ↦ f32
-    prm[[r, 12]] ← ((ac.ns * ac.r_cell_ohm) / ac.np) ↦ f32
+    prm[[r, 12]] ← ac.ns * ac.r_cell_ohm / ac.np ↦ f32
     prm[[r, 13]] ← cap ↦ f32
-    prm[[r, 14]] ← (ac.ns * data.V_NOMINAL_CELL) ↦ f32
-    prm[[r, 15]] ← (ac.c_cont * cap) ↦ f32
+    prm[[r, 14]] ← ac.ns * data.V_NOMINAL_CELL ↦ f32
+    prm[[r, 15]] ← ac.c_cont * cap ↦ f32
 }
 
 fn phase_row(int r, float carry, float ground, float qty, float rate, float vg, float vc, float wind, mut tensor<f32, [10, 8]> ph) → void {
@@ -91,7 +95,7 @@ fn tables(mut tensor<f32, [2, 16]> prm, mut tensor<f32, [10, 8]> ph, mut tensor<
     aircraft_row(data.quad(), 0, mut prm)
     aircraft_row(data.octo(), 1, mut prm)
     phase_table(m, mut ph)
-    for range 0‥8 let k {
+    for range 0 ‥ 8 let k {
         ocv_soc[[k]] ← data.OCV_SOC[k] ↦ f32
         ocv_volts[[k]] ← data.OCV_VOLTS[k] ↦ f32
     }
@@ -120,24 +124,24 @@ fn aircraft_name(int a) → string {
 fn probe(list<int> ac, list<float> pay, list<float> dist, tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> ocv_soc, tensor<f32, [8]> ocv_volts, tensor<f32, [8]> env) → list<int> {
     let int n ← ac.length()
     const size N ← n
-    mut tensor<f32, [N]> t_pay ← tf32[N] {}
-    mut tensor<f32, [N]> t_dist ← tf32[N] {}
-    mut tensor<i32, [N]> t_ac ← ti32[N] {}
-    for range 0‥n let i {
+    mut tensor<f32, [size N]> t_pay ← tf32[size N] {}
+    mut tensor<f32, [size N]> t_dist ← tf32[size N] {}
+    mut tensor<i32, [size N]> t_ac ← ti32[size N] {}
+    for range 0 ‥ n let i {
         t_pay[[i]] ← pay[i] ↦ f32
         t_dist[[i]] ← dist[i] ↦ f32
         t_ac[[i]] ← ac[i] ↦ i32 ⊥ 0
     }
-    mut tensor<i32, [N]> o_ok ← ti32[N] {}
-    mut tensor<i32, [N]> o_en ← ti32[N] {}
-    mut tensor<i32, [N]> o_ef ← ti32[N] {}
-    mut tensor<f32, [N]> o_tk ← tf32[N] {}
-    mut tensor<f32, [N]> o_cu ← tf32[N] {}
-    mut tensor<f32, [N]> o_so ← tf32[N] {}
-    mut tensor<f32, [N]> o_mf ← tf32[N] {}
+    mut tensor<i32, [size N]> o_ok ← ti32[size N] {}
+    mut tensor<i32, [size N]> o_en ← ti32[size N] {}
+    mut tensor<i32, [size N]> o_ef ← ti32[size N] {}
+    mut tensor<f32, [size N]> o_tk ← tf32[size N] {}
+    mut tensor<f32, [size N]> o_cu ← tf32[size N] {}
+    mut tensor<f32, [size N]> o_so ← tf32[size N] {}
+    mut tensor<f32, [size N]> o_mf ← tf32[size N] {}
     kernel.fly_scenarios(t_pay, t_dist, t_ac, prm, ph, ocv_soc, ocv_volts, env, mut o_ok, mut o_en, mut o_ef, mut o_tk, mut o_cu, mut o_so, mut o_mf)
     mut list<int> flags ← []
-    for range 0‥n let i {
+    for range 0 ‥ n let i {
         flags.append(o_ok[[i]] ↦ int)
     }
     return flags
@@ -154,7 +158,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
     mut list<float> lo ← []
     mut list<float> hi ← []
     mut list<float> res ← []
-    for range 0‥2 let a {
+    for range 0 ‥ 2 let a {
         for from SUMMARY_DISTANCES_M let d {
             t_ac.append(a)
             t_pay.append(true)
@@ -177,8 +181,8 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
     mut list<int> a0 ← []
     mut list<float> p0 ← []
     mut list<float> d0 ← []
-    for range 0‥2 let side {
-        for range 0‥n let t {
+    for range 0 ‥ 2 let side {
+        for range 0 ‥ n let t {
             let float x ← side ≡ 0 ✓ lo[t] ✗ hi[t]
             a0.append(t_ac[t])
             p0.append(t_pay[t] ✓ x ✗ fixed[t])
@@ -193,17 +197,19 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
         mut list<float> pp ← []
         mut list<float> pd ← []
         mut bool any ← false
-        for range 0‥n let t {
+        for range 0 ‥ n let t {
             let float mid ← 0.5 * (lo[t] + hi[t])
             mids.append(mid)
             pa.append(t_ac[t])
             pp.append(t_pay[t] ✓ mid ✗ fixed[t])
             pd.append(t_pay[t] ✓ fixed[t] ✗ mid)
-            if hi[t] - lo[t] ≻ res[t] then any ← true
+            if hi[t] - lo[t] ≻ res[t] {
+                any ← true
+            }
         }
         if any {
             let list<int> fl ← probe(pa, pp, pd, prm, ph, ocv_soc, ocv_volts, env)
-            for range 0‥n let t {
+            for range 0 ‥ n let t {
                 if hi[t] - lo[t] ≻ res[t] {
                     if fl[t] ≡ 1 {
                         lo[t] ← mids[t]
@@ -219,7 +225,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
         }
     }
     mut list<float ∪ none> out ← []
-    for range 0‥n let t {
+    for range 0 ‥ n let t {
         if f0[t] ≡ 0 {
             out.append(null)
         }
@@ -232,19 +238,19 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
 
 fn print_summary(list<float ∪ none> answers) → void {
     print "search,aircraft,payload_kg,distance_m,result"
-    for range 0‥2 let a {
-        for range 0‥3 let k {
+    for range 0 ‥ 2 let a {
+        for range 0 ‥ 3 let k {
             print "max_payload," + aircraft_name(a) + ",," + num(SUMMARY_DISTANCES_M[k]) + "," + fmt(answers[a * 6 + k])
         }
-        for range 0‥3 let k {
+        for range 0 ‥ 3 let k {
             print "max_range," + aircraft_name(a) + "," + num(SUMMARY_PAYLOADS_KG[k]) + ",," + fmt(answers[a * 6 + 3 + k])
         }
     }
 }
 
-@ cli "drone-sweep"
-@ operand int mode
-@ operand int reps
+@ cli { name = "drone-sweep" }
+@ operand { type = int, binding = mode }
+@ operand { type = int, binding = reps }
 main args args {
     mut tensor<f32, [2, 16]> prm ← tf32[2, 16] {}
     mut tensor<f32, [10, 8]> ph ← tf32[10, 8] {}
@@ -259,7 +265,7 @@ main args args {
         let int breps ← args.reps ≺ 1 ✓ 1 ✗ args.reps
         mut list<float ∪ none> answers ← []
         mut list<string> btimes ← []
-        for range 0‥breps let r {
+        for range 0 ‥ breps let r {
             let int t0 ← time.monotonic()
             answers ← bisect(prm, ph, ocv_soc, ocv_volts, env)
             let int t1 ← time.monotonic()
@@ -277,41 +283,41 @@ main args args {
         # The grid: for each aircraft, the payload grid at each distance, then the
         # range grid at each payload (the order of sweep_torch.grid_scenarios).
         const size N ← 972
-        mut tensor<f32, [N]> pay ← tf32[N] {}
-        mut tensor<f32, [N]> dist ← tf32[N] {}
-        mut tensor<i32, [N]> acx ← ti32[N] {}
+        mut tensor<f32, [size N]> pay ← tf32[size N] {}
+        mut tensor<f32, [size N]> dist ← tf32[size N] {}
+        mut tensor<i32, [size N]> acx ← ti32[size N] {}
         mut list<int> task ← []
         mut int n ← 0
-        for range 0‥2 let a {
-            for range 0‥3 let di {
-                for range 0‥33 let k {
-                    pay[[n]] ← ((k ↦ float) * 0.5) ↦ f32
+        for range 0 ‥ 2 let a {
+            for range 0 ‥ 3 let di {
+                for range 0 ‥ 33 let k {
+                    pay[[n]] ← (k ↦ float) * 0.5 ↦ f32
                     dist[[n]] ← SUMMARY_DISTANCES_M[di] ↦ f32
                     acx[[n]] ← a ↦ i32 ⊥ 0
                     task.append(a * 6 + di)
                     n ← n + 1
                 }
             }
-            for range 0‥3 let pi {
-                for range 0‥129 let k {
+            for range 0 ‥ 3 let pi {
+                for range 0 ‥ 129 let k {
                     pay[[n]] ← SUMMARY_PAYLOADS_KG[pi] ↦ f32
-                    dist[[n]] ← ((k ↦ float) * 50.0) ↦ f32
+                    dist[[n]] ← (k ↦ float) * 50.0 ↦ f32
                     acx[[n]] ← a ↦ i32 ⊥ 0
                     task.append(a * 6 + 3 + pi)
                     n ← n + 1
                 }
             }
         }
-        mut tensor<i32, [N]> o_ok ← ti32[N] {}
-        mut tensor<i32, [N]> o_en ← ti32[N] {}
-        mut tensor<i32, [N]> o_ef ← ti32[N] {}
-        mut tensor<f32, [N]> o_tk ← tf32[N] {}
-        mut tensor<f32, [N]> o_cu ← tf32[N] {}
-        mut tensor<f32, [N]> o_so ← tf32[N] {}
-        mut tensor<f32, [N]> o_mf ← tf32[N] {}
+        mut tensor<i32, [size N]> o_ok ← ti32[size N] {}
+        mut tensor<i32, [size N]> o_en ← ti32[size N] {}
+        mut tensor<i32, [size N]> o_ef ← ti32[size N] {}
+        mut tensor<f32, [size N]> o_tk ← tf32[size N] {}
+        mut tensor<f32, [size N]> o_cu ← tf32[size N] {}
+        mut tensor<f32, [size N]> o_so ← tf32[size N] {}
+        mut tensor<f32, [size N]> o_mf ← tf32[size N] {}
         mut list<string> times ← []
         let int reps ← args.reps ≺ 1 ✓ 1 ✗ args.reps
-        for range 0‥reps let r {
+        for range 0 ‥ reps let r {
             let int t0 ← time.monotonic()
             kernel.fly_scenarios(pay, dist, acx, prm, ph, ocv_soc, ocv_volts, env, mut o_ok, mut o_en, mut o_ef, mut o_tk, mut o_cu, mut o_so, mut o_mf)
             let int landed ← o_ok[[N - 1]] ↦ int
@@ -322,16 +328,18 @@ main args args {
         print "== scenarios"
         print "scenario,aircraft,payload_kg,distance_m,ok,err_nom,err_fail,takeoff_margin,max_current,final_soc,min_margin_fail"
         mut list<float ∪ none> best ← []
-        for range 0‥12 let t {
+        for range 0 ‥ 12 let t {
             best.append(null)
         }
-        for range 0‥N let i {
+        for range 0 ‥ N let i {
             print "§,§,§,§,§,§,§,"(i, aircraft_name(acx[[i]] ↦ int), num32(pay[[i]]), num32(dist[[i]]), o_ok[[i]], o_en[[i]], o_ef[[i]]) + num32(o_tk[[i]]) + "," + num32(o_cu[[i]]) + "," + num32(o_so[[i]]) + "," + num32(o_mf[[i]])
             if o_ok[[i]] ≡ 1 {
                 let int t ← task[i]
-                let float x ← t % 6 ≺ 3 ✓ pay[[i]] ↦ float ✗ dist[[i]] ↦ float
-                let float cur ← best[t] coalesce -1.0
-                if x ≻ cur then best[t] ← x
+                let float x ← t % 6 ≺ 3 ✓ (pay[[i]] ↦ float) ✗ (dist[[i]] ↦ float)
+                let float cur ← best[t] coalesce (-1.0)
+                if x ≻ cur {
+                    best[t] ← x
+                }
             }
         }
         print "== summary"

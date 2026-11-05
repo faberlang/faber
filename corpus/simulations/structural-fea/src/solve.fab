@@ -151,8 +151,7 @@ fn run(mesh.Mesh m, list<f64> stiffness) → Solution ⇥ string {
     }
     mut list<f64> r ← residual(m, stiffness, u)
     let f64 initial ← norm(r)
-    if initial ≡ 0.0 then return Solution { displacement = u, iterations = 0,
-        relative_residual = 0.0 }
+    if initial ≡ 0.0 then return Solution { displacement = u, iterations = 0, relative_residual = 0.0 }
     let f64 target ← m.problem.tolerance * initial
     mut list<f64> direction ← precondition(r, diag)
     mut f64 rz ← dot(r, direction)
@@ -169,8 +168,7 @@ fn run(mesh.Mesh m, list<f64> stiffness) → Solution ⇥ string {
         if recursive_norm ≤ target {
             r ← residual(m, stiffness, u)
             let f64 actual ← norm(r)
-            if actual ≤ target then return Solution { displacement = u, iterations = iteration,
-                relative_residual = actual / initial }
+            if actual ≤ target then return Solution { displacement = u, iterations = iteration, relative_residual = actual / initial }
             direction ← precondition(r, diag)
             rz ← dot(r, direction)
             continue

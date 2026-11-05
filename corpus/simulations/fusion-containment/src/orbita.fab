@@ -2,8 +2,7 @@
 locale = "la"
 +++
 # Quaestio finita cellae: conversione fracti ad integrum non eget.
-@ nucleum
-functio cella(f32 q) → i32 {
+nucleum cella(f32 q) → i32 {
     varia i32 i ← 0
     dum i ≺ 31 et ((i + 1) ↦ f32) ≤ q {
         i ← i + 1
@@ -11,8 +10,7 @@ functio cella(f32 q) → i32 {
     redde i.maximus(0).minimus(31)
 }
 
-@ nucleum
-functio interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32 u, f32 w) → f32 {
+nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32 u, f32 w) → f32 {
     sit i32 i ← ir.maximus(0).minimus(31)
     sit i32 j ← iz.maximus(0).minimus(31)
     sit i32 k ← pars.maximus(0).minimus(2)
@@ -22,9 +20,8 @@ functio interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32
 }
 
 # Una particula per filum; velocitas tempore dimidio posita est.
-@ nucleum
 @ publica
-functio integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [33, 33, 3]> tabula, i32 summa_graduum, f32 delta_t, i32 recenter, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae) → vacuum {
+nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [33, 33, 3]> tabula, i32 summa_graduum, f32 delta_t, i32 recenter, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae) → vacuum {
     itera ex semina apud [p] filum lane sit semen {
         varia f32 x ← initia[[p, 0]]
         varia f32 y ← initia[[p, 1]]

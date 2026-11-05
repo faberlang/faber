@@ -12,8 +12,7 @@ import from "./device_kernels" kernels
 fn assert_close(string label, int index, f64 actual, f64 expected) → void ⇥ string {
     let f64 tolerance ← 1e-6 + 1e-6 * expected.abs()
     if (actual - expected).abs() ≻ tolerance {
-        throw "device control §0 mismatch at §1: got §2, expected §3"(label, index, actual,
-            expected)
+        throw "device control §0 mismatch at §1: got §2, expected §3"(label, index, actual, expected)
     }
 }
 
@@ -32,8 +31,7 @@ fn vector_values(int count, int stride) → list<f32> {
     return values
 }
 
-fn add_element_diagonal(mesh.Mesh model, list<f64> stiffness, int cell,
-    mut list<f64> diagonal) → void {
+fn add_element_diagonal(mesh.Mesh model, list<f64> stiffness, int cell, mut list<f64> diagonal) → void {
     for range 0 ‥ 8 let a {
         let int node ← model.connectivity[8 * cell + a]
         for range 0 ‥ 3 let component {
@@ -57,8 +55,7 @@ fn host_diagonal(mesh.Mesh model, list<f64> stiffness) → list<f64> {
     return diagonal
 }
 
-fn verify_initialization(mesh.Mesh model, list<f64> stiffness, tensor<f32, [96]> diagonal,
-    tensor<f32, [96]> rhs, tensor<f32, [96]> free) → void ⇥ string {
+fn verify_initialization(mesh.Mesh model, list<f64> stiffness, tensor<f32, [96]> diagonal, tensor<f32, [96]> rhs, tensor<f32, [96]> free) → void ⇥ string {
     let list<f64> expected_diagonal ← host_diagonal(model, stiffness)
     for range 0 ‥ 96 let dof {
         assert_close("Jacobi diagonal", dof, diagonal[dof] ↦ f64, expected_diagonal[dof])
@@ -72,12 +69,10 @@ fn verify_initialization(mesh.Mesh model, list<f64> stiffness, tensor<f32, [96]>
     }
 }
 
-fn check_operator(mesh.Mesh model, list<f64> stiffness, list<f64> displacement64, tensor<f32,
-    [96]> u, tensor<f32, [24, 24]> element_stiffness) → tensor<f32, [96]> ⇥ string {
+fn check_operator(mesh.Mesh model, list<f64> stiffness, list<f64> displacement64, tensor<f32, [96]> u, tensor<f32, [24, 24]> element_stiffness) → tensor<f32, [96]> ⇥ string {
     let list<f64> expected ← solve.apply(model, stiffness, displacement64)
     mut tensor<f32, [96]> raw ← tf32[96] {}
-    kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz,
-        model.force.length() ↦ i32, 0, mut raw)
+    kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, 0, mut raw)
     mut bool saw_reaction ← false
     for range 0 ‥ 96 let dof {
         assert_close("raw operator", dof, raw[dof] ↦ f64, expected[dof])
@@ -89,8 +84,7 @@ fn check_operator(mesh.Mesh model, list<f64> stiffness, list<f64> displacement64
         throw "raw operator control did not exercise a fixed-face reaction"
     }
     mut tensor<f32, [96]> projected ← tf32[96] {}
-    kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz,
-        model.force.length() ↦ i32, 1, mut projected)
+    kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, 1, mut projected)
     for range 0 ‥ 96 let dof {
         if model.fixed[dof / 3] {
             assert_zero("projected fixed row", dof, projected[dof])
@@ -117,8 +111,7 @@ fn check_copy_clear(tensor<f32, [96]> source) → void ⇥ string {
     }
 }
 
-fn check_precondition(tensor<f32, [96]> residual, tensor<f32, [96]> diagonal, tensor<f32,
-    [96]> free) → tensor<f32, [96]> ⇥ string {
+fn check_precondition(tensor<f32, [96]> residual, tensor<f32, [96]> diagonal, tensor<f32, [96]> free) → tensor<f32, [96]> ⇥ string {
     mut tensor<f32, [96]> z ← tf32[96] {}
     kernels.precondition(residual, diagonal, free, mut z)
     for range 0 ‥ 96 let i {
@@ -126,15 +119,13 @@ fn check_precondition(tensor<f32, [96]> residual, tensor<f32, [96]> diagonal, te
             assert_zero("fixed preconditioner", i, z[i])
         }
         else {
-            assert_close("Jacobi preconditioner", i, z[i] ↦ f64,
-                (residual[i] ↦ f64) / (diagonal[i] ↦ f64))
+            assert_close("Jacobi preconditioner", i, z[i] ↦ f64, (residual[i] ↦ f64) / (diagonal[i] ↦ f64))
         }
     }
     return z
 }
 
-fn check_advance(tensor<f32, [96]> u, tensor<f32, [96]> direction, tensor<f32, [96]> product,
-    tensor<f32, [96]> residual, tensor<f32, [96]> free) → void ⇥ string {
+fn check_advance(tensor<f32, [96]> u, tensor<f32, [96]> direction, tensor<f32, [96]> product, tensor<f32, [96]> residual, tensor<f32, [96]> free) → void ⇥ string {
     mut tensor<f32, [96]> updated_u ← tf32[96] {}
     mut tensor<f32, [96]> updated_r ← tf32[96] {}
     kernels.copy(u, mut updated_u)
@@ -147,16 +138,13 @@ fn check_advance(tensor<f32, [96]> u, tensor<f32, [96]> direction, tensor<f32, [
             assert_close("fixed residual update", i, updated_r[i] ↦ f64, residual[i] ↦ f64)
         }
         else {
-            assert_close("displacement update", i, updated_u[i] ↦ f64,
-                (u[i] ↦ f64) + (alpha ↦ f64) * (direction[i] ↦ f64))
-            assert_close("residual update", i, updated_r[i] ↦ f64,
-                (residual[i] ↦ f64) - (alpha ↦ f64) * (product[i] ↦ f64))
+            assert_close("displacement update", i, updated_u[i] ↦ f64, (u[i] ↦ f64) + (alpha ↦ f64) * (direction[i] ↦ f64))
+            assert_close("residual update", i, updated_r[i] ↦ f64, (residual[i] ↦ f64) - (alpha ↦ f64) * (product[i] ↦ f64))
         }
     }
 }
 
-fn check_direction(tensor<f32, [96]> z, tensor<f32, [96]> free, tensor<f32,
-    [96]> old_direction) → void ⇥ string {
+fn check_direction(tensor<f32, [96]> z, tensor<f32, [96]> free, tensor<f32, [96]> old_direction) → void ⇥ string {
     mut tensor<f32, [96]> direction ← tf32[96] {}
     kernels.copy(old_direction, mut direction)
     let f32 beta ← 0.25
@@ -166,8 +154,7 @@ fn check_direction(tensor<f32, [96]> z, tensor<f32, [96]> free, tensor<f32,
             assert_zero("fixed direction", i, direction[i])
         }
         else {
-            assert_close("PCG direction", i, direction[i] ↦ f64,
-                (z[i] ↦ f64) + (beta ↦ f64) * (old_direction[i] ↦ f64))
+            assert_close("PCG direction", i, direction[i] ↦ f64, (z[i] ↦ f64) + (beta ↦ f64) * (old_direction[i] ↦ f64))
         }
     }
 }
@@ -183,9 +170,7 @@ fn check_dot(tensor<f32, [96]> a, tensor<f32, [96]> b) → void ⇥ string {
 }
 
 fn check_padding() → void ⇥ string {
-    let mesh.Problem p ← mesh.Problem { mode = "beam", nx = 4, ny = 1, nz = 1, lx = 1.0, ly = 0.1,
-        lz = 0.1, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0, tolerance = 1e-8,
-        max_iterations = 100 }
+    let mesh.Problem p ← mesh.Problem { mode = "beam", nx = 4, ny = 1, nz = 1, lx = 1.0, ly = 0.1, lz = 0.1, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0, tolerance = 1e-8, max_iterations = 100 }
     let mesh.Mesh model ← mesh.make(p)
     let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, p.young, p.poisson)
     mut list<f32> matrix_values ← []
@@ -213,8 +198,7 @@ fn check_padding() → void ⇥ string {
     mut tensor<f32, [64]> diagonal ← tf32[64] {}
     mut tensor<f32, [64]> rhs ← tf32[64] {}
     mut tensor<f32, [64]> free ← tf32[64] {}
-    kernels.initialize(element_stiffness, 4, 1, 1, model.force.length() ↦ i32, p.fx ↦ f32,
-        p.fy ↦ f32, p.fz ↦ f32, mut diagonal, mut rhs, mut free)
+    kernels.initialize(element_stiffness, 4, 1, 1, model.force.length() ↦ i32, p.fx ↦ f32, p.fy ↦ f32, p.fz ↦ f32, mut diagonal, mut rhs, mut free)
     for range 60 ‥ 64 let lane {
         assert_close("padded diagonal", lane, diagonal[lane] ↦ f64, 1.0)
         assert_zero("padded rhs", lane, rhs[lane])
@@ -223,9 +207,7 @@ fn check_padding() → void ⇥ string {
 }
 
 fn run_controls() → void ⇥ string {
-    let mesh.Problem p ← mesh.Problem { mode = "beam", nx = 1, ny = 3, nz = 3, lx = 1.0, ly = 1.0,
-        lz = 1.0, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0, tolerance = 1e-8,
-        max_iterations = 100 }
+    let mesh.Problem p ← mesh.Problem { mode = "beam", nx = 1, ny = 3, nz = 3, lx = 1.0, ly = 1.0, lz = 1.0, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0, tolerance = 1e-8, max_iterations = 100 }
     let mesh.Mesh model ← mesh.make(p)
     let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, p.young, p.poisson)
     mut list<f32> matrix_values ← []
@@ -247,12 +229,9 @@ fn run_controls() → void ⇥ string {
     mut tensor<f32, [96]> diagonal ← tf32[96] {}
     mut tensor<f32, [96]> rhs ← tf32[96] {}
     mut tensor<f32, [96]> free ← tf32[96] {}
-    kernels.initialize(element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz,
-        model.force.length() ↦ i32, model.problem.fx ↦ f32, model.problem.fy ↦ f32,
-        model.problem.fz ↦ f32, mut diagonal, mut rhs, mut free)
+    kernels.initialize(element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, model.problem.fx ↦ f32, model.problem.fy ↦ f32, model.problem.fz ↦ f32, mut diagonal, mut rhs, mut free)
     verify_initialization(model, stiffness, diagonal, rhs, free)
-    let tensor<f32, [96]> raw ← check_operator(model, stiffness, displacement64, u,
-        element_stiffness)
+    let tensor<f32, [96]> raw ← check_operator(model, stiffness, displacement64, u, element_stiffness)
     check_copy_clear(u)
     let tensor<f32, [96]> z ← check_precondition(residual, diagonal, free)
     check_advance(u, old_direction, raw, residual, free)

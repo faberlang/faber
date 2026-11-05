@@ -4,9 +4,8 @@ chemical boundary exchange 0.991982,0.0020050001
 +++ faber
 # A self-contained, one-step boundary-crossing CPU smoke. Package import
 # isolation prevents reaching into the sibling package source tree.
-@ kernel
 @ public
-fn react(tensor<f32, [323]> old_u, tensor<f32, [323]> old_v, mut tensor<f32, [323]> stage_u, mut tensor<f32, [323]> stage_v) → void {
+kernel react(tensor<f32, [323]> old_u, tensor<f32, [323]> old_v, mut tensor<f32, [323]> stage_u, mut tensor<f32, [323]> stage_v) → void {
     for from old_u at [i] thread lane let u {
         let f32 v ← old_v[[i]]
         let f32 uvv ← u * v * v
@@ -15,9 +14,8 @@ fn react(tensor<f32, [323]> old_u, tensor<f32, [323]> old_v, mut tensor<f32, [32
     }
 }
 
-@ kernel
 @ public
-fn diffuse(tensor<f32, [323]> stage_u, tensor<f32, [323]> stage_v, mut tensor<f32, [323]> next_u, mut tensor<f32, [323]> next_v) → void {
+kernel diffuse(tensor<f32, [323]> stage_u, tensor<f32, [323]> stage_v, mut tensor<f32, [323]> next_u, mut tensor<f32, [323]> next_v) → void {
     for from stage_u at [i] thread lane let u {
         let f32 v ← stage_v[[i]]
         let f32 dt ← 0.1

@@ -1,7 +1,6 @@
 +++
 locale = "en"
 +++
-
 # Characteristic boundary states for normalized one-dimensional Euler arrays.
 # Density, momentum, energy and pressure are dimensionless; the reference gas
 # constant is 1, so stagnation_temperature = stagnation_pressure/stagnation_density.
@@ -11,16 +10,7 @@ locale = "en"
 
 @ public
 @ kernel
-fn inlet_state_component<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> momentum_x,
-    tensor<f32, [N]> total_energy,
-    f32 gamma,
-    f32 stagnation_pressure,
-    f32 stagnation_density,
-    i32 component,
-    mut tensor<f32, [N]> result
-) → void {
+fn inlet_state_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, f32 stagnation_pressure, f32 stagnation_density, i32 component, mut tensor<f32, [N]> result) → void {
     for from density at [i] thread lane let rho_input {
         let f32 momentum_input ← momentum_x[[i]]
         let f32 energy_input ← total_energy[[i]]
@@ -35,37 +25,30 @@ fn inlet_state_component<size N>(
         let f32 coefficient_a ← gamma + 1.0
         let f32 negative_two ← -2.0
         let f32 coefficient_b ← negative_two * (gamma - 1.0) * outgoing
-        let f32 coefficient_c ← (gamma - 1.0) * velocity_input * velocity_input
-            - 4.0 * velocity_input * sound_input
-            + 4.0 * (sound_squared_input - gamma * stagnation_temperature) / (gamma - 1.0)
+        let f32 coefficient_c ← (gamma - 1.0) * velocity_input * velocity_input - 4.0 * velocity_input * sound_input + 4.0 * (sound_squared_input - gamma * stagnation_temperature) / (gamma - 1.0)
         let f32 discriminant ← coefficient_b * coefficient_b - 4.0 * coefficient_a * coefficient_c
         let f32 discriminant_root ← discriminant.sqrt()
         let f32 small_velocity_root ← negative_two * coefficient_c / (coefficient_b + discriminant_root)
         let f32 large_velocity_root ← (-coefficient_b + discriminant_root) / (2.0 * coefficient_a)
         let f32 boundary_velocity ← coefficient_b ≥ 0.0 ✓ small_velocity_root ✗ large_velocity_root
-        let f32 boundary_temperature ← stagnation_temperature
-            - (gamma - 1.0) * boundary_velocity * boundary_velocity / (2.0 * gamma)
+        let f32 boundary_temperature ← stagnation_temperature - (gamma - 1.0) * boundary_velocity * boundary_velocity / (2.0 * gamma)
         let f32 temperature_ratio ← boundary_temperature / stagnation_temperature
         let f32 pressure_exponent ← gamma / (gamma - 1.0)
         let f32 pressure_factor ← temperature_ratio.power(pressure_exponent)
         let f32 boundary_pressure ← stagnation_pressure * pressure_factor
         let f32 boundary_density ← boundary_pressure / boundary_temperature
         let f32 boundary_momentum ← boundary_density * boundary_velocity
-        let f32 boundary_energy ← boundary_pressure / (gamma - 1.0)
-            + 0.5 * boundary_density * boundary_velocity * boundary_velocity
+        let f32 boundary_energy ← boundary_pressure / (gamma - 1.0) + 0.5 * boundary_density * boundary_velocity * boundary_velocity
         let f32 boundary_sound ← (gamma * boundary_pressure / boundary_density).sqrt()
-        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0
-            and gamma ≻ 1.0 and stagnation_pressure ≻ 0.0 and stagnation_density ≻ 0.0
-            and sound_input ≻ 0.0 and stagnation_temperature ≻ 0.0 and discriminant ≥ 0.0
-            and boundary_temperature ≻ 0.0 and boundary_pressure ≻ 0.0
-            and boundary_density ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_sound ≻ 0.0
-            and boundary_velocity ≺ boundary_sound and component ≥ (0 ∷ i32) and component ≤ (2 ∷ i32)
+        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0 and gamma ≻ 1.0 and stagnation_pressure ≻ 0.0 and stagnation_density ≻ 0.0 and sound_input ≻ 0.0 and stagnation_temperature ≻ 0.0 and discriminant ≥ 0.0 and boundary_temperature ≻ 0.0 and boundary_pressure ≻ 0.0 and boundary_density ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≺ boundary_sound and component ≥ 0 ∷ i32 and component ≤ 2 ∷ i32
         mut f32 selected_component ← 0.0
-        if component ≡ (0 ∷ i32) {
+        if component ≡ 0 ∷ i32 {
             selected_component ← boundary_density
-        } elif component ≡ (1 ∷ i32) {
+        }
+        elif component ≡ 1 ∷ i32 {
             selected_component ← boundary_momentum
-        } elif component ≡ (2 ∷ i32) {
+        }
+        elif component ≡ 2 ∷ i32 {
             selected_component ← boundary_energy
         }
         result[[i]] ← valid ✓ selected_component ✗ 0.0
@@ -74,15 +57,7 @@ fn inlet_state_component<size N>(
 
 @ public
 @ kernel
-fn inlet_state_validity<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> momentum_x,
-    tensor<f32, [N]> total_energy,
-    f32 gamma,
-    f32 stagnation_pressure,
-    f32 stagnation_density,
-    mut tensor<i32, [N]> validity
-) → void {
+fn inlet_state_validity<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, f32 stagnation_pressure, f32 stagnation_density, mut tensor<i32, [N]> validity) → void {
     for from density at [i] thread lane let rho_input {
         let f32 momentum_input ← momentum_x[[i]]
         let f32 energy_input ← total_energy[[i]]
@@ -97,47 +72,29 @@ fn inlet_state_validity<size N>(
         let f32 coefficient_a ← gamma + 1.0
         let f32 negative_two ← -2.0
         let f32 coefficient_b ← negative_two * (gamma - 1.0) * outgoing
-        let f32 coefficient_c ← (gamma - 1.0) * velocity_input * velocity_input
-            - 4.0 * velocity_input * sound_input
-            + 4.0 * (sound_squared_input - gamma * stagnation_temperature) / (gamma - 1.0)
+        let f32 coefficient_c ← (gamma - 1.0) * velocity_input * velocity_input - 4.0 * velocity_input * sound_input + 4.0 * (sound_squared_input - gamma * stagnation_temperature) / (gamma - 1.0)
         let f32 discriminant ← coefficient_b * coefficient_b - 4.0 * coefficient_a * coefficient_c
         let f32 discriminant_root ← discriminant.sqrt()
         let f32 small_velocity_root ← negative_two * coefficient_c / (coefficient_b + discriminant_root)
         let f32 large_velocity_root ← (-coefficient_b + discriminant_root) / (2.0 * coefficient_a)
         let f32 boundary_velocity ← coefficient_b ≥ 0.0 ✓ small_velocity_root ✗ large_velocity_root
-        let f32 boundary_temperature ← stagnation_temperature
-            - (gamma - 1.0) * boundary_velocity * boundary_velocity / (2.0 * gamma)
+        let f32 boundary_temperature ← stagnation_temperature - (gamma - 1.0) * boundary_velocity * boundary_velocity / (2.0 * gamma)
         let f32 temperature_ratio ← boundary_temperature / stagnation_temperature
         let f32 pressure_exponent ← gamma / (gamma - 1.0)
         let f32 pressure_factor ← temperature_ratio.power(pressure_exponent)
         let f32 boundary_pressure ← stagnation_pressure * pressure_factor
         let f32 boundary_density ← boundary_pressure / boundary_temperature
         let f32 boundary_momentum ← boundary_density * boundary_velocity
-        let f32 boundary_energy ← boundary_pressure / (gamma - 1.0)
-            + 0.5 * boundary_density * boundary_velocity * boundary_velocity
+        let f32 boundary_energy ← boundary_pressure / (gamma - 1.0) + 0.5 * boundary_density * boundary_velocity * boundary_velocity
         let f32 boundary_sound ← (gamma * boundary_pressure / boundary_density).sqrt()
-        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0
-            and gamma ≻ 1.0 and stagnation_pressure ≻ 0.0 and stagnation_density ≻ 0.0
-            and sound_input ≻ 0.0 and stagnation_temperature ≻ 0.0 and discriminant ≥ 0.0
-            and boundary_temperature ≻ 0.0 and boundary_pressure ≻ 0.0
-            and boundary_density ≻ 0.0 and boundary_momentum ≡ boundary_momentum
-            and boundary_energy ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_sound ≻ 0.0
-            and boundary_velocity ≺ boundary_sound
-        validity[[i]] ← valid ✓ (1 ∷ i32) ✗ (0 ∷ i32)
+        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0 and gamma ≻ 1.0 and stagnation_pressure ≻ 0.0 and stagnation_density ≻ 0.0 and sound_input ≻ 0.0 and stagnation_temperature ≻ 0.0 and discriminant ≥ 0.0 and boundary_temperature ≻ 0.0 and boundary_pressure ≻ 0.0 and boundary_density ≻ 0.0 and boundary_momentum ≡ boundary_momentum and boundary_energy ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≺ boundary_sound
+        validity[[i]] ← valid ✓ 1 ∷ i32 ✗ 0 ∷ i32
     }
 }
 
 @ public
 @ kernel
-fn outlet_state_component<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> momentum_x,
-    tensor<f32, [N]> total_energy,
-    f32 gamma,
-    f32 back_pressure,
-    i32 component,
-    mut tensor<f32, [N]> result
-) → void {
+fn outlet_state_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, f32 back_pressure, i32 component, mut tensor<f32, [N]> result) → void {
     for from density at [i] thread lane let rho_input {
         let f32 momentum_input ← momentum_x[[i]]
         let f32 energy_input ← total_energy[[i]]
@@ -153,25 +110,21 @@ fn outlet_state_component<size N>(
         let f32 outgoing ← velocity_input + 2.0 * sound_input / (gamma - 1.0)
         let f32 boundary_velocity ← outgoing - 2.0 * boundary_sound / (gamma - 1.0)
         let f32 boundary_momentum ← boundary_density * boundary_velocity
-        let f32 boundary_energy ← back_pressure / (gamma - 1.0)
-            + 0.5 * boundary_density * boundary_velocity * boundary_velocity
+        let f32 boundary_energy ← back_pressure / (gamma - 1.0) + 0.5 * boundary_density * boundary_velocity * boundary_velocity
         let bool supersonic ← velocity_input ≥ sound_input
-        let bool subsonic_valid ← back_pressure ≻ 0.0 and density_factor ≻ 0.0
-            and boundary_density ≻ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≥ 0.0
-            and boundary_velocity ≺ boundary_sound
-        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0
-            and gamma ≻ 1.0 and velocity_input ≥ 0.0 and sound_input ≻ 0.0
-            and (supersonic or subsonic_valid)
-            and component ≥ (0 ∷ i32) and component ≤ (2 ∷ i32)
+        let bool subsonic_valid ← back_pressure ≻ 0.0 and density_factor ≻ 0.0 and boundary_density ≻ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_velocity ≺ boundary_sound
+        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0 and gamma ≻ 1.0 and velocity_input ≥ 0.0 and sound_input ≻ 0.0 and (supersonic or subsonic_valid) and component ≥ 0 ∷ i32 and component ≤ 2 ∷ i32
         mut f32 input_component ← 0.0
         mut f32 subsonic_component ← 0.0
-        if component ≡ (0 ∷ i32) {
+        if component ≡ 0 ∷ i32 {
             input_component ← rho_input
             subsonic_component ← boundary_density
-        } elif component ≡ (1 ∷ i32) {
+        }
+        elif component ≡ 1 ∷ i32 {
             input_component ← momentum_input
             subsonic_component ← boundary_momentum
-        } elif component ≡ (2 ∷ i32) {
+        }
+        elif component ≡ 2 ∷ i32 {
             input_component ← energy_input
             subsonic_component ← boundary_energy
         }
@@ -182,14 +135,7 @@ fn outlet_state_component<size N>(
 
 @ public
 @ kernel
-fn outlet_state_validity<size N>(
-    tensor<f32, [N]> density,
-    tensor<f32, [N]> momentum_x,
-    tensor<f32, [N]> total_energy,
-    f32 gamma,
-    f32 back_pressure,
-    mut tensor<i32, [N]> validity
-) → void {
+fn outlet_state_validity<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, f32 back_pressure, mut tensor<i32, [N]> validity) → void {
     for from density at [i] thread lane let rho_input {
         let f32 momentum_input ← momentum_x[[i]]
         let f32 energy_input ← total_energy[[i]]
@@ -205,16 +151,10 @@ fn outlet_state_validity<size N>(
         let f32 outgoing ← velocity_input + 2.0 * sound_input / (gamma - 1.0)
         let f32 boundary_velocity ← outgoing - 2.0 * boundary_sound / (gamma - 1.0)
         let f32 boundary_momentum ← boundary_density * boundary_velocity
-        let f32 boundary_energy ← back_pressure / (gamma - 1.0)
-            + 0.5 * boundary_density * boundary_velocity * boundary_velocity
+        let f32 boundary_energy ← back_pressure / (gamma - 1.0) + 0.5 * boundary_density * boundary_velocity * boundary_velocity
         let bool supersonic ← velocity_input ≥ sound_input
-        let bool subsonic_valid ← back_pressure ≻ 0.0 and density_factor ≻ 0.0
-            and boundary_density ≻ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≥ 0.0
-            and boundary_velocity ≺ boundary_sound and boundary_momentum ≡ boundary_momentum
-            and boundary_energy ≻ 0.0
-        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0
-            and gamma ≻ 1.0 and velocity_input ≥ 0.0 and sound_input ≻ 0.0
-            and (supersonic or subsonic_valid)
-        validity[[i]] ← valid ✓ (1 ∷ i32) ✗ (0 ∷ i32)
+        let bool subsonic_valid ← back_pressure ≻ 0.0 and density_factor ≻ 0.0 and boundary_density ≻ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_velocity ≺ boundary_sound and boundary_momentum ≡ boundary_momentum and boundary_energy ≻ 0.0
+        let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0 and gamma ≻ 1.0 and velocity_input ≥ 0.0 and sound_input ≻ 0.0 and (supersonic or subsonic_valid)
+        validity[[i]] ← valid ✓ 1 ∷ i32 ✗ 0 ∷ i32
     }
 }

@@ -18,12 +18,7 @@ const int GRID = 8
 
 @ public
 fn meta() → params.Meta {
-    return params.Meta {
-        width = GRID,
-        height = GRID,
-        cell = 2000,
-        geo = params.GeoMeta { step = 16, width = 2, height = 2 }
-    }
+    return params.Meta { width = GRID, height = GRID, cell = 2000, geo = params.GeoMeta { step = 16, width = 2, height = 2 } }
 }
 
 # Bed elevation of cell (x, y): west ocean sloping to -200 m, east land

@@ -48,9 +48,7 @@ fn zeros(int count) → list<f64> {
 
 @ public
 fn defaults() → Problem {
-    return Problem { mode = "beam", nx = 4, ny = 1, nz = 1, lx = 1.0, ly = 0.1, lz = 0.1,
-        young = 70e9, poisson = 0.3, fx = 0.0, fy = 0.0, fz = -1000.0, tolerance = 1e-10,
-        max_iterations = 3000 }
+    return Problem { mode = "beam", nx = 4, ny = 1, nz = 1, lx = 1.0, ly = 0.1, lz = 0.1, young = 70e9, poisson = 0.3, fx = 0.0, fy = 0.0, fz = -1000.0, tolerance = 1e-10, max_iterations = 3000 }
 }
 
 fn parse_integer(string text) → int {
@@ -67,11 +65,7 @@ fn arguments(list<string> args) → Problem ⇥ string {
     if args.length() ≢ 14 {
         throw "FEA001 usage: mode nx ny nz lx ly lz E nu fx fy fz tolerance max_iterations"
     }
-    return Problem { mode = args[0], nx = parse_integer(args[1]), ny = parse_integer(args[2]),
-        nz = parse_integer(args[3]), lx = parse_number(args[4]), ly = parse_number(args[5]),
-        lz = parse_number(args[6]), young = parse_number(args[7]), poisson = parse_number(args[8]),
-        fx = parse_number(args[9]), fy = parse_number(args[10]), fz = parse_number(args[11]),
-        tolerance = parse_number(args[12]), max_iterations = parse_integer(args[13]) }
+    return Problem { mode = args[0], nx = parse_integer(args[1]), ny = parse_integer(args[2]), nz = parse_integer(args[3]), lx = parse_number(args[4]), ly = parse_number(args[5]), lz = parse_number(args[6]), young = parse_number(args[7]), poisson = parse_number(args[8]), fx = parse_number(args[9]), fy = parse_number(args[10]), fz = parse_number(args[11]), tolerance = parse_number(args[12]), max_iterations = parse_integer(args[13]) }
 }
 
 fn validate_resolution(Problem p) → void ⇥ string {
@@ -142,8 +136,7 @@ fn face_weight(int ix, int iy, int iz, Problem p) → f64 {
     return wy * wz / (p.ny * p.nz ↦ f64)
 }
 
-fn append_prescribed(bool prescribed_boundary, f64 x, f64 y, f64 z,
-    mut list<f64> prescribed) → void {
+fn append_prescribed(bool prescribed_boundary, f64 x, f64 y, f64 z, mut list<f64> prescribed) → void {
     if prescribed_boundary {
         prescribed.append(0.01 * x + 0.02 * y)
         prescribed.append(-0.003 * y + 0.01 * z)
@@ -156,8 +149,7 @@ fn append_prescribed(bool prescribed_boundary, f64 x, f64 y, f64 z,
     }
 }
 
-fn append_node(int ix, int iy, int iz, Problem p, mut list<f64> coordinates, mut list<bool> fixed,
-    mut list<f64> prescribed, mut list<f64> force) → void {
+fn append_node(int ix, int iy, int iz, Problem p, mut list<f64> coordinates, mut list<bool> fixed, mut list<f64> prescribed, mut list<f64> force) → void {
     let f64 x ← p.lx * (ix ↦ f64) / (p.nx ↦ f64)
     let f64 y ← p.ly * (iy ↦ f64) / (p.ny ↦ f64)
     let f64 z ← p.lz * (iz ↦ f64) / (p.nz ↦ f64)
@@ -173,8 +165,7 @@ fn append_node(int ix, int iy, int iz, Problem p, mut list<f64> coordinates, mut
     force.append(p.fz * weight)
 }
 
-fn nodes(Problem p, mut list<f64> coordinates, mut list<bool> fixed, mut list<f64> prescribed,
-    mut list<f64> force) → void {
+fn nodes(Problem p, mut list<f64> coordinates, mut list<bool> fixed, mut list<f64> prescribed, mut list<f64> force) → void {
     for range 0 ‥ p.nz + 1 let iz {
         for range 0 ‥ p.ny + 1 let iy {
             for range 0 ‥ p.nx + 1 let ix {
@@ -211,7 +202,5 @@ fn make(Problem p) → Mesh ⇥ string {
     mut list<f64> prescribed ← []
     mut list<f64> force ← []
     nodes(p, mut coordinates, mut fixed, mut prescribed, mut force)
-    return Mesh { problem = p, coordinates = coordinates, connectivity = cells(p), fixed = fixed,
-        prescribed = prescribed, force = force, hx = p.lx / (p.nx ↦ f64), hy = p.ly / (p.ny ↦ f64),
-        hz = p.lz / (p.nz ↦ f64) }
+    return Mesh { problem = p, coordinates = coordinates, connectivity = cells(p), fixed = fixed, prescribed = prescribed, force = force, hx = p.lx / (p.nx ↦ f64), hy = p.ly / (p.ny ↦ f64), hz = p.lz / (p.nz ↦ f64) }
 }

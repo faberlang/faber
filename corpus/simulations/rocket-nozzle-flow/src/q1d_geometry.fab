@@ -1,13 +1,16 @@
 +++
 locale = "en"
 +++
-
 import from "./case" case_data
 
 const f64 PI = 3.141592653589793238462643383279502884
+
 const f64 GAUSS_OUTER_NODE = 0.8611363115940525752239464888928095
+
 const f64 GAUSS_INNER_NODE = 0.3399810435848562648026657591032447
+
 const f64 GAUSS_OUTER_WEIGHT = 0.3478548451374538573730639492219994
+
 const f64 GAUSS_INNER_WEIGHT = 0.6521451548625461426269360507780006
 
 @ public
@@ -49,13 +52,7 @@ fn build_geometry(case_data.Case input, int cells) → Geometry ⇥ string {
     let AxialBounds bounds ← axial_bounds(nodes)
     let FaceData faces ← build_faces(nodes, cells, bounds)
     let CellData cells_data ← build_cells(nodes, cells, faces.face_x)
-    return Geometry {
-        cells = cells,
-        face_x = faces.face_x,
-        face_area = faces.face_area,
-        cell_volume = cells_data.cell_volume,
-        cell_center = cells_data.cell_center
-    }
+    return Geometry { cells = cells, face_x = faces.face_x, face_area = faces.face_area, cell_volume = cells_data.cell_volume, cell_center = cells_data.cell_center }
 }
 
 fn validate_cell_count(int cells) → void ⇥ string {
@@ -85,7 +82,7 @@ fn build_faces(list<case_data.ContourNode> nodes, int cells, AxialBounds bounds)
     mut list<f64> face_x ← empty
     mut list<f64> face_area ← empty
     let int face_count ← cells + 1
-    for range 0‥face_count let index {
+    for range 0 ‥ face_count let index {
         let f64 fraction ← (index ↦ f64) / divisions
         let f64 x ← bounds.x_start + bounds.span * fraction
         let f64 radius ← radius_at(nodes, x)
@@ -106,7 +103,7 @@ fn build_cells(list<case_data.ContourNode> nodes, int cells, list<f64> face_x) �
     mut list<f64> cell_volume ← empty
     mut list<f64> cell_center ← empty
     mut int first_segment ← 0
-    for range 0‥cells let index {
+    for range 0 ‥ cells let index {
         let f64 left ← face_x[index]
         let f64 right ← face_x[index + 1]
         let CellIntegral integral ← integrate_cell(nodes, left, right, first_segment)
@@ -129,7 +126,7 @@ fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
         throw "Q1DGEOM contour_requires_two_nodes"
     }
     mut f64 previous_x ← 0.0
-    for range 0‥nodes.length() let index {
+    for range 0 ‥ nodes.length() let index {
         let case_data.ContourNode node ← nodes[index]
         let f64 x ← node.x_m ↦ f64
         let f64 radius ← node.radius_m ↦ f64
@@ -149,19 +146,17 @@ fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
 }
 
 fn finite_f64(f64 number) → bool {
-    let u64 bits ← number ↦ b64 ↦ u64
-    let u64 exponent ← (bits ⇒ 52) ∧ (2047 ∷ u64)
-    return exponent ≢ (2047 ∷ u64)
+    let u64 bits ← (number ↦ b64) ↦ u64
+    let u64 exponent ← bits ⇒ 52 ∧ 2047 ∷ u64
+    return exponent ≢ 2047 ∷ u64
 }
 
 fn radius_at(list<case_data.ContourNode> nodes, f64 x) → f64 ⇥ string {
     let int segment_count ← nodes.length() - 1
-    for range 0‥segment_count let segment {
+    for range 0 ‥ segment_count let segment {
         let case_data.ContourNode right ← nodes[segment + 1]
         let f64 right_x ← right.x_m ↦ f64
-        if x ≤ right_x {
-            return radius_on_segment(nodes, segment, x)
-        }
+        if x ≤ right_x then return radius_on_segment(nodes, segment, x)
     }
     let case_data.ContourNode last ← nodes[nodes.length() - 1]
     let f64 radius ← last.radius_m ↦ f64
@@ -214,7 +209,9 @@ fn integrate_cell(list<case_data.ContourNode> nodes, f64 left, f64 right, int fi
             let CellIntegral partial ← integrate_segment(nodes, segment, left, right)
             volume ← volume + partial.volume
             first_moment ← first_moment + partial.first_moment
-            if node_right_x ≡ right then segment ← segment + 1
+            if node_right_x ≡ right {
+                segment ← segment + 1
+            }
             break
         }
         let CellIntegral partial ← integrate_segment(nodes, segment, left, right)
@@ -231,12 +228,14 @@ fn integrate_segment(list<case_data.ContourNode> nodes, int segment, f64 cell_le
     let f64 x0 ← node_left.x_m ↦ f64
     let f64 x1 ← node_right.x_m ↦ f64
     mut f64 left ← cell_left
-    if left ≺ x0 then left ← x0
-    mut f64 right ← cell_right
-    if right ≻ x1 then right ← x1
-    if right ≤ left {
-        return CellIntegral { volume = 0.0, first_moment = 0.0, next_segment = segment }
+    if left ≺ x0 {
+        left ← x0
     }
+    mut f64 right ← cell_right
+    if right ≻ x1 {
+        right ← x1
+    }
+    if right ≤ left then return CellIntegral { volume = 0.0, first_moment = 0.0, next_segment = segment }
     let f64 midpoint ← (left + right) / 2.0
     let f64 half_width ← (right - left) / 2.0
     let f64 x_outer_left ← midpoint - half_width * GAUSS_OUTER_NODE
