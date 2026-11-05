@@ -2,11 +2,12 @@
 
 This package is an experimental, **CPU-only** H.264/AVC baseline encoder. It
 uses Faber's native Rust target to parallelize independent macroblock jobs; it
-does not contain device kernels and does not claim GPU acceleration. The
-released Faber executable is required because the Rust package emitter/runtime
-is not part of the open-source export. The installed Faber 1.17.0 release
-reported `rust available=yes`; the source-only build does not carry this target.
-No `--device metal` or `--device cuda` route is involved.
+does not contain device kernels and does not claim GPU acceleration. In this
+repository the source build carries the rust target (`cargo build -p faber`;
+use the built `target/debug/faber`, not an installed release — an older
+installed release may fail to emit this tree's source). The released-binary
+requirement applies only to the public export, whose emitter/runtime is not
+part of it. No `--device metal` or `--device cuda` route is involved.
 
 The same encoding process also exists as a **serial host path**
 (`src/serial.fab`): the per-macroblock slice encoders run in macroblock order
@@ -18,10 +19,11 @@ runner.
 
 ## Build and run
 
-From the repository root, use the released Faber binary:
+From the repository root, build the compiler from this tree and use it:
 
 ```sh
-faber build --target rust --release corpus/simulations/h264-encoder
+cargo build -p faber
+target/debug/faber build --target rust --release corpus/simulations/h264-encoder
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -59,8 +61,9 @@ target/debug/faber corpus corpus-suites/full --target runner --case sim/h264-enc
 
 The runner route is the interpreter executing the serial path; it is not the
 native Rust build and its timing is not the encoder's compiled speed. The
-released Faber binary is needed for `--target rust`; the open-source build
-omits that backend. This workload is native CPU work, not a device workload. Its
+`--target rust` build above uses the compiler built from this repository;
+the public export omits that backend and genuinely needs a released binary.
+This workload is native CPU work, not a device workload. Its
 `workers` argument controls concurrent native conversation jobs; the resulting
 bitstream and reconstructed pixels are deterministic across supported worker
 counts. The format is a deliberately limited experiment, not an x264
@@ -87,8 +90,9 @@ and Faber routes produce identical streams and reconstructions; at the
 fixture they equal the checked `expected/` artifacts (whose SHA-256 values
 are recorded above). Timing numbers are report material only and are never
 committed. The Faber runner route is the interpreter executing the serial
-path — never quote it as compiled Faber speed; the released-binary Rust route
-is recorded in the acceptance CPU measurements below.
+path — never quote it as compiled Faber speed; the compiled route is the
+`--target rust` build of the package's own conversation path (recipe above),
+and the acceptance CPU measurements below are its historical receipt.
 
 ## CPU measurements
 

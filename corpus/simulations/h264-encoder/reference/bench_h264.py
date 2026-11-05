@@ -5,9 +5,12 @@ checks cross-route agreement at each measured size:
 
   - python-ref : pure-Python port (h264_reference.encode)
   - numba      : Numba njit port (h264_numba.encode) — compile excluded
-  - faber-runner: the Faber interpreter executing the serial host path
-                 (reference/faber-bench) — labeled the interpreter route,
-                 never compiled Faber speed
+  - faber-runner: the release-built worktree compiler interpreting the
+                 serial host path (reference/faber-bench) — context only,
+                 always labeled the interpreter route, never compiled speed
+  - faber-native: the rust-target release build of this package's own
+                 conversation path (workers 1 and 4), built by this tree's
+                 faber; its program prints an encode-only timer
 
 Output is a report artifact (stdout); nothing is written into the repository.
 Ratios never gate anything — evidence only. Run on AC power.
@@ -31,8 +34,10 @@ import os
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(_HERE, "..", "..", "..", ".."))  # radix repo root
-FABER = os.path.join(ROOT, "target", "debug", "faber")  # source-build faber
+FABER = os.path.join(ROOT, "target", "release", "faber")  # release-built worktree faber (timing rule 5)
 BENCH_PKG = "corpus/simulations/h264-encoder/reference/faber-bench"
+NATIVE_BIN = os.path.join(ROOT, "corpus", "simulations", "h264-encoder",
+                          "target", "release", "h264-encoder")
 
 SIZES = [
     ("corpus-fixture-16x16x2", 16, 16, 2),
@@ -120,6 +125,40 @@ def run_faber_runner(width, height, frames):
     }
 
 
+def run_faber_native(clip, width, height, frames, workers):
+    """Run the native rust-target binary; returns encode_ms, wall_ms, bytes."""
+    import os
+    import tempfile
+
+    frame_size = width * height * 3 // 2
+    if len(clip) != frame_size * frames:
+        raise ValueError("native clip size mismatch")
+    with tempfile.TemporaryDirectory(prefix="h264-native-") as work:
+        input_path = os.path.join(work, "input.yuv")
+        stream_path = os.path.join(work, "out.264")
+        recon_path = os.path.join(work, "recon.yuv")
+        with open(input_path, "wb") as f:
+            f.write(clip)
+        argv = [NATIVE_BIN, input_path, stream_path, recon_path,
+                str(width), str(height), str(frames), str(QP), str(workers)]
+        t0 = time.perf_counter()
+        proc = subprocess.run(argv, capture_output=True, text=True)
+        wall = (time.perf_counter() - t0) * 1000.0
+        if proc.returncode != 0:
+            raise RuntimeError(f"native encoder failed: {proc.stderr[-400:]}")
+        encode_s = float(re.search(r"encode_seconds ([0-9.]+)", proc.stdout).group(1))
+        with open(stream_path, "rb") as f:
+            stream = f.read()
+        with open(recon_path, "rb") as f:
+            recon = f.read()
+    return {
+        "encode_ms": encode_s * 1000.0,
+        "wall_ms": wall,
+        "stream": stream,
+        "recon": recon,
+    }
+
+
 def summarize(name, times):
     arr = np.array(times)
     return {
@@ -160,11 +199,20 @@ def main():
         nb_fp = fingerprints(stream_nb) + fingerprints(recon_nb) + (moving_nb,)
 
         faber = run_faber_runner(width, height, frames)
-
         agree = (py_fp == nb_fp == faber["fp"])
+
+        if not os.path.exists(NATIVE_BIN):
+            print(f"native binary missing: {NATIVE_BIN}")
+            sys.exit(2)
+        native1 = run_faber_native(clip, width, height, frames, 1)
+        native4 = run_faber_native(clip, width, height, frames, 4)
+        native_ok = (native1["stream"] == native4["stream"] == stream_py
+                     and native1["recon"] == native4["recon"] == recon_py)
+        agree_all = agree and native_ok
         print(f"agreement python==numba==faber-runner: {agree}")
+        print(f"agreement native workers 1 and 4 byte-exact vs python: {native_ok}")
         print(f"  stream {py_fp[0]} bytes, recon {py_fp[3]} bytes, moving {moving_py}")
-        if not agree:
+        if not agree_all:
             print("  python ", py_fp)
             print("  numba  ", nb_fp)
             print("  faber  ", faber["fp"])
@@ -193,6 +241,14 @@ def main():
             runner_times.append(r["encode_ms"])
             runner_walls.append(r["wall_ms"])
         rows.append(summarize("faber-runner-interpreter-serial", runner_times))
+
+        native1_times = []
+        native4_times = []
+        for _ in range(reps_nb):
+            native1_times.append(run_faber_native(clip, width, height, frames, 1)["encode_ms"])
+            native4_times.append(run_faber_native(clip, width, height, frames, 4)["encode_ms"])
+        rows.append(summarize("faber-native-rust-workers-1", native1_times))
+        rows.append(summarize("faber-native-rust-workers-4", native4_times))
 
         print("| variant | reps | median ms | p10 ms | p90 ms |")
         print("| --- | --- | --- | --- | --- |")
