@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+proba-ok
+
++++ faber
 # Same assertions as fs-roundtrip/src/main.proba, as a generated Rust binary.
 import from "norma:fs" fs
 

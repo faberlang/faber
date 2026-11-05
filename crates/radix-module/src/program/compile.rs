@@ -694,6 +694,9 @@ impl ImportContract {
             namespace_seams: self.namespace_seams,
             namespace_declarations: self.namespace_declarations,
             default_import_names: self.default_import_names,
+            // Bare-file discovery builds no test-section units; the package
+            // loader is the only self_test_import supplier.
+            self_test_import: None,
         }
     }
 }

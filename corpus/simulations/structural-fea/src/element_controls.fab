@@ -1,0 +1,159 @@
++++
+locale = "en"
++++
+import from "./element" element
+
+import from "./mesh" mesh
+
+import from "./quadrature" quadrature
+
+fn absolute(f64 value) → f64 {
+    return value ≺ 0.0 ✓ -value ✗ value
+}
+
+fn maximum_absolute(list<f64> values) → f64 {
+    mut f64 maximum ← 0.0
+    for from values let value {
+        assert mesh.finite(value) panic "FEA_CONTROL_NONFINITE"
+        let f64 magnitude ← absolute(value)
+        if magnitude ≻ maximum {
+            maximum ← magnitude
+        }
+    }
+    return maximum
+}
+
+fn apply(list<f64> matrix, list<f64> displacement) → list<f64> {
+    mut list<f64> force ← mesh.zeros(24)
+    for range 0 ‥ 24 let row {
+        for range 0 ‥ 24 let col {
+            force[row] ← force[row] + matrix[24 * row + col] * displacement[col]
+        }
+    }
+    return force
+}
+
+fn symmetry_error(list<f64> matrix) → f64 {
+    mut list<f64> differences ← empty
+    for range 0 ‥ 24 let row {
+        for range 0 ‥ 24 let col {
+            differences.append(matrix[24 * row + col] - matrix[24 * col + row])
+        }
+    }
+    return maximum_absolute(differences)
+}
+
+# Modes 0..2 translate along xyz; 3..5 rotate by omega cross position.
+fn rigid_mode(list<f64> coordinates, int mode) → list<f64> {
+    let int axis ← mode % 3
+    let f64 wx ← axis ≡ 0 ✓ 1.0 ✗ 0.0
+    let f64 wy ← axis ≡ 1 ✓ 1.0 ✗ 0.0
+    let f64 wz ← axis ≡ 2 ✓ 1.0 ✗ 0.0
+    mut list<f64> displacement ← empty
+    for range 0 ‥ 8 let a {
+        let f64 x ← coordinates[3 * a]
+        let f64 y ← coordinates[3 * a + 1]
+        let f64 z ← coordinates[3 * a + 2]
+        displacement.append(mode ≺ 3 ✓ wx ✗ wy * z - wz * y)
+        displacement.append(mode ≺ 3 ✓ wy ✗ wz * x - wx * z)
+        displacement.append(mode ≺ 3 ✓ wz ✗ wx * y - wy * x)
+    }
+    return displacement
+}
+
+fn check_rigid_modes(list<f64> matrix, list<f64> coordinates) → void {
+    let list<string> labels ← ["translation_x", "translation_y", "translation_z", "rotation_x", "rotation_y", "rotation_z"]
+    for range 0 ‥ 6 let mode {
+        let f64 maximum ← maximum_absolute(apply(matrix, rigid_mode(coordinates, mode)))
+        assert maximum ≺ 1e-9 panic "FEA_CONTROL_RIGID_MODE"
+        print "rigid,§,§"(labels[mode], maximum)
+    }
+}
+
+fn affine_displacement(list<f64> coordinates) → list<f64> {
+    mut list<f64> displacement ← empty
+    for range 0 ‥ 8 let a {
+        let f64 x ← coordinates[3 * a]
+        let f64 y ← coordinates[3 * a + 1]
+        let f64 z ← coordinates[3 * a + 2]
+        displacement.append(0.01 * x + 0.02 * y)
+        displacement.append(-0.003 * y + 0.01 * z)
+        displacement.append(0.005 * z + 0.004 * x)
+    }
+    return displacement
+}
+
+fn stress_error(list<f64> sigma) → f64 {
+    let list<f64> expected ← [12.8, 2.4, 8.8, 8.0, 4.0, 1.6]
+    mut list<f64> differences ← empty
+    for range 0 ‥ 6 let component {
+        differences.append(sigma[component] - expected[component])
+    }
+    return maximum_absolute(differences)
+}
+
+fn strain_energy(list<f64> matrix, list<f64> displacement) → f64 {
+    let list<f64> force ← apply(matrix, displacement)
+    mut f64 energy ← 0.0
+    for range 0 ‥ 24 let dof {
+        energy ← energy + 0.5 * displacement[dof] * force[dof]
+    }
+    return energy
+}
+
+fn nonaffine_displacement(list<f64> coordinates) → list<f64> {
+    mut list<f64> displacement ← empty
+    for range 0 ‥ 8 let a {
+        displacement.append(coordinates[3 * a] * coordinates[3 * a + 1])
+        displacement.append(0.0)
+        displacement.append(0.0)
+    }
+    return displacement
+}
+
+fn check_gauss_points(list<f64> coordinates, list<f64> affine) → void {
+    let list<f64> nonaffine ← nonaffine_displacement(coordinates)
+    let f64 gauss ← 1.0 / √ 3.0
+    let list<f64> signs ← [-gauss, gauss]
+    let list<f64> origin ← [5.0, -7.0, 11.0]
+    for range 0 ‥ 2 let i {
+        for range 0 ‥ 2 let j {
+            for range 0 ‥ 2 let k {
+                let int point ← 4 * i + 2 * j + k
+                let list<f64> q ← quadrature.natural(point)
+                let list<f64> position ← quadrature.physical_point(origin, 2.0, 3.0, 4.0, point)
+                let list<f64> expected_position ← [5.0 + 1.0 + signs[i], -7.0 + 1.5 * (1.0 + signs[j]), 11.0 + 2.0 * (1.0 + signs[k])]
+                for range 0 ‥ 3 let axis {
+                    assert absolute(position[axis] - expected_position[axis]) ≺ 1e-14 panic "FEA_CONTROL_GAUSS_POSITION"
+                }
+                let list<f64> sigma ← element.stress_at(nonaffine, 2.0, 3.0, 4.0, 1000.0, 0.25, q[0], q[1], q[2])
+                let f64 x ← 1.0 + signs[i]
+                let f64 y ← 1.5 * (1.0 + signs[j])
+                let list<f64> expected ← [1200.0 * y, 400.0 * y, 400.0 * y, 400.0 * x, 0.0, 0.0]
+                for range 0 ‥ 6 let component {
+                    assert mesh.finite(sigma[component]) and absolute(sigma[component] - expected[component]) ≺ 1e-10 panic "FEA_CONTROL_NONAFFINE_GAUSS"
+                }
+                let list<f64> constant ← element.stress_at(affine, 2.0, 3.0, 4.0, 1000.0, 0.25, q[0], q[1], q[2])
+                assert stress_error(constant) ≺ 1e-10 panic "FEA_CONTROL_AFFINE_GAUSS"
+            }
+        }
+    }
+    print "gauss_controls,8"
+}
+
+main {
+    let list<f64> coordinates ← [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0, 2.0, 0.0, 4.0, 2.0, 3.0, 4.0, 0.0, 3.0, 4.0]
+    let list<f64> matrix ← element.stiffness(2.0, 3.0, 4.0, 1000.0, 0.25)
+    let f64 asymmetry ← symmetry_error(matrix)
+    assert asymmetry ≺ 1e-10 panic "FEA_CONTROL_SYMMETRY"
+    print "symmetry_max,§"(asymmetry)
+    check_rigid_modes(matrix, coordinates)
+    let list<f64> displacement ← affine_displacement(coordinates)
+    let f64 sigma_error ← stress_error(element.stress(displacement, 2.0, 3.0, 4.0, 1000.0, 0.25))
+    assert sigma_error ≺ 1e-10 panic "FEA_CONTROL_AFFINE_STRESS"
+    print "affine_stress_max,§"(sigma_error)
+    let f64 energy ← strain_energy(matrix, displacement)
+    assert absolute(energy - 4.4544) ≺ 1e-10 panic "FEA_CONTROL_AFFINE_ENERGY"
+    print "affine_energy,§"(energy)
+    check_gauss_points(coordinates, displacement)
+}

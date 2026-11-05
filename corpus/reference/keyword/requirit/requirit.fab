@@ -1,0 +1,73 @@
++++ toml
+term = "requirit"
+explains = ["requirit"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "requirit_stmt", "iace_expr", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "redde_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "adfirma_stmt", "proba_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "comparison", "equality", "equality_tail", "expression", "literal"]
+category = "error"
+canonical = true
+summary = "Require a condition or throw a recoverable error."
+syntax = "requirit <expression> iace <expression>"
+aliases = ["require"]
+related = ["adfirma", "iace", "cape", "⇥"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# requirit — Require a condition or throw a recoverable error.
+# =============================================================================
+#
+# What this teaches:
+#   • Recoverable guard — `require <condition> throw <error>` throws into the
+#     function's ⇥ channel when the condition is false (en surface of `requirit`)
+#   • Twin of `adfirma` — `assert` is fatal; `require` is catchable by `catch`
+#   • Typed payload — the false-path expression is a `variant` with `causa`,
+#     the same shape used at constructor guard ladders
+#
+# Common mistakes:
+#   • Using `require` in a function without `⇥ E` — SEM010 `iace_requires_alternate_exit`, same as `throw`
+#   • Treating `require` as a test-capability gate — it is a statement, not a named fixture on `test`
+#
+# See also: adfirma, iace, cape, ⇥
+# =============================================================================
+
+# requirit — recoverable require statement
+#
+# require <condition> throw <error>
+#
+# GRAMMAR:
+#   requiritStmt :← 'requirit' expr 'iace' expr
+#
+# EXPECTED OUTPUT:
+#   empty — success-path main only (requirit.expected)
+
+union GuardError {
+    Invalid {
+        string causa
+    }
+}
+
+fn guarded(int value) → int ⇥ GuardError {
+    require value ≻ 0 throw variant Invalid { causa = "value must be positive" }
+    return value
+}
+
+test "false path is recoverable" {
+    do {
+        let int dropped ← guarded(0)
+        assert false panic "false path must throw"
+    }
+    catch err {
+        # recovered — require entered ⇥ and catch intercepted it
+    }
+}
+
+main {
+    do {
+        let int ok ← guarded(1)
+        assert ok ≡ 1
+    }
+    catch err {
+        assert false panic "success path must not throw"
+    }
+}

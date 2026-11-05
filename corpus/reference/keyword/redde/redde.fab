@@ -1,0 +1,80 @@
++++ toml
+term = "redde"
+explains = ["redde"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "additive_expr", "comparison", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "jump"
+canonical = true
+summary = "Returns a value from a function."
+syntax = "redde <expression>"
+aliases = ["return"]
+related = ["→", "⇥", "ergo", "iace", "tacet"]
+locale = "en"
+
++++ text stdout
+30
+Salve, Munde
+42
+0
+20
+
++++ faber
+# =============================================================================
+# redde — Returns a value from a function.
+# =============================================================================
+#
+# What this teaches:
+#   • Function return — `redde <expression>` returns a value from a `functio`,
+#     and bare `redde` returns `vacuum`
+#   • Early returns with `si <cond> ergo redde <expr>` for guard clauses
+#
+# Common mistakes:
+#   • Using `redde` outside a function body — `redde` is only valid inside `functio` declarations (SEM032).
+#
+# See also: →, ⇥, ergo, iace, tacet
+# =============================================================================
+
+# redde statements (function return)
+#
+# redde <expression>   -- return a value
+# redde                -- return void (vacuum)
+#
+# GRAMMAR:
+#   returnStmt :← 'redde' expr?
+#
+# EXPECTED OUTPUT:
+#   30, Salve, Munde, 42, 0, 20
+
+fn adde(int a, int b) → int {
+    return a + b
+}
+
+fn saluta(string nomen) → string {
+    return "Salve, " + nomen
+}
+
+fn duoetquadraginta() → int {
+    return 42
+}
+
+fn tace() → void {
+    # bare redde for vacuum return type
+    return
+}
+
+fn porta(int x) → int {
+    if x ≺ 0 {
+        # early return on negative input
+        return 0
+    }
+    return x * 2
+}
+
+main {
+    print adde(10, 20)
+    print saluta("Munde")
+    print duoetquadraginta()
+    tace()
+    print porta(-5)
+    print porta(10)
+}

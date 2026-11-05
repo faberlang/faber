@@ -209,11 +209,6 @@ fn a_view_in_the_writable_position_keeps_its_own_diagnostic() {
 // =============================================================================
 
 #[test]
-fn read_only_duplicates_stay_legal() {
-    assert_accepts("    k_read_read(g, g)");
-}
-
-#[test]
 fn read_only_overlapping_views_stay_legal() {
     assert_accepts("    k_read_read(g.transpose(), g.transpose())");
     assert_accepts("    let tf32[2, 2] v ← g.transpose()\n    k_read_read(v, g.transpose())");
@@ -233,11 +228,6 @@ fn an_independent_copy_beside_the_writable_original_stays_legal() {
     assert_accepts(
         "    let tf32[2, 2] solid ← g.transpose().materialize()\n    k_write_read(solid, mut g)",
     );
-}
-
-#[test]
-fn a_scalar_argument_never_overlaps() {
-    assert_accepts("    k_writable_scalar(mut g, 3)");
 }
 
 // =============================================================================

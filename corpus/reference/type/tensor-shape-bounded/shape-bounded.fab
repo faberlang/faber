@@ -1,0 +1,51 @@
++++ toml
+term = "tensor shape bounded"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "A tensor's shape() is a bounded list sized by its static rank, so one extent reads directly as t.shape()[1]."
+syntax = "t.shape()[k] | let list<int, _> dims ← t.shape() | t.shape() ↦ list<int>"
+related = ["tensor", "lista", "magnitudo"]
+locale = "en"
+
++++ text stdout
+3
+3
+[2, 3]
+2
+[2, 3, 7]
+
++++ faber
+# =============================================================================
+# tensor shape bounded — shape() has the tensor's rank as its length.
+# =============================================================================
+#
+# What this teaches:
+#   • a tensor of static rank R yields `list<int, size R>`; the extents may be
+#     compile-time literals (`tf32[2, 3]`) or run-time values (`tf32[2, size n]`)
+#   • one extent reads straight from the call: `t.shape()[1]`
+#   • `let list<int, _> dims ← t.shape()` infers the capacity from the source
+#   • widening to an unbounded `list<int>` is always explicit (`↦ list<int>`)
+#
+# See also: tensor, lista, magnitudo
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let list<f32> plana ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] fixed ← plana ↦ tensor<f32, [2, 3]>
+    let int n ← runtime_extent(3)
+    let tf32[2, size n] dynamic ← plana ↦ tensor<f32, [2, size n]>
+    print fixed.shape()[1]
+    print dynamic.shape()[1]
+    let list<int, size 2> dims ← fixed.shape()
+    print dims
+    print fixed.shape().length()
+    mut list<int> wide ← dynamic.shape() ↦ list<int>
+    wide.append(7)
+    print wide
+}

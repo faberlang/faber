@@ -1230,7 +1230,7 @@ incipit {
 fn ordo_exemplum_no_longer_reports_elige_literal_error() {
     let session = test_session_la(Target::HirRust);
     // Uses relative path from crate root
-    let source_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/ordo/ordo.fab");
+    let source_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/ordo/ordo.fab");
     let source = std::fs::read_to_string(&source_path).expect("read ordo exemplum");
     let result = compile(&session, "ordo.fab", &source, ModuleCompileRequest::default());
 

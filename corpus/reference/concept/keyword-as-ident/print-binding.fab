@@ -1,0 +1,45 @@
++++ toml
+term = "keyword-as-ident"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "identifier"
+canonical = true
+summary = "A binding named print used as the argument of the bare output intrinsic."
+syntax = "let string print ← \"print\"; print print"
+related = ["nota", "fixum"]
+locale = "en"
+
++++ text stdout
+print
+
++++ faber
+# =============================================================================
+# keyword-as-ident — binding named `print`
+# =============================================================================
+#
+# What this teaches:
+#   • Binding targets accept keyword spellings — `let string print` is a
+#     user name, not a reserved word.
+#   • Bare `print print` is the output intrinsic of that binding.
+#
+# Common mistakes:
+#   • Using `print(print)` here — that is a call to the identifier `print`,
+#     which in this file is a string, not a function (SEM012).
+#
+# See also: nota, fixum, print-fn.fab, print-call.fab
+# =============================================================================
+#
+# Operator example:
+#   let string print ← "print"
+#   print print
+#
+# GRAMMAR:
+#   outputStmt :← 'print' expr
+#
+# EXPECTED OUTPUT:
+#   print-binding.expected — print
+
+main {
+    let string print ← "print"
+    print print
+}

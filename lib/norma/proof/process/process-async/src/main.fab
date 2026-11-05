@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+process-async-ok
+
++++ faber
 # N3 process leaf: processus:exsequetur (exec_async). Output must match under
 # `faber run` and a `faber build` Rust binary.
 

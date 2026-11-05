@@ -1,0 +1,62 @@
++++ toml
+term = "non"
+explains = ["non"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "unary_expr", "adfirma_stmt", "proba_stmt", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "logic"
+canonical = true
+summary = "Negates a boolean expression."
+syntax = "non <expression>"
+aliases = ["!"]
+related = ["verum", "falsum"]
+locale = "en"
+
++++ text stdout
+true
+
++++ faber
+test "non negates falsum" {
+    let bool flag ← false
+    let bool negated ← not flag
+    assert negated
+}
+
+test "non negates verum" {
+    let bool flag ← true
+    let bool negated ← not flag
+    assert negated ≡ false
+}
+
+test "non applied twice returns the original" {
+    let bool flag ← false
+    let bool negated ← not flag
+    let bool bis ← not negated
+    assert bis ≡ false
+}
+# =============================================================================
+# non — Negates a boolean expression.
+# =============================================================================
+#
+# What this teaches:
+#   • the `non` keyword — unary boolean negation (equivalent to `!`)
+#
+# Common mistakes:
+#   • Confusing non (logical negation) with ≢ (inequality comparison) — non negates a boolean, ≢ compares two values.
+#
+# See also: verum, falsum
+# =============================================================================
+
+# non — logical not
+#
+# GRAMMAR:
+#   unaryExpr :← 'non' expr
+#
+# EXPECTED OUTPUT:
+#   Scalar stdout smoke (see body).
+#
+
+main {
+    let bool flag ← false
+    let bool negated ← not flag
+    print negated
+}

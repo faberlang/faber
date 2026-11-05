@@ -26,7 +26,7 @@ forms. It is the wrong habit for Faber.
 Faber puts the fold into the expression itself:
 `reduce via sum from t at [i] let s { return term }` (the distributed
 `thread f` clause is admitted only inside a kernel entry;
-`corpus/summa/summa-en.fab`). It
+`corpus/reference/concept/summa/summa-en.fab`). It
 walks Cartesian coordinates in one definition:
 `for range 0 ‥ m, 0 ‥ n let i, j`. It walks aligned lists in lockstep:
 `for from a, b let x, y`. It folds through closure intrinsics, whose
@@ -36,7 +36,7 @@ imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
-| counter-`while` / managed counter walks | n-ary `for range` for Cartesian walks; aligned collections use lockstep `for from a, b let x, y` (`corpus/itera/lockstep-n2.fab`) |
+| counter-`while` / managed counter walks | n-ary `for range` for Cartesian walks; aligned collections use lockstep `for from a, b let x, y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
 | accumulator variable + loop | `.reduce((int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
 | transform loop building a new list | `.map(int x ∴ expr)` |
 | predicate loop with appends | `.filter(int x ∴ pred)` |
@@ -200,7 +200,7 @@ return message(error)
 return error.message
 ```
 
-Evidence: `corpus/commune/commune.fab`, which checks the shared field
+Evidence: `corpus/reference/annotation/commune/commune.fab`, which checks the shared field
 on `ShapeError` and reads `e.message` directly. Do not invent a wrapper merely
 to restate a field declared in the `@ shared` region (la `@ commune`).
 
@@ -329,9 +329,9 @@ This review finding is specifically for range bounds that re-derive a
 container extent and manually index that same container; genuinely count-like
 ranges remain correct.
 
-Evidence: `corpus/itera/apud-rank2-matrix.fab` uses the direct rank-2 walk,
-`corpus/itera/apud-index-causal.fab` puts the condition in the body, and
-`corpus/itera/apud-decline.fab` records the shaped-iterable and
+Evidence: `corpus/reference/keyword/itera/apud-rank2-matrix.fab` uses the direct rank-2 walk,
+`corpus/reference/keyword/itera/apud-index-causal.fab` puts the condition in the body, and
+`corpus/reference/reject/itera/apud-decline.fab` records the shaped-iterable and
 non-concrete-lowering cases the compiler refuses rather than guessing.
 
 ## Loop and membership idioms: say the walk, not the counter
@@ -341,7 +341,7 @@ theme: hand-rolled control flow and ad-hoc predicates replaced by the
 language's direct forms — `for range` over counter-`while`, `for from xs` over
 range-plus-get re-indexing, `∈` / `contains` over or-nests and scan
 helpers, module-level `set` consts over per-call rebuilds, `# ---` stage
-banners over loose prose comments, and `@ kernel` on glyph-composed tensor
+banners over loose prose comments, and the `kernel` head on glyph-composed tensor
 functions. Every pair below was distilled from a real conversion,
 not an aspiration. The
 anti-pattern direction is always "write the right form instead". A
@@ -450,7 +450,7 @@ Flagging that for `for range` conversion is a false finding. A constant
 positive stride has a range spelling, so a counter that only re-derives a
 stride is convert-class: `for range 0 ‥ d step 2 let col`. The step may be a
 run-time value; it is checked at loop entry and must be positive
-(`corpus/itera/range-runtime-step.fab`).
+(`corpus/reference/operator-group/itera/range-runtime-step.fab`).
 
 ```fab
 main {
@@ -498,7 +498,7 @@ The leftover class is correct, not missed:
 - **Byte-list walks** — `for from o` over `list<b8>` now checks and binds `u8`, but the MIR runner rejects it (`unsupported MIR lowering: itera collection before iterator MIR lowering`); a byte-list helper keeps `for range` + `get(i) coalesce 0 ∷ u8`.
 
 Aligned collections are no longer keep-class: the lockstep walk
-`for from a, b let x, y` (`corpus/itera/lockstep-n2.fab`,
+`for from a, b let x, y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
 `lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) is the spelling for
 parallel-list comparisons once marked with a `legacy-L2` comment.
 Flag a hand-indexed zip over two lists whose lengths are equal by contract.
@@ -654,9 +654,12 @@ carries the suffix `(fail closed)`
 and stray inter-stage prose folds into the banner label. A long function with
 ungated stages is the finding; the fix is the banner, not a rewrite.
 
-### 11. Glyph-composed tensor functions carry `@ kernel`
+### 11. Glyph-composed tensor functions use the `kernel` head
 
-`@ kernel` marks a function the compiler may lower to a device kernel.
+`kernel` declares a function the compiler may lower to a device kernel. Other
+annotations, including visibility, precede that head. The legacy `@ kernel fn`
+form stays accepted and ordinary formatting preserves it; only explicit
+normalization rewrites it, and combining both heads is a named error.
 
 **Bad — a tensor function whose body is pure glyph composition left unannotated:**
 
@@ -667,23 +670,21 @@ fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, 
 }
 ```
 
-**Good — `@ kernel` above the export marker once the body is glyphs:**
+**Good — the `kernel` head below the export marker once the body is glyphs:**
 
 ```fab
-@ kernel
 @ public
-fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
+kernel linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
     return (x · w) + b
 }
 ```
 
-Other functions whose bodies were already pure glyphs were annotated the
-same way with no body change, and newly written typed leaf functions carry the
-tag from the start. Ordering in every
-case: `@ kernel` first, `@ public` second. A staged-carrier body that walks
-flat lists is *not* a kernel — only glyph bodies were annotated
+Other functions whose bodies are already pure glyphs use the same head with
+no body change, and newly written typed leaf functions use `kernel` from the
+start. Ordering: `@ public` before the `kernel` head. A staged-carrier body that
+walks flat lists is *not* a kernel — only glyph bodies qualify
 (`let _ kt ← kbᵀ; let _ scores ← qb · kt`), and `gather_carrier` /
-`transpose_carrier` are deliberately untagged
+`transpose_carrier` deliberately remain ordinary functions
 (commented "Not @ kernel: no gather glyph or method twin yet").
 
 ### 12. Staged carriers pin into dimensional tensors through `do`/`catch`, and shared carriers replace local reimplementations
@@ -768,14 +769,13 @@ split. Full pair and decision tree: `kernel-region-split` in
 device region.**
 
 **Good — the wrapper keeps `require` / host-side containers / `source` / optional-bias presence;
-math reuses existing `@ kernel` leaves, or a named `@ kernel` leaf (`@ public` when host code calls it; a private kernel
+math reuses existing `kernel` leaves, or a named `kernel` leaf (`@ public` when host code calls it; a private kernel
 called from host is `SEM008 nucleum_private_host_call`) when a second caller
 will share it:**
 
 ```fab
-@ kernel
 @ public
-fn scale(f32 x) → f32 {
+kernel scale(f32 x) → f32 {
     return x * 2.0
 }
 
@@ -786,7 +786,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 ```
 
 The kernel-closure modifier is retired (closures take no modifier slot at
-all; legality comes from the enclosing `@ kernel` function): do not add new
+all; legality comes from the enclosing `kernel` function): do not add new
 uses. An illegal nested call (one a kernel may not contain) becomes an argument to
 the region instead of being dragged inside. Session drivers stay ordinary. A
 conversion that does not change the exported launch plan (the set of device
@@ -797,5 +797,5 @@ in-body call" guidance for fusion parents (functions whose kernels the compiler 
 into fewer launches): parents that call leaves are the fusion surface;
 composition inlines those calls. Flag a function whose body is
 already only kernel/glyph math as convert-class, even when it carries a
-`⇥ string` channel. Flag marking a function that holds host-only policy or a
-typed `⇥ E` channel `@ kernel` as a false fix.
+`⇥ string` channel. Treat replacing `fn` with `kernel` on a function that holds
+host-only policy or a typed `⇥ E` channel as a false fix.

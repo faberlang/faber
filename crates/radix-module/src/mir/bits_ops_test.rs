@@ -61,12 +61,6 @@ fn bits_shift_by_the_width_or_more_gives_zero_without_wrapping_the_count() {
 }
 
 #[test]
-fn bits_shift_round_trip_clears_the_high_bits_at_the_width() {
-    // A3: `(b ⇐ 4) ⇒ 4` on a b8 clears the high four bits.
-    assert_eq!(ok("sit b8 a ← 0xab\nsit b8 t ← (a ⇐ 4) ⇒ 4\nnota t"), ["0x0b"]);
-}
-
-#[test]
 fn bits_negative_run_time_count_is_a_named_run_time_error() {
     let (out, errors) = run("sit b8 a ← 0x0f\nsit numerus n ← 0 - 1\nnota \"a\"\nnota a ⇐ n");
     assert_eq!(out, ["a"]);

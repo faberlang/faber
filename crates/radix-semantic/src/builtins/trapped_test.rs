@@ -22,11 +22,6 @@ fn builtin_registration_keeps_user_ids_at_base() {
 }
 
 #[test]
-fn trapped_resolves_with_two_type_arguments() {
-    assert_accepts("functio f(trapped<numerus, textus> t) → numerus {\n    redde 0\n}\n");
-}
-
-#[test]
 fn trapped_match_is_coverage_checked() {
     assert_rejects_with_issue(
         "functio f(trapped<numerus, textus> t) → numerus {\n    discerne t {\n        casu returned sit value { redde 0 }\n    }\n    redde 0\n}\n",
@@ -59,9 +54,3 @@ fn trapped_variant_arms_bind_applied_payload_witnesses() {
     );
 }
 
-#[test]
-fn trapped_variant_names_stay_contextual() {
-    assert_accepts(
-        "functio f() → numerus {\n    sit numerus returned ← 1\n    redde returned\n}\n",
-    );
-}

@@ -7,7 +7,7 @@ use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 #[cfg(feature = "hir-rust")]
 #[test]
 fn lege_corpus_still_checks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/lege/lege.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/lege/lege.fab");
     let source = std::fs::read_to_string(&path).expect("lege corpus fixture");
     let config = Config::default().with_latin_locale();
     let result = Compiler::new(config).compile_str("lege.fab", &source);
@@ -17,7 +17,7 @@ fn lege_corpus_still_checks() {
 #[test]
 fn th_th_sample_still_checks_without_locale002_advisories() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus-product/reader-locale/th-TH/src/main.fab");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/reader-locale/th-TH/src/main.fab");
     let source = std::fs::read_to_string(&path).expect("th-TH example");
     let pack_path = crate::locale::workspace_locale_pack_path("th-TH");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed th-TH pack should load");

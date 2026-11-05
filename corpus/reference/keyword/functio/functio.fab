@@ -1,0 +1,72 @@
++++ toml
+term = "functio"
+explains = ["functio"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Declares a named function or method."
+syntax = "functio <name>(<params>) [modifiers] [→ <type>] [⇥ <error-type>] <block>"
+aliases = ["function"]
+related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
+locale = "en"
+
++++ text stdout
+Salve, Mundus!
+Bonum diem!
+Marcus Aurelius
+42
+
++++ faber
+# =============================================================================
+# functio — Declares a named function or method
+# =============================================================================
+#
+# What this teaches:
+#   • Declares a named function or method.
+#   • Related keywords: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+#
+# Common mistakes:
+#   • Omitting the `→ T` return type annotation — if a function uses `redde`, the return type must be declared; `redde` outside a function body is also an error (SEM032).
+#
+# See also: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+# =============================================================================
+
+# Basic function declarations
+#
+# functio <nomen>() { <body> }
+# functio <nomen>() → <type> { <body> }
+#
+# GRAMMAR:
+#   funcDecl :← 'functio' ident '(' paramList ')' ('→' type)? block
+#
+# EXPECTED OUTPUT:
+#   functio.expected — four diagnostics (greetings, name, integer).
+
+# Function with no parameters, no return
+fn saluta() → void {
+    print "Salve, Mundus!"
+}
+
+# Function with parameter, no explicit return type
+fn dic(string verbum) → void {
+    print verbum
+}
+
+# Function with return type
+fn nomen() → string {
+    return "Marcus Aurelius"
+}
+
+# Function with parameter and return type
+fn duplica(int n) → int {
+    return n * 2
+}
+
+main {
+    saluta()
+    dic("Bonum diem!")
+    let string rex ← nomen()
+    print rex
+    print duplica(21)
+}

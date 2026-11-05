@@ -28,7 +28,7 @@ const ALLOWED_DIVISIONS: &[(&str, u32)] = &[];
 /// d381ae56-7. Their `RegexString` tokens are expected; their regex issues
 /// (`unterminated_regex_literal` / `empty_regex_literal`) are not, and are
 /// still reported by this census.
-const LITERAL_EXEMPLARS: &[&str] = &["corpus/regex/literal.fab"];
+const LITERAL_EXEMPLARS: &[&str] = &["corpus/reference/literal/literal/literal.fab"];
 
 /// Issue facts this census treats as a regex-literal regression.
 const REGEX_ISSUES: &[&str] = &["unterminated_regex_literal", "empty_regex_literal"];
@@ -40,7 +40,7 @@ const MIN_FILES_VISITED: usize = 500;
 fn no_existing_fab_file_lexes_an_inline_regex_literal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
-    for dir in ["corpus", "lib", "acceptance", "examples", "corpus-product"] {
+    for dir in ["corpus", "lib", "acceptance", "examples", "corpus/product"] {
         collect_fab_files(&root, &root.join(dir), &mut files);
     }
     assert!(

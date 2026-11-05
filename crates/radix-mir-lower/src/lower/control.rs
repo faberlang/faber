@@ -2658,6 +2658,7 @@ impl FunctionBuilder<'_> {
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
                 refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
             },
         );
@@ -2792,6 +2793,7 @@ impl FunctionBuilder<'_> {
                 origin: MirFunctionOrigin::SyntheticKernelClosure,
                 lane_domain_local: None,
                 refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
             },
         );

@@ -10,14 +10,14 @@
 //! tab-separated line per file and column goes to stdout:
 //!
 //! ```text
-//! <path relative to corpus/>  <column>  <verdict>
+//! <path relative to corpus/reference/>  <column>  <verdict>
 //! ```
 //!
 //! The verdict is `capable`, `gap:<why>`, or not analyzable (`no-hir` for the
 //! `faber` lane, `n/a` for the `runner` lane): the exemplum does not get as far
 //! as the lane's classifier, so it counts toward neither side of the matrix.
 //! `scripta/emit-compat-json.py` turns the lines into
-//! `corpus/measurement/compat/<column>.json`.
+//! `corpus/reference/measurement/compat/<column>.json`.
 //!
 //! A runner classification that crashes is not a verdict: the measurement stops
 //! with an error instead of recording the crash as a gap.
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     let corpus = corpus.canonicalize().unwrap_or(corpus);
     let mut files = Vec::new();
     collect_exempla(&corpus, &mut files);

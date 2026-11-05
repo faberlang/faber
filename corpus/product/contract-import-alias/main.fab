@@ -1,0 +1,14 @@
++++ text stdout
+circle 25
+
++++ faber
+import from "./shapes" shapes as s
+
+fn render(s.Figurable f) → string {
+    return f.draw()
+}
+
+main {
+    let s.Circle c ← s.Circle { radius = 25 }
+    print render(c)
+}

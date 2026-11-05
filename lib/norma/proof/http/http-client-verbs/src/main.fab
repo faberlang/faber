@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+http-client-verbs-ok
+
++++ faber
 
 # http-client-verbs: the synchronous client verbs. A verb blocks until the
 # response head arrives, and this suite is single-threaded, so the verbs are

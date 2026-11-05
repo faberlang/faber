@@ -1,0 +1,34 @@
+# Checked CPU/device lane kernels for the phase-1 Gray–Scott workload.
+
+@ public
+kernel react<size R, size C>(tensor<f32, [R, C]> old_u, tensor<f32, [R, C]> old_v, mut tensor<f32, [R, C]> reacted_u, mut tensor<f32, [R, C]> reacted_v, i32 case_id, f32 dt) → void {
+    for from old_u at [row, col] thread lane let u {
+        let f32 v ← old_v[[row, col]]
+        if case_id ≡ 1 {
+            reacted_u[[row, col]] ← u
+            reacted_v[[row, col]] ← v
+        }
+        else {
+            let f32 uvv ← u * v * v
+            reacted_u[[row, col]] ← u + dt * (-uvv + 0.04 * (1.0 - u))
+            reacted_v[[row, col]] ← v + dt * (uvv - 0.10 * v)
+        }
+    }
+}
+
+@ public
+kernel diffuse<size R, size C>(tensor<f32, [R, C]> center_u, tensor<f32, [R, C]> center_v, tensor<f32, [R, C]> up_u, tensor<f32, [R, C]> down_u, tensor<f32, [R, C]> left_u, tensor<f32, [R, C]> right_u, tensor<f32, [R, C]> up_v, tensor<f32, [R, C]> down_v, tensor<f32, [R, C]> left_v, tensor<f32, [R, C]> right_v, mut tensor<f32, [R, C]> next_u, mut tensor<f32, [R, C]> next_v, i32 case_id, f32 dt) → void {
+    for from center_u at [row, col] thread lane let u {
+        let f32 v ← center_v[[row, col]]
+        if case_id ≡ 3 {
+            next_u[[row, col]] ← u
+            next_v[[row, col]] ← v
+        }
+        else {
+            let f32 lap_u ← up_u[[row, col]] + down_u[[row, col]] + left_u[[row, col]] + right_u[[row, col]] - 4.0 * u
+            let f32 lap_v ← up_v[[row, col]] + down_v[[row, col]] + left_v[[row, col]] + right_v[[row, col]] - 4.0 * v
+            next_u[[row, col]] ← u + dt * 0.16 * lap_u
+            next_v[[row, col]] ← v + dt * 0.08 * lap_v
+        }
+    }
+}

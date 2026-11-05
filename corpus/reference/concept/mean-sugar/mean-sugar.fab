@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+term = "mean-sugar"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = true
+
++++ text stdout
+2.25
+2.25
+NaN
+
++++ faber
+main {
+    let list<f32> flat ← [3.0, 1.0, 3.0, 2.0]
+    let tf32[4] a ← flat ↦ tensor<f32, [4]>
+    let f32 viaSum ← (reduce via sum from a) / 4.0
+    print a.mean()
+    print viaSum
+    let list<f32> emptyData ← []
+    let tf32[0] e ← emptyData ↦ tensor<f32, [0]>
+    print e.mean()
+}

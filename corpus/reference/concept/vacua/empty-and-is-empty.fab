@@ -1,0 +1,36 @@
++++ toml
+term = "vacua"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "expr_stmt"]
+category = "set"
+canonical = false
+summary = "en empty-collection marker vs is_empty intrinsic in one file."
+syntax = "mut list<T> xs ← empty"
+related = ["vacua"]
+locale = "en"
+
++++ text stdout
+true false 1
+
++++ faber
+# =============================================================================
+# empty marker + is_empty intrinsic (en-pack-surface-fidelity V-1)
+# =============================================================================
+#
+# What this teaches:
+#   • The empty-collection marker spelling under en is `empty`.
+#   • The collection intrinsic is `is_empty` — a separate concept.
+#
+# Pin: both spellings in one file so the concepts cannot cross-contaminate.
+# en rejects `vacua` as the marker (V-5); null-like shadowing of a binding
+# named `empty` is pinned by corpus/intrinseca/vacua-ascribere.fab.
+#
+# EXPECTED OUTPUT:
+#   Smoke asserts exit 0 only.
+
+main {
+    mut list<int> xs ← empty
+    let bool vacant ← xs.is_empty()
+    xs.append(1)
+    print vacant, xs.is_empty(), xs.length()
+}

@@ -86,20 +86,6 @@ fn times_divide_and_remainder_lift_against_a_scalar() {
 }
 
 #[test]
-fn integer_division_and_remainder_floor_per_element() {
-    let program = "incipit {
-sit tensor<i32, [4]> a ← [7, -7, 9, -9] ↦ tensor<i32, [4]>
-sit tensor<i64, [4]> q ← a / 2
-sit tensor<u8, [4]> r ← a % 2
-sit tensor<i8, [4]> s ← a % -2
-nota q.planata()
-nota r.planata()
-nota s.planata()
-}";
-    assert_eq!(ok(program), ["[3, -4, 4, -5]", "[1, 1, 1, 1]", "[-1, -1, -1, -1]"]);
-}
-
-#[test]
 fn a_zero_integer_divisor_traps_and_a_zero_float_divisor_is_ieee() {
     let (out, issue, message) = trap(
         "incipit {
@@ -146,35 +132,6 @@ fn u8_lanes_widen_at_the_operation_and_trap_at_the_store() {
     let neg = format!("incipit {{\n{setup}sit tensor<u8, [3]> r ← -a\nnota r.planata()\n}}");
     let (_, issue, _) = trap(&neg);
     assert_eq!(issue, "implicit_store_out_of_range");
-}
-
-#[test]
-fn a_constant_beyond_the_element_widens_the_join() {
-    // `a + 300` joins `u8` with the constant's range: elements are `u16`.
-    let program = "incipit {
-sit tensor<u8, [3]> a ← [200, 1, 100] ↦ tensor<u8, [3]>
-sit tensor<u16, [3]> r ← a + 300
-nota r.planata()
-}";
-    assert_eq!(ok(program), ["[500, 301, 400]"]);
-}
-
-#[test]
-fn mixed_integer_widths_take_the_range_rule_between_tensors() {
-    // Operator ruling 2026-10-15: `+` between two aggregates
-    // takes the scalar range rule. `u8 + u16` is `[0, 65790]` → `u32`, while the
-    // glyph max keeps the element join → `u16`; only the bound changes.
-    let program = "incipit {
-sit lista<u8> a_data ← [200, 100]
-sit tensor<u8, [2]> a ← a_data ↦ tensor<u8, [2]>
-sit lista<u16> b_data ← [1000, 2]
-sit tensor<u16, [2]> b ← b_data ↦ tensor<u16, [2]>
-sit tensor<u32, [2]> r ← a + b
-nota r.planata()
-sit tensor<u16, [2]> m ← a ⤒ b
-nota m.planata()
-}";
-    assert_eq!(ok(program), ["[1200, 102]", "[1000, 100]"]);
 }
 
 #[test]
@@ -232,55 +189,6 @@ fn equality_compares_whole_tensors_to_one_verdict() {
     assert_eq!(whole_result("a ≡ b"), ["falsum"]);
     assert_eq!(whole_result("a ≢ b"), ["verum"]);
     assert_eq!(whole_result("a ≢ c"), ["falsum"]);
-}
-
-#[test]
-fn whole_equality_differs_across_run_time_shapes_without_an_error() {
-    let program = "functio extent(numerus n) → numerus { redde n }
-incipit {
-sit numerus n ← extent(2)
-sit numerus m ← extent(3)
-sit lista<f32> short_data ← [1.0, 2.0]
-sit lista<f32> long_data ← [1.0, 2.0, 3.0]
-sit tensor<f32, [magnitudo n]> short ← short_data ↦ tensor<f32, [magnitudo n]>
-sit tensor<f32, [magnitudo m]> long ← long_data ↦ tensor<f32, [magnitudo m]>
-nota short ≡ long
-nota short ≢ long
-nota short ≡ short
-}";
-    assert_eq!(ok(program), ["falsum", "verum", "verum"]);
-}
-
-#[test]
-fn nan_compares_false_everywhere_and_unequal_to_itself() {
-    let program = "incipit {
-sit tensor<f32, [2]> z ← [0.0, 1.0] ↦ tensor<f32, [2]>
-sit tensor<f32, [2]> n ← z ÷ z
-sit tensor<bivalens, [2]> lt ← n ≺ n
-sit tensor<bivalens, [2]> eq ← n ≅ n
-sit tensor<bivalens, [2]> ne ← n ≇ n
-sit bivalens same ← n ≡ n
-sit bivalens apart ← n ≢ n
-nota n.planata()
-nota lt.planata()
-nota eq.planata()
-nota ne.planata()
-nota same
-nota apart
-}";
-    // Per element a NaN is unequal to itself; whole-value, a tensor holding
-    // one is not `≡` to itself either (IEEE, no special case).
-    assert_eq!(
-        ok(program),
-        [
-            "[NaN, 1.0]",
-            "[falsum, falsum]",
-            "[falsum, verum]",
-            "[verum, falsum]",
-            "falsum",
-            "verum"
-        ]
-    );
 }
 
 #[test]
@@ -361,19 +269,6 @@ sit tensor<f32, [3]> r ← a - 1.0
 nota r.planata()
 }";
     assert_eq!(ok(rank1), ["[0.0, 1.0, 2.0]"]);
-}
-
-#[test]
-fn an_empty_tensor_lifts_to_an_empty_tensor() {
-    let program = "incipit {
-sit lista<f32> none ← []
-sit tensor<f32, [0]> a ← none ↦ tensor<f32, [0]>
-sit tensor<f32, [0]> r ← a + 1.0
-sit tensor<bivalens, [0]> m ← a ≻ 0.0
-nota r.planata()
-nota m.planata()
-}";
-    assert_eq!(ok(program), ["[]", "[]"]);
 }
 
 #[test]

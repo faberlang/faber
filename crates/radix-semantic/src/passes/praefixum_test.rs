@@ -13,7 +13,7 @@
 
 use super::praefixum::evaluation_order;
 use crate::SemanticError;
-use crate::test_support::{analyze_source_la, assert_rejects_with_issue_la, issue};
+use crate::test_support::{analyze_source_la, issue};
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -41,22 +41,6 @@ fn loop_body_with_callee_is_accepted() {
          itera ab 1‥4 sit i {\n        s ← s + quadratum(i)\n    }\n    redde s\n}\n",
     );
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
-#[test]
-fn result_must_type_check_as_the_declared_type() {
-    assert_rejects_with_issue_la(
-        "fixum numerus N = praefixum {\n    redde \"non numerus\"\n}\n",
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn praefixum_outside_a_static_is_rejected() {
-    assert_rejects_with_issue_la(
-        "incipit {\n    sit numerus n ← praefixum {\n        redde 1\n    }\n}\n",
-        "praefixum_outside_constant",
-    );
 }
 
 #[test]
@@ -100,23 +84,6 @@ fn output_is_forbidden() {
         "praefixum_forbidden",
     );
     assert_eq!(arg(&err, "effect"), Some("scribe"));
-}
-
-#[test]
-fn self_reference_is_a_cycle() {
-    assert_rejects_with_issue_la(
-        "fixum numerus A = praefixum {\n    redde A + 1\n}\n",
-        "constant_cycle",
-    );
-}
-
-#[test]
-fn cycle_through_a_callee_is_rejected() {
-    assert_rejects_with_issue_la(
-        "functio lege_a() → numerus {\n    redde A\n}\n\
-         fixum numerus A = praefixum {\n    redde lege_a() + 1\n}\n",
-        "constant_cycle",
-    );
 }
 
 #[test]

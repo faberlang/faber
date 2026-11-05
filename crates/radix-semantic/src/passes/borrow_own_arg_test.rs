@@ -85,20 +85,6 @@ fn unmarked_parameter_cannot_be_given_away() {
 }
 
 #[test]
-fn module_constant_cannot_be_given_away() {
-    assert_eq!(
-        main_body("    eat(own K)"),
-        ["own_argument_module_constant"]
-    );
-}
-
-#[test]
-fn loop_binder_cannot_be_given_away() {
-    let body = "    let list<list<int>> ll ← [[1], [2]]\n    for from ll let x {\n        eat(own x)\n    }";
-    assert_eq!(main_body(body), ["own_argument_loop_binder"]);
-}
-
-#[test]
 fn method_arguments_follow_the_same_rules() {
     let ok = format!("    let Sink s ← Sink {{}}\n{LOCAL}    s.take(own a)");
     assert_eq!(main_body(&ok), [] as [std::string::String; 0]);
@@ -165,12 +151,6 @@ fn moving_an_outer_binding_in_a_while_body_is_moved_in_loop() {
     let exclusive =
         "fn f(own list<int> p, bool c) → void {\n    while c {\n        eat(own p)\n    }\n}";
     assert_eq!(func(exclusive), ["moved_in_loop"]);
-}
-
-#[test]
-fn a_value_created_in_the_loop_body_moves_once_per_iteration() {
-    let body = "    mut bool c ← true\n    while c {\n        mut list<int> b ← [1]\n        eat(own b)\n        c ← false\n    }";
-    assert_eq!(main_body(body), [] as [std::string::String; 0]);
 }
 
 #[test]

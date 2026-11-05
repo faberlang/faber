@@ -1,6 +1,6 @@
 # Conversio Target Coverage Matrix
 
-**Rendered** by `scripta/render-matrices.py` from `corpus/measurement/conversio/*.json` — **do not hand-edit**. The JSON is a frozen record, not regenerated today.
+**Rendered** by `scripta/render-matrices.py` from `corpus/reference/measurement/conversio/*.json` — **do not hand-edit**. The JSON is a frozen record, not regenerated today.
 **Measurement**: `emit_conversio_target_matrix` over the type-family cartesian product, as it ran when the record was taken. Fixture-backed cells are **measured** (real frontend + real MIR probe + real HIR emit-arm detection, no external toolchains); the rest are classifier predictions.
 
 This is the **official generated** conversio (`↦`) coverage matrix. It reports, per (type-family × type-family × target), whether a conversion has a **dedicated lowering** (✓), is accepted but **only via the unspecialized fallback** (◐ — not guaranteed to compile), is **semantically rejected** (✕), or is **not emitted by the target** (—).
@@ -1514,7 +1514,7 @@ A new measurement would replace the frozen record whenever the conversio codegen
 
 ## Decimal-width conversions
 
-These measured decimal-specific conversions are emitted separately from the general type-family matrix. Data comes from `corpus/measurement/conversio-decimal/*.json`.
+These measured decimal-specific conversions are emitted separately from the general type-family matrix. Data comes from `corpus/reference/measurement/conversio-decimal/*.json`.
 
 | conversion | `rust` | `ts` | `go` | `faber` | `llvm-text` | `wasm-text` | `wasm` | `wgsl-text` | `sexp-struct` | `sexp` |
 |---|---|---|---|---|---|---|---|---|---|---|

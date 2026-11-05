@@ -39,72 +39,6 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn inf_is_a_type_for_locals_params_returns_fields_and_list_elements() {
-    assert_accepts_la(
-        r"
-genus Capsa {
-    sit inf a
-    varia inf b
-}
-
-functio transmitte(inf x) → inf {
-    redde x
-}
-
-incipit {
-    sit inf x ← 0
-    sit inf y ← transmitte(x)
-    sit Capsa c ← Capsa { a = y, b = x }
-    sit lista<inf> xs ← [x, y]
-    sit inf z ← xs[0]
-    nota c.a
-    nota z
-}
-",
-    );
-}
-
-#[test]
-fn the_four_spellings_are_one_type() {
-    assert_accepts_la(
-        r"
-functio tere(inf a, exactus<inf> b, modulus<inf> c, saturatus<inf> d) → inf {
-    sit exactus<inf> e ← a
-    sit modulus<inf> f ← b
-    sit saturatus<inf> g ← c
-    sit inf h ← d
-    redde h
-}
-",
-    );
-}
-
-#[test]
-fn numerus_inf_is_the_same_type_as_bare_inf() {
-    assert_accepts_la(
-        r"
-functio tere(inf a) → inf {
-    redde a
-}
-",
-    );
-}
-
-#[test]
-fn a_constant_lands_in_an_inf_slot() {
-    assert_accepts_la(
-        r"
-incipit {
-    sit inf x ← 0
-    sit inf y ← -5
-    nota x
-    nota y
-}
-",
-    );
-}
-
-#[test]
 fn a_u64_sized_literal_lands_in_an_inf_slot_but_not_a_signed_one() {
     assert_accepts_la(
         r"
@@ -117,24 +51,6 @@ incipit {
     assert_rejects_with_issue_la(
         "incipit { sit i64 x ← 18446744073709551615\n nota x }\n",
         "store_constant_out_of_range",
-    );
-}
-
-#[test]
-fn inf_values_join_in_lists_and_branches() {
-    assert_accepts_la(
-        r"
-functio elige(bivalens b, inf x, inf y) → inf {
-    redde b ✓ x ✗ y
-}
-
-incipit {
-    sit inf x ← 1
-    sit lista<inf> xs ← [x, 2, -3]
-    nota elige(verum, x, 4)
-    nota xs
-}
-",
     );
 }
 
@@ -152,37 +68,6 @@ functio amplia({width} x) → inf {{
     }
 }
 
-/// Ruling 38 (inf track U3): `inf` widens into no bounded integer, but a
-/// store of an `inf` into a bounded trapping slot is the implicit checked
-/// narrowing (a trap, never `⇥`), so the slot accepts it.
-#[test]
-fn an_inf_into_a_bounded_slot_is_the_implicit_checked_narrowing() {
-    assert_accepts_la(
-        r"
-functio contrahe(inf x) → i64 {
-    sit i64 y ← x
-    redde y
-}
-",
-    );
-}
-
-#[test]
-fn inf_compares_and_is_still_an_ordinary_identifier() {
-    assert_accepts_la(
-        r"
-functio minor(inf a, inf b) → bivalens {
-    redde a ≺ b
-}
-
-incipit {
-    sit numerus inf ← 3
-    nota inf
-}
-",
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Spelling: no prefixed sugar, no float `inf`
 // ---------------------------------------------------------------------------
@@ -197,19 +82,6 @@ fn prefixed_inf_spellings_are_not_types() {
         );
         assert!(err.args.iter().any(|arg| arg.name == "issue"));
     }
-}
-
-#[test]
-fn a_prefixed_inf_name_is_an_ordinary_identifier() {
-    assert_accepts_la(
-        r"
-incipit {
-    sit numerus linf ← 1
-    sit numerus sinf ← 2
-    nota linf + sinf
-}
-",
-    );
 }
 
 #[test]

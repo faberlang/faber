@@ -11,594 +11,618 @@ The grammar below is the identity rendering of the validated source. Normative d
 
 ```ebnf
 # [001] fab_file
-fab_file ::= frontmatter? program
+fab_file ::= frontmatter program file_section* | toml_section? file_section* faber_section file_section* | program file_section* | faber_test_section file_section* | toml_section? file_section* faber_section file_section* faber_test_section file_section* | toml_section? file_section* faber_test_section file_section* faber_section file_section* | frontmatter faber_test_section file_section* | program file_section* faber_test_section file_section* | faber_test_section file_section* faber_section file_section*
 # [002] frontmatter
 frontmatter ::= FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
-# [003] program
+# [003] toml_section
+toml_section ::= TOML_MARKER NEWLINE TOML_LINES
+# [004] faber_section
+faber_section ::= FABER_MARKER NEWLINE program
+# [005] faber_test_section
+faber_test_section ::= FABER_TEST_MARKER NEWLINE statement*
+# [006] file_section
+file_section ::= stream_section
+# [007] stream_section
+stream_section ::= STREAM_MARKER NEWLINE STREAM_LINES
+# [008] program
 program ::= regio_decl? statement*
-# [004] regio_decl
+# [009] regio_decl
 regio_decl ::= 'وحدة' IDENTIFIER
-# [005] statement
-statement ::= annotation* statement_core | ad_handler_decl | nondum_functio_decl
-# [006] ad_handler_decl
+# [010] statement
+statement ::= annotation* statement_core | kernel_decl | ad_handler_decl | nondum_functio_decl
+# [011] ad_handler_decl
 ad_handler_decl ::= annotation* ad_annotation annotation* functio_decl
-# [007] nondum_functio_decl
+# [012] nondum_functio_decl
 nondum_functio_decl ::= annotation* nondum_annotation annotation* 'دالة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [008] statement_core
+# [013] statement_core
 statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | reddet_stmt | tacebit_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
-# [009] binding_decl
+# [014] binding_decl
 binding_decl ::= fixum_decl | sit_decl | ref_decl | array_destruct | object_destruct | figendum_decl
-# [010] expr_stmt
+# [015] expr_stmt
 expr_stmt ::= expression
-# [011] block_stmt
+# [016] block_stmt
 block_stmt ::= '{' statement* '}'
-# [012] const_init
+# [017] const_init
 const_init ::= insere_expr | expression
-# [013] insere_expr
+# [018] insere_expr
 insere_expr ::= 'تضمين' STRING
-# [014] fixum_decl
+# [019] fixum_decl
 fixum_decl ::= ('ثابت' type_annotation IDENTIFIER '=' const_init) | ('متغير' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
-# [015] figendum_decl
+# [020] figendum_decl
 figendum_decl ::= ('انتظر_ثابت' | 'انتظر_متغير') type_annotation IDENTIFIER '←' expression
-# [016] sit_decl
+# [021] sit_decl
 sit_decl ::= 'ليكن' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
-# [017] ref_decl
+# [022] ref_decl
 ref_decl ::= 'عن' concrete_type IDENTIFIER '←' expression
-# [018] array_destruct
+# [023] array_destruct
 array_destruct ::= ('ليكن' | 'متغير') array_pattern '←' expression
-# [019] object_destruct
+# [024] object_destruct
 object_destruct ::= ('ليكن' | 'متغير') object_pattern '←' expression
-# [020] functio_decl
+# [025] functio_decl
 functio_decl ::= 'دالة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [021] param_list
+# [026] kernel_decl
+kernel_decl ::= annotation* 'نواة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
+# [027] kernel_mode
+kernel_mode ::= 'مسترخ' | 'غير_آمن' | 'جزء'
+# [028] param_list
 param_list ::= (parameter (',' parameter)*)?
-# [022] generic_params
+# [029] generic_params
 generic_params ::= '<' (type_param_list (',' size_param_list)? | size_param_list) '>'
-# [023] type_param_list
+# [030] type_param_list
 type_param_list ::= generic_param (',' generic_param)*
-# [024] size_param_list
+# [031] size_param_list
 size_param_list ::= size_param (',' size_param)*
-# [025] generic_param
+# [032] generic_param
 generic_param ::= IDENTIFIER generic_bound? generic_type_default?
-# [026] size_param
+# [033] size_param
 size_param ::= 'حجم' IDENTIFIER generic_size_default?
-# [027] generic_bound
+# [034] generic_bound
 generic_bound ::= 'حقق' contract_ref ('∩' contract_ref)*
-# [028] contract_ref
+# [035] contract_ref
 contract_ref ::= IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
-# [029] generic_type_default
+# [036] generic_type_default
 generic_type_default ::= '=' type_annotation
-# [030] generic_size_default
+# [037] generic_size_default
 generic_size_default ::= '=' NATURAL
-# [031] call_type_args
+# [038] call_type_args
 call_type_args ::= '<' call_type_arg (',' call_type_arg)* '>'
-# [032] call_type_arg
+# [039] call_type_arg
 call_type_arg ::= type_annotation | call_size_arg
-# [033] call_size_arg
+# [040] call_size_arg
 call_size_arg ::= NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
-# [034] dimension_tail
+# [041] dimension_tail
 dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-# [035] parameter
+# [042] parameter
 parameter ::= 'باقي'? 'محور'? type_annotation IDENTIFIER 'اختياري'? ('كـ' IDENTIFIER)? ('عوض' expression)?
-# [036] func_modifier
+# [043] func_modifier
 func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'خيارات' IDENTIFIER
-# [037] callable_posture
+# [044] callable_posture
 callable_posture ::= 'غيرمتزامن' | 'مولد' | 'مولد_غيرمتزامن'
-# [038] return_clause
+# [045] return_clause
 return_clause ::= '→' type_annotation
-# [039] alternate_exit_clause
+# [046] alternate_exit_clause
 alternate_exit_clause ::= '⇥' type_annotation
-# [040] ergo_joint
+# [047] ergo_joint
 ergo_joint ::= 'إذن'
-# [041] clausura_joint
+# [048] clausura_joint
 clausura_joint ::= '∴'
-# [042] clausura_expr
+# [049] clausura_expr
 clausura_expr ::= compact_clausura_expr | clausura_legacy_expr
-# [043] compact_clausura_expr
+# [050] compact_clausura_expr
 compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_block)
-# [044] clausura_signature
+# [051] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') return_clause? alternate_exit_clause?
-# [045] fac_block
+# [052] fac_block
 fac_block ::= 'افعل' fac_modifier? block_stmt cape_clause?
-# [046] clausura_legacy_expr
+# [053] clausura_legacy_expr
 clausura_legacy_expr ::= 'إغلاق' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
-# [047] clausura_params
+# [054] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
-# [048] clausura_param
+# [055] clausura_param
 clausura_param ::= type_annotation IDENTIFIER
-# [049] genus_decl
+# [056] genus_decl
 genus_decl ::= 'صنف' IDENTIFIER generic_params? ('حقق' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-# [050] genus_member
-genus_member ::= annotation* (genus_field_decl | functio_method_decl) | nondum_method_decl
-# [051] nondum_method_decl
+# [057] genus_member
+genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
+# [058] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* 'دالة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [052] genus_field_decl
+# [059] genus_field_decl
 genus_field_decl ::= (('ليكن' | 'متغير') type_annotation IDENTIFIER 'اختياري'? ('=' const_init)?) | genus_const_decl
-# [053] genus_const_decl
+# [060] genus_const_decl
 genus_const_decl ::= 'ثابت' type_annotation IDENTIFIER '=' const_init
-# [054] field_decl
+# [061] field_decl
 field_decl ::= (('ليكن' | 'متغير')? type_annotation IDENTIFIER 'اختياري'? ('=' const_init)?) | genus_const_decl
-# [055] functio_method_decl
+# [062] functio_method_decl
 functio_method_decl ::= 'دالة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [056] annotation
+# [063] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-# [057] annotation_name
+# [064] annotation_name
 annotation_name ::= ANNOTATION_NAME
-# [058] braced_annotation
+# [065] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
-# [059] annotation_field_list
+# [066] annotation_field_list
 annotation_field_list ::= annotation_field (',' annotation_field)*
-# [060] annotation_field
+# [067] annotation_field
 annotation_field ::= ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
-# [061] annotation_sugar
+# [068] annotation_sugar
 annotation_sugar ::= '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
-# [062] nucleum_annotation
+# [069] nucleum_annotation
 nucleum_annotation ::= nucleum_sugar | nucleum_braced
-# [063] nucleum_sugar
+# [070] nucleum_sugar
 nucleum_sugar ::= '@' 'نواة' nucleum_modifier? NEWLINE
-# [064] nucleum_braced
+# [071] nucleum_braced
 nucleum_braced ::= '@' 'نواة' '{' nucleum_field_list? '}'
-# [065] nucleum_modifier
+# [072] nucleum_modifier
 nucleum_modifier ::= 'جزء' | nucleum_tier
-# [066] nucleum_tier
+# [073] nucleum_tier
 nucleum_tier ::= 'مسترخ' | 'غير_آمن'
-# [067] nucleum_field_list
+# [074] nucleum_field_list
 nucleum_field_list ::= nucleum_field (',' nucleum_field)*
-# [068] nucleum_field
+# [075] nucleum_field
 nucleum_field ::= 'جزء' '=' ('صواب' | 'خطأ')
-# [069] radix_annotation
+# [076] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [070] radix_directive
+# [077] radix_directive
 radix_directive ::= 'مسار' STRING | 'backward' STRING | 'contract' STRING | 'نمط' IDENTIFIER 'في' concrete_type+
-# [071] ad_annotation
+# [078] ad_annotation
 ad_annotation ::= '@' 'اتصل' ASCII_STRING NEWLINE
-# [072] nondum_annotation
+# [079] nondum_annotation
 nondum_annotation ::= '@' 'غير_مستقر' NON_NEWLINE_TOKEN* NEWLINE | '@' 'غير_مستقر' '{' annotation_field_list? '}'
-# [073] implendum_decl
+# [080] implendum_decl
 implendum_decl ::= 'عقد' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [074] implendum_method_decl
+# [081] implendum_method_decl
 implendum_method_decl ::= annotation* 'دالة' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [075] typus_decl
+# [082] typus_decl
 typus_decl ::= 'نمط' IDENTIFIER generic_params? '=' type_annotation
-# [076] ordo_decl
+# [083] ordo_decl
 ordo_decl ::= 'ترتيب' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [077] enum_member
+# [084] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [078] discretio_decl
+# [085] discretio_decl
 discretio_decl ::= 'تمايز' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [079] union_fields
+# [086] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [080] union_member
+# [087] union_member
 union_member ::= annotation* field_decl
-# [081] variant
+# [088] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [082] variant_fields
+# [089] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [083] schema_decl
+# [090] schema_decl
 schema_decl ::= 'مخطط' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [084] schema_column
+# [091] schema_column
 schema_column ::= 'عمود' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [085] importa_decl
+# [092] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [086] importa_record
+# [093] importa_record
 importa_record ::= 'استورد' '{' import_field_list '}'
-# [087] import_field_list
+# [094] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [088] import_field
+# [095] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [089] ex_field
+# [096] ex_field
 ex_field ::= 'من' '=' STRING
-# [090] visibilitas_field
+# [097] visibilitas_field
 visibilitas_field ::= 'الظهور' '=' publica
-# [091] nomen_field
+# [098] nomen_field
 nomen_field ::= 'اسم' '=' IDENTIFIER
-# [092] ut_field
+# [099] ut_field
 ut_field ::= 'كـ' '=' IDENTIFIER
-# [093] omnia_field
+# [100] omnia_field
 omnia_field ::= 'الكل' '=' IDENTIFIER
-# [094] importa_sugar
+# [101] importa_sugar
 importa_sugar ::= 'استورد' ('من' | import_target) STRING publica? (named_import | wildcard_import | selective_import)?
-# [095] import_target
+# [102] import_target
 import_target ::= IDENTIFIER
-# [096] publica
+# [103] publica
 publica ::= 'عام'
-# [097] named_import
+# [104] named_import
 named_import ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [098] wildcard_import
+# [105] wildcard_import
 wildcard_import ::= '*' 'كـ' IDENTIFIER
-# [099] selective_import
+# [106] selective_import
 selective_import ::= 'ثابت' import_value_binding (',' import_value_binding)*
-# [100] import_value_binding
+# [107] import_value_binding
 import_value_binding ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [101] type_annotation
+# [108] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [102] concrete_type
+# [109] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [103] union_hole_type
+# [110] union_hole_type
 union_hole_type ::= ('عن' | 'متغير' | 'ملك' | 'نسخة')? '∪'
-# [104] intersection_type
+# [111] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [105] owned_type
+# [112] owned_type
 owned_type ::= ('عن' | 'متغير' | 'ملك' | 'نسخة')? base_type
-# [106] base_type
+# [113] base_type
 base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [107] failable_promissum_type
+# [114] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [108] ratio_type
+# [115] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [109] hole_type
+# [116] hole_type
 hole_type ::= '_'
-# [110] qualified_type
+# [117] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [111] type_head
+# [118] type_head
 type_head ::= IDENTIFIER | 'حلقة'
-# [112] type_arguments
+# [119] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [113] type_argument
+# [120] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | '[' figura_list? ']'
-# [114] labeled_type_argument
+# [121] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [115] range_argument
+# [122] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [116] sized_range_argument
+# [123] sized_range_argument
 sized_range_argument ::= 'حجم' range_argument
-# [117] range_glyph
+# [124] range_glyph
 range_glyph ::= '‥' | '…'
-# [118] range_bound
+# [125] range_bound
 range_bound ::= '-'? NATURAL | '-'? '∞' | 'حجم'? IDENTIFIER
-# [119] width_type_sugar
+# [126] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [120] shape_suffix
+# [127] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [121] figura
+# [128] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [122] spelled_lift
+# [129] spelled_lift
 spelled_lift ::= 'حجم' lift_extent
-# [123] lift_extent
+# [130] lift_extent
 lift_extent ::= NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [124] figura_product
+# [131] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [125] figura_primary
+# [132] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [126] figura_list
+# [133] figura_list
 figura_list ::= figura (',' figura)*
-# [127] function_type
+# [134] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
-# [128] type_list
+# [135] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [129] si_stmt
+# [136] si_stmt
 si_stmt ::= 'إذا' si_tail
-# [130] si_tail
+# [137] si_tail
 si_tail ::= expression arm ('وإلاإذا' si_tail | secus_clause)?
-# [131] secus_clause
+# [138] secus_clause
 secus_clause ::= 'وإلا' else_arm
-# [132] arm
+# [139] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [133] else_arm
+# [140] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [134] dum_stmt
+# [141] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
-# [135] itera_stmt
+# [142] itera_stmt
 itera_stmt ::= 'كرر' (itera_clause ((',' | 'و') itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
-# [136] itera_clause
+# [143] itera_clause
 itera_clause ::= ('من' | 'نطاق') expression
-# [137] itera_binding
+# [144] itera_binding
 itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
-# [138] apud_clause
+# [145] apud_clause
 apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [139] elige_stmt
+# [146] elige_stmt
 elige_stmt ::= 'اختر' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [140] casu_elige_clause
+# [147] casu_elige_clause
 casu_elige_clause ::= 'حالة' expression (block_stmt | ergo_joint statement)
-# [141] ceterum_clause
+# [148] ceterum_clause
 ceterum_clause ::= 'افتراضي' (block_stmt | ergo_joint statement)
-# [142] discerne_stmt
+# [149] discerne_stmt
 discerne_stmt ::= 'طابق' 'الكل'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [143] discriminants
+# [150] discriminants
 discriminants ::= subject_path ('و' subject_path)*
-# [144] subject_path
+# [151] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [145] casu_variant_clause
+# [152] casu_variant_clause
 casu_variant_clause ::= 'حالة' patterns (block_stmt | ergo_joint statement)
-# [146] patterns
+# [153] patterns
 patterns ::= pattern ('و' pattern)*
-# [147] pattern
+# [154] pattern
 pattern ::= pattern_atom ('أو' pattern_atom)*
-# [148] pattern_atom
+# [155] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [149] negated_number
+# [156] negated_number
 negated_number ::= '-' NUMBER
-# [150] type_pattern
+# [157] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [151] ut_pattern
+# [158] ut_pattern
 ut_pattern ::= ('كـ' IDENTIFIER) | (('ليكن' | 'متغير') pattern_binding (',' pattern_binding)*)
-# [152] pattern_binding
+# [159] pattern_binding
 pattern_binding ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [153] custodi_stmt
+# [160] custodi_stmt
 custodi_stmt ::= 'احرس' '{' si_guard_clause+ '}'
-# [154] si_guard_clause
+# [161] si_guard_clause
 si_guard_clause ::= 'إذا' expression (block_stmt | ergo_joint statement)
-# [155] ex_stmt
+# [162] ex_stmt
 ex_stmt ::= 'من' expression ('ليكن' | 'متغير') extract_fields
-# [156] extract_fields
+# [163] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [157] extract_field
+# [164] extract_field
 extract_field ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [158] ceteri_field
+# [165] ceteri_field
 ceteri_field ::= 'باقي' IDENTIFIER
-# [159] redde_stmt
+# [166] redde_stmt
 redde_stmt ::= 'أعد' ('خيط' expression? | expression?)
-# [160] reddet_stmt
+# [167] reddet_stmt
 reddet_stmt ::= 'أعد_منتظرا' expression
-# [161] tacebit_stmt
+# [168] tacebit_stmt
 tacebit_stmt ::= 'انتظر' expression
-# [162] cede_stmt
+# [169] cede_stmt
 cede_stmt ::= 'سلم' expression
-# [163] rumpe_stmt
+# [170] rumpe_stmt
 rumpe_stmt ::= 'اكسر'
-# [164] perge_stmt
+# [171] perge_stmt
 perge_stmt ::= 'تابع'
-# [165] tacet_stmt
+# [172] tacet_stmt
 tacet_stmt ::= 'صمت'
-# [166] iace_stmt
+# [173] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [167] iace_expr
+# [174] iace_expr
 iace_expr ::= ('ارم' | 'انهر') expression
-# [168] iace_guarded_expr
+# [175] iace_guarded_expr
 iace_guarded_expr ::= ('ارم' | 'انهر') expression NO_NEWLINE 'إذا' expression
-# [169] cape_clause
+# [176] cape_clause
 cape_clause ::= 'التقط' IDENTIFIER block_stmt
-# [170] adfirma_stmt
+# [177] adfirma_stmt
 adfirma_stmt ::= 'أكد' expression ('انهر' expression)?
-# [171] requirit_stmt
+# [178] requirit_stmt
 requirit_stmt ::= 'يتطلب' expression 'ارم' expression
-# [172] reice_stmt
+# [179] reice_stmt
 reice_stmt ::= 'ارفض' expression 'ارم' expression
-# [173] expression
+# [180] expression
 expression ::= assignment
-# [174] transfer
+# [181] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [175] sink_into
+# [182] sink_into
 sink_into ::= transfer ('⇜' ternary)?
-# [176] value_marker
+# [183] value_marker
 value_marker ::= 'ملك' | 'نسخة'
-# [177] assignment
+# [184] assignment
 assignment ::= sink_into ('←' 'نسخة'? assignment | '↤' assignment via_clause? inline_default?)?
-# [178] inc_dec_stmt
+# [185] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [179] place
+# [186] place
 place ::= call_expr
-# [180] ternary
+# [187] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [181] aut_expr
+# [188] aut_expr
 aut_expr ::= et_expr (('أو') et_expr)*
-# [182] et_expr
+# [189] et_expr
 et_expr ::= equality (('و') equality)*
-# [183] equality
+# [190] equality
 equality ::= comparison equality_tail*
-# [184] equality_tail
+# [191] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('هو' | 'ليس' 'هو') type_annotation
-# [185] comparison
+# [192] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [186] format_expr
+# [193] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [187] bitwise_or_expr
+# [194] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [188] bitwise_xor_expr
+# [195] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [189] bitwise_and_expr
+# [196] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [190] shift_expr
+# [197] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [191] range_expr
+# [198] range_expr
 range_expr ::= additive_expr range_tail?
-# [192] range_tail
+# [199] range_tail
 range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') additive_expr ('كل' additive_expr)?
-# [193] additive_expr
+# [200] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [194] multiplicative_expr
+# [201] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [195] vel_expr
+# [202] vel_expr
 vel_expr ::= unary_expr ('عوض' vel_rhs)*
-# [196] vel_rhs
+# [203] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [197] vel_range_tail
+# [204] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [198] unary_expr
+# [205] unary_expr
 unary_expr ::= ('-' | '¬' | 'ليس' | '√' | '∛' | '∜') unary_expr | rounding_expr | finge_expr | cast_expr
-# [199] rounding_expr
+# [206] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [200] gradient_expr
+# [207] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [201] gradient_selection
+# [208] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [202] gradient_place
+# [209] gradient_place
 gradient_place ::= expression
-# [203] cast_expr
+# [210] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [204] conversio_expr
+# [211] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [205] interval_target
+# [212] interval_target
 interval_target ::= range_expr
-# [206] via_clause
+# [213] via_clause
 via_clause ::= 'عبر' IDENTIFIER
-# [207] inline_default
+# [214] inline_default
 inline_default ::= '⊥' unary_expr
-# [208] call_expr
+# [215] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [209] call_suffix
+# [216] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [210] member_suffix
+# [217] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [211] transpose_suffix
+# [218] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [212] optional_suffix
+# [219] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [213] non_null_suffix
+# [220] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [214] argument_list
+# [221] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [215] argument
+# [222] argument
 argument ::= template_argument | (call_marker | 'محور')? 'انشر'? expression
-# [216] call_marker
+# [223] call_marker
 call_marker ::= 'عن' | 'متغير' | 'ملك' | 'نسخة'
-# [217] template_argument
+# [224] template_argument
 template_argument ::= 'انشر'? IDENTIFIER ':' expression
-# [218] literal
+# [225] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'صواب' | 'خطأ' | 'غائب' | '∞' | 'nan'
-# [219] regex_literal
+# [226] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [220] primary
+# [227] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ذات' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [221] ad_expr
+# [228] ad_expr
 ad_expr ::= 'اتصل' ASCII_STRING ad_opener?
-# [222] ad_opener
+# [229] ad_opener
 ad_opener ::= '(' expression ')'
-# [223] array_literal
+# [230] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [224] array_element_list
+# [231] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [225] array_element
+# [232] array_element
 array_element ::= argument | '_'
-# [226] iuncta_expr
+# [233] iuncta_expr
 iuncta_expr ::= 'توبل' type_arguments '[' argument_list? ']'
-# [227] json_literal
+# [234] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [228] json_member
+# [235] json_member
 json_member ::= STRING ':' json_value
-# [229] typed_constructor
+# [236] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [230] field_list
+# [237] field_list
 field_list ::= field_init (',' field_init)*
-# [231] field_init
+# [238] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [232] field_key
+# [239] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [233] construction_source
+# [240] construction_source
 construction_source ::= 'من' call_expr
-# [234] json_value
+# [241] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [235] json_object
+# [242] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [236] json_array
+# [243] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [237] json_string
+# [244] json_string
 json_string ::= STRING
-# [238] json_number
+# [245] json_number
 json_number ::= NUMBER
-# [239] finge_expr
+# [246] finge_expr
 finge_expr ::= 'أنشئ' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [240] qualified_ident
+# [247] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [241] praefixum_expr
+# [248] praefixum_expr
 praefixum_expr ::= 'بادئة' block_stmt
-# [242] scriptum_expr
+# [249] scriptum_expr
 scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
-# [243] lege_expr
+# [250] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
-# [244] reducta_expr
+# [251] reducta_expr
 reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
-# [245] reducta_op
+# [252] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
-# [246] reducta_group
+# [253] reducta_group
 reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
-# [247] group_key
+# [254] group_key
 group_key ::= unary_expr
-# [248] reducta_body
+# [255] reducta_body
 reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [249] reducta_identity
+# [256] reducta_identity
 reducta_identity ::= 'عوض' expression
-# [250] scan_expr
+# [257] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
-# [251] scan_op
+# [258] scan_op
 scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
-# [252] scan_group
+# [259] scan_group
 scan_group ::= 'حسب' expression
-# [253] scan_order_clause
+# [260] scan_order_clause
 scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
-# [254] sort_expr
+# [261] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
-# [255] sort_direction
+# [262] sort_direction
 sort_direction ::= 'تصاعدي' | 'تنازلي'
-# [256] sort_body
+# [263] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [257] filum_clause
+# [264] filum_clause
 filum_clause ::= 'خيط' IDENTIFIER
-# [258] capta_expr
+# [265] capta_expr
 capta_expr ::= 'فخ' block_stmt
-# [259] object_pattern
+# [266] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [260] pattern_property
+# [267] pattern_property
 pattern_property ::= 'باقي'? IDENTIFIER ('كـ' IDENTIFIER)?
-# [261] array_pattern
+# [268] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [262] array_pattern_element
+# [269] array_pattern_element
 array_pattern_element ::= '_' | 'باقي'? IDENTIFIER
-# [263] nota_stmt
+# [270] nota_stmt
 nota_stmt ::= ('اعرض' | 'شاهد' | 'نبه' | 'اكتب') expression (',' expression)*
-# [264] entry_header
+# [271] entry_header
 entry_header ::= ('وسائط' IDENTIFIER)? ('مخرج' expression)?
-# [265] incipit_stmt
+# [272] incipit_stmt
 incipit_stmt ::= 'بداية' entry_header block_stmt
-# [266] incipiet_stmt
+# [273] incipiet_stmt
 incipiet_stmt ::= 'استهلال' entry_header block_stmt
-# [267] probandum_decl
+# [274] probandum_decl
 probandum_decl ::= 'مختبر' STRING proba_modifier* '{' probandum_body '}'
-# [268] probandum_body
+# [275] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [269] proba_stmt
+# [276] proba_stmt
 proba_stmt ::= 'اختبر' STRING proba_modifier* block_stmt
-# [270] proba_modifier
+# [277] proba_modifier
 proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' STRING | 'فقط' | 'وسم' STRING | 'زمني' NATURAL | 'قس' | 'معاد' NATURAL | 'هش' NATURAL | 'حصري' STRING
-# [271] praepara_block
+# [278] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? block_stmt
-# [272] fac_stmt
+# [279] fac_stmt
 fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
-# [273] fac_modifier
+# [280] fac_modifier
 fac_modifier ::= 'الكل' | 'جهاز' | 'مؤهل'
-# [274] IDENTIFIER
+# [281] IDENTIFIER
 IDENTIFIER ::=
-# [275] NUMBER
+# [282] NUMBER
 NUMBER ::=
-# [276] NATURAL
+# [283] NATURAL
 NATURAL ::=
-# [277] STRING
+# [284] STRING
 STRING ::=
-# [278] ASCII_STRING
+# [285] ASCII_STRING
 ASCII_STRING ::=
-# [279] BACKTICK_STRING
+# [286] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [280] OCTETI_STRING
+# [287] OCTETI_STRING
 OCTETI_STRING ::=
-# [281] REGEX_TYPE_WORD
+# [288] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [282] REGEX_BODY
+# [289] REGEX_BODY
 REGEX_BODY ::=
-# [283] NEWLINE
+# [290] NEWLINE
 NEWLINE ::=
-# [284] WIDTH_MARKER
+# [291] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [285] LISTA_WIDTH_SUGAR
+# [292] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [286] TENSOR_WIDTH_SUGAR
+# [293] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [287] SPARSA_WIDTH_SUGAR
+# [294] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [288] VECTOR_WIDTH_SUGAR
+# [295] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [289] MATRIX_WIDTH_SUGAR
+# [296] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [290] FRONTMATTER_DELIMITER
+# [297] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [291] TOML_LINES
+# [298] TOML_LINES
 TOML_LINES ::=
-# [292] ANNOTATION_NAME
+# [299] TOML_MARKER
+TOML_MARKER ::=
+# [300] FABER_MARKER
+FABER_MARKER ::=
+# [301] FABER_TEST_MARKER
+FABER_TEST_MARKER ::=
+# [302] STREAM_MARKER
+STREAM_MARKER ::=
+# [303] STREAM_LINES
+STREAM_LINES ::=
+# [304] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [293] ANNOTATION_FIELD_NAME
+# [305] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [294] NON_NEWLINE_TOKEN
+# [306] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [295] NO_NEWLINE
+# [307] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -624,12 +648,22 @@ NO_NEWLINE ::=
 | [`MATRIX_WIDTH_SUGAR`](#matrix-width-sugar) | `#matrix-width-sugar` | capture-pending |
 | [`FRONTMATTER_DELIMITER`](#frontmatter-delimiter) | `#frontmatter-delimiter` | capture-pending |
 | [`TOML_LINES`](#toml-lines) | `#toml-lines` | capture-pending |
+| [`TOML_MARKER`](#toml-marker) | `#toml-marker` | capture-pending |
+| [`FABER_MARKER`](#faber-marker) | `#faber-marker` | capture-pending |
+| [`FABER_TEST_MARKER`](#faber-test-marker) | `#faber-test-marker` | capture-pending |
+| [`STREAM_MARKER`](#stream-marker) | `#stream-marker` | capture-pending |
+| [`STREAM_LINES`](#stream-lines) | `#stream-lines` | capture-pending |
 | [`ANNOTATION_NAME`](#annotation-name) | `#annotation-name` | capture-pending |
 | [`ANNOTATION_FIELD_NAME`](#annotation-field-name) | `#annotation-field-name` | capture-pending |
 | [`NON_NEWLINE_TOKEN`](#non-newline-token) | `#ليس-newline-token` | capture-pending |
 | [`NO_NEWLINE`](#no-newline) | `#no-newline` | capture-pending |
 | [`fab_file`](#fab-file) | `#fab-file` | live |
 | [`frontmatter`](#frontmatter) | `#frontmatter` | live |
+| [`toml_section`](#toml-section) | `#toml-section` | live |
+| [`faber_section`](#faber-section) | `#faber-section` | live |
+| [`faber_test_section`](#faber-test-section) | `#faber-test-section` | live |
+| [`file_section`](#file-section) | `#file-section` | live |
+| [`stream_section`](#stream-section) | `#stream-section` | live |
 | [`program`](#program) | `#program` | live |
 | [`regio_decl`](#regio-decl) | `#وحدة-decl` | live |
 | [`statement`](#statement) | `#statement` | live |
@@ -648,6 +682,8 @@ NO_NEWLINE ::=
 | [`array_destruct`](#array-destruct) | `#array-destruct` | live |
 | [`object_destruct`](#object-destruct) | `#object-destruct` | live |
 | [`functio_decl`](#functio-decl) | `#دالة-decl` | live |
+| [`kernel_decl`](#kernel-decl) | `#kernel-decl` | live |
+| [`kernel_mode`](#kernel-mode) | `#kernel-mode` | live |
 | [`param_list`](#param-list) | `#param-list` | live |
 | [`generic_params`](#generic-params) | `#generic-params` | live |
 | [`type_param_list`](#type-param-list) | `#type-param-list` | live |
@@ -925,8 +961,13 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `SPARSA_WIDTH_SUGAR` | `capture-pending` | parser type-position s + WIDTH_MARKER; not a lexer token |
 | `VECTOR_WIDTH_SUGAR` | `capture-pending` | parser type-position v + WIDTH_MARKER; not a lexer token |
 | `MATRIX_WIDTH_SUGAR` | `capture-pending` | parser type-position m + WIDTH_MARKER; not a lexer token |
-| `FRONTMATTER_DELIMITER` | `capture-pending` | driver peels a line whose trimmed content is exactly +++ before lexing |
-| `TOML_LINES` | `capture-pending` | driver; TOML body between FRONTMATTER_DELIMITER lines |
+| `FRONTMATTER_DELIMITER` | `capture-pending` | driver peels a whole line that is exactly +++ before lexing (the legacy header pair) |
+| `TOML_LINES` | `capture-pending` | driver; TOML body between FRONTMATTER_DELIMITER lines, or of a +++ toml section |
+| `TOML_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ toml`, on line 1 only, before lexing |
+| `FABER_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ faber` before lexing |
+| `FABER_TEST_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ faber test` before lexing; `test` is reserved on faber sections beside the reserved stream names stdin/stdout/stderr. The test section is compiled and run only by `faber test`; a file whose only Faber section is the tests is a test-only file (its first marker line declares what the file is), which nothing imports and `faber run`/`faber build` refuse or skip |
+| `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; any other line starting with +++ is an error |
+| `STREAM_LINES` | `capture-pending` | driver; raw lines of a stream section, up to the next marker line or end of file |
 | `ANNOTATION_NAME` | `capture-pending` | parser; identifier spelling after @, including keyword spellings |
 | `ANNOTATION_FIELD_NAME` | `capture-pending` | parser; identifier spelling in annotation field position |
 | `NON_NEWLINE_TOKEN` | `capture-pending` | parser; one ordinary token other than TokenKind::Newline |
@@ -988,7 +1029,7 @@ productions. It is not a second keyword authority.
 | Async | `مولد` | sync stream posture |
 | Declarations | `ثابت` | immutable binding |
 | Testing | `هش` | flaky |
-| Annotation | `جزء` | nucleum fragment |
+| Kernel | `جزء` | kernel composition-helper mode |
 | Declarations | `دالة` | function |
 | Testing | `مستقبلي` | future |
 | Declarations | `صنف` | class |
@@ -1003,11 +1044,11 @@ productions. It is not a second keyword authority.
 | Declarations | `استهلال` | async entrypoint |
 | Declarations | `بداية` | entrypoint |
 | Comptime | `تضمين` | build-time file embed |
-| Annotation | `غير_آمن` | kernel tier `@ نواة غير_آمن` (en `unsafe`); contextual |
+| Kernel | `غير_آمن` | kernel tier after the signature (en `unsafe`); contextual |
 | Control | `كرر` | for |
 | Objects | `توبل` | tuple type/constructor |
 | Annotation | `مسار` | `@ radix` compiler-lane directive |
-| Annotation | `مسترخ` | kernel tier `@ نواة مسترخ` (en `relaxed`); contextual |
+| Kernel | `مسترخ` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `اقرأ` | read |
 | Builtin | `سطرا` | line |
 | Control | `جهاز` | device region modifier after `افعل` (en `device`); contextual |
@@ -1023,7 +1064,7 @@ productions. It is not a second keyword authority.
 | Annotation | `غير_مستقر` | availability marker `@ غير_مستقر` (en `@ unstable`) |
 | Literals | `nan` | named NaN literal (`nan` outside the Latin pack) |
 | Diagnostics | `اعرض` | note |
-| Annotation | `نواة` | kernel annotation |
+| Kernel | `نواة` | kernel declaration head; legacy annotation also accepted |
 | JSON | `null` | JSON null |
 | Literals | `غائب` | null |
 | Expression | `العدّ` | count reduction operator (en `count`) |
@@ -1106,7 +1147,7 @@ grammar and spec-commentary surface for the public language; the compiler
 [the documentation site](https://faberlang.dev/en-US/reference/grammar.html).
 
 Documentation contract: runnable language reference programs live in the
-language corpus, [`corpus/`](../corpus/), with optional `+++` frontmatter
+language corpus, [`corpus/`](../corpus/), with an optional `+++` header
 (`term`, `syntax`, `related`, …). `faber explain` loads the exempla reference
 pack from disk. Prefer the language corpus + EBNF for new reference work.
 
@@ -1114,8 +1155,8 @@ pack from disk. Prefer the language corpus + EBNF for new reference work.
 
 ## Program Structure
 
-Faber source files are raw text peeled by the driver before lexing. Optional TOML
-frontmatter is not part of the token grammar. Within Faber syntax, spaces,
+Faber source files are raw text peeled by the driver before lexing. File
+sections and their TOML header are not part of the token grammar. Within Faber syntax, spaces,
 tabs, and newlines are trivia unless a production explicitly names `NEWLINE`.
 Canonical forms are safe to compress onto one line. Any line-sensitive syntax is
 explicitly sugar; a compressor must expand it when a lossless canonical mapping
@@ -1123,29 +1164,133 @@ exists, and otherwise preserve its boundary or reject compression. Line comments
 remain line-oriented trivia and must be removed or relocated safely by a compressor.
 
 
-Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a line whose
-trimmed content is exactly `+++`; `TOML_LINES` is the possibly empty sequence of
-complete TOML lines before the closing delimiter. `NON_NEWLINE_TOKEN` means one
+Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a whole line
+that is exactly `+++`; `TOML_LINES` is the possibly empty sequence of complete
+TOML lines before the next marker line. `TOML_MARKER`, `FABER_MARKER` and
+`STREAM_MARKER` are the whole lines `+++ toml`, `+++ faber` and
+`+++ <format> <stream> [sha256:<hex>]`; `STREAM_LINES` is the raw text of a stream section.
+`NON_NEWLINE_TOKEN` means one
 ordinary source token other than a newline. `ANNOTATION_NAME` and
 `ANNOTATION_FIELD_NAME` are identifier spellings in annotation-owned contexts;
 they include spellings that are keywords in other contexts. `NO_NEWLINE` is a
 zero-width constraint requiring adjacent grammar parts to remain on the same
 logical line.
 
-### File frontmatter (`+++`)
+### File sections (`+++`)
 
-When present, frontmatter must open on **line 1** with exactly `+++`. A later line
-that trims to exactly `+++` ends the block. Bytes after the closing delimiter are
-the Faber `program`. An empty body (whitespace only) is a valid empty program.
+A source file may label parts of itself with section markers. A marker is a
+whole line `+++ <format> [<name>] [hash]`, with single spaces between the words.
+The markers are:
 
-Frontmatter is parsed as a generic TOML document in the compiler driver — not
+| Marker | Section |
+| --- | --- |
+| `+++ toml` | the TOML header; only on line 1 |
+| `+++ faber` | the program |
+| `+++ <format> stdin` | input fed to the program by test tooling |
+| `+++ <format> stdout` | expected standard output |
+| `+++ <format> stderr` | expected standard error |
+
+A stream section's format says how its payload is written and compared:
+
+| Format | Payload | Compared |
+| --- | --- | --- |
+| `text` | text | under the whitespace rule below |
+| `json` | one JSON document | by value: key order and whitespace ignored, arrays in order, numbers by exact decimal value |
+| `jsonl` | one JSON document per line | line by line by value; blank lines ignored |
+| `base64` | standard Base64, hard-wrapped like email (76 characters) | as exact bytes |
+
+A `base64` marker ends with the SHA-256 digest of the decoded bytes,
+`+++ base64 stdout sha256:<64 lowercase hex>`. The compiler checks it; the
+error for a missing or wrong digest prints the right one, and the formatter
+never recomputes it. A `base64` section over 64 KiB decoded, or with lines wider
+than 76 characters, draws a warning: embedded payloads are for test cases, not
+an embedded file system. `base64` is how a test checks exact bytes, such as
+trailing spaces or a missing final newline, which the text rule ignores.
+
+Every marker opens a section. There are no closers: a section runs to the next
+marker line or the end of the file. Each section, and each stream whatever its
+format, appears at most once, and the
+order is free, except that the header is always on line 1. Any other line that
+starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
+multi-line string still splits the file, so build such a line with a template
+hole or a helper.
+
+Where the program is:
+
+- **No markers at all:** the whole file is the program. Most files never use a
+  marker.
+- **A file that starts with code:** everything before the first marker is the
+  program, and sections may follow it.
+- **Once a marker has appeared,** the program needs its own `+++ faber` line.
+  `+++ faber` is also allowed on line 1, as an explicit start of the program.
+- Markers with no program, and an empty program section, are errors.
+
+The legacy header is permanent. A bare `+++` on line 1 opens a TOML header, and
+the next bare `+++` ends it and starts the program: exactly `+++ toml` …
+`+++ faber`. Sections may follow the program. A bare `+++` anywhere else is an
+error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
+`+++`. The formatter keeps whichever header form it finds.
+
+`check`, `run`, `build` and `emit` compile only the program section and ignore
+the others; programs cannot read any section. Diagnostics point at lines of the
+original file. `format` rewrites only the program section and keeps every
+other section's bytes, and the order of the sections, unchanged. Structural
+errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
+`unknown_section_format`, `unknown_section_name`, `duplicate_section`,
+`toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
+`toml_closed_by_bare_marker`, `missing_faber_section`, `empty_faber_section`,
+`unterminated_legacy_header`, `byte_order_mark`, `base64_hash_missing`,
+`base64_hash_mismatch`, `invalid_base64`); `base64_section_over_cap` and
+`base64_line_too_long` are `PARSE052` warnings.
+
+The header is parsed as a generic TOML document in the compiler driver — not
 parsed as Faber statements. Authors may attach arbitrary metadata keys; tooling
 reads known keys such as `group`, `sectio`, and `[probanda]` via accessors.
 `faber` package tooling consumes those package keys. Package authority for
 `[package]`, `[paths]`, and `[build]` remains `faber.toml`; conflicting
-frontmatter values are rejected in package mode.
+header values are rejected in package mode.
 
-Example:
+`faber corpus` feeds a stdin section to the program, then closes stdin, and
+compares stdout and stderr sections with the program's output by their format.
+Output that is not valid JSON against a `json` or `jsonl` section is its own
+failure. For `text`, both sides of a comparison are normalized the same way:
+line endings read as LF;
+trailing spaces and tabs at the end of a line, blank lines at the start or end
+of the section, and the final newline are ignored. Indentation, spacing inside a
+line, blank lines in the middle of a section and every other character are
+compared exactly. A `text`, `json` or `jsonl` stdin is fed in that normalized
+form, with a final newline; a `base64` stdin is fed byte for byte.
+Expectations come only from a file's sections; a stream with no section is not
+checked.
+
+Example, in spec order: input, expected output, then the program.
+
+```fab
++++ toml
+locale = "en"
+
++++ text stdin
+10
+32
+
++++ text stdout
+total 42
+
++++ faber
+main {
+    mut int total ← 0
+    while true {
+        let string ∪ none next ← line
+        if next ≡ null {
+            break
+        }
+        total ← total + ((next coalesce "") ↦ int)
+    }
+    print "total §"(total)
+}
+```
+
+The legacy form, code first:
 
 ```fab
 +++
@@ -1154,10 +1299,12 @@ sectio = "smoke"
 +++
 
 incipit {}
+
++++ text stdout
 ```
 
-Line-start `§` file directives were removed. Put file metadata in `+++`
-frontmatter instead. Inside quoted strings, `§` remains the string-template hole
+Line-start `§` file directives were removed. Put file metadata in the `+++`
+header instead. Inside quoted strings, `§` remains the string-template hole
 (see **Call and Member Access** below).
 
 ### Comma separator law
@@ -1378,16 +1525,70 @@ construction literal (`Genus { field = value }`).
 
 - **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } من source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `من` must start on the closing `}`'s line — a line-leading `من` is instead the extraction statement (`من p ليكن x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `من`); the source must be the same genus type as the constructor. `انشر` was removed from construction literals (D15.4); it stays for lists and calls.
 
+### Kernel declarations
+
+The canonical kernel declaration uses the `نواة` head (en `kernel`), not
+`دالة` (operator ruling 2026-10-30):
+
+`نواة name<T>(T value) مسترخ → T { أعد value }`
+
+`kernel_decl` takes the ordinary function name, generic parameters and parameter
+list, then function modifiers, at most one `kernel_mode`, the optional `→`
+return and `⇥` error clauses, and a required body. The mode is `مسترخ`, `غير_آمن`
+or `جزء` (en `relaxed`, `unsafe`, `جزء`); omission selects the default
+tier. For example, `نواة helper<T>(T value) جزء → T { أعد value }` is a
+composition helper, not a dispatch entry and not the graphics `@ جزء`
+stage. A fragment takes the tier of the entry that composes it; it does not
+also declare a tier.
+
+The head reuses the existing `نواة` keyword identity in every reader locale.
+It is claimed contextually only before a declaration-name/header shape:
+ordinary identifier uses and `نواة(...)` calls are not reserved. Visibility,
+`@ radix` and other annotations still stack before the head. `@ conversio`
+(en `@ conversion`) must accept that head or refuse it by name. There is no
+post-signature `دالة name(...) نواة` form. The keyword and legacy heads
+describe the same function internally, with the existing kernel flag,
+fragment/tier, parameter syntax, lowering and target contracts; this adds no
+HIR family, launch form or capability.
+
+**Accepted legacy form:** `@ نواة` followed by `دالة` (en `@ kernel fn`),
+including its tier and fragment forms, remains accepted. Ordinary formatting
+preserves the chosen head; only an explicit format/convert normalization may
+rewrite the annotation form to the keyword head. A declaration carrying both
+the kernel annotation and the keyword head is a named error, never a silent
+merge.
+
+A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28,
+`docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+`نواة name(...) { ... }` is the default tier.
+`نواة name(...) مسترخ { ... }` (en `kernel name(...) relaxed { ... }`) adds
+approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float
+reassociation. `نواة name(...) غير_آمن { ... }` (en
+`kernel name(...) unsafe { ... }`) includes `مسترخ` and also drops the index
+checks the compiler cannot prove, so an out-of-range access is undefined
+behaviour. The mode words are contextual to the kernel signature (or to the
+accepted legacy annotation); `relaxed` and `unsafe` remain ordinary identifiers
+elsewhere. A second tier word is `duplicate_nucleum_tier`, an unknown word
+`unknown_nucleum_tier`, a tier on a `جزء` `nucleum_tier_on_fragment`, and a
+tier on anything but a kernel function `nucleum_tier_non_kernel`.
+`faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in
+`faber.toml` run every kernel at the default tier; they can only lower a tier
+and no environment variable controls them.
+
 ### Annotations
 
+The accepted legacy `@ نواة جزء` is a modifier on the `نواة`
+annotation (sugar or braced `جزء = صواب` / `خطأ`), not a fused
+annotation name and not the graphics `@ جزء` stage. Standalone
+`@ جزء` is unchanged. Legacy tier annotations are `@ نواة مسترخ` and
+`@ نواة غير_آمن` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
+form carries `جزء` alone.
 
-`@ نواة جزء` is a modifier on the `نواة` annotation (sugar or
-braced `جزء = صواب` / `خطأ`), not a fused annotation name and not the
-graphics `@ جزء` stage. Standalone `@ جزء` is unchanged.
-
-A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28, `docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`). `@ نواة` is the default tier. `@ نواة مسترخ` (en `@ kernel relaxed`) adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation. `@ نواة غير_آمن` (en `@ kernel unsafe`) includes `مسترخ` and also drops the index checks the compiler cannot prove, so an out-of-range access is undefined behaviour. The words are contextual and claimed only after `@ نواة`, so `relaxed` and `unsafe` stay ordinary identifiers elsewhere. A second tier word is `duplicate_nucleum_tier`, an unknown word `unknown_nucleum_tier`, a tier on a `جزء` `nucleum_tier_on_fragment` (a fragment uses the tier of the entry that composes it), and a tier on anything but a kernel function `nucleum_tier_non_kernel`. The tier is sugar only; the braced form carries `جزء` alone. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier; they can only lower a tier and no environment variable controls them.
-
-The `مسار` clause of the `نواة` annotation (`@ نواة مسار "x"`, braced `@ نواة { مسار = "x" }`) was removed (K7): the compiler rejects it with `nucleum_lane_removed`, and `جزء` is the only modifier or field. `@ radix مسار` is a different annotation and is unaffected.
+The `مسار` clause of the legacy `نواة` annotation (`@ نواة مسار "x"`,
+braced `@ نواة { مسار = "x" }`) was removed (K7): the compiler rejects it
+with `nucleum_lane_removed`. The sugar accepts a fragment or tier modifier;
+`جزء` is the only braced field. `@ radix مسار` is a different annotation
+and is unaffected.
 
 Braced annotation records (`@ futura { }`, `@ optio { binding = verbose, ... }`)
 are canonical and compression-safe. Unbraced annotations are line-sensitive,

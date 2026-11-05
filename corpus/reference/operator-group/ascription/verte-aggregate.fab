@@ -1,0 +1,68 @@
++++ toml
+term = "∷"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "json_literal", "json_object", "json_member", "json_value", "json_string", "json_number", "cast_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "optional_suffix", "equality", "equality_tail", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Aggregate construction into struct, lista, and tabula targets."
+syntax = "Type { fields } | <lista-expression> ∷ lista<T> | { \"key\": value }"
+related = ["verte", "genus", "lista", "tabula"]
+locale = "en"
+
++++ text stdout
+Livia
+Roma
+0
+3
+2
+10
+
++++ faber
+# =============================================================================
+# ∷ — Aggregate construction into struct, lista, and tabula targets.
+# =============================================================================
+#
+# What this teaches:
+#   • Aggregate construction pathways — genus values use typed `Type { fields }`, lista uses `∷` for static shape, tabula uses typed JSON literals.
+#   • Defaultable fields — omitted `sponte` and default-valued fields in genus constructors.
+#   • HIR/MIR agreement — aggregate construction should stay identical across Rust and MIR lowering.
+#
+# Common mistakes:
+#   • Omitting a mandatory genus field without a default or sponte marker — all required fields must be provided in the `Type { field = expr }` constructor.
+#
+# See also: verte, genus, lista, tabula
+# =============================================================================
+
+# conversio — aggregate construction
+#
+# WHY: aggregate construction should stay identical across HIR-direct Rust emit
+# and MIR aggregate lowering. Current grammar uses typed construction for genus
+# values, `∷` for static lista target shape, and typed JSON literals for tabula.
+# This fixture pins omitted defaultable struct fields plus lista and tabula
+# targets.
+#
+# EXPECTED stdout:
+#   Livia
+#   Roma
+#   0
+#   3
+#   2
+#   10
+
+class Civis {
+    mut string nomen
+    mut string regio = "Roma"
+    mut int aetas optional
+}
+
+main {
+    let Civis civis ← Civis { nomen = "Livia" }
+    let list<int> numeri ← [1, 2, 3] ∷ list<int>
+    let map<string, int> puncta ← { "alpha": 10, "beta": 20 }
+    print civis.nomen
+    print civis.regio
+    print civis.aetas coalesce 0
+    print numeri.length()
+    print numeri.get(1) coalesce 0
+    print puncta.get("alpha") coalesce 0
+}

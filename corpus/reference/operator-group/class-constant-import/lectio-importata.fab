@@ -1,0 +1,35 @@
++++ toml
+term = "class constant import"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "member_suffix", "incipit_stmt", "expression", "nota_stmt"]
+category = "generic"
+canonical = false
+summary = "An imported genus's class constant reads through the module and the type name: module.Tab.LIMIT."
+syntax = "<module>.<Type>.<field>"
+aliases = ["class constant read across modules"]
+related = ["fixum", "genus", "importa"]
+locale = "en"
+
++++ text stdout
+7
+
++++ faber
+# =============================================================================
+# class constant import — a class constant of an imported genus
+# =============================================================================
+#
+# What this teaches:
+#   • `lectio.Tab.LIMIT` reads the class constant `LIMIT` of the imported genus
+#     `Tab`; no instance is needed.
+#   • The value comes from the constant's initializer in the providing module.
+#
+# EXPECTED OUTPUT:
+#   lectio-importata.expected
+#
+# Requires module layout: lectio-importata.fab imports lectio.fab.
+
+import from "./lectio" lectio
+
+main {
+    print lectio.Tab.LIMIT
+}

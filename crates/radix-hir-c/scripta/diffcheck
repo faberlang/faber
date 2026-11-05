@@ -169,7 +169,7 @@ for fab in "${fixtures[@]}"; do
     # Corpus pass sources must also succeed against their independent golden:
     # two equally failing executions are not evidence for a pass expectation.
     if [[ "$fab" == "$radix"/corpus/* ]] \
-      && { [ "$run_code" -ne 0 ] || ! cmp -s "$work/$name.bin.out" "${fab%.fab}.expected"; }; then
+      && { [ "$run_code" -ne 0 ] || ! "$radix/scripta/fab-section" stdout "$fab" --compare "$work/$name.bin.out"; }; then
       echo "FAIL $name: corpus pass source did not exit 0 with its golden stdout"
       fail=$((fail + 1))
       continue

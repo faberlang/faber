@@ -6,19 +6,45 @@
 //! execution, so filtering cannot hide a malformed unselected case. There are no compiler arenas
 //! here: child commands and target executors own analysis, analyzed HIR, and validated MIR.
 //!
+//! A case's stdin and its stdout and stderr oracles live only in its input file, as
+//! `+++ text|json|jsonl|base64 stdin|stdout|stderr` sections (a package input uses its entry
+//! unit's file). A stream with no section is not fed or not compared: a case with no sections
+//! passes when it compiles and exits cleanly. A present-but-empty `text` section is an oracle
+//! too (operator decision 2026-11-04): it expects the stream to be exactly empty at run — empty
+//! after the section whitespace rule, so whitespace-only output passes and any visible character
+//! fails — while a missing section stays unchecked. There are no `.expected` sidecars, no
+//! `--expected` flag, and no file-path keys in `case.toml`; `stdout_contains`, `stderr_contains`,
+//! `exit`, `exit_nonzero` and `check_only` stay.
+//!
+//! A suite holds two kinds of case. A directory with a `case.toml` is a case (`input`, pins and
+//! oracle options in the manifest). Any other `.fab` file under the cases directory is a
+//! single-file case: it is its own input, its id is its path relative to the cases directory, and
+//! its optional `[case]` table in the file header (`+++ toml`, or the legacy pair) carries the
+//! options `case.toml` would: `group`, `category`, `domain`, `args`, `[case.expect]`,
+//! `[case.targets.<name>]` and `[case.default]` (a pin for any target it does not name). A
+//! single-file header may also carry the corpus reject oracle `diagnostics = ["CODE:issue", ...]`
+//! (operator decision 2026-11-04): the case is then refused with every token present on any
+//! target it runs on — the same key `scripta/grammar-reject-harness` enforces on exempla — and
+//! an explicit pin still overrides it. Other header keys belong to the corpus and the compiler
+//! and are ignored. A bare input is judged the same way as a single-file case.
+//!
 //! Target dispatch is separate from compiler target availability. `runner` executes here;
 //! feature-gated `rust`, `canonical`, `gpu`, and `clif-jit` executors live in sibling files under
-//! `corpus/`. Other names use `external.rs` and a suite recipe. `selection.rs` owns selectors and
+//! `corpus/`. Other names use `external.rs` and a recipe: the suite's `[targets.<name>]` table
+//! when it declares one, else the harness default for a standard target (`standard_targets.rs`)
+//! — targets are invocation-scoped, so a suite need not pin the target list it runs on.
+//! `selection.rs` owns selectors and
 //! domain/category validation; product compilation/execution lives in `faber_cli::package`.
 //!
 //! Loader invariants: manifest versions and known keys are checked, every selected target has a
-//! case or inherited expectation, and failure pins identify a supported phase and oracle.
+//! case or inherited expectation (a single-file case defaults to an ordinary `pass`), and failure
+//! pins identify a supported phase and oracle.
 //! `rejects` shares known-failure judging but retains its report label; not-applicable pins carry
 //! a reason and run no program. Case-relative paths reject absolute or parent components, and
-//! named-root inputs additionally undergo canonical containment checks. Ordinary input, stdin,
-//! and golden paths have lexical checks, not a symlink sandbox. Goldens are read during execution.
+//! named-root inputs additionally undergo canonical containment checks. Ordinary input paths have
+//! lexical checks, not a symlink sandbox. Sections are read at load time.
 //!
-//! Effects include reading manifests/fixtures, locating or materializing runtimes, launching child
+//! Effects include reading manifests and input files, locating or materializing runtimes, launching child
 //! commands, draining both output pipes, and killing process groups on timeout. Build executors may
 //! write under `<suite>/target/corpus/<lane>`. The runner caps concurrency and restores suite order
 //! before printing schema-1 JSON case rows and a final summary to stdout; its human summary goes to
@@ -26,7 +52,7 @@
 //!
 //! Load/configuration failures stop before execution with classified exit statuses; `fail_*`
 //! helpers print a JSON error row. Missing features use the relevant feature gate. During runner
-//! execution, unreadable fixtures, child errors, and stale pins become failing rows rather than
+//! execution, unreadable stdin fixtures, child errors, and stale pins become failing rows rather than
 //! aborting later cases. Worker panics are resumed on the main thread, not converted to verdicts.
 //! A completed summary returns normally only when at least one case was judged and none failed;
 //! all-not-applicable or failing runs exit 1. Executor-wide setup failures may exit earlier.
@@ -36,6 +62,7 @@ mod canonical;
 #[cfg(feature = "mir-clif")]
 mod clif_jit;
 mod external;
+mod fixture;
 #[cfg(feature = "mir-llvm")]
 mod gpu;
 #[cfg(test)]
@@ -47,10 +74,15 @@ mod selection;
 #[cfg(test)]
 #[path = "corpus/selection_test.rs"]
 mod selection_test;
+mod standard_targets;
+#[cfg(test)]
+#[path = "corpus/standard_targets_test.rs"]
+mod standard_targets_test;
 
 use crate::cli::CorpusArgs;
 use faber_cli::exit_status;
 use faber_cli::package;
+use fixture::{Fixture, Golden, InputSections, read_input_sections, stdin_stream};
 #[cfg(any(not(feature = "hir-rust"), not(feature = "mir-llvm")))]
 use radix::module::codegen::Target;
 use serde::Deserialize;
@@ -64,6 +96,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// File name that marks a directory as a case.
+const CASE_MANIFEST: &str = "case.toml";
 
 /// Default wall-clock bound, in seconds, for a case child; individual run pins may override it.
 /// Setup uses at least this bound, while process cleanup can add drain grace.
@@ -85,7 +120,10 @@ struct SuiteManifest {
     /// Manifest version; only `1` loads, any other is rejected in `load_suite`.
     version: u32,
     /// Directory, relative to the suite root, searched recursively for cases
-    /// (`find_cases` looks for `case.toml` markers inside it).
+    /// (`find_cases` looks for `case.toml` markers and single-file `.fab` cases inside it).
+    /// Like `[roots]` it is trusted configuration and may traverse upwards
+    /// (`../../corpus/behavior`) to serve a case container outside the suite; only an
+    /// absolute path is refused.
     cases_dir: PathBuf,
     /// True when the `rust` and `canonical` lanes must run against the runtime
     /// embedded in this binary rather than a path the suite configures; the
@@ -93,7 +131,9 @@ struct SuiteManifest {
     #[serde(default)]
     embedded_only: bool,
     /// The `[targets.<name>]` recipe table. Only the selected target's recipe
-    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none.
+    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none, and
+    /// a standard target the table does not name falls back to the harness
+    /// default recipe (`standard_targets.rs`), so this table is overrides only.
     #[serde(default)]
     targets: BTreeMap<String, SuiteTarget>,
     /// Named input directories (`[roots]`), which may be outside the suite. A case selects one
@@ -210,8 +250,6 @@ struct CaseManifest {
     /// Program arguments for the run, unless the target pin overrides them.
     #[serde(default)]
     args: Vec<String>,
-    /// Stdin fixture for the run, relative to the manifest directory.
-    stdin: Option<PathBuf>,
     /// Base `[expect]` oracle merged under the target pin's own `expect`.
     expect: Option<RawExpected>,
     /// Per-target pins; the selected target's is taken (with the `clif-jit`
@@ -220,20 +258,76 @@ struct CaseManifest {
     targets: BTreeMap<String, TargetExpectation>,
 }
 
-/// An `[expect]` table as written in a manifest, before its file paths are
-/// resolved. Field meanings are documented on `Expected`; the two layers
-/// exist so a target pin can overlay a case-wide base with per-target values.
-#[derive(Clone, Deserialize)]
+/// The `[case]` table of a single-file case's header: what `case.toml` carries, minus the keys
+/// that locate the case (`version`, `id`, `input`, `input_root`). `deny_unknown_fields` applies to
+/// this table only; the rest of the header belongs to the corpus and the compiler.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseHeader {
+    /// Expectation group this case inherits pins from (see `CaseManifest::group`).
+    group: Option<String>,
+    /// Category in the suite's `[domains]` partition.
+    category: Option<String>,
+    /// Domain the case claims; must agree with the category's.
+    domain: Option<String>,
+    /// Program arguments for the run, unless the target pin overrides them.
+    #[serde(default)]
+    args: Vec<String>,
+    /// Base `[case.expect]` oracle merged under the target pin's own `expect`.
+    expect: Option<RawExpected>,
+    /// Per-target pins, `[case.targets.<name>]`.
+    #[serde(default)]
+    targets: BTreeMap<String, TargetExpectation>,
+    /// Pin for any target the case does not name, `[case.default]`.
+    default: Option<TargetExpectation>,
+}
+
+/// A case read from its manifest or file header but not yet resolved for a target: where it is,
+/// what it asked for, and the sections of its input.
+struct CaseSpec {
+    /// Case id for rows and diagnostics.
+    id: String,
+    /// Absolute input path: a `.fab` source or a package directory.
+    input: PathBuf,
+    /// Working directory for the case's children.
+    dir: PathBuf,
+    /// True when the input was selected through a suite `input_root`: the case then always has an
+    /// oracle (default exit 0), and its working directory is the input's own.
+    rooted: bool,
+    /// True for a case that is its own input file (a suite file or a bare input). Such a case
+    /// may leave everything unasserted and falls back to an ordinary `pass` pin.
+    single_file: bool,
+    /// See `CaseManifest::group`.
+    group: Option<String>,
+    /// See `CaseManifest::category`.
+    category: Option<String>,
+    /// See `CaseManifest::domain`.
+    domain: Option<String>,
+    /// See `CaseManifest::args`.
+    args: Vec<String>,
+    /// See `CaseManifest::expect`.
+    expect: Option<RawExpected>,
+    /// See `CaseManifest::targets`.
+    targets: BTreeMap<String, TargetExpectation>,
+    /// See `CaseHeader::default`; always `None` for a `case.toml` case.
+    default: Option<TargetExpectation>,
+    /// Reject-oracle tokens from a single-file header's top-level `diagnostics`
+    /// key, in the written order; empty when the header carries no key.
+    diagnostics: Vec<String>,
+    /// The streams the input file declares.
+    sections: InputSections,
+}
+
+/// An `[expect]` table as written in a manifest or header. Field meanings are documented on
+/// `Expected`; the two layers exist so a target pin can overlay a case-wide base with per-target
+/// values. The stdout and stderr oracles are sections of the input file, never keys here.
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawExpected {
     /// Exact exit code required (see `Expected::exit`).
     exit: Option<i32>,
     /// Set when any nonzero exit satisfies the oracle.
     exit_nonzero: Option<bool>,
-    /// Stdout golden file, relative to the manifest directory.
-    stdout: Option<PathBuf>,
-    /// Stderr golden file, relative to the manifest directory.
-    stderr: Option<PathBuf>,
     /// Fragment that must appear somewhere in stdout.
     stdout_contains: Option<String>,
     /// Fragment that must appear somewhere in stderr.
@@ -254,11 +348,10 @@ struct Expected {
     /// Any nonzero exit satisfies the oracle: the case pins "fails", not a
     /// specific failure code (a trap or a signal exit also qualifies).
     exit_nonzero: bool,
-    /// Golden stdout file; compared through `normalize_stdout` (line-oriented,
-    /// newline-shape insensitive). A missing file fails the case at read time.
-    stdout: Option<PathBuf>,
-    /// Golden stderr file; compared byte-exact, with no normalization.
-    stderr: Option<PathBuf>,
+    /// Golden stdout, the input's stdout section; `None` leaves stdout unchecked.
+    stdout: Option<Fixture>,
+    /// Golden stderr, the input's stderr section; `None` leaves stderr unchecked.
+    stderr: Option<Fixture>,
     /// Fragment stdout must contain (used where a full golden is too brittle).
     stdout_contains: Option<String>,
     /// Fragment stderr must contain.
@@ -300,7 +393,7 @@ struct TargetExpectation {
     /// the case row.
     reason: Option<String>,
     /// Per-target `expect` overlay; absent fields inherit the case-wide base, while absent
-    /// tables leave the base untouched. Paths remain relative to the case manifest directory.
+    /// tables leave the base untouched.
     expect: Option<RawExpected>,
     /// Bound for the run phase in seconds; the setup phases keep at least the
     /// default case bound (`Case::setup_timeout`).
@@ -313,6 +406,34 @@ struct TargetExpectation {
     /// reports under its own label (`relabel_expected_fail`).
     #[serde(skip)]
     rejects: bool,
+    /// The reject-oracle tokens a single-file case's header `diagnostics` key
+    /// declares (operator decision 2026-11-04): the case must be refused with
+    /// every `CODE:issue` token present. Empty for every written pin — this is
+    /// the synthesized header oracle, not pin schema — so the tokens ride along
+    /// the expectation they created and the judges read them off the `Case`.
+    #[serde(skip)]
+    reject_tokens: Vec<String>,
+}
+
+impl TargetExpectation {
+    /// The ordinary pin: the target must pass, with no phase, oracle kind, arguments or bound
+    /// of its own. A single-file case with no pin of its own gets this one.
+    fn pass() -> Self {
+        Self {
+            outcome: Outcome::Pass,
+            phase: None,
+            failure_kind: None,
+            observed_exit: None,
+            args: None,
+            diagnostic_contains: None,
+            reason: None,
+            expect: None,
+            timeout_secs: None,
+            known_fail_why: None,
+            rejects: false,
+            reject_tokens: Vec::new(),
+        }
+    }
 }
 
 /// What a case pins for one target.
@@ -358,12 +479,12 @@ impl Outcome {
 }
 
 /// One case, fully resolved for the selected target and ready to execute.
-/// Built by `parse_case` (suite cases) or `single_case` (a bare input); the
+/// Built by `parse_case` and `parse_source_case` (suite cases) or `single_case` (a bare input); the
 /// executors only read it and never mutate it.
 struct Case {
-    /// Case id for rows and diagnostics: the manifest's `id`, or the manifest
-    /// directory's path relative to the cases root. Not a filesystem path —
-    /// a suite may pin any string.
+    /// Case id for rows and diagnostics: the manifest's `id`, the manifest
+    /// directory's path relative to the cases root, or a single-file case's own path relative to
+    /// the cases root. Not a filesystem path — a suite may pin any string.
     id: String,
     /// Category in the suite's `[domains]` partition, filled by
     /// `DomainTable::tag_cases` (and the domain with it).
@@ -371,8 +492,8 @@ struct Case {
     /// Domain assigned from the category by `DomainTable::tag_cases`; `None` without a table.
     domain: Option<String>,
     /// Working directory for every child process of the case: the manifest
-    /// directory, or the input's own directory for a rooted input, so a
-    /// program's relative file reads behave as they would for a user.
+    /// directory (the file's directory for a single-file case), or the input's own directory for
+    /// a rooted input, so a program's relative file reads behave as they would for a user.
     dir: PathBuf,
     /// Absolute input path: a `.fab` source or a package directory.
     input: PathBuf,
@@ -380,8 +501,9 @@ struct Case {
     /// any, else the manifest's. The in-memory lanes pass them after `--`;
     /// the external lane appends them to its run command.
     args: Vec<String>,
-    /// Stdin fixture piped to the run; `None` gives the child an empty stdin.
-    stdin: Option<PathBuf>,
+    /// Stdin fixture piped to the run (the input's stdin section); `None` gives the child an
+    /// empty, closed stdin.
+    stdin: Option<Fixture>,
     /// Merged output oracle. `None` means neither rooting, a written expect table, nor a pass pin
     /// required one; it is not an unfinished computation. Not-applicable records can still carry
     /// an oracle but never judge it. Accessors report missing required data as a case failure.
@@ -668,11 +790,11 @@ fn summary_status(passed: usize, expected_failures: usize, failed: usize) -> &'s
 /// Load and select cases, dispatch the selected executor, or execute the runner lane here.
 ///
 /// `args.input` is made absolute. Bare source/package inputs support only `runner` and `clif-jit`
-/// and cannot use suite selectors; `--expected` applies only to bare input. Suite loading validates
-/// every discovered case before applying the union of selectors. Runtime/recipe requirements are
-/// checked independently of compiled-in target gates.
+/// and cannot use suite selectors. Suite loading validates every discovered case before applying
+/// the union of selectors. Runtime/recipe requirements are checked independently of compiled-in
+/// target gates.
 ///
-/// Reads manifests/fixtures, may materialize an embedded runtime, and launches this binary as a
+/// Reads manifests and input files, may materialize an embedded runtime, and launches this binary as a
 /// child for runner cases. Other lanes own their workspace writes and child tools. Runner workers
 /// claim independent cases and the main thread prints their rows in suite order, with the summary
 /// last; bounded-child errors fail a row and do not stop subsequent cases.
@@ -692,9 +814,6 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     let input = package::absolutize_path(&args.input);
     let discovering = Instant::now();
     let suite = if input.is_dir() && input.join("corpus.toml").is_file() {
-        if args.expected.is_some() {
-            fail_usage("--expected applies only to a single input");
-        }
         let mut suite = load_suite(&input, &args.target).unwrap_or_else(|error| error.exit());
         let selectors = selection::Selectors {
             domains: args.domain.clone(),
@@ -727,9 +846,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             fail_usage("non-runner targets require a suite with a target recipe");
         }
         LoadedSuite {
-            cases: vec![
-                single_case(&input, args.expected.as_deref()).unwrap_or_else(|error| error.exit()),
-            ],
+            cases: vec![single_case(&input, &args.target).unwrap_or_else(|error| error.exit())],
             recipe: None,
             domains: None,
         }
@@ -897,34 +1014,23 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     }
 }
 
-/// Build the one-case "suite" for a bare input (no `corpus.toml`): the case
-/// pins `pass` with the default runner bound, an empty argv, and a stdout
-/// golden. The golden defaults to the input's `.expected` sidecar — for a
-/// `.fab` file directly, for a package through its discovered entry unit —
-/// and `--expected` overrides it. A sidecar that does not exist or cannot be
-/// read is not a load error: it surfaces later as the case's `fail` row
-/// ("cannot read stdout golden"), like any other unreadable golden.
+/// Build the one-case "suite" for a bare input (no `corpus.toml`). The case is judged like a
+/// single-file suite case: its stream sections are its oracle and stdin, a missing section is not
+/// checked, and with no `[case]` header it pins an ordinary `pass` with the default runner bound,
+/// an empty argv, and exit 0. A package input takes its sections from its entry unit.
 ///
-/// `input` must be absolute (the command absolutizes it first); an explicit golden is resolved
-/// against the current process directory, not the input directory. Package entry discovery can
-/// return a classified diagnostic; a file with no parent is a configuration error. Golden bytes
-/// are not read by this constructor.
-fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError> {
-    let stdout = if let Some(path) = explicit {
-        package::absolutize_path(path)
-    } else if input.is_file() && input.extension().is_some_and(|ext| ext == "fab") {
-        input.with_extension("expected")
+/// `input` must be absolute (the command absolutizes it first). A package whose entry cannot be
+/// discovered returns a classified diagnostic, and so does an input that does not exist; a file
+/// with no parent is a configuration error. Only `runner` and `clif-jit` reach here, so the
+/// header's `[case.targets]` is read for `target` with the usual `clif-jit` fallback.
+fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
+    let unit = if input.exists() {
+        section_unit(input)?
     } else {
-        package::discover_package(input)
-            .map_err(|diagnostic| {
-                SuiteError::with_status(
-                    exit_status::status_for_diagnostic(&diagnostic),
-                    diagnostic.message,
-                )
-            })?
-            .entry
-            .with_extension("expected")
+        discover_entry(input)?
     };
+    let sections = read_input_sections(&unit)?;
+    let id = input.display().to_string();
     let dir = if input.is_dir() {
         input.to_path_buf()
     } else {
@@ -933,38 +1039,130 @@ fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError
             .ok_or_else(|| format!("input has no parent: {}", input.display()))?
             .to_path_buf()
     };
-    Ok(Case {
-        id: input.display().to_string(),
+    let spec = single_file_spec(id, input.to_path_buf(), dir, sections)?;
+    Ok(resolve_case(spec, target, &BTreeMap::new())?)
+}
+
+/// The file whose sections declare a case's streams: a package's entry unit, otherwise the input.
+fn section_unit(input: &Path) -> Result<PathBuf, SuiteError> {
+    if input.is_dir() {
+        discover_entry(input)
+    } else {
+        Ok(input.to_path_buf())
+    }
+}
+
+/// Discover a package input's entry unit, classifying a failure by its diagnostic.
+fn discover_entry(input: &Path) -> Result<PathBuf, SuiteError> {
+    package::discover_package(input)
+        .map(|spec| spec.entry)
+        .map_err(|diagnostic| {
+            SuiteError::with_status(
+                exit_status::status_for_diagnostic(&diagnostic),
+                diagnostic.message,
+            )
+        })
+}
+
+/// Build the spec of a case that is its own input: the `[case]` table of the input's header (none
+/// is an all-default case) and its top-level `diagnostics` reject oracle, with the sections
+/// already read from the same input.
+fn single_file_spec(
+    id: String,
+    input: PathBuf,
+    dir: PathBuf,
+    sections: InputSections,
+) -> Result<CaseSpec, String> {
+    let (header, diagnostics) = match sections.header.as_deref() {
+        None => (None, Vec::new()),
+        Some(text) => {
+            let mut table: toml::Table = toml::from_str(text).map_err(|error| {
+                format!("{id}: invalid header in {}: {error}", input.display())
+            })?;
+            let diagnostics = header_diagnostics(&table).map_err(|reason| {
+                format!("{id}: {reason} in {}", input.display())
+            })?;
+            let header = table
+                .remove("case")
+                .map(toml::Value::try_into::<CaseHeader>)
+                .transpose()
+                .map_err(|error| format!("{id}: invalid [case] in {}: {error}", input.display()))?;
+            (header, diagnostics)
+        }
+    };
+    let header = header.unwrap_or(CaseHeader {
+        group: None,
         category: None,
         domain: None,
-        dir,
-        input: input.to_path_buf(),
         args: Vec::new(),
-        stdin: None,
-        expect: Some(Expected {
-            exit: 0,
-            exit_nonzero: false,
-            stdout: Some(stdout),
-            stderr: None,
-            stdout_contains: None,
-            stderr_contains: None,
-            check_only: false,
-        }),
-        target: TargetExpectation {
-            outcome: Outcome::Pass,
-            phase: None,
-            failure_kind: None,
-            observed_exit: None,
-            args: None,
-            diagnostic_contains: None,
-            reason: None,
-            expect: None,
-            timeout_secs: None,
-            known_fail_why: None,
-            rejects: false,
-        },
-        timeout: Duration::from_secs(CASE_TIMEOUT_SECS),
+        expect: None,
+        targets: BTreeMap::new(),
+        default: None,
+    });
+    Ok(CaseSpec {
+        id,
+        input,
+        dir,
+        rooted: false,
+        single_file: true,
+        group: header.group,
+        category: header.category,
+        domain: header.domain,
+        args: header.args,
+        expect: header.expect,
+        targets: header.targets,
+        default: header.default,
+        diagnostics,
+        sections,
     })
+}
+
+/// The reject-oracle tokens of a single-file header's top-level `diagnostics` key: the same
+/// `["CODE:issue", ...]` oracle the corpus reject exempla carry and `scripta/grammar-reject-harness`
+/// enforces (operator decision 2026-11-04). Storage is canonical — the wrapped and dotted shapes
+/// the retired sidecars wrote are refused here rather than normalized — and the tokens must be
+/// unique; `Err` names the file-level problem for the caller to prefix with the case id.
+fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
+    let Some(value) = table.get("diagnostics") else {
+        return Ok(Vec::new());
+    };
+    let raw = value
+        .as_array()
+        .ok_or_else(|| "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned())?;
+    if raw.is_empty() {
+        return Err("diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned());
+    }
+    let mut tokens = Vec::new();
+    for entry in raw {
+        let text = entry
+            .as_str()
+            .ok_or_else(|| format!("diagnostics entries must be strings, got {entry}"))?;
+        // `CODE` is uppercase letters with optional digits (SEM010, PARSE001, CODEGEN001…),
+        // and the issue is the identifier after the colon; anything else — including the
+        // sidecar wrappers `error[…]` and the dotted `CODE.issue` — is refused so the key
+        // stores one canonical shape.
+        let Some((code, issue)) = text.split_once(':') else {
+            return Err(format!(
+                "diagnostics entries must be \"CODE:issue\" tokens, got {text:?}"
+            ));
+        };
+        let shaped = !code.is_empty()
+            && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+            && !issue.is_empty()
+            && issue
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+        if !shaped {
+            return Err(format!(
+                "diagnostics entries must be \"CODE:issue\" tokens, got {text:?}"
+            ));
+        }
+        if !tokens.iter().any(|token| token == text) {
+            tokens.push(text.to_owned());
+        }
+    }
+    Ok(tokens)
 }
 
 /// Read `corpus.toml` at an absolute suite `root`, discover every case for `target`, and resolve
@@ -975,10 +1173,11 @@ fn single_case(input: &Path, explicit: Option<&Path>) -> Result<Case, SuiteError
 /// # Errors
 ///
 /// Returns `SuiteError` before any case runs: unreadable manifest/tree/runtime resolution uses
-/// `NO_INPUT`, a missing target recipe uses `USAGE`, an unavailable embedded runtime uses
+/// `NO_INPUT`, a target with neither a suite recipe nor a harness default uses `USAGE` (as does a
+/// standard default that cannot be served here), an unavailable embedded runtime uses
 /// `UNAVAILABLE`, and invalid versions, manifests, cases, domains, or missing runtime directories
-/// use `CONFIG`. External command-template validation remains in the external executor. Golden
-/// readability and unrooted input existence are deliberately not checked here.
+/// use `CONFIG`. External command-template validation remains in the external executor.
+/// Unrooted input existence is deliberately not checked here.
 fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     let manifest_path = root.join("corpus.toml");
     let text = fs::read_to_string(&manifest_path).map_err(|error| {
@@ -992,30 +1191,47 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     if suite.version != 1 {
         return Err(format!("unsupported corpus.toml version {}", suite.version).into());
     }
-    // A target the suite declares no recipe for is a bad invocation of a valid
-    // suite, found before any case is read: every other target needs a recipe.
-    // The `clif-jit` lane, like `runner`, is a built-in executor that needs no
-    // recipe — it runs each case through this faber's own JIT.
-    if !matches!(target, "runner" | "clif-jit") && !suite.targets.contains_key(target) {
+    // A target neither the suite nor the harness's standard set can serve is a
+    // bad invocation of a valid suite, found before any case is read. The
+    // built-in executors (`runner`, `clif-jit`) need no recipe; a standard
+    // target the suite declares no table for resolves to a harness default
+    // recipe later in this load (targets are invocation-scoped, not
+    // suite-scoped, so a suite need not pin the target list it runs on).
+    if !matches!(target, "runner" | "clif-jit")
+        && !suite.targets.contains_key(target)
+        && !standard_targets::has_default(target)
+    {
         return Err(SuiteError::with_status(
             exit_status::USAGE,
             format!("suite has no [targets.{target}] recipe"),
         ));
     }
     let roots = resolve_suite_roots(root, suite.roots)?;
-    let cases_root = relative_path(root, &suite.cases_dir)?;
+    // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
+    // upwards (`../../corpus/behavior`) so a suite can serve a case container that
+    // lives outside the suite directory, with no generated copies. Only absolute
+    // paths are refused, keeping a suite portable; a case's own `input` inside a
+    // manifest still goes through the strict `relative_path` check.
+    if suite.cases_dir.is_absolute() {
+        return Err(format!(
+            "cases_dir must stay relative: {}",
+            suite.cases_dir.display()
+        )
+        .into());
+    }
+    let cases_root = root.join(&suite.cases_dir);
     if !cases_root.is_dir() {
         return Err(format!("cases directory is missing: {}", cases_root.display()).into());
     }
-    let mut manifests = Vec::new();
-    find_cases(&cases_root, &mut manifests)?;
-    // Manifest order is filesystem order; sorting by path makes both the case
+    let mut case_paths = Vec::new();
+    find_cases(&cases_root, &mut case_paths)?;
+    // Directory order is filesystem order; sorting by path makes both the case
     // list and the JSONL stream deterministic across machines and runs.
-    manifests.sort();
-    if manifests.is_empty() {
-        return Err(format!("no case.toml files under {}", cases_root.display()).into());
+    case_paths.sort();
+    if case_paths.is_empty() {
+        return Err(format!("no cases under {}", cases_root.display()).into());
     }
-    let mut cases = manifests
+    let mut cases = case_paths
         .iter()
         .map(|path| load_case(path, &cases_root, target, &roots, &suite.expectations))
         .collect::<Result<Vec<_>, _>>()?;
@@ -1036,16 +1252,28 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         }
     }
     selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
+    // A suite table overrides the harness default whole (no field merge); the
+    // default exists so a suite need not duplicate recipes for standard
+    // targets. `runner` and `clif-jit` stay recipe-less built-in executors.
+    let suite_recipe = suite.targets.get(target);
+    // A recipe from the harness defaults is not a suite configuration: an
+    // embedded_only suite may still substitute the embedded runtime for it.
+    let from_default = !matches!(target, "runner" | "clif-jit") && suite_recipe.is_none();
     let recipe = if matches!(target, "runner" | "clif-jit") {
         None
     } else {
-        Some(
-            suite
-                .targets
-                .get(target)
-                .ok_or_else(|| format!("suite has no [targets.{target}] recipe"))?
-                .clone(),
-        )
+        match suite_recipe {
+            Some(recipe) => Some(recipe.clone()),
+            None => match standard_targets::default_recipe(target)? {
+                Some(recipe) => Some(recipe),
+                None => {
+                    return Err(SuiteError::with_status(
+                        exit_status::USAGE,
+                        format!("suite has no [targets.{target}] recipe"),
+                    ));
+                }
+            },
+        }
     };
     let recipe = if let Some(mut recipe) = recipe {
         // The gpu lane is not recipe-driven in the external sense; its mode
@@ -1059,7 +1287,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         // compiled into this binary (a self-contained checkout): it must not
         // also name a runtime path, and the embedded one must actually exist.
         if matches!(target, "rust" | "canonical") && suite.embedded_only {
-            if recipe.runtime.is_some() {
+            if recipe.runtime.is_some() && !from_default {
                 return Err(format!(
                     "embedded_only suite must not set [targets.{target}] runtime in corpus.toml"
                 )
@@ -1165,15 +1393,14 @@ fn resolve_suite_roots(
         .collect()
 }
 
-/// Collect the `case.toml` paths under `dir`. A directory holding one is a
-/// case and is not descended into; any other directory is recursed into. A
-/// stray `.fab` or `.expected` outside a case directory is an error: the
-/// marker file defines a case, so a source file the loader would otherwise
-/// silently ignore is surfaced instead.
-fn find_cases(dir: &Path, manifests: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
-    let marker = dir.join("case.toml");
+/// Collect the case paths under `dir`: a `case.toml` is a directory case, any other `.fab` file is
+/// a single-file case. A directory holding a `case.toml` is a case and is not descended into; any
+/// other directory is recursed into. A stray `.expected` outside a case directory is an error: a
+/// sidecar the loader would otherwise silently ignore is surfaced instead.
+fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
+    let marker = dir.join(CASE_MANIFEST);
     if marker.is_file() {
-        manifests.push(marker);
+        cases.push(marker);
         return Ok(());
     }
     let unreadable = |message: String| SuiteError::with_status(exit_status::NO_INPUT, message);
@@ -1185,43 +1412,49 @@ fn find_cases(dir: &Path, manifests: &mut Vec<PathBuf>) -> Result<(), SuiteError
         let file_type = entry
             .file_type()
             .map_err(|error| unreadable(format!("cannot read case type: {error}")))?;
+        let path = entry.path();
         if file_type.is_dir() {
-            find_cases(&entry.path(), manifests)?;
-        } else if file_type.is_file()
-            && entry
-                .path()
-                .extension()
-                .is_some_and(|ext| ext == "fab" || ext == "expected")
-        {
-            return Err(format!(
-                "source or golden outside a case directory: {}",
-                entry.path().display()
-            )
-            .into());
+            find_cases(&path, cases)?;
+        } else if file_type.is_file() {
+            match path.extension().and_then(|ext| ext.to_str()) {
+                Some("fab") => cases.push(path),
+                Some("expected") => {
+                    return Err(format!(
+                        "golden outside a case directory: {} (expectations are sections of the .fab file)",
+                        path.display()
+                    )
+                    .into());
+                }
+                _ => {}
+            }
         }
     }
     Ok(())
 }
 
-/// Read one case manifest and hand it to `parse_case`; I/O errors use `NO_INPUT` while parse
-/// errors become `CONFIG`. The parser can be exercised on text without a manifest file, but
-/// named-root input resolution inside it still touches the filesystem.
+/// Load one case from its path: a `case.toml` goes to `parse_case`, any other file is a
+/// single-file case for `parse_source_case`. I/O errors on a manifest use `NO_INPUT` while parse
+/// errors become `CONFIG`. The parsers can be exercised on text without a manifest file, but
+/// named-root input resolution inside `parse_case` still touches the filesystem.
 fn load_case(
-    manifest_path: &Path,
+    path: &Path,
     cases_root: &Path,
     target: &str,
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
 ) -> Result<Case, SuiteError> {
-    let text = fs::read_to_string(manifest_path).map_err(|error| {
+    if path.file_name().is_none_or(|name| name != CASE_MANIFEST) {
+        return Ok(parse_source_case(path, cases_root, target, expectations)?);
+    }
+    let text = fs::read_to_string(path).map_err(|error| {
         SuiteError::with_status(
             exit_status::NO_INPUT,
-            format!("cannot read {}: {error}", manifest_path.display()),
+            format!("cannot read {}: {error}", path.display()),
         )
     })?;
     Ok(parse_case(
         &text,
-        manifest_path,
+        path,
         cases_root,
         target,
         roots,
@@ -1229,21 +1462,55 @@ fn load_case(
     )?)
 }
 
-/// Resolve one manifest for `target`, using an absolute `manifest_path` beneath `cases_root`.
-///
-/// Pin precedence is case target, case runner fallback for `clif-jit`, group target, then group
-/// runner fallback. Pins are chosen whole, not merged; only base and target `expect` tables merge
-/// field by field. `roots` must already contain canonical directories from `resolve_suite_roots`.
-/// Rooted inputs are canonicalized and containment-checked; ordinary inputs are joined lexically.
-/// Both input styles leave stdin and golden fixtures relative to the manifest's directory.
+/// Load a single-file case: the `.fab` file at `source_path`, beneath `cases_root`, is the case. Its
+/// id is its path relative to `cases_root` with `/` separators, its working directory is its
+/// parent, and its `[case]` header and sections supply everything a `case.toml` would.
 ///
 /// # Errors
 ///
-/// Returns a message for invalid TOML/version/path context, unknown or escaping rooted inputs,
-/// absent target pins, unsupported outcomes/phases/oracles, or zero timeouts. No diagnostics are
-/// printed and no program is run. Most files need not exist yet; rooted inputs must resolve now.
-/// The completed `Case` carries one pin and its timeout; category/domain agreement is checked
-/// separately by `DomainTable::tag_cases`.
+/// Returns a message for an unreadable or unsplittable file, an invalid `[case]` table (unknown
+/// keys included), or any pin the shared resolution refuses. No program is run.
+fn parse_source_case(
+    source_path: &Path,
+    cases_root: &Path,
+    target: &str,
+    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+) -> Result<Case, String> {
+    let id = source_path
+        .strip_prefix(cases_root)
+        .map_err(|_| {
+            format!(
+                "{} is not inside the cases root {}",
+                source_path.display(),
+                cases_root.display()
+            )
+        })?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let dir = source_path
+        .parent()
+        .ok_or_else(|| format!("{id}: {} has no parent directory", source_path.display()))?
+        .to_path_buf();
+    let sections = read_input_sections(source_path).map_err(|error| format!("{id}: {error}"))?;
+    let spec = single_file_spec(id, source_path.to_path_buf(), dir, sections)?;
+    resolve_case(spec, target, expectations)
+}
+
+/// Resolve one `case.toml` for `target`, using an absolute `manifest_path` beneath `cases_root`.
+///
+/// Pin precedence is case target, case runner fallback for `clif-jit`, group target, then group
+/// runner fallback (see `resolve_case`). `roots` must already contain canonical directories from
+/// `resolve_suite_roots`. Rooted inputs are canonicalized and containment-checked; ordinary inputs
+/// are joined lexically. The input's stream sections supply stdin and the stdout/stderr oracles.
+///
+/// # Errors
+///
+/// Returns a message for invalid TOML/version/path context (a removed file-path key such as
+/// `stdout` is an unknown key), unknown or escaping rooted inputs, absent target pins, unsupported
+/// outcomes/phases/oracles, or zero timeouts. No diagnostics are printed and no program is run.
+/// Most files need not exist yet; rooted inputs must resolve now. The completed `Case` carries one
+/// pin and its timeout; category/domain agreement is checked separately by
+/// `DomainTable::tag_cases`.
 fn parse_case(
     text: &str,
     manifest_path: &Path,
@@ -1315,19 +1582,98 @@ fn parse_case(
     } else {
         manifest_dir.to_path_buf()
     };
-    let expectation = manifest
-        .targets
+    let unit = section_unit(&input).map_err(|error| format!("{id}: {error}"))?;
+    let sections = read_input_sections(&unit).map_err(|error| format!("{id}: {error}"))?;
+    resolve_case(
+        CaseSpec {
+            id,
+            input,
+            dir,
+            rooted,
+            single_file: false,
+            group: manifest.group.take(),
+            category: manifest.category.take(),
+            domain: manifest.domain.take(),
+            args: manifest.args,
+            expect: manifest.expect.take(),
+            targets: manifest.targets,
+            default: None,
+            diagnostics: Vec::new(),
+            sections,
+        },
+        target,
+        expectations,
+    )
+}
+
+/// Choose the pin for `target`, merge the oracle, validate the pin, and build the `Case`.
+///
+/// Pin precedence is the case's own target pin, its `runner` pin for `clif-jit`, its default pin
+/// (single-file cases only), the header `diagnostics` reject oracle (single-file cases only), the
+/// group's target pin, then the group's runner pin for `clif-jit`. Pins are chosen whole, not
+/// merged; only base and target `expect` tables merge field by field. A single-file case with no
+/// pin and no `diagnostics` key is an ordinary `pass`. The input's sections supply stdin and the
+/// stdout/stderr oracles; a stream with no section is not compared, so a pass with no sections
+/// needs only a clean exit.
+///
+/// # Errors
+///
+/// Returns a message for absent target pins (not for single-file cases), unsupported
+/// outcomes/phases/oracles, or zero timeouts.
+fn resolve_case(
+    spec: CaseSpec,
+    target: &str,
+    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+) -> Result<Case, String> {
+    let CaseSpec {
+        id,
+        input,
+        dir,
+        rooted,
+        single_file,
+        group,
+        category,
+        domain,
+        args,
+        expect: base_expect,
+        mut targets,
+        default,
+        diagnostics,
+        sections,
+    } = spec;
+    let expectation = targets
         .remove(target)
         .or_else(|| {
             // The `clif-jit` lane judges the runner's own expectations: a case
             // without a `clif-jit` pin falls back to its `runner` pin.
             (target == "clif-jit")
-                .then(|| manifest.targets.remove("runner"))
+                .then(|| targets.remove("runner"))
                 .flatten()
         })
+        .or(default)
         .or_else(|| {
-            manifest
-                .group
+            // A single-file case whose header declares a `diagnostics` reject
+            // oracle carries its expectation in the file itself (operator
+            // decision 2026-11-04): refused with every token is the only pass.
+            // An explicit pin above still wins, so the key is the case's default
+            // rather than an override.
+            (!diagnostics.is_empty()).then(|| TargetExpectation {
+                outcome: Outcome::KnownFail,
+                phase: Some("run".to_owned()),
+                failure_kind: None,
+                observed_exit: None,
+                args: None,
+                diagnostic_contains: None,
+                reason: None,
+                expect: None,
+                timeout_secs: None,
+                known_fail_why: None,
+                rejects: true,
+                reject_tokens: diagnostics.clone(),
+            })
+        })
+        .or_else(|| {
+            group
                 .as_deref()
                 .and_then(|group| expectations.get(group))
                 .and_then(|group| {
@@ -1338,7 +1684,8 @@ fn parse_case(
                     })
                 })
                 .cloned()
-        });
+        })
+        .or_else(|| single_file.then(TargetExpectation::pass));
     let Some(mut expectation) = expectation else {
         return Err(format!(
             "{id}: target {target} has no expectation from the case or group"
@@ -1372,12 +1719,13 @@ fn parse_case(
     {
         return Err(format!("{id}: known_fail_why must not be empty"));
     }
-    let base_expect = resolve_expected_patch(manifest.expect.take(), manifest_dir)?;
-    let target_expect = resolve_expected_patch(expectation.expect.clone(), manifest_dir)?;
+    let target_expect = expectation.expect.clone();
     let expect = if rooted
         || base_expect.is_some()
         || target_expect.is_some()
         || matches!(expectation.outcome, Outcome::Pass)
+        || sections.stdout.is_some()
+        || sections.stderr.is_some()
     {
         // Each target field inherits its base counterpart when omitted; only absence from both
         // layers selects a default. An oracle object also distinguishes a rooted or passing case
@@ -1387,8 +1735,8 @@ fn parse_case(
         Some(Expected {
             exit: target.exit.or(base.exit).unwrap_or(0),
             exit_nonzero: target.exit_nonzero.or(base.exit_nonzero).unwrap_or(false),
-            stdout: target.stdout.or(base.stdout),
-            stderr: target.stderr.or(base.stderr),
+            stdout: sections.stdout,
+            stderr: sections.stderr,
             stdout_contains: target.stdout_contains.or(base.stdout_contains),
             stderr_contains: target.stderr_contains.or(base.stderr_contains),
             check_only: target.check_only.or(base.check_only).unwrap_or(false),
@@ -1411,6 +1759,12 @@ fn parse_case(
         ));
     }
     match expectation.outcome {
+        Outcome::KnownFail if !expectation.reject_tokens.is_empty() => {
+            // The synthesized header `diagnostics` oracle: its tokens are the
+            // oracle (judged by `judge_reject_tokens`), so the fragment
+            // requirement written pins must satisfy does not apply. The pin is
+            // built here, not read, so its shape needs no further admission.
+        }
         Outcome::KnownFail
             if !(matches!(expectation.phase.as_deref(), Some("emit" | "build" | "run"))
                 || (target == "canonical" && expectation.phase.as_deref() == Some("format")))
@@ -1470,7 +1824,8 @@ fn parse_case(
             return Err(format!("{id}: passing case has unsupported phase"));
         }
         Outcome::Pass
-            if !matches!(target, "roundtrip" | "mir" | "gpu")
+            if !single_file
+                && !matches!(target, "roundtrip" | "mir" | "gpu")
                 && expectation.phase.as_deref() != Some("emit")
                 && expect.as_ref().is_some_and(|item| {
                     item.stdout.is_none()
@@ -1480,10 +1835,12 @@ fn parse_case(
                         && !item.check_only
                 }) =>
         {
-            // A case that runs must assert something about the run — golden,
-            // fragment or `check_only` — otherwise a silent wrong program
+            // A directory case that runs must assert something about the run — a
+            // section, a fragment or `check_only` — otherwise a silent wrong program
             // would pass. The lanes that never run the program (`roundtrip`,
-            // `mir`, `gpu`) are exempt: they have no output to assert.
+            // `mir`, `gpu`) are exempt: they have no output to assert. A single-file
+            // case is exempt too: its file is the whole case, and an empty file
+            // header says outright that only a clean exit is asked.
             return Err(format!(
                 "{id}: execution pass without output assertions must set expect.check_only = true"
             ));
@@ -1507,19 +1864,14 @@ fn parse_case(
         Some(seconds) => Duration::from_secs(seconds),
         None => Duration::from_secs(CASE_TIMEOUT_SECS),
     };
-    let stdin = manifest
-        .stdin
-        .as_deref()
-        .map(|path| relative_path(manifest_dir, path))
-        .transpose()?;
     Ok(Case {
         id,
-        category: manifest.category.take(),
-        domain: manifest.domain.take(),
-        dir: dir.to_path_buf(),
+        category,
+        domain,
+        dir,
         input,
-        args: expectation.args.clone().unwrap_or(manifest.args),
-        stdin,
+        args: expectation.args.clone().unwrap_or(args),
+        stdin: sections.stdin,
         expect,
         target: expectation,
         timeout,
@@ -1548,6 +1900,10 @@ fn check_executor_support(
     let unsupported = |what: &str| Err(format!("{id}: target {target} cannot judge {what}"));
     match (target, expectation.outcome) {
         (_, Outcome::NotApplicable) => Ok(()),
+        // The header `diagnostics` oracle is not a written pin: it applies to every
+        // target the invocation names (targets are invocation-scoped), so the
+        // per-lane phase restrictions written pins satisfy do not gate it here.
+        (_, Outcome::KnownFail) if !expectation.reject_tokens.is_empty() => Ok(()),
         ("runner" | "clif-jit", Outcome::KnownFail)
             if matches!(kind, "nonzero-exit" | "exit-mismatch") =>
         {
@@ -1567,57 +1923,6 @@ fn check_executor_support(
         }
         _ => Ok(()),
     }
-}
-
-/// One `[expect]` table after path resolution but before merging: every
-/// field optional (`None` = not written), so the merge can tell "not pinned"
-/// from a pinned default. Field meanings are on `Expected`; no defaults are applied here.
-#[derive(Default)]
-struct ExpectedPatch {
-    /// Optional exact exit override, before the merged default of zero.
-    exit: Option<i32>,
-    /// Optional nonzero-exit override; `Some(false)` can clear a base `true`.
-    exit_nonzero: Option<bool>,
-    /// Resolved stdout golden; `None` leaves the base golden in force.
-    stdout: Option<PathBuf>,
-    /// Resolved stderr golden; `None` leaves the base golden in force.
-    stderr: Option<PathBuf>,
-    /// Stdout fragment override; absence inherits rather than clearing the base.
-    stdout_contains: Option<String>,
-    /// Stderr fragment override; absence inherits rather than clearing the base.
-    stderr_contains: Option<String>,
-    /// Optional permission for an exit-only pass; `Some(false)` clears the base permission.
-    check_only: Option<bool>,
-}
-
-/// Resolve an `[expect]` table with `base` as the directory its file paths
-/// are relative to (the case manifest's). Returns `None` untouched when the
-/// manifest wrote no table. Invalid relative golden paths return a message; this does not read
-/// the referenced files, so unreadable goldens remain execution-time failures.
-fn resolve_expected_patch(
-    raw: Option<RawExpected>,
-    base: &Path,
-) -> Result<Option<ExpectedPatch>, String> {
-    raw.map(|item| {
-        Ok(ExpectedPatch {
-            exit: item.exit,
-            exit_nonzero: item.exit_nonzero,
-            stdout: item
-                .stdout
-                .as_deref()
-                .map(|path| relative_path(base, path))
-                .transpose()?,
-            stderr: item
-                .stderr
-                .as_deref()
-                .map(|path| relative_path(base, path))
-                .transpose()?,
-            stdout_contains: item.stdout_contains,
-            stderr_contains: item.stderr_contains,
-            check_only: item.check_only,
-        })
-    })
-    .transpose()
 }
 
 /// Join `path` to `root` after rejecting absolute paths and components other than normal names
@@ -1659,8 +1964,8 @@ fn runner_run_args(case: &Case) -> Vec<String> {
 
 /// Execute one case through a `faber run --device reference` child and judge it.
 ///
-/// Reads goldens and stdin before launching the child with `Case::dir` as cwd and the run bound;
-/// unreadable fixtures produce a `fail` row, not a suite-load error. Not-applicable pins skip
+/// Opens stdin before launching the child with `Case::dir` as cwd and the run bound; an unreadable
+/// stdin fixture produces a `fail` row, not a suite-load error. Not-applicable pins skip
 /// fixture reads and execution. A `check_only` no-entry refusal may take the library-shaped
 /// check/lower detour. Completed children carry replay argv and cwd; early fixture/child errors
 /// use `case_error` and do not carry a command. The fallback records its command/exit separately,
@@ -1676,32 +1981,18 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         });
     };
     let reading = Instant::now();
-    let expected_stdout = match case
+    let expected_stdout = case
         .expect
         .as_ref()
         .and_then(|item| item.stdout.as_ref())
-        .map(fs::read)
-        .transpose()
-    {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return case_error(case, format!("cannot read stdout golden: {error}"), started);
-        }
-    };
-    let expected_stderr = match case
+        .map(Fixture::read);
+    let expected_stderr = case
         .expect
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
-        .map(fs::read)
-        .transpose()
-    {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return case_error(case, format!("cannot read stderr golden: {error}"), started);
-        }
-    };
-    let stdin = match case.stdin.as_ref().map(fs::File::open).transpose() {
-        Ok(file) => file,
+        .map(Fixture::read);
+    let stdin = match stdin_stream(case.stdin.as_ref()) {
+        Ok(stream) => stream,
         Err(error) => {
             return case_error(case, format!("cannot read stdin fixture: {error}"), started);
         }
@@ -1713,11 +2004,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let mut command = Command::new(faber);
     command.args(&run_args).current_dir(&case.dir);
     let running = Instant::now();
-    let output = match run_bounded(
-        &mut command,
-        stdin.map_or_else(Stdio::null, Stdio::from),
-        case.timeout,
-    ) {
+    let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
         Err(error) => return case_error(case, error.describe("runner"), started),
     };
@@ -1740,12 +2027,17 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let (status, reason) = match (&library, outcome) {
         (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
         (Some((_, lowered)), Judged::KnownFail) => {
-            let (status, reason) = judge_known_fail(case, expected_stdout, lowered);
+            let (status, reason) = judge_known_fail(case, expected_stdout.as_ref(), lowered);
             (case.relabel_expected_fail(status), reason)
         }
-        (None, Judged::Pass) => judge_pass(case, expected_stdout, expected_stderr, &output),
+        (None, Judged::Pass) => judge_pass(
+            case,
+            expected_stdout.as_ref(),
+            expected_stderr.as_ref(),
+            &output,
+        ),
         (None, Judged::KnownFail) => {
-            let (status, reason) = judge_known_fail(case, expected_stdout, &output);
+            let (status, reason) = judge_known_fail(case, expected_stdout.as_ref(), &output);
             (case.relabel_expected_fail(status), reason)
         }
     };
@@ -1809,36 +2101,43 @@ fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String>) {
 /// Compare a run's captured output against `expected`'s golden and fragment
 /// fields, in a fixed order (stdout golden, stderr golden, stdout fragment,
 /// stderr fragment). Returns the first mismatch as a short reason, `None`
-/// when all supplied comparisons match. Callers must read configured goldens before calling:
-/// a missing stdout byte slice skips that comparison, while missing stderr bytes default to empty.
-/// Stdout goldens go through `normalize_stdout`; stderr goldens are byte-exact. Fragments search
-/// lossy UTF-8 without newline normalization. `check_only` does not suppress any comparison.
+/// when all supplied comparisons match. Callers pass the goldens read from `expected`'s sections: a
+/// missing golden skips that comparison. Goldens follow the section whitespace rule of their
+/// format on both streams. Fragments search lossy UTF-8 without newline normalization.
+/// `check_only` does not suppress any comparison.
 fn judge_output_expectations(
     expected: &Expected,
-    expected_stdout: Option<&[u8]>,
-    expected_stderr: Option<&[u8]>,
+    expected_stdout: Option<&Golden>,
+    expected_stderr: Option<&Golden>,
     output: &Output,
-) -> Option<&'static str> {
-    if expected_stdout
-        .is_some_and(|expected| normalize_stdout(expected) != normalize_stdout(&output.stdout))
+) -> Option<String> {
+    if let Some(reason) = expected_stdout.and_then(|golden| golden.stdout_mismatch(&output.stdout))
     {
-        Some("stdout mismatch")
-    } else if expected.stderr.is_some()
-        && output.stderr.as_slice() != expected_stderr.unwrap_or_default()
+        return Some(reason);
+    }
+    // Trap-stderr ruling (operator 2026-11-04): a nonzero expected exit is judged
+    // by the exit status, plus a code or class fragment pinned through
+    // `stderr_contains`. The trap's stderr wording is the runner's own text and
+    // legitimately differs across targets, so a `text stderr` section on a trap
+    // case documents the reference wording instead of judging it. A clean-exit
+    // case keeps the exact comparison: stderr is then the program's own output
+    // (`warn`, `debug`), which every target must reproduce byte for byte.
+    if expected.exit == 0
+        && let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&output.stderr))
     {
-        Some("stderr mismatch")
+        Some(reason)
     } else if expected
         .stdout_contains
         .as_ref()
         .is_some_and(|fragment| !String::from_utf8_lossy(&output.stdout).contains(fragment))
     {
-        Some("stdout diagnostic mismatch")
+        Some("stdout diagnostic mismatch".to_owned())
     } else if expected
         .stderr_contains
         .as_ref()
         .is_some_and(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
     {
-        Some("stderr diagnostic mismatch")
+        Some("stderr diagnostic mismatch".to_owned())
     } else {
         None
     }
@@ -1850,8 +2149,8 @@ fn judge_output_expectations(
 /// accident.
 fn judge_pass(
     case: &Case,
-    expected_stdout: Option<Vec<u8>>,
-    expected_stderr: Option<Vec<u8>>,
+    expected_stdout: Option<&Golden>,
+    expected_stderr: Option<&Golden>,
     output: &Output,
 ) -> (&'static str, Option<String>) {
     let expected = match case.expected() {
@@ -1866,15 +2165,56 @@ fn judge_pass(
                 expected.exit, output.status
             )),
         )
-    } else if let Some(reason) = judge_output_expectations(
-        expected,
-        expected_stdout.as_deref(),
-        expected_stderr.as_deref(),
-        output,
-    ) {
-        ("fail", Some(reason.to_owned()))
+    } else if let Some(reason) =
+        judge_output_expectations(expected, expected_stdout, expected_stderr, output)
+    {
+        ("fail", Some(reason))
     } else {
         ("pass", None)
+    }
+}
+
+/// Judge a case whose header declares a `diagnostics` reject oracle (its tokens ride the
+/// expectation as `reject_tokens`): the child must be refused with every token present — the
+/// same oracle `scripta/grammar-reject-harness` enforces on corpus exempla. A clean exit, or a
+/// refusal missing a token, fails; a matching refusal reports through the `rejects` label
+/// (`rejected`). `None` when the case carries no such oracle, leaving the caller's own judge
+/// in charge. Tokens are searched in stderr and stdout concatenated, the same combined view
+/// the grammar harness checks, because lanes differ in where diagnostics land.
+pub(super) fn judge_reject_tokens(
+    case: &Case,
+    output: &Output,
+) -> Option<(&'static str, Option<String>)> {
+    let tokens = &case.target.reject_tokens;
+    if tokens.is_empty() {
+        return None;
+    }
+    if output.status.success() {
+        return Some((
+            "fail",
+            Some("unexpected pass; the diagnostics oracle was not rejected".to_owned()),
+        ));
+    }
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let missing: Vec<&str> = tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|token| !combined.contains(*token))
+        .collect();
+    if missing.is_empty() {
+        Some((case.relabel_expected_fail("expected-fail"), None))
+    } else {
+        Some((
+            "fail",
+            Some(format!(
+                "reject diagnostic token(s) missing: {}",
+                missing.join(", ")
+            )),
+        ))
     }
 }
 
@@ -1887,17 +2227,18 @@ fn judge_pass(
 /// case — the pin is stale and must be updated, not silently retired.
 fn judge_known_fail(
     case: &Case,
-    expected_stdout: Option<Vec<u8>>,
+    expected_stdout: Option<&Golden>,
     output: &Output,
 ) -> (&'static str, Option<String>) {
+    if let Some(judged) = judge_reject_tokens(case, output) {
+        return judged;
+    }
     if case.target.failure_kind.as_deref() == Some("stdout-mismatch") {
         let expected = match case.expected() {
             Ok(expected) => expected,
             Err(reason) => return ("fail", Some(reason)),
         };
-        let differs = expected_stdout
-            .as_deref()
-            .is_some_and(|expected| normalize_stdout(expected) != normalize_stdout(&output.stdout));
+        let differs = expected_stdout.is_some_and(|golden| !golden.stdout_matches(&output.stdout));
         if !exit_matches(expected, &output.status) {
             (
                 "fail",
@@ -1935,13 +2276,16 @@ fn judge_known_fail(
 /// Judge a known-fail pin after running its program. The run-oracle failure kinds are
 /// judged here; `None` leaves diagnostic-fragment classification to the caller. Sanitizer
 /// reports and explicit observed-exit assertions are checked before the failure kind.
-/// Shared by the Rust and external executors after they run a built program; reads golden files
-/// for output-based kinds and turns read errors into failing verdicts. Returned `expected-fail`
+/// Shared by the Rust and external executors after they run a built program; compares the
+/// case's section goldens for output-based kinds. Returned `expected-fail`
 /// statuses still need `Case::relabel_expected_fail` when the pin originated as `rejects`.
 fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
     let stderr = String::from_utf8_lossy(&output.stderr);
     if sanitizer_report(&stderr) {
         return Some(("fail", Some("sanitizer report on stderr".to_owned())));
+    }
+    if let Some(judged) = judge_reject_tokens(case, output) {
+        return Some(judged);
     }
     if let Some(expected_exit) = case.target.observed_exit {
         if output.status.code() != Some(expected_exit) {
@@ -1969,28 +2313,21 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
                     )),
                 ));
             }
-            let Some(path) = expected.stdout.as_ref() else {
+            let Some(fixture) = expected.stdout.as_ref() else {
                 return Some((
                     "fail",
                     Some(format!("{}: stdout-mismatch has no stdout golden", case.id)),
                 ));
             };
-            let golden = match fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    return Some(("fail", Some(format!("cannot read stdout golden: {error}"))));
-                }
-            };
-            Some(
-                if normalize_stdout(&golden) != normalize_stdout(&output.stdout) {
-                    ("expected-fail", None)
-                } else {
-                    (
-                        "fail",
-                        Some("unexpected output match; update target expectation".to_owned()),
-                    )
-                },
-            )
+            let golden = fixture.read();
+            Some(if golden.stdout_matches(&output.stdout) {
+                (
+                    "fail",
+                    Some("unexpected output match; update target expectation".to_owned()),
+                )
+            } else {
+                ("expected-fail", None)
+            })
         }
         Some("nonzero-exit") => {
             let expected = match case.expected() {
@@ -2020,22 +2357,12 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
                     Some("unexpected exit match; update target expectation".to_owned()),
                 ));
             }
-            let stdout = match expected.stdout.as_ref().map(fs::read).transpose() {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    return Some(("fail", Some(format!("cannot read stdout golden: {error}"))));
-                }
-            };
-            let stderr = match expected.stderr.as_ref().map(fs::read).transpose() {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    return Some(("fail", Some(format!("cannot read stderr golden: {error}"))));
-                }
-            };
+            let stdout = expected.stdout.as_ref().map(Fixture::read);
+            let stderr = expected.stderr.as_ref().map(Fixture::read);
             if let Some(reason) =
-                judge_output_expectations(expected, stdout.as_deref(), stderr.as_deref(), output)
+                judge_output_expectations(expected, stdout.as_ref(), stderr.as_ref(), output)
             {
-                return Some(("fail", Some(reason.to_owned())));
+                return Some(("fail", Some(reason)));
             }
             Some(("expected-fail", None))
         }
@@ -2069,19 +2396,8 @@ fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool 
     }
 }
 
-/// Normalize stdout goldens to owned, lossy UTF-8 with CRLF folded to LF and all final LF
-/// characters removed. Empty input and newline-only input both become empty. Interior whitespace,
-/// lone CR characters, and trailing spaces remain significant. This is a text comparison contract,
-/// not byte equality; stderr goldens deliberately do not use it.
-pub(super) fn normalize_stdout(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .replace("\r\n", "\n")
-        .trim_end_matches('\n')
-        .to_owned()
-}
-
 /// A case row for trouble that is a fact about the harness or the
-/// environment (a golden that cannot be read, a child that cannot start or
+/// environment (a stdin fixture that cannot be opened, a child that cannot start or
 /// overran its bound), not a verdict about the program. Such a row must fail
 /// the run: ignoring it would let a broken fixture pass as green.
 fn case_error(case: &Case, reason: String, started: Instant) -> Value {

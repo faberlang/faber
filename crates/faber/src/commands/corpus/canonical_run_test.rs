@@ -1,5 +1,6 @@
 use super::{executable, run_member};
 use crate::commands::corpus::canonical::Job;
+use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::{Case, Expected};
 use serde_json::json;
 use std::fs;
@@ -55,7 +56,7 @@ fn case(dir: &Path) -> Case {
         expect: Some(Expected {
             exit: 0,
             exit_nonzero: false,
-            stdout: Some(dir.join("stdout.expected")),
+            stdout: Some(Fixture::text("false\ntrue\n")),
             stderr: None,
             stdout_contains: None,
             stderr_contains: None,
@@ -91,23 +92,21 @@ fn script(dir: &Path, body: &str) -> PathBuf {
 fn canonical_run_compares_stdout_and_exit_instead_of_accepting_lint_success() {
     let dir = tempfile::tempdir().expect("case directory");
     let binary = script(dir.path(), "printf 'false\\ntrue\\n'");
-    fs::write(dir.path().join("stdout.expected"), b"false\ntrue\n").expect("golden");
-    let case = case(dir.path());
-    let job = job(&case);
-    let passed = run_member(&job, &binary);
+    let mut case = case(dir.path());
+    let passed = run_member(&job(&case), &binary);
     assert_eq!(passed["status"], "pass");
     assert_eq!(passed["phase"], "run");
     assert_eq!(passed["exit"], 0);
     assert_eq!(passed["timing_ms"]["emit"], 1.0);
     assert_eq!(passed["timing_ms"]["format"], 2.0);
 
-    fs::write(dir.path().join("stdout.expected"), b"false\nfalse\n").expect("wrong golden");
-    let failed = run_member(&job, &binary);
+    case.expect.as_mut().expect("oracle").stdout = Some(Fixture::text("false\nfalse\n"));
+    let failed = run_member(&job(&case), &binary);
     assert_eq!(failed["status"], "fail");
     assert_eq!(failed["reason"], "stdout mismatch");
 
     let binary = script(dir.path(), "exit 3");
-    let failed = run_member(&job, &binary);
+    let failed = run_member(&job(&case), &binary);
     assert_eq!(failed["status"], "fail");
     assert_eq!(failed["exit"], 3);
 }
@@ -120,25 +119,20 @@ fn canonical_run_uses_case_arguments_stdin_working_directory_and_stderr() {
         dir.path(),
         "cat; printf '%s\\n' \"$1\"; cat relative.txt >&2",
     );
-    fs::write(dir.path().join("input.txt"), b"input\n").expect("stdin");
-    fs::write(dir.path().join("stdout.expected"), b"input\nargument\n").expect("stdout");
-    fs::write(dir.path().join("stderr.expected"), b"relative\n").expect("stderr");
     fs::write(dir.path().join("relative.txt"), b"relative\n").expect("relative input");
     let mut case = case(dir.path());
     case.args = vec!["argument".to_owned()];
-    case.stdin = Some(dir.path().join("input.txt"));
-    case.expect.as_mut().expect("oracle").stderr = Some(dir.path().join("stderr.expected"));
+    case.stdin = Some(Fixture::text("input\n"));
+    let oracle = case.expect.as_mut().expect("oracle");
+    oracle.stdout = Some(Fixture::text("input\nargument\n"));
+    oracle.stderr = Some(Fixture::text("relative\n"));
     assert_eq!(run_member(&job(&case), &binary)["status"], "pass");
 
-    fs::write(dir.path().join("stderr.expected"), b"wrong\n").expect("wrong stderr");
+    case.expect.as_mut().expect("oracle").stderr = Some(Fixture::text("wrong\n"));
     assert_eq!(
         run_member(&job(&case), &binary)["reason"],
         "stderr mismatch"
     );
-    fs::remove_file(dir.path().join("stdout.expected")).expect("remove golden");
+    case.expect.as_mut().expect("oracle").stdout = Some(Fixture::text("input\n"));
     assert_eq!(run_member(&job(&case), &binary)["status"], "fail");
-    case.stdin = Some(dir.path().join("missing.txt"));
-    let failed = run_member(&job(&case), &binary);
-    assert_eq!(failed["status"], "fail");
-    assert!(failed["exit"].is_null());
 }

@@ -1,0 +1,69 @@
++++ toml
+term = "→"
+explains = ["→", "⇥"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "fac_stmt", "cape_clause", "iace_stmt", "redde_stmt", "equality", "equality_tail", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Success return type and recoverable alternate-exit type in function signatures."
+syntax = "functio <name>(<params>) → <type> | functio <name>(<params>) → <success> ⇥ <error>"
+related = ["⇥", "functio", "redde", "iace", "cape"]
+locale = "en"
+
++++ text stdout
+salve
+5
+0
+
++++ faber
+# =============================================================================
+# → — Success return type and recoverable alternate-exit type in function signatures.
+# =============================================================================
+#
+# What this teaches:
+#   • Return type annotation — `→` separates a function signature from its success return type.
+#   • Fallible return — `⇥` after `→` declares a recoverable error type, paired with `iace` and `cape`.
+#
+# Common mistakes:
+#   • Forgetting the ⇥ error type in signatures that use iace.
+#
+# See also: ⇥, functio, redde, iace, cape
+# =============================================================================
+
+# operatores/function-types — → and ⇥
+#
+# GRAMMAR:
+#   funcType :← 'functio' ident '(' params ')' ('→' type)? ('⇥' type)?
+#
+# EXPECTED OUTPUT:
+#   salve, 5, 0
+#
+# BACKEND:
+#   Cross-ref functio/functio.fab and iace/functio-fallibilis.fab.
+
+fn saluta() → string {
+    return "salve"
+}
+
+fn divide(int a, int b) → int ⇥ string {
+    if b ≡ 0 {
+        throw "division by zero"
+    }
+    return a / b
+}
+
+fn tutum(int a, int b) → int {
+    do {
+        return divide(a, b)
+    }
+    catch err {
+        warn err
+        return 0
+    }
+}
+
+main {
+    print saluta()
+    print tutum(10, 2)
+    print tutum(10, 0)
+}

@@ -1,0 +1,22 @@
++++
+locale = "en"
++++
+# One checked f32 residual component per cell lane. Callers validate F = N + 1.
+# Components are mass 0, axial momentum 1, and total energy 2. The momentum
+# path writes the algebraically balanced pressure source in face-area form.
+@ public
+kernel residual_component<size N, size F>(tensor<f32, [F]> face_flux, tensor<f32, [F]> face_area, tensor<f32, [N]> cell_volume, tensor<f32, [N]> cell_pressure, i32 component, mut tensor<f32, [N]> residual) → void {
+    for from cell_volume at [cell] thread lane let volume {
+        let f32 flux_left ← face_flux[[cell]]
+        let f32 flux_right ← face_flux[[cell + 1]]
+        let f32 area_left ← face_area[[cell]]
+        let f32 area_right ← face_area[[cell + 1]]
+        if component ≡ 1 {
+            let f32 pressure ← cell_pressure[[cell]]
+            residual[[cell]] ← -(area_right * (flux_right - pressure) - area_left * (flux_left - pressure)) / volume
+        }
+        else {
+            residual[[cell]] ← -(area_right * flux_right - area_left * flux_left) / volume
+        }
+    }
+}

@@ -26,9 +26,9 @@ to ask for.
 Package fixtures and format goldens (`faber.toml` packages such as `regio/`,
 `contract-import/`, `proba-canary/`; `format/*.fab` with `*.format.expected`):
 
-- `corpus-product`
+- `corpus/product`
 
-Package fixtures live in `corpus-product/`; there is no `faber/corpus/` home
+Package fixtures live in `corpus/product/`; there is no `faber/corpus/` home
 for them.
 
 Norma exempla live in `lib/norma/exempla/`; libraries outside this repo keep
@@ -37,7 +37,7 @@ trusting it; library modules get renamed.
 
 Locale surfaces: `locale/<id>/exemplars/salve-munde.<id>.fab` (the pack's
 `[llm]` exemplar, one per shipped pack) and the per-locale packages under
-`corpus-product/reader-locale/<id>/` (`src/` programs plus `faults/` reject
+`corpus/product/reader-locale/<id>/` (`src/` programs plus `faults/` reject
 cases).
 
 ## Layout Rule
@@ -46,21 +46,24 @@ How `corpus/` is laid out:
 
 - Every language entry is a single file that the compiler can check on its own.
 - No `faber.toml` and no multi-file packages in `corpus/`.
-- Top-level directories cover keywords, operator groups, and language type surfaces.
-- Operators stay grouped by logical family (`operatores/`, `assignatio/`, `conversio/`, …).
-- Compiler-owned method/type surfaces live in directories such as `lista/`, `tabula/`, `tensor/`, and `intrinseca/`.
-
-Each keyword directory usually has:
-
-- `<keyword>.fab` — primary smoke (required)
-- optional focused variants
+- All exempla live under `corpus/reference/<kind>/<term-slug>/<file>.fab`, the
+  path derived from each file's own frontmatter (`kind` + `term`); regenerate
+  the mapping with `scripta/derive-corpus-reference`. `corpus/reference/README.md`
+  states the standard (slug classes, English-first lexer-sourced glyph names).
+- Kinds: `keyword`, `reject`, `operator-group`, `concept`, `type`, `conversio`,
+  `method`, `annotation`, `conformance`, `literal`, `kernel`, … (21 kinds).
+- A term directory usually has the primary exemplum plus optional focused
+  variants; sibling fixtures (embed files) travel with their exemplum.
 
 ## Metadata Conventions
 
 Every corpus `.fab` begins with `+++` TOML frontmatter (the repo's own
 checks enforce it). Keys seen: `term`,
 `kind`, `category`, `grammar` (EBNF rule names), `canonical`, `summary`,
-`syntax`, `aliases`, `related`, `locale`, plus package keys. The `locale` key
+`syntax`, `aliases`, `related`, `locale`, `diagnostics` (a reject exemplum's
+oracle: `diagnostics = ["CODE:issue", …]`, the stable identities `faber check`
+must draw, enforced by `scripta/grammar-reject-harness.py`), plus package keys.
+The `locale` key
 selects the reader pack for that file: most exempla are `en`, a minority are
 `la`.
 
@@ -79,8 +82,8 @@ from the keyword's own directory.
 2. Open that `.fab` file; files sharing its `term` are further examples.
 3. If the term is user-facing, try `faber explain <term>` in the spelling of
    the code locale you are reading (`faber explain fn` in en).
-4. For legacy spellings, check `corpus/legacy-redirects.toml`.
-5. For package-shaped proofs, search `corpus-product/`.
+4. For legacy spellings, check `corpus/reference/legacy-redirects.toml`.
+5. For package-shaped proofs, search `corpus/product/`.
 
 Example lookup (the key is the Latin identity; `discerne` is `match` in en):
 
@@ -92,28 +95,28 @@ rg -n '^explains = .*"discerne"' corpus
 
 Paths are under `corpus/` unless noted.
 
-| Need | Start here |
+| Need | Start here (under `corpus/reference/`) |
 | ---- | ---------- |
-| first program | `incipit/salve-munde.fab` |
-| CLI framework tour | `cli/cli.fab` |
-| function declarations | `functio/functio.fab` |
-| optional params | `optionalis/optionalis.fab` |
-| classes | `genus/genus.fab` |
-| interfaces | `implendum/implendum.fab` |
-| tagged unions | `discretio/discretio.fab` |
-| pattern match | `discerne/discerne.fab` |
-| switch-like dispatch | `elige/elige.fab` |
-| imports | `importa/importa.fab` |
-| inferred locals | `sit/` |
-| null value / null type, nullable unions | `nihil/nihil.fab`, `est/est.fab`; grammar in `EBNF.md` |
-| `optional` slots (la `sponte`) | `sponte/sponte.fab` |
-| output | `nota/`, `mone/`, `vide/` (the `scribe` term maps to `nota/nota.fab`) |
-| failure / exit | `iace/`, `mori/`, `fac/`, `cape/`, `exitus/` |
-| async / streams | `fiet/`, `fiunt/`, `fient/` |
-| tests | `proba/`, `probandum/` |
-| package frontmatter | `directiva/`; package fixtures under `corpus-product/` |
-| collection intrinsics | `intrinseca/` |
-| tensors / device types | `tensor/`, `vector/`, `sparsa/`, `gpu-core-types/` |
+| first program | `keyword/incipit/salve-munde.fab` |
+| CLI framework tour | `annotation/cli/cli.fab` |
+| function declarations | `keyword/functio/functio.fab` |
+| optional params | `operator-group/question-dot/optionalis.fab` |
+| classes | `keyword/genus/genus.fab` |
+| interfaces | `keyword/implendum/implendum.fab` |
+| tagged unions | `keyword/discretio/discretio.fab` |
+| pattern match | `keyword/discerne/discerne.fab` |
+| switch-like dispatch | `keyword/elige/elige.fab` |
+| imports | `keyword/importa/importa.fab` |
+| inferred locals | `keyword/sit/` |
+| null type / null value, nullable unions | `type/nihil/nihil.fab`, `literal/nulla/nulla.fab`, `keyword/est/est.fab`; grammar in `EBNF.md` |
+| `optional` slots (la `sponte`) | `keyword/sponte/sponte.fab` |
+| output | `keyword/nota/`, `keyword/mone/`, `keyword/vide/` (the `scribe` term maps to `keyword/scribe/nota.fab`) |
+| failure / exit | `keyword/iace/`, `keyword/mori/`, `keyword/fac/`, `annotation/cape/`, `keyword/exitus/` |
+| async / streams | `keyword/fiet/`, `keyword/fiunt/`, `keyword/fient/` |
+| tests | `keyword/proba/`, `keyword/probandum/` |
+| package frontmatter | `annotation/annotation/directiva.fab`; package fixtures under `corpus/product/` |
+| collection intrinsics | the intrinsic family terms (`keyword/copia/`, `concept/vacua/`, …) |
+| tensors / device types | `type/tensor/`, `type/vector/`, `type/sparsa/`, `type/` device families |
 | kernels | `kernel/` |
 | kernel tiers and device regions | `kernel/tier.fab`, `kernel/tier-la.fab`, `kernel/region.fab`, `kernel/region-reject.fab` |
 | lane-local return placement (execution still pending) | `itera/filum-return-thread.fab` (intentional rejection); grammar `redde_stmt` |
@@ -156,23 +159,23 @@ Paths are under `corpus/` unless noted.
 | `literalia/` | literal forms including JSON |
 | `meta/` | compiler metadata directives (`throws`, `require`, `reject`, `unstable`, `nondum-function` and `nondum-method` for bodiless unavailable functions and class methods, `versio`, `targets`; the `meta/` file names are the Latin `iacit`, `requirit`, `reice`, `nondum`) |
 
-Package-shaped proofs live under `corpus-product/`, not in the language tree.
+Package-shaped proofs live under `corpus/product/`, not in the language tree.
 
 ## Output Contracts
 
-Some exempla ship a `.expected` sidecar next to the `.fab` file.
+Exempla carry their expected stdout in a `+++ text stdout` section of the `.fab` file (add one to pin output).
 
-A single corpus file checks and runs through the product binary (`faber check <file>`, `faber run <file>`; probe: `typi/sized-numerus.fab` output equals its `.expected`). Package fixtures run through `faber`.
+A single corpus file checks and runs through the product binary (`faber check <file>`, `faber run <file>`; probe: `keyword/numerus/sized-numerus.fab` output equals its stdout section). Package fixtures run through `faber`.
 
 To validate the corpus, run `faber corpus corpus-suites/public --target runner` from the repo root.
 
-Narrow corpus work with `--domain`, `--category`, `--case` or `--filter`; the selectors add together (a case runs if any selector names it). Domain and category selection need a suite that declares domains, and an unknown exact case ID is an error. Ordered scans are described by `scan_expr` in `grammar/EBNF.md`; there is no `corpus/scan/` path.
+Narrow corpus work with `--domain`, `--category`, `--case` or `--filter`; the selectors add together (a case runs if any selector names it). Domain and category selection need a suite that declares domains, and an unknown exact case ID is an error. Ordered scans are described by `scan_expr` in `grammar/EBNF.md`; there is no `corpus/reference/scan/` path.
 
 ## Corpus sidecars
 
-- Legacy redirects: `corpus/legacy-redirects.toml`
-- Excluded explain terms: `corpus/excluded-terms.toml`
-- Variant-cell ledger (which variant cells a corpus exemplum teaches): `corpus/variant-cells.toml`
+- Legacy redirects: `corpus/reference/legacy-redirects.toml`
+- Excluded explain terms: `corpus/reference/excluded-terms.toml`
+- Variant-cell ledger (which variant cells a corpus exemplum teaches): `corpus/reference/variant-cells.toml`
 
 ## Rule
 

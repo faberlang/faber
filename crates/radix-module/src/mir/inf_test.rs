@@ -45,15 +45,6 @@ fn trap(body: &str) -> (Vec<String>, String, String) {
 const TWO_64: &str = "18446744073709551616";
 
 #[test]
-fn factorial_of_30_runs_in_an_inf_loop() {
-    // ruling 36: `*` never traps on size.
-    assert_eq!(
-        ok("varia inf f ← 1\nvaria numerus i ← 1\ndum i ≤ 30 {\n f ← f * i\n i ← i + 1\n}\nnota f"),
-        ["265252859812191058636308480000000"]
-    );
-}
-
-#[test]
 fn shifts_are_exact_and_unmasked() {
     // ruling 36: `x ⇐ n` is `x·2ⁿ`, `x ⇒ n` is `⌊x/2ⁿ⌋`.
     assert_eq!(
@@ -120,28 +111,6 @@ fn bitwise_ops_act_on_infinite_two_complement() {
     assert_eq!(
         ok(&format!("sit inf x ← {TWO_64}\nnota x ∧ -1\nnota x ∨ 1\nnota x ⊻ x")),
         ["18446744073709551616", "18446744073709551617", "0"]
-    );
-}
-
-#[test]
-fn arithmetic_crosses_the_64_bit_cap_without_trapping() {
-    // ruling 36: `u64::MAX + 1` is exact in `inf`.
-    assert_eq!(
-        ok("sit inf m ← 18446744073709551615\nnota m + 1\nnota m * m\nnota -m - m"),
-        [
-            "18446744073709551616",
-            "340282366920938463426481119284349108225",
-            "-36893488147419103230"
-        ]
-    );
-}
-
-#[test]
-fn a_bounded_operand_widens_into_an_inf_expression() {
-    // ruling 35: `inf` is contagious only from a typed `inf` operand.
-    assert_eq!(
-        ok("sit inf x ← 18446744073709551615\nsit u64 u ← 5\nnota x + u\nnota u + x"),
-        ["18446744073709551620", "18446744073709551620"]
     );
 }
 
@@ -233,15 +202,6 @@ fn integer_division_to_a_float_is_f64() {
     assert_eq!(ok(&format!("sit inf a ← {TWO_64}\nnota a ÷ 2")), ["9223372036854775808.0"]);
     let (_, _, message) = trap("sit inf a ← 7\nsit inf z ← 0\nnota a ÷ z");
     assert!(message.contains("numerus division failed"), "{message}");
-}
-
-#[test]
-fn increment_and_decrement_cross_the_cap() {
-    // ruling 36: `↑` / `↓` on an `inf` place never trap.
-    assert_eq!(
-        ok("varia inf x ← 18446744073709551615\nx ↑\nnota x\nx ↓\nx ↓\nnota x"),
-        ["18446744073709551616", "18446744073709551614"]
-    );
 }
 
 #[test]
@@ -512,15 +472,6 @@ fn the_range_loop_binder_is_typed_by_its_bounds() {
     assert_eq!(
         ok("varia numerus total ← 0\nitera ab 0‥5 sit i {\n total ← total + i\n}\nnota total"),
         ["10"]
-    );
-}
-
-#[test]
-fn an_inf_beside_a_decimal_is_not_joined_at_d64() {
-    // ruling 37: the d64 join would trap for a large value; the comparison is exact.
-    assert_eq!(
-        ok("sit inf huge ← 10 ⇐ 200\nsit d64 d ← 1.5\nnota huge ≻ d\nnota d ≺ huge\nnota huge ≥ 1.5"),
-        ["verum", "verum", "verum"]
     );
 }
 

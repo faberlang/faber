@@ -1,0 +1,61 @@
++++ toml
+term = "forma"
+explains = ["forma"]
+kind = "literal"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "literal"
+canonical = true
+summary = "Captured backtick templates for bound payloads."
+syntax = "`template`(args)"
+related = ["scriptum", "textus"]
+locale = "en"
+
++++ text stdout
+
+        select id, email, plan
+        from accounts
+        where tenant_id = §
+          and plan = §
+    
+where tenant_id = §0 or parent_tenant_id = §0
+select 1
+
++++ faber
+# =============================================================================
+# forma — Captured backtick templates for bound payloads.
+# =============================================================================
+#
+# What this teaches:
+#   • backtick template syntax `template`(args) — captures template text and parameters into the builtin `forma` genus
+#   • indexed placeholders `§0` — an indexed hole selects its argument and may repeat with one value
+#   • templates without holes for static text
+#
+# Common mistakes:
+#   • Expecting template application to render the string inline — \`...\`(args) captures into a forma genus, it does not interpolate into a textus.
+#
+# See also: scriptum, textus
+# =============================================================================
+
+# Captured `forma` templates
+#
+# Backtick template application captures template text and parameters into the
+# builtin `forma` genus. It does not render holes into the template string.
+#
+# EXPECTED OUTPUT:
+#   Raw template text lines showing preserved § holes.
+
+main {
+    let string tenantId ← "tenant-42"
+    let string plan ← "pro"
+    let forma q ← `
+        select id, email, plan
+        from accounts
+        where tenant_id = §
+          and plan = §
+    `(tenantId, plan)
+    print q.template
+    let forma indexed ← `where tenant_id = §0 or parent_tenant_id = §0`(tenantId)
+    print indexed.template
+    let forma bare ← `select 1`
+    print bare.template
+}

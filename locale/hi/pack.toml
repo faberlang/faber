@@ -1000,6 +1000,9 @@ help = "उपयोग से पहले चर घोषित करें{
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "अज्ञात identifier"
 help = "उपयोग से पहले चर घोषित करें{?suggestion|; क्या आपका आशय |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "इस test section के program section में `{name}` module-private है"
+help = "`+++ faber test` section अपने program section के केवल `@ public` items देखता है; घोषणा पर `@ public` लगाएँ या किसी public wrapper से पहुँचें"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "अज्ञात identifier"
@@ -4357,6 +4360,10 @@ help = "फिर से प्रयास करने से पहले न
 [diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
 message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"
 help = "फिर से प्रयास करने से पहले नामित डिवाइस, वर्कर, संसाधन या बजट संबंधी तथ्यों की जाँच करें।"
+
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "कर्नेल `{kernel}` {target} के लिए स्वीकार नहीं है: {detail}"
+help = "नामांकित चौड़ाई के पास उस लक्ष्य पर कोई निवेशी लेन नहीं है; कर्नेल स्वयं वैध फैबर है। इसे `--device cpu` से CPU डिवाइस पर चलाएँ, या मैनिफ़ेस्ट में cpu डिवाइस चुनें।"
 
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "डिवाइस ऑपरेशन {code} विफल हुआ: {detail}"

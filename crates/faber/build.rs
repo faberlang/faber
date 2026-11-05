@@ -47,7 +47,7 @@ fn main() {
         compile_pack(&locale_root, &artifact_dir, locale);
     }
 
-    embed_reference(&manifest_dir.join("../../corpus"), &out_dir);
+    embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_llvm_runtime_archive(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
@@ -357,17 +357,18 @@ fn collect_explaining_exempla(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Whether the `+++` frontmatter block has an `explains` key.
+/// Whether the frontmatter block has an `explains` key. The block is the bare
+/// `+++` pair or the `+++ toml` section; either ends at the next `+++` line.
 fn declares_explains(path: &Path) -> bool {
     let text = fs::read_to_string(path).unwrap_or_else(|err| {
         panic!("read {}: {err}", path.display());
     });
     let mut lines = text.lines();
-    if lines.next() != Some("+++") {
+    if !matches!(lines.next(), Some("+++" | "+++ toml")) {
         return false;
     }
     lines
-        .take_while(|line| *line != "+++")
+        .take_while(|line| !line.starts_with("+++"))
         .any(|line| line.starts_with("explains ="))
 }
 

@@ -1,6 +1,6 @@
 //! Standard-library-only primitives shared by compiler and runtime code.
 //!
-//! This crate owns byte hashing, deterministic sampling, platform entropy access, UUID formatting,
+//! This crate owns byte hashing, Base64, JSON value comparison, deterministic sampling, platform entropy access, UUID formatting,
 //! and owned arbitrary-precision integers. It does not own HIR/MIR, semantic typechecking, artifact
 //! schemas, or runtime trap policy. Callers supply ordinary bytes, seeds, or integer values; no
 //! compiler arenas or side tables accompany them. Normalization and state invariants belong to the
@@ -25,8 +25,12 @@ pub use sha256::{Sha256, hex, sha256, sha256_hex};
 pub mod magnus;
 /// Convenience exports of the integer, error, and radix types owned by [`magnus`].
 pub use magnus::{Magnus, MagnusError, Radix};
+/// Strict standard-alphabet Base64 decoding and MIME-wrapped encoding.
+pub mod base64;
 /// Non-cryptographic hashing and standard collection aliases; see [`fx`] for portability limits.
 pub mod fx;
+/// JSON parsed into a value model that compares by meaning (exact decimals, unordered keys).
+pub mod json;
 /// Convenience exports of the hash state, builder, and collection aliases owned by [`fx`].
 pub use fx::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 

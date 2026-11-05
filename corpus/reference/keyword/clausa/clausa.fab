@@ -1,0 +1,81 @@
++++ toml
+term = "clausa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "itera_stmt", "expression", "equality", "equality_tail", "comparison", "additive_expr", "multiplicative_expr", "literal", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Closure and lambda expressions with inferred or annotated types."
+syntax = "<params> ∴ <expression> | (<params>) → <type> ∴ <expression>"
+aliases = ["lambda", "closure"]
+related = ["∴", "functio", "numerus"]
+locale = "en"
+
++++ text stdout
+10
+7
+3
+2
+6
+1
+2
+true
+false
+
++++ faber
+# =============================================================================
+# clausa — Closure and lambda expressions with inferred or annotated types.
+# =============================================================================
+#
+# What this teaches:
+#   • Closure syntax — `<params> ∴ <expression>` defines an inline anonymous
+#     function with inferred return type
+#   • Typed closures — `(params) → <type> ∴ <expression>` adds explicit
+#     return type annotation
+#   • Higher-order usage — closures can be stored in variables, passed to
+#     iterators, and used as predicates
+#
+# Common mistakes:
+#   • confusing `clausa` (closure expression) with `functio` (named function declaration), or omitting parentheses on multi-parameter typed closures
+#
+# See also: ∴, functio, numerus
+# =============================================================================
+
+# clausa — closure / lambda expressions
+#
+# <params> ∴ <expr>
+# (<params>) → <typus> ∴ <expr>
+#
+# GRAMMAR:
+#   closureExpr :← paramList '∴' expr | '(' paramList ')' '→' type '∴' expr
+#
+# EXPECTED OUTPUT:
+#   clausa.expected
+
+main {
+    # Single-parameter closure: numerus x ∴ x * 2
+    let (int) → int duplica ← int x ∴ x * 2
+    print duplica(5)
+
+    # Multi-parameter typed closure
+    let (int, int) → int adde ← (int a, int b) → int ∴ a + b
+    print adde(3, 4)
+    let list<int, size 3> numeri ← [1, 2, 3]
+    mut list<int> duplicati ← empty
+    # predicate closure
+    let (int) → bool paritas ← int x → bool ∴ x % 2 ≡ 0
+    mut list<int> pares ← empty
+    for from numeri let n {
+        duplicati.append(duplica(n))
+        if paritas(n) {
+            pares.append(n)
+        }
+    }
+    print duplicati.length()
+    print duplicati[0]
+    print duplicati[2]
+    print pares.length()
+    print pares[0]
+    let (int) → bool plus ← int n → bool ∴ n ≻ 0
+    print plus(10)
+    print plus(-5)
+}

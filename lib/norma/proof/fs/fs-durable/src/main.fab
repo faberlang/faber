@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+norma/fs/fs-durable ok
+
++++ faber
 # fs durable-write leaf routes: write_file_durably and write_bytes_durably.
 # Both dispatch `solum:conde` (the leaf's replace_durably): stage a hidden
 # sibling temporary `.NAME.faber-conde-PID-NANOS` in the target's directory,

@@ -1,0 +1,49 @@
++++ toml
+term = "ab"
+explains = ["ab"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Selects numeric range iteration in an itera loop."
+syntax = "itera ab <range> <binding>"
+related = ["itera", "ex", "de", "per", "ab pipeline"]
+locale = "en"
+
++++ text stdout
+0
+2
+4
+6
+8
+
++++ faber
+# =============================================================================
+# ab — Selects numeric range iteration in an itera loop.
+# =============================================================================
+#
+# What this teaches:
+#   • `itera ab` bounded range iteration — iterates over a numeric range with
+#     an optional step
+#   • Step syntax — the `per <step>` clause controls stride within the range
+#
+# Common mistakes:
+#   • using the retired `ab`/`ubi` collection pipeline DSL; use ordinary collection methods and closures instead
+#
+# See also: itera, ex, de, per, ab pipeline
+# =============================================================================
+
+# ab — bounded iteration step
+#
+# GRAMMAR:
+#   iteraStmt :← 'itera' 'ab' expr '‥' expr step? 'sit' ident block
+#
+# EXPECTED OUTPUT:
+#   Scalar stdout smoke (see body).
+#
+
+main {
+    for range 0 ‥ 10 step 2 let i {
+        print i
+    }
+}

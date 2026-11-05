@@ -1,0 +1,27 @@
++++ toml
+term = "ad"
+kind = "endpoint"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "ad_expr", "ad_opener", "conversio_expr", "inline_default", "expression", "literal", "adfirma_stmt", "equality_tail"]
+category = "endpoint"
+canonical = false
+summary = "ad sermo materialization runs a call-containing recovery only after a leaf failure."
+syntax = "ad 'runtime:echo' (payload) ↦ int ⊥ fallback()"
+related = ["ad", "conversio", "sermo"]
+locale = "en"
+
++++ text stdout
+37
+
++++ faber
+# A call-containing `⊥` recovery is detached into a lazy MIR region. The
+# failed typed extraction must run that region rather than read its temp early.
+
+fn fallback() → int {
+    return 37
+}
+
+main {
+    let int recovered ← call 'runtime:echo' ("not numeric") ↦ int ⊥ fallback()
+    assert recovered ≡ 37
+    print recovered
+}

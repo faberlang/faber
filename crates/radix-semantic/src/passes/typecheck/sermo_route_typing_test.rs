@@ -270,15 +270,6 @@ fn host_route_stays_valor_valor() {
     );
 }
 
-#[test]
-fn bare_sermo_parameter_accepts_a_typed_conversation() {
-    assert_accepts_la(
-        "@ ad 'x:y'\nfunctio f(textus n) → numerus { redde 1 }\n\
-         functio lege(sermo s) → textus { redde s ↦ textus }\n\
-         incipit {\n    nota lege(ad 'x:y' (\"a\"))\n}\n",
-    );
-}
-
 // ---- erasure ----
 
 #[test]

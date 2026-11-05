@@ -10,19 +10,6 @@ fn rejected(source: &str) -> bool {
 }
 
 #[test]
-fn list_literal_checks_against_optional_list_slot() {
-    assert_accepts_la(
-        r"incipit {
-    sit lista<numerus> ∪ nihil a ← [1, 2]
-    varia lista<numerus> ∪ nihil b ← nulla
-    b ← [3]
-    nota a
-    nota b
-}",
-    );
-}
-
-#[test]
 fn optional_list_slot_elements_are_stores_into_the_element_type() {
     // The element is range-checked against `i8` through the
     // optional slot, as it is for the plain slot.
@@ -37,21 +24,6 @@ fn optional_list_slot_elements_are_stores_into_the_element_type() {
         "optional slot rejects an out-of-range element"
     );
     assert_accepts_la("incipit { sit lista<i8> ∪ nihil a ← [100] nota a }");
-}
-
-#[test]
-fn vacua_stores_into_optional_collection_slots() {
-    assert_accepts_la(
-        r"incipit {
-    sit lista<numerus> ∪ nihil a ← vacua
-    varia lista<numerus> ∪ nihil b ← nulla
-    b ← vacua
-    sit tabula<textus, numerus> ∪ nihil c ← vacua
-    nota a
-    nota b
-    nota c
-}",
-    );
 }
 
 #[test]

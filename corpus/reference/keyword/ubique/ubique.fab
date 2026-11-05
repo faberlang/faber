@@ -1,0 +1,44 @@
++++ toml
+term = "ubique"
+explains = ["ubique"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "annotation", "annotation_sugar", "annotation_name"]
+category = "cli"
+canonical = true
+summary = "Marks an option or operand as global."
+syntax = "ubique"
+related = ["optio", "operandus"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# ubique — Marks an option or operand as global.
+# =============================================================================
+#
+# What this teaches:
+#   • Global CLI flags — `ubique` marks options available at any command level
+#   • CLI metadata — combining `@ cli`, `@ optio`, and `ubique` for rich command definitions
+#
+# Common mistakes:
+#   • confusing ubique (global CLI flag marker) with operandus (positional argument) — ubique applies only to option declarations
+#
+# See also: optio, operandus
+# =============================================================================
+
+# ubique — global CLI option flag
+#
+# GRAMMAR:
+#   annotationFlag :← 'ubique'
+#
+# EXPECTED OUTPUT:
+#   none — the runner executes the entry and prints nothing; empty golden.
+#
+# BACKEND:
+#   declaration-only CLI metadata (whitelist: ubique/ubique.fab).
+#
+
+@ cli { name = "ubique-smoke" }
+@ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Global verbose flag", global = true }
+main args args {
+}

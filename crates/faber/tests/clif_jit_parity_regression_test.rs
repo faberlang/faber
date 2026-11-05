@@ -21,8 +21,19 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+/// The corpus case's stdout section as the bytes a run prints, if it carries one.
+fn golden_section(case: &str) -> Option<Vec<u8>> {
+    let source =
+        fs::read_to_string(root().join("corpus").join("reference").join(format!("{case}.fab"))).expect("corpus case");
+    radix::module::driver::stream_section_text(
+        &source,
+        radix::module::driver::SectionStream::Stdout,
+    )
+    .map(String::into_bytes)
+}
+
 fn golden(case: &str) -> Vec<u8> {
-    fs::read(root().join("corpus").join(format!("{case}.expected"))).expect("corpus golden")
+    golden_section(case).expect("corpus golden")
 }
 
 fn failure_line(output: &Output) -> Option<String> {
@@ -67,27 +78,27 @@ fn assert_refused(source: &Path, shape: &str) {
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     for (case, shape, status, stdout) in [
         (
-            "ad/handler-throw-catch",
+            "annotation/ad/handler-throw-catch",
             "call handler conversation",
             0,
             "caught bad 4\n",
         ),
         (
-            "bits/bits-scalar-conversion",
+            "conversio/bits/bits-scalar-conversion",
             "b64 to u64 conversion",
             0,
             "",
         ),
-        ("functio/sponte-vel", "optional parameter omission", 0, ""),
+        ("keyword/functio/sponte-vel", "optional parameter omission", 0, ""),
         (
-            "sponte/call-defaults",
+            "keyword/sponte/call-defaults",
             "optional parameter omission",
             0,
             "Mx A\nDr A\n1\n7\n31\n23\n6\n",
         ),
-        ("unio/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
+        ("operator-group/cup/mut-param", "mutable union parameter", 0, "3\n20\n3\n"),
     ] {
-        let source = root().join("corpus").join(format!("{case}.fab"));
+        let source = root().join("corpus").join("reference").join(format!("{case}.fab"));
         let runner = run(&source, "runner");
         assert_eq!(runner.status.code(), Some(status), "{case}: {runner:?}");
         let expected = if stdout.is_empty() {
@@ -98,7 +109,7 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
         assert_eq!(runner.stdout, expected, "{case}: runner oracle");
         assert_refused(&source, shape);
     }
-    let source = root().join("corpus/tensor/itera-ex-air-rank1.fab");
+    let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
     let runner = run(&source, "runner");
     assert!(!runner.status.success());
     assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
@@ -111,13 +122,13 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
 #[test]
 fn corpus_unwrap_and_inf_boxing_match_the_runner() {
     for (case, status) in [
-        ("assertio/nonnull-none-abort", 70),
-        ("operatores/inf-est", 0),
-        ("operatores/inf-nul", 0),
-        ("operatores/inf-valor", 0),
-        ("itera/range-runtime-step", 70),
+        ("operator-group/bang-dot/nonnull-none-abort", 70),
+        ("operator-group/inf-est/inf-est", 0),
+        ("operator-group/inf-nul/inf-nul", 0),
+        ("operator-group/inf-valor/inf-valor", 0),
+        ("operator-group/itera/range-runtime-step", 70),
     ] {
-        let source = root().join("corpus").join(format!("{case}.fab"));
+        let source = root().join("corpus").join("reference").join(format!("{case}.fab"));
         let runner = run(&source, "runner");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(status), "{case}: {runner:?}");
@@ -131,21 +142,21 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
 #[test]
 fn jit_specific_pins_preserve_correct_display_and_air_support() {
     for case in [
-        "bounded/conversio-lista-to-octeti",
-        "cape/receptio-air",
-        "genus/air-struct-literal",
-        "summa/reducta-first-air",
+        "operator-group/conversion/conversio-lista-to-octeti",
+        "annotation/cape/receptio-air",
+        "annotation/air-struct-literal/air-struct-literal",
+        "annotation/reducta-first-air/reducta-first-air",
     ] {
-        let source = root().join("corpus").join(format!("{case}.fab"));
+        let source = root().join("corpus").join("reference").join(format!("{case}.fab"));
         let jit = run(&source, "clif-jit");
         assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
-        if source.with_extension("expected").is_file() {
+        if golden_section(case).is_some() {
             assert_eq!(jit.stdout, golden(case), "{case}: display rule");
         } else {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
         }
         let runner = run(&source, "runner");
-        if case.starts_with("bounded/") {
+        if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
             assert_ne!(runner.stdout, jit.stdout, "runner's known display failure");
         } else {

@@ -1,0 +1,218 @@
++++ toml
+term = "f64-cpu"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "fixum_decl", "itera_stmt", "filum_clause", "expression", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Kernel f64 values keep binary64 precision on the CPU device, including inferred integer true-division results; Metal and WGSL refuse the width by name and AMD refuses it pending a verified path."
+related = ["nucleum", "fractus", "f32"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# f64-cpu — f64 runs natively in a kernel on the CPU device
+# =============================================================================
+#
+# What this teaches:
+#   • `f64` is legal in a kernel (device-limits ruling 1, 2026-10-31): one
+#     backend does not limit the language, so `faber check` stays clean
+#   • Run it explicitly on CPU workers:
+#       faber run --device cpu --threads 4 --partitions 3 corpus/reference/kernel/f64-cpu/f64-cpu.fab
+#     Compare with the sequential oracle:
+#       faber run --device reference corpus/reference/kernel/f64-cpu/f64-cpu.fab
+#     Both print the same 140 lines.
+#   • These values distinguish binary64 arithmetic from silent f32 narrowing:
+#     `16777217.0 + 0.5` needs binary64, and a binary32 lane would lose it
+#   • Integer true division produces `f64` for both `i32` and `i64` operands,
+#     even when the local result type is inferred
+#   • An explicitly `f32` constant slot still rounds once from the exact
+#     literal expression (ruling 51's store rule), not through `f64`
+#   • Metal and WGSL cannot carry `f64` and refuse the kernel by name, naming
+#     the `f64` value and its line; AMD refuses it until a native path is
+#     verified. No backend narrows `f64` silently and none emulates it. CUDA
+#     has a native binary64 path; running it requires a CUDA host.
+#
+# Common mistakes:
+#   • relying on `auto` to run an `f64` kernel on a machine whose GPU refuses
+#     it — pass `--device cpu`, or set `[device] device = "cpu"` in the
+#     manifest
+#
+# See also: nucleum, fractus, f32
+# =============================================================================
+
+@ public
+kernel precision(tensor<f64, [35]> source, tensor<i32, [35]> narrow, tensor<i64, [35]> wide, mut tensor<f64, [35]> authored, mut tensor<f64, [35]> divided32, mut tensor<f64, [35]> divided64, mut tensor<f32, [35]> rounded) → void {
+    for from source at [i] thread lane let value {
+        let f64 shifted ← value + 0.5
+        let _ quotient32 ← narrow[[i]] ÷ 2
+        let _ quotient64 ← wide[[i]] ÷ 2
+        let f32 above ← 1.00000005960464477539062501 + 0.0
+        authored[[i]] ← shifted
+        divided32[[i]] ← quotient32
+        divided64[[i]] ← quotient64
+        rounded[[i]] ← above
+    }
+}
+
+main {
+    mut tensor<f64, [35]> source ← tf64[35] {}
+    mut tensor<i32, [35]> narrow ← ti32[35] {}
+    mut tensor<i64, [35]> wide ← ti64[35] {}
+    mut tensor<f64, [35]> authored ← tf64[35] {}
+    mut tensor<f64, [35]> divided32 ← tf64[35] {}
+    mut tensor<f64, [35]> divided64 ← tf64[35] {}
+    mut tensor<f32, [35]> rounded ← tf32[35] {}
+    for range 0 ‥ 35 let i {
+        source[[i]] ← 16777217.0 + (i ↦ f64)
+        narrow[[i]] ← (16777217 + i) ↦ i32
+        wide[[i]] ← 33554433 + i
+    }
+    precision(source, narrow, wide, mut authored, mut divided32, mut divided64, mut rounded)
+    for range 0 ‥ 35 let i {
+        print authored[[i]]
+        print divided32[[i]]
+        print divided64[[i]]
+        print rounded[[i]]
+    }
+}
+
++++ text stdout
+16777217.5
+8388608.5
+16777216.5
+1.0000001
+16777218.5
+8388609.0
+16777217.0
+1.0000001
+16777219.5
+8388609.5
+16777217.5
+1.0000001
+16777220.5
+8388610.0
+16777218.0
+1.0000001
+16777221.5
+8388610.5
+16777218.5
+1.0000001
+16777222.5
+8388611.0
+16777219.0
+1.0000001
+16777223.5
+8388611.5
+16777219.5
+1.0000001
+16777224.5
+8388612.0
+16777220.0
+1.0000001
+16777225.5
+8388612.5
+16777220.5
+1.0000001
+16777226.5
+8388613.0
+16777221.0
+1.0000001
+16777227.5
+8388613.5
+16777221.5
+1.0000001
+16777228.5
+8388614.0
+16777222.0
+1.0000001
+16777229.5
+8388614.5
+16777222.5
+1.0000001
+16777230.5
+8388615.0
+16777223.0
+1.0000001
+16777231.5
+8388615.5
+16777223.5
+1.0000001
+16777232.5
+8388616.0
+16777224.0
+1.0000001
+16777233.5
+8388616.5
+16777224.5
+1.0000001
+16777234.5
+8388617.0
+16777225.0
+1.0000001
+16777235.5
+8388617.5
+16777225.5
+1.0000001
+16777236.5
+8388618.0
+16777226.0
+1.0000001
+16777237.5
+8388618.5
+16777226.5
+1.0000001
+16777238.5
+8388619.0
+16777227.0
+1.0000001
+16777239.5
+8388619.5
+16777227.5
+1.0000001
+16777240.5
+8388620.0
+16777228.0
+1.0000001
+16777241.5
+8388620.5
+16777228.5
+1.0000001
+16777242.5
+8388621.0
+16777229.0
+1.0000001
+16777243.5
+8388621.5
+16777229.5
+1.0000001
+16777244.5
+8388622.0
+16777230.0
+1.0000001
+16777245.5
+8388622.5
+16777230.5
+1.0000001
+16777246.5
+8388623.0
+16777231.0
+1.0000001
+16777247.5
+8388623.5
+16777231.5
+1.0000001
+16777248.5
+8388624.0
+16777232.0
+1.0000001
+16777249.5
+8388624.5
+16777232.5
+1.0000001
+16777250.5
+8388625.0
+16777233.0
+1.0000001
+16777251.5
+8388625.5
+16777233.5
+1.0000001

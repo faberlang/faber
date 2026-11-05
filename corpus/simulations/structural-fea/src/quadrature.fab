@@ -1,0 +1,15 @@
++++
+locale = "en"
++++
+# Point id = 4*i + 2*j + k: xi outermost, zeta innermost, negative before positive.
+@ public
+fn natural(int point) → list<f64> {
+    let f64 gauss ← 1.0 / √ 3.0
+    return [point / 4 ≡ 0 ✓ -gauss ✗ gauss, point / 2 % 2 ≡ 0 ✓ -gauss ✗ gauss, point % 2 ≡ 0 ✓ -gauss ✗ gauss]
+}
+
+@ public
+fn physical_point(list<f64> origin, f64 hx, f64 hy, f64 hz, int point) → list<f64> {
+    let list<f64> q ← natural(point)
+    return [origin[0] + 0.5 * hx * (1.0 + q[0]), origin[1] + 0.5 * hy * (1.0 + q[1]), origin[2] + 0.5 * hz * (1.0 + q[2])]
+}

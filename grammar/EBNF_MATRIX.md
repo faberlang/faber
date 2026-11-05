@@ -1,6 +1,6 @@
 # EBNF Target Support Matrix
 
-**Rendered** by `scripta/render-matrices.py` from `corpus/measurement/compat/*.json` — **do not hand-edit**.
+**Rendered** by `scripta/render-matrices.py` from `corpus/reference/measurement/compat/*.json` — **do not hand-edit**.
 **Measurement**: in-process, no external toolchains. The `faber` and `runner` columns are measured from this repository's own backends by `crates/radix/examples/compat_measure.rs`, and `scripta/check-compat-json-freshness` regenerates them and fails on any difference from the committed JSON. The other columns (`rust`, `go`, `ts`, `llvm-text`, `wasm-text`, `wasm`, `metal-text`, `wgsl-text`, `sexp-struct`, `sexp`) are measured in the private development repository, which builds their backends; this repository holds that committed output and cannot recompute it.
 **Join**: exempla front matter (`term`, `explains`) → terms. The corpus is the exempla this repository ships.
 
@@ -43,12 +43,12 @@ pages of the documentation site.
 | target | capable | analyzable | % |
 |---|---|---|---|
 | llvm-text | 503 | 574 | 88% |
-| wasm-text | 416 | 574 | 72% |
-| wasm | 415 | 574 | 72% |
+| wasm-text | 419 | 574 | 73% |
+| wasm | 418 | 574 | 73% |
 | metal-text | 5 | 574 | 1% |
 | wgsl-text | 5 | 574 | 1% |
-| sexp-struct | 509 | 574 | 89% |
-| sexp | 505 | 574 | 88% |
+| sexp-struct | 511 | 574 | 89% |
+| sexp | 507 | 574 | 88% |
 | runner | 501 | 574 | 87% |
 
 ## Keywords — application lane
@@ -116,7 +116,6 @@ pages of the documentation site.
 | <a id="lista"></a>`lista` | ✓ | ✓ | ✓ | ✓ |
 | <a id="mone"></a>`mone` | ✓ | ✓ | ✓ | ✓ |
 | <a id="mori"></a>`mori` | ✓ | ✓ | ✓ | ✓ |
-| <a id="nihil"></a>`nihil` | ✓ | ✓ | ✓ | ✓ |
 | <a id="non"></a>`non` | ✓ | ✓ | ✓ | ✓ |
 | <a id="numerus"></a>`numerus` | ✓ | ◐ | ✓ | ✓ |
 | <a id="numquam"></a>`numquam` | ✓ | ✓ | ✓ | ✓ |
@@ -293,13 +292,12 @@ pages of the documentation site.
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="itera"></a>`itera` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="iuncta"></a>`iuncta` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="lege"></a>`lege` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
-| <a id="lineam"></a>`lineam` | ✓ | ✓ | ✓ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="lege"></a>`lege` | ✕ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="lineam"></a>`lineam` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="list-b8"></a>`list<b8>` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lista"></a>`lista` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="mone"></a>`mone` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="mori"></a>`mori` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
-| <a id="nihil"></a>`nihil` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="non"></a>`non` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="numerus"></a>`numerus` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="numquam"></a>`numquam` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
@@ -368,7 +366,7 @@ pages of the documentation site.
 | <a id=""></a>`!.` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id=""></a>`![` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`=` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id=""></a>`?(` | ◐ | ✕ | ✕ | ✕ | ✕ | ✓ | ◐ | ✓ |
+| <a id=""></a>`?(` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ◐ | ✓ |
 | <a id=""></a>`?.` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?[` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="aut"></a>`aut` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |

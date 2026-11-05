@@ -1,0 +1,54 @@
++++ toml
+term = "generic"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "generic"
+canonical = true
+summary = "Generic functions with angle-bracket type and magnitudo parameters."
+syntax = "functio <name><T, magnitudo N>(<params>) → <type> <block>"
+related = ["functio", "genus", "magnitudo"]
+locale = "en"
+
++++ text stdout
+generic function signatures paratae
+
++++ faber
+# =============================================================================
+# generic — Generic functions with angle-bracket type and magnitudo parameters
+# =============================================================================
+#
+# What this teaches:
+#   • Generic functions with angle-bracket type and magnitudo parameters.
+#   • Related keywords: functio, genus, magnitudo
+#
+# Common mistakes:
+#   • Type parameter not satisfying bounds — generic parameters must meet any constraints declared on the generic function or genus.
+#
+# See also: functio, genus, magnitudo
+# =============================================================================
+
+# Generic functions with angle-bracket type parameters
+#
+# Type and size parameters appear in `<...>` before value parameters.
+#
+# GRAMMAR:
+#   funcDecl :← 'functio' ident genericParams? '(' valueParams ')' ...
+#   genericParams :← '<' (ident | 'magnitudo' ident) (',' (ident | 'magnitudo' ident))* '>'
+#
+# EXPECTED OUTPUT:
+#   generic function signatures paratae
+#
+# BACKEND: Generic call codegen gap on Rust (`T: Clone`; whitelist: generic/generic.fab).
+# Call sites are deferred in this smoke exemplar.
+
+fn identitas<T>(T value) → T {
+    return value
+}
+
+fn primum<T>(list<T> res) → T ∪ none {
+    return res.first()
+}
+
+main {
+    print "generic function signatures paratae"
+}

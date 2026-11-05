@@ -1,0 +1,77 @@
+# Legacy spellings without runnable exempla. Embedded in the `faber` binary
+# for `faber explain`.
+
+[[redirects]]
+term = "ab pipeline"
+canonical = "lista"
+message = "Retired collection pipeline syntax; use ordinary collection methods and closures."
+
+[[redirects]]
+term = "=="
+canonical = "≡"
+message = "Legacy equality spelling; use ≡ in Faber source."
+
+[[redirects]]
+term = "!="
+canonical = "≢"
+message = "Legacy inequality spelling; use ≢ in Faber source."
+
+[[redirects]]
+term = "<="
+canonical = "≤"
+message = "Legacy less-than-or-equal spelling; use ≤ in Faber source."
+
+[[redirects]]
+term = ">="
+canonical = "≥"
+message = "Legacy greater-than-or-equal spelling; use ≥ in Faber source."
+
+[[redirects]]
+term = "->"
+canonical = "→"
+message = "Legacy return-arrow spelling; use → in Faber source."
+
+[[redirects]]
+term = "==="
+canonical = "≡"
+message = "Legacy equality spelling; use ≡ in Faber source."
+
+[[redirects]]
+term = "!=="
+canonical = "≢"
+message = "Legacy inequality spelling; use ≢ in Faber source."
+
+[[redirects]]
+term = "ubi"
+canonical = "lista"
+message = "Retired collection pipeline filter syntax; use ordinary collection filtering APIs."
+
+[[redirects]]
+term = "negativum"
+canonical = "≡"
+message = "Retired prefix predicate; use value < 0."
+
+[[redirects]]
+term = "positivum"
+canonical = "≡"
+message = "Retired prefix predicate; use value > 0."
+
+[[redirects]]
+term = "nonnihil"
+canonical = "≢"
+message = "Retired prefix predicate; use value ≢ nulla (D23.4)."
+
+[[redirects]]
+term = "nonnulla"
+canonical = "≢"
+message = "Retired prefix predicate; use value ≢ nulla (D23.4)."
+
+[[redirects]]
+term = "generis"
+canonical = "fixum"
+message = "Retired class member modifier (en `static`); a type-level member is the constant `fixum T X = e` (PARSE010 static_member_retired)."
+
+# The `nulla` redirect is retired with D23.4 (2026-09-27): `nulla` is the null
+# value literal again, so a bare `nulla` is an expression, not a predicate.
+# The prefix-predicate form `nulla value` still has no exemplum; its message is
+# owned by the retired-predicate diagnostics, not by this reference list.

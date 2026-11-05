@@ -1,0 +1,22 @@
+# Minimal CPU device reproducer for the output/input buffer cycle recorded in GAPS.md.
+@ public
+kernel react(tensor<f32, [4]> old, mut tensor<f32, [4]> stage) → void {
+    for from old at [i] thread lane let value {
+        stage[[i]] ← value + 1.0
+    }
+}
+
+@ public
+kernel finish(tensor<f32, [4]> stage, mut tensor<f32, [4]> old) → void {
+    for from stage at [i] thread lane let value {
+        old[[i]] ← value * 2.0
+    }
+}
+
+main {
+    mut tensor<f32, [4]> old ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> stage ← tf32[4] {}
+    react(old, mut stage)
+    finish(stage, mut old)
+    print old.flatten()
+}

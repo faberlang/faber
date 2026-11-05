@@ -95,6 +95,9 @@ fn frontmatter_locale(source: &str) -> String {
 }
 
 fn strip_frontmatter(source: &str) -> &str {
+    if let Some((_, program)) = source.split_once("\n+++ faber\n") {
+        return program;
+    }
     source
         .strip_prefix("+++\n")
         .and_then(|rest| rest.split_once("\n+++\n").map(|(_, body)| body))

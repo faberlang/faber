@@ -1,0 +1,17 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+exit = 70
+no_expected = "traps-by-design"
+
++++ faber
+main {
+    let list<int> xs ← [1, 2]
+    print xs[5]
+}
+
++++ text stderr
+error: array index out of bounds

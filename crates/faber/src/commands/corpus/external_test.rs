@@ -1,4 +1,5 @@
 use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
+use crate::commands::corpus::fixture::Fixture;
 use crate::commands::corpus::{CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation};
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt;
@@ -28,6 +29,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             timeout_secs: None,
             known_fail_why: None,
             rejects: false,
+            reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
     }
@@ -51,16 +53,13 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
 
 #[test]
 fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
-    let dir = tempfile::tempdir().expect("temporary golden directory");
-    let stdout = dir.path().join("stdout.golden");
-    std::fs::write(&stdout, b"before\n").expect("write stdout golden");
     let mut pinned = case(Outcome::KnownFail, Some("run"));
     pinned.target.failure_kind = Some("exit-mismatch".to_owned());
     pinned.target.observed_exit = Some(1);
     pinned.expect = Some(Expected {
         exit: 66,
         exit_nonzero: false,
-        stdout: Some(stdout),
+        stdout: Some(Fixture::text("before\n")),
         stderr: None,
         stdout_contains: None,
         stderr_contains: Some("error: unhandled error".to_owned()),
@@ -96,16 +95,13 @@ fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
 
 #[test]
 fn sanitizer_stderr_never_holds_known_run_pin() {
-    let dir = tempfile::tempdir().expect("temporary golden directory");
-    let stdout = dir.path().join("stdout.golden");
-    std::fs::write(&stdout, b"before\n").expect("write stdout golden");
     let mut pinned = case(Outcome::KnownFail, Some("run"));
     pinned.target.failure_kind = Some("exit-mismatch".to_owned());
     pinned.target.observed_exit = Some(1);
     pinned.expect = Some(Expected {
         exit: 66,
         exit_nonzero: false,
-        stdout: Some(stdout),
+        stdout: Some(Fixture::text("before\n")),
         stderr: None,
         stdout_contains: None,
         stderr_contains: Some("error: unhandled error".to_owned()),
@@ -171,11 +167,6 @@ fn stale_build_pin_reports_the_run_phase_outcome() {
 
 #[test]
 fn stale_emit_pin_requires_a_matching_run_oracle() {
-    let dir = tempfile::tempdir().expect("temporary golden directory");
-    let stdout = dir.path().join("stdout.golden");
-    let stderr = dir.path().join("stderr.golden");
-    std::fs::write(&stdout, b"right\n").expect("write stdout golden");
-    std::fs::write(&stderr, b"warning\n").expect("write stderr golden");
     let mut pinned = case(Outcome::KnownFail, Some("emit"));
     let (_, reason) = super::judge_stale_emit_pin(&pinned, &run_output(0, "", ""));
     assert!(
@@ -186,8 +177,8 @@ fn stale_emit_pin_requires_a_matching_run_oracle() {
     pinned.expect = Some(Expected {
         exit: 7,
         exit_nonzero: false,
-        stdout: Some(stdout),
-        stderr: Some(stderr),
+        stdout: Some(Fixture::text("right\n")),
+        stderr: Some(Fixture::text("warning\n")),
         stdout_contains: Some("right".to_owned()),
         stderr_contains: Some("warning".to_owned()),
         check_only: false,
@@ -213,19 +204,13 @@ fn stale_emit_pin_requires_a_matching_run_oracle() {
 }
 
 #[test]
-fn run_output_compares_normalized_stdout_and_exact_stderr() {
-    let dir = tempfile::tempdir().expect("temporary golden directory");
-    let stdout = dir.path().join("stdout.golden");
-    let stderr = dir.path().join("stderr.golden");
-    std::fs::write(&stdout, b"line\n").expect("write stdout golden");
-    std::fs::write(&stderr, b"warning\n").expect("write stderr golden");
-
+fn run_output_compares_both_streams_under_the_section_whitespace_rule() {
     let mut golden_case = case(Outcome::Pass, None);
     golden_case.expect = Some(Expected {
         exit: 0,
         exit_nonzero: false,
-        stdout: Some(stdout),
-        stderr: Some(stderr),
+        stdout: Some(Fixture::text("line\n")),
+        stderr: Some(Fixture::text("warning\n")),
         stdout_contains: None,
         stderr_contains: None,
         check_only: false,
@@ -429,12 +414,12 @@ fn external_recipe() -> crate::commands::corpus::SuiteTarget {
 }
 
 #[test]
-fn command_expansion_sorts_globs_and_reads_a_stdin_fixture() {
+fn command_expansion_sorts_globs_and_feeds_a_stdin_section() {
     let dir = tempfile::tempdir().expect("temporary command directory");
     std::fs::write(dir.path().join("z.wat"), "").expect("write glob match");
     std::fs::write(dir.path().join("a.wat"), "").expect("write glob match");
     let stdin = dir.path().join("stdin");
-    std::fs::write(&stdin, b"fixture input").expect("write stdin fixture");
+    std::fs::write(&stdin, b"unused").expect("write a source stand-in");
     let paths = super::Paths {
         suite: dir.path(),
         workspace: dir.path(),
@@ -466,11 +451,11 @@ fn command_expansion_sorts_globs_and_reads_a_stdin_fixture() {
         &["cat".into()],
         &paths,
         dir.path(),
-        Some(&stdin),
+        Some(&Fixture::text("fixture input")),
         Duration::from_secs(2),
     )
     .expect("stdin command succeeds");
-    assert_eq!(output.stdout, b"fixture input");
+    assert_eq!(output.stdout, b"fixture input\n");
     assert!(super::run_command(&[], &paths, dir.path(), None, Duration::from_secs(1)).is_err());
     assert!(
         super::run_command(

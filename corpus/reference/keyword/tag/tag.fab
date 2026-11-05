@@ -1,0 +1,43 @@
++++ toml
+term = "tag"
+explains = ["tag"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+category = "testing"
+canonical = true
+summary = "Attaches a test tag string."
+syntax = "tag <string>"
+related = ["solum", "temporis"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# tag — Attaches a test tag string.
+# =============================================================================
+#
+# What this teaches:
+#   • Test tagging — using `tag` to attach metadata strings to `proba` blocks
+#   • Test filtering — tags enable selective test execution by category
+#
+# Common mistakes:
+#   • attaching duplicate tags or using tag on a non-probandum block
+#
+# See also: solum, temporis
+# =============================================================================
+
+# tag — test tag modifier
+#
+# GRAMMAR:
+#   testModifier :← 'tag' stringLit
+#
+# EXPECTED OUTPUT:
+#   No incipit — declaration or test-runner surface only.
+#
+# BACKEND:
+#   declaration-only test modifier (whitelist: tag/tag.fab).
+#
+
+test "tagged case" tag "focus" {
+    assert true
+}

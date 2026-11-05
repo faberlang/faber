@@ -34,10 +34,10 @@ fn repo_root() -> PathBuf {
         .expect("repository root")
 }
 
-/// Radix-authored reader-locale sample package under `corpus-product/`.
+/// Radix-authored reader-locale sample package under `corpus/product/`.
 fn reader_locale_example_root(locale: &str) -> PathBuf {
     repo_root()
-        .join("corpus-product/reader-locale")
+        .join("corpus/product/reader-locale")
         .join(locale)
 }
 
@@ -3302,7 +3302,7 @@ fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_eight_workers() {
-    let path = repo_root().join("acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
@@ -3334,7 +3334,7 @@ fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_eight_workers() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_a2_stencil_matches_the_reference_at_one_and_three_partitions() {
-    let path = repo_root().join("acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
@@ -3418,7 +3418,7 @@ fn run_metal_with_partition_memory(
 #[cfg(all(target_os = "macos", feature = "device-runtime"))]
 #[test]
 fn run_metal_device_a2_stencil_matches_plain_metal_at_one_and_three_partitions() {
-    let package = repo_root().join("acceptance/a2-flood-stencil");
+    let package = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = package.display().to_string();
     let (plain, stderr, ok) = run_faber(&["run", "--device", "metal", &path]);
     assert!(ok, "plain metal run failed:\n{stderr}");
@@ -3503,7 +3503,7 @@ fn run_metal_device_a2_stencil_matches_plain_metal_at_one_and_three_partitions()
 #[cfg(all(target_os = "macos", feature = "device-runtime"))]
 #[test]
 fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
-    let package = repo_root().join("acceptance/c4-grid-reduce");
+    let package = repo_root().join("corpus/acceptance/c4-grid-reduce");
     let path = package.display().to_string();
     for shape in [["600", "500"], ["3", "5"]] {
         let mut plain_args = vec!["run", "--device", "metal", &path, "--"];
@@ -3582,7 +3582,7 @@ fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
 /// closed before launch instead of ignoring the flag.
 #[test]
 fn run_partitions_outside_the_cpu_device_fails_closed() {
-    let path = repo_root().join("acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
     let (_, stderr, ok) = run_faber(&["run", "--device", "reference", "--partitions", "2", &path]);
     assert!(!ok, "--partitions with the reference route must fail");
@@ -3599,8 +3599,8 @@ fn run_partitions_outside_the_cpu_device_fails_closed() {
 #[test]
 fn run_cpu_device_grid_reductions_match_the_reference() {
     for (package, args) in [
-        ("acceptance/c4-grid-reduce", &["130", "3"][..]),
-        ("acceptance/c4-reduce-int", &["4096"][..]),
+        ("corpus/acceptance/c4-grid-reduce", &["130", "3"][..]),
+        ("corpus/acceptance/c4-reduce-int", &["4096"][..]),
     ] {
         let path = repo_root().join(package).display().to_string();
         let mut reference_args = vec!["run", "--device", "reference", &path, "--"];
@@ -3625,7 +3625,7 @@ fn run_cpu_device_grid_reductions_match_the_reference() {
 /// its manifest sets `[device] threads = 2`.
 fn cpu_proba_kernels_package() -> String {
     repo_root()
-        .join("acceptance/cpu-proba-kernels")
+        .join("corpus/acceptance/cpu-proba-kernels")
         .display()
         .to_string()
 }
@@ -3634,7 +3634,7 @@ fn cpu_proba_kernels_package() -> String {
 /// `threads_line`.
 #[cfg(feature = "device-runtime")]
 fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
-    let source = repo_root().join("acceptance/cpu-proba-kernels");
+    let source = repo_root().join("corpus/acceptance/cpu-proba-kernels");
     let package = temp_dir(label);
     fs::create_dir_all(package.join("src")).expect("create src");
     for file in ["src/main.fab", "src/main.proba"] {
@@ -3824,7 +3824,7 @@ fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_matmul_kernels_match_the_reference() {
-    assert_cpu_device_matches_reference("acceptance/a1-rungs", &[]);
+    assert_cpu_device_matches_reference("corpus/acceptance/a1-rungs", &[]);
 }
 
 /// A kernel error the program catches is delivered as a device fault: the
@@ -3838,11 +3838,11 @@ fn run_cpu_device_matmul_kernels_match_the_reference() {
 #[test]
 fn run_cpu_device_caught_kernel_errors_match_the_reference() {
     for mode in ["1", "2"] {
-        assert_cpu_device_matches_reference("acceptance/c4-kernel-throw", &["9", "6", mode]);
-        assert_cpu_device_matches_reference("acceptance/c4-kernel-get-set", &["7", "5", mode]);
+        assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-throw", &["9", "6", mode]);
+        assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-get-set", &["7", "5", mode]);
     }
     for mode in ["5", "6"] {
-        assert_cpu_device_matches_reference("acceptance/c4-kernel-throw", &["9", "6", mode]);
+        assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-throw", &["9", "6", mode]);
     }
 }
 
@@ -3890,7 +3890,7 @@ fn error_headers_include_plain_and_packaged_diagnostics() {
 #[test]
 fn run_cpu_device_kernel_fault_prints_one_coded_error() {
     let path = repo_root()
-        .join("acceptance/c4-single-lane-index-fault")
+        .join("corpus/acceptance/c4-single-lane-index-fault")
         .display()
         .to_string();
     let (_stdout, stderr, status) = run_faber_status(&[
@@ -3923,7 +3923,7 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
 #[test]
 fn run_cpu_device_region_fault_ends_the_run_once() {
     let path = repo_root()
-        .join("acceptance/c4-single-lane-index-fault")
+        .join("corpus/acceptance/c4-single-lane-index-fault")
         .display()
         .to_string();
     let (_stdout, stderr, status) = run_faber_status(&[
@@ -3963,7 +3963,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
     assert!(stdout.ends_with("done\n"), "{stdout}");
 }
 
-const SINGLE_LANE_INDEX_FAULT: &str = "acceptance/c4-single-lane-index-fault";
+const SINGLE_LANE_INDEX_FAULT: &str = "corpus/acceptance/c4-single-lane-index-fault";
 /// Fault cases from the studio report, including read and all three write modes.
 const SINGLE_LANE_KERNEL_FAULT_CASES: [(&str, &str, &str); 4] = [
     ("1", "0", "0"),
@@ -4186,14 +4186,14 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
     assert_eq!(launches[0]["launches"], 1, "{artifact}");
 }
 
-/// The corpus-product device tensor fragments must print exactly what their
+/// The corpus/product device tensor fragments must print exactly what their
 /// hand-computed `main.ref.json` reference says, on every route.
 ///
 /// `printed` is the program's stdout (no device receipt line) and `route`
 /// names the route in a failure message.
 fn assert_prints_reference_fixture(package: &str, route: &str, printed: &str) {
     let dir = repo_root()
-        .join("corpus-product/tensor-fragment")
+        .join("corpus/product/tensor-fragment")
         .join(package);
     let fixture_text =
         fs::read_to_string(dir.join("src").join("main.ref.json")).expect("read main.ref.json");
@@ -4231,7 +4231,7 @@ fn assert_prints_reference_fixture(package: &str, route: &str, printed: &str) {
 #[cfg(feature = "device-runtime")]
 fn assert_reference_route_matches_reference_fixture(package: &str) {
     let path = repo_root()
-        .join("corpus-product/tensor-fragment")
+        .join("corpus/product/tensor-fragment")
         .join(package)
         .display()
         .to_string();
@@ -4253,7 +4253,7 @@ fn metal_required() -> bool {
 #[cfg(target_os = "macos")]
 fn assert_metal_route_matches_reference_fixture(package: &str) {
     let path = repo_root()
-        .join("corpus-product/tensor-fragment")
+        .join("corpus/product/tensor-fragment")
         .join(package)
         .display()
         .to_string();
@@ -4282,7 +4282,7 @@ const CUDA_DEVICE_RECEIPT_PREFIX: &str = "device: selected backend `cuda` on ";
 /// Skips without a CUDA device; fails when `FABER_REQUIRE_CUDA` is set.
 fn assert_cuda_route_matches_reference_fixture(package: &str) {
     let path = repo_root()
-        .join("corpus-product/tensor-fragment")
+        .join("corpus/product/tensor-fragment")
         .join(package)
         .display()
         .to_string();

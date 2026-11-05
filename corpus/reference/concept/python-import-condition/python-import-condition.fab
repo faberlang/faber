@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+term = "python_import_condition"
+kind = "concept"
+category = "package"
+canonical = false
+summary = "A target-native import value observed at an `if` condition converts with implicit syntax but forced semantics, so the target's own comparison judges it."
+grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "import_target", "named_import", "incipit_stmt", "block_stmt", "si_stmt", "si_tail", "comparison", "nota_stmt", "member_suffix", "expression"]
+
++++ text stdout
+1
+
++++ faber
+# The condition door: a comparison over a target-native import value is
+# observed directly by `if`. The checker admits the `unknown` operand for
+# the import's own target only, and the emitted condition is the target's
+# native comparison (`m.pi > 3.0`), so Python decides which arm runs.
+import python "math" m
+
+main {
+    if m.pi ≻ 3.0 {
+        print 1
+    }
+}

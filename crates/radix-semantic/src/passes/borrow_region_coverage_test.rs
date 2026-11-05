@@ -1,7 +1,7 @@
 //! BRI-U5 totality receipt: region facts cover every HIR shape the real
 //! sources contain.
 //!
-//! The assignment's measured surface is `corpus/`, `corpus-product/` and
+//! The assignment's measured surface is `corpus/`, `corpus/product/` and
 //! `lib/norma/src/`. For every source unit that lowers to typed HIR the
 //! region engine (`borrow_region::analyze_with_interner`) must produce
 //! facts, and every statement site must carry a CFG location — otherwise
@@ -41,7 +41,7 @@ fn source_roots() -> Vec<(&'static str, PathBuf)> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     vec![
         ("corpus", manifest.join("../../corpus")),
-        ("corpus-product", manifest.join("../../corpus-product")),
+        ("corpus/product", manifest.join("../../corpus/product")),
         ("lib/norma", manifest.join("../../lib/norma/src")),
     ]
 }
@@ -62,6 +62,9 @@ fn walk_fab(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Drop the leading `+++ … +++` TOML frontmatter block.
 fn strip_frontmatter(raw: &str) -> &str {
+    if let Some((_, program)) = raw.split_once("\n+++ faber\n") {
+        return program;
+    }
     if let Some(rest) = raw.strip_prefix("+++")
         && let Some(end) = rest.find("+++")
     {

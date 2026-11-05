@@ -1,0 +1,38 @@
++++ toml
+term = "cli"
+kind = "annotation"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "annotation", "braced_annotation", "annotation_name", "annotation_field_list", "annotation_field", "expression", "literal", "type_annotation", "owned_type", "base_type", "qualified_type"]
+category = "cli"
+canonical = true
+summary = "Braced canonical @ cli program marker."
+syntax = "@ cli { nomen = \"NAME\" }"
+related = ["cli", "optio", "annotation-sugar"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# cli — Braced canonical @ cli program marker.
+# =============================================================================
+#
+# What this teaches:
+#   • Braced annotation syntax — `@ cli { nomen = "NAME" }` sets the CLI
+#     program name using brace-delimited key-value pairs
+#   • Multi-annotation CLI setup — combining `@ cli` with `@ optio` to
+#     configure a command-line program and its options
+#
+# Common mistakes:
+#   • mixing braced and sugar annotation syntax on the same declaration; pick one canonical form per annotation
+#
+# See also: cli, optio, annotation-sugar
+# =============================================================================
+
+# Braced @ cli — canonical program name record
+#
+# TARGET: annotation-sugar stage 2
+# PAIR: sugar `@ cli "NAME"` (see optio/optio.fab)
+
+@ cli { name = "annotation-sugar-smoke" }
+@ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Verbose mode" }
+main args args {
+}

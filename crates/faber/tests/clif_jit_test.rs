@@ -135,7 +135,7 @@ fn clif_jit_runs_an_importing_lone_file_like_the_runner() {
 #[test]
 fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
     let declined = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/ad/sermo-channel.fab")
+        .join("../../corpus/reference/type/sermo/sermo-channel.fab")
         .canonicalize()
         .expect("corpus exemplar");
     let dir = tempfile::tempdir().expect("scratch");

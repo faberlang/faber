@@ -1,0 +1,44 @@
++++ toml
+term = "generic-call-type-args"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "call_expr", "call_type_args", "type_argument", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Explicit type arguments at function and namespaced call sites."
+syntax = "callee<type, ...>(args) — id<textus>(...), module.f<T>(...), tensor.creata<T>(...)"
+related = ["functio", "tensor", "typi-parametri"]
+locale = "en"
+
++++ text stdout
+creata
+
++++ faber
+# =============================================================================
+# generic-call-type-args — Explicit type arguments at function and namespaced call sites
+# =============================================================================
+#
+# What this teaches:
+#   • Explicit type arguments at function and namespaced call sites.
+#   • Related keywords: functio, tensor, typi-parametri
+#
+# Common mistakes:
+#   • Type parameter not satisfying the function's bounds — explicit type arguments must meet any constraints declared on the generic function.
+#
+# See also: functio, tensor, typi-parametri
+# =============================================================================
+
+# functio/generic-call-type-args — explicit call-site type arguments
+#
+# EXPECTED OUTPUT:
+#   creata
+#
+# Application lane (`faber check` / `faber build` / Rust emit). Default
+# `faber run` / script stepper do not yet lower explicit call-site type args.
+
+fn identitas<T>(T x) → T {
+    return x
+}
+
+main {
+    print identitas<string>("creata")
+}

@@ -1,7 +1,7 @@
 //! Corpus-wide equivalence gate for the kernel declaration head (operator
-//! ruling 2026-10-30): every `.fab` file under `corpus/`, `corpus-product/`
+//! ruling 2026-10-30): every `.fab` file under `corpus/`, `corpus/product/`
 //! and — with the device lane, whose acceptance exempla live outside the
-//! public cut — `acceptance/` that authors a kernel with the `@ kernel` /
+//! public cut — `corpus/acceptance/` that authors a kernel with the `@ kernel` /
 //! `@ nucleum` annotation is rewritten to the head form
 //! (`kernel name(…) [mode] …`), and both forms must agree:
 //!
@@ -712,7 +712,7 @@ enum Case {
 #[test]
 fn corpus_and_acceptance_kernel_cases_agree_between_both_heads() {
     let root = repo_root();
-    let mut trees = vec!["corpus", "corpus-product"];
+    let mut trees = vec!["corpus", "corpus/product"];
     // The acceptance exempla are device-lane fixtures the public cut leaves
     // out; the gate covers them wherever the lane is compiled in.
     #[cfg(feature = "device")]
@@ -776,7 +776,7 @@ fn corpus_and_acceptance_kernel_cases_agree_between_both_heads() {
     }
 
     // Coverage floor: with the device lane the gate must cover the corpus,
-    // corpus-product and acceptance kernel cases; a build without the lane
+    // corpus/product and acceptance kernel cases; a build without the lane
     // (the public cut) still has to cover the public corpus cases, so its
     // floor keeps the gate from passing vacuously.
     let (floor_files, floor_sites) = if cfg!(feature = "device") {

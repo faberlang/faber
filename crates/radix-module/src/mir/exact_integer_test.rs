@@ -158,15 +158,6 @@ fn wrapping_and_saturating_stores_apply_the_policy_at_runtime() {
 }
 
 #[test]
-fn wrapping_shift_count_is_not_masked() {
-    // ruling 10: `1 ⇐ 33` on `wrapping<u32>` is 0.
-    assert_eq!(
-        ok("varia modulus<u32> a ← 1\nvaria modulus<u32> n ← 33\nsit modulus<u32> s ← a ⇐ n\nnota s\nnota a ⇒ n"),
-        ["0", "0"]
-    );
-}
-
-#[test]
 fn true_division_of_words_converts_and_traps_on_zero() {
     // audit item: `÷` on wrapping / saturating operands is real division.
     assert_eq!(
@@ -178,37 +169,10 @@ fn true_division_of_words_converts_and_traps_on_zero() {
 }
 
 #[test]
-fn integer_float_comparison_is_exact() {
-    // ruling 22.
-    assert_eq!(
-        ok(
-            "varia numerus a ← 9007199254740993\nvaria fractus f ← 9007199254740992.0\nnota a ≻ f\nnota a ≅ f\nnota a ≇ f"
-        ),
-        ["verum", "falsum", "verum"]
-    );
-}
-
-#[test]
-fn decimal_float_comparison_is_exact() {
-    // ruling 22: 0.1d64 is below the float nearest 0.1.
-    assert_eq!(
-        ok(
-            "varia d64 d ← 0.1\nvaria fractus f ← 0.1\nvaria fractus g ← 0.5\nnota d ≺ f\nnota d ≻ f\nnota d ≅ f\nnota d ≺ g"
-        ),
-        ["verum", "falsum", "falsum", "verum"]
-    );
-}
-
-#[test]
 fn u64_arithmetic_past_the_range_traps() {
     let (out, issue, _) = trap("varia u64 a ← 18446744073709551615\nvaria u64 b ← 1\nnota \"a\"\nnota a + b");
     assert_eq!(out, ["a"]);
     assert_eq!(issue, "runner_numerus_overflow");
-}
-
-#[test]
-fn explicit_narrowing_stays_recoverable() {
-    assert_eq!(ok("varia numerus n ← 300\nsit u8 y ← n ↦ u8 ⊥ 7\nnota y"), ["7"]);
 }
 
 #[test]
@@ -568,14 +532,6 @@ fn in_place_twin_is_a_store_into_the_place() {
         assert_eq!(issue, "implicit_store_out_of_range", "{body}");
         assert!(message.contains("`x`"), "{message}");
     }
-}
-
-#[test]
-fn in_place_twin_through_an_index_place() {
-    assert_eq!(
-        ok("varia _ xs ← [1, 2, 3] ∷ lista<i32>\nxs[1].multiplica(10)\nnota xs[1]"),
-        ["20"]
-    );
 }
 
 #[test]

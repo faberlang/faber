@@ -1,0 +1,49 @@
++++
+term = "intervallum"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "vel_expr", "vel_rhs", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "expression", "literal"]
+category = "range"
+canonical = true
+summary = "Interval algebra: intersection, union, and span count."
+related = ["intersect", "union", "longitudo", "nihil"]
+locale = "en"
+no_expected = "prints-nothing"
++++
+# =============================================================================
+# intervallum — Interval algebra: intersection, union, and span count
+# =============================================================================
+#
+# What this teaches:
+#   • Interval algebra: intersection, union, and span count.
+#   • Related keywords: intersect, union, longitudo, nihil
+#
+# Common mistakes:
+#   • Confusing `‥` (exclusive end) with `…` (inclusive end) — `0‥6` is [0,6), `0…6` is [0,6]; the wrong boundary operator changes the span.
+#
+# See also: intersect, union, longitudo, nihil
+# =============================================================================
+
+# intervallum — range algebra (intersect, union, longitudo)
+#
+# `intersect` / `union` return `range<numerus> ∪ nihil` (nihil when disjoint
+# or non-adjacent). `longitudo` returns discrete bound-count for numerus v1.
+#
+# EXPECTED OUTPUT:
+#   none — stdout not pinned for this exemplum.
+
+main {
+    let range<int> morning ← 0 ‥ 6
+    let range<int> afternoon ← 4 ‥ 10
+    let range<int> overlap ← morning.intersect(afternoon) coalesce 0 ‥ 0
+    let range<int> early ← 0 ‥ 5
+    let range<int> late ← 5 ‥ 10
+    let range<int> workday ← early.union(late) coalesce 0 ‥ 0
+    let int overlap_span ← overlap.length()
+    let int workday_span ← workday.length()
+    assert overlap_span ≡ 2
+    assert workday_span ≡ 10
+    let range<int> gap_left ← 0 ‥ 3
+    let range<int> gap_right ← 6 ‥ 9
+    let range<int> ∪ none no_union ← gap_left.union(gap_right)
+    assert no_union is none
+}

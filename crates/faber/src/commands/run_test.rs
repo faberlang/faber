@@ -61,7 +61,7 @@ fn single_fab_file_detection() {
 #[test]
 fn salve_munde_is_single_fab_file() {
     let fab =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/incipit/salve-munde.fab");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/incipit/salve-munde.fab");
     assert!(is_single_fab_file(&fab));
 }
 
@@ -1021,7 +1021,7 @@ fn device_mode_command_probe() {
 #[test]
 fn device_mode_source_commands_reject_required_helpers_before_execution() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../acceptance/kernel-eligibility-spike/src/main.fab");
+        .join("../../corpus/acceptance/kernel-eligibility-spike/src/main.fab");
     let root = temp_dir("device-mode-source");
     let input = root.join("main.fab");
     let source = std::fs::read_to_string(&fixture).expect("fixture");
@@ -1085,7 +1085,7 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
 #[test]
 fn device_mode_source_run_config_retains_selected_policy() {
     let package =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../acceptance/kernel-eligibility-spike");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/acceptance/kernel-eligibility-spike");
     for input in [
         &package,
         &package.join("faber.toml"),

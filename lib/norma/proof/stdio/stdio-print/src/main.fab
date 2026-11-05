@@ -1,6 +1,12 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+print-one
+2.0
+stdio-print-ok
+
++++ faber
 # stdio-print — the imported `print` convenience member of norma:console.
 #
 # Route:

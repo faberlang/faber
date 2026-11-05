@@ -4,7 +4,7 @@ grammar and spec-commentary surface for the public language; the compiler
 [the documentation site](https://faberlang.dev/en-US/reference/grammar.html).
 
 Documentation contract: runnable language reference programs live in the
-language corpus, [`corpus/`](../corpus/), with optional `+++` frontmatter
+language corpus, [`corpus/`](../corpus/), with an optional `+++` header
 (`term`, `syntax`, `related`, …). `faber explain` loads the exempla reference
 pack from disk. Prefer the language corpus + EBNF for new reference work.
 
@@ -12,8 +12,8 @@ pack from disk. Prefer the language corpus + EBNF for new reference work.
 
 ## Program Structure
 
-Faber source files are raw text peeled by the driver before lexing. Optional TOML
-frontmatter is not part of the token grammar. Within Faber syntax, spaces,
+Faber source files are raw text peeled by the driver before lexing. File
+sections and their TOML header are not part of the token grammar. Within Faber syntax, spaces,
 tabs, and newlines are trivia unless a production explicitly names `NEWLINE`.
 Canonical forms are safe to compress onto one line. Any line-sensitive syntax is
 explicitly sugar; a compressor must expand it when a lossless canonical mapping
@@ -21,29 +21,133 @@ exists, and otherwise preserve its boundary or reject compression. Line comments
 remain line-oriented trivia and must be removed or relocated safely by a compressor.
 
 
-Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a line whose
-trimmed content is exactly `+++`; `TOML_LINES` is the possibly empty sequence of
-complete TOML lines before the closing delimiter. `NON_NEWLINE_TOKEN` means one
+Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a whole line
+that is exactly `+++`; `TOML_LINES` is the possibly empty sequence of complete
+TOML lines before the next marker line. `TOML_MARKER`, `FABER_MARKER` and
+`STREAM_MARKER` are the whole lines `+++ toml`, `+++ faber` and
+`+++ <format> <stream> [sha256:<hex>]`; `STREAM_LINES` is the raw text of a stream section.
+`NON_NEWLINE_TOKEN` means one
 ordinary source token other than a newline. `ANNOTATION_NAME` and
 `ANNOTATION_FIELD_NAME` are identifier spellings in annotation-owned contexts;
 they include spellings that are keywords in other contexts. `NO_NEWLINE` is a
 zero-width constraint requiring adjacent grammar parts to remain on the same
 logical line.
 
-### File frontmatter (`+++`)
+### File sections (`+++`)
 
-When present, frontmatter must open on **line 1** with exactly `+++`. A later line
-that trims to exactly `+++` ends the block. Bytes after the closing delimiter are
-the Faber `program`. An empty body (whitespace only) is a valid empty program.
+A source file may label parts of itself with section markers. A marker is a
+whole line `+++ <format> [<name>] [hash]`, with single spaces between the words.
+The markers are:
 
-Frontmatter is parsed as a generic TOML document in the compiler driver — not
+| Marker | Section |
+| --- | --- |
+| `+++ toml` | the TOML header; only on line 1 |
+| `+++ faber` | the program |
+| `+++ <format> stdin` | input fed to the program by test tooling |
+| `+++ <format> stdout` | expected standard output |
+| `+++ <format> stderr` | expected standard error |
+
+A stream section's format says how its payload is written and compared:
+
+| Format | Payload | Compared |
+| --- | --- | --- |
+| `text` | text | under the whitespace rule below |
+| `json` | one JSON document | by value: key order and whitespace ignored, arrays in order, numbers by exact decimal value |
+| `jsonl` | one JSON document per line | line by line by value; blank lines ignored |
+| `base64` | standard Base64, hard-wrapped like email (76 characters) | as exact bytes |
+
+A `base64` marker ends with the SHA-256 digest of the decoded bytes,
+`+++ base64 stdout sha256:<64 lowercase hex>`. The compiler checks it; the
+error for a missing or wrong digest prints the right one, and the formatter
+never recomputes it. A `base64` section over 64 KiB decoded, or with lines wider
+than 76 characters, draws a warning: embedded payloads are for test cases, not
+an embedded file system. `base64` is how a test checks exact bytes, such as
+trailing spaces or a missing final newline, which the text rule ignores.
+
+Every marker opens a section. There are no closers: a section runs to the next
+marker line or the end of the file. Each section, and each stream whatever its
+format, appears at most once, and the
+order is free, except that the header is always on line 1. Any other line that
+starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
+multi-line string still splits the file, so build such a line with a template
+hole or a helper.
+
+Where the program is:
+
+- **No markers at all:** the whole file is the program. Most files never use a
+  marker.
+- **A file that starts with code:** everything before the first marker is the
+  program, and sections may follow it.
+- **Once a marker has appeared,** the program needs its own `+++ faber` line.
+  `+++ faber` is also allowed on line 1, as an explicit start of the program.
+- Markers with no program, and an empty program section, are errors.
+
+The legacy header is permanent. A bare `+++` on line 1 opens a TOML header, and
+the next bare `+++` ends it and starts the program: exactly `+++ toml` …
+`+++ faber`. Sections may follow the program. A bare `+++` anywhere else is an
+error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
+`+++`. The formatter keeps whichever header form it finds.
+
+`check`, `run`, `build` and `emit` compile only the program section and ignore
+the others; programs cannot read any section. Diagnostics point at lines of the
+original file. `format` rewrites only the program section and keeps every
+other section's bytes, and the order of the sections, unchanged. Structural
+errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
+`unknown_section_format`, `unknown_section_name`, `duplicate_section`,
+`toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
+`toml_closed_by_bare_marker`, `missing_faber_section`, `empty_faber_section`,
+`unterminated_legacy_header`, `byte_order_mark`, `base64_hash_missing`,
+`base64_hash_mismatch`, `invalid_base64`); `base64_section_over_cap` and
+`base64_line_too_long` are `PARSE052` warnings.
+
+The header is parsed as a generic TOML document in the compiler driver — not
 parsed as Faber statements. Authors may attach arbitrary metadata keys; tooling
 reads known keys such as `group`, `sectio`, and `[probanda]` via accessors.
 `faber` package tooling consumes those package keys. Package authority for
 `[package]`, `[paths]`, and `[build]` remains `faber.toml`; conflicting
-frontmatter values are rejected in package mode.
+header values are rejected in package mode.
 
-Example:
+`faber corpus` feeds a stdin section to the program, then closes stdin, and
+compares stdout and stderr sections with the program's output by their format.
+Output that is not valid JSON against a `json` or `jsonl` section is its own
+failure. For `text`, both sides of a comparison are normalized the same way:
+line endings read as LF;
+trailing spaces and tabs at the end of a line, blank lines at the start or end
+of the section, and the final newline are ignored. Indentation, spacing inside a
+line, blank lines in the middle of a section and every other character are
+compared exactly. A `text`, `json` or `jsonl` stdin is fed in that normalized
+form, with a final newline; a `base64` stdin is fed byte for byte.
+Expectations come only from a file's sections; a stream with no section is not
+checked.
+
+Example, in spec order: input, expected output, then the program.
+
+```fab
++++ toml
+locale = "en"
+
++++ text stdin
+10
+32
+
++++ text stdout
+total 42
+
++++ faber
+main {
+    mut int total ← 0
+    while true {
+        let string ∪ none next ← line
+        if next ≡ null {
+            break
+        }
+        total ← total + ((next coalesce "") ↦ int)
+    }
+    print "total §"(total)
+}
+```
+
+The legacy form, code first:
 
 ```fab
 +++
@@ -52,10 +156,12 @@ sectio = "smoke"
 +++
 
 incipit {}
+
++++ text stdout
 ```
 
-Line-start `§` file directives were removed. Put file metadata in `+++`
-frontmatter instead. Inside quoted strings, `§` remains the string-template hole
+Line-start `§` file directives were removed. Put file metadata in the `+++`
+header instead. Inside quoted strings, `§` remains the string-template hole
 (see **Call and Member Access** below).
 
 ### Comma separator law
@@ -276,16 +382,70 @@ construction literal (`Genus { field = value }`).
 
 - **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } ex source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `ex` must start on the closing `}`'s line — a line-leading `ex` is instead the extraction statement (`ex p sit x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `ex`); the source must be the same genus type as the constructor. `sparge` was removed from construction literals (D15.4); it stays for lists and calls.
 
+### Kernel declarations
+
+The canonical kernel declaration uses the `nucleum` head (en `kernel`), not
+`functio` (operator ruling 2026-10-30):
+
+`nucleum name<T>(T value) laxus → T { redde value }`
+
+`kernel_decl` takes the ordinary function name, generic parameters and parameter
+list, then function modifiers, at most one `kernel_mode`, the optional `→`
+return and `⇥` error clauses, and a required body. The mode is `laxus`, `intutus`
+or `fragment` (en `relaxed`, `unsafe`, `fragment`); omission selects the default
+tier. For example, `nucleum helper<T>(T value) fragment → T { redde value }` is a
+composition helper, not a dispatch entry and not the graphics `@ fragment`
+stage. A fragment takes the tier of the entry that composes it; it does not
+also declare a tier.
+
+The head reuses the existing `nucleum` keyword identity in every reader locale.
+It is claimed contextually only before a declaration-name/header shape:
+ordinary identifier uses and `nucleum(...)` calls are not reserved. Visibility,
+`@ radix` and other annotations still stack before the head. `@ conversio`
+(en `@ conversion`) must accept that head or refuse it by name. There is no
+post-signature `functio name(...) nucleum` form. The keyword and legacy heads
+describe the same function internally, with the existing kernel flag,
+fragment/tier, parameter syntax, lowering and target contracts; this adds no
+HIR family, launch form or capability.
+
+**Accepted legacy form:** `@ nucleum` followed by `functio` (en `@ kernel fn`),
+including its tier and fragment forms, remains accepted. Ordinary formatting
+preserves the chosen head; only an explicit format/convert normalization may
+rewrite the annotation form to the keyword head. A declaration carrying both
+the kernel annotation and the keyword head is a named error, never a silent
+merge.
+
+A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28,
+`docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+`nucleum name(...) { ... }` is the default tier.
+`nucleum name(...) laxus { ... }` (en `kernel name(...) relaxed { ... }`) adds
+approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float
+reassociation. `nucleum name(...) intutus { ... }` (en
+`kernel name(...) unsafe { ... }`) includes `laxus` and also drops the index
+checks the compiler cannot prove, so an out-of-range access is undefined
+behaviour. The mode words are contextual to the kernel signature (or to the
+accepted legacy annotation); `relaxed` and `unsafe` remain ordinary identifiers
+elsewhere. A second tier word is `duplicate_nucleum_tier`, an unknown word
+`unknown_nucleum_tier`, a tier on a `fragment` `nucleum_tier_on_fragment`, and a
+tier on anything but a kernel function `nucleum_tier_non_kernel`.
+`faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in
+`faber.toml` run every kernel at the default tier; they can only lower a tier
+and no environment variable controls them.
+
 ### Annotations
 
+The accepted legacy `@ nucleum fragment` is a modifier on the `nucleum`
+annotation (sugar or braced `fragment = verum` / `falsum`), not a fused
+annotation name and not the graphics `@ fragment` stage. Standalone
+`@ fragment` is unchanged. Legacy tier annotations are `@ nucleum laxus` and
+`@ nucleum intutus` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
+form carries `fragment` alone.
 
-`@ nucleum fragment` is a modifier on the `nucleum` annotation (sugar or
-braced `fragment = verum` / `falsum`), not a fused annotation name and not the
-graphics `@ fragment` stage. Standalone `@ fragment` is unchanged.
-
-A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28, `docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`). `@ nucleum` is the default tier. `@ nucleum laxus` (en `@ kernel relaxed`) adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation. `@ nucleum intutus` (en `@ kernel unsafe`) includes `laxus` and also drops the index checks the compiler cannot prove, so an out-of-range access is undefined behaviour. The words are contextual and claimed only after `@ nucleum`, so `relaxed` and `unsafe` stay ordinary identifiers elsewhere. A second tier word is `duplicate_nucleum_tier`, an unknown word `unknown_nucleum_tier`, a tier on a `fragment` `nucleum_tier_on_fragment` (a fragment uses the tier of the entry that composes it), and a tier on anything but a kernel function `nucleum_tier_non_kernel`. The tier is sugar only; the braced form carries `fragment` alone. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier; they can only lower a tier and no environment variable controls them.
-
-The `lane` clause of the `nucleum` annotation (`@ nucleum lane "x"`, braced `@ nucleum { lane = "x" }`) was removed (K7): the compiler rejects it with `nucleum_lane_removed`, and `fragment` is the only modifier or field. `@ radix lane` is a different annotation and is unaffected.
+The `lane` clause of the legacy `nucleum` annotation (`@ nucleum lane "x"`,
+braced `@ nucleum { lane = "x" }`) was removed (K7): the compiler rejects it
+with `nucleum_lane_removed`. The sugar accepts a fragment or tier modifier;
+`fragment` is the only braced field. `@ radix lane` is a different annotation
+and is unaffected.
 
 Braced annotation records (`@ futura { }`, `@ optio { binding = verbose, ... }`)
 are canonical and compression-safe. Unbraced annotations are line-sensitive,

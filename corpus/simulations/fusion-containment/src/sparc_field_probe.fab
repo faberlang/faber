@@ -1,0 +1,8 @@
++++
+locale = "la"
++++
+importa ex "./campus_sparc" campus_sparc
+
+incipit argumenta args {
+    campus_sparc.proba(args)
+}

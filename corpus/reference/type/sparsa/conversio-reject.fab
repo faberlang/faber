@@ -1,0 +1,42 @@
++++
+term = "sparsa"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Dense/sparse conversio rejects shape-changing representation conversion."
+syntax = "tensor<T, F> ↦ sparse<T, G> — rejected when F != G"
+related = ["sparsa", "tensor", "↦"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM016:sparsa_tensor_shape_mismatch"
++++
+
+# =============================================================================
+# sparsa — Dense/sparse conversio rejects shape-changing representation conversion.
+# =============================================================================
+#
+# What this teaches:
+#   • Representation conversion rules — `tensor ↔ sparse` requires matching shapes
+#   • Compile-time rejection — shape mismatches are caught at typecheck, not runtime
+#
+# Common mistakes:
+#   • attempting to change both representation and shape in a single ↦ conversion — reshape explicitly first
+#
+# See also: sparsa, tensor, ↦
+# =============================================================================
+
+
+# sparsa conversio reject case — expected compile failure
+#
+# WHY: `tensor ↔ sparse` `↦` changes representation only. Reshape explicitly
+# before changing dense/sparse storage.
+#
+# This exemplum intentionally fails to compile; it is registered in the
+# per-backend EXPECTED_FAILURES lists.
+
+main {
+    let tf32[2, 2] dense ← empty
+    let sf32[4] sparse ← dense ↦ sf32[4]
+    print sparse.length()
+}

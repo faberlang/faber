@@ -1,0 +1,1310 @@
+# corpus/variant-cells.toml — claimable variant-cell ledger (hand-maintained).
+#
+# One row per claimable variant cell across the high-arity families
+# (itera / summa / bounded-conversio / annotations / casts / closures /
+# await-assignment / membership).
+# Enumeration sourced from the 2026-08-25 variant-level corpus census
+# (24b52ef3) and verified against live corpus state (413 .fab / 279 .expected
+# at landing, 2026-08-26). The 441-cell conversio family×family matrix
+# (examples/conversio-matrix/, measured fixtures) is intentionally NOT a
+# claimable cell space — it collapses the boundedness axis and is not corpus
+# teaching.
+#
+# Row fields:
+#   id        stable cell identifier (unique, never reused)
+#   family    itera | summa | bounded-conversio | annotations | casts | closures |
+#             await-assignment | membership | tensor-views | tensor-runtime-size | fac
+#   cell      human-readable cell descriptor
+#   status    direct       — a corpus exemplum teaches the cell (run/lane proven)
+#             unit-proven  — proven only in semantic unit tests; zero corpus
+#             bare         — no corpus exemplum anywhere (grammar admits, nothing teaches)
+#   exemplum  corpus-relative .fab path (absent for bare/unit-proven cells)
+#   expected  true when the exemplum carries a +++ text stdout section (stdout pinned)
+#   decline   true for reject/decline cells (diagnostic surface, not stdout admit)
+#   required  true for NEW grammar surface: must ship exemplum + stdout section or
+#             stage 1 fails (never true on the existing backlog)
+#   note      provenance / gap notes
+#
+# The stage-1 gate ./scripta/check-corpus-variant-cells enforces: direct rows
+# name a real exemplum, stdout-pin claims match disk, required rows cannot land
+# bare, and the bare-cell ratchet below never grows.
+#
+# Ratchet: ratchet_baseline is the bare-cell count at mechanism landing. Catch-up
+# batches convert bare -> direct and lower the baseline in the same commit; new
+# surface landing bare raises the count and fails stage 1. Updated 2026-08-26
+# (batch 2: 24 -> 18; batch 3: 18 -> 13; batch 4: 13 -> 0).
+
+ratchet_baseline = 0
+
+# =============================================================================
+# itera (33 cells: 30 direct / 3 unit-proven / 0 bare)
+# =============================================================================
+
+[[cells]]
+id = "itera.ex.lista"
+family = "itera"
+cell = "ex × lista × ident"
+status = "direct"
+exemplum = "reference/keyword/ex/ex-in-itera.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.cursor"
+family = "itera"
+cell = "ex × cursor-return"
+status = "direct"
+exemplum = "reference/keyword/itera/cursor-iteratio.fab"
+expected = true
+note = "capability-stream consumers also taught in ad/sermo-*"
+
+[[cells]]
+id = "itera.ex.tabula"
+family = "itera"
+cell = "ex × tabula (value iteration)"
+status = "direct"
+exemplum = "reference/keyword/itera/ex-tabula.fab"
+expected = true
+note = "batch 3: value iteration over tabula; .expected pinned from runner stdout (map order + order-independent sum)"
+
+[[cells]]
+id = "itera.ex.lista-apud"
+family = "itera"
+cell = "ex × lista + apud[1] (enumerate)"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-lista.fab"
+expected = true
+note = "D3.1: the apud name is the index that reads the element back"
+
+[[cells]]
+id = "itera.ex.tabula-apud"
+family = "itera"
+cell = "ex × tabula + apud[1] (key and value)"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-tabula.fab"
+expected = true
+note = "D3.1; order unspecified (D19.2), rows sorted before printing"
+
+[[cells]]
+id = "itera.ex.tabula-tuple-apud"
+family = "itera"
+cell = "ex × tabula<iuncta<K1, K2>, V> + apud[2] (composite key)"
+status = "direct"
+exemplum = "reference/keyword/tabula/composite-key.fab"
+expected = true
+note = "D3.2/D3.3: composite-key map is rank N; rows sorted before printing"
+
+[[cells]]
+id = "itera.ex.textus"
+family = "itera"
+cell = "ex × textus (character iteration)"
+status = "direct"
+exemplum = "reference/keyword/ex/ex-textus.fab"
+expected = true
+note = "D19.4: binds the textus[i] element row (ascii<1>); wasm/sexp decline ascii<1> fail-closed"
+
+[[cells]]
+id = "itera.ex.bounded-lista"
+family = "itera"
+cell = "ex × bounded lista<T,magnitudo N>"
+status = "direct"
+exemplum = "reference/type/itera-ex-bounded-lista/itera-ex-bounded-lista.fab"
+expected = false
+note = "runner NoEntryReference, rust-lane reject row; stdout unpinned"
+
+[[cells]]
+id = "itera.ex.bounded-buffers"
+family = "itera"
+cell = "ex × bounded bytes/ascii/string<N>"
+status = "direct"
+exemplum = "reference/type/itera-ex-scalar-buffers/itera-ex-scalar-buffers.fab"
+expected = false
+note = "compile-only: declaration-only driver (NoEntryReference); ascii<N> carrier runner-proven, bytes/string carriers stay compile-only (runner overlay declines bounded carriers)"
+
+[[cells]]
+id = "itera.ex.tensor-r1"
+family = "itera"
+cell = "ex × tensor rank-1"
+status = "direct"
+exemplum = "reference/type/itera-ex-rank1/itera-ex-rank1.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.tensor-r1-apud"
+family = "itera"
+cell = "ex × tensor rank-1 + apud[1]"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-rank1.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.tensor-r2-apud"
+family = "itera"
+cell = "ex × tensor rank-2 + apud[2]"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-rank2-matrix.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.tensor-r3-apud"
+family = "itera"
+cell = "ex × tensor rank-3 + apud[3]"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-rank3.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.matrix-apud"
+family = "itera"
+cell = "ex × matrix + apud[2]"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-rank2-matrix.fab"
+expected = true
+note = "matrix row/column walk; same exemplum as rank-2 + apud"
+
+[[cells]]
+id = "itera.apud.index-causal"
+family = "itera"
+cell = "apud index-causal body use"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-index-causal.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.pattern-object"
+family = "itera"
+cell = "ex × object pattern {x,y}"
+status = "direct"
+exemplum = "reference/keyword/ex/destructuring.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.pattern-array"
+family = "itera"
+cell = "ex × array pattern [a,b]"
+status = "direct"
+exemplum = "reference/keyword/ex/destructuring.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.pattern-head-tail"
+family = "itera"
+cell = "ex × rest pattern [caput, rest cauda]"
+status = "direct"
+exemplum = "reference/keyword/ex/destructuring.fab"
+expected = true
+
+[[cells]]
+id = "itera.ex.pattern-wildcard"
+family = "itera"
+cell = "ex × wildcard pattern [_, x]"
+status = "direct"
+exemplum = "reference/keyword/ex/destructuring.fab"
+expected = true
+
+[[cells]]
+id = "itera.de"
+family = "itera"
+cell = "de × tabula keys / de × lista indices"
+status = "direct"
+exemplum = "reference/keyword/de/de-in-itera.fab"
+expected = false
+note = "stdout deliberately unpinned (by design)"
+
+[[cells]]
+id = "itera.ab.exclusive"
+family = "itera"
+cell = "ab ‥ exclusive range"
+status = "direct"
+exemplum = "reference/keyword/itera/intervallum.fab"
+expected = true
+note = "batch 2: .expected pinned; stale 'not pinned' comment corrected"
+
+[[cells]]
+id = "itera.ab.inclusive"
+family = "itera"
+cell = "ab … inclusive range"
+status = "direct"
+exemplum = "reference/keyword/itera/intervallum.fab"
+expected = true
+note = "batch 2: .expected pinned; stale 'not pinned' comment corrected"
+
+[[cells]]
+id = "itera.ab.before"
+family = "itera"
+cell = "ab before (upper-bound range)"
+status = "direct"
+exemplum = "reference/keyword/ante/ante.fab"
+expected = true
+
+[[cells]]
+id = "itera.ab.step"
+family = "itera"
+cell = "ab per step"
+status = "direct"
+exemplum = "reference/keyword/ab/ab.fab"
+expected = true
+
+[[cells]]
+id = "itera.ab.negative-step"
+family = "itera"
+cell = "ab negative step"
+status = "direct"
+exemplum = "reference/keyword/itera/intervallum-gradus.fab"
+expected = true
+note = "batch 2: .expected pinned; stale 'not pinned' comment corrected"
+
+[[cells]]
+id = "itera.ab.air-admit"
+family = "itera"
+cell = "ab × AIR literal-range admit"
+status = "direct"
+exemplum = "reference/annotation/air-aspect-admit/air-aspect-admit.fab"
+expected = false
+note = "lane-registered (aspect AIR rows)"
+
+[[cells]]
+id = "itera.ab.air-decline"
+family = "itera"
+cell = "ab × AIR runtime-range decline"
+status = "direct"
+exemplum = "reference/annotation/air-aspect-decline/air-aspect-decline.fab"
+expected = false
+decline = true
+note = "lane-registered reject row"
+
+[[cells]]
+id = "itera.reject.apud-arity"
+family = "itera"
+cell = "REJECT: apud arity ≠ rank"
+status = "direct"
+exemplum = "reference/reject/itera/apud-decline.fab"
+expected = true
+decline = true
+note = "pinned diagnostics"
+
+[[cells]]
+id = "itera.reject.lista-apud"
+family = "itera"
+cell = "REJECT: lista apud rank 2 (ragged lista is rank 1)"
+status = "direct"
+exemplum = "reference/reject/itera/apud-decline.fab"
+expected = true
+decline = true
+note = "D3.1: lista apud [i] is admitted; two names over list<list<T>> are an arity mismatch"
+
+[[cells]]
+id = "itera.reject.apud-unindexed"
+family = "itera"
+cell = "REJECT: apud on copia (no index surface)"
+status = "direct"
+exemplum = "reference/reject/itera/apud-decline.fab"
+expected = true
+decline = true
+note = "D3.1: itera_apud_requires_indexed_iterable"
+
+[[cells]]
+id = "itera.reject.apud-on-ab"
+family = "itera"
+cell = "REJECT: apud on ab (mode law)"
+status = "unit-proven"
+note = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs"
+
+[[cells]]
+id = "itera.reject.apud-on-de"
+family = "itera"
+cell = "REJECT: apud on de (mode law)"
+status = "unit-proven"
+note = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs"
+
+[[cells]]
+id = "itera.reject.rank2-no-apud"
+family = "itera"
+cell = "REJECT: rank ≥ 2 without apud"
+status = "unit-proven"
+note = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs"
+
+[[cells]]
+id = "itera.varia-binder"
+family = "itera"
+cell = "binder varia (var/let loop binder)"
+status = "direct"
+exemplum = "reference/keyword/itera/varia-binder.fab"
+expected = true
+note = "batch 1 (bc40c951): mutable loop binder taught; each element binds a fresh mutable slot"
+
+[[cells]]
+id = "itera.ergo-body"
+family = "itera"
+cell = "body ergo joint on itera"
+status = "direct"
+exemplum = "reference/keyword/itera/ergo-body.fab"
+expected = true
+note = "batch 3: ergo (then) joint as a one-statement loop body; .expected pinned from runner stdout"
+
+[[cells]]
+id = "itera.cape-admit"
+family = "itera"
+cell = "itera … cape err { } admit shape"
+status = "direct"
+exemplum = "reference/keyword/itera/cape-admit.fab"
+expected = true
+note = "batch 3: base-lane whole-loop cape admit (receptio-decline keeps the AIR keep-out rows); .expected pinned from runner stdout"
+
+[[cells]]
+id = "itera.apud-rank4"
+family = "itera"
+cell = "apud rank-4+ coordinates"
+status = "direct"
+exemplum = "reference/keyword/itera/apud-rank4.fab"
+expected = true
+note = "batch 3: rank-4 coordinate iteration; .expected pinned from runner stdout"
+
+# =============================================================================
+# reducta reductions (19 cells: 19 direct / 0 bare)
+# =============================================================================
+
+[[cells]]
+id = "summa.reducta-body"
+family = "summa"
+cell = "sequential reducta via summa … apud [i] fixum s"
+status = "direct"
+exemplum = "reference/concept/summa/summa.fab"
+expected = true
+note = "runner runs the fold (SFR-4); rust lane fails closed at codegen by classification"
+
+[[cells]]
+id = "summa.filum"
+family = "summa"
+cell = "reducta via summa … filum distributed sum-reduce (@ nucleum la + @ kernel en)"
+status = "direct"
+exemplum = "reference/concept/summa/filum.fab"
+expected = false
+note = "compile-only (NoEntryReference); en spelling taught in summa/summa-en.fab"
+
+[[cells]]
+id = "summa.filum-reject"
+family = "summa"
+cell = "REJECT: filum outside @ nucleum"
+status = "direct"
+exemplum = "reference/reject/summa/summa-decline.fab"
+expected = true
+decline = true
+
+[[cells]]
+id = "summa.reducta-unknown-op"
+family = "summa"
+cell = "REJECT: reducta via unknown operator (PARSE001)"
+status = "direct"
+exemplum = "reference/reject/reducta/reducta-unknown-op.fab"
+expected = true
+decline = true
+
+[[cells]]
+id = "summa.reducta-bare"
+family = "summa"
+cell = "REJECT: reducta without via (PARSE001)"
+status = "direct"
+exemplum = "reference/reject/reducta/reducta-bare.fab"
+expected = true
+decline = true
+
+[[cells]]
+id = "summa.summa-ex-retired"
+family = "summa"
+cell = "REJECT: retired summa ex head (PARSE010)"
+status = "direct"
+exemplum = "reference/reject/summa/summa-ex-retired.fab"
+expected = true
+decline = true
+
+[[cells]]
+id = "summa.extrema-ex-retired"
+family = "summa"
+cell = "REJECT: retired maxima/minima ex heads (PARSE010)"
+status = "direct"
+exemplum = "reference/reject/maxima/extrema-ex-retired.fab"
+expected = true
+decline = true
+
+[[cells]]
+id = "summa.max-at-coalesce"
+family = "summa"
+cell = "reducta via maxima … apud [i] vel identity"
+status = "direct"
+exemplum = "reference/concept/summa/max-min.fab"
+expected = true
+note = "batch 2: .expected pinned from runner stdout"
+
+[[cells]]
+id = "summa.min-at-coalesce"
+family = "summa"
+cell = "reducta via minima … apud [i] vel identity"
+status = "direct"
+exemplum = "reference/concept/summa/max-min.fab"
+expected = true
+note = "batch 2: .expected pinned from runner stdout"
+
+[[cells]]
+id = "summa.max-apud-absent"
+family = "summa"
+cell = "reducta via maxima from a transformed source (apud absent)"
+status = "direct"
+exemplum = "reference/concept/summa/max-min.fab"
+expected = true
+note = "batch 2: .expected pinned from runner stdout"
+
+[[cells]]
+id = "summa.empty-identity"
+family = "summa"
+cell = "empty extrema use the caller's vel identity"
+status = "direct"
+exemplum = "reference/concept/summa/max-min.fab"
+expected = true
+note = "caller-stated coalesce identity; language invents no max/min identity; batch 2 .expected pinned"
+
+[[cells]]
+id = "summa.method"
+family = "summa"
+cell = ".summa() / .sum() method"
+status = "direct"
+exemplum = "reference/operator-group/maximum/minmax-infix.fab"
+expected = true
+note = "method surface on lista + tensor (minmax-infix shows both)"
+
+[[cells]]
+id = "summa.argmax-argmin-method"
+family = "summa"
+cell = ".argmax() / .argmin() method"
+status = "direct"
+exemplum = "reference/concept/summa/argmax-argmin.fab"
+expected = true
+note = "LSR-W0-CORPUS: method twins on lista; first-index ties (also the parallel-combine law), empty → nihil composing with coalesce (vel), NaN loses to numbers / all-NaN keeps index 0; EBNF no-row — the method-call surface exists, no new production"
+
+[[cells]]
+id = "summa.minmax-infix"
+family = "summa"
+cell = "minmax-infix"
+status = "direct"
+exemplum = "reference/operator-group/maximum/minmax-infix.fab"
+expected = true
+
+[[cells]]
+id = "summa.no-apud"
+family = "summa"
+cell = "reducta via summa without apud (rank-1 fold)"
+status = "direct"
+exemplum = "reference/concept/summa/no-apud.fab"
+expected = true
+note = "batch 1 (bc40c951): rank-1 fold with no coordinate binder; rust lane fails closed by classification"
+
+[[cells]]
+id = "summa.filum-rank2"
+family = "summa"
+cell = "filum with rank-2 apud [i,j]"
+status = "direct"
+exemplum = "reference/concept/summa/filum-rank2.fab"
+expected = false
+note = "batch 4: check-proven declaration-only kernel; runner has no entry function"
+
+[[cells]]
+id = "summa.varia-binder"
+family = "summa"
+cell = "varia binder on reducta via summa"
+status = "direct"
+exemplum = "reference/concept/summa/varia-binder.fab"
+expected = true
+note = "batch 4: mutable reduction binder; .expected pinned from runner stdout"
+
+[[cells]]
+id = "summa.en-no-thread"
+family = "summa"
+cell = "English reduce via sum from WITHOUT thread"
+status = "direct"
+exemplum = "reference/concept/summa/summa-en-no-thread.fab"
+expected = true
+note = "batch 4: English host-lane reduction without thread; .expected pinned from runner stdout"
+
+[[cells]]
+id = "summa.extrema-no-coalesce"
+family = "summa"
+cell = "reducta via maxima/minima WITHOUT vel for non-empty inputs"
+status = "direct"
+exemplum = "reference/concept/summa/extrema-no-coalesce.fab"
+expected = true
+note = "batch 4: non-empty max/min reductions without coalesce; .expected pinned from runner stdout"
+
+# =============================================================================
+# bounded-conversio (15 cells: 15 direct / 0 bare)
+# =============================================================================
+# Existing bounded-conversio teaching began with unbounded→bounded
+# (raw ↦ string<8> / bytes<8>). Batch 1 (bc40c951) taught six
+# semantic-test-proven directions; batch 4 adds the nine bounded-origin
+# directions: five frontend declines and four check-admitted routes whose
+# runner carriers remain UnsupportedMir. The row notes retain each measured
+# classification and reason.
+
+[[cells]]
+id = "bconv.ascii-to-textus"
+family = "bounded-conversio"
+cell = "ascii<N> ↦ textus"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-ascii-textus.fab"
+expected = true
+note = "batch 1 (bc40c951): runner-proven widen (ascii<8> ↦ string prints ab)"
+
+[[cells]]
+id = "bconv.textus-to-textus"
+family = "bounded-conversio"
+cell = "textus<N> ↦ textus"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-textus-to-textus.fab"
+expected = true
+note = "runner-proven widen: the bounded store counts Unicode scalars and the golden is pinned"
+
+[[cells]]
+id = "bconv.ascii-resize"
+family = "bounded-conversio"
+cell = "ascii<N> ↔ ascii<M> grow/shrink/identity (D7 resize)"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-ascii-resize.fab"
+expected = true
+note = "runner-proven resize: grow, shrink and identity keep the initialized prefix; golden pinned"
+
+[[cells]]
+id = "bconv.ascii-overflow-decline"
+family = "bounded-conversio"
+cell = "REJECT: ascii literal over capacity"
+status = "direct"
+exemplum = "reference/reject/ascii/conversio-ascii-overflow-decline.fab"
+expected = true
+decline = true
+note = "ascii_literal_too_long pinned; batch 1 (bc40c951)"
+
+[[cells]]
+id = "bconv.textus-overflow-decline"
+family = "bounded-conversio"
+cell = "REJECT: textus literal over capacity"
+status = "direct"
+exemplum = "reference/reject/textus/conversio-textus-overflow-decline.fab"
+expected = true
+decline = true
+note = "textus_literal_too_long pinned; batch 1 (bc40c951)"
+
+[[cells]]
+id = "bconv.lista-to-tensor"
+family = "bounded-conversio"
+cell = "lista<T,magnitudo N> ↦ tensor<T,[N]>"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-lista-to-tensor.fab"
+expected = true
+note = "batch 1 (bc40c951): runner-proven (list<f32,size 8> ↦ tf32[8]; shape/sum/lanes pinned)"
+
+[[cells]]
+id = "bconv.octeti-to-textus"
+family = "bounded-conversio"
+cell = "octeti<N> ↦ textus"
+status = "direct"
+exemplum = "reference/reject/list-b8/conversio-octeti-to-textus-decline.fab"
+expected = true
+decline = true
+note = "batch 4: frontend decline pinned as SEM016:unsupported_conversio"
+
+[[cells]]
+id = "bconv.octeti-to-octeti"
+family = "bounded-conversio"
+cell = "octeti<N> ↦ octeti<M>"
+status = "direct"
+exemplum = "reference/reject/list-b8/conversio-octeti-to-octeti-decline.fab"
+expected = true
+decline = true
+note = "batch 4: frontend decline pinned as SEM016:unsupported_conversio"
+
+[[cells]]
+id = "bconv.octeti-to-lista"
+family = "bounded-conversio"
+cell = "octeti<N> ↦ lista<u8>"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-octeti-to-lista.fab"
+expected = true
+note = "batch 4: check-admitted u8 list bridge; the runner prints the two initialized bytes as list<u8>"
+
+[[cells]]
+id = "bconv.textus-to-bounded-textus"
+family = "bounded-conversio"
+cell = "textus<N> ↦ textus<M>"
+status = "direct"
+exemplum = "reference/reject/textus/conversio-textus-to-bounded-textus-decline.fab"
+expected = true
+decline = true
+note = "batch 4: frontend decline pinned as SEM016:unsupported_conversio"
+
+[[cells]]
+id = "bconv.textus-to-ascii"
+family = "bounded-conversio"
+cell = "textus<N> ↦ ascii<M>"
+status = "direct"
+exemplum = "reference/reject/textus/conversio-textus-to-ascii-decline.fab"
+expected = true
+decline = true
+note = "batch 4: frontend decline pinned as SEM016:unsupported_conversio"
+
+[[cells]]
+id = "bconv.textus-to-octeti"
+family = "bounded-conversio"
+cell = "textus<N> ↦ octeti<N>"
+status = "direct"
+exemplum = "reference/reject/textus/conversio-textus-to-octeti-decline.fab"
+expected = true
+decline = true
+note = "batch 4: frontend decline pinned as SEM016:unsupported_conversio"
+
+[[cells]]
+id = "bconv.lista-to-bounded-textus"
+family = "bounded-conversio"
+cell = "lista<T,magnitudo N> ↦ textus<M>"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-lista-to-bounded-textus.fab"
+expected = false
+note = "batch 4: check-admitted route; runner lacks bounded textus carrier (UnsupportedMir)"
+
+[[cells]]
+id = "bconv.lista-to-bounded-lista"
+family = "bounded-conversio"
+cell = "lista<T,magnitudo N> ↦ lista<T,magnitudo M>"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-lista-to-bounded-lista.fab"
+expected = true
+note = "runner-proven shrink route: element conversion runs, then the length must fit the target capacity; golden and both overflow declines pinned"
+
+[[cells]]
+id = "bconv.lista-to-octeti"
+family = "bounded-conversio"
+cell = "lista<T,magnitudo N> ↦ octeti<M>"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio-lista-to-octeti.fab"
+expected = true
+note = "runner-proven u8 byte bridge: the display honors the b8 element and prints the bit-token list golden; other lanes stay pinned known-fail for the same golden"
+
+# =============================================================================
+# annotations (8 cells: 8 direct / 0 bare)
+# =============================================================================
+
+[[cells]]
+id = "ann.sugar"
+family = "annotations"
+cell = "sugar @ name … (cli, publica, json, versio, optio)"
+status = "direct"
+exemplum = "reference/keyword/publica/publica.fab"
+expected = true
+note = "sugar forms also in cli/cli.fab, json/json.fab, optio/optio.fab, meta/versio.fab (stdout unpinned there)"
+
+[[cells]]
+id = "ann.kernel-bare"
+family = "annotations"
+cell = "@ kernel (en); the removed lane binding is a migration diagnostic"
+status = "direct"
+exemplum = "reference/kernel/cuda/summa-proof.fab"
+expected = false
+note = "cuda device lane; no .expected by lane policy"
+
+[[cells]]
+id = "ann.nucleum-bare"
+family = "annotations"
+cell = "@ nucleum (la)"
+status = "direct"
+exemplum = "reference/concept/summa/filum.fab"
+expected = false
+
+[[cells]]
+id = "ann.nucleum-legality-reject"
+family = "annotations"
+cell = "REJECT: kernel legality (host effect, host call, host type, private host call, raw lane id)"
+status = "direct"
+exemplum = "reference/reject/nucleum/legality-reject.fab"
+expected = true
+required = true
+decline = true
+note = "K7 semantic reject; nucleum_host_effect / nucleum_host_call / nucleum_host_type / nucleum_private_host_call / nucleum_raw_lane_id"
+
+[[cells]]
+id = "ann.braced"
+family = "annotations"
+cell = "braced @ name { fields } (radix-lane, futura, nondum, verte)"
+status = "direct"
+exemplum = "reference/annotation/radix-lane/radix-lane-braced.fab"
+expected = true
+
+[[cells]]
+id = "ann.cli-braced"
+family = "annotations"
+cell = "braced @ cli { nomen = … }"
+status = "direct"
+exemplum = "reference/annotation/cli/cli-braced.fab"
+expected = true
+note = "batch 2: runner-pinned (empty stdout)"
+
+[[cells]]
+id = "ann.optio-braced"
+family = "annotations"
+cell = "braced @ optio { … }"
+status = "direct"
+exemplum = "reference/annotation/optio/optio-braced.fab"
+expected = true
+note = "batch 2: runner-pinned (empty stdout)"
+
+[[cells]]
+id = "ann.nucleum-fragment"
+family = "annotations"
+cell = "@ nucleum fragment modifier"
+status = "direct"
+exemplum = "reference/annotation/nucleum/nucleum-fragment.fab"
+expected = true
+note = "batch 2: la sugar form, runner-pinned; en twin @ kernel fragment"
+
+[[cells]]
+id = "ann.nucleum-fragment-braced"
+family = "annotations"
+cell = "@ nucleum { fragment = verum } braced"
+status = "direct"
+exemplum = "reference/annotation/nucleum/nucleum-fragment-braced.fab"
+expected = true
+note = "batch 2: la braced form, runner-pinned; en twin @ kernel { fragment = true }"
+
+# =============================================================================
+# casts / convert hints (11 cells: 11 direct)
+# =============================================================================
+
+[[cells]]
+id = "cast.ascribe-widths"
+family = "casts"
+cell = "∷ int/float width ascription"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio.fab"
+expected = true
+
+[[cells]]
+id = "cast.ascribe-variant"
+family = "casts"
+cell = "∷ variant upcast (∷ Forma)"
+status = "direct"
+exemplum = "reference/operator-group/cup/unio.fab"
+expected = true
+
+[[cells]]
+id = "cast.ascribe-list"
+family = "casts"
+cell = "∷ list ascription"
+status = "direct"
+exemplum = "reference/keyword/lista/methodi-copiae.fab"
+expected = true
+note = "also lista/methodi-accessus.fab, lista/methodi-functionales.fab"
+
+[[cells]]
+id = "cast.chain-scalar"
+family = "casts"
+cell = "chained ∷ … ↦ … scalar"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio.fab"
+expected = true
+
+[[cells]]
+id = "cast.chain-bits"
+family = "casts"
+cell = "chained ∷ … ↦ …, Bits (finite/nan)"
+status = "direct"
+exemplum = "reference/operator-group/conversion/bits-conversio.fab"
+expected = true
+
+[[cells]]
+id = "cast.radix-forms"
+family = "casts"
+cell = "Hex/Bin/Oct radix ascription"
+status = "direct"
+exemplum = "reference/operator-group/conversion/radix.fab"
+expected = true
+
+[[cells]]
+id = "cast.endian-windows"
+family = "casts"
+cell = "Be/Le window ascription (u32/i32/f32/f64)"
+status = "direct"
+exemplum = "reference/operator-group/conversion/octeti-endian.fab"
+expected = true
+note = "batch 2: .expected pinned; comment corrected 1 -> 1.0 for float prints"
+
+[[cells]]
+id = "cast.bits-fail-closed"
+family = "casts"
+cell = "Bits + fail-closed hint"
+status = "direct"
+exemplum = "reference/conversio/bits/bits-hint.fab"
+expected = true
+note = "batch 2: exemplum spellings corrected to labeled type args (fractus<f16, Bits>); runner-pinned"
+
+[[cells]]
+id = "cast.ascii-radix"
+family = "casts"
+cell = "ascii<N,radix> incl. inferred _ width"
+status = "direct"
+exemplum = "reference/operator-group/conversion/ascii-format.fab"
+expected = true
+
+[[cells]]
+id = "cast.via-hint"
+family = "casts"
+cell = "via convert-hint clause (Le/Be/Bits/Hex/Code, chain, ⊥ default)"
+status = "direct"
+exemplum = "reference/conversio/via/via-hint.fab"
+expected = true
+note = "D11.9 (qp1a): the hint is a via clause, additive beside the legacy second type argument until N7c/qp1c"
+
+[[cells]]
+id = "cast.convert-assign"
+family = "casts"
+cell = "↤ convert-assign"
+status = "direct"
+exemplum = "reference/concept/lista/exact-bound-lattice.fab"
+expected = true
+note = "also operatores/modular-word*.fab"
+
+[[cells]]
+id = "cast.error-recovery"
+family = "casts"
+cell = "⇥ recovery on conversio"
+status = "direct"
+exemplum = "reference/operator-group/conversion/conversio.fab"
+expected = true
+note = "also conversio/octeti.fab, conversio/fallibilis.fab (stdout unpinned there)"
+
+[[cells]]
+id = "cast.discerne-type-pattern"
+family = "casts"
+cell = "discerne nominal type pattern + narrowed binding"
+status = "direct"
+exemplum = "reference/feature/discerne-type-patterns/type-patterns.fab"
+expected = true
+required = true
+note = "N1 ruling 2+3; type-pattern predicate shares the est member rule"
+
+[[cells]]
+id = "cast.discerne-multi-subject"
+family = "casts"
+cell = "discerne over several scrutinees: `match a and b`, one pattern per subject, first matching arm runs, `_` and default arms, per-arm const bindings"
+status = "direct"
+exemplum = "reference/feature/discerne-multi-subject/multi-subject.fab"
+expected = true
+required = true
+note = "need (M4): MIR runner, Rust, canonical, wasm, llvm, sexp pass; Go, TypeScript and Swift pin known-fail in corpus-suites/full/outcomes.json until their multi-subject lowering lands"
+
+[[cells]]
+id = "cast.discerne-closed-set-decline"
+family = "casts"
+cell = "REJECT: discerne width / length-shape pattern outside the closed set (SEM010 discerne_pattern_not_in_closed_set)"
+status = "direct"
+exemplum = "reference/reject/discerne-closed-set/closed-set-decline.fab"
+expected = true
+required = true
+decline = true
+note = "2026-10-02 ruling: discerne matches a closed set (union members, enum variants) only; a numeric-width or length-shape pattern is rejected, ask widths with is and lengths with .length() in an if (retires N2 ruling 4)"
+
+# decimal-width cells (decimal-widths goal D1-D4 surface; landed 2026-08-26).
+# All rows are required (new grammar surface): the D64 marker (D32 was
+# removed, D11.7), annotated decimal literals, scaled-carrier arithmetic, the
+# D3 conversio rows, and the removed-D32 decline.
+
+[[cells]]
+id = "cast.decimal-literal"
+family = "casts"
+cell = "annotated decimal literal d64 ← 4.2 (exact digit text)"
+status = "direct"
+exemplum = "reference/operator-group/d64-arithmetic/arithmetic.fab"
+expected = true
+required = true
+note = "D1 FloatText carrier: 4.2 = 42×10⁻¹ survives to typing; bare 4.2 stays fractus"
+
+[[cells]]
+id = "cast.decimal-arithmetic"
+family = "casts"
+cell = "decimal arithmetic at the scaled carrier (round-half-even; 4.2+0.1=4.3 exact)"
+status = "direct"
+exemplum = "reference/operator-group/d64-arithmetic/arithmetic.fab"
+expected = true
+required = true
+note = "D4 runner: Value::Int carriers d64=10⁹, checked i128, round-half-even; .expected pins raw scaled carriers"
+
+[[cells]]
+id = "cast.decimal-integer-conversio"
+family = "casts"
+cell = "decimal ↔ integer via ↦ (round-half-even both ways)"
+status = "direct"
+exemplum = "reference/operator-group/d64/conversio.fab"
+expected = true
+required = true
+note = "D3 row: 4.2 ↦ i64 = 4; 5 ↦ d64 = 5×10⁸; 2.5 ↦ i64 = 2, 3.5 ↦ i64 = 4; never truncates"
+
+[[cells]]
+id = "cast.decimal-fractus-conversio"
+family = "casts"
+cell = "fractus ↔ decimal via ↦ (string round-trip / defined rounding)"
+status = "direct"
+exemplum = "reference/operator-group/d64/conversio.fab"
+expected = true
+required = true
+note = "D3 row: 4.2 ↦ fractus = 4.2; 1.5 ↦ d64 = 1.5×10⁸ exact"
+
+[[cells]]
+id = "cast.decimal-d32-removed"
+family = "casts"
+cell = "REJECT: removed d32 width (SEM002 removed_decimal_width_d32)"
+status = "direct"
+exemplum = "reference/reject/d32/d32-removed.fab"
+expected = true
+required = true
+decline = true
+note = "D11.7: d32 was removed; bare d32 fails closed with a diagnostic whose help names d64 (the wrapped numerus<d32> is PARSE040 numeric_wrapper_retired)"
+
+# =============================================================================
+# closures (31 cells: 31 direct / 0 bare)
+# =============================================================================
+
+[[cells]]
+id = "cl.compact-single"
+family = "closures"
+cell = "compact single param ∴"
+status = "direct"
+exemplum = "reference/keyword/clausura/clausura.fab"
+expected = true
+
+[[cells]]
+id = "cl.compact-parens"
+family = "closures"
+cell = "compact parens + → T"
+status = "direct"
+exemplum = "reference/keyword/clausura/clausura.fab"
+expected = true
+
+[[cells]]
+id = "cl.error-channel"
+family = "closures"
+cell = "closure ⇥ E own error-channel declaration"
+status = "direct"
+exemplum = "reference/keyword/clausura/error-channel.fab"
+expected = true
+note = "batch 2: runner-pinned; throw + happy path through do/catch"
+
+[[cells]]
+id = "cl.fac-block"
+family = "closures"
+cell = "∴ fac { } block body"
+status = "direct"
+exemplum = "reference/keyword/clausura/fac-block.fab"
+expected = true
+note = "batch 2: runner-pinned; block bodies need the return clause"
+
+[[cells]]
+id = "cl.legacy-head"
+family = "closures"
+cell = "legacy clausura(params): expr head"
+status = "direct"
+exemplum = "reference/keyword/clausura/legacy-head.fab"
+expected = true
+note = "batch 2: runner-pinned; legacy lambda head"
+
+[[cells]]
+id = "cl.lista-predicate-twins"
+family = "closures"
+cell = "lista predicate twins: empty identities + decisive element + reject guard"
+status = "direct"
+exemplum = "reference/concept/omnia/methodi-praedicata.fab"
+expected = true
+note = "LPT-3 (docs/factory/list-predicate-twins): pinned all/any identities and reject guard; EBNF no-row"
+
+[[cells]]
+id = "await-assignment.fixum"
+family = "await-assignment"
+cell = "fixum T name ↢ promissum<T>"
+status = "direct"
+exemplum = "reference/operator/await-assign/await-assignment.fab"
+expected = true
+required = true
+note = "exemplum runs three awaited declarations and prints each resolved value"
+
+[[cells]]
+id = "tensor-views.batched-contraction"
+family = "tensor-views"
+cell = "rank-3 contraction with shared rank-2 transpose and axis-0 slice"
+status = "direct"
+exemplum = "reference/type/tensor/batched-view-matmul.fab"
+expected = true
+required = true
+note = "K6: result cells are read through transpose and slice stride descriptors"
+
+[[cells]]
+id = "tensor-views.last-use-and-materialize"
+family = "tensor-views"
+cell = "view last-use releases base; materialize has independent storage"
+status = "direct"
+exemplum = "reference/type/tensor-view/view-lifetime.fab"
+expected = true
+required = true
+
+[[cells]]
+id = "tensor-views.escape-decline"
+family = "tensor-views"
+cell = "REJECT: borrowed tensor returned or bound to mutable storage"
+status = "direct"
+exemplum = "reference/reject/tensor-view/view-escape-decline.fab"
+expected = true
+required = true
+decline = true
+note = "K6/K12: SEM057 tensor_view_escape; help names materialize()"
+
+[[cells]]
+id = "tensor-runtime-size.call-boundary"
+family = "tensor-runtime-size"
+cell = "runtime-origin extents and recoverable repeated-size mismatch before callee entry"
+status = "direct"
+exemplum = "reference/type/tensor-runtime-shape/runtime-shape-boundary.fab"
+expected = true
+required = true
+note = "K14/K15: static rank, runtime extent checks; invalid call must not print entered"
+
+[[cells]]
+id = "tensor-views.edge-policies"
+family = "tensor-views"
+cell = "shift resolved by clamp, reflect, wrap, fused coalesce, or stateless user policy"
+status = "direct"
+exemplum = "reference/type/tensor-edge-view/edge-views.fab"
+expected = true
+required = true
+note = "K12: custom remap plus optional edge-only transform; interior cells stay unchanged"
+
+[[cells]]
+id = "tensor-views.edge-policy-generic-forwarding"
+family = "tensor-views"
+cell = "generic functions forward built-in and zero-field custom edge providers"
+status = "direct"
+exemplum = "reference/type/tensor-edge-policy-generic-forwarding/edge-policy-forwarding.fab"
+expected = true
+required = true
+note = "K12: inferred provider bounds and concrete generic calls preserve static dispatch"
+
+[[cells]]
+id = "tensor-runtime-size.affine"
+family = "tensor-runtime-size"
+cell = "affine generic dimensions and runtime witness formulas"
+status = "direct"
+exemplum = "reference/concept/tensor-affine-dimensions/affine-dimensions.fab"
+expected = true
+required = true
+note = "K12: N-1, exact D/2 and additive cancellation agree for literal and generic dimensions"
+
+[[cells]]
+id = "tensor-runtime-size.affine-inexact-decline"
+family = "tensor-runtime-size"
+cell = "REJECT: generic odd dimension cannot satisfy exact D/2"
+status = "direct"
+exemplum = "reference/reject/inexact-generic-tensor-half/affine-dimensions-reject.fab"
+expected = true
+required = true
+decline = true
+
+[[cells]]
+id = "tensor-runtime-size.size-law"
+family = "tensor-runtime-size"
+cell = "const size lift at a checked store, force by plain use, size names in extents, creator with size parameters"
+status = "direct"
+exemplum = "reference/concept/size-law/size-law.fab"
+expected = true
+required = true
+note = "size-type Z4: lift is explicit and checked at the store; force is a read-only widening"
+
+[[cells]]
+id = "tensor-runtime-size.shape-holes"
+family = "tensor-runtime-size"
+cell = "shape-list holes infer from storage, source axes or expected shape"
+status = "direct"
+exemplum = "reference/type/tensor-shape-holes/shape-holes.fab"
+expected = true
+required = true
+
+[[cells]]
+id = "tensor-runtime-size.shape-holes-decline"
+family = "tensor-runtime-size"
+cell = "REJECT: underdetermined shape holes or holes in ordinary value arrays"
+status = "direct"
+exemplum = "reference/type/underdetermined-tensor-shape-holes/shape-holes-decline.fab"
+expected = true
+required = true
+decline = true
+
+[[cells]]
+id = "await-assignment.varia"
+family = "await-assignment"
+cell = "varia T name ↢ promissum<T>"
+status = "direct"
+exemplum = "reference/operator/await-assign/await-assignment.fab"
+expected = true
+required = true
+note = "exemplum runs three awaited declarations and prints each resolved value"
+
+[[cells]]
+id = "await-assignment.sit"
+family = "await-assignment"
+cell = "sit name ↢ promissum<T>"
+status = "direct"
+exemplum = "reference/operator/await-assign/await-assignment.fab"
+expected = true
+required = true
+note = "exemplum runs three awaited declarations and prints each resolved value"
+
+# =============================================================================
+# membership (∈ / ∉ over lists, sets, map keys, enum value sets, ranges)
+# =============================================================================
+
+[[cells]]
+id = "membership.lista"
+family = "membership"
+cell = "x ∈ lista<T>"
+status = "direct"
+exemplum = "reference/operator-group/element-of/membership-values.fab"
+expected = true
+required = true
+note = "membership-values.fab pins the in-list case"
+
+[[cells]]
+id = "membership.copia"
+family = "membership"
+cell = "x ∈ copia<T> (set)"
+status = "direct"
+exemplum = "reference/operator-group/element-of/membership-values.fab"
+expected = true
+required = true
+note = "membership-values.fab pins the in-set case"
+
+[[cells]]
+id = "membership.tabula-key"
+family = "membership"
+cell = "k ∈ tabula<K,V> (key test)"
+status = "direct"
+exemplum = "reference/operator-group/element-of/membership-values.fab"
+expected = true
+required = true
+note = "membership-values.fab pins the map-key case"
+
+[[cells]]
+id = "membership.enum-value-set"
+family = "membership"
+cell = "c ∈ [Color.a, Color.b] (enum value set)"
+status = "direct"
+exemplum = "reference/operator-group/element-of/membership-values.fab"
+expected = true
+required = true
+note = "membership-values.fab pins the enum value set through a function parameter"
+
+[[cells]]
+id = "membership.negated"
+family = "membership"
+cell = "x ∉ collection (list, set, map key, enum value set)"
+status = "direct"
+exemplum = "reference/operator-group/element-of/membership-values.fab"
+expected = true
+required = true
+note = "membership-values.fab pins the negated form over each collection shape"
+
+[[cells]]
+id = "membership.range"
+family = "membership"
+cell = "x ∈ lo‥hi / lo…hi / lo before hi (range containment)"
+status = "direct"
+exemplum = "reference/operator-group/element-of/membership-range.fab"
+expected = true
+note = "membership-range.expected pins the three printed lines (range containment runs on the runner; F-45)"
+
+[[cells]]
+id = "membership.reject.scalar"
+family = "membership"
+cell = "REJECT: scalar right operand (x ∈ 5)"
+status = "direct"
+exemplum = "reference/reject/element-of/membership-decline.fab"
+expected = true
+decline = true
+required = true
+note = "SEM010:membership_requires_collection; crates/radix-module/src/semantic/passes/typecheck/membership_glyph_test.rs scalar_right_operand_is_rejected_with_its_type"
+
+[[cells]]
+id = "membership.reject.nullable"
+family = "membership"
+cell = "REJECT: nullable collection right operand"
+status = "direct"
+exemplum = "reference/reject/element-of/membership-decline.fab"
+expected = true
+decline = true
+required = true
+note = "SEM010:membership_requires_collection; crates/radix-module/src/semantic/passes/typecheck/membership_test.rs nullable_list_right_operand_rejects"
+
+[[cells]]
+id = "membership.reject.unresolved-empty"
+family = "membership"
+cell = "REJECT: unresolved empty list right operand (x ∈ [])"
+status = "direct"
+exemplum = "reference/reject/element-of/membership-decline.fab"
+expected = true
+decline = true
+required = true
+note = "SEM010:membership_operand_unresolved; membership_glyph_test.rs empty_list_right_operand_is_unresolved_in_both_polarities"
+
+[[cells]]
+id = "membership.reject.text"
+family = "membership"
+cell = "REJECT: text right operand (x ∈ \"abc\"); use contains"
+status = "direct"
+exemplum = "reference/reject/element-of/membership-decline.fab"
+expected = true
+decline = true
+required = true
+note = "SEM010:membership_over_text; membership_glyph_test.rs text_right_operand_is_rejected_in_both_polarities"
+
+[[cells]]
+id = "membership.reject.mixed-list"
+family = "membership"
+cell = "REJECT: mixed enum/scalar value set"
+status = "direct"
+exemplum = "reference/reject/element-of/membership-decline.fab"
+expected = true
+decline = true
+required = true
+note = "SEM010:common_type_mismatch; membership_glyph_test.rs mixed_value_set_fails_common_type"
+
+[[cells]]
+id = "fac.idonea.statement"
+family = "fac"
+cell = "eligible body, catch, closure and trailing condition"
+status = "direct"
+exemplum = "reference/keyword/idonea/eligible.fab"
+expected = true
+decline = false
+required = true
+note = "KEA-2 language/control surface; device placement is verified separately."
+
+[[cells]]
+id = "fac.idonea.latin"
+family = "fac"
+cell = "Latin contextual eligibility surface"
+status = "direct"
+exemplum = "reference/keyword/idonea/eligible-la.fab"
+expected = true
+decline = false
+required = true
+note = "KEA-2 language/control surface; device placement is verified separately."
+
+[[cells]]
+id = "fac.idonea.modifier-reject"
+family = "fac"
+cell = "combined modifiers refuse by name"
+status = "direct"
+exemplum = "reference/reject/idonea/eligible-modifier-reject.fab"
+expected = false
+decline = true
+required = true
+note = "KEA-2 language/control surface; device placement is verified separately."

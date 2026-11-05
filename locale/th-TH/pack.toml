@@ -1000,6 +1000,9 @@ help = "ประกาศตัวแปรก่อนใช้{?suggestion|; 
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "ตัวระบุไม่รู้จัก"
 help = "ประกาศตัวแปรก่อนใช้{?suggestion|; หมายถึง |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "`{name}` เป็นแบบ module-private ในส่วนโปรแกรมของ test section นี้"
+help = "ส่วน `+++ faber test` เห็นเฉพาะรายการ `@ public` ของส่วนโปรแกรมของตัวเอง ทำเครื่องหมาย `@ public` ที่ประกาศ หรือเข้าถึงผ่านตัวรวมแบบ public"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "ตัวระบุไม่รู้จัก"
@@ -4357,6 +4360,10 @@ help = "ก่อนลองอีกครั้ง โปรดตรวจ�
 [diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
 message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"
 help = "ก่อนลองอีกครั้ง โปรดตรวจสอบข้อเท็จจริงเกี่ยวกับอุปกรณ์ เวิร์กเกอร์ ทรัพยากร หรืองบประมาณที่ระบุ"
+
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "เคอร์เนล `{kernel}` ไม่ได้รับอนุญาตสำหรับ {target}: {detail}"
+help = "ความกว้างที่ระบุไม่มีเลนแบบเนทีฟบนเป้าหมายนั้น เคอร์เนลเองยังเป็น Faber ที่ถูกต้อง รันบนอุปกรณ์ CPU ด้วย `--device cpu` หรือเลือกอุปกรณ์ cpu ในแมนิเฟสต์"
 
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "การดำเนินการกับอุปกรณ์ {code} ล้มเหลว: {detail}"

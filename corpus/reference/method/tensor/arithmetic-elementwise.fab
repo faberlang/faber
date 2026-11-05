@@ -1,0 +1,49 @@
++++ toml
+term = "tensor"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Tensor elementwise arithmetic with canonical + / - operators and Hadamard multiplication."
+syntax = "tensor + other | tensor - other | tensor ⊙ other"
+related = ["tensor", "fractus", "lista"]
+locale = "en"
+
++++ text stdout
+[1.0, 4.0, 9.0, 16.0]
+
++++ faber
+# =============================================================================
+# tensor — Tensor elementwise arithmetic with +, -, and ⊙.
+# =============================================================================
+#
+# What this teaches:
+#   • Elementwise addition and subtraction — `a + b` and `a - b`
+#   • Elementwise multiplication — `⊙` applies per-element
+#
+# Common mistakes:
+#   • mixing tensors of different shapes without explicit forma (reshape) or broadcast, or using elementwise ops on non-numeric tensors
+#
+# See also: tensor, fractus, lista
+# =============================================================================
+
+# tensor elementwise arithmetic — canonical + / - / ⊙
+#
+# WHY: tensor operators lower by radix into faber::Tensor<T> kernels. Same-shape
+# add and subtract here; broadcast coverage lives in the radix typecheck tests
+# and arithmetic-reduction exempla.
+#
+# EXPECTED stdout:
+#   [1.0, 4.0, 9.0, 16.0]
+
+main {
+    let list<f32> flat_a ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> flat_b ← [10.0, 20.0, 30.0, 40.0]
+    mut tf32[2, 2] a ← flat_a ↦ tensor<f32, [2, 2]>
+    mut tf32[2, 2] b ← flat_b ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] sum ← a + b
+    let tf32[2, 2] diff ← sum - b
+    let tf32[2, 2] prod ← diff ⊙ a
+    let list<f32> out ← prod.flatten()
+    print out
+}

@@ -1,0 +1,68 @@
++++ toml
+term = "cape"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "dum_stmt", "itera_stmt", "cape_clause", "si_stmt", "iace_stmt", "fac_stmt", "redde_stmt", "expression", "literal", "nota_stmt"]
+category = "kernel"
+canonical = false
+summary = "cape AIR decline rows: whole-loop dum/itera cape stays out under the loop-spectrum causes, a rethrow from a recovery arm declines (rethrow_in_recovery)."
+syntax = "dum <cond> { … } cape <err> { … }"
+related = ["cape", "dum", "itera", "iace", "receptio-air"]
+locale = "la"
+diagnostics = ["SEM059:dum_loop", "SEM059:itera_loop", "SEM059:recovery_type_mismatch", "SEM059:rethrow_in_recovery"]
+
++++ faber
+
+# =============================================================================
+# receptio decline — the Tier 0.5 keep-outs stay fail-closed.
+# =============================================================================
+#
+# Decline rows (reject reason in each comment):
+#   1. whole-loop cape on `dum` — one trailing cape wraps the whole loop
+#      (never re-armed per iteration), and the loop spectrum stays an AIR
+#      keep-out: SEM059 dum_loop. A loop statement has no normal-exit
+#      value, so the recovery arm also fails the outer-type rule:
+#      SEM059 recovery_type_mismatch
+#   2. whole-loop cape on `itera` — same per-loop attachment, same
+#      keep-out: SEM059 itera_loop plus recovery_type_mismatch
+#   3. rethrow — a throw from inside the catch arm is a rethrow; it
+#      declines to Tier 2 fail-closed and is never silently treated as a
+#      recovered value: SEM059 rethrow_in_recovery
+#
+# Common mistakes:
+#   • expecting the trailing loop `cape` to recover per iteration — the
+#      handler is per-loop by the grammar; per-iteration recovery would
+#      need new syntax and its own goal
+#   • expecting a rethrow to admit because the region admitted — the
+#      recovery arm is checked as a catch region; throwing from it is the
+#      named Tier 2 decline
+#
+# See also: cape, dum, itera, iace, receptio-air
+# =============================================================================
+
+# 1. whole-loop cape on dum — loop-spectrum keep-out
+@ radix lane "air"
+functio custos_dum(bivalens pergo) → vacuum {
+    dum pergo {
+        iace "x"
+    } cape err { }
+}
+
+# 2. whole-loop cape on itera — loop-spectrum keep-out
+@ radix lane "air"
+functio custos_itera() → vacuum {
+    itera ab 0‥4 sit i {
+        iace "x"
+    } cape err { }
+}
+
+# 3. rethrow — a throw inside the catch arm declines to Tier 2
+@ radix lane "air"
+functio reicit(bivalens malum) → numerus ⇥ textus {
+    fac {
+        si malum { iace "x" }
+        redde 1
+    } cape err {
+        iace "reicitur"
+    }
+    redde 2
+}

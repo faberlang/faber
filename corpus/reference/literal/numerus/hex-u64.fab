@@ -1,0 +1,34 @@
++++ toml
+term = "numerus"
+kind = "literal"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "nota_stmt"]
+category = "literal"
+canonical = false
+summary = "Radix literals into wide and policy cells: u64 max in hex and binary, a 65-bit hex literal in an inf slot, and wrapping stores."
+syntax = "let u64 a ← 0xFFFFFFFFFFFFFFFF"
+related = ["numerus", "bits", "float-fold"]
+locale = "en"
+
++++ text stdout
+18446744073709551615
+18446744073709551615
+36893488147419103231
+127
+255
+-1
+
++++ faber
+main {
+    let u64 a ← 18446744073709551615
+    print a
+    let u64 b ← 18446744073709551615
+    print b
+    let inf c ← 36893488147419103231
+    print c
+    let i8 d ← 127
+    print d
+    let wrapping<u8> w ← 511
+    print w
+    let wrapping<i8> x ← 255
+    print x
+}

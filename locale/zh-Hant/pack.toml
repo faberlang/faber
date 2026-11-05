@@ -4343,6 +4343,10 @@ help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。
 message = "裝置操作 {code} 失敗：{detail}"
 help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
 
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "核心 `{kernel}` 不被 {target} 接受：{detail}"
+help = "所指寬度在該目標上沒有原生通道；核心本身仍是合法的 Faber。用 `--device cpu` 在 CPU 裝置上執行，或在清單中選擇 cpu 裝置。"
+
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "裝置操作 {code} 失敗：{detail}"
 help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"

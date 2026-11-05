@@ -1,9 +1,12 @@
+use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    run_bounded, run_case, runner_lower_args, runner_run_args,
+    judge_pass, parse_case, parse_source_case, run_bounded, run_case, runner_lower_args,
+    runner_run_args, single_case,
 };
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +33,7 @@ fn case(args: &[&str]) -> Case {
             timeout_secs: None,
             known_fail_why: None,
             rejects: false,
+            reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
     }
@@ -282,4 +286,657 @@ fn only_a_check_only_case_with_no_entry_takes_the_lower_standard() {
     let row = run_case(&library_case(true, Outcome::Pass, None), &other);
     assert_eq!(status(&row), "fail");
     assert_eq!(lower_calls(other_dir.path()), 0);
+}
+
+const PASS_PIN: &str = "\n[targets.runner]\noutcome = \"pass\"\n";
+
+/// A suite-shaped temp tree: `<root>/cases/c/case.toml` beside `main.fab`, returning the pieces
+/// `parse_case` takes.
+fn suite_case(source: &str, manifest: &str) -> (tempfile::TempDir, PathBuf, PathBuf, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases = dir.path().join("cases");
+    let case_dir = cases.join("c");
+    fs::create_dir_all(&case_dir).expect("case directory");
+    fs::write(case_dir.join("main.fab"), source).expect("write source");
+    fs::write(case_dir.join("case.toml"), manifest).expect("write manifest");
+    (dir, cases, case_dir.join("case.toml"), manifest.to_owned())
+}
+
+fn load(source: &str, manifest: &str) -> Result<Case, String> {
+    let (_dir, cases, manifest_path, text) = suite_case(source, manifest);
+    parse_case(
+        &text,
+        &manifest_path,
+        &cases,
+        "runner",
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+}
+
+fn section_text(fixture: Option<&Fixture>) -> Option<&str> {
+    fixture.and_then(|item| std::str::from_utf8(&item.bytes).ok())
+}
+
+const SECTIONED: &str =
+    "main {\n    print \"x\"\n}\n+++ text stdin\nin\n+++ text stdout\nx\n+++ text stderr\nerr\n";
+
+#[test]
+fn a_section_only_case_is_a_valid_pass_case() {
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let case = load(SECTIONED, &manifest).expect("sections supply the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+    assert_eq!(section_text(expect.stderr.as_ref()), Some("err\n"));
+    assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+
+    let only_stdout = "main {\n}\n+++ text stdout\n\n";
+    let case = load(only_stdout, &manifest).expect("one stream is enough");
+    assert!(case.expect.is_some_and(|item| item.stdout.is_some()));
+    assert!(case.stdin.is_none());
+}
+
+#[test]
+fn a_stderr_only_case_leaves_stdout_unchecked() {
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let case = load("main {\n}\n+++ text stderr\n\n", &manifest).expect("stderr is the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert!(expect.stdout.is_none(), "no stdout section: not compared");
+    assert!(expect.stderr.is_some());
+}
+
+#[test]
+fn a_pass_case_without_sections_or_assertions_still_needs_an_oracle() {
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let error = load("main {\n}\n", &manifest)
+        .err()
+        .expect("no oracle anywhere");
+    assert!(error.contains("check_only"), "{error}");
+}
+
+#[test]
+fn a_file_path_key_in_a_manifest_is_refused_naming_the_key() {
+    let cases = [
+        (
+            "version = 1\ninput = \"main.fab\"\nstdin = \"in.txt\"\n",
+            "stdin",
+        ),
+        (
+            "version = 1\ninput = \"main.fab\"\n[expect]\nstdout = \"out.expected\"\n",
+            "stdout",
+        ),
+        (
+            "version = 1\ninput = \"main.fab\"\n[expect]\nstderr = \"err.expected\"\n",
+            "stderr",
+        ),
+    ];
+    for (head, key) in cases {
+        let manifest = format!("{head}{PASS_PIN}");
+        let error = load(SECTIONED, &manifest)
+            .err()
+            .expect("a removed key is refused");
+        assert!(error.contains(&format!("`{key}`")), "{error}");
+    }
+
+    // A per-target pin's expect table refuses the key too.
+    let pinned = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\n[targets.runner.expect]\nstdout = \"t.expected\"\n";
+    let error = load(SECTIONED, pinned).err().expect("target pin refused");
+    assert!(error.contains("`stdout`"), "{error}");
+}
+
+#[test]
+fn a_section_layout_error_in_the_input_is_a_load_error_naming_the_file() {
+    let duplicate = "main {\n}\n+++ text stdout\na\n+++ text stdout\nb\n";
+    let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
+    let error = load(duplicate, &manifest).err().expect("duplicate section");
+    assert!(error.contains("main.fab"), "{error}");
+}
+
+fn bare_input(source: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("main.fab");
+    fs::write(&input, source).expect("write source");
+    (dir, input)
+}
+
+fn single(input: &Path) -> Result<Case, String> {
+    single_case(input, "runner").map_err(|error| error.message)
+}
+
+#[test]
+fn a_bare_input_with_sections_uses_them() {
+    let (_dir, input) = bare_input(SECTIONED);
+    let case = single(&input).expect("sections are the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+    assert_eq!(section_text(expect.stderr.as_ref()), Some("err\n"));
+    assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+}
+
+#[test]
+fn a_bare_input_without_sections_asserts_only_a_clean_exit() {
+    let (dir, input) = bare_input("main {\n}\n");
+    // A sidecar beside the input is not an oracle any more: it is not read.
+    fs::write(input.with_extension("expected"), "x\n").expect("write sidecar");
+    let case = single(&input).expect("a bare input needs no oracle");
+    let expect = case.expect.as_ref().expect("default oracle");
+    assert_eq!((expect.exit, expect.exit_nonzero), (0, false));
+    assert!(expect.stdout.is_none() && expect.stderr.is_none());
+    assert!(case.stdin.is_none());
+    assert_eq!(case.dir, dir.path());
+    assert!(matches!(case.target.outcome, Outcome::Pass));
+}
+
+#[test]
+fn a_bare_input_with_only_a_stderr_section_does_not_compare_stdout() {
+    let (_dir, input) = bare_input("main {\n}\n+++ text stderr\n\n");
+    let case = single(&input).expect("stderr is the oracle");
+    let expect = case.expect.as_ref().expect("oracle");
+    assert!(expect.stdout.is_none());
+    assert!(expect.stderr.is_some());
+}
+
+#[test]
+fn a_bare_input_header_pins_its_runner_expectation() {
+    let source = "+++ toml\n[case.targets.runner]\noutcome = \"rejects\"\nphase = \"run\"\ndiagnostic_contains = \"frag\"\n+++ faber\nmain {\n}\n";
+    let (_dir, input) = bare_input(source);
+    let case = single(&input).expect("header is read for a bare input");
+    assert!(case.target.rejects);
+}
+
+#[test]
+fn a_missing_bare_input_is_a_load_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert!(single(&dir.path().join("missing.fab")).is_err());
+}
+
+/// A suite-shaped tree holding one file `cases/<sub>/<name>.fab`: returns the temp dir, the cases
+/// root, and the file, which `parse_source_case` takes.
+fn source_in_suite(sub: &str, name: &str, source: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases = dir.path().join("cases");
+    let folder = cases.join(sub);
+    fs::create_dir_all(&folder).expect("case folder");
+    let file = folder.join(name);
+    fs::write(&file, source).expect("write source");
+    (dir, cases, file)
+}
+
+fn load_source(source: &str, target: &str) -> Result<Case, String> {
+    let (_dir, cases, file) = source_in_suite("group", "probe.fab", source);
+    parse_source_case(&file, &cases, target, &BTreeMap::new())
+}
+
+#[test]
+fn a_single_file_case_is_its_own_input_and_pins_an_ordinary_pass() {
+    let (_dir, cases, file) = source_in_suite("group/nested", "probe.fab", SECTIONED);
+    let case = parse_source_case(&file, &cases, "runner", &BTreeMap::new()).expect("loads");
+    assert_eq!(case.id, "group/nested/probe.fab");
+    assert_eq!(case.input, file);
+    assert_eq!(case.dir, file.parent().expect("parent"));
+    assert!(matches!(case.target.outcome, Outcome::Pass));
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("x\n"));
+    assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
+
+    // No sections and no header: only a clean exit is asked, and that loads without check_only.
+    let plain = load_source("main {\n}\n", "runner").expect("a bare file is a case");
+    let expect = plain.expect.as_ref().expect("default oracle");
+    assert!(expect.stdout.is_none() && expect.stderr.is_none() && !expect.check_only);
+}
+
+#[test]
+fn a_single_file_case_header_carries_the_case_options() {
+    let source = "+++ toml\nlocale = \"en\"\ncategory = \"corpus-category\"\nkind = \"keyword\"\n[case]\ngroup = \"language\"\ncategory = \"numbers\"\ndomain = \"core\"\nargs = [\"one\", \"two\"]\n[case.expect]\nexit = 3\nstdout_contains = \"x\"\n+++ faber\nmain {\n}\n";
+    let (_dir, cases, file) = source_in_suite("g", "probe.fab", source);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([("runner".to_owned(), TargetExpectation::pass())]),
+    )]);
+    let case = parse_source_case(&file, &cases, "runner", &groups).expect("header loads");
+    assert_eq!(case.category.as_deref(), Some("numbers"));
+    assert_eq!(case.domain.as_deref(), Some("core"));
+    assert_eq!(case.args, ["one", "two"]);
+    let expect = case.expect.as_ref().expect("oracle");
+    assert_eq!(expect.exit, 3);
+    assert_eq!(expect.stdout_contains.as_deref(), Some("x"));
+}
+
+#[test]
+fn the_rest_of_the_header_is_ignored_and_an_unknown_case_key_is_refused() {
+    // The corpus/compiler half of the header is not case schema; only the `[case]`
+    // table and the reject-oracle `diagnostics` key are. `diagnostics` has its own
+    // tests below.
+    let ignored = "+++ toml\ncategory = \"c\"\nkind = \"k\"\nexplains = [\"a\"]\n\
+term = \"axis\"\n+++ faber\nmain {\n}\n";
+    assert!(load_source(ignored, "runner").is_ok());
+
+    let unknown = "+++ toml\n[case]\ncatagory = \"typo\"\n+++ faber\nmain {\n}\n";
+    let error = load_source(unknown, "runner").err().expect("unknown key");
+    assert!(error.contains("`catagory`"), "{error}");
+    assert!(error.contains("group/probe.fab"), "{error}");
+
+    // The keys that locate a manifest case do not belong to a file that is its own case, and the
+    // file-path keys are gone from the oracle table.
+    for key in ["id = \"x\"", "input = \"y\"", "version = 1"] {
+        let source = format!("+++ toml\n[case]\n{key}\n+++ faber\nmain {{\n}}\n");
+        assert!(load_source(&source, "runner").is_err(), "{key}");
+    }
+    let path_key = "+++ toml\n[case.expect]\nstdout = \"out.expected\"\n+++ faber\nmain {\n}\n";
+    let error = load_source(path_key, "runner").err().expect("path key");
+    assert!(error.contains("`stdout`"), "{error}");
+}
+
+#[test]
+fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
+    let source = "+++ toml\ndiagnostics = [\"SEM005:ad_route_duplicate\"]\n+++ faber\n\
+@ ad 'x:y'\n";
+    for target in ["runner", "clif-jit", "go"] {
+        let case = load_source(source, target).expect("the header oracle loads");
+        assert!(case.target.rejects, "{target}: refusal is the tested behavior");
+        assert_eq!(
+            case.target.reject_tokens, ["SEM005:ad_route_duplicate"],
+            "{target}: the tokens ride the synthesized pin"
+        );
+        assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
+    }
+    // No key and no pin: the ordinary pass default, unchanged.
+    let plain = load_source("+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n", "runner")
+        .expect("a header without the key is ordinary");
+    assert!(plain.target.reject_tokens.is_empty());
+    assert!(matches!(plain.target.outcome, Outcome::Pass));
+}
+
+#[test]
+fn an_explicit_pin_overrides_the_header_diagnostics_oracle() {
+    let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n\
+[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"named\"\n+++ faber\nmain {\n}\n";
+    let case = load_source(source, "runner").expect("the pin wins");
+    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
+    assert_eq!(case.target.reason.as_deref(), Some("named"));
+    // A group pin does not beat the header oracle: the file's own declared
+    // rejection outranks a suite-level default, like `[case.default]` would.
+    // Only the case's own `[case.targets]`/`[case.default]` tables override it.
+    let grouped = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case]\ngroup = \"language\"\n\
++++ faber\nmain {\n}\n";
+    let (_dir, cases, file) = source_in_suite("g", "probe.fab", grouped);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([("go".to_owned(), TargetExpectation::pass())]),
+    )]);
+    let case =
+        parse_source_case(&file, &cases, "go", &groups).expect("the header key still applies");
+    assert!(!case.target.reject_tokens.is_empty(), "group does not beat it");
+}
+
+#[test]
+fn a_malformed_header_diagnostics_key_is_a_load_error() {
+    for bad in [
+        "diagnostics = \"SEM005:x\"",
+        "diagnostics = []",
+        "diagnostics = [7]",
+        "diagnostics = [\"SEM005.x\"]",
+        "diagnostics = [\"error[SEM005:x]\"]",
+        "diagnostics = [\"sem005:x\"]",
+        "diagnostics = [\":x\"]",
+        "diagnostics = [\"SEM005:\"]",
+    ] {
+        let source = format!("+++ toml\n{bad}\n+++ faber\nmain {{\n}}\n");
+        let error = load_source(&source, "runner").err().expect(bad);
+        assert!(error.contains("diagnostics"), "{bad}: {error}");
+        assert!(error.contains("group/probe.fab"), "{bad}: {error}");
+    }
+    // A duplicate token is collapsed, not refused: the oracle is the set of tokens.
+    let twin = "+++ toml\ndiagnostics = [\"SEM005:x\", \"SEM005:x\"]\n+++ faber\nmain {\n}\n";
+    let case = load_source(twin, "runner").expect("duplicates collapse");
+    assert_eq!(case.target.reject_tokens, ["SEM005:x"]);
+}
+
+#[test]
+fn the_legacy_header_pair_carries_a_case_table_too() {
+    let source = "+++\n[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"skipped\"\n+++\nmain {\n}\n";
+    let case = load_source(source, "runner").expect("legacy header loads");
+    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
+}
+
+#[test]
+fn a_single_file_target_pin_is_honoured_and_rejects_keeps_its_label() {
+    let source = "+++ toml\n[case.targets.runner]\noutcome = \"rejects\"\nphase = \"run\"\ndiagnostic_contains = \"frag\"\n+++ faber\nmain {\n}\n";
+    let case = load_source(source, "runner").expect("rejects pin loads");
+    assert!(case.target.rejects);
+    assert!(matches!(case.target.outcome, Outcome::KnownFail));
+    assert_eq!(case.target.diagnostic_contains.as_deref(), Some("frag"));
+    // clif-jit falls back to the runner pin before anything else.
+    let jit = load_source(source, "clif-jit").expect("clif-jit uses the runner pin");
+    assert!(jit.target.rejects);
+}
+
+#[test]
+fn a_single_file_default_pin_serves_unnamed_targets_before_the_group() {
+    let source = "+++ toml\n[case]\ngroup = \"language\"\n[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"named\"\n[case.default]\noutcome = \"not-applicable\"\nreason = \"fallback\"\n+++ faber\nmain {\n}\n";
+    let (_dir, cases, file) = source_in_suite("g", "probe.fab", source);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([
+            ("go".to_owned(), TargetExpectation::pass()),
+            ("ts".to_owned(), TargetExpectation::pass()),
+        ]),
+    )]);
+    let reason = |target: &str| {
+        parse_source_case(&file, &cases, target, &groups)
+            .expect("loads")
+            .target
+            .reason
+    };
+    assert_eq!(reason("runner").as_deref(), Some("named"));
+    assert_eq!(
+        reason("go").as_deref(),
+        Some("fallback"),
+        "default beats group"
+    );
+    assert_eq!(reason("anything").as_deref(), Some("fallback"));
+}
+
+#[test]
+fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
+    let (_dir, cases, file) = source_in_suite(
+        "g",
+        "probe.fab",
+        "+++ toml\n[case]\ngroup = \"language\"\n+++ faber\nmain {\n}\n",
+    );
+    let mut pin = TargetExpectation::pass();
+    pin.timeout_secs = Some(7);
+    let groups = BTreeMap::from([(
+        "language".to_owned(),
+        BTreeMap::from([("go".to_owned(), pin)]),
+    )]);
+    let case = parse_source_case(&file, &cases, "go", &groups).expect("group pin");
+    assert_eq!(case.timeout, Duration::from_secs(7));
+    // A target the group does not pin falls to the ordinary pass.
+    let case = parse_source_case(&file, &cases, "ts", &groups).expect("ordinary pass");
+    assert_eq!(case.timeout, Duration::from_secs(120));
+}
+
+#[test]
+fn a_single_file_pin_still_goes_through_the_shared_validation() {
+    let source =
+        "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";
+    let error = load_source(source, "runner")
+        .err()
+        .expect("known-fail needs an oracle");
+    assert!(error.contains("known-fail requires"), "{error}");
+    assert!(error.contains("group/probe.fab"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_header_reject_oracle_judges_by_its_tokens() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut reject = case(&[]);
+    reject.target.outcome = Outcome::KnownFail;
+    reject.target.rejects = true;
+    reject.target.reject_tokens = vec!["SEM005:x".to_owned(), "SEM010:y".to_owned()];
+    let output = |code: i32, stdout: &str, stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(code),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    use super::judge_reject_tokens;
+    // Refused with every token, on either stream: the rejection is the oracle.
+    let (status, reason) =
+        judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\nerror[SEM010:y]\n"))
+            .expect("judged");
+    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    let (status, reason) =
+        judge_reject_tokens(&reject, &output(1, "error[SEM005:x] error[SEM010:y]", ""))
+            .expect("judged");
+    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    // A clean exit is an unexpected pass; a refusal missing a token names it.
+    assert_eq!(
+        judge_reject_tokens(&reject, &output(0, "", ""))
+            .expect("judged")
+            .0,
+        "fail"
+    );
+    let (status, reason) =
+        judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\n")).expect("judged");
+    assert_eq!(status, "fail");
+    assert!(reason.expect("names the token").contains("SEM010:y"));
+    // No tokens: the oracle is absent and the caller's own judge applies.
+    let mut plain = case(&[]);
+    plain.target.reject_tokens = Vec::new();
+    assert!(judge_reject_tokens(&plain, &output(1, "", "")).is_none());
+}
+
+#[test]
+fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let container = dir.path().join("container").join("borrow-alias");
+    fs::create_dir_all(&container).expect("container group");
+    fs::write(container.join("probe.fab"), "main {\n}\n").expect("case");
+    let suite = dir.path().join("suite");
+    fs::create_dir(&suite).expect("suite dir");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \"../container\"\n",
+    )
+    .expect("suite manifest");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("the suite serves the container");
+    assert_eq!(loaded.cases.len(), 1);
+    assert_eq!(loaded.cases[0].id, "borrow-alias/probe.fab");
+    // An absolute cases_dir stays refused: a suite manifest remains portable.
+    fs::write(
+        suite.join("corpus.toml"),
+        format!(
+            "version = 1\ncases_dir = {:?}\n",
+            dir.path().join("container").display().to_string()
+        ),
+    )
+    .expect("rewrite");
+    assert!(super::load_suite(&suite, "runner").map(|_| ()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn section_goldens_are_judged_under_the_section_whitespace_rule() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut pinned = case(&[]);
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("total 42  \n\n")),
+        stderr: Some(Fixture::text("\nwarn")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let run = |stdout: &str, stderr: &str| {
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        let expected = pinned.expect.as_ref().expect("oracle");
+        let stdout = expected.stdout.as_ref().map(Fixture::read);
+        let stderr = expected.stderr.as_ref().map(Fixture::read);
+        judge_pass(&pinned, stdout.as_ref(), stderr.as_ref(), &output)
+    };
+    assert_eq!(run("total 42\r\n", "warn\n").0, "pass");
+    assert_eq!(
+        run("  total 42\n", "warn\n"),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
+    assert_eq!(
+        run("total 42\n", "warn\n\nmore\n"),
+        ("fail", Some("stderr mismatch".to_owned()))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_section_is_not_compared_whatever_the_program_prints() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut unchecked = case(&[]);
+    unchecked.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: Some(Fixture::text("")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let output = |stdout: &str, stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(0),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let stderr = unchecked
+        .expect
+        .as_ref()
+        .and_then(|item| item.stderr.as_ref())
+        .map(Fixture::read);
+    let judged = judge_pass(&unchecked, None, stderr.as_ref(), &output("noise\n", ""));
+    assert_eq!(
+        judged.0, "pass",
+        "stdout has no section, so any stdout passes"
+    );
+    let judged = judge_pass(&unchecked, None, stderr.as_ref(), &output("", "noise"));
+    assert_eq!(judged, ("fail", Some("stderr mismatch".to_owned())));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_text_section_expects_an_exactly_empty_stream_on_both_streams() {
+    // A present-but-empty text section asserts its stream is exactly empty at run
+    // (operator decision 2026-11-04): empty AFTER the section whitespace rule, so
+    // whitespace-only output passes and any visible character fails — on either
+    // stream, independently of the other.
+    use std::os::unix::process::ExitStatusExt;
+    let mut empty = case(&[]);
+    empty.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("")),
+        stderr: Some(Fixture::text("")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let output = |stdout: &str, stderr: &str| std::process::Output {
+        status: std::process::ExitStatus::from_raw(0),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let expected = empty.expect.as_ref().expect("oracle");
+    let stdout = expected.stdout.as_ref().map(Fixture::read);
+    let stderr = expected.stderr.as_ref().map(Fixture::read);
+    // Empty streams satisfy both empty sections.
+    assert_eq!(
+        judge_pass(&empty, stdout.as_ref(), stderr.as_ref(), &output("", "")).0,
+        "pass"
+    );
+    // Whitespace-only output normalizes to empty, so it satisfies them too.
+    assert_eq!(
+        judge_pass(
+            &empty,
+            stdout.as_ref(),
+            stderr.as_ref(),
+            &output("  \r\n\n", "\t\n")
+        )
+        .0,
+        "pass"
+    );
+    // Any visible character on either stream fails that stream's section.
+    assert_eq!(
+        judge_pass(&empty, stdout.as_ref(), stderr.as_ref(), &output("x", "")),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
+    assert_eq!(
+        judge_pass(
+            &empty,
+            stdout.as_ref(),
+            stderr.as_ref(),
+            &output("", "cave")
+        ),
+        ("fail", Some("stderr mismatch".to_owned()))
+    );
+}
+
+/// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
+/// single-file case — for `load_suite` probes. Returns the tempdir holding it.
+fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases = dir.path().join("cases");
+    fs::create_dir_all(&cases).expect("case directory");
+    fs::write(
+        dir.path().join("corpus.toml"),
+        format!("version = 1\ncases_dir = \"cases\"\n{manifest_extra}"),
+    )
+    .expect("write suite manifest");
+    fs::write(cases.join("probe.fab"), "main {\n}\n").expect("write case");
+    dir
+}
+
+#[test]
+fn a_suite_without_target_tables_serves_every_standard_target() {
+    // Targets are invocation-scoped: `go` resolves without a `[targets.go]`
+    // table, through the harness default recipe, and its runtime is the
+    // build checkout's (this test binary was built from one).
+    let suite = targetless_suite("");
+    let loaded = super::load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("go resolves by default: {error}"));
+    let recipe = loaded.recipe.expect("go is recipe-driven");
+    assert_eq!(recipe.emit.as_deref(), Some("go"));
+    assert_eq!(recipe.extension.as_deref(), Some("go"));
+    let runtime = recipe.runtime.expect("default go runtime");
+    assert!(runtime.is_dir(), "runtime exists: {}", runtime.display());
+    assert!(
+        runtime.ends_with("runtime/go"),
+        "checkout runtime, not a suite path: {}",
+        runtime.display()
+    );
+    assert!(recipe.files.contains_key(&PathBuf::from("go.mod")));
+    assert_eq!(loaded.cases.len(), 1);
+    assert_eq!(loaded.cases[0].id, "probe.fab");
+
+    // The Rust lanes resolve their runtime the same way, and the built-in
+    // executors stay recipe-less.
+    let loaded = super::load_suite(suite.path(), "rust")
+        .unwrap_or_else(|error| panic!("rust resolves by default: {error}"));
+    let runtime = loaded
+        .recipe
+        .as_ref()
+        .and_then(|recipe| recipe.runtime.as_deref())
+        .expect("default rust runtime");
+    assert!(runtime.join("Cargo.toml").is_file());
+    let loaded = super::load_suite(suite.path(), "runner")
+        .unwrap_or_else(|error| panic!("runner always loads: {error}"));
+    assert!(loaded.recipe.is_none());
+
+    // A name with neither a suite table nor a harness default is still usage.
+    let Err(error) = super::load_suite(suite.path(), "native") else {
+        panic!("non-standard target refused");
+    };
+    assert!(error.message.contains("no [targets.native] recipe"));
+}
+
+#[test]
+fn a_suite_target_table_overrides_the_harness_default_whole() {
+    // The suite's `[targets.go]` wins outright: its commands run, and the
+    // default's go.mod staging does not leak in.
+    let suite = targetless_suite(
+        "\n[targets.go]\nemit = \"go\"\nextension = \"go\"\nbuild = [\"true\"]\nrun = [\"true\"]\n",
+    );
+    let loaded = super::load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("suite table loads: {error}"));
+    let recipe = loaded.recipe.expect("go recipe");
+    assert_eq!(recipe.build, ["true".to_owned()]);
+    assert_eq!(recipe.run, ["true".to_owned()]);
+    assert!(
+        recipe.files.is_empty(),
+        "no default file merged over the table"
+    );
 }

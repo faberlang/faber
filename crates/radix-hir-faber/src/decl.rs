@@ -536,6 +536,23 @@ impl super::FaberCodegen<'_> {
         crate::trivia::write_leading_trivia(trivia, self.interner, writer);
     }
 
+    /// Keep the blank line the author left before a genus member or enum variant.
+    ///
+    /// The statement blank-line convention, applied at member
+    /// boundaries: one empty line when the member's leading run is newline-only
+    /// with a blank line in it, however many the author wrote; nothing when the
+    /// run carries a comment (`write_member_trivia` owns its blank lines) or the
+    /// author wrote none. Callers pass `follows_member` false for the first
+    /// member so no blank line follows an opening brace.
+    fn write_authored_member_blank_line(&self, def_id: DefId, follows_member: bool, writer: &mut CodeWriter) {
+        if follows_member
+            && self.trivia.for_def(def_id).is_none()
+            && self.trivia.has_blank_line_before_def(def_id)
+        {
+            writer.newline();
+        }
+    }
+
     /// Append leading trivia for a union's shared field at a zero-based ordinal.
     ///
     /// `def_id` identifies the union item, not a field definition. The ordinal follows
@@ -564,7 +581,9 @@ impl super::FaberCodegen<'_> {
     /// leading trivia use each field's own definition. Missing initializers/modifiers omit
     /// their syntax; empty contract lists omit `implet`. Methods share the ordinary function
     /// head policy. All fields are printed before all methods, retaining order within each
-    /// list; this is not reconstruction of an interleaved authored member sequence. Field
+    /// list; this is not reconstruction of an interleaved authored member sequence. An
+    /// authored blank line between fields collapses to one (the canonical method separator
+    /// already separates methods); none is written before the first field. Field
     /// modifiers map HIR `Fixum` to `sit`, `Varia` to `varia`, and `Const` to `fixum`, before
     /// localization. Type-form failures are deferred to `FaberCodegen::generate`.
     ///
@@ -600,6 +619,7 @@ impl super::FaberCodegen<'_> {
         writer.writeln(" {");
         writer.indented(|writer| {
             for (ordinal, field) in s.fields.iter().enumerate() {
+                self.write_authored_member_blank_line(field.def_id, ordinal > 0, writer);
                 self.write_member_trivia(field.def_id, !field.annotations.is_empty(), writer);
                 self.write_hir_annotations(
                     &field.annotations,
@@ -723,7 +743,9 @@ impl super::FaberCodegen<'_> {
     /// annotations/trivia; type-form errors are deferred to `FaberCodegen::generate`. Shared
     /// fields appear once, beneath one `@ commune` marker, never copied into variant payloads.
     /// Empty variants have no payload braces; nonempty payloads use named-field blocks. An
-    /// empty variant list still emits the declaration's braces, without a synthetic member.
+    /// authored blank line between variants collapses to one; none is written before the
+    /// first variant. An empty variant list still emits the declaration's braces, without
+    /// a synthetic member.
     ///
     /// # Panics
     ///
@@ -788,6 +810,7 @@ impl super::FaberCodegen<'_> {
                 }
             }
             for (idx, variant) in e.variants.iter().enumerate() {
+                self.write_authored_member_blank_line(variant.def_id, idx > 0, writer);
                 self.write_member_trivia(variant.def_id, false, writer);
                 writer.write(&self.symbol_to_string(variant.name));
                 if let Some(value) = ordo_members

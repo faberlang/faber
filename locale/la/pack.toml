@@ -1245,6 +1245,9 @@ help = "declare the variable before use{?suggestion|; did you mean |?}"
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "unknown identifier"
 help = "declare the variable before use{?suggestion|; did you mean |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "`{name}` is module-private in the program section this test section belongs to"
+help = "a `+++ faber test` section sees only `@ public` items of its program section; mark the declaration `@ public` or reach it through a public wrapper"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "unknown identifier"
@@ -5631,6 +5634,10 @@ help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterat
 [diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "nucleus `{kernel}` pro {target} non adimitur: {detail}"
+help = "Latitudo nominata in eo destinativo viam naturalem non habet; nucleus ipse Faber legitimus manet. Curri eum in machina CPU cum `--device cpu`, aut cpu destinativum in libro manifesti elige."
 
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "operatio machinae {code} defecit: {detail}"

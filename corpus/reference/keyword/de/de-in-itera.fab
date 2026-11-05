@@ -1,0 +1,61 @@
++++
+term = "de"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "itera_stmt", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Introduces borrowed iteration or borrowed parameters."
+syntax = "de <expression>"
+related = ["ex", "in"]
+locale = "en"
+no_expected = "nondeterministic-by-design"
++++
+# =============================================================================
+# de — Introduces borrowed iteration or borrowed parameters.
+# =============================================================================
+#
+# What this teaches:
+#   • borrowed iteration (`itera de`) over tabula keys and lista indices — iterates without consuming the collection
+#   • accessing values by key or index within a borrowed loop
+#
+# Common mistakes:
+#   • Using de (key/index iteration) when ex (value iteration) is needed, or vice versa — de iterates keys/indices, ex iterates values.
+#
+# See also: ex, in
+# =============================================================================
+
+# itera de — for-in key and index iteration
+#
+# itera de <objectum> sit <key> { <body> }
+# itera de <lista> sit <index> { <body> }
+#
+# GRAMMAR:
+#   forDeStmt :← 'itera' 'de' expr 'sit' ident block
+#
+# EXPECTED OUTPUT:
+#   none — stdout not pinned for this exemplum.
+
+main {
+    # Iterate over tabula keys
+    let map<string, string> persona ← { "nomen": "Marcus", "urbs": "Roma" }
+    for ref persona let clavis {
+        print clavis
+    }
+
+    # Access values using the key
+    for ref persona let clavis {
+        print clavis, persona[clavis]
+    }
+
+    # Iterate over lista indices
+    let list<int, size 3> numeri ← [10, 20, 30]
+    for ref numeri let index {
+        print "index: § valor: §"(index, numeri[index])
+    }
+
+    # With numerus-valued tabula
+    let map<string, int> forma ← { "alpha": 1, "beta": 2 }
+    for ref forma let k {
+        print k
+    }
+}

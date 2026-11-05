@@ -607,10 +607,10 @@ fn optional_union_over_function_alias_keeps_the_alias_spelling() {
 #[test]
 fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
     let repros = [
-        "optionalis/optional-call-flatten.fab",
-        "optionalis/optional-call-mut.fab",
-        "optionalis/optional-call-order.fab",
-        "lista/find-optional-element.fab",
+        "reference/operator-group/question-paren/optional-call-flatten.fab",
+        "reference/operator-group/question-paren/optional-call-mut.fab",
+        "reference/operator-group/question-paren/optional-call-order.fab",
+        "reference/concept/reperta-over-optional-elements/find-optional-element.fab",
     ];
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     // Mirror the roundtrip lane: a default session for the authored source, a
@@ -1545,8 +1545,8 @@ fn record_field_order_is_not_a_meaning_change() {
     // The CLI args record is a field set keyed by analysis-local symbols; a
     // conversion that interns `verbose` before `nomen` must still prove the
     // same program.
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/cli/cli.fab");
-    let source = &fs::read_to_string(&path).expect("read corpus/cli/cli.fab");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/annotation/cli/cli.fab");
+    let source = &fs::read_to_string(&path).expect("read corpus/reference/annotation/cli/cli.fab");
     let session = latin_source_session();
     let la = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
         .expect("installed la pack");

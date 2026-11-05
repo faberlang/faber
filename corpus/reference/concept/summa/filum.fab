@@ -1,0 +1,44 @@
++++
+term = "summa"
+explains = ["filum"]
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "reducta_expr", "filum_clause", "apud_clause", "fixum_decl", "redde_stmt"]
+category = "reduction"
+summary = "Distributed reducta via summa ex … filum kernel inside @ nucleum."
+syntax = "reducta via summa ex <tf32[32]> apud [i] filum f sit s { redde <term> }"
+related = ["summa", "filum", "tensor"]
+locale = "la"
+no_expected = "needs-device"
++++
+# =============================================================================
+# summa filum — distributed sum-reduce admit inside @ nucleum
+# =============================================================================
+#
+# What this teaches:
+#   • Declared distributed sum — `reducta via summa ex … filum …` lowers to the
+#     DistributedSum plan entry: cyclic per-lane term-body fold with exactly
+#     one lane collective at group exit (Metal simd_sum, CUDA redux.sync,
+#     WGSL shared-memory tree) and a broadcast result.
+#   • Term body — per-lane scalar computation with exactly one valued
+#     `redde`; local mutation of term-local bindings is allowed.
+#   • Bounds-checked lane-strided traversal handles a partial final group;
+#     K = 33 below exercises the guarded tail without adding padded lanes.
+#   • Sequential spelling — omit `filum` for the portable host-lane fold
+#     (see summa.fab for the identity-term oracle pair).
+#
+# Common mistakes:
+#   • `filum` outside a `@ nucleum` kernel — declines (see summa-decline.fab)
+#   • non-scalar terms — the term must be a numeric scalar
+#     (fractus/numerus family)
+#
+# See also: summa, filum, nucleum, apud, tensor
+# =============================================================================
+
+@ publica { }
+nucleum column_dot(tensor<f32, [33]> a, varia tensor<f32, [1]> out) → vacuum {
+    sit f32 total ← reducta via summa ex a apud [i] filum f sit s {
+        varia f32 t ← s * 1.4140625
+        redde t
+    }
+    out[0] ← total
+}

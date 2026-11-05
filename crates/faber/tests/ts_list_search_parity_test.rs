@@ -9,8 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const CASE: &str = "lista/methodi-reperta.fab";
-const CASE_ID: &str = "corpus/lista/methodi-reperta.fab";
+const CASE: &str = "concept/reperta/methodi-reperta.fab";
+const CASE_ID: &str = "corpus/concept/reperta/methodi-reperta.fab";
 
 fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -53,9 +53,7 @@ fn focused_suite(root: &Path) -> tempfile::TempDir {
     let from = full.join(&relative);
     let to = temp.path().join(relative);
     fs::create_dir_all(&to).expect("create focused case directory");
-    for name in ["case.toml", "stdout.expected"] {
-        fs::copy(from.join(name), to.join(name)).expect("copy full suite case file");
-    }
+    fs::copy(from.join("case.toml"), to.join("case.toml")).expect("copy full suite case manifest");
     temp
 }
 
@@ -72,7 +70,7 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["run", "--target", "runner"])
-            .arg(root.join("corpus").join(CASE))
+            .arg(root.join("corpus").join("reference").join(CASE))
             .current_dir(&root),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
@@ -120,12 +118,12 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     );
     assert!(ts.status.success(), "TS execution failed: {ts:?}");
     assert!(ts.stderr.is_empty(), "TS stderr: {ts:?}");
-    let expected = fs::read(
-        root.join("corpus-suites/full/cases/language")
-            .join(CASE)
-            .join("stdout.expected"),
+    let expected = radix::module::driver::stream_section_text(
+        &fs::read_to_string(root.join("corpus").join("reference").join(CASE)).expect("read corpus case"),
+        radix::module::driver::SectionStream::Stdout,
     )
-    .expect("read unchanged full suite golden");
+    .expect("the corpus case carries a +++ stdout section")
+    .into_bytes();
     assert_eq!(runner.stdout, expected, "runner/full suite stdout");
     assert_eq!(ts.stdout, runner.stdout, "TS/runner stdout parity");
     eprintln!(

@@ -1,0 +1,28 @@
++++ toml
+term = "idonea"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+category = "kernel"
+canonical = false
+summary = "Eligible blocks retain regular do control flow while marking active placement permission."
+syntax = "fac idonea <block> cape <name> <block> dum <condition>"
+related = ["fac", "cape", "omnia", "machina"]
+locale = "la"
+
++++ text stdout
+7
+2
+
++++ faber
+# Latin uses the same contextual canonical identity.
+incipit {
+    sit numerus idonea ← 7
+    fac idonea {
+        nota idonea
+    }
+    varia numerus i ← 0
+    fac idonea {
+        i ↑
+    } dum i ≺ 2
+    nota i
+}

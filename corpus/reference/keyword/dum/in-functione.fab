@@ -1,0 +1,67 @@
++++ toml
+term = "dum"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "assignment", "place", "dum_stmt", "comparison", "additive_expr", "multiplicative_expr", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "loop"
+canonical = false
+summary = "While loops inside function bodies."
+syntax = "dum <condition> <block>"
+related = ["dum", "functio"]
+locale = "en"
+
++++ text stdout
+5! ← 120
+10! ← 3628800
+potentia post 100: 128
+potentia post 1000: 1024
+
++++ faber
+# =============================================================================
+# dum — While loops inside function bodies.
+# =============================================================================
+#
+# What this teaches:
+#   • Loops in functions — `dum` inside function bodies for algorithms like factorial and power-of-two growth.
+#   • Algorithm implementation — using `dum` with mutable bindings for cumulative computation.
+#
+# Common mistakes:
+#   • Forgetting that `dum` evaluates the condition before each iteration — ensure the condition eventually evaluates to falsum or use `rumpe` to exit.
+#
+# See also: dum, functio
+# =============================================================================
+
+# dum — loops inside functions
+#
+# dum <condition> { <body> }
+#
+# GRAMMAR:
+#   loopStmt :← 'dum' expr '{' stmt* '}'
+#
+# EXPECTED OUTPUT:
+#   Factorial and power-of-two growth samples.
+
+fn factorial(int n) → int {
+    mut int value ← 1
+    mut int currens ← n
+    while currens ≻ 1 {
+        value ← value * currens
+        currens ← currens - 1
+    }
+    return value
+}
+
+# Doubles until vis exceeds n (first power of two strictly greater than n)
+fn potentia(int n) → int {
+    mut int vis ← 1
+    while vis ≤ n {
+        vis ← vis * 2
+    }
+    return vis
+}
+
+main {
+    print "5! ←", factorial(5)
+    print "10! ←", factorial(10)
+    print "potentia post 100: §"(potentia(100))
+    print "potentia post 1000: §"(potentia(1000))
+}

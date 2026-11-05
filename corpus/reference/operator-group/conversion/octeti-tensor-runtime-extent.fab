@@ -1,0 +1,76 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "spelled_lift", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "fac_block", "cape_clause", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "Bulk typed reinterpretation of list<b8> as a tensor whose extent is a run-time size read from a binding."
+syntax = "list<b8> ↦ tensor<E, [N, size n]> via Be|Le"
+related = ["↦", "list<b8>", "tensor", "float"]
+locale = "en"
+
++++ text stdout
+1.0
+6.0
+[2, 3]
+caught
+
++++ faber
+# =============================================================================
+# ↦ — list<b8> as a tensor whose extent is a run-time size.
+# =============================================================================
+#
+# What this teaches:
+#   • A run-time extent — `size n` in the target shape reads the value bound to
+#     `n`, so the byte count the conversion needs is known only when it runs.
+#   • Exact length — the byte count must equal `product(shape) * element width`
+#     for the extents as they are at run time; no truncation, no padding.
+#   • A wrong length is a recoverable failure: `do { } catch err { }` handles it,
+#     exactly as it does for a literal extent.
+#
+# Common mistakes:
+#   • Naming a `size` parameter that no tensor argument witnesses as the
+#     extent — Rust cannot read a value for it and declines by name. A `size`
+#     parameter witnessed by a tensor argument axis works, as does an
+#     expression extent over an in-scope binding (`size (n - 1)`).
+#   • Omitting Be/Le — the byte order is never implied, for any element width.
+#
+# See also: ↦, list<b8>, tensor, magnitudo
+# =============================================================================
+
+# conversio — list<b8> ↦ tensor<E, [N, size n]> via Be|Le
+#
+# GRAMMAR:
+#   convertExpr :← expr '↦' tensorType 'via' endian
+#
+# EXPECTED OUTPUT:
+#   1.0
+#   6.0
+#   [2, 3]
+#   caught
+#
+# BACKEND:
+#   The runner and Rust both compare the byte length with the product of the
+#   extents when the conversion runs. TypeScript, Go and Swift decline by name.
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let int n ← runtime_extent(3)
+    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
+    let list<b8> short_raw ← |00 00 80 3f 00 00 00 40|
+    let tensor<f32, [2, size n]> grid ← raw ↦ tensor<f32, [2, size n]> via Le
+    let list<int, size 2> dims ← grid.shape()
+    print grid[[0, 0]]
+    print grid[[1, 2]]
+    print dims
+    do {
+        let tensor<f32, [2, size n]> bad ← short_raw ↦ tensor<f32, [2, size n]> via Le
+        print bad[[0, 0]]
+    }
+    catch err {
+        print "caught"
+    }
+}

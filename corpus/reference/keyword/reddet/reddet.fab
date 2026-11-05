@@ -1,0 +1,42 @@
++++ toml
+term = "reddet"
+explains = ["reddet"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "reddet_stmt", "incipiet_stmt", "figendum_decl", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+category = "async"
+canonical = true
+summary = "Awaits a promissum and returns its success value from a fiet body."
+syntax = "reddet future"
+aliases = ["return_await"]
+related = ["figendum", "tacebit", "fiet", "redde"]
+# The example code teaches the Latin keyword surface (functio/fiet/…); the
+# frontmatter locale is the SOURCE reader locale, so a Latin example body
+# declares `la` — not `en`, whose pack owns English surfaces.
+locale = "la"
+
++++ text stdout
+9
+
++++ faber
+# =============================================================================
+# reddet — Await-return
+# =============================================================================
+#
+# What this teaches:
+#   • Await and return from a `fiet` function only (`reddet future`).
+#
+# See also: figendum, tacebit, fiet, redde
+# =============================================================================
+
+functio interior() fiet → numerus {
+    redde 9
+}
+
+functio exterior() fiet → numerus {
+    reddet interior()
+}
+
+incipiet {
+    figendum numerus v ← exterior()
+    nota v
+}

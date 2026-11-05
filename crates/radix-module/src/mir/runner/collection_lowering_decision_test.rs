@@ -30,8 +30,8 @@ fn assert_unordered_lines(actual: &[String], expected: &[&str]) {
 #[test]
 fn de_exemplar_runs_map_keys_then_bounded_list_indices() {
     let lines = run_lines(
-        "de/de.fab",
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/de/de.fab")),
+        "reference/keyword/de/de.fab",
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/de/de.fab")),
     );
     assert_eq!(lines.len(), 5);
     assert_unordered_lines(&lines[..2], &["aetas", "nomen"]);
@@ -41,8 +41,8 @@ fn de_exemplar_runs_map_keys_then_bounded_list_indices() {
 #[test]
 fn itera_de_exemplar_runs_keys_lookups_and_bounded_list_indices() {
     let lines = run_lines(
-        "itera/de.fab",
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/itera/de.fab")),
+        "reference/keyword/de/de-in-itera.fab",
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/reference/keyword/de/de-in-itera.fab")),
     );
     assert_eq!(lines.len(), 9);
     assert_unordered_lines(&lines[..2], &["nomen", "urbs"]);
@@ -54,10 +54,10 @@ fn itera_de_exemplar_runs_keys_lookups_and_bounded_list_indices() {
 #[test]
 fn inferred_list_spreads_execute_destructuring_filter_map_and_sum() {
     let lines = run_lines(
-        "integratio/destructura-sparsa.fab",
+        "reference/concept/integratio/destructura-sparsa.fab",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../corpus/integratio/destructura-sparsa.fab"
+            "/../../corpus/reference/concept/integratio/destructura-sparsa.fab"
         )),
     );
     assert_eq!(lines, ["caput: 0 1 2", "36"]);

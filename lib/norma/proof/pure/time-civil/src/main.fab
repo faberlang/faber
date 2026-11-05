@@ -1,6 +1,18 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+2024-02-29T13:45:09Z
+2024
+2
+29
+13
+45
+9
+1999-12-31T00:00:00Z
+2000-01-01T23:59:58Z
+
++++ faber
 # Pure-module proof for norma:time civil conversions (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 

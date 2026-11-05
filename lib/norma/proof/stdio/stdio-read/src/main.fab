@@ -1,6 +1,12 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ base64 stdin sha256:bf2e911bf8f04c0bd3952c05de6b83eae772793f416c285031c7a5f563616ede
+YWxwaGEKYmV0YQpnYW1tYQoK
++++ text stdout
+stdio-read-ok
+
++++ faber
 # N3 stdio leaf sync routes through the Norma console wrappers.
 #
 # Covers consolum:lege (read_line) and consolum:hauri (read_bytes). stdout is

@@ -72,9 +72,11 @@ fn all_entries_validate() {
     // (the sink-into `⇜` exemplum adds one explained term); 216 = 202 + 14
     // (the ranged store policies add `saturating<W, lo‥hi>`,
     // `trapping<W, lo‥hi>`, `wrapping<W, lo‥hi>` and `whole-width range`);
-    // 218 = 204 + 14 (the list size range exemplum adds `list<T, size lo‥hi>`).
+    // 218 = 204 + 14 (the list size range exemplum adds `list<T, size lo‥hi>`);
+    // 219 = 205 + 14 (the reference move reterms the null-literal exemplum
+    // `nulla`, which now declares itself: one more explained term).
     // See reference_test for history.
-    assert_eq!(registry.entries().len(), 218);
+    assert_eq!(registry.entries().len(), 219);
 
     for entry in registry.entries() {
         assert_ne!(entry.term, "");
@@ -203,10 +205,10 @@ struct ExcludedTermsFile {
 fn load_index_manifest() -> IndexManifestView {
     let pack = ReferencePack::embedded().expect("embedded reference");
     let legacy: LegacyRedirectsFile =
-        toml::from_str(include_str!("../../../corpus/legacy-redirects.toml"))
+        toml::from_str(include_str!("../../../corpus/reference/legacy-redirects.toml"))
             .expect("legacy redirects");
     let excluded: ExcludedTermsFile =
-        toml::from_str(include_str!("../../../corpus/excluded-terms.toml"))
+        toml::from_str(include_str!("../../../corpus/reference/excluded-terms.toml"))
             .expect("excluded terms");
     let legacy_canonical = legacy
         .redirects

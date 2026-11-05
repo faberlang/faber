@@ -1479,6 +1479,9 @@ help = "declare the variable before use{?suggestion|; did you mean |?}"
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "unknown identifier"
 help = "declare or import the name before use{?suggestion|; did you mean |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "`{name}` is module-private in the program section this test section belongs to"
+help = "a `+++ faber test` section sees only `@ public` items of its program section; mark the declaration `@ public` or reach it through a public wrapper"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "unknown identifier"
@@ -6212,6 +6215,10 @@ help = "Check the named device, worker, resource, or budget facts before retryin
 [diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
+
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "kernel `{kernel}` is not admitted for {target}: {detail}"
+help = "The named width has no native lane on that target; the kernel itself is legal Faber. Run it on the CPU device with `--device cpu`, or select the cpu device in the manifest."
 
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "device operation {code} failed: {detail}"

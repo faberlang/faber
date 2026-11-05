@@ -1,6 +1,6 @@
 """Shared code for the grammar x target compatibility measurement.
 
-`scripta/emit-compat-json.py` writes `corpus/measurement/compat/<column>.json`
+`scripta/emit-compat-json.py` writes `corpus/reference/measurement/compat/<column>.json`
 from per-exemplum verdicts. This module holds what every producer of those
 verdicts shares: the column lists, the term join, the row arithmetic and the
 JSON writer, plus the producer for the columns this repository can measure
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPUS = ROOT / "corpus"
+CORPUS = ROOT / "corpus" / "reference"
 
 HIR_TARGETS = ["rust", "go", "ts", "faber"]
 MIR_TARGETS = [
@@ -79,11 +79,13 @@ def load_terms(
         if excluded is not None and excluded(rel):
             continue
         text = path.read_text(encoding="utf-8")
-        if not text.startswith("+++\n"):
+        # The header is the line-1 bare `+++` pair or a `+++ toml` section.
+        if not text.startswith(("+++\n", "+++ toml\n")):
             continue
+        start = text.find("\n") + 1
         kind = "unspecified"
         explains: list[str] = []
-        for line in text[4 : text.find("\n+++", 4)].splitlines():
+        for line in text[start : text.find("\n+++", start - 1)].splitlines():
             if line.startswith("term = "):
                 by_term.setdefault(json.loads(line[len("term = ") :]), set()).add(rel)
             elif line.startswith("kind = "):

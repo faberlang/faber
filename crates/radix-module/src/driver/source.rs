@@ -2,8 +2,9 @@
 //!
 //! Callers supply UTF-8 text and an origin label; even the path-based constructor does not read
 //! a file. `frontmatter` owns delimiter splitting and `file_frontmatter` owns TOML decoding.
-//! This adapter retains both raw text and peeled body, plus the raw byte offset of that body.
-//! Reader-pack selection and lexing occur later in `driver`, not during construction here.
+//! This adapter retains both raw text and the program-only slice, plus its raw byte offset.
+//! Validated text fixtures remain borrowed in `PeeledSource`; reader-pack selection and lexing
+//! occur later in `driver`, not during construction here.
 //!
 //! The line index always begins with zero, including for empty input. It indexes the peeled
 //! body in bytes, and lookup returns one-based, byte-based lines/columns rather than display
@@ -18,16 +19,19 @@
 //! positions for `u32` representability, not the length of a final line with no newline.
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
-use super::frontmatter::split_frontmatter;
+use super::frontmatter::{
+    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, TestSection,
+    split_frontmatter,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;
 
 /// Errors while constructing a [`SourceFile`] from raw text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceLoadError {
-    /// Frontmatter splitting failed, including delimiter, BOM, or body-start offset errors.
-    /// The string contains the source label and the splitter's display detail.
-    Frontmatter(String),
+    /// Section splitting failed: a malformed, misplaced or duplicate marker, a missing or empty
+    /// program, a BOM, or an unrepresentable offset. Carries the source label and the named error.
+    Frontmatter(String, FrontmatterError),
     /// Frontmatter could be split but its contents were not valid TOML.
     /// The string contains the source label and parser detail.
     Toml(String),
@@ -39,7 +43,8 @@ pub enum SourceLoadError {
 impl std::fmt::Display for SourceLoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Frontmatter(message) | Self::Toml(message) | Self::TooLarge(message) => f.write_str(message),
+            Self::Frontmatter(name, error) => write!(f, "{name}: {error}"),
+            Self::Toml(message) | Self::TooLarge(message) => f.write_str(message),
         }
     }
 }
@@ -48,54 +53,100 @@ impl std::error::Error for SourceLoadError {}
 
 /// Borrowed Faber body plus owned frontmatter metadata from a single raw document.
 ///
-/// Results from `peel_raw_source` borrow an unchanged suffix of the caller's raw text: peeling
+/// Results from `peel_raw_source` borrow an unchanged slice of the caller's raw text: peeling
 /// does not normalize bytes or resolve a reader locale. Public fields allow manual construction,
 /// so callers constructing this carrier themselves must preserve the body/offset relationship.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PeeledSource<'a> {
-    /// Exact source slice after the closing delimiter, or all raw text when no block exists.
+    /// Program-only slice; a labelled file may bound it before later fixture sections.
     pub body: &'a str,
     /// Parsed table; `None` means no frontmatter, while `Some(empty)` means an empty block.
     pub frontmatter: Option<FileFrontmatter>,
-    /// Body start in the raw document, in bytes; zero when frontmatter is absent.
+    /// Program start in the raw document, in bytes; zero when no prefix is peeled.
     pub body_byte_offset: u32,
+    /// The file's `+++ faber test` section; `None` when the file has no test section.
+    /// The program `body` never includes it: `faber build`, `faber run` and importers
+    /// of this file do not compile the tests.
+    pub test: Option<TestSection<'a>>,
+    /// Validated borrowed stdin/stdout/stderr sections in their original order.
+    pub sections: Vec<StreamSection<'a>>,
+    /// Non-fatal section findings; see [`section_warning_diagnostics`].
+    pub warnings: Vec<SectionWarning>,
+}
+
+/// Byte range of a validated text-section payload in [`SourceFile::raw_content`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceSectionRange {
+    /// How the payload is written.
+    pub format: SectionFormat,
+    /// Which stream it describes.
+    pub stream: SectionStream,
+    /// Inclusive payload start in the raw file.
+    pub start: usize,
+    /// Exclusive payload end in the raw file.
+    pub end: usize,
 }
 
 /// Wrap any source-load error as a parse-phase `PARSE052` diagnostic for `file`.
 ///
-/// Uses the same `invalid_frontmatter` issue and delimiter/TOML help for every variant,
-/// including `TooLarge`. No span or line is attached; the source label is preserved verbatim.
-/// `file` labels the diagnostic independently of any name already present in the error string;
-/// pass matching labels to avoid attributing one document's load failure to another.
+/// A section-splitting failure carries its own issue, physical line, named facts and help, so each
+/// marker error is identifiable without reading prose. TOML and size failures use the
+/// `invalid_frontmatter` issue. `file` labels the diagnostic independently of any name already in
+/// the error; pass matching labels to avoid attributing one document's failure to another.
 #[must_use]
 pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic {
-    Diagnostic::error(error.to_string())
+    let diagnostic = Diagnostic::error(error.to_string())
         .with_phase(DiagnosticPhase::Parse)
         .with_code("PARSE052")
-        .with_args(vec![
-            crate::diagnostics::DiagnosticArg::new("issue", "invalid_frontmatter"),
-            crate::diagnostics::DiagnosticArg::new(
-                "help",
-                "frontmatter must open with +++ on line 1 and contain valid TOML",
-            ),
-        ])
-        .with_file(file.to_owned())
+        .with_file(file.to_owned());
+    let SourceLoadError::Frontmatter(_, split) = error else {
+        return diagnostic
+            .with_arg("issue", "invalid_frontmatter")
+            .with_help("the +++ toml header must contain valid TOML");
+    };
+    let mut diagnostic = diagnostic
+        .with_arg("issue", split.issue())
+        .with_help(split.help());
+    for (name, value) in split.facts() {
+        diagnostic = diagnostic.with_arg(name, value);
+    }
+    diagnostic.line = split.line().and_then(|line| u32::try_from(line).ok());
+    diagnostic
+}
+
+/// Section warnings as parse-phase `PARSE052` warning diagnostics for `file`, each with its issue,
+/// physical line and help. They never stop compilation.
+#[must_use]
+pub fn section_warning_diagnostics(file: &str, warnings: &[SectionWarning]) -> Vec<Diagnostic> {
+    warnings
+        .iter()
+        .map(|warning| {
+            let mut diagnostic = Diagnostic::warning(format!("{file}: {warning}"))
+                .with_phase(DiagnosticPhase::Parse)
+                .with_code("PARSE052")
+                .with_file(file.to_owned())
+                .with_arg("issue", warning.issue())
+                .with_help(warning.help());
+            diagnostic.line = u32::try_from(warning.line()).ok();
+            diagnostic
+        })
+        .collect()
 }
 
 /// Peel optional frontmatter from raw source without constructing a [`SourceFile`].
 ///
-/// `name` labels errors only. This performs no file or locale lookup, builds no line index,
-/// and accepts an empty body. Success preserves the body's byte positions within `raw`:
-/// `body == &raw[body_byte_offset as usize..]`. Frontmatter is parsed as TOML, not checked
+/// `name` labels errors only. This performs no file or locale lookup and builds no line index.
+/// Success preserves the program's byte positions within `raw`: `body` is
+/// `&raw[body_byte_offset as usize..][..body.len()]`, and sections may follow it. Frontmatter is parsed as TOML, not checked
 /// against a compiler schema; metadata with an invalid locale type can fail in a later phase.
 ///
 /// # Errors
 ///
-/// Returns `SourceLoadError::Frontmatter` when splitting rejects delimiters, a BOM, or an
-/// unrepresentable body-start offset; returns `SourceLoadError::Toml` for invalid TOML.
-/// This function does not check the peeled body's length.
+/// Malformed file sections, a BOM, or unrepresentable program/section offsets return
+/// `SourceLoadError::Frontmatter`; invalid TOML returns `SourceLoadError::Toml`.
+/// This function does not check the peeled program's length.
 pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>, SourceLoadError> {
-    let split = split_frontmatter(raw).map_err(|error| SourceLoadError::Frontmatter(format!("{name}: {error}")))?;
+    let split = split_frontmatter(raw).map_err(|error| SourceLoadError::Frontmatter(name.to_owned(), error))?;
 
     let frontmatter = if let Some(text) = split.frontmatter_text {
         Some(parse_file_frontmatter(text).map_err(|error| SourceLoadError::Toml(format!("{name}: {error}")))?)
@@ -103,7 +154,14 @@ pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>,
         None
     };
 
-    Ok(PeeledSource { body: split.body, frontmatter, body_byte_offset: split.body_byte_offset })
+    Ok(PeeledSource {
+        body: split.body,
+        frontmatter,
+        body_byte_offset: split.body_byte_offset,
+        test: split.test,
+        sections: split.sections,
+        warnings: split.warnings,
+    })
 }
 
 /// Owned source text and body-relative lookup table needed for diagnostic rendering.
@@ -121,7 +179,7 @@ pub struct SourceFile {
     /// User-facing name used in diagnostics.
     pub name: String,
 
-    /// Peeled Faber body passed to the lexer and parser; keep unchanged while using the index.
+    /// Program-only source slice passed to the lexer and parser; it can end before the file ends.
     pub content: String,
 
     /// Original source text before optional frontmatter peeling.
@@ -131,7 +189,10 @@ pub struct SourceFile {
     /// `None` means no block; an explicitly empty block yields `Some` with an empty table.
     pub frontmatter: Option<FileFrontmatter>,
 
-    /// Byte offset in `raw_content` where `content` begins; zero when no frontmatter was peeled.
+    /// Validated text fixtures as byte ranges into `raw_content`, in original file order.
+    pub sections: Vec<SourceSectionRange>,
+
+    /// Byte offset in `raw_content` where the program begins; zero without a prefix or header.
     pub body_byte_offset: u32,
 
     /// Sorted body-relative byte starts, including zero and a final empty line after `\n`.
@@ -185,11 +246,24 @@ impl SourceFile {
         let frontmatter = peeled.frontmatter;
         // Own both views: diagnostics and source-preserving consumers need the raw document,
         // while lexer spans and this line index must share the unchanged peeled body.
+        let sections = peeled
+            .sections
+            .iter()
+            .map(|section| {
+                let start = section.byte_offset as usize;
+                SourceSectionRange {
+                    format: section.format,
+                    stream: section.stream,
+                    start,
+                    end: start + section.content.len(),
+                }
+            })
+            .collect();
         let content = peeled.body.to_owned();
         let line_starts = compute_line_starts(&content)
             .ok_or_else(|| SourceLoadError::TooLarge(format!("{name}: source exceeds the 4 GB size limit")))?;
 
-        Ok(Self { path, name, content, raw_content, frontmatter, body_byte_offset, line_starts })
+        Ok(Self { path, name, content, raw_content, frontmatter, sections, body_byte_offset, line_starts })
     }
 
     /// Convert a body-relative byte offset to one-based line and column numbers.

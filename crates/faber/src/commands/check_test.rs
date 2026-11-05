@@ -197,7 +197,7 @@ fn check_lower_accepts_a_program_that_lowers() {
 #[test]
 fn check_lower_accepts_the_optional_parameter_exemplar() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/functio/sponte-vel.fab")
+        .join("../../corpus/reference/keyword/functio/sponte-vel.fab")
         .canonicalize()
         .expect("locate the sponte/vel exemplar");
     let (ok, stderr) = run_check(&["--lower"], &path);
@@ -228,7 +228,7 @@ fn check_lower_diagnostics_mode_keeps_the_named_issue() {
 #[test]
 fn check_lower_accepts_a_single_command_cli_with_a_required_operand() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/operandus/operandus.fab")
+        .join("../../corpus/reference/keyword/operandus/operandus.fab")
         .canonicalize()
         .expect("locate operandus exemplar");
     let (ok, stderr) = run_check(&["--lower"], &path);
@@ -245,7 +245,7 @@ fn check_lower_accepts_a_single_command_cli_with_a_required_operand() {
 #[test]
 fn check_lower_accepts_a_subcommand_cli_without_argumenta() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/cli/cli.fab")
+        .join("../../corpus/reference/annotation/cli/cli.fab")
         .canonicalize()
         .expect("locate CLI exemplar");
     let (ok, stderr) = run_check(&["--lower"], &path);

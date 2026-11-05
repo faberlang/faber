@@ -1,0 +1,33 @@
++++ toml
+term = "vector"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "redde_stmt", "expression", "literal"]
+category = "vector"
+summary = "same-width literal vector swizzle lowers for GPU text emit"
+locale = "en"
+
++++ text stdout
+
++++ faber
+# =============================================================================
+# vector — same-width literal vector swizzle lowers for GPU text emit.
+# =============================================================================
+#
+# What this teaches:
+#   • Swizzle — `swizzle("wzyx")` permutes vector components, e.g. for byte-order manipulation
+#   • Same-width swizzle — swizzle preserves the vector width (4 → 4)
+#
+# Common mistakes:
+#   • using swizzle masks with component names (e.g. "wzyx" on a 3D vector) that exceed the vector's dimension
+#
+# See also: vector, gpu, nucleum
+# =============================================================================
+
+
+
+@ public
+kernel vector_swizzle(f32 x) → f32 {
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+    let vf32[4] b ← a.swizzle("wzyx")
+    return b.dot(a)
+}

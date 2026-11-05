@@ -1,0 +1,43 @@
++++ toml
+term = "reducta"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "expression", "reducta_expr", "reducta_op", "reducta_body", "reducta_identity"]
+category = "reduction"
+summary = "Reduction type laws reject unsupported filum placement and terms; partial and generic extents remain admitted."
+syntax = "reducta via <op> ex <tensor> [filum f] [sit x { redde term } | vel identity]"
+related = ["reducta", "filum", "nucleum", "tensor", "vel"]
+locale = "la"
+diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_filum_requires_body", "SEM010:reducta_identity_not_applicable"]
+
++++ faber
+
+functio filum_outside_kernel(tensor<f32, [32]> values) → f32 {
+    redde reducta via summa ex values apud [i] filum f sit value { redde value }
+}
+
+@ nucleum
+functio partial_tail(tensor<f32, [33]> values) → f32 {
+    redde reducta via summa ex values apud [i] filum f sit value { redde value }
+}
+
+@ nucleum
+functio generic_extent<magnitudo N>(tensor<f32, [N]> values) → f32 {
+    redde reducta via summa ex values apud [i] filum f sit value { redde value }
+}
+
+functio non_scalar(tensor<textus, [4]> values) → textus {
+    redde reducta via summa ex values apud [i] sit value { redde value }
+}
+
+functio count_needs_bool(tensor<numerus, [4]> values) → numerus {
+    redde reducta via numeratio ex values
+}
+
+@ nucleum
+functio filum_needs_body(tensor<f32, [32]> values) → f32 {
+    redde reducta via summa ex values apud [i] filum f
+}
+
+functio sum_cannot_take_identity(tensor<numerus, [4]> values) → numerus {
+    redde reducta via summa ex values vel 0
+}

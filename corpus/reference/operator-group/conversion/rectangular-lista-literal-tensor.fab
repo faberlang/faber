@@ -1,0 +1,44 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "width_type_sugar", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Rectangular nested lista literal to tensor conversio."
+syntax = "[[...], [...]] ↦ <tensor-type-with-literal-Figura>"
+related = ["↦", "lista", "tensor", "Figura"]
+locale = "en"
+
++++ text stdout
+[3, 3]
+9
+9
+
++++ faber
+# =============================================================================
+# ↦ — Rectangular nested lista literal to tensor conversio.
+# =============================================================================
+#
+# What this teaches:
+#   • Nested literal to tensor — a rank-2 rectangular `[[...], [...]]` literal converts to a tensor with a matching Figura.
+#   • Compiler flattening — the compiler flattens row-major and lowers through structa.
+#
+# Common mistakes:
+#   • Providing a jagged (non-rectangular) nested lista — the target tensor requires a rectangular shape with uniform row lengths.
+#
+# See also: ↦, lista, tensor, Figura
+# =============================================================================
+
+# conversio — rectangular nested lista literal to tensor
+#
+# WHY: both the nested literal and the target Figura witness a complete rank-2
+# shape, so the compiler flattens row-major and lowers through structa.
+
+main {
+    let tf32[3, 3] grid ← [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 0.0]] ↦ tensor<f32, [3, 3]>
+    let list<int, size 2> dims ← grid.shape()
+    let list<f32> flat ← grid.flatten()
+    print dims
+    print grid.length()
+    print flat.length()
+}

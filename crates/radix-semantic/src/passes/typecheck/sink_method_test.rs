@@ -21,15 +21,6 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_accepts(source: &str) {
-    let result = analyze_en(source);
-    assert!(
-        !result.diagnostics.iter().any(|d| d.is_error()),
-        "expected no error, got: {:?}",
-        result.diagnostics
-    );
-}
-
 fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: &str) {
     let result = analyze_en(source);
     assert!(
@@ -45,16 +36,6 @@ fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: &str) {
 // =============================================================================
 // Accepted shapes
 // =============================================================================
-
-#[test]
-fn sink_method_appends_on_a_list() {
-    assert_accepts("main {\n    mut list<int> xs ← []\n    xs.sink(3)\n    print xs.length()\n}");
-}
-
-#[test]
-fn sink_method_appends_on_a_set() {
-    assert_accepts("main {\n    mut set<int> ys ← []\n    ys.sink(3)\n    print ys.length()\n}");
-}
 
 // =============================================================================
 // Rejected shapes

@@ -61,9 +61,10 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
         registry.entries().len(),
         pack.term_count() + pack.legacy_redirects().len()
     );
-    // 203 explained terms (including `⇜`, the four ranged store policy terms
-    // and the list size range) plus 14 legacy redirects (`generis` is retired).
-    assert_eq!(registry.entries().len(), 218);
+    // 205 explained terms (including `⇜`, the four ranged store policy terms,
+    // the list size range, and the reference move's retermed `nulla` declaring
+    // itself) plus 14 legacy redirects (`generis` is retired).
+    assert_eq!(registry.entries().len(), 219);
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));
 }
@@ -129,24 +130,24 @@ fn audit_finding_topics_resolve_with_current_behavior() {
 
 #[test]
 fn parse_exempla_entry_for_functio_keyword() {
-    let source = include_str!("../../../corpus/functio/functio.fab");
-    let entry = entry_from_exempla("functio/functio.fab", source, "functio").expect("parse entry");
+    let source = include_str!("../../../corpus/reference/keyword/functio/functio.fab");
+    let entry = entry_from_exempla("reference/keyword/functio/functio.fab", source, "functio").expect("parse entry");
     assert_eq!(entry.term, "functio");
     assert!(entry.body.contains("```fab"));
 }
 
 #[test]
 fn parse_exempla_entry_for_equivalence_operator() {
-    let source = include_str!("../../../corpus/operatores/comparatio.fab");
-    let entry = entry_from_exempla("operatores/comparatio.fab", source, "≡").expect("parse entry");
+    let source = include_str!("../../../corpus/reference/operator-group/eq-eq/comparatio.fab");
+    let entry = entry_from_exempla("reference/operator-group/eq-eq/comparatio.fab", source, "≡").expect("parse entry");
     assert_eq!(entry.term, "≡");
     assert!(entry.body.contains("```fab"));
 }
 
 #[test]
 fn parse_exempla_entry_for_manifest_concept() {
-    let source = include_str!("../../../corpus/meta/manifest.fab");
-    let entry = entry_from_exempla("meta/manifest.fab", source, "manifest").expect("parse entry");
+    let source = include_str!("../../../corpus/reference/concept/manifest/manifest.fab");
+    let entry = entry_from_exempla("reference/concept/manifest/manifest.fab", source, "manifest").expect("parse entry");
     assert_eq!(entry.term, "manifest");
     assert!(entry.body.contains("```fab"));
 }

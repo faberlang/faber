@@ -1,0 +1,34 @@
++++ toml
+category = "console"
+term = "line"
+kind = "case"
+locale = "en"
+
++++ text stdin
+10
+forty
+32
+
++++ text stdout
+total 42
+
++++ text stderr
+skipped: «forty»
+
++++ faber
+main {
+    mut int total ← 0
+    while true {
+        let string ∪ none next ← line
+        if next ≡ null {
+            break
+        }
+        do {
+            total ← total + (next coalesce "" ↦ int)
+        }
+        catch err {
+            warn "skipped: «§»"(next coalesce "")
+        }
+    }
+    print "total §"(total)
+}

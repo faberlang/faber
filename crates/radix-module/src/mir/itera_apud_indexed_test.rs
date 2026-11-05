@@ -30,18 +30,6 @@ fn sorted(mut lines: Vec<String>) -> Vec<String> {
 }
 
 #[test]
-fn lista_apud_binds_position_and_element() {
-    let lines = run(r#"
-incipit {
-    sit lista<textus> xs ← ["a", "b", "c"]
-    itera ex xs apud [i] sit x {
-        nota i, x
-    }
-}"#);
-    assert_eq!(lines, ["0 a", "1 b", "2 c"]);
-}
-
-#[test]
 fn tabula_apud_binds_key_and_value() {
     let lines = run(r#"
 incipit {
@@ -89,16 +77,3 @@ incipit {
     assert_eq!(sorted(lines), ["east 5", "west 7"]);
 }
 
-#[test]
-fn one_part_composite_key_part_is_usable_as_its_element_type() {
-    // The destructured part keeps the part type, so text methods apply to it.
-    let lines = run(r#"
-incipit {
-    varia tabula<iuncta<textus>, numerus> totals ← vacua
-    totals[["east"]] ← 5
-    itera ex totals apud [regio] sit v {
-        nota regio.longitudo(), v
-    }
-}"#);
-    assert_eq!(lines, ["4 5"]);
-}

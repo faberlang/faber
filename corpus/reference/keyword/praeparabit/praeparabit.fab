@@ -1,0 +1,50 @@
++++ toml
+term = "praeparabit"
+explains = ["praeparabit"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+category = "testing"
+canonical = true
+summary = "Registers an async before-each test hook."
+syntax = "praeparabit <block>"
+related = ["praepara", "postparabit"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# praeparabit — Registers an async before-each test hook.
+# =============================================================================
+#
+# What this teaches:
+#   • Async test setup — `praeparabit` registers an async block that runs before
+#     each test case, used when setup involves I/O or future-based operations
+#   • Async counterpart of `praepara`; paired with `postparabit` for async
+#     setup/teardown
+#
+# Common mistakes:
+#   • Confusing `praeparabit` (async setup) with `postparabit` (async teardown) — they run at opposite ends of each test.
+#
+# See also: praepara, postparabit
+# =============================================================================
+
+# praeparabit — async before-each hook
+#
+# GRAMMAR:
+#   hookDecl :← 'praeparabit' block
+#
+# EXPECTED OUTPUT:
+#   No incipit — declaration or test-runner surface only.
+#
+# BACKEND:
+#   declaration-only test hook (whitelist: praeparabit/praeparabit.fab).
+#
+
+describe "async hooks" {
+    async_setup {
+        print "before each async"
+    }
+    test "sample" {
+        assert true
+    }
+}

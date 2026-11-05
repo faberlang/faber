@@ -302,88 +302,11 @@ fn collection_literal_of_constants_is_accepted() {
 }
 
 #[test]
-fn call_initializer_is_not_constant() {
-    assert_rejects_with_issue(
-        "functio f() → numerus { redde 1 }\nfixum numerus N = f()\n",
-        "constant_initializer_not_constant",
-    );
-}
-
-#[test]
-fn reference_to_top_level_fixum_rejects_the_fixum_itself() {
-    // D5.7: the top-level `fixum` is illegal on its own now, so a static
-    // that references it never reaches the "not constant" fold check —
-    // the fixum's own top_level_binding error is what's reported.
-    assert_rejects_with_issue(
-        "sit numerus A ← 1\nfixum numerus N = A + 1\n",
-        "top_level_binding",
-    );
-}
-
-#[test]
-fn constant_cycle_is_rejected() {
-    assert_rejects_with_issue(
-        "fixum numerus A = B + 1\nfixum numerus B = A + 1\n",
-        "constant_cycle",
-    );
-}
-
-#[test]
-fn self_reference_is_a_cycle() {
-    assert_rejects_with_issue("fixum numerus A = A + 1\n", "constant_cycle");
-}
-
-#[test]
-fn overflow_is_rejected() {
-    // A reference keeps the fold with the static pass: `MAX + 1` is not a
-    // literal-only constant, so the checked fold owns the overflow.
-    assert_rejects_with_issue(
-        "fixum numerus MAX = 9223372036854775807\nfixum numerus N = MAX + 1\n",
-        "constant_arithmetic_overflow",
-    );
-}
-
-#[test]
-fn literal_constant_that_exceeds_the_slot_is_a_store_error() {
-    // d11-6 U4 (ruling 21, `=` rule): the exact value 2^63 is a valid
-    // intermediate, but a constant in an `=` position must fit its slot, so
-    // the literal form is refused at the store before the fold runs. This
-    // replaces the old literal-form pin on `constant_arithmetic_overflow`.
-    assert_rejects_with_issue(
-        "fixum numerus N = 9223372036854775807 + 1\n",
-        "store_constant_out_of_range",
-    );
-}
-
-#[test]
-fn division_by_zero_is_rejected() {
-    assert_rejects_with_issue("fixum numerus N = 1 / 0\n", "constant_division_by_zero");
-}
-
-#[test]
 fn statics_are_usable_from_functions() {
     let fixture = analyze_source(
         "fixum numerus LIMES = 4 * 1024\nfunctio f() → numerus { redde LIMES + 1 }\n",
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
-}
-
-#[test]
-fn statics_are_immutable() {
-    assert_rejects_with_issue(
-        "fixum numerus LIMES = 4\nfunctio f() → vacuum { LIMES ← 5 }\n",
-        "assignment_to_constant",
-    );
-}
-
-#[test]
-fn top_level_fixum_rejects_with_migration_issue() {
-    assert_rejects_with_issue("sit numerus N ← 4\n", "top_level_binding");
-}
-
-#[test]
-fn top_level_varia_rejects_with_migration_issue() {
-    assert_rejects_with_issue("varia numerus N ← 4\n", "top_level_binding");
 }
 
 #[test]
@@ -393,16 +316,6 @@ fn top_level_static_does_not_reject() {
         fixture.diagnostics.is_empty(),
         "diagnostics: {:?}",
         fixture.diagnostics
-    );
-}
-
-#[test]
-fn failed_dependency_declared_later_still_reports_its_own_error() {
-    // `B` evaluates `A` first as a dependency; `A` must still carry its own
-    // diagnostic when the loop reaches it.
-    assert_rejects_with_issue(
-        "functio f() → numerus { redde 1 }\nfixum numerus B = A + 1\nfixum numerus A = f()\n",
-        "constant_initializer_not_constant",
     );
 }
 

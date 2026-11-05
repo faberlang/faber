@@ -1,0 +1,78 @@
++++ toml
+term = "functio"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "additive_expr", "multiplicative_expr", "unary_expr", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Declares a named function or method."
+syntax = "functio <name>(<params>) [modifiers] [→ <type>] [⇥ <error-type>] <block>"
+aliases = ["function"]
+related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
+locale = "en"
+
++++ text stdout
+49
+300
+Julius habet 30 annos
+false
+true
+5.0
+
++++ faber
+# =============================================================================
+# functio — Declares a named function or method
+# =============================================================================
+#
+# What this teaches:
+#   • Declares a named function or method.
+#   • Related keywords: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+#
+# Common mistakes:
+#   • Reversing type and name — Faber uses type-first syntax (`Type name`), not name-then-type (`name: Type`).
+#
+# See also: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+# =============================================================================
+
+# Functions with typed parameters (type-first syntax)
+#
+# functio <nomen>(<type> <param>, ...) → <type> { <body> }
+#
+# GRAMMAR:
+#   funcDecl :← 'functio' ident '(' paramList ')' ('→' type)? block
+#
+# EXPECTED OUTPUT:
+#   49, 300, "Julius habet 30 annos", falsum, verum, 5.0
+
+# Single typed parameter
+fn quadratum(int n) → int {
+    return n * n
+}
+
+# Multiple typed parameters
+fn adde(int a, int b) → int {
+    return a + b
+}
+
+# Mixed types for string formatting
+fn narra(string nomen, int aetas) → string {
+    return "§ habet § annos"(nomen, aetas)
+}
+
+# Boolean parameter and return
+fn nega(bool value) → bool {
+    return not value
+}
+
+# fractus (floating-point) parameters
+fn media(float a, float b) → float {
+    return (a + b) / 2.0
+}
+
+main {
+    print quadratum(7)
+    print adde(100, 200)
+    print narra("Julius", 30)
+    print nega(true)
+    print nega(false)
+    print media(3.0, 7.0)
+}

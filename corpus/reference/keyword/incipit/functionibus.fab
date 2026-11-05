@@ -1,0 +1,54 @@
++++ toml
+term = "incipit"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Entry point that calls module-level functio declarations."
+syntax = "incipit { <callee>(<args>) }"
+related = ["incipit", "functio"]
+locale = "en"
+
++++ text stdout
+Salve, Marcus!
+summa: 8
+
++++ faber
+# =============================================================================
+# incipit — Entry point that calls module-level functio declarations
+# =============================================================================
+#
+# What this teaches:
+#   • Entry point that calls module-level functio declarations.
+#   • Related keywords: incipit, functio
+#
+# Common mistakes:
+#   • Defining a function after `incipit` — all function declarations must precede the entry point.
+#
+# See also: incipit, functio
+# =============================================================================
+
+# incipit — entry point calling module-level functio
+#
+# functio name(params) → type { … }
+# incipit { nota callee(args) }
+#
+# GRAMMAR:
+#   funcDecl   :← 'functio' ident '(' params ')' ('→' type)? block
+#   entryBlock :← 'incipit' block
+#
+# EXPECTED OUTPUT:
+#   none — smoke asserts exit 0; no .expected sidecar.
+
+fn saluta(string nomen) → string {
+    return "Salve, §!"(nomen)
+}
+
+fn adde(int a, int b) → int {
+    return a + b
+}
+
+main {
+    print saluta("Marcus")
+    print "summa: §"(adde(3, 5))
+}

@@ -1,0 +1,41 @@
++++ toml
+term = "vide"
+explains = ["vide"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+category = "console"
+canonical = true
+summary = "Writes a debug value to standard error."
+syntax = "vide <expression>"
+related = ["scribe", "mone"]
+locale = "en"
+
++++ text stdout
++++ faber
+# =============================================================================
+# vide — Writes a debug value to standard error.
+# =============================================================================
+#
+# What this teaches:
+#   • Diagnostic output — `vide` for inspection-style debugging, distinct from `nota` and `mone`
+#   • Output variety — Faber provides multiple output functions for different purposes
+#
+# Common mistakes:
+#   • confusing vide (diagnostic output) with proba (test block) or adfirma (assertion) — vide is for inspection, not validation
+#
+# See also: scribe, mone
+# =============================================================================
+
+# vide diagnostic output
+#
+# vide <expr>  -- emit a vide-style inspection diagnostic (distinct from nota/mone)
+#
+# GRAMMAR:
+#   outputStmt :← 'vide' expr
+#
+# EXPECTED OUTPUT:
+#   vide-style diagnostic: "inspecta"
+
+main {
+    debug "inspecta"
+}

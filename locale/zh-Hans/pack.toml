@@ -4346,6 +4346,10 @@ help = "重试前请检查所述设备、工作节点、资源或预算信息。
 message = "设备操作 {code} 失败：{detail}"
 help = "重试前请检查所述设备、工作节点、资源或预算信息。"
 
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "内核 `{kernel}` 不被 {target} 接受：{detail}"
+help = "所指宽度在该目标上没有原生通道；内核本身仍是合法的 Faber。用 `--device cpu` 在 CPU 设备上运行，或在清单中选择 cpu 设备。"
+
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "设备操作 {code} 失败：{detail}"
 help = "重试前请检查所述设备、工作节点、资源或预算信息。"

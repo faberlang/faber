@@ -2355,14 +2355,14 @@ main {
 #[test]
 #[ignore = "assembles the emitted package IR with an external llvm-as; manual verifier proof"]
 fn package_mir_json_corpus_emits_verifier_valid_llvm() {
-    assert_package_corpus_llvm_smoke("json/json.fab", "package-json-corpus");
+    assert_package_corpus_llvm_smoke("reference/type/json/json.fab", "package-json-corpus");
 }
 
 #[cfg(feature = "mir-llvm")]
 #[test]
 #[ignore = "assembles the emitted package IR with an external llvm-as; manual verifier proof"]
 fn package_mir_stage4b_instans_emits_verifier_valid_llvm() {
-    assert_package_corpus_llvm_smoke("instans/instans.fab", "package-stage4b-instans");
+    assert_package_corpus_llvm_smoke("reference/keyword/instans/instans.fab", "package-stage4b-instans");
 }
 
 #[cfg(feature = "mir-llvm")]
@@ -8370,7 +8370,7 @@ locale = "zh-Hans"
 fn installed_reader_locale_reference_examples_compile_from_installed_packs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale");
+        .join("corpus/product/reader-locale");
 
     // zh-Hant, ar, hi, vi removed: reader locale changes now
     // produce LOCALE002 lexer warnings before semantic analysis.
@@ -8659,7 +8659,7 @@ locale = "zh-Hans"
 fn thai_reader_locale_example_compiles_from_manifest() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale/th-TH");
+        .join("corpus/product/reader-locale/th-TH");
 
     let result = compile_with_faber_seams(&Config::default(), &example);
 
@@ -12026,7 +12026,7 @@ main args args exit 0 {
 #[cfg(feature = "hir-ts")]
 #[test]
 fn ts_package_emit_folds_sibling_module_into_one_stream() {
-    // regio shape (corpus-product/regio): the entry imports `./planum` with no
+    // regio shape (corpus/product/regio): the entry imports `./planum` with no
     // binding, the sibling declares `module geometry`, and the fold must drop
     // the sibling import because the unit body now lives in the same stream.
     let dir = test_temp_dir("ts-fold");
@@ -14833,7 +14833,7 @@ main {
 fn check_package_reports_the_locale_an_undeclared_file_reads_as() {
     // `faber check <file>` takes the package route; the default `en` reading
     // of Latin keywords fails, and the advisory names the locale that fits.
-    // Latin surface copied from corpus/cape/fac-omnia-dum.fab, no frontmatter.
+    // Latin surface copied from corpus/reference/keyword/fac/fac-omnia-dum.fab, no frontmatter.
     let dir = test_temp_dir("undeclared-latin-file");
     let entry = dir.join("main.fab");
     fs::write(

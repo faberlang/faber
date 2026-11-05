@@ -1,0 +1,83 @@
++++ toml
+term = "mori"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "iace_guarded_expr", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "aut_expr", "comparison", "expression", "literal", "nota_stmt"]
+category = "error"
+canonical = true
+summary = "Conditional fatal abort with si guard."
+syntax = "mori <expression> si <condition>"
+related = ["iace", "ergo", "si"]
+locale = "en"
+
++++ text stdout
+within range
+positive
+not empty
+
++++ faber
+# =============================================================================
+# mori — Conditional fatal abort with si guard.
+# =============================================================================
+#
+# What this teaches:
+#   • fatal abort with `mori` — unconditional and conditional (`si` guard) forms
+#   • invariant enforcement — using `mori` with guards to validate function preconditions
+#   • the `si` guard is parser sugar for `si cond { mori "msg" }`
+#
+# Common mistakes:
+#   • Using mori for recoverable errors — use iace with a si guard and ⇥ for recoverable failure paths instead.
+#
+# See also: iace, ergo, si
+# =============================================================================
+
+# mori with optional si guard
+#
+# mori <nuntius> [si <condicio>]
+#
+# GRAMMAR:
+#   abortStmt :← 'mori' expr ['si' expr]
+#
+# The optional `si` guard is parser sugar:
+#   mori "msg" si cond  →  si cond { mori "msg" }
+#
+# Without the guard, mori is unconditional (unchanged).
+#
+# EXPECTED OUTPUT:
+#   "within range"
+#   "positive"
+#   "not empty"
+
+fn clamp(int x, int min, int max) → int {
+    # Guard: abort if min > max — invariant violation
+    if min ≻ max {
+        panic "range inverted"
+    }
+
+    # Guard: abort if value out of range
+    if x ≺ min or x ≻ max {
+        panic "value out of range"
+    }
+    return x
+}
+
+fn accessus(list<int> res, int index) → int {
+    # Unconditional mori — unchanged form
+    if index ≺ 0 or index ≥ res.length() {
+        panic "index out of bounds"
+    }
+    return res[index]
+}
+
+main {
+    # Happy path — guards not triggered
+    let int n ← clamp(5, 0, 10)
+    print "within range"
+
+    # Happy path — empty list guard not triggered
+    let list<int> xs ← [1, 2, 3]
+    let int y ← accessus(xs, 1)
+    print "positive"
+    let list<int> ys ← [42]
+    let int z ← accessus(ys, 0)
+    print "not empty"
+}

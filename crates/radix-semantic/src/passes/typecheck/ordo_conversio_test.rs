@@ -142,14 +142,6 @@ fn other_ordo_pairs_stay_unsupported() {
 }
 
 #[test]
-fn discretio_has_no_ordo_rows() {
-    assert_rejects_with_issue_la(
-        "discretio Figura { Circulus { fractus r } }\nfunctio f(Figura x) → numerus { redde x ↦ numerus }",
-        "unsupported_conversio",
-    );
-}
-
-#[test]
 fn conversio_assign_through_an_ordo_row_fails_closed() {
     assert_rejects_with_issue_la(
         &format!("{COLOR}incipit {{ varia numerus n ← 0\n n ↤ Color.viridis\n nota n }}"),

@@ -1,0 +1,98 @@
++++ toml
+term = "modulus<u64>"
+explains = ["modulus<u64>"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Unsigned 64-bit modular-word arithmetic and bit-pattern edges."
+syntax = "modulus<u64>"
+related = ["numerus", "¬", "⇐", "⇒"]
+locale = "en"
+
++++ text stdout
+0
+18446744073709551615
+18446744073709551614
+18446744073709551615
+18446744073709551615
+0
+0
+true
+true
+true
+0
+18446744073709551615
+1
+1
+0
+0
+0
+[2, 3, 10, 18446744073709551615]
+
++++ faber
+# =============================================================================
+# modulus<u64> — Unsigned 64-bit modular-word arithmetic and bit-pattern edges.
+# =============================================================================
+#
+# What this teaches:
+#   • Modular word contract — `modulus<u64>` wraps on overflow; demonstrates max + 1, zero - 1.
+#   • Carrier-mix equality — Conversions and arithmetic results compare by value across carriers.
+#
+# Common mistakes:
+#   • Assuming 64-bit modular words trap on overflow like checked numerus types.
+#
+# See also: numerus, ¬, ⇐, ⇒
+# =============================================================================
+
+# operatores/modular-word-u64 — modulus<u64> edge vectors
+#
+# MODULAR WORD CONTRACT:
+#   modulus<u64> is an unsigned 64-bit modular word. Addition, subtraction,
+#   multiplication, negation, bitwise operations, and shifts use u64 wrapping.
+#   Division and remainder by zero fail.
+
+main {
+    mut wrapping<u64> max ← 18446744073709551615
+    let wrapping<u64> one ← 1
+    mut wrapping<u64> zero ← 0
+    let u64 converted ↤ one
+    let wrapping<u64> ring1 ← max + one
+    print ring1
+    let wrapping<u64> ring2 ← zero - one
+    print ring2
+    let wrapping<u64> ring3 ← max * 2
+    print ring3
+    let wrapping<u64> ring4 ← -one
+    print ring4
+    let wrapping<u64> ring5 ← ¬ zero
+    print ring5
+    let wrapping<u64> ring6 ← one ⇐ 64
+    print ring6
+    print max ⇒ 64
+    print max ≻ zero
+
+    # Carrier-mix equality: conversions and arithmetic results compare by
+    # value against literals (review regression).
+    let wrapping<u64> uno ↤ 1
+    print one ≡ uno
+    print one ≡ one + 0
+    max ↑
+    zero ↓
+    print max
+    print zero
+    let wrapping<u64> methodSum ← max.added(one)
+    let wrapping<u64> methodShift ← max.shifted_left(64)
+    mut wrapping<u64> methodAcc ← 0
+    methodAcc.add(one)
+    methodAcc.shift_left(64)
+    print converted
+    print methodSum
+    print methodShift
+    print methodAcc
+    let list<wrapping<u64>> words ← [one, max]
+    print words.get(1) coalesce 0 ∷ wrapping<u64>
+    mut list<wrapping<u64>> sorted ← [18446744073709551615, 3, 10, 2]
+    sorted.sort()
+    print sorted
+}

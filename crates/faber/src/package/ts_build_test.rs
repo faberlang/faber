@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::package::test_support::stdout_section;
 use radix::module::driver::Config;
 
 #[test]
@@ -238,11 +239,11 @@ fn a_project_recipe_override_changes_only_its_key() {
 // corpus packages through that whole route with the real tools — not the
 // emit-only fast path and not a tool-missing early exit.
 
-/// Path of one `corpus-product` package, e.g. `contract-import`.
+/// Path of one `corpus/product` package, e.g. `contract-import`.
 fn corpus_product(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product")
+        .join("corpus/product")
         .join(name)
 }
 
@@ -275,15 +276,14 @@ fn the_four_contract_forms_build_and_run_on_ts() {
     // The four import contract shapes (`import from "./shapes"` plain,
     // contract alias, privata alias, wildcard) each build through the
     // package route and run to their golden stdout.
-    for (name, golden) in [
-        ("contract-import", "contract-import.expected"),
-        ("contract-import-alias", "contract-import.expected"),
-        ("alias-contract-import", "alias-contract-import.expected"),
-        ("contract-import-wildcard", "contract-import.expected"),
+    for name in [
+        "contract-import",
+        "contract-import-alias",
+        "alias-contract-import",
+        "contract-import-wildcard",
     ] {
         let stdout = build_and_run_corpus_product(name);
-        let expected =
-            fs::read_to_string(corpus_product(name).join(golden)).expect("golden stdout");
+        let expected = stdout_section(&corpus_product(name).join("main.fab"));
         assert_eq!(stdout, expected, "{name} stdout");
     }
 }
@@ -295,8 +295,7 @@ fn hindi_combining_mark_identifiers_build_and_run_on_ts() {
     // them with the real `tsc`, and run with the real `node` to the
     // package's golden stdout.
     let stdout = build_and_run_corpus_product("reader-locale/hi");
-    let expected = fs::read_to_string(corpus_product("reader-locale/hi").join("src/main.expected"))
-        .expect("golden stdout");
+    let expected = stdout_section(&corpus_product("reader-locale/hi").join("src/main.fab"));
     assert_eq!(stdout, expected);
 }
 
@@ -315,7 +314,6 @@ fn regio_default_module_binding_builds_and_runs_on_ts() {
     // declared `module geometry` name, not the path segment; the built
     // program runs to its golden stdout.
     let stdout = build_and_run_corpus_product("regio");
-    let expected =
-        fs::read_to_string(corpus_product("regio").join("regio.expected")).expect("golden stdout");
+    let expected = stdout_section(&corpus_product("regio").join("regio.fab"));
     assert_eq!(stdout, expected);
 }

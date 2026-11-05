@@ -36,7 +36,12 @@ fn llvm_host_failable_mut_state_matches_runner() {
     ] {
         fs::write(package.join(name), text).expect("write fixture");
     }
-    let expected = include_bytes!("fixtures/failable-mut-state/stdout.expected").as_slice();
+    let expected = radix::module::driver::stream_section_text(
+        include_str!("fixtures/failable-mut-state/main.fab"),
+        radix::module::driver::SectionStream::Stdout,
+    )
+    .expect("the entry carries a +++ stdout section")
+    .into_bytes();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["run", "--device", "reference"])

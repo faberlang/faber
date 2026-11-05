@@ -1,0 +1,58 @@
++++ toml
+term = "futura"
+explains = ["futura"]
+kind = "annotation"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipiet_stmt", "figendum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+category = "async"
+canonical = true
+summary = "Compatibility annotation for asynchronous posture."
+syntax = "@ futura"
+related = ["cursor", "figendum", "tacebit"]
+locale = "en"
+
++++ text stdout
+42
+
++++ faber
+# =============================================================================
+# futura — Compatibility annotation for asynchronous posture
+# =============================================================================
+#
+# What this teaches:
+#   • Preferred async posture — write `fiet` for a finite async function.
+#   • Compatibility annotation — `@ futura` remains accepted and preserved as
+#     the legacy spelling for async posture.
+#   • Related keywords: cursor, figendum, tacebit
+#
+# Common mistakes:
+#   • Calling an async function and forgetting to consume the promissum with
+#     `figendum`, `variandum`, `reddet`, or `tacebit`.
+#
+# See also: cursor, figendum, tacebit
+# =============================================================================
+
+# @ futura — compatibility async function annotation
+#
+# @ futura
+# functio nomen(…) → typus { … }
+#
+# GRAMMAR:
+#   annotatedFunc :← '@' 'futura' funcDecl
+#   callablePosture :← 'fiet'
+#
+# EXPECTED OUTPUT:
+#   none — Rust async runtime whitelist (compile-only in harness)
+#
+# BACKEND:
+#   Rust async runtime not linked in exempla harness (whitelist: futura/futura.fab).
+
+@ future { }
+fn responde() → int {
+    return 42
+}
+
+async_main {
+    # figendum awaits the promissum and binds the resolved value
+    await_const int responsum ← responde()
+    print responsum
+}

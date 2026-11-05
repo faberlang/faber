@@ -62,7 +62,10 @@ pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
 /// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
-pub use frontmatter::{FrontmatterError, SplitFrontmatter, split_frontmatter};
+pub use frontmatter::{
+    BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SplitFrontmatter,
+    StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
+};
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "runner")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
@@ -71,7 +74,10 @@ pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
 pub use session::{Config, DeviceMode, LocalePackLoader, Session, SessionMemos, WarnPolicy};
-pub use source::{PeeledSource, SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
+pub use source::{
+    PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, section_warning_diagnostics,
+    source_load_diagnostic,
+};
 /// Caller-resolved target binding contracts implemented in `target_bindings`.
 pub use target_bindings::TargetBindings;
 
@@ -140,6 +146,11 @@ pub struct ModuleImportContract {
     /// the last path segment; the keys of every map above already use it.
     /// Missing paths retain the parser's default binding spelling.
     pub default_import_names: BTreeMap<String, String>,
+    /// Sibling import specifier of a test-section unit's implicit self-import
+    /// (`./<stem>`), set only for the synthesized `+++ faber test` unit of a
+    /// file that also has a program section. Unresolved names in that unit are
+    /// checked against the program module's declarations under this key.
+    pub self_test_import: Option<String>,
 }
 
 /// Analyzed provider-module facts retained for HIR import emission.
@@ -1012,12 +1023,16 @@ fn generate_output(
 /// Require an admitted semantic requirement row for every top-level or method kernel.
 ///
 /// Missing rows fail closed. Conditional extent requirements remain admitted
-/// here because only the launch boundary can evaluate runtime extents.
+/// here because only the launch boundary can evaluate runtime extents. A width
+/// refusal is rendered by name (`` `f64` value at bytes 32..41 ``) rather than
+/// as a bare debug dump, and the first width refusal's span becomes the error's
+/// span so downstream reporting can locate it; the refusal stays per target and
+/// never narrows the width.
 fn reject_kernel_target_requirements(
     analysis: &AnalyzedModule,
     target_name: &str,
     target: Target,
-) -> Result<(), codegen::CodegenError> {
+) -> Result<(), SpannedCodegenError> {
     // Kernel numerics are admitted only when the same typed-HIR snapshot
     // carries a positive per-target requirement row. Unsupported widths and
     // unproved stores stay closed here; conditional extent rows remain
@@ -1050,20 +1065,39 @@ fn reject_kernel_target_requirements(
                         DiagnosticArg::new("issue", "kernel_requirements_missing"),
                         DiagnosticArg::new("target", target_name),
                     ],
-                });
+                }
+                .into());
             };
             if !requirement.admitted {
-                return Err(codegen::CodegenError {
-                    message: format!(
-                        "kernel `{}` is not admitted for {target_name}: {:?}",
-                        analysis.interner.resolve(name),
-                        requirement.failures
-                    ),
+                use semantic::passes::kernel_requirements::KernelRequirementFailure;
+                let mut width_refusals = Vec::new();
+                let mut first_span = None;
+                for failure in &requirement.failures {
+                    if let KernelRequirementFailure::UnsupportedFloatWidth { span, width }
+                    | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } = failure
+                    {
+                        width_refusals
+                            .push(format!("`{}` value at bytes {}..{}", width.faber_marker(), span.start, span.end));
+                        first_span.get_or_insert(*span);
+                    }
+                }
+                let detail = if width_refusals.is_empty() {
+                    format!("{:?}", requirement.failures)
+                } else {
+                    format!("{} (no native lane for that width on this target)", width_refusals.join(", "))
+                };
+                let message = format!(
+                    "kernel `{}` is not admitted for {target_name}: {detail}",
+                    analysis.interner.resolve(name),
+                );
+                return Err(SpannedCodegenError {
+                    message,
                     args: vec![
                         DiagnosticArg::new("issue", "kernel_target_requirements_not_met"),
                         DiagnosticArg::new("target", target_name),
                         DiagnosticArg::new("kernel", analysis.interner.resolve(name)),
                     ],
+                    span: first_span,
                 });
             }
         }
@@ -4273,6 +4307,7 @@ pub fn analyze_source_with_kernel_template_admissions(
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
     let body_byte_offset = peeled.body_byte_offset;
+    let section_warnings = section_warning_diagnostics(name, &peeled.warnings);
     // Reader-locale suggestions wait here until the analysis result is known:
     // an edit-distance guess is shown only where an error sits at its span.
     let mut locale_candidates = Vec::new();
@@ -4288,12 +4323,15 @@ pub fn analyze_source_with_kernel_template_admissions(
         Ok(mut analysis) => {
             push_filtered_locale_suggestions(&mut analysis.diagnostics, locale_candidates);
             adjust_diagnostic_lines_for_body(&mut analysis.diagnostics, source, body_byte_offset);
+            // Section warnings already carry physical lines; append them after the adjustment.
+            analysis.diagnostics.extend(section_warnings);
             Ok(analysis)
         }
         Err(mut diagnostics) => {
             push_filtered_locale_suggestions(&mut diagnostics, locale_candidates);
             note_other_locale_reading(session, name, &peeled, &mut diagnostics);
             adjust_diagnostic_lines_for_body(&mut diagnostics, source, body_byte_offset);
+            diagnostics.extend(section_warnings);
             Err(diagnostics)
         }
     }
@@ -4488,6 +4526,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         namespace_seams,
         namespace_declarations,
         default_import_names: _,
+        self_test_import,
     } = contract;
     let insere = insere::resolve_insere_files(&program, &interner, name);
     // Read the file's display words before the pack moves into the analysis.
@@ -4510,6 +4549,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         diagnostics: &mut diagnostics,
         insere_files: insere.files,
         lex_pack,
+        self_test_import,
     }) else {
         return Err(diagnostics);
     };
@@ -5031,6 +5071,9 @@ struct SemanticAnalysisInput<'a> {
     /// Used for type-spelling registration and HIR lowering so they match the
     /// input locale, not the output locale.
     lex_pack: Option<LocalePack>,
+    /// Sibling import specifier of a test-section unit's implicit self-import;
+    /// `None` for every other unit. See [`ModuleImportContract::self_test_import`].
+    self_test_import: Option<String>,
 }
 
 /// Run shared semantic passes using this source's import, locale, and embed facts.
@@ -5052,6 +5095,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
         diagnostics,
         insere_files,
         lex_pack,
+        self_test_import,
     } = input;
 
     // Shared analysis without Rust-only borrow. `target` is still recorded so
@@ -5075,6 +5119,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     // same seam the check service and the AIR advisory report use.
     pass_config.infer_kernel_helpers = session.config.device_mode == DeviceMode::Eligible;
     pass_config.insere_files = insere_files;
+    pass_config.self_test_import = self_test_import;
     pass_config.source_text = Some(std::sync::Arc::from(body));
     let semantic_result = semantic::analyze_with_cli(program, &pass_config, interner, cli_program);
 

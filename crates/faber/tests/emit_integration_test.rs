@@ -46,11 +46,11 @@ fn corpus_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
 }
 
-/// Radix-authored reader-locale sample package under `corpus-product/`.
+/// Radix-authored reader-locale sample package under `corpus/product/`.
 fn reader_locale_example_root(locale: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale")
+        .join("corpus/product/reader-locale")
         .join(locale)
 }
 
@@ -127,7 +127,7 @@ entry = "main.fab"
 #[cfg(feature = "mir-wgsl")]
 #[test]
 fn emit_wgsl_text_on_single_fab_file_succeeds() {
-    let kernel = corpus_root().join("vector/kernel.fab");
+    let kernel = corpus_root().join("reference/kernel/vector/kernel.fab");
     let (stdout, stderr, ok) = run_faber_emit(&[
         "emit",
         "-t",
@@ -184,7 +184,7 @@ const LA_FRONTMATTER_HADAMARD: &str = "+++\nlocale = \"la\"\n+++\n\n@ nucleum\n@
 #[cfg(feature = "mir-llvm")]
 #[test]
 fn emit_llvm_text_on_single_fab_file_succeeds() {
-    let source = corpus_root().join("incipit/salve-munde.fab");
+    let source = corpus_root().join("reference/keyword/incipit/salve-munde.fab");
     let (stdout, stderr, ok) = run_faber_emit(&[
         "emit",
         "-t",
@@ -268,7 +268,7 @@ fn emit_wgsl_text_single_file_reads_frontmatter_locale() {
 #[cfg(feature = "mir-wgsl")]
 #[test]
 fn emit_reflection_prints_wgsl_sidecar_json() {
-    let kernel = corpus_root().join("vector/kernel.fab");
+    let kernel = corpus_root().join("reference/kernel/vector/kernel.fab");
     let (stdout, stderr, ok) = run_faber_emit(&[
         "emit",
         "--reflection",
@@ -671,7 +671,7 @@ fn emit_faber_target_localizes_reader_locale() {
 fn tensor_fragment_package_emit_failures_name_their_issue() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/tensor-fragment/tiny-linear");
+        .join("corpus/product/tensor-fragment/tiny-linear");
     let package = package.to_str().expect("package path");
 
     for target in ["go", "ts", "sexp"] {

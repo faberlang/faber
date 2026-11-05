@@ -1,0 +1,88 @@
++++ toml
+term = "conversio-fallibilis"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "alternate_exit_clause", "redde_stmt", "fac_stmt", "cape_clause", "iace_stmt", "adfirma_stmt", "conversio_expr", "inline_default", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "equality", "equality_tail", "expression", "literal"]
+category = "conversion"
+canonical = true
+summary = "Three recovery postures for fallible conversio: inline ⊥ default, ⇥ propagation, and fac/cape."
+syntax = "<expression> ↦ <type> | functio … → T ⇥ E | fac { … } cape err { … }"
+related = ["↦", "⇥", "⊥", "fac", "cape", "iace"]
+locale = "en"
+
++++ text stdout
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00Z
+
++++ faber
+# =============================================================================
+# conversio-fallibilis — Three recovery postures for fallible conversio: inline ⊥ default, ⇥ propagation, and fac/cape.
+# =============================================================================
+#
+# What this teaches:
+#   • Recovery postures — three strategies for handling conversion failure: inline `⊥` default, `⇥` propagation to callers, and `fac { … } cape err { … }` error absorption.
+#   • Type signatures — how `→ T ⇥ textus` propagates conversion error as a typed channel.
+#
+# Common mistakes:
+#   • Mixing propagation and inline recovery — bare `↦` without `⊥` inside a `→ T ⇥ textus` function still propagates errors rather than handling them locally.
+#
+# See also: ↦, ⇥, ⊥, fac, cape, iace
+# =============================================================================
+
+# conversio fallibilis — inline ⊥ default, ⇥ propagation, and fac/cape recovery
+#
+# Posture 1: `expr ↦ T ⊥ recovery` handles failure at the site.
+# Posture 2: bare `↦` inside `→ T ⇥ textus` propagates to callers.
+# Posture 3: `fac { … }` with `cape err { … }` absorbs propagated conversio failure.
+#
+# BACKEND:
+#   Rust lowers all three postures (inline `⊥`, propagation, `fac`/`cape`).
+#   Go/TS remain diagnostic-only until their failable stacks mature.
+
+# Why: this function is itself the `⊥` default below, so it cannot default
+# itself; epoch seconds 0 cannot fail to convert, so it needs no handler.
+fn epochZero() → instant {
+    return 0 ↦ instant
+}
+
+fn parseInstans(value v) → instant ⇥ string {
+    return v ↦ instant
+}
+
+fn inlineRecovery(value v) → instant {
+    return v ↦ instant ⊥ epochZero()
+}
+
+fn tutum(value v) → instant {
+    do {
+        return parseInstans(v)
+    }
+    catch err {
+        warn err
+        return epochZero()
+    }
+}
+
+fn tutumDirect(value v) → instant {
+    do {
+        return v ↦ instant
+    }
+    catch err {
+        warn err
+        return epochZero()
+    }
+}
+
+main {
+    let value good ← "1979-05-27T07:32:00Z"
+    let value bad ← "not-a-datetime"
+    assert inlineRecovery(good) ≡ (good ↦ instant)
+    assert inlineRecovery(bad) ≡ epochZero()
+    assert tutum(good) ≡ (good ↦ instant)
+    assert tutum(bad) ≡ epochZero()
+    assert tutumDirect(good) ≡ (good ↦ instant)
+    assert tutumDirect(bad) ≡ epochZero()
+    print inlineRecovery(good) ↦ string
+    print tutum(good) ↦ string
+    print tutumDirect(good) ↦ string
+}

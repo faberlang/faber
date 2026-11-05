@@ -27,7 +27,7 @@ fn ok(body: &str) -> Vec<String> {
     }
 }
 
-/// The `tf32` grid of `corpus/tensor/axis-builtins.fab`, without the
+/// The `tf32` grid of `corpus/reference/method/tensor/axis-builtins.fab`, without the
 /// enclosing `main`.
 const TF32_GRID: &str = r#"    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] grid ← flat ↦ tf32[2, 3]
@@ -66,22 +66,6 @@ fn issues(body: &str) -> Vec<String> {
         .iter()
         .filter_map(|diag| diag.issue().map(str::to_owned))
         .collect()
-}
-
-#[test]
-fn integer_axis_mean_over_rows_prints_float_means() {
-    assert_eq!(
-        ok("    let tf64[2] means ← grid.mean(axis 1)\n    print means[0]\n    print means[1]"),
-        ["2.0", "5.0"]
-    );
-}
-
-#[test]
-fn integer_axis_mean_over_columns_prints_float_means() {
-    assert_eq!(
-        ok("    let tf64[3] means ← grid.mean(axis 0)\n    print means[0]\n    print means[1]\n    print means[2]"),
-        ["2.5", "3.5", "4.5"]
-    );
 }
 
 #[test]

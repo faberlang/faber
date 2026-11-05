@@ -1,0 +1,810 @@
++++
+locale = "en"
++++
+import from "./q1d_host_fields" q1d_fields
+
+@ public
+class HostProblem {
+    let list<f64> face_x
+    let list<f64> face_area
+    let list<f64> cell_volume
+    let list<f64> cell_center
+    let f64 gamma
+    let f64 gas_constant
+    let f64 stagnation_pressure
+    let f64 stagnation_temperature
+    let f64 ambient_pressure
+    let f64 initial_pressure
+    let f64 initial_temperature
+    let f64 initial_velocity
+    let f64 cfl
+    let f64 horizon_s
+    let f64 diagnostic_interval_s
+    let string stop_policy
+    let bool steady_criterion_present
+    let f64 residual_ratio_max
+    let f64 observable_change_max
+    let f64 window_flow_times
+    let f64 endpoint_average_flow_times
+    let int max_steps
+    let int max_retries
+    let int reconstruction_order
+}
+
+@ public
+class HostBudget {
+    mut list<f64> dt
+    mut list<int> retry_count
+    mut list<f64> time_start
+    mut list<f64> time_end
+    mut list<f64> mass_storage
+    mut list<f64> mass_boundary_stage0
+    mut list<f64> mass_boundary_stage1
+    mut list<f64> mass_defect
+    mut list<f64> mass_absolute_boundary_stage0
+    mut list<f64> mass_absolute_boundary_stage1
+    mut list<f64> mass_normalization_floor
+    mut list<f64> mass_normalized_abs_defect
+    mut list<f64> momentum_storage
+    mut list<f64> momentum_boundary_stage0
+    mut list<f64> momentum_boundary_stage1
+    mut list<f64> momentum_source_stage0
+    mut list<f64> momentum_source_stage1
+    mut list<f64> momentum_defect
+    mut list<f64> energy_storage
+    mut list<f64> energy_boundary_stage0
+    mut list<f64> energy_boundary_stage1
+    mut list<f64> energy_defect
+    mut list<f64> energy_absolute_boundary_stage0
+    mut list<f64> energy_absolute_boundary_stage1
+    mut list<f64> energy_normalization_floor
+    mut list<f64> energy_normalized_abs_defect
+}
+
+@ public
+class HostDiagnostics {
+    mut list<f64> time
+    mut list<f64> residual
+    mut list<f64> exit_mass_flow
+    mut list<f64> exit_thrust
+}
+
+@ public
+class HostStepBudget {
+    let f64 dt
+    let f64 mass_storage
+    let f64 mass_boundary_stage0
+    let f64 mass_boundary_stage1
+    let f64 mass_defect
+    let f64 mass_absolute_boundary_stage0
+    let f64 mass_absolute_boundary_stage1
+    let f64 mass_normalization_floor
+    let f64 mass_normalized_abs_defect
+    let f64 momentum_storage
+    let f64 momentum_boundary_stage0
+    let f64 momentum_boundary_stage1
+    let f64 momentum_source_stage0
+    let f64 momentum_source_stage1
+    let f64 momentum_defect
+    let f64 energy_storage
+    let f64 energy_boundary_stage0
+    let f64 energy_boundary_stage1
+    let f64 energy_defect
+    let f64 energy_absolute_boundary_stage0
+    let f64 energy_absolute_boundary_stage1
+    let f64 energy_normalization_floor
+    let f64 energy_normalized_abs_defect
+}
+
+@ public
+class HostStepResult {
+    let bool accepted
+    let string issue
+    let f64 dt
+    let f64 time_advance_s
+    let int retries
+    let int rejected_attempts
+    let list<f64> rho
+    let list<f64> momentum_x
+    let list<f64> total_energy
+    let q1d_fields.HostResidual rhs_stage0
+    let q1d_fields.HostResidual rhs_stage1
+    let q1d_fields.HostResidual rhs_endpoint
+    let HostStepBudget budget
+}
+
+@ public
+class HostSolution {
+    mut bool valid
+    mut string issue
+    mut string termination
+    mut string classification
+    mut f64 time_s
+    mut int accepted_steps
+    mut int rejected_attempts
+    mut f64 flow_through_time_s
+    mut f64 residual_initial
+    mut f64 residual_final
+    mut f64 residual_ratio
+    mut string residual_ratio_status
+    mut bool steady_window_assessed
+    mut f64 steady_window_start_s
+    mut f64 steady_window_end_s
+    mut f64 mass_flow_relative_change
+    mut f64 thrust_relative_change
+    mut list<f64> rho
+    mut list<f64> momentum_x
+    mut list<f64> total_energy
+    mut HostBudget budgets
+    mut HostDiagnostics diagnostics
+}
+
+class StepTrial {
+    let bool valid
+    let string issue
+    let list<f64> rho
+    let list<f64> momentum
+    let list<f64> energy
+    let q1d_fields.HostResidual stage_rhs
+    let q1d_fields.HostResidual endpoint_rhs
+}
+
+@ public
+class ResidualRatio {
+    let f64 value
+    let string status
+}
+
+@ public
+class SteadyAssessment {
+    let bool assessed
+    let bool passed
+    let f64 ratio
+    let string ratio_status
+    let f64 mass_change
+    let f64 thrust_change
+    let f64 window_start
+    let f64 window_end
+}
+
+fn finite_f64(f64 value) → bool {
+    let f64 limit ← 1.7976931348623157e308
+    return value ≤ limit and value ≥ -limit
+}
+
+fn require_finite_f64(f64 value, string issue) → void ⇥ string {
+    require finite_f64(value) throw issue
+}
+
+fn require_positive_f64(f64 value, string finite_issue, string positive_issue) → void ⇥ string {
+    require_finite_f64(value, finite_issue)
+    require value ≻ 0.0 throw positive_issue
+}
+
+fn empty_budget() → HostBudget {
+    return HostBudget { dt = empty, retry_count = empty, time_start = empty, time_end = empty, mass_storage = empty, mass_boundary_stage0 = empty, mass_boundary_stage1 = empty, mass_defect = empty, mass_absolute_boundary_stage0 = empty, mass_absolute_boundary_stage1 = empty, mass_normalization_floor = empty, mass_normalized_abs_defect = empty, momentum_storage = empty, momentum_boundary_stage0 = empty, momentum_boundary_stage1 = empty, momentum_source_stage0 = empty, momentum_source_stage1 = empty, momentum_defect = empty, energy_storage = empty, energy_boundary_stage0 = empty, energy_boundary_stage1 = empty, energy_defect = empty, energy_absolute_boundary_stage0 = empty, energy_absolute_boundary_stage1 = empty, energy_normalization_floor = empty, energy_normalized_abs_defect = empty }
+}
+
+fn empty_diagnostics() → HostDiagnostics {
+    return HostDiagnostics { time = empty, residual = empty, exit_mass_flow = empty, exit_thrust = empty }
+}
+
+fn empty_solution() → HostSolution {
+    return HostSolution { valid = false, issue = "", termination = "not_started", classification = "not_assessed", time_s = 0.0, accepted_steps = 0, rejected_attempts = 0, flow_through_time_s = 0.0, residual_initial = 0.0, residual_final = 0.0, residual_ratio = 0.0, residual_ratio_status = "not_assessed", steady_window_assessed = false, steady_window_start_s = 0.0, steady_window_end_s = 0.0, mass_flow_relative_change = 0.0, thrust_relative_change = 0.0, rho = empty, momentum_x = empty, total_energy = empty, budgets = empty_budget(), diagnostics = empty_diagnostics() }
+}
+
+fn empty_residual(string issue) → q1d_fields.HostResidual {
+    return q1d_fields.HostResidual { valid = false, issue = issue, rho_rhs = empty, momentum_rhs = empty, energy_rhs = empty, max_radius = 0.0, left_mass_outward = 0.0, right_mass_outward = 0.0, left_momentum_outward = 0.0, right_momentum_outward = 0.0, left_energy_outward = 0.0, right_energy_outward = 0.0, momentum_source = 0.0 }
+}
+
+fn failed_trial(string issue, q1d_fields.HostResidual stage_rhs) → StepTrial {
+    return StepTrial { valid = false, issue = issue, rho = empty, momentum = empty, energy = empty, stage_rhs = stage_rhs, endpoint_rhs = empty_residual(issue) }
+}
+
+fn invalid_solution(string issue, string termination) → HostSolution {
+    mut HostSolution result ← empty_solution()
+    result.valid ← false
+    result.issue ← issue
+    result.termination ← termination
+    result.classification ← "not_converged"
+    return result
+}
+
+fn validate_problem(HostProblem problem) → void ⇥ string {
+    let int cells ← problem.cell_volume.length()
+    require cells ≻ 0 throw "q1d_host.empty_mesh"
+    if problem.face_x.length() ≢ cells + 1 or problem.face_area.length() ≢ cells + 1 or problem.cell_center.length() ≢ cells {
+        throw "q1d_host.geometry_length_mismatch"
+    }
+    require_positive_f64(problem.gamma - 1.0, "q1d_host.nonfinite_gamma", "q1d_host.invalid_gamma")
+    require_positive_f64(problem.gas_constant, "q1d_host.nonfinite_gas_constant", "q1d_host.nonpositive_gas_constant")
+    require_positive_f64(problem.stagnation_pressure, "q1d_host.nonfinite_p0", "q1d_host.nonpositive_p0")
+    require_positive_f64(problem.stagnation_temperature, "q1d_host.nonfinite_T0", "q1d_host.nonpositive_T0")
+    require_positive_f64(problem.ambient_pressure, "q1d_host.nonfinite_ambient_pressure", "q1d_host.nonpositive_ambient_pressure")
+    require_positive_f64(problem.initial_pressure, "q1d_host.nonfinite_initial_pressure", "q1d_host.nonpositive_initial_pressure")
+    require_positive_f64(problem.initial_temperature, "q1d_host.nonfinite_initial_temperature", "q1d_host.nonpositive_initial_temperature")
+    require_finite_f64(problem.initial_velocity, "q1d_host.nonfinite_initial_velocity")
+    require_positive_f64(problem.cfl, "q1d_host.nonfinite_cfl", "q1d_host.nonpositive_cfl")
+    require problem.cfl ≤ 0.3 throw "q1d_host.cfl_exceeds_0_3"
+    require_positive_f64(problem.horizon_s, "q1d_host.nonfinite_horizon", "q1d_host.nonpositive_horizon")
+    require_positive_f64(problem.diagnostic_interval_s, "q1d_host.nonfinite_diagnostic_interval", "q1d_host.nonpositive_diagnostic_interval")
+    if problem.max_steps ≺ 1 {
+        throw "q1d_host.max_steps_must_be_positive"
+    }
+    if problem.max_retries ≺ 0 or problem.max_retries ≻ 8 {
+        throw "q1d_host.max_retries_out_of_range"
+    }
+    if problem.reconstruction_order ≢ 0 and problem.reconstruction_order ≢ 1 {
+        throw "q1d_host.unsupported_reconstruction_order"
+    }
+    if problem.stop_policy ≢ "steady_or_horizon" and problem.stop_policy ≢ "horizon_only" {
+        throw "q1d_host.unsupported_stop_policy"
+    }
+    if problem.stop_policy ≡ "steady_or_horizon" {
+        require problem.steady_criterion_present throw "q1d_host.steady_criterion_required"
+        require_finite_f64(problem.residual_ratio_max, "q1d_host.nonfinite_residual_limit")
+        require_finite_f64(problem.observable_change_max, "q1d_host.nonfinite_observable_limit")
+        require_finite_f64(problem.window_flow_times, "q1d_host.nonfinite_steady_window")
+        require_finite_f64(problem.endpoint_average_flow_times, "q1d_host.nonfinite_endpoint_window")
+        if problem.residual_ratio_max ≢ 1e-4 or problem.observable_change_max ≢ 1e-3 or problem.window_flow_times ≢ 5.0 or problem.endpoint_average_flow_times ≢ 0.1 {
+            throw "q1d_host.steady_criterion_differs_from_contract"
+        }
+    }
+    else {
+        require not problem.steady_criterion_present throw "q1d_host.horizon_only_has_steady_criterion"
+        if problem.residual_ratio_max ≢ 0.0 or problem.observable_change_max ≢ 0.0 or problem.window_flow_times ≢ 0.0 or problem.endpoint_average_flow_times ≢ 0.0 {
+            throw "q1d_host.horizon_only_criterion_values_must_be_zero"
+        }
+    }
+    for range 0 ‥ problem.face_x.length() let face {
+        require_finite_f64(problem.face_x[face], "q1d_host.nonfinite_face_x")
+        require_positive_f64(problem.face_area[face], "q1d_host.nonfinite_face_area", "q1d_host.nonpositive_face_area")
+        if face ≻ 0 and problem.face_x[face] ≤ problem.face_x[face - 1] {
+            throw "q1d_host.face_x_not_increasing"
+        }
+    }
+    for range 0 ‥ cells let cell {
+        require_positive_f64(problem.cell_volume[cell], "q1d_host.nonfinite_volume", "q1d_host.nonpositive_volume")
+        require_finite_f64(problem.cell_center[cell], "q1d_host.nonfinite_center")
+        if problem.cell_center[cell] ≺ problem.face_x[cell] or problem.cell_center[cell] ≻ problem.face_x[cell + 1] {
+            throw "q1d_host.center_outside_face_interval"
+        }
+        if cell ≻ 0 and problem.cell_center[cell] ≤ problem.cell_center[cell - 1] {
+            throw "q1d_host.centers_not_increasing"
+        }
+    }
+    return
+}
+
+fn state_is_admissible(list<f64> rho, list<f64> momentum, list<f64> energy, f64 gamma) → bool {
+    if rho.length() ≡ 0 or momentum.length() ≢ rho.length() or energy.length() ≢ rho.length() then return false
+    for range 0 ‥ rho.length() let cell {
+        let f64 density ← rho[cell]
+        let f64 axial_momentum ← momentum[cell]
+        let f64 total_energy ← energy[cell]
+        if not finite_f64(density) or not finite_f64(axial_momentum) or not finite_f64(total_energy) or density ≤ 0.0 then return false
+        let f64 internal ← total_energy - 0.5 * axial_momentum * axial_momentum / density
+        if not finite_f64(internal) or internal ≤ 0.0 then return false
+        let f64 pressure ← (gamma - 1.0) * internal
+        if not finite_f64(pressure) or pressure ≤ 0.0 then return false
+    }
+    return true
+}
+
+fn volume_integral(list<f64> values, list<f64> volumes) → f64 {
+    mut f64 total ← 0.0
+    for range 0 ‥ values.length() let cell {
+        total ← total + volumes[cell] * values[cell]
+    }
+    return total
+}
+
+fn normalized_residual(q1d_fields.HostResidual rhs, list<f64> volumes, f64 tau, f64 total_volume, f64 rho0, f64 velocity_scale, f64 p0) → f64 {
+    mut f64 weighted ← 0.0
+    for range 0 ‥ volumes.length() let cell {
+        let f64 mass_term ← rhs.rho_rhs[cell].abs() / rho0
+        let f64 momentum_term ← rhs.momentum_rhs[cell].abs() / (rho0 * velocity_scale)
+        let f64 energy_term ← rhs.energy_rhs[cell].abs() / p0
+        weighted ← weighted + volumes[cell] * 0.25 * (mass_term + momentum_term + energy_term)
+    }
+    return tau * weighted / total_volume
+}
+
+@ public
+fn ratio_of_residuals(f64 initial, f64 current) → ResidualRatio {
+    if not finite_f64(initial) or not finite_f64(current) or initial ≺ 0.0 or current ≺ 0.0 then return ResidualRatio { value = 0.0, status = "invalid_residual" }
+    if initial ≡ 0.0 {
+        if current ≡ 0.0 then return ResidualRatio { value = 0.0, status = "finite" }
+        return ResidualRatio { value = 0.0, status = "undefined_initial_residual" }
+    }
+    let f64 ratio ← current / initial
+    if not finite_f64(ratio) then return ResidualRatio { value = 0.0, status = "overflow" }
+    return ResidualRatio { value = ratio, status = "finite" }
+}
+
+fn minimum_f64(f64 left, f64 right) → f64 {
+    if left ≺ right then return left
+    return right
+}
+
+fn maximum_f64(f64 left, f64 right) → f64 {
+    if left ≻ right then return left
+    return right
+}
+
+fn minimum_face_area(HostProblem problem) → f64 {
+    mut f64 area ← problem.face_area[0]
+    for range 1 ‥ problem.face_area.length() let face {
+        if problem.face_area[face] ≺ area {
+            area ← problem.face_area[face]
+        }
+    }
+    return area
+}
+
+fn choked_mass_flow(HostProblem problem, f64 throat_area) → f64 {
+    let f64 exponent ← (problem.gamma + 1.0) / (2.0 * (problem.gamma - 1.0))
+    let f64 factor ← (2.0 / (problem.gamma + 1.0)).power(exponent)
+    return problem.stagnation_pressure * throat_area * (problem.gamma / (problem.gas_constant * problem.stagnation_temperature)).sqrt() * factor
+}
+
+fn interpolated_value(list<f64> times, list<f64> values, f64 target) → f64 {
+    let int last ← times.length() - 1
+    if target ≤ times[0] then return values[0]
+    if target ≥ times[last] then return values[last]
+    for range 0 ‥ last let index {
+        if target ≤ times[index + 1] {
+            let f64 span ← times[index + 1] - times[index]
+            let f64 fraction ← (target - times[index]) / span
+            return values[index] + fraction * (values[index + 1] - values[index])
+        }
+    }
+    return values[last]
+}
+
+fn weighted_mean(list<f64> times, list<f64> values, f64 start, f64 end) → f64 {
+    mut f64 integral ← 0.0
+    let int segments ← times.length() - 1
+    for range 0 ‥ segments let index {
+        let f64 left ← maximum_f64(start, times[index])
+        let f64 right ← minimum_f64(end, times[index + 1])
+        if right ≻ left {
+            let f64 left_value ← interpolated_value(times, values, left)
+            let f64 right_value ← interpolated_value(times, values, right)
+            integral ← integral + 0.5 * (left_value + right_value) * (right - left)
+        }
+    }
+    return integral / (end - start)
+}
+
+fn unavailable_assessment(string status) → SteadyAssessment {
+    return SteadyAssessment { assessed = false, passed = false, ratio = 0.0, ratio_status = status, mass_change = 0.0, thrust_change = 0.0, window_start = 0.0, window_end = 0.0 }
+}
+
+fn valid_steady_samples(list<f64> times, list<f64> residuals, list<f64> mass_flow, list<f64> thrust, f64 time) → bool {
+    let int count ← times.length()
+    if count ≺ 2 or residuals.length() ≢ count or mass_flow.length() ≢ count or thrust.length() ≢ count or not finite_f64(time) then return false
+    if not finite_f64(times[0]) or times[0] ≺ 0.0 or times[0] ≻ time then return false
+    if not finite_f64(times[count - 1]) or times[count - 1] ≢ time then return false
+    for range 0 ‥ count let index {
+        if not finite_f64(times[index]) or not finite_f64(residuals[index]) or not finite_f64(mass_flow[index]) or not finite_f64(thrust[index]) or residuals[index] ≺ 0.0 then return false
+        if index ≻ 0 and times[index] ≤ times[index - 1] then return false
+    }
+    return true
+}
+
+@ public
+fn assess_steady(list<f64> times, list<f64> residuals, list<f64> mass_flow, list<f64> thrust, f64 tau, f64 time, f64 residual_initial, f64 mdot_scale, f64 thrust_scale, f64 residual_limit, f64 observable_limit, f64 window_tau, f64 endpoint_tau) → SteadyAssessment {
+    if not valid_steady_samples(times, residuals, mass_flow, thrust, time) then return unavailable_assessment("invalid_samples")
+    if not finite_f64(residual_initial) or residual_initial ≺ 0.0 or not finite_f64(tau) or tau ≤ 0.0 or not finite_f64(mdot_scale) or mdot_scale ≤ 0.0 or not finite_f64(thrust_scale) or thrust_scale ≤ 0.0 or not finite_f64(residual_limit) or residual_limit ≤ 0.0 or not finite_f64(observable_limit) or observable_limit ≤ 0.0 or not finite_f64(window_tau) or window_tau ≤ 0.0 or not finite_f64(endpoint_tau) or endpoint_tau ≤ 0.0 or endpoint_tau ≻ window_tau then return unavailable_assessment("invalid_parameters")
+    let f64 window ← window_tau * tau
+    let f64 endpoint ← endpoint_tau * tau
+    if not finite_f64(window) or not finite_f64(endpoint) then return unavailable_assessment("invalid_parameters")
+    if time ≺ window then return unavailable_assessment("not_assessed")
+    let f64 start ← time - window
+    let f64 first_end ← start + endpoint
+    let f64 last_start ← time - endpoint
+    if start ≺ times[0] or time ≻ times[times.length() - 1] then return unavailable_assessment("insufficient_window_samples")
+    let f64 mass_first ← weighted_mean(times, mass_flow, start, first_end)
+    let f64 mass_last ← weighted_mean(times, mass_flow, last_start, time)
+    let f64 thrust_first ← weighted_mean(times, thrust, start, first_end)
+    let f64 thrust_last ← weighted_mean(times, thrust, last_start, time)
+    if not finite_f64(mass_first) or not finite_f64(mass_last) or not finite_f64(thrust_first) or not finite_f64(thrust_last) then return unavailable_assessment("overflow")
+    let ResidualRatio ratio ← ratio_of_residuals(residual_initial, residuals[residuals.length() - 1])
+    let f64 mass_denominator ← maximum_f64(maximum_f64(mass_first.abs(), mass_last.abs()), 1e-12 * mdot_scale)
+    let f64 thrust_denominator ← maximum_f64(maximum_f64(thrust_first.abs(), thrust_last.abs()), 1e-12 * thrust_scale)
+    let f64 mass_change ← (mass_last - mass_first).abs() / mass_denominator
+    let f64 thrust_change ← (thrust_last - thrust_first).abs() / thrust_denominator
+    if not finite_f64(mass_change) or not finite_f64(thrust_change) then return unavailable_assessment("overflow")
+    let bool passed ← ratio.status ≡ "finite" and ratio.value ≤ residual_limit and mass_change ≤ observable_limit and thrust_change ≤ observable_limit
+    return SteadyAssessment { assessed = true, passed = passed, ratio = ratio.value, ratio_status = ratio.status, mass_change = mass_change, thrust_change = thrust_change, window_start = start, window_end = time }
+}
+
+fn trial_step(HostProblem problem, list<f64> rho, list<f64> momentum, list<f64> energy, q1d_fields.HostResidual rhs0, f64 dt) → StepTrial {
+    mut list<f64> stage_rho ← empty
+    mut list<f64> stage_momentum ← empty
+    mut list<f64> stage_energy ← empty
+    for range 0 ‥ rho.length() let cell {
+        stage_rho.append(rho[cell] + dt * rhs0.rho_rhs[cell])
+        stage_momentum.append(momentum[cell] + dt * rhs0.momentum_rhs[cell])
+        stage_energy.append(energy[cell] + dt * rhs0.energy_rhs[cell])
+    }
+    if not state_is_admissible(stage_rho, stage_momentum, stage_energy, problem.gamma) then return failed_trial("q1d_host.stage1_inadmissible", empty_residual("stage1_inadmissible"))
+    let q1d_fields.HostResidual rhs1 ← q1d_fields.spatial_residual(stage_rho, stage_momentum, stage_energy, problem.face_x, problem.face_area, problem.cell_volume, problem.cell_center, problem.gamma, problem.stagnation_pressure, problem.stagnation_pressure / (problem.gas_constant * problem.stagnation_temperature), problem.ambient_pressure, problem.reconstruction_order)
+    if not rhs1.valid then return failed_trial(rhs1.issue, rhs1)
+    mut list<f64> candidate_rho ← empty
+    mut list<f64> candidate_momentum ← empty
+    mut list<f64> candidate_energy ← empty
+    for range 0 ‥ rho.length() let cell {
+        let f64 euler_rho ← stage_rho[cell] + dt * rhs1.rho_rhs[cell]
+        let f64 euler_momentum ← stage_momentum[cell] + dt * rhs1.momentum_rhs[cell]
+        let f64 euler_energy ← stage_energy[cell] + dt * rhs1.energy_rhs[cell]
+        candidate_rho.append(0.5 * (rho[cell] + euler_rho))
+        candidate_momentum.append(0.5 * (momentum[cell] + euler_momentum))
+        candidate_energy.append(0.5 * (energy[cell] + euler_energy))
+    }
+    if not state_is_admissible(candidate_rho, candidate_momentum, candidate_energy, problem.gamma) then return failed_trial("q1d_host.stage2_inadmissible", rhs1)
+    let q1d_fields.HostResidual endpoint_rhs ← q1d_fields.spatial_residual(candidate_rho, candidate_momentum, candidate_energy, problem.face_x, problem.face_area, problem.cell_volume, problem.cell_center, problem.gamma, problem.stagnation_pressure, problem.stagnation_pressure / (problem.gas_constant * problem.stagnation_temperature), problem.ambient_pressure, problem.reconstruction_order)
+    if not endpoint_rhs.valid then return failed_trial(endpoint_rhs.issue, rhs1)
+    return StepTrial { valid = true, issue = "", rho = candidate_rho, momentum = candidate_momentum, energy = candidate_energy, stage_rhs = rhs1, endpoint_rhs = endpoint_rhs }
+}
+
+fn empty_step_budget() → HostStepBudget {
+    return HostStepBudget { dt = 0.0, mass_storage = 0.0, mass_boundary_stage0 = 0.0, mass_boundary_stage1 = 0.0, mass_defect = 0.0, mass_absolute_boundary_stage0 = 0.0, mass_absolute_boundary_stage1 = 0.0, mass_normalization_floor = 0.0, mass_normalized_abs_defect = 0.0, momentum_storage = 0.0, momentum_boundary_stage0 = 0.0, momentum_boundary_stage1 = 0.0, momentum_source_stage0 = 0.0, momentum_source_stage1 = 0.0, momentum_defect = 0.0, energy_storage = 0.0, energy_boundary_stage0 = 0.0, energy_boundary_stage1 = 0.0, energy_defect = 0.0, energy_absolute_boundary_stage0 = 0.0, energy_absolute_boundary_stage1 = 0.0, energy_normalization_floor = 0.0, energy_normalized_abs_defect = 0.0 }
+}
+
+fn failed_step(string issue, list<f64> rho, list<f64> momentum, list<f64> energy, q1d_fields.HostResidual rhs0, int retries, int rejected_attempts) → HostStepResult {
+    let q1d_fields.HostResidual empty_rhs ← empty_residual(issue)
+    return HostStepResult { accepted = false, issue = issue, dt = 0.0, time_advance_s = 0.0, retries = retries, rejected_attempts = rejected_attempts, rho = rho, momentum_x = momentum, total_energy = energy, rhs_stage0 = rhs0, rhs_stage1 = empty_rhs, rhs_endpoint = empty_rhs, budget = empty_step_budget() }
+}
+
+# The host solve supplies its CFL-bounded proposal here. This reusable controller
+# halves a rejected proposal and commits no state or budget until a full RK2 step
+# and its endpoint spatial residual are valid.
+@ public
+fn advance_step(HostProblem problem, list<f64> rho, list<f64> momentum, list<f64> energy, q1d_fields.HostResidual rhs0, f64 proposed_dt) → HostStepResult {
+    if not rhs0.valid then return failed_step(rhs0.issue, rho, momentum, energy, rhs0, 0, 0)
+    if not state_is_admissible(rho, momentum, energy, problem.gamma) then return failed_step("q1d_host.last_valid_state_inadmissible", rho, momentum, energy, rhs0, 0, 0)
+    if not finite_f64(proposed_dt) or proposed_dt ≤ 0.0 then return failed_step("q1d_host.invalid_trial_dt", rho, momentum, energy, rhs0, 0, 0)
+    if problem.max_retries ≺ 0 or problem.max_retries ≻ 8 then return failed_step("q1d_host.max_retries_out_of_range", rho, momentum, energy, rhs0, 0, 0)
+    mut f64 dt ← proposed_dt
+    mut int retries ← 0
+    mut int rejected ← 0
+    mut bool accepted ← false
+    mut string last_issue ← ""
+    mut StepTrial accepted_trial ← failed_trial("", empty_residual(""))
+    mut f64 storage_mass ← 0.0
+    mut f64 storage_momentum ← 0.0
+    mut f64 storage_energy ← 0.0
+    mut f64 mass_boundary_stage0 ← 0.0
+    mut f64 mass_boundary_stage1 ← 0.0
+    mut f64 mass_absolute_boundary_stage0 ← 0.0
+    mut f64 mass_absolute_boundary_stage1 ← 0.0
+    mut f64 mass_normalization_floor ← 0.0
+    mut f64 mass_normalized_abs_defect ← 0.0
+    mut f64 momentum_boundary_stage0 ← 0.0
+    mut f64 momentum_boundary_stage1 ← 0.0
+    mut f64 momentum_source_stage0 ← 0.0
+    mut f64 momentum_source_stage1 ← 0.0
+    mut f64 energy_boundary_stage0 ← 0.0
+    mut f64 energy_boundary_stage1 ← 0.0
+    mut f64 energy_absolute_boundary_stage0 ← 0.0
+    mut f64 energy_absolute_boundary_stage1 ← 0.0
+    mut f64 energy_normalization_floor ← 0.0
+    mut f64 energy_normalized_abs_defect ← 0.0
+    mut bool exhausted ← false
+    while not accepted and not exhausted {
+        let StepTrial trial ← trial_step(problem, rho, momentum, energy, rhs0, dt)
+        if trial.valid {
+            accepted ← true
+            accepted_trial ← copy trial
+            storage_mass ← volume_integral(trial.rho, problem.cell_volume) - volume_integral(rho, problem.cell_volume)
+            storage_momentum ← volume_integral(trial.momentum, problem.cell_volume) - volume_integral(momentum, problem.cell_volume)
+            storage_energy ← volume_integral(trial.energy, problem.cell_volume) - volume_integral(energy, problem.cell_volume)
+            mass_boundary_stage0 ← 0.5 * dt * (rhs0.left_mass_outward + rhs0.right_mass_outward)
+            mass_boundary_stage1 ← 0.5 * dt * (trial.stage_rhs.left_mass_outward + trial.stage_rhs.right_mass_outward)
+            mass_absolute_boundary_stage0 ← 0.5 * dt * (rhs0.left_mass_outward.abs() + rhs0.right_mass_outward.abs())
+            mass_absolute_boundary_stage1 ← 0.5 * dt * (trial.stage_rhs.left_mass_outward.abs() + trial.stage_rhs.right_mass_outward.abs())
+            momentum_boundary_stage0 ← 0.5 * dt * (rhs0.left_momentum_outward + rhs0.right_momentum_outward)
+            momentum_boundary_stage1 ← 0.5 * dt * (trial.stage_rhs.left_momentum_outward + trial.stage_rhs.right_momentum_outward)
+            momentum_source_stage0 ← 0.5 * dt * rhs0.momentum_source
+            momentum_source_stage1 ← 0.5 * dt * trial.stage_rhs.momentum_source
+            energy_boundary_stage0 ← 0.5 * dt * (rhs0.left_energy_outward + rhs0.right_energy_outward)
+            energy_boundary_stage1 ← 0.5 * dt * (trial.stage_rhs.left_energy_outward + trial.stage_rhs.right_energy_outward)
+            energy_absolute_boundary_stage0 ← 0.5 * dt * (rhs0.left_energy_outward.abs() + rhs0.right_energy_outward.abs())
+            energy_absolute_boundary_stage1 ← 0.5 * dt * (trial.stage_rhs.left_energy_outward.abs() + trial.stage_rhs.right_energy_outward.abs())
+            let f64 mdot_choked ← choked_mass_flow(problem, minimum_face_area(problem))
+            let f64 heat_capacity_temperature ← problem.gamma * problem.gas_constant * problem.stagnation_temperature / (problem.gamma - 1.0)
+            mass_normalization_floor ← 1e-12 * mdot_choked * dt
+            energy_normalization_floor ← 1e-12 * mdot_choked * heat_capacity_temperature * dt
+            let f64 mass_denominator ← maximum_f64(mass_absolute_boundary_stage0 + mass_absolute_boundary_stage1, mass_normalization_floor)
+            let f64 energy_denominator ← maximum_f64(energy_absolute_boundary_stage0 + energy_absolute_boundary_stage1, energy_normalization_floor)
+            let f64 mass_step_defect ← storage_mass + mass_boundary_stage0 + mass_boundary_stage1
+            let f64 energy_step_defect ← storage_energy + energy_boundary_stage0 + energy_boundary_stage1
+            mass_normalized_abs_defect ← mass_step_defect.abs() / mass_denominator
+            energy_normalized_abs_defect ← energy_step_defect.abs() / energy_denominator
+        }
+        else {
+            last_issue ← trial.issue
+            rejected ← rejected + 1
+            if retries ≥ problem.max_retries {
+                exhausted ← true
+            }
+            else {
+                let f64 smaller_dt ← dt * 0.5
+                if not finite_f64(smaller_dt) or smaller_dt ≤ 0.0 {
+                    last_issue ← "q1d_host.retry_dt_underflow"
+                    exhausted ← true
+                }
+                else {
+                    retries ← retries + 1
+                    dt ← smaller_dt
+                }
+            }
+        }
+    }
+    if not accepted then return failed_step(last_issue, rho, momentum, energy, rhs0, retries, rejected)
+    let HostStepBudget budget ← HostStepBudget { dt = dt, mass_storage = storage_mass, mass_boundary_stage0 = mass_boundary_stage0, mass_boundary_stage1 = mass_boundary_stage1, mass_defect = storage_mass + mass_boundary_stage0 + mass_boundary_stage1, mass_absolute_boundary_stage0 = mass_absolute_boundary_stage0, mass_absolute_boundary_stage1 = mass_absolute_boundary_stage1, mass_normalization_floor = mass_normalization_floor, mass_normalized_abs_defect = mass_normalized_abs_defect, momentum_storage = storage_momentum, momentum_boundary_stage0 = momentum_boundary_stage0, momentum_boundary_stage1 = momentum_boundary_stage1, momentum_source_stage0 = momentum_source_stage0, momentum_source_stage1 = momentum_source_stage1, momentum_defect = storage_momentum + momentum_boundary_stage0 + momentum_boundary_stage1 - momentum_source_stage0 - momentum_source_stage1, energy_storage = storage_energy, energy_boundary_stage0 = energy_boundary_stage0, energy_boundary_stage1 = energy_boundary_stage1, energy_defect = storage_energy + energy_boundary_stage0 + energy_boundary_stage1, energy_absolute_boundary_stage0 = energy_absolute_boundary_stage0, energy_absolute_boundary_stage1 = energy_absolute_boundary_stage1, energy_normalization_floor = energy_normalization_floor, energy_normalized_abs_defect = energy_normalized_abs_defect }
+    return HostStepResult { accepted = true, issue = "", dt = dt, time_advance_s = dt, retries = retries, rejected_attempts = rejected, rho = accepted_trial.rho, momentum_x = accepted_trial.momentum, total_energy = accepted_trial.energy, rhs_stage0 = rhs0, rhs_stage1 = accepted_trial.stage_rhs, rhs_endpoint = accepted_trial.endpoint_rhs, budget = budget }
+}
+
+fn run_solver(HostProblem problem) → HostSolution ⇥ string {
+    validate_problem(problem)
+    let int cells ← problem.cell_volume.length()
+    let f64 rho0 ← problem.stagnation_pressure / (problem.gas_constant * problem.stagnation_temperature)
+    let f64 velocity_scale ← (problem.gas_constant * problem.stagnation_temperature).sqrt()
+    require_positive_f64(rho0, "q1d_host.nonfinite_rho0", "q1d_host.nonpositive_rho0")
+    require_positive_f64(velocity_scale, "q1d_host.nonfinite_velocity_scale", "q1d_host.nonpositive_velocity_scale")
+
+    mut f64 total_volume ← 0.0
+    mut f64 throat_area ← problem.face_area[0]
+    for range 0 ‥ cells let cell {
+        total_volume ← total_volume + problem.cell_volume[cell]
+    }
+    for range 0 ‥ problem.face_area.length() let face {
+        if problem.face_area[face] ≺ throat_area {
+            throat_area ← problem.face_area[face]
+        }
+    }
+    require_positive_f64(total_volume, "q1d_host.nonfinite_total_volume", "q1d_host.nonpositive_total_volume")
+    require_positive_f64(throat_area, "q1d_host.nonfinite_throat_area", "q1d_host.nonpositive_throat_area")
+    let f64 choked_exponent ← (problem.gamma + 1.0) / (2.0 * (problem.gamma - 1.0))
+    let f64 choked_factor ← (2.0 / (problem.gamma + 1.0)).power(choked_exponent)
+    let f64 mdot_choked ← problem.stagnation_pressure * throat_area * (problem.gamma / (problem.gas_constant * problem.stagnation_temperature)).sqrt() * choked_factor
+    require_positive_f64(mdot_choked, "q1d_host.nonfinite_choked_mass_flow", "q1d_host.nonpositive_choked_mass_flow")
+    let f64 tau_flow ← rho0 * total_volume / mdot_choked
+    require_positive_f64(tau_flow, "q1d_host.nonfinite_flow_through_time", "q1d_host.nonpositive_flow_through_time")
+
+    let f64 initial_density ← problem.initial_pressure / (problem.gas_constant * problem.initial_temperature)
+    let f64 initial_momentum ← initial_density * problem.initial_velocity
+    let f64 initial_energy ← problem.initial_pressure / (problem.gamma - 1.0) + 0.5 * initial_density * problem.initial_velocity * problem.initial_velocity
+    mut list<f64> rho ← empty
+    mut list<f64> momentum ← empty
+    mut list<f64> total_energy ← empty
+    for range 0 ‥ cells let cell {
+        rho.append(initial_density)
+        momentum.append(initial_momentum)
+        total_energy.append(initial_energy)
+    }
+    if not state_is_admissible(rho, momentum, total_energy, problem.gamma) {
+        mut HostSolution invalid ← empty_solution()
+        invalid.issue ← "q1d_host.initial_state_inadmissible"
+        invalid.termination ← "invalid_initial_state"
+        invalid.rho ← rho
+        invalid.momentum_x ← momentum
+        invalid.total_energy ← total_energy
+        return invalid
+    }
+    mut HostSolution result ← empty_solution()
+    result.rho ← rho
+    result.momentum_x ← momentum
+    result.total_energy ← total_energy
+    result.flow_through_time_s ← tau_flow
+    let q1d_fields.HostResidual initial_rhs ← q1d_fields.spatial_residual(rho, momentum, total_energy, problem.face_x, problem.face_area, problem.cell_volume, problem.cell_center, problem.gamma, problem.stagnation_pressure, rho0, problem.ambient_pressure, problem.reconstruction_order)
+    if not initial_rhs.valid {
+        result.issue ← initial_rhs.issue
+        result.termination ← "invalid_initial_state"
+        result.classification ← "not_converged"
+        return result
+    }
+    let f64 initial_residual ← normalized_residual(initial_rhs, problem.cell_volume, tau_flow, total_volume, rho0, velocity_scale, problem.stagnation_pressure)
+    if not finite_f64(initial_residual) {
+        result.issue ← "q1d_host.nonfinite_initial_residual"
+        result.termination ← "invalid_initial_state"
+        result.classification ← "not_converged"
+        result.residual_ratio_status ← "overflow"
+        return result
+    }
+    result.valid ← true
+    result.issue ← ""
+    result.termination ← "running"
+    result.classification ← "not_assessed"
+    result.residual_initial ← initial_residual
+    result.residual_final ← initial_residual
+    result.residual_ratio ← 1.0
+    result.residual_ratio_status ← "finite"
+    result.time_s ← 0.0
+    result.diagnostics.time.append(0.0)
+    result.diagnostics.residual.append(initial_residual)
+    result.diagnostics.exit_mass_flow.append(initial_rhs.right_mass_outward)
+    result.diagnostics.exit_thrust.append(initial_rhs.right_momentum_outward - problem.ambient_pressure * problem.face_area[cells])
+
+    mut f64 time ← 0.0
+    mut f64 next_diagnostic_time ← problem.diagnostic_interval_s
+    mut q1d_fields.HostResidual current_rhs ← copy initial_rhs
+    mut bool finished ← false
+    mut bool failed ← false
+    mut string failure_issue ← ""
+    mut string termination ← ""
+    while result.accepted_steps ≺ problem.max_steps and time ≺ problem.horizon_s and not finished and not failed {
+        if next_diagnostic_time ≤ time {
+            failed ← true
+            failure_issue ← "q1d_host.diagnostic_clock_did_not_advance"
+            termination ← "invalid_diagnostic"
+        }
+        else {
+            let f64 next_target ← minimum_f64(problem.horizon_s, next_diagnostic_time)
+            let f64 target_remaining ← next_target - time
+            mut f64 dt ← problem.cfl / current_rhs.max_radius
+            let bool target_clipped ← target_remaining ≤ dt
+            if target_clipped {
+                dt ← target_remaining
+            }
+            if not finite_f64(dt) or dt ≤ 0.0 or time + dt ≤ time {
+                failed ← true
+                failure_issue ← "q1d_host.nonpositive_or_underflowed_dt"
+                termination ← "invalid_timestep"
+            }
+            else {
+                let HostStepResult step ← advance_step(problem, rho, momentum, total_energy, current_rhs, dt)
+                result.rejected_attempts ← result.rejected_attempts + step.rejected_attempts
+                if not step.accepted {
+                    failed ← true
+                    failure_issue ← step.issue
+                    termination ← "retry_exhausted"
+                }
+                else {
+                    let f64 accepted_dt ← step.time_advance_s
+                    let bool target_reached ← target_clipped and accepted_dt ≡ dt
+                    mut f64 end_time ← time + accepted_dt
+                    if target_reached {
+                        end_time ← next_target
+                    }
+                    if not finite_f64(end_time) or end_time ≤ time {
+                        failed ← true
+                        failure_issue ← "q1d_host.accepted_dt_did_not_advance_clock"
+                        termination ← "invalid_timestep"
+                    }
+                    else {
+                        let HostStepBudget budget ← step.budget
+                        result.budgets.dt.append(budget.dt)
+                        result.budgets.retry_count.append(step.retries)
+                        result.budgets.time_start.append(time)
+                        result.budgets.time_end.append(end_time)
+                        result.budgets.mass_storage.append(budget.mass_storage)
+                        result.budgets.mass_boundary_stage0.append(budget.mass_boundary_stage0)
+                        result.budgets.mass_boundary_stage1.append(budget.mass_boundary_stage1)
+                        result.budgets.mass_defect.append(budget.mass_defect)
+                        result.budgets.mass_absolute_boundary_stage0.append(budget.mass_absolute_boundary_stage0)
+                        result.budgets.mass_absolute_boundary_stage1.append(budget.mass_absolute_boundary_stage1)
+                        result.budgets.mass_normalization_floor.append(budget.mass_normalization_floor)
+                        result.budgets.mass_normalized_abs_defect.append(budget.mass_normalized_abs_defect)
+                        result.budgets.momentum_storage.append(budget.momentum_storage)
+                        result.budgets.momentum_boundary_stage0.append(budget.momentum_boundary_stage0)
+                        result.budgets.momentum_boundary_stage1.append(budget.momentum_boundary_stage1)
+                        result.budgets.momentum_source_stage0.append(budget.momentum_source_stage0)
+                        result.budgets.momentum_source_stage1.append(budget.momentum_source_stage1)
+                        result.budgets.momentum_defect.append(budget.momentum_defect)
+                        result.budgets.energy_storage.append(budget.energy_storage)
+                        result.budgets.energy_boundary_stage0.append(budget.energy_boundary_stage0)
+                        result.budgets.energy_boundary_stage1.append(budget.energy_boundary_stage1)
+                        result.budgets.energy_defect.append(budget.energy_defect)
+                        result.budgets.energy_absolute_boundary_stage0.append(budget.energy_absolute_boundary_stage0)
+                        result.budgets.energy_absolute_boundary_stage1.append(budget.energy_absolute_boundary_stage1)
+                        result.budgets.energy_normalization_floor.append(budget.energy_normalization_floor)
+                        result.budgets.energy_normalized_abs_defect.append(budget.energy_normalized_abs_defect)
+
+                        rho ← copy step.rho
+                        momentum ← copy step.momentum_x
+                        total_energy ← copy step.total_energy
+                        current_rhs ← copy step.rhs_endpoint
+                        time ← end_time
+                        result.rho ← copy rho
+                        result.momentum_x ← copy momentum
+                        result.total_energy ← copy total_energy
+                        result.time_s ← time
+                        result.accepted_steps ← result.accepted_steps + 1
+                        result.residual_final ← normalized_residual(current_rhs, problem.cell_volume, tau_flow, total_volume, rho0, velocity_scale, problem.stagnation_pressure)
+                        if not finite_f64(result.residual_final) {
+                            failed ← true
+                            failure_issue ← "q1d_host.nonfinite_residual_after_accept"
+                            termination ← "invalid_diagnostic"
+                            result.residual_ratio ← 0.0
+                            result.residual_ratio_status ← "overflow"
+                        }
+                        else {
+                            let ResidualRatio current_ratio ← ratio_of_residuals(result.residual_initial, result.residual_final)
+                            result.residual_ratio ← current_ratio.value
+                            result.residual_ratio_status ← current_ratio.status
+                        }
+
+                        if not failed and target_reached {
+                            result.diagnostics.time.append(time)
+                            result.diagnostics.residual.append(result.residual_final)
+                            result.diagnostics.exit_mass_flow.append(current_rhs.right_mass_outward)
+                            result.diagnostics.exit_thrust.append(current_rhs.right_momentum_outward - problem.ambient_pressure * problem.face_area[cells])
+                            if next_diagnostic_time ≺ problem.horizon_s {
+                                let f64 advanced_diagnostic_time ← next_diagnostic_time + problem.diagnostic_interval_s
+                                if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≤ next_diagnostic_time {
+                                    failed ← true
+                                    failure_issue ← "q1d_host.diagnostic_interval_did_not_advance_clock"
+                                    termination ← "invalid_diagnostic"
+                                }
+                                else {
+                                    next_diagnostic_time ← advanced_diagnostic_time
+                                }
+                            }
+                            if not failed and problem.stop_policy ≡ "steady_or_horizon" {
+                                let SteadyAssessment assessment ← assess_steady(result.diagnostics.time, result.diagnostics.residual, result.diagnostics.exit_mass_flow, result.diagnostics.exit_thrust, tau_flow, time, result.residual_initial, mdot_choked, problem.stagnation_pressure * throat_area, problem.residual_ratio_max, problem.observable_change_max, problem.window_flow_times, problem.endpoint_average_flow_times)
+                                if assessment.assessed {
+                                    result.steady_window_assessed ← true
+                                    result.steady_window_start_s ← assessment.window_start
+                                    result.steady_window_end_s ← assessment.window_end
+                                    result.mass_flow_relative_change ← assessment.mass_change
+                                    result.thrust_relative_change ← assessment.thrust_change
+                                    result.residual_ratio ← assessment.ratio
+                                    result.residual_ratio_status ← assessment.ratio_status
+                                    if assessment.passed {
+                                        finished ← true
+                                        termination ← "steady"
+                                        result.classification ← "steady"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if failed {
+        result.valid ← false
+        result.issue ← failure_issue
+        result.termination ← termination
+        result.classification ← "not_converged"
+    }
+    elif finished {
+        result.valid ← true
+        result.issue ← ""
+        result.termination ← termination
+        result.classification ← "steady"
+    }
+    elif time ≥ problem.horizon_s {
+        result.valid ← true
+        result.issue ← ""
+        result.termination ← "horizon"
+        result.classification ← "time_dependent"
+    }
+    else {
+        result.valid ← true
+        result.issue ← ""
+        result.termination ← "max_steps"
+        result.classification ← "not_converged"
+    }
+    result.time_s ← time
+    result.rho ← rho
+    result.momentum_x ← momentum
+    result.total_energy ← total_energy
+    return result
+}
+
+@ public
+fn solve(HostProblem problem) → HostSolution {
+    do {
+        return run_solver(problem)
+    }
+    catch issue {
+        return invalid_solution(issue, "invalid_problem")
+    }
+}

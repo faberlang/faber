@@ -389,7 +389,7 @@ fn resolved_use_locals_survive_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/importa/selective-import.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/selective-import/selective-import.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -457,7 +457,7 @@ fn selective_import_rust_emit_is_identical_after_load() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/importa/selective-import.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/selective-import/selective-import.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -617,7 +617,7 @@ fn insere_local_static_loads() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/insere/insere-local.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/operator-group/insere/insere-local.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("insere-local fixture reads");
     let session = Session::new(
@@ -647,7 +647,7 @@ fn finite_nan_scalar_round_trips() {
     use radix_hir::{HirExpression, HirOwnerRef, HirStatement};
     use std::collections::HashSet;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/scalar/finite-nan.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/conversio/finite/finite-nan.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("finite-nan fixture reads");
     let session = Session::new(
@@ -715,7 +715,7 @@ fn serve_typed_round_trips() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/ad/serve-typed.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/annotation/ad/serve-typed.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("serve-typed fixture reads");
     let session = Session::new(
@@ -853,7 +853,7 @@ fn union_alias_annotation_survives_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/unio/unio.fab");
+    let source = include_str!("../../../../corpus/reference/operator-group/cup/unio.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -876,7 +876,7 @@ fn transparent_generic_alias_annotation_survives_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/typus/generic-alias.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/typus/generic-alias.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -901,7 +901,7 @@ fn alias_chain_round_trips() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/typus/alias-chain.fab");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/typus/alias-chain.fab");
     let name = path.display().to_string();
     let source = std::fs::read_to_string(&path).expect("alias-chain fixture reads");
     let session = Session::new(
@@ -927,7 +927,7 @@ fn optional_function_alias_round_trips() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/optionalis/optional-call-flatten.fab");
+    let source = include_str!("../../../../corpus/reference/operator-group/question-paren/optional-call-flatten.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -950,7 +950,7 @@ fn genus_union_alias_survives_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/unio/overlap.fab");
+    let source = include_str!("../../../../corpus/reference/operator-group/cup/overlap.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -997,7 +997,7 @@ fn genus_ascribed_literal_survives_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/genus/ascribed-literal.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/genus/ascribed-literal.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -1020,7 +1020,7 @@ fn genus_inferred_constructor_survives_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/genus/inferred-constructor.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/genus/inferred-constructor.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -1042,7 +1042,7 @@ fn genus_inferred_constructor_optional_survives_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/genus/inferred-constructor-optional.fab");
+    let source = include_str!("../../../../corpus/reference/keyword/genus/inferred-constructor-optional.fab");
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -2233,7 +2233,7 @@ fn runtime_tensor_shape_boundary_survives_fhir_round_trip_and_recovers() {
 
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../corpus/tensor/runtime-shape-boundary.fab"
+        "/../../corpus/reference/type/tensor-runtime-shape/runtime-shape-boundary.fab"
     ));
     let session = Session::new(Config::default().with_latin_locale());
     let mut direct = analyze_source(&session, "runtime-shape-boundary.fab", source, AnalyzeRequest::default())
@@ -2275,7 +2275,7 @@ fn runtime_tensor_shape_boundary_survives_fhir_round_trip_and_recovers() {
 fn cli_binding_symbols_survive_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
 
-    let path = format!("{}/../../corpus/cli/cli.fab", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../corpus/reference/annotation/cli/cli.fab", env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(&path).expect("cli fixture");
     let session = Session::new(Config::default().with_dev_locale_root());
     let direct = analyze_source(&session, &path, &source, AnalyzeRequest::default()).expect("fixture analyzes");
@@ -2392,7 +2392,7 @@ fn declaration_store_shape_pins_survive_fhir_round_trip() {
 fn proven_index_accesses_survive_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
 
-    let path = format!("{}/../../corpus/mori/mori.fab", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../corpus/reference/keyword/mori/mori.fab", env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(&path).expect("mori fixture");
     let session = Session::new(Config::default().with_dev_locale_root());
     let direct = analyze_source(&session, &path, &source, AnalyzeRequest::default()).expect("fixture analyzes");
@@ -3113,7 +3113,7 @@ fn zz_debug_presentation() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let source = std::fs::read_to_string(root.join("ad/serve-typed.fab")).unwrap();
+    let source = std::fs::read_to_string(root.join("reference/annotation/ad/serve-typed.fab")).unwrap();
     let session = Session::new(
         Config::default()
             .with_latin_locale()

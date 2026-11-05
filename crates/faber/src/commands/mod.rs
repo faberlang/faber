@@ -49,8 +49,20 @@ mod explain;
 mod field_modifier_codemod;
 mod format;
 #[cfg(test)]
+#[path = "format_blank_lines_test.rs"]
+mod format_blank_lines_test;
+#[cfg(test)]
 #[path = "format_corpus_test.rs"]
 mod format_corpus_test;
+#[cfg(test)]
+#[path = "format_header_blank_lines_test.rs"]
+mod format_header_blank_lines_test;
+#[cfg(test)]
+#[path = "format_legacy_header_test.rs"]
+mod format_legacy_header_test;
+#[cfg(test)]
+#[path = "format_member_blank_lines_test.rs"]
+mod format_member_blank_lines_test;
 /// Shared formatting fixtures and assertions, compiled only for binary tests.
 #[cfg(test)]
 #[path = "format_test.rs"]
@@ -857,6 +869,34 @@ fn print_inspection(result: radix::services::SourceInspection) {
     }
 }
 
+/// Refuse a source whose only Faber section is a test.
+///
+/// A test-only file has no program to check, build, or run; say so by name instead
+/// of silently succeeding over an empty program. Formatting is exempt: the
+/// formatter preserves a file's sections as written.
+fn refuse_test_only_source(name: &str, source: &str) {
+    if radix::module::driver::split_frontmatter(source)
+        .is_ok_and(|split| split.is_test_only())
+    {
+        // A structured refusal: the `PKG001:test_only_source` identity is the
+        // oracle corpus reject cases and `faber explain` read.
+        let diagnostic = radix::module::diagnostics::Diagnostic::error(format!(
+            "{name}: this file holds only a `+++ faber test` section; there is no program to check, build, or run"
+        ))
+        .with_code("PKG001")
+        .with_file(name.to_owned())
+        .with_arg("issue", "test_only_source")
+        .with_arg("remediation", "use_faber_test")
+        .with_help("run its tests with `faber test`");
+        faber_cli::postprocess::print_diagnostics(
+            std::slice::from_ref(&diagnostic),
+            radix::services::DiagnosticMode::Diagnostics,
+            None,
+        );
+        exit_status::exit_for_diagnostic(&diagnostic);
+    }
+}
+
 /// Read UTF-8 source from the first input, or all of stdin for empty input or `-`.
 ///
 /// Returns diagnostic identity plus source text. Stdin uses `<stdin>`; a file keeps the caller's
@@ -998,6 +1038,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
         exit_status::exit_usage();
     }
     let (name, source) = read_source(&command.input);
+    refuse_test_only_source(&name, &source);
     let locale_config =
         single_file_locale_config(&command.input).with_device_mode(command.device_mode);
     let mut result = radix::services::check_diagnostics_for_source_with_config(

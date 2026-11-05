@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+leaves-ok
+
++++ faber
 # The route set exercised here spans process, clock and entropy on runner and
 # Go; Go leaf tests pin OS bytes, UUID shape, process faults and exit status.
 

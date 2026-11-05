@@ -39,7 +39,7 @@ fn optional_payload_type_test_evaluates_its_subject_once() {
 fn the_nullable_list_type_test_exemplar_emits_optional_cells() {
     let code = program(
         "nullable-list-type-test.fab",
-        include_str!("../../../corpus/est/nullable-list-type-test.fab"),
+        include_str!("../../../corpus/reference/concept/nullable-list-type-test/nullable-list-type-test.fab"),
     );
     assert!(code.contains("faber_list_opt_i64_of(faber_a, 2"), "{code}");
     assert!(code.contains("faber_list_i64_push"), "{code}");

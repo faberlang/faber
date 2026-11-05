@@ -31,7 +31,7 @@ fn air_records(report: &HirAspectReport, kind: HirAspectKind) -> Vec<&super::Hir
 
 #[test]
 fn admit_exemplum_surfaces_unroll_equivalence_and_gate_purity() {
-    let report = report_for_exemplum("aspect/air-aspect-admit.fab");
+    let report = report_for_exemplum("reference/annotation/air-aspect-admit/air-aspect-admit.fab");
 
     // Line 1 admit: one literal-range itera ab — route Ab, lanes in source order.
     let unroll = air_records(&report, HirAspectKind::UnrollEquivalence);
@@ -59,7 +59,7 @@ fn admit_exemplum_surfaces_unroll_equivalence_and_gate_purity() {
 
 #[test]
 fn decline_exemplum_emits_no_air_obligations() {
-    let report = report_for_exemplum("aspect/air-aspect-decline.fab");
+    let report = report_for_exemplum("reference/annotation/air-aspect-decline/air-aspect-decline.fab");
 
     // Non-literal range and binary-arithmetic return: both aspect kinds
     // decline, so neither appears in any record kind.

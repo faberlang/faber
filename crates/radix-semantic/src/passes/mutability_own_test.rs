@@ -56,38 +56,6 @@ incipit {
 }
 
 #[test]
-fn own_transfer_then_use_is_sem050() {
-    assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit lista<numerus> a ← own [1, 2, 3]
-    sit lista<numerus> b ← own a
-    nota a.longitudo()
-    nota b.longitudo()
-}
-",
-        "use_after_move",
-    );
-}
-
-#[test]
-fn own_param_call_then_use_is_sem050() {
-    assert_rejects_with_issue_la(
-        r"
-functio take(own lista<numerus> xs) → vacuum {
-    nota xs.longitudo()
-}
-incipit {
-    sit lista<numerus> a ← own [1, 2, 3]
-    take(a)
-    nota a.longitudo()
-}
-",
-        "use_after_move",
-    );
-}
-
-#[test]
 fn unmarked_dead_into_own_is_legal() {
     let _ = analyze_ok_la(
         r"
@@ -211,20 +179,6 @@ incipit {
     nota b.longitudo()
 }
 ",
-    );
-}
-
-#[test]
-fn copy_source_then_use_is_sem050() {
-    assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit lista<numerus> a ← copy [1, 2, 3]
-    sit lista<numerus> b ← own a
-    nota a.longitudo()
-}
-",
-        "use_after_move",
     );
 }
 

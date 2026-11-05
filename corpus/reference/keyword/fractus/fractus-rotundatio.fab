@@ -1,0 +1,49 @@
++++ toml
+term = "fractus"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "type"
+canonical = false
+summary = "Compiler-owned fractus rounding methodi."
+syntax = "valor.rotunda | pavimentum | tectum | trunca"
+related = ["fractus", "intrinseca"]
+locale = "en"
+
++++ text stdout
+-4 -4 -3 -3
+
++++ faber
+# =============================================================================
+# fractus — Compiler-owned fractus rounding methodi
+# =============================================================================
+#
+# What this teaches:
+#   • Compiler-owned fractus rounding methodi.
+#   • Related keywords: fractus, intrinseca
+#
+# Common mistakes:
+#   • Confusing rounding modes — `.round()` rounds to nearest, `.floor()` floors, `.ceiling()` ceilings, `.truncate()` truncates toward zero.
+#
+# See also: fractus, intrinseca
+# =============================================================================
+
+# fractus rounding intrinsics
+#
+# Compiler-owned fractus methodi — rotunda, pavimentum, tectum, trunca.
+#
+# GRAMMAR:
+#   valor.round() | valor.floor() | valor.ceiling() | valor.truncate()
+#
+# Rounding modes lower to per-target float intrinsics; Wasm tier Runnable.
+#
+# EXPECTED OUTPUT:
+#   Smoke asserts exit 0 only.
+
+main {
+    let float value ← -3.75
+    let int rotundus ← value.round()
+    let int basis ← value.floor()
+    let int culmen ← value.ceiling()
+    let int truncatus ← value.truncate()
+    print rotundus, basis, culmen, truncatus
+}

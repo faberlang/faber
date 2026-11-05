@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+term = "sort-text"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = true
+
++++ text stdout
+["Cornelia", "Livia", "aulus", "marcus", "émilia"]
+["émilia", "marcus", "aulus", "Livia", "Cornelia"]
+["marcus", "Livia", "aulus", "Cornelia", "émilia"]
+
++++ faber
+# Text sorts by code point: uppercase before lowercase, accents after ASCII.
+incipit {
+    sit lista<textus> names ← ["marcus", "Livia", "aulus", "Cornelia", "émilia"]
+    nota ordinata via ascendens ex names
+    nota ordinata via descendens ex names
+    nota names
+}

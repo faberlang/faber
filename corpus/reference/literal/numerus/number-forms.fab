@@ -1,0 +1,36 @@
++++ toml
+term = "numerus"
+kind = "literal"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "literal"
+canonical = false
+summary = "Integer and float literal spellings: digit separators, hex, binary and octal prefixes, and exponents."
+syntax = "1_000_000 | 0xff_ff | 0b1010_1010 | 0o777 | 1.5e-3"
+related = ["fractus", "numerus", "float-fold"]
+locale = "en"
+
++++ text stdout
+1000000
+255
+65535
+170
+511
+10.5
+1000.0
+0.0015
+1000.0
+0.5
+
++++ faber
+main {
+    print 1000000
+    print 255
+    print 65535
+    print 170
+    print 511
+    print 10.50
+    print 1e3
+    print 1.5e-3
+    print 1E3
+    print 0.5
+}

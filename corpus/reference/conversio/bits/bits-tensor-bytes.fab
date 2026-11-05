@@ -1,0 +1,73 @@
++++ toml
+term = "bits"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = false
+summary = "A whole tensor converts to raw bytes (lb8, the short form of list<b8>) in row-major order, with endian clauses for multi-byte elements and no clause for one-byte elements."
+syntax = "tensor<E, shape> ↦ lb8 via Le | tensor<E, shape> ↦ list<b8> via Be | tensor<i8, shape> ↦ list<b8> | tensor<u8, shape> ↦ list<b8>"
+related = ["bits", "↦"]
+locale = "en"
+
++++ text stdout
+[0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0xc0]
+[0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x01, 0x02]
+[0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x02, 0x01]
+[0, 127, 255]
+[1, 255, 128]
+[1.0, -2.0]
+
++++ faber
+# STYLE: numeric sugar (lb8 for the float byte round trip)
+# =============================================================================
+# bits — Whole-tensor encode: tensor ↦ list<b8> via Le | Be
+# =============================================================================
+#
+# What this teaches:
+#   • lb8 is type-position shorthand for list<b8>, in annotations and
+#     conversion destinations alike; both spellings denote the same byte buffer
+#   • tensor<E, shape> ↦ list<b8> via Le encodes every element, row-major, as
+#     its little-endian bytes; via Be encodes big-endian
+#   • tensor<i8, shape> and tensor<u8, shape> ↦ list<b8> need no clause:
+#     every value is one byte
+#   • it is the reverse of list<b8> ↦ tensor<E, shape> via Le, so a round
+#     trip returns the original tensor
+#   • the byte count is the element count times the element width, whatever
+#     the rank
+#
+# Common mistakes:
+#   • leaving the clause off a multi-byte element does not guess byte order
+#   • expecting one byte per element: the width is the element's own
+#
+# See also: bits-bulk
+# =============================================================================
+
+main {
+    # f32 little-endian: 1.0 is 00 00 80 3f, -2.0 is 00 00 00 c0.
+    let tensor<f32, [2]> floats ← [1.0, -2.0] ↦ tensor<f32, [2]>
+    let lb8 floats_le ← floats ↦ list<b8> via Le
+    print floats_le
+
+    # u16 big-endian over a rank-two tensor, row-major.
+    let list<u16> values ← [1, 2, 3, 258]
+    let tensor<u16, [2, 2]> words ← values ↦ tensor<u16, [2, 2]>
+    let list<b8> words_be ← words ↦ list<b8> via Be
+    print words_be
+    let list<b8> words_le ← words ↦ list<b8> via Le
+    print words_le
+
+    # One-byte tensor elements have no byte order and need no clause.
+    let tensor<u8, [3]> unsigned ← [0, 127, 255] ↦ tensor<u8, [3]>
+    let list<b8> unsigned_bytes ← unsigned ↦ list<b8>
+    let list<u8> unsigned_values ← unsigned_bytes ↦ list<u8>
+    print unsigned_values
+
+    let tensor<i8, [3]> signed ← [1, -1, -128] ↦ tensor<i8, [3]>
+    let list<b8> signed_bytes ← signed ↦ list<b8>
+    let list<u8> signed_values ← signed_bytes ↦ list<u8>
+    print signed_values
+
+    # The round trip returns the tensor.
+    let tensor<f32, [2]> back ← floats_le ↦ tensor<f32, [2]> via Le
+    print back
+}

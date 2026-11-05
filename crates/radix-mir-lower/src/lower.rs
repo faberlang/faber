@@ -672,7 +672,8 @@ fn attach_backend_refusals(
     program: &MirProgram,
     metadata: &mut MirDeviceFunctionMetadataMap,
 ) {
-    use radix_mir::device::{MirDeviceBackend, MirRefusedBackends};
+    use radix_mir::device::{MirDeviceBackend, MirKernelWidthRefusal, MirRefusedBackends};
+    use radix_semantic::passes::kernel_requirements::KernelRequirementFailure;
     use radix_target::Target;
 
     if unit.kernel_requirements.kernels.is_empty() {
@@ -691,6 +692,7 @@ fn attach_backend_refusals(
             continue;
         };
         let mut refused = MirRefusedBackends::default();
+        let mut width_refusal = None;
         for report in requirement
             .target_reports
             .iter()
@@ -703,8 +705,23 @@ fn attach_backend_refusals(
                 _ => continue,
             };
             refused = refused.with(backend);
+            if width_refusal.is_none()
+                && let Some(failure) = report
+                    .failures
+                    .iter()
+                    .find_map(|failure| match failure {
+                        KernelRequirementFailure::UnsupportedFloatWidth { span, width }
+                        | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } => {
+                            Some(MirKernelWidthRefusal { span: *span, width: *width })
+                        }
+                        _ => None,
+                    })
+            {
+                width_refusal = Some(failure);
+            }
         }
         row.refused_backends = refused;
+        row.width_refusal = width_refusal;
     }
 }
 
@@ -1829,6 +1846,7 @@ impl<'a> MirLowerer<'a> {
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local,
                     refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                    width_refusal: None,
                     // The declared tier of the source kernel. The safe switch already lowered it in
                     // analysis, so this is the effective tier the emitters read.
                     tier: radix_hir::kernel_tier_of(annotations, self.interner),

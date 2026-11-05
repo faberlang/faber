@@ -18,11 +18,11 @@
 //! Stdout receives case rows and one summary; stderr receives a human summary. A failing or wholly
 //! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
 
+use super::fixture::{Fixture, stdin_stream};
 use super::{Case, Judged, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
-use std::fs;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -178,8 +178,9 @@ fn refusal_reason(output: &Output) -> String {
 
 /// Execute one case and return a schema-1 JSON row without printing it.
 ///
-/// Not-applicable cases touch no fixtures and start no child. Applicable cases read both optional
-/// goldens and open optional stdin before launch; unreadable fixtures produce a failing row. The
+/// Not-applicable cases touch no fixtures and start no child. Applicable cases take both optional
+/// goldens from their sections and open optional stdin before launch; an unreadable stdin fixture
+/// produces a failing row. The
 /// single child runs in `Case::dir` under `Case::timeout`, including compilation time, and absent
 /// stdin becomes a null stream. The row records argv, cwd, optional numeric exit code, and timings
 /// when those stages complete; early harness errors carry total time only.
@@ -197,32 +198,18 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         });
     };
     let reading = Instant::now();
-    let expected_stdout = match case
+    let expected_stdout = case
         .expect
         .as_ref()
         .and_then(|item| item.stdout.as_ref())
-        .map(fs::read)
-        .transpose()
-    {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return case_error(case, format!("cannot read stdout golden: {error}"), started);
-        }
-    };
-    let expected_stderr = match case
+        .map(Fixture::read);
+    let expected_stderr = case
         .expect
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
-        .map(fs::read)
-        .transpose()
-    {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return case_error(case, format!("cannot read stderr golden: {error}"), started);
-        }
-    };
-    let stdin = match case.stdin.as_ref().map(fs::File::open).transpose() {
-        Ok(file) => file,
+        .map(Fixture::read);
+    let stdin = match stdin_stream(case.stdin.as_ref()) {
+        Ok(stream) => stream,
         Err(error) => {
             return case_error(case, format!("cannot read stdin fixture: {error}"), started);
         }
@@ -234,11 +221,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let mut command = Command::new(faber);
     command.args(&run_args).current_dir(&case.dir);
     let running = Instant::now();
-    let output = match run_bounded(
-        &mut command,
-        stdin.map_or_else(Stdio::null, Stdio::from),
-        case.timeout,
-    ) {
+    let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
         Err(error) => return case_error(case, error.describe("clif-jit"), started),
     };
@@ -248,9 +231,15 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         judge_refusal(case, outcome, &output)
     } else {
         match outcome {
-            Judged::Pass => super::judge_pass(case, expected_stdout, expected_stderr, &output),
+            Judged::Pass => super::judge_pass(
+                case,
+                expected_stdout.as_ref(),
+                expected_stderr.as_ref(),
+                &output,
+            ),
             Judged::KnownFail => {
-                let (status, reason) = super::judge_known_fail(case, expected_stdout, &output);
+                let (status, reason) =
+                    super::judge_known_fail(case, expected_stdout.as_ref(), &output);
                 (case.relabel_expected_fail(status), reason)
             }
         }
@@ -281,6 +270,11 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
         case.target.failure_kind.as_deref(),
         Some("stdout-mismatch" | "nonzero-exit" | "exit-mismatch")
     );
+    if let Some(judged) = super::judge_reject_tokens(case, output) {
+        // A header `diagnostics` oracle names its own refusal tokens; they judge
+        // this compile refusal exactly as they judge a runner-lane rejection.
+        return judged;
+    }
     if matches!(outcome, Judged::KnownFail) && !run_pinned {
         // A diagnostic pin must still name the refusal: the compile route is
         // the `clif` leg's, so its fragment oracle carries over.

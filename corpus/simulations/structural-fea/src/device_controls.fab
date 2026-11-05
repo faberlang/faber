@@ -1,0 +1,246 @@
++++
+locale = "en"
++++
+import from "./element" element
+
+import from "./mesh" mesh
+
+import from "./solve" solve
+
+import from "./device_kernels" kernels
+
+fn assert_close(string label, int index, f64 actual, f64 expected) → void ⇥ string {
+    let f64 tolerance ← 1e-6 + 1e-6 * expected.abs()
+    if (actual - expected).abs() ≻ tolerance {
+        throw "device control §0 mismatch at §1: got §2, expected §3"(label, index, actual, expected)
+    }
+}
+
+fn assert_zero(string label, int index, f32 actual) → void ⇥ string {
+    if actual ≢ (0.0 ↦ f32) {
+        throw "device control §0 expected zero at §1, got §2"(label, index, actual)
+    }
+}
+
+fn vector_values(int count, int stride) → list<f32> {
+    mut list<f32> values ← []
+    for range 0 ‥ count let i {
+        let int numerator ← i * stride % 19 - 9
+        values.append((numerator ↦ f32) / 19.0)
+    }
+    return values
+}
+
+fn add_element_diagonal(mesh.Mesh model, list<f64> stiffness, int cell, mut list<f64> diagonal) → void {
+    for range 0 ‥ 8 let a {
+        let int node ← model.connectivity[8 * cell + a]
+        for range 0 ‥ 3 let component {
+            let int row ← 3 * a + component
+            let int dof ← 3 * node + component
+            diagonal[dof] ← diagonal[dof] + stiffness[25 * row]
+        }
+    }
+}
+
+fn host_diagonal(mesh.Mesh model, list<f64> stiffness) → list<f64> {
+    mut list<f64> diagonal ← mesh.zeros(model.force.length())
+    for range 0 ‥ model.connectivity.length() / 8 let cell {
+        add_element_diagonal(model, stiffness, cell, mut diagonal)
+    }
+    for range 0 ‥ diagonal.length() let dof {
+        if model.fixed[dof / 3] {
+            diagonal[dof] ← 1.0
+        }
+    }
+    return diagonal
+}
+
+fn verify_initialization(mesh.Mesh model, list<f64> stiffness, tensor<f32, [96]> diagonal, tensor<f32, [96]> rhs, tensor<f32, [96]> free) → void ⇥ string {
+    let list<f64> expected_diagonal ← host_diagonal(model, stiffness)
+    for range 0 ‥ 96 let dof {
+        assert_close("Jacobi diagonal", dof, diagonal[dof] ↦ f64, expected_diagonal[dof])
+        assert_close("end-face load", dof, rhs[dof] ↦ f64, model.force[dof])
+        if model.fixed[dof / 3] {
+            assert_zero("fixed mask", dof, free[dof])
+        }
+        else {
+            assert_close("free mask", dof, free[dof] ↦ f64, 1.0)
+        }
+    }
+}
+
+fn check_operator(mesh.Mesh model, list<f64> stiffness, list<f64> displacement64, tensor<f32, [96]> u, tensor<f32, [24, 24]> element_stiffness) → tensor<f32, [96]> ⇥ string {
+    let list<f64> expected ← solve.apply(model, stiffness, displacement64)
+    mut tensor<f32, [96]> raw ← tf32[96] {}
+    kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, 0, mut raw)
+    mut bool saw_reaction ← false
+    for range 0 ‥ 96 let dof {
+        assert_close("raw operator", dof, raw[dof] ↦ f64, expected[dof])
+        if model.fixed[dof / 3] and expected[dof].abs() ≻ 1e-6 {
+            saw_reaction ← true
+        }
+    }
+    if not saw_reaction {
+        throw "raw operator control did not exercise a fixed-face reaction"
+    }
+    mut tensor<f32, [96]> projected ← tf32[96] {}
+    kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, 1, mut projected)
+    for range 0 ‥ 96 let dof {
+        if model.fixed[dof / 3] {
+            assert_zero("projected fixed row", dof, projected[dof])
+        }
+        else {
+            assert_close("projected free row", dof, projected[dof] ↦ f64, expected[dof])
+        }
+    }
+    return raw
+}
+
+fn check_copy_clear(tensor<f32, [96]> source) → void ⇥ string {
+    mut tensor<f32, [96]> copied ← tf32[96] {}
+    kernels.copy(source, mut copied)
+    for range 0 ‥ 96 let i {
+        if copied[i] ≢ source[i] {
+            throw "copy primitive mismatch at §"(i)
+        }
+    }
+    mut tensor<f32, [96]> cleared ← tf32[96] {}
+    kernels.clear(source, mut cleared)
+    for range 0 ‥ 96 let i {
+        assert_zero("clear primitive", i, cleared[i])
+    }
+}
+
+fn check_precondition(tensor<f32, [96]> residual, tensor<f32, [96]> diagonal, tensor<f32, [96]> free) → tensor<f32, [96]> ⇥ string {
+    mut tensor<f32, [96]> z ← tf32[96] {}
+    kernels.precondition(residual, diagonal, free, mut z)
+    for range 0 ‥ 96 let i {
+        if free[i] ≡ (0.0 ↦ f32) {
+            assert_zero("fixed preconditioner", i, z[i])
+        }
+        else {
+            assert_close("Jacobi preconditioner", i, z[i] ↦ f64, (residual[i] ↦ f64) / (diagonal[i] ↦ f64))
+        }
+    }
+    return z
+}
+
+fn check_advance(tensor<f32, [96]> u, tensor<f32, [96]> direction, tensor<f32, [96]> product, tensor<f32, [96]> residual, tensor<f32, [96]> free) → void ⇥ string {
+    mut tensor<f32, [96]> updated_u ← tf32[96] {}
+    mut tensor<f32, [96]> updated_r ← tf32[96] {}
+    kernels.copy(u, mut updated_u)
+    kernels.copy(residual, mut updated_r)
+    let f32 alpha ← 0.125
+    kernels.advance(direction, product, free, alpha, mut updated_u, mut updated_r)
+    for range 0 ‥ 96 let i {
+        if free[i] ≡ (0.0 ↦ f32) {
+            assert_close("fixed displacement update", i, updated_u[i] ↦ f64, u[i] ↦ f64)
+            assert_close("fixed residual update", i, updated_r[i] ↦ f64, residual[i] ↦ f64)
+        }
+        else {
+            assert_close("displacement update", i, updated_u[i] ↦ f64, (u[i] ↦ f64) + (alpha ↦ f64) * (direction[i] ↦ f64))
+            assert_close("residual update", i, updated_r[i] ↦ f64, (residual[i] ↦ f64) - (alpha ↦ f64) * (product[i] ↦ f64))
+        }
+    }
+}
+
+fn check_direction(tensor<f32, [96]> z, tensor<f32, [96]> free, tensor<f32, [96]> old_direction) → void ⇥ string {
+    mut tensor<f32, [96]> direction ← tf32[96] {}
+    kernels.copy(old_direction, mut direction)
+    let f32 beta ← 0.25
+    kernels.direction(z, free, beta, mut direction)
+    for range 0 ‥ 96 let i {
+        if free[i] ≡ (0.0 ↦ f32) {
+            assert_zero("fixed direction", i, direction[i])
+        }
+        else {
+            assert_close("PCG direction", i, direction[i] ↦ f64, (z[i] ↦ f64) + (beta ↦ f64) * (old_direction[i] ↦ f64))
+        }
+    }
+}
+
+fn check_dot(tensor<f32, [96]> a, tensor<f32, [96]> b) → void ⇥ string {
+    mut tensor<f32, [1]> actual ← tf32[1] {}
+    kernels.dot(a, b, mut actual)
+    mut f64 expected ← 0.0
+    for range 0 ‥ 96 let i {
+        expected ← expected + (a[i] ↦ f64) * (b[i] ↦ f64)
+    }
+    assert_close("direct-output dot", 0, actual[0] ↦ f64, expected)
+}
+
+fn check_padding() → void ⇥ string {
+    let mesh.Problem p ← mesh.Problem { mode = "beam", nx = 4, ny = 1, nz = 1, lx = 1.0, ly = 0.1, lz = 0.1, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0, tolerance = 1e-8, max_iterations = 100 }
+    let mesh.Mesh model ← mesh.make(p)
+    let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, p.young, p.poisson)
+    mut list<f32> matrix_values ← []
+    for range 0 ‥ stiffness.length() let i {
+        matrix_values.append(stiffness[i] ↦ f32)
+    }
+    let tensor<f32, [24, 24]> element_stiffness ← matrix_values ↦ tensor<f32, [24, 24]>
+    mut list<f32> displacement_values ← []
+    for range 0 ‥ 64 let dof {
+        mut f32 value ← ((dof * 7 % 37 - 18) ↦ f32) / 37.0
+        if dof ≥ 60 {
+            value ← 123.0
+        }
+        displacement_values.append(value)
+    }
+    let tensor<f32, [64]> u ← displacement_values ↦ tensor<f32, [64]>
+    mut tensor<f32, [64]> raw ← tf32[64] {}
+    mut tensor<f32, [64]> projected ← tf32[64] {}
+    kernels.matvec(u, element_stiffness, 4, 1, 1, model.force.length() ↦ i32, 0, mut raw)
+    kernels.matvec(u, element_stiffness, 4, 1, 1, model.force.length() ↦ i32, 1, mut projected)
+    for range 60 ‥ 64 let lane {
+        assert_zero("raw padded row", lane, raw[lane])
+        assert_zero("projected padded row", lane, projected[lane])
+    }
+    mut tensor<f32, [64]> diagonal ← tf32[64] {}
+    mut tensor<f32, [64]> rhs ← tf32[64] {}
+    mut tensor<f32, [64]> free ← tf32[64] {}
+    kernels.initialize(element_stiffness, 4, 1, 1, model.force.length() ↦ i32, p.fx ↦ f32, p.fy ↦ f32, p.fz ↦ f32, mut diagonal, mut rhs, mut free)
+    for range 60 ‥ 64 let lane {
+        assert_close("padded diagonal", lane, diagonal[lane] ↦ f64, 1.0)
+        assert_zero("padded rhs", lane, rhs[lane])
+        assert_zero("padded free mask", lane, free[lane])
+    }
+}
+
+fn run_controls() → void ⇥ string {
+    let mesh.Problem p ← mesh.Problem { mode = "beam", nx = 1, ny = 3, nz = 3, lx = 1.0, ly = 1.0, lz = 1.0, young = 1.0, poisson = 0.25, fx = 0.5, fy = -1.25, fz = 2.0, tolerance = 1e-8, max_iterations = 100 }
+    let mesh.Mesh model ← mesh.make(p)
+    let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, p.young, p.poisson)
+    mut list<f32> matrix_values ← []
+    for range 0 ‥ stiffness.length() let i {
+        matrix_values.append(stiffness[i] ↦ f32)
+    }
+    let tensor<f32, [24, 24]> element_stiffness ← matrix_values ↦ tensor<f32, [24, 24]>
+    mut list<f64> displacement64 ← []
+    mut list<f32> displacement32 ← []
+    for range 0 ‥ 96 let i {
+        let f64 value ← ((i % 13 - 6) ↦ f64) / 13.0
+        displacement64.append(value)
+        displacement32.append(value ↦ f32)
+    }
+    let tensor<f32, [96]> u ← displacement32 ↦ tensor<f32, [96]>
+    let tensor<f32, [96]> residual ← vector_values(96, 5) ↦ tensor<f32, [96]>
+    let tensor<f32, [96]> old_direction ← vector_values(96, 7) ↦ tensor<f32, [96]>
+    let tensor<f32, [96]> dot_b ← vector_values(96, 11) ↦ tensor<f32, [96]>
+    mut tensor<f32, [96]> diagonal ← tf32[96] {}
+    mut tensor<f32, [96]> rhs ← tf32[96] {}
+    mut tensor<f32, [96]> free ← tf32[96] {}
+    kernels.initialize(element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, model.problem.fx ↦ f32, model.problem.fy ↦ f32, model.problem.fz ↦ f32, mut diagonal, mut rhs, mut free)
+    verify_initialization(model, stiffness, diagonal, rhs, free)
+    let tensor<f32, [96]> raw ← check_operator(model, stiffness, displacement64, u, element_stiffness)
+    check_copy_clear(u)
+    let tensor<f32, [96]> z ← check_precondition(residual, diagonal, free)
+    check_advance(u, old_direction, raw, residual, free)
+    check_direction(z, free, old_direction)
+    check_dot(residual, dot_b)
+    check_padding()
+}
+
+main {
+    run_controls()
+    print "device controls passed"
+}

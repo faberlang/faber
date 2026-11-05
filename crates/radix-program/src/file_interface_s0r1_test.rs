@@ -469,6 +469,7 @@ fn twin_signature_consumer_round_trip_binds_concrete_shapes() {
         namespace_seams: BTreeMap::from([("nn".to_owned(), false)]),
         namespace_declarations: BTreeMap::new(),
         default_import_names: BTreeMap::new(),
+            self_test_import: None,
     };
     analyze_source(
         &session,

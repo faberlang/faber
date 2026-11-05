@@ -1,0 +1,1070 @@
++++
+locale = "en"
++++
+import from "./q1d_device_fields" device_fields
+
+import from "./q1d_step" q1d_step
+
+import from "./q1d_time" q1d_time
+
+import from "./q1d_boundary" boundary
+
+import from "./q1d_report" q1d_report
+
+# Boundary diagnostics are flattened per accepted step in normalized units:
+# first RK2 stage [mass L/R, momentum L/R, energy L/R], second [same six], then
+# the stage-0 and stage-1 integrated p dA sources for the momentum budget.
+@ public
+class StepBatchResult {
+    let bool complete
+    let int accepted_steps
+    let f32 requested_dt
+    let f32 last_trial_dt
+    let int last_retries
+    let list<f32> accepted_dt
+    let list<int> retry_counts
+    let list<f32> boundary_diagnostics
+    let string issue
+}
+
+# Case-controlled evolution stays normalized. Host f64 clock and event values
+# control the run; the accepted device update still consumes its f32 dt.
+@ public
+class CaseRunOptions {
+    let f32 cfl
+    let f64 horizon
+    let f64 diagnostic_interval
+    let f64 snapshot_interval
+    let f64 flow_through_time
+    let f64 total_volume
+    let f64 mdot_choked_scale
+    let f64 thrust_scale
+    let int max_steps
+    let int segment_steps
+    let int max_retries
+    let bool steady_enabled
+}
+
+@ public
+class CaseRunSeed {
+    mut bool initialized
+    mut f64 time
+    mut int accepted_steps
+    mut int rejected_attempts
+    mut f64 residual_initial
+    mut f64 next_diagnostic_time
+    mut f64 next_snapshot_time
+    mut list<f64> diagnostic_times
+    mut list<f64> diagnostic_residuals
+    mut list<f64> diagnostic_mass_flow
+    mut list<f64> diagnostic_thrust
+}
+
+@ public
+class CaseBatchResult {
+    mut bool complete
+    mut string termination
+    mut string classification
+    mut string issue
+    mut int accepted_steps
+    mut int rejected_attempts
+    mut int segment_accepted_steps
+    mut f64 reached_time
+    mut f64 residual_initial
+    mut f64 residual_final
+    mut f64 residual_ratio
+    mut string residual_ratio_status
+    mut f64 terminal_residual
+    mut f64 terminal_mass_flow
+    mut f64 terminal_thrust
+    mut bool steady_assessed
+    mut bool steady_passed
+    mut f64 steady_window_start
+    mut f64 steady_window_end
+    mut f64 mass_flow_relative_change
+    mut f64 thrust_relative_change
+    mut list<f32> accepted_dt
+    mut list<int> retry_counts
+    mut list<f32> boundary_diagnostics
+    mut list<f64> diagnostic_times
+    mut list<f64> diagnostic_residuals
+    mut list<f64> diagnostic_mass_flow
+    mut list<f64> diagnostic_thrust
+    mut list<f64> snapshot_times
+    mut list<f32> snapshot_density
+    mut list<f32> snapshot_momentum_x
+    mut list<f32> snapshot_total_energy
+    mut CaseRunSeed seed
+}
+
+class DeviceDiagnostic {
+    let bool valid
+    let string issue
+    let f64 residual
+    let f64 mass_flow
+    let f64 thrust
+}
+
+@ public
+fn fresh_case_run_seed() → CaseRunSeed {
+    return CaseRunSeed { initialized = false, time = 0.0, accepted_steps = 0, rejected_attempts = 0, residual_initial = 0.0, next_diagnostic_time = 0.0, next_snapshot_time = 0.0, diagnostic_times = empty, diagnostic_residuals = empty, diagnostic_mass_flow = empty, diagnostic_thrust = empty }
+}
+
+fn empty_case_batch_result() → CaseBatchResult {
+    return CaseBatchResult { complete = false, termination = "running", classification = "not_converged", issue = "", accepted_steps = 0, rejected_attempts = 0, segment_accepted_steps = 0, reached_time = 0.0, residual_initial = 0.0, residual_final = 0.0, residual_ratio = 0.0, residual_ratio_status = "not_assessed", terminal_residual = 0.0, terminal_mass_flow = 0.0, terminal_thrust = 0.0, steady_assessed = false, steady_passed = false, steady_window_start = 0.0, steady_window_end = 0.0, mass_flow_relative_change = 0.0, thrust_relative_change = 0.0, accepted_dt = empty, retry_counts = empty, boundary_diagnostics = empty, diagnostic_times = empty, diagnostic_residuals = empty, diagnostic_mass_flow = empty, diagnostic_thrust = empty, snapshot_times = empty, snapshot_density = empty, snapshot_momentum_x = empty, snapshot_total_energy = empty, seed = fresh_case_run_seed() }
+}
+
+fn batch_result(bool complete, int accepted_steps, f32 requested_dt, f32 last_trial_dt, int last_retries, list<f32> accepted_dt, list<int> retry_counts, list<f32> boundary_diagnostics, string issue) → StepBatchResult {
+    return StepBatchResult { complete = complete, accepted_steps = accepted_steps, requested_dt = requested_dt, last_trial_dt = last_trial_dt, last_retries = last_retries, accepted_dt = accepted_dt, retry_counts = retry_counts, boundary_diagnostics = boundary_diagnostics, issue = issue }
+}
+
+# Fixed 32 blocks cover the configured <=1024-cell q1D extent. Padding reads
+# coalesce to zero. These partials keep the momentum source resident.
+@ public
+kernel momentum_source_partials<size N, size F>(tensor<f32, [N]> cell_pressure, tensor<f32, [F]> face_area, mut tensor<f32, [32]> partials) → void {
+    for from partials at [block] thread lane let unused {
+        mut f32 block_sum ← 0.0
+        let wrapping<u32> block_index ← block ↦ wrapping<u32>
+        for range 0 ‥ 32 let lane {
+            let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
+            let wrapping<u32> wrapped_cell ← block_index * 32 + lane_index
+            let int cell ← wrapped_cell ↦ int ⊥ 0
+            let f32 pressure ← cell_pressure.get([cell]) ⊥ 0.0
+            let f32 area_left ← face_area.get([cell]) ⊥ 0.0
+            let f32 area_right ← face_area.get([cell + 1]) ⊥ 0.0
+            block_sum ← block_sum + pressure * (area_right - area_left)
+        }
+        partials[[block]] ← block_sum
+    }
+}
+
+@ public
+kernel sum_momentum_source(tensor<f32, [32]> partials, mut tensor<f32, [1]> source) → void {
+    for from source at [slot] thread lane let unused {
+        mut f32 total ← 0.0
+        for range 0 ‥ 32 let block {
+            total ← total + partials[[block]]
+        }
+        source[[slot]] ← total
+    }
+}
+
+@ public
+kernel gather_flux_pair<size F>(tensor<f32, [F]> face_flux, f32 output_offset, mut tensor<f32, [14]> diagnostics) → void {
+    for from diagnostics at [slot] thread lane let unused {
+        let f32 selected_slot ← slot ↦ f32
+        if selected_slot ≡ output_offset {
+            diagnostics[[slot]] ← face_flux[[0]]
+        }
+        elif selected_slot ≡ output_offset + 1.0 {
+            diagnostics[[slot]] ← face_flux[[F - 1]]
+        }
+    }
+}
+
+@ public
+kernel gather_source_value(tensor<f32, [1]> source, f32 output_slot, mut tensor<f32, [14]> diagnostics) → void {
+    for from diagnostics at [slot] thread lane let unused {
+        let f32 selected_slot ← slot ↦ f32
+        if selected_slot ≡ output_slot {
+            diagnostics[[slot]] ← source[[0]]
+        }
+    }
+}
+
+# Prepare the left/right metric pairs once for the resident adaptive batch.
+@ public
+kernel prepare_area_pairs<size N, size F>(tensor<f32, [F]> face_area, mut tensor<f32, [N]> area_left, mut tensor<f32, [N]> area_right) → void {
+    for from area_left at [cell] thread lane let unused {
+        area_left[[cell]] ← face_area[[cell]]
+        area_right[[cell]] ← face_area[[cell + 1]]
+    }
+}
+
+# Three positive component sums are reduced on device. The host combines only
+# the three scalars with the case's f64 total volume and flow-through time.
+@ public
+kernel residual_partial_component<size N>(tensor<f32, [N]> cell_volume, tensor<f32, [N]> component_rhs, mut tensor<f32, [32]> partials) → void {
+    for from partials at [block] thread lane let unused {
+        let wrapping<u32> block_index ← block ↦ wrapping<u32>
+        mut f32 total ← 0.0
+        for range 0 ‥ 32 let lane {
+            let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
+            let wrapping<u32> wrapped_cell ← block_index * 32 + lane_index
+            let int cell ← wrapped_cell ↦ int ⊥ 0
+            let f32 volume ← cell_volume.get([cell]) ⊥ 0.0
+            let f32 value ← component_rhs.get([cell]) ⊥ 0.0
+            total ← total + volume * value.abs()
+        }
+        partials[[block]] ← total
+    }
+}
+
+@ public
+kernel reduce_residual_components(tensor<f32, [32]> mass_partials, tensor<f32, [32]> momentum_partials, tensor<f32, [32]> energy_partials, mut tensor<f32, [3]> totals) → void {
+    let f32 zero ← 0.0
+    let f32 one ← 1.0
+    for from totals at [component] thread lane let unused {
+        let f32 selected_component ← component ↦ f32
+        mut f32 total ← 0.0
+        for range 0 ‥ 32 let block {
+            if selected_component ≡ zero {
+                total ← total + mass_partials[[block]]
+            }
+            elif selected_component ≡ one {
+                total ← total + momentum_partials[[block]]
+            }
+            else {
+                total ← total + energy_partials[[block]]
+            }
+        }
+        totals[[component]] ← total
+    }
+}
+
+# One-sided outlet observables use the last nozzle-interior conserved state.
+@ public
+kernel outlet_observables<size N, size F>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [F]> face_area, f32 gamma, f32 ambient_pressure, mut tensor<f32, [2]> observables) → void {
+    for from observables at [slot] thread lane let unused {
+        let f32 rho ← density[[N - 1]]
+        let f32 momentum ← momentum_x[[N - 1]]
+        let f32 energy ← total_energy[[N - 1]]
+        let f32 pressure ← (gamma - 1.0) * (energy - 0.5 * momentum * momentum / rho)
+        let f32 area ← face_area[[F - 1]]
+        if slot ≡ 0 {
+            observables[[slot]] ← momentum * area
+        }
+        else {
+            observables[[slot]] ← (momentum * momentum / rho + pressure - ambient_pressure) * area
+        }
+    }
+}
+
+fn finite_f64(f64 value) → bool {
+    let u64 raw_bits ← (value ↦ b64) ↦ u64
+    let u64 exponent_bits ← raw_bits ⇒ 52 ∧ 2047 ∷ u64
+    return exponent_bits ≢ 2047 ∷ u64
+}
+
+fn finite_positive_f32(f32 value) → bool {
+    let f32 finite_limit ← 3.4028234e38
+    return value ≡ value and value ≤ finite_limit and value ≥ -finite_limit and value ≻ 0.0
+}
+
+fn minimum_f64(f64 left, f64 right) → f64 {
+    if left ≺ right then return left
+    return right
+}
+
+fn clip_remaining_f32(f64 remaining) → f32 {
+    mut f32 narrowed ← remaining ↦ f32
+    if (narrowed ↦ f64) ≻ remaining {
+        let u32 bits ← (narrowed ↦ b32) ↦ u32
+        let u32 previous_bits ← bits - 1 ∷ u32
+        narrowed ← (previous_bits ↦ b32) ↦ f32
+    }
+    return narrowed
+}
+
+fn append_snapshot<size N>(f64 time, tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, mut list<f64> times, mut list<f32> density_values, mut list<f32> momentum_values, mut list<f32> energy_values) → void {
+    times.append(time)
+    for range 0 ‥ N let cell {
+        density_values.append(density[[cell]])
+        momentum_values.append(momentum_x[[cell]])
+        energy_values.append(total_energy[[cell]])
+    }
+}
+
+fn read_normalized_residual(tensor<f32, [3]> component_sums, f64 total_volume, f64 flow_through_time) → q1d_report.ResidualMeasure {
+    return q1d_report.normalize_residual(component_sums[[0]] ↦ f64, component_sums[[1]] ↦ f64, component_sums[[2]] ↦ f64, total_volume, flow_through_time)
+}
+
+fn sample_device_state<size N, size F>(f64 time, tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [F]> face_area, f32 gamma, f32 ambient_pressure, tensor<f32, [N]> cell_volume, tensor<f32, [N]> density_rhs, tensor<f32, [N]> momentum_rhs, tensor<f32, [N]> energy_rhs, f64 total_volume, f64 flow_through_time, mut tensor<f32, [32]> mass_partials, mut tensor<f32, [32]> momentum_partials, mut tensor<f32, [32]> energy_partials, mut tensor<f32, [3]> residual_sums, mut tensor<f32, [2]> observables, mut list<f64> times, mut list<f64> residuals, mut list<f64> mass_flow, mut list<f64> thrust) → DeviceDiagnostic {
+    residual_partial_component(cell_volume, density_rhs, mut mass_partials)
+    residual_partial_component(cell_volume, momentum_rhs, mut momentum_partials)
+    residual_partial_component(cell_volume, energy_rhs, mut energy_partials)
+    reduce_residual_components(mass_partials, momentum_partials, energy_partials, mut residual_sums)
+    let q1d_report.ResidualMeasure measured ← read_normalized_residual(residual_sums, total_volume, flow_through_time)
+    if not measured.valid then return DeviceDiagnostic { valid = false, issue = measured.issue, residual = 0.0, mass_flow = 0.0, thrust = 0.0 }
+    outlet_observables(density, momentum_x, total_energy, face_area, gamma, ambient_pressure, mut observables)
+    let f64 measured_mass_flow ← observables[[0]] ↦ f64
+    let f64 measured_thrust ← observables[[1]] ↦ f64
+    if not finite_f64(measured_mass_flow) or not finite_f64(measured_thrust) then return DeviceDiagnostic { valid = false, issue = "q1d_device_step.nonfinite_outlet_observable", residual = measured.normalized, mass_flow = 0.0, thrust = 0.0 }
+    times.append(time)
+    residuals.append(measured.normalized)
+    mass_flow.append(measured_mass_flow)
+    thrust.append(measured_thrust)
+    return DeviceDiagnostic { valid = true, issue = "", residual = measured.normalized, mass_flow = measured_mass_flow, thrust = measured_thrust }
+}
+
+fn store_steady_assessment(q1d_report.SteadyAssessment assessment, mut CaseBatchResult result) → void {
+    let bool assessed ← assessment.assessed
+    let bool passed ← assessment.passed
+    let f64 residual_ratio ← assessment.residual_ratio
+    let string ratio_status ← assessment.ratio_status
+    let f64 mass_change ← assessment.mass_flow_relative_change
+    let f64 thrust_change ← assessment.thrust_relative_change
+    let f64 window_start ← assessment.window_start_over_t0
+    let f64 window_end ← assessment.window_end_over_t0
+    result.steady_assessed ← assessed
+    result.steady_passed ← passed
+    result.residual_ratio ← residual_ratio
+    result.residual_ratio_status ← ratio_status
+    result.mass_flow_relative_change ← mass_change
+    result.thrust_relative_change ← thrust_change
+    result.steady_window_start ← window_start
+    result.steady_window_end ← window_end
+}
+
+@ public
+fn advance_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [N]> momentum_x, mut tensor<f32, [N]> total_energy, tensor<f32, [N]> center_x, tensor<f32, [F]> face_x, tensor<f32, [F]> face_area, tensor<f32, [N]> cell_volume, f32 gamma, f32 stagnation_pressure, f32 stagnation_density, f32 back_pressure, i32 order, f32 requested_dt, int requested_steps, int max_retries) → StepBatchResult {
+    let f32 zero ← 0.0
+    mut list<f32> accepted_dt ← empty
+    mut list<int> retry_counts ← empty
+    mut list<f32> boundary_diagnostics ← empty
+    mut int accepted_steps ← 0
+    mut f32 last_trial_dt ← requested_dt
+    mut int last_retries ← 0
+    if N ≡ 0 then return batch_result(false, 0, requested_dt, requested_dt, 0, accepted_dt, retry_counts, boundary_diagnostics, "q1d_device_step.empty_state")
+    if F ≢ N + 1 then return batch_result(false, 0, requested_dt, requested_dt, 0, accepted_dt, retry_counts, boundary_diagnostics, "q1d_device_step.face_count_mismatch")
+    if N ≻ 1024 then return batch_result(false, 0, requested_dt, requested_dt, 0, accepted_dt, retry_counts, boundary_diagnostics, "q1d_device_step.cell_count_exceeds_1024")
+    if requested_steps ≺ 1 then return batch_result(false, 0, requested_dt, requested_dt, 0, accepted_dt, retry_counts, boundary_diagnostics, "q1d_device_step.requested_steps_must_be_positive")
+    let q1d_step.StepDecision input_decision ← q1d_step.decide_step(requested_dt, 0, max_retries, 0.0)
+    if input_decision.action ≡ "failed" then return batch_result(false, 0, requested_dt, requested_dt, 0, accepted_dt, retry_counts, boundary_diagnostics, input_decision.issue)
+
+    # The batch owns this workspace once and reuses it for every accepted step
+    # and every retry. Current and stage RHS buffers remain separate so the
+    # current residual survives a rejected attempt.
+    mut tensor<f32, [N]> stage_density ← tf32[N] {}
+    mut tensor<f32, [N]> stage_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> stage_energy ← tf32[N] {}
+    mut tensor<f32, [N]> candidate_density ← tf32[N] {}
+    mut tensor<f32, [N]> candidate_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> candidate_energy ← tf32[N] {}
+    mut tensor<f32, [N]> current_density_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> current_momentum_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> current_energy_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> stage_density_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> stage_momentum_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> stage_energy_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> cell_pressure ← tf32[N] {}
+    mut tensor<f32, [F]> current_mass_flux ← tf32[F] {}
+    mut tensor<f32, [F]> current_momentum_flux ← tf32[F] {}
+    mut tensor<f32, [F]> current_energy_flux ← tf32[F] {}
+    mut tensor<f32, [F]> stage_mass_flux ← tf32[F] {}
+    mut tensor<f32, [F]> stage_momentum_flux ← tf32[F] {}
+    mut tensor<f32, [F]> stage_energy_flux ← tf32[F] {}
+    mut tensor<f32, [N]> bad_flags ← tf32[N] {}
+    mut tensor<f32, [32]> bad_partials ← tf32[32] {}
+    mut tensor<f32, [1]> bad_maximum ← tf32[1] {}
+    mut tensor<f32, [1]> dt_lane ← tf32[1] {}
+    mut tensor<i32, [N]> inlet_validity ← ti32[N] {}
+    mut tensor<i32, [N]> outlet_validity ← ti32[N] {}
+    mut tensor<i32, [2]> endpoint_validity ← ti32[2] {}
+    mut tensor<f32, [32]> source_partials ← tf32[32] {}
+    mut tensor<f32, [1]> source_start ← tf32[1] {}
+    mut tensor<f32, [1]> source_stage ← tf32[1] {}
+    mut tensor<f32, [14]> diagnostics ← tf32[14] {}
+    q1d_step.invalid_flags(density, momentum_x, total_energy, gamma, mut bad_flags)
+    q1d_time.partial_maxima(bad_flags, mut bad_partials)
+    q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+    if bad_maximum[[0]] ≢ zero then return batch_result(false, 0, requested_dt, requested_dt, 0, accepted_dt, retry_counts, boundary_diagnostics, "q1d_device_step.current_state_invalid")
+    mut string batch_issue ← ""
+    mut bool batch_failed ← false
+    mut int requested_step ← 0
+    while requested_step ≺ requested_steps and not batch_failed {
+        if not batch_failed {
+            mut bool current_spatial_valid ← true
+            do {
+                device_fields.spatial_operator(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs)
+            }
+            catch current_issue {
+                current_spatial_valid ← false
+                batch_issue ← current_issue
+            }
+            if not current_spatial_valid {
+                batch_failed ← true
+            }
+            else {
+                momentum_source_partials(cell_pressure, face_area, mut source_partials)
+                sum_momentum_source(source_partials, mut source_start)
+                mut f32 active_dt ← requested_dt
+                mut int retries ← 0
+                mut bool accepted ← false
+                for range 0 ‥ 9 let attempt {
+                    if not accepted and not batch_failed {
+                        last_trial_dt ← active_dt
+                        last_retries ← retries
+                        dt_lane[[0]] ← active_dt
+                        q1d_step.stage1_component(density, current_density_rhs, dt_lane, mut stage_density)
+                        q1d_step.stage1_component(momentum_x, current_momentum_rhs, dt_lane, mut stage_momentum)
+                        q1d_step.stage1_component(total_energy, current_energy_rhs, dt_lane, mut stage_energy)
+                        q1d_step.invalid_flags(stage_density, stage_momentum, stage_energy, gamma, mut bad_flags)
+                        q1d_time.partial_maxima(bad_flags, mut bad_partials)
+                        q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+                        mut string attempt_issue ← ""
+                        mut bool stage_spatial_valid ← true
+                        mut f32 stage_bad ← bad_maximum[[0]]
+                        if stage_bad ≡ zero {
+                            do {
+                                device_fields.spatial_operator(stage_density, stage_momentum, stage_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut stage_mass_flux, mut stage_momentum_flux, mut stage_energy_flux, mut stage_density_rhs, mut stage_momentum_rhs, mut stage_energy_rhs)
+                            }
+                            catch stage_issue {
+                                stage_spatial_valid ← false
+                                attempt_issue ← stage_issue
+                            }
+                            if not stage_spatial_valid {
+                                stage_bad ← 1.0
+                            }
+                            else {
+                                momentum_source_partials(cell_pressure, face_area, mut source_partials)
+                                sum_momentum_source(source_partials, mut source_stage)
+                            }
+                        }
+                        else {
+                            attempt_issue ← "q1d_device_step.intermediate_state_invalid"
+                        }
+                        if stage_bad ≢ zero {
+                            let q1d_step.StepDecision decision ← q1d_step.decide_step(active_dt, retries, max_retries, stage_bad)
+                            if decision.action ≡ "retry" {
+                                active_dt ← decision.dt
+                                retries ← decision.retries
+                            }
+                            elif decision.action ≡ "failed" {
+                                batch_issue ← decision.issue
+                                if attempt_issue ≢ "" {
+                                    batch_issue ← attempt_issue
+                                }
+                                batch_failed ← true
+                            }
+                            else {
+                                batch_issue ← "q1d_device_step.invalid_stage_acceptance"
+                                batch_failed ← true
+                            }
+                        }
+                        else {
+                            q1d_step.stage2_component(density, stage_density, stage_density_rhs, dt_lane, mut candidate_density)
+                            q1d_step.stage2_component(momentum_x, stage_momentum, stage_momentum_rhs, dt_lane, mut candidate_momentum)
+                            q1d_step.stage2_component(total_energy, stage_energy, stage_energy_rhs, dt_lane, mut candidate_energy)
+                            q1d_step.invalid_flags(candidate_density, candidate_momentum, candidate_energy, gamma, mut bad_flags)
+                            q1d_time.partial_maxima(bad_flags, mut bad_partials)
+                            q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+                            mut f32 candidate_bad ← bad_maximum[[0]]
+                            if candidate_bad ≡ zero {
+                                boundary.inlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, stagnation_pressure, stagnation_density, mut inlet_validity)
+                                boundary.outlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, back_pressure, mut outlet_validity)
+                                device_fields.boundary_validity_summary(inlet_validity, outlet_validity, mut endpoint_validity)
+                                let bool endpoint_states_valid ← endpoint_validity[[0]] ≢ 0 and endpoint_validity[[1]] ≢ 0
+                                if not endpoint_states_valid {
+                                    candidate_bad ← 1.0
+                                    attempt_issue ← "q1d_device_step.endpoint_state_invalid"
+                                }
+                            }
+                            else {
+                                attempt_issue ← "q1d_device_step.candidate_state_invalid"
+                            }
+                            let q1d_step.StepDecision decision ← q1d_step.decide_step(active_dt, retries, max_retries, candidate_bad)
+                            if decision.action ≡ "retry" {
+                                active_dt ← decision.dt
+                                retries ← decision.retries
+                            }
+                            elif decision.action ≡ "failed" {
+                                batch_issue ← decision.issue
+                                if attempt_issue ≢ "" {
+                                    batch_issue ← attempt_issue
+                                }
+                                batch_failed ← true
+                            }
+                            elif decision.action ≡ "accept" {
+                                gather_flux_pair(current_mass_flux, 0.0, mut diagnostics)
+                                gather_flux_pair(current_momentum_flux, 2.0, mut diagnostics)
+                                gather_flux_pair(current_energy_flux, 4.0, mut diagnostics)
+                                gather_flux_pair(stage_mass_flux, 6.0, mut diagnostics)
+                                gather_flux_pair(stage_momentum_flux, 8.0, mut diagnostics)
+                                gather_flux_pair(stage_energy_flux, 10.0, mut diagnostics)
+                                gather_source_value(source_start, 12.0, mut diagnostics)
+                                gather_source_value(source_stage, 13.0, mut diagnostics)
+                                q1d_step.copy_component(candidate_density, mut density)
+                                q1d_step.copy_component(candidate_momentum, mut momentum_x)
+                                q1d_step.copy_component(candidate_energy, mut total_energy)
+                                accepted_dt.append(decision.dt)
+                                retry_counts.append(decision.retries)
+                                for range 0 ‥ 14 let slot {
+                                    boundary_diagnostics.append(diagnostics[[slot]])
+                                }
+                                accepted_steps ← accepted_steps + 1
+                                last_trial_dt ← decision.dt
+                                last_retries ← decision.retries
+                                accepted ← true
+                            }
+                            else {
+                                batch_issue ← "q1d_device_step.unknown_step_decision"
+                                batch_failed ← true
+                            }
+                        }
+                    }
+                }
+                if not accepted and not batch_failed {
+                    batch_issue ← "q1d_device_step.attempt_limit"
+                    batch_failed ← true
+                }
+            }
+        }
+        requested_step ← requested_step + 1
+    }
+    return batch_result(accepted_steps ≡ requested_steps and not batch_failed, accepted_steps, requested_dt, last_trial_dt, last_retries, accepted_dt, retry_counts, boundary_diagnostics, batch_issue)
+}
+
+# A single call owns one resident RK2 workspace for the full segment. The
+# explicit seed carries the global clock and convergence history across bounded
+# continuation segments; the caller's tensors are the exact f32 checkpoint.
+@ public
+fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [N]> momentum_x, mut tensor<f32, [N]> total_energy, tensor<f32, [N]> center_x, tensor<f32, [F]> face_x, tensor<f32, [F]> face_area, tensor<f32, [N]> cell_volume, f32 gamma, f32 stagnation_pressure, f32 stagnation_density, f32 back_pressure, i32 order, CaseRunOptions options, CaseRunSeed seed) → CaseBatchResult {
+    mut CaseBatchResult result ← empty_case_batch_result()
+    let f32 zero ← 0.0
+    mut list<f64> diagnostic_times ← empty
+    mut list<f64> diagnostic_residuals ← empty
+    mut list<f64> diagnostic_mass_flow ← empty
+    mut list<f64> diagnostic_thrust ← empty
+    mut list<f64> snapshot_times ← empty
+    mut list<f32> snapshot_density ← empty
+    mut list<f32> snapshot_momentum_x ← empty
+    mut list<f32> snapshot_total_energy ← empty
+    if N ≡ 0 {
+        result.termination ← "invalid_input"
+        result.issue ← "q1d_device_step.empty_state"
+        return result
+    }
+    if F ≢ N + 1 {
+        result.termination ← "invalid_input"
+        result.issue ← "q1d_device_step.face_count_mismatch"
+        return result
+    }
+    if N ≻ 1024 {
+        result.termination ← "invalid_input"
+        result.issue ← "q1d_device_step.cell_count_exceeds_1024"
+        return result
+    }
+    let f32 maximum_cfl ← 0.3
+    if not finite_positive_f32(options.cfl) or options.cfl ≻ maximum_cfl {
+        result.termination ← "invalid_options"
+        result.issue ← "q1d_device_step.invalid_cfl"
+        return result
+    }
+    if not finite_f64(options.horizon) or options.horizon ≤ 0.0 or not finite_f64(options.diagnostic_interval) or options.diagnostic_interval ≤ 0.0 or not finite_f64(options.snapshot_interval) or options.snapshot_interval ≤ 0.0 or not finite_f64(options.flow_through_time) or options.flow_through_time ≤ 0.0 or not finite_f64(options.total_volume) or options.total_volume ≤ 0.0 or not finite_f64(options.mdot_choked_scale) or options.mdot_choked_scale ≤ 0.0 or not finite_f64(options.thrust_scale) or options.thrust_scale ≤ 0.0 {
+        result.termination ← "invalid_options"
+        result.issue ← "q1d_device_step.invalid_normalized_time_or_scale"
+        return result
+    }
+    if options.max_steps ≺ 1 or options.segment_steps ≺ 1 or options.max_retries ≺ 0 or options.max_retries ≻ 8 {
+        result.termination ← "invalid_options"
+        result.issue ← "q1d_device_step.invalid_step_limits"
+        return result
+    }
+    if seed.accepted_steps ≺ 0 or seed.rejected_attempts ≺ 0 or not finite_f64(seed.time) or seed.time ≺ 0.0 or seed.time ≻ options.horizon {
+        result.termination ← "invalid_seed"
+        result.issue ← "q1d_device_step.invalid_seed_clock_or_counts"
+        return result
+    }
+    if seed.initialized {
+        let int sample_count ← seed.diagnostic_times.length()
+        if sample_count ≡ 0 or seed.diagnostic_residuals.length() ≢ sample_count or seed.diagnostic_mass_flow.length() ≢ sample_count or seed.diagnostic_thrust.length() ≢ sample_count or not finite_f64(seed.residual_initial) or seed.residual_initial ≺ 0.0 or not finite_f64(seed.next_diagnostic_time) or seed.next_diagnostic_time ≤ seed.time or not finite_f64(seed.next_snapshot_time) or seed.next_snapshot_time ≤ seed.time {
+            result.termination ← "invalid_seed"
+            result.issue ← "q1d_device_step.invalid_seed_history_or_events"
+            return result
+        }
+        if seed.diagnostic_times[0] ≢ 0.0 or seed.diagnostic_times[sample_count - 1] ≻ seed.time {
+            result.termination ← "invalid_seed"
+            result.issue ← "q1d_device_step.invalid_seed_history_clock"
+            return result
+        }
+        if seed.residual_initial ≢ seed.diagnostic_residuals[0] {
+            result.termination ← "invalid_seed"
+            result.issue ← "q1d_device_step.seed_initial_residual_mismatch"
+            return result
+        }
+        for range 0 ‥ sample_count let sample {
+            if not finite_f64(seed.diagnostic_times[sample]) or not finite_f64(seed.diagnostic_residuals[sample]) or not finite_f64(seed.diagnostic_mass_flow[sample]) or not finite_f64(seed.diagnostic_thrust[sample]) or seed.diagnostic_residuals[sample] ≺ 0.0 {
+                result.termination ← "invalid_seed"
+                result.issue ← "q1d_device_step.invalid_seed_sample"
+                return result
+            }
+            if sample ≻ 0 and seed.diagnostic_times[sample] ≤ seed.diagnostic_times[sample - 1] {
+                result.termination ← "invalid_seed"
+                result.issue ← "q1d_device_step.nonincreasing_seed_history"
+                return result
+            }
+        }
+    }
+    elif seed.time ≢ 0.0 or seed.accepted_steps ≢ 0 or seed.rejected_attempts ≢ 0 or seed.diagnostic_times.length() ≢ 0 or seed.diagnostic_residuals.length() ≢ 0 or seed.diagnostic_mass_flow.length() ≢ 0 or seed.diagnostic_thrust.length() ≢ 0 {
+        result.termination ← "invalid_seed"
+        result.issue ← "q1d_device_step.fresh_seed_has_history"
+        return result
+    }
+    mut f64 time ← seed.time
+    mut int accepted_steps ← seed.accepted_steps
+    mut int rejected_attempts ← seed.rejected_attempts
+    mut f64 residual_initial ← seed.residual_initial
+    mut f64 next_diagnostic_time ← options.diagnostic_interval
+    mut f64 next_snapshot_time ← options.snapshot_interval
+    if seed.initialized {
+        next_diagnostic_time ← seed.next_diagnostic_time
+        next_snapshot_time ← seed.next_snapshot_time
+        for range 0 ‥ seed.diagnostic_times.length() let sample {
+            diagnostic_times.append(seed.diagnostic_times[sample])
+            diagnostic_residuals.append(seed.diagnostic_residuals[sample])
+            diagnostic_mass_flow.append(seed.diagnostic_mass_flow[sample])
+            diagnostic_thrust.append(seed.diagnostic_thrust[sample])
+        }
+    }
+    mut tensor<f32, [N]> stage_density ← tf32[N] {}
+    mut tensor<f32, [N]> stage_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> stage_energy ← tf32[N] {}
+    mut tensor<f32, [N]> candidate_density ← tf32[N] {}
+    mut tensor<f32, [N]> candidate_momentum ← tf32[N] {}
+    mut tensor<f32, [N]> candidate_energy ← tf32[N] {}
+    mut tensor<f32, [N]> current_density_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> current_momentum_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> current_energy_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> stage_density_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> stage_momentum_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> stage_energy_rhs ← tf32[N] {}
+    mut tensor<f32, [N]> cell_pressure ← tf32[N] {}
+    mut tensor<f32, [F]> current_mass_flux ← tf32[F] {}
+    mut tensor<f32, [F]> current_momentum_flux ← tf32[F] {}
+    mut tensor<f32, [F]> current_energy_flux ← tf32[F] {}
+    mut tensor<f32, [F]> stage_mass_flux ← tf32[F] {}
+    mut tensor<f32, [F]> stage_momentum_flux ← tf32[F] {}
+    mut tensor<f32, [F]> stage_energy_flux ← tf32[F] {}
+    mut tensor<f32, [N]> bad_flags ← tf32[N] {}
+    mut tensor<f32, [32]> bad_partials ← tf32[32] {}
+    mut tensor<f32, [1]> bad_maximum ← tf32[1] {}
+    mut tensor<f32, [1]> dt_lane ← tf32[1] {}
+    mut tensor<i32, [N]> inlet_validity ← ti32[N] {}
+    mut tensor<i32, [N]> outlet_validity ← ti32[N] {}
+    mut tensor<i32, [2]> endpoint_validity ← ti32[2] {}
+    mut tensor<f32, [32]> source_partials ← tf32[32] {}
+    mut tensor<f32, [1]> source_start ← tf32[1] {}
+    mut tensor<f32, [1]> source_stage ← tf32[1] {}
+    mut tensor<f32, [14]> diagnostics ← tf32[14] {}
+    mut tensor<f32, [N]> area_left ← tf32[N] {}
+    mut tensor<f32, [N]> area_right ← tf32[N] {}
+    mut tensor<f32, [N]> radius ← tf32[N] {}
+    mut tensor<f32, [32]> radius_partials ← tf32[32] {}
+    mut tensor<f32, [1]> maximum_radius ← tf32[1] {}
+    mut tensor<f32, [32]> mass_partials ← tf32[32] {}
+    mut tensor<f32, [32]> momentum_partials ← tf32[32] {}
+    mut tensor<f32, [32]> energy_partials ← tf32[32] {}
+    mut tensor<f32, [3]> residual_sums ← tf32[3] {}
+    mut tensor<f32, [2]> outlet_values ← tf32[2] {}
+    q1d_step.invalid_flags(density, momentum_x, total_energy, gamma, mut bad_flags)
+    q1d_time.partial_maxima(bad_flags, mut bad_partials)
+    q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+    if bad_maximum[[0]] ≢ zero {
+        result.termination ← "invalid_initial_state"
+        result.issue ← "q1d_device_step.current_state_invalid"
+        return result
+    }
+    prepare_area_pairs(face_area, mut area_left, mut area_right)
+    mut bool failed ← false
+    mut bool finished ← false
+    mut bool early_steady ← false
+    mut bool current_spatial_ready ← false
+    mut bool initial_snapshot_pending ← true
+    mut string batch_issue ← ""
+    mut string failure_termination ← "runtime_failure"
+    mut int segment_steps ← 0
+    let f64 normalized_mdot_choked ← options.mdot_choked_scale
+    while accepted_steps ≺ options.max_steps and segment_steps ≺ options.segment_steps and time ≺ options.horizon and not failed and not finished {
+        mut bool current_spatial_valid ← true
+        do {
+            device_fields.spatial_operator(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs)
+        }
+        catch current_issue {
+            current_spatial_valid ← false
+            batch_issue ← current_issue
+            failure_termination ← "invalid_spatial_operator"
+        }
+        if not current_spatial_valid {
+            failed ← true
+        }
+        else {
+            current_spatial_ready ← true
+            momentum_source_partials(cell_pressure, face_area, mut source_partials)
+            sum_momentum_source(source_partials, mut source_start)
+            let bool initial_diagnostic_due ← diagnostic_times.length() ≡ 0
+            let bool periodic_diagnostic_due ← time ≥ next_diagnostic_time
+            if initial_diagnostic_due or periodic_diagnostic_due {
+                let DeviceDiagnostic measured ← sample_device_state(time, density, momentum_x, total_energy, face_area, gamma, back_pressure, cell_volume, current_density_rhs, current_momentum_rhs, current_energy_rhs, options.total_volume, options.flow_through_time, mut mass_partials, mut momentum_partials, mut energy_partials, mut residual_sums, mut outlet_values, mut diagnostic_times, mut diagnostic_residuals, mut diagnostic_mass_flow, mut diagnostic_thrust)
+                if not measured.valid {
+                    batch_issue ← measured.issue
+                    failed ← true
+                    failure_termination ← "invalid_diagnostic"
+                }
+                else {
+                    if initial_diagnostic_due {
+                        residual_initial ← measured.residual
+                    }
+                    result.residual_final ← measured.residual
+                    result.terminal_residual ← measured.residual
+                    result.terminal_mass_flow ← measured.mass_flow
+                    result.terminal_thrust ← measured.thrust
+                    let q1d_report.ResidualRatio ratio ← q1d_report.ratio_of_residuals(residual_initial, measured.residual)
+                    result.residual_ratio ← ratio.value
+                    result.residual_ratio_status ← ratio.status
+                    if periodic_diagnostic_due {
+                        let f64 advanced_diagnostic_time ← next_diagnostic_time + options.diagnostic_interval
+                        if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≤ next_diagnostic_time or advanced_diagnostic_time ≤ time {
+                            batch_issue ← "q1d_device_step.diagnostic_interval_did_not_advance"
+                            failed ← true
+                            failure_termination ← "invalid_diagnostic_clock"
+                        }
+                        else {
+                            next_diagnostic_time ← advanced_diagnostic_time
+                            if options.steady_enabled {
+                                let q1d_report.SteadyAssessment assessment ← q1d_report.assess_convergence(diagnostic_times, diagnostic_residuals, diagnostic_mass_flow, diagnostic_thrust, options.flow_through_time, residual_initial, normalized_mdot_choked, options.thrust_scale)
+                                store_steady_assessment(assessment, mut result)
+                                if assessment.assessed and assessment.passed {
+                                    early_steady ← true
+                                    finished ← true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if initial_snapshot_pending and not failed {
+                append_snapshot(time, density, momentum_x, total_energy, mut snapshot_times, mut snapshot_density, mut snapshot_momentum_x, mut snapshot_total_energy)
+                initial_snapshot_pending ← false
+            }
+            if not failed and time ≥ next_snapshot_time {
+                append_snapshot(time, density, momentum_x, total_energy, mut snapshot_times, mut snapshot_density, mut snapshot_momentum_x, mut snapshot_total_energy)
+                let f64 advanced_snapshot_time ← next_snapshot_time + options.snapshot_interval
+                if not finite_f64(advanced_snapshot_time) or advanced_snapshot_time ≤ next_snapshot_time or advanced_snapshot_time ≤ time {
+                    batch_issue ← "q1d_device_step.snapshot_interval_did_not_advance"
+                    failed ← true
+                    failure_termination ← "invalid_snapshot_clock"
+                }
+                else {
+                    next_snapshot_time ← advanced_snapshot_time
+                }
+            }
+            if not failed and not finished {
+                q1d_time.spectral_radii(density, momentum_x, total_energy, area_left, area_right, cell_volume, gamma, mut radius)
+                q1d_time.partial_maxima(radius, mut radius_partials)
+                q1d_time.reduce_maximum(radius_partials, mut maximum_radius)
+                q1d_time.make_dt(maximum_radius, options.cfl, mut dt_lane)
+                mut f32 active_dt ← dt_lane[[0]]
+                if not finite_positive_f32(active_dt) {
+                    batch_issue ← "q1d_device_step.invalid_cfl_timestep"
+                    failed ← true
+                    failure_termination ← "invalid_timestep"
+                }
+                else {
+                    mut f64 next_event_time ← minimum_f64(options.horizon, next_diagnostic_time)
+                    next_event_time ← minimum_f64(next_event_time, next_snapshot_time)
+                    let f64 remaining ← next_event_time - time
+                    if not finite_f64(remaining) or remaining ≤ 0.0 {
+                        batch_issue ← "q1d_device_step.event_clock_did_not_advance"
+                        failed ← true
+                        failure_termination ← "invalid_event_clock"
+                    }
+                    else {
+                        if remaining ≤ (active_dt ↦ f64) {
+                            active_dt ← clip_remaining_f32(remaining)
+                        }
+                        if not finite_positive_f32(active_dt) {
+                            batch_issue ← "q1d_device_step.clipped_timestep_not_positive"
+                            failed ← true
+                            failure_termination ← "invalid_timestep"
+                        }
+                        else {
+                            let q1d_step.StepDecision input_decision ← q1d_step.decide_step(active_dt, 0, options.max_retries, 0.0)
+                            if input_decision.action ≡ "failed" {
+                                batch_issue ← input_decision.issue
+                                failed ← true
+                                failure_termination ← "invalid_timestep"
+                            }
+                            else {
+                                mut int retries ← 0
+                                mut bool accepted ← false
+                                for range 0 ‥ 9 let attempt {
+                                    if not accepted and not failed {
+                                        dt_lane[[0]] ← active_dt
+                                        q1d_step.stage1_component(density, current_density_rhs, dt_lane, mut stage_density)
+                                        q1d_step.stage1_component(momentum_x, current_momentum_rhs, dt_lane, mut stage_momentum)
+                                        q1d_step.stage1_component(total_energy, current_energy_rhs, dt_lane, mut stage_energy)
+                                        q1d_step.invalid_flags(stage_density, stage_momentum, stage_energy, gamma, mut bad_flags)
+                                        q1d_time.partial_maxima(bad_flags, mut bad_partials)
+                                        q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+                                        mut string attempt_issue ← ""
+                                        mut f32 stage_bad ← bad_maximum[[0]]
+                                        if stage_bad ≡ zero {
+                                            mut bool stage_spatial_valid ← true
+                                            do {
+                                                device_fields.spatial_operator(stage_density, stage_momentum, stage_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut stage_mass_flux, mut stage_momentum_flux, mut stage_energy_flux, mut stage_density_rhs, mut stage_momentum_rhs, mut stage_energy_rhs)
+                                            }
+                                            catch stage_issue {
+                                                stage_spatial_valid ← false
+                                                attempt_issue ← stage_issue
+                                            }
+                                            if not stage_spatial_valid {
+                                                stage_bad ← 1.0
+                                            }
+                                            else {
+                                                momentum_source_partials(cell_pressure, face_area, mut source_partials)
+                                                sum_momentum_source(source_partials, mut source_stage)
+                                            }
+                                        }
+                                        else {
+                                            attempt_issue ← "q1d_device_step.intermediate_state_invalid"
+                                        }
+                                        if stage_bad ≢ zero {
+                                            rejected_attempts ← rejected_attempts + 1
+                                            let q1d_step.StepDecision decision ← q1d_step.decide_step(active_dt, retries, options.max_retries, stage_bad)
+                                            if decision.action ≡ "retry" {
+                                                active_dt ← decision.dt
+                                                retries ← decision.retries
+                                            }
+                                            elif decision.action ≡ "failed" {
+                                                batch_issue ← decision.issue
+                                                if attempt_issue ≢ "" {
+                                                    batch_issue ← attempt_issue
+                                                }
+                                                failed ← true
+                                                failure_termination ← "retry_exhausted"
+                                            }
+                                            else {
+                                                batch_issue ← "q1d_device_step.invalid_stage_acceptance"
+                                                failed ← true
+                                                failure_termination ← "invalid_step_decision"
+                                            }
+                                        }
+                                        else {
+                                            q1d_step.stage2_component(density, stage_density, stage_density_rhs, dt_lane, mut candidate_density)
+                                            q1d_step.stage2_component(momentum_x, stage_momentum, stage_momentum_rhs, dt_lane, mut candidate_momentum)
+                                            q1d_step.stage2_component(total_energy, stage_energy, stage_energy_rhs, dt_lane, mut candidate_energy)
+                                            q1d_step.invalid_flags(candidate_density, candidate_momentum, candidate_energy, gamma, mut bad_flags)
+                                            q1d_time.partial_maxima(bad_flags, mut bad_partials)
+                                            q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+                                            mut f32 candidate_bad ← bad_maximum[[0]]
+                                            if candidate_bad ≡ zero {
+                                                boundary.inlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, stagnation_pressure, stagnation_density, mut inlet_validity)
+                                                boundary.outlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, back_pressure, mut outlet_validity)
+                                                device_fields.boundary_validity_summary(inlet_validity, outlet_validity, mut endpoint_validity)
+                                                if endpoint_validity[[0]] ≡ 0 or endpoint_validity[[1]] ≡ 0 {
+                                                    candidate_bad ← 1.0
+                                                    attempt_issue ← "q1d_device_step.endpoint_state_invalid"
+                                                }
+                                            }
+                                            else {
+                                                attempt_issue ← "q1d_device_step.candidate_state_invalid"
+                                            }
+                                            let q1d_step.StepDecision decision ← q1d_step.decide_step(active_dt, retries, options.max_retries, candidate_bad)
+                                            if candidate_bad ≢ zero {
+                                                rejected_attempts ← rejected_attempts + 1
+                                            }
+                                            if decision.action ≡ "retry" {
+                                                active_dt ← decision.dt
+                                                retries ← decision.retries
+                                            }
+                                            elif decision.action ≡ "failed" {
+                                                batch_issue ← decision.issue
+                                                if attempt_issue ≢ "" {
+                                                    batch_issue ← attempt_issue
+                                                }
+                                                failed ← true
+                                                failure_termination ← "retry_exhausted"
+                                            }
+                                            elif decision.action ≡ "accept" {
+                                                let f64 next_time ← time + (decision.dt ↦ f64)
+                                                if not finite_f64(next_time) or next_time ≤ time {
+                                                    batch_issue ← "q1d_device_step.accepted_dt_did_not_advance_clock"
+                                                    failed ← true
+                                                    failure_termination ← "invalid_timestep"
+                                                }
+                                                else {
+                                                    gather_flux_pair(current_mass_flux, 0.0, mut diagnostics)
+                                                    gather_flux_pair(current_momentum_flux, 2.0, mut diagnostics)
+                                                    gather_flux_pair(current_energy_flux, 4.0, mut diagnostics)
+                                                    gather_flux_pair(stage_mass_flux, 6.0, mut diagnostics)
+                                                    gather_flux_pair(stage_momentum_flux, 8.0, mut diagnostics)
+                                                    gather_flux_pair(stage_energy_flux, 10.0, mut diagnostics)
+                                                    gather_source_value(source_start, 12.0, mut diagnostics)
+                                                    gather_source_value(source_stage, 13.0, mut diagnostics)
+                                                    q1d_step.copy_component(candidate_density, mut density)
+                                                    q1d_step.copy_component(candidate_momentum, mut momentum_x)
+                                                    q1d_step.copy_component(candidate_energy, mut total_energy)
+                                                    result.accepted_dt.append(decision.dt)
+                                                    result.retry_counts.append(decision.retries)
+                                                    for range 0 ‥ 14 let slot {
+                                                        result.boundary_diagnostics.append(diagnostics[[slot]])
+                                                    }
+                                                    accepted_steps ← accepted_steps + 1
+                                                    segment_steps ← segment_steps + 1
+                                                    time ← next_time
+                                                    current_spatial_ready ← false
+                                                    accepted ← true
+                                                }
+                                            }
+                                            else {
+                                                batch_issue ← "q1d_device_step.unknown_step_decision"
+                                                failed ← true
+                                                failure_termination ← "invalid_step_decision"
+                                            }
+                                        }
+                                    }
+                                }
+                                if not accepted and not failed {
+                                    batch_issue ← "q1d_device_step.attempt_limit"
+                                    failed ← true
+                                    failure_termination ← "attempt_limit"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # Refresh the returned endpoint metrics from the last-valid state. At an
+    # intermediate segment boundary this stays separate from cadence history.
+    if not current_spatial_ready and not failed {
+        mut bool final_spatial_valid ← true
+        do {
+            device_fields.spatial_operator(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs)
+        }
+        catch final_issue {
+            final_spatial_valid ← false
+            if batch_issue ≡ "" {
+                batch_issue ← final_issue
+            }
+            failure_termination ← "invalid_final_spatial_operator"
+        }
+        current_spatial_ready ← final_spatial_valid
+        if not final_spatial_valid {
+            failed ← true
+        }
+    }
+    if current_spatial_ready {
+        mut list<f64> endpoint_times ← empty
+        mut list<f64> endpoint_residuals ← empty
+        mut list<f64> endpoint_mass_flow ← empty
+        mut list<f64> endpoint_thrust ← empty
+        let DeviceDiagnostic endpoint ← sample_device_state(time, density, momentum_x, total_energy, face_area, gamma, back_pressure, cell_volume, current_density_rhs, current_momentum_rhs, current_energy_rhs, options.total_volume, options.flow_through_time, mut mass_partials, mut momentum_partials, mut energy_partials, mut residual_sums, mut outlet_values, mut endpoint_times, mut endpoint_residuals, mut endpoint_mass_flow, mut endpoint_thrust)
+        if endpoint.valid {
+            result.residual_final ← endpoint.residual
+            result.terminal_residual ← endpoint.residual
+            result.terminal_mass_flow ← endpoint.mass_flow
+            result.terminal_thrust ← endpoint.thrust
+            let q1d_report.ResidualRatio endpoint_ratio ← q1d_report.ratio_of_residuals(residual_initial, endpoint.residual)
+            result.residual_ratio ← endpoint_ratio.value
+            result.residual_ratio_status ← endpoint_ratio.status
+            let bool diagnostic_due ← time ≥ next_diagnostic_time
+            let bool physical_terminal ← failed or time ≥ options.horizon or accepted_steps ≥ options.max_steps
+            let bool endpoint_already_recorded ← diagnostic_times.length() ≻ 0 and diagnostic_times[diagnostic_times.length() - 1] ≡ time
+            if not endpoint_already_recorded and (diagnostic_due or physical_terminal) {
+                diagnostic_times.append(time)
+                diagnostic_residuals.append(endpoint.residual)
+                diagnostic_mass_flow.append(endpoint.mass_flow)
+                diagnostic_thrust.append(endpoint.thrust)
+                if diagnostic_due {
+                    let f64 advanced_diagnostic_time ← next_diagnostic_time + options.diagnostic_interval
+                    if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≤ next_diagnostic_time {
+                        batch_issue ← "q1d_device_step.diagnostic_interval_did_not_advance"
+                        failed ← true
+                        failure_termination ← "invalid_diagnostic_clock"
+                    }
+                    else {
+                        next_diagnostic_time ← advanced_diagnostic_time
+                    }
+                }
+                if diagnostic_due and not failed and options.steady_enabled and accepted_steps ≺ options.max_steps {
+                    let q1d_report.SteadyAssessment segment_assessment ← q1d_report.assess_convergence(diagnostic_times, diagnostic_residuals, diagnostic_mass_flow, diagnostic_thrust, options.flow_through_time, residual_initial, normalized_mdot_choked, options.thrust_scale)
+                    store_steady_assessment(segment_assessment, mut result)
+                    if segment_assessment.assessed and segment_assessment.passed {
+                        early_steady ← true
+                    }
+                }
+            }
+            let bool snapshot_due ← time ≥ next_snapshot_time
+            if snapshot_due and (snapshot_times.length() ≡ 0 or snapshot_times[snapshot_times.length() - 1] ≢ time) {
+                append_snapshot(time, density, momentum_x, total_energy, mut snapshot_times, mut snapshot_density, mut snapshot_momentum_x, mut snapshot_total_energy)
+                let f64 advanced_snapshot_time ← next_snapshot_time + options.snapshot_interval
+                if not finite_f64(advanced_snapshot_time) or advanced_snapshot_time ≤ next_snapshot_time {
+                    batch_issue ← "q1d_device_step.snapshot_interval_did_not_advance"
+                    failed ← true
+                    failure_termination ← "invalid_snapshot_clock"
+                }
+                else {
+                    next_snapshot_time ← advanced_snapshot_time
+                }
+            }
+            if not failed and options.steady_enabled and time ≥ options.horizon and accepted_steps ≺ options.max_steps {
+                let q1d_report.SteadyAssessment final_assessment ← q1d_report.assess_convergence(diagnostic_times, diagnostic_residuals, diagnostic_mass_flow, diagnostic_thrust, options.flow_through_time, residual_initial, normalized_mdot_choked, options.thrust_scale)
+                store_steady_assessment(final_assessment, mut result)
+                if final_assessment.assessed and final_assessment.passed {
+                    early_steady ← true
+                }
+            }
+        }
+        else {
+            batch_issue ← endpoint.issue
+            failed ← true
+            failure_termination ← "invalid_final_diagnostic"
+        }
+    }
+    if not initial_snapshot_pending and (snapshot_times.length() ≡ 0 or snapshot_times[snapshot_times.length() - 1] ≢ time) {
+        append_snapshot(time, density, momentum_x, total_energy, mut snapshot_times, mut snapshot_density, mut snapshot_momentum_x, mut snapshot_total_energy)
+    }
+    result.accepted_steps ← accepted_steps
+    result.rejected_attempts ← rejected_attempts
+    result.segment_accepted_steps ← segment_steps
+    result.reached_time ← time
+    result.residual_initial ← residual_initial
+    if failed {
+        result.termination ← failure_termination
+        result.classification ← "not_converged"
+        result.issue ← batch_issue
+    }
+    elif early_steady {
+        result.termination ← "steady"
+        result.classification ← "steady"
+        result.complete ← true
+    }
+    elif accepted_steps ≥ options.max_steps {
+        result.termination ← "max_steps"
+        result.classification ← "not_converged"
+    }
+    elif time ≥ options.horizon {
+        result.termination ← "horizon"
+        if result.steady_assessed and result.steady_passed {
+            result.termination ← "steady"
+            result.classification ← "steady"
+        }
+        else {
+            result.classification ← "time_dependent"
+        }
+        result.complete ← true
+    }
+    elif segment_steps ≥ options.segment_steps {
+        result.termination ← "segment_limit"
+        result.classification ← "not_converged"
+    }
+    else {
+        result.termination ← "invalid_stop_state"
+        result.classification ← "not_converged"
+        result.issue ← "q1d_device_step.controller_stopped_without_terminal_condition"
+    }
+    result.diagnostic_times ← diagnostic_times
+    result.diagnostic_residuals ← diagnostic_residuals
+    result.diagnostic_mass_flow ← diagnostic_mass_flow
+    result.diagnostic_thrust ← diagnostic_thrust
+    result.snapshot_times ← snapshot_times
+    result.snapshot_density ← snapshot_density
+    result.snapshot_momentum_x ← snapshot_momentum_x
+    result.snapshot_total_energy ← snapshot_total_energy
+    result.seed ← CaseRunSeed { initialized = diagnostic_times.length() ≻ 0, time = time, accepted_steps = accepted_steps, rejected_attempts = rejected_attempts, residual_initial = residual_initial, next_diagnostic_time = next_diagnostic_time, next_snapshot_time = next_snapshot_time, diagnostic_times = diagnostic_times, diagnostic_residuals = diagnostic_residuals, diagnostic_mass_flow = diagnostic_mass_flow, diagnostic_thrust = diagnostic_thrust }
+    return result
+}

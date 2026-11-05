@@ -54,7 +54,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | structure-over-scalar-fanout | non-preferred | pass the structured value, not a positional scalar fan-out |
 | tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `·`), not method-call spellings |
 | tensor-glyph-transpose | preferred | matrix transpose uses postfix `ᵀ` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
-| tensor-glyph-device-form | preferred | device (`@ kernel`, la `@ nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
+| tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
 | tensor-extremum-over-hand-loop | non-preferred | shaped tensor extrema use `reduce via max from` / `reduce via min from` with caller-stated `coalesce`, not a hand-rolled counter loop and sentinel |
 | infix-extrema-over-hand-rolled-max | non-preferred | pairwise or elementwise extrema use `⤒` / `⤓`, not a hand-rolled max/min branch; reductions remain `reduce via max from` / `reduce via min from` |
 | promoted-equality-over-width-blind-eq | non-preferred | compatible numeric widths use lossless `≅` / `≇` — a signed negative never wraps into an unsigned maximum — not a width-blind `==` mental model or strict-tier `≡` |
@@ -78,7 +78,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | guard-rebind-over-rebuild | non-preferred | when the guarded value is a field place or call result, bind it to a `let` first, then guard — not `!` chains, field-by-field rebuilds, or `coalesce` sentinels |
 | unary-minus-not-zero-subtraction | non-preferred | negate with unary minus (`-1`, `-x`), never `0 - 1` / `0.0 - x` |
 | switch-for-equality-dispatch | non-preferred | literal-equality dispatch chains use `switch`/`case`/`default` (la `elige`/`casu`/`ceterum`), not `if x ≡ k then return` ladders |
-| kernel-region-split | non-preferred | mixed host-policy/tensor-math functions split: the wrapper keeps policy and I/O; the math reuses existing `@ kernel` leaves or becomes a `@ public @ kernel` the wrapper calls (a private kernel is a helper only kernels may call) |
+| kernel-region-split | non-preferred | mixed host-policy/tensor-math functions split: the wrapper keeps policy and I/O; the math reuses existing `kernel` leaves or becomes a public `kernel` the wrapper calls (`@ public` before the head; a private kernel is a helper only kernels may call) |
 | field-over-trivial-getter | non-preferred | a stored class field is the public read (`m.loss`); do not wrap it as `fn loss() { return self.loss }` |
 | class-field-modifier | canon-violation | every class field carries `let` / `mut` / `const` (type-level constant, with `=`); a bare `T name` field is rejected (PARSE010); `static` is retired |
 | module-constant-const | canon-violation | a module constant is `const T X = e`; module-level `static` is retired and a module-level `←` binding is rejected (`let`/`mut`/`const ← …` alike) |
@@ -112,7 +112,7 @@ fn greet(string name) → string {
 
 **Nullability is a union in type position; suffix `T?` and invented markers are not Faber.**
 
-canon-violation · Evidence: `corpus/si/ergo-redde.fab`; `T?` is rejected (`PARSE012`), `∪ null` is rejected (`PARSE040 null_value_in_type_position`)
+canon-violation · Evidence: `corpus/reference/operator-group/ergo/ergo-redde.fab`; `T?` is rejected (`PARSE012`), `∪ null` is rejected (`PARSE040 null_value_in_type_position`)
 
 ```text
 # ✗ rejected (PARSE012): invented optional suffix
@@ -166,7 +166,7 @@ import from "norma:fs" fs
 
 **Do not add `@ future` / `@ cursor` annotations (la `@ futura`) in new code.**
 
-canon-violation · Evidence: `../../references/idioms.md` General Style avoid-list. Scope: new code; existing legacy uses are migration candidates, not instant findings. The en pack spells the annotation `@ future`; the la spelling `@ futura` in an en file is `PARSE018 wrong_locale_annotation` (locales never mix). Both spellings still compile today (`corpus/futura/futura.fab` uses `@ future { }`), so the rule is style, not a compiler gate: report a hit as a style migration, never a compile error.
+canon-violation · Evidence: `../../references/idioms.md` General Style avoid-list. Scope: new code; existing legacy uses are migration candidates, not instant findings. The en pack spells the annotation `@ future`; the la spelling `@ futura` in an en file is `PARSE018 wrong_locale_annotation` (locales never mix). Both spellings still compile today (`corpus/reference/annotation/futura/futura.fab` uses `@ future { }`), so the rule is style, not a compiler gate: report a hit as a style migration, never a compile error.
 
 ## externa-subsidia-library-source
 
@@ -184,7 +184,7 @@ canon-violation · Evidence: `faber targets` lists the live target names. Scope:
 
 **Construct with a form whose destination is clear: `Type { field = expr }`, `_ { field = expr }` with an expected type, or bare `{ field = expr }` into a typed cell. A quoted-key `{ "key": constant }` is a JSON literal, a different thing.**
 
-non-preferred · Evidence: `grammar/EBNF.md` ("The typed zero `Type {}`" and "The inferred constructor `_ { … }`"); `corpus/genus/inferred-constructor.fab`; `corpus/json/json.fab`. All the forms below check: bare `{ field = expr }` takes the expected class or record type (without one it is an inferred `record<*>`, while `_ { … }` without an expected type is `SEM016 inferred_constructor_no_expected_type`). Do not confuse it with the JSON form, which has quoted keys and colons.
+non-preferred · Evidence: `grammar/EBNF.md` ("The typed zero `Type {}`" and "The inferred constructor `_ { … }`"); `corpus/reference/keyword/genus/inferred-constructor.fab`; `corpus/reference/type/json/json.fab`. All the forms below check: bare `{ field = expr }` takes the expected class or record type (without one it is an inferred `record<*>`, while `_ { … }` without an expected type is `SEM016 inferred_constructor_no_expected_type`). Do not confuse it with the JSON form, which has quoted keys and colons.
 
 ```fab
 class Config {
@@ -204,7 +204,7 @@ main {
 
 **An empty collection carries a declared type with the empty initializer `empty` (la `vacua`); the untyped form `let _ x ← empty` is rejected (`SEM014`), and `← []` states no element type.**
 
-canon-violation · Evidence: `corpus/lista/lista.fab` (a note there says the empty initializer requires a declared collection type); `grammar/EBNF.md` (prefer `empty` for ordinary empty collection values); `let _ x ← empty` is `SEM014 vacua_requires_declared_type` (and `let x ← empty` is `PARSE010 binding_type_slot_required`, since every declaration writes its type slot)
+canon-violation · Evidence: `corpus/reference/keyword/lista/lista.fab` (a note there says the empty initializer requires a declared collection type); `grammar/EBNF.md` (prefer `empty` for ordinary empty collection values); `let _ x ← empty` is `SEM014 vacua_requires_declared_type` (and `let x ← empty` is `PARSE010 binding_type_slot_required`, since every declaration writes its type slot)
 
 ```text
 # ✗ rejected (SEM014): empty needs a declared type
@@ -228,7 +228,7 @@ main {
 
 **Omittable parameters and fields use the optional-slot marker `optional` (la `sponte`), not a nullable union — the marker expresses omission, `∪ none` expresses absence. A `∪ none` parameter must still be passed; a `∪ none` field must still be written.**
 
-non-preferred · Evidence: `corpus/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `SEM013 wrong_number_of_arguments`, and `Q { name = "x" }` against an `int ∪ none limit` field is `SEM004 missing_required_struct_field`, while both omissions pass with `optional`
+non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `SEM013 wrong_number_of_arguments`, and `Q { name = "x" }` against an `int ∪ none limit` field is `SEM004 missing_required_struct_field`, while both omissions pass with `optional`
 
 ```text
 # ✗ nullable union modeling an omittable argument
@@ -252,7 +252,7 @@ fn paginate(int page optional coalesce 1) → int {
 
 **Single-statement consequents — especially guard returns — use the compact `then return` consequent (la `ergo redde`; `∴` is rejected in en files, `PARSE026`), not a full block.**
 
-non-preferred · Evidence: `corpus/si/ergo-redde.fab` (the locale surface of the `then return` consequent is the preferred form)
+non-preferred · Evidence: `corpus/reference/operator-group/ergo/ergo-redde.fab` (the locale surface of the `then return` consequent is the preferred form)
 
 ```text
 # ✗ full block for a single-statement guard
@@ -274,7 +274,7 @@ fn classify(int x) → string {
 
 **When the conversion is the point of the line and the destination is an assignable place with a known type, use `place ↤ value` (optionally `⊥ default`) instead of routing `↦` and storing `←` separately.**
 
-non-preferred · Evidence: `../../references/idioms.md` (Conversion-Directed Assignment); `corpus/assignatio/conversio-assign.fab`; `grammar/EBNF.md` `fixum_decl`, `assignment`, `inline_default` (`inline_default ::= '⊥' unary_expr`), and the Conversion-Directed Assignment prose. `↤` needs a concrete destination type: `let int total ↤ "7"` is legal, but an inferred slot (`let _ total ↤ "7"`) cannot supply the conversion target (`PARSE002 conversio_assign_requires_concrete_type`); `⊥` belongs to failable conversions (including the one `↤` performs) and failable calls, and is not a fallback on an ordinary `←` assignment. Apply `↤` only where its precondition genuinely holds — an assignable place with a known type where the conversion is the point of the line; otherwise explicit `↦` reads clearer.
+non-preferred · Evidence: `../../references/idioms.md` (Conversion-Directed Assignment); `corpus/reference/operator-group/conversion-assign/conversio-assign.fab`; `grammar/EBNF.md` `fixum_decl`, `assignment`, `inline_default` (`inline_default ::= '⊥' unary_expr`), and the Conversion-Directed Assignment prose. `↤` needs a concrete destination type: `let int total ↤ "7"` is legal, but an inferred slot (`let _ total ↤ "7"`) cannot supply the conversion target (`PARSE002 conversio_assign_requires_concrete_type`); `⊥` belongs to failable conversions (including the one `↤` performs) and failable calls, and is not a fallback on an ordinary `←` assignment. Apply `↤` only where its precondition genuinely holds — an assignable place with a known type where the conversion is the point of the line; otherwise explicit `↦` reads clearer.
 
 ```text
 # (in main — see the failable-conversion note in the preamble)
@@ -362,7 +362,7 @@ Note: norma's Latin-stem public API names are a documented repo dialect, still s
 
 **Every cross-module import surface carries `@ public`; unmarked declarations are module-private.**
 
-canon-violation · Evidence: `corpus/importa/auxilium.fab` (only `@ public`/`@ internal` declarations are importable; la `@ publica`/`@ interna`); `corpus/publica/publica.fab`; `corpus/annotation-sugar/` (braced record form is canonical, bare spelling is sugar); verified: reading an unmarked function through an import is `SEM006 import_module_private`
+canon-violation · Evidence: `corpus/reference/keyword/importa/auxilium.fab` (only `@ public`/`@ internal` declarations are importable; la `@ publica`/`@ interna`); `corpus/reference/keyword/publica/publica.fab`; `corpus/annotation-sugar/` (braced record form is canonical, bare spelling is sugar); verified: reading an unmarked function through an import is `SEM006 import_module_private`
 
 ```text
 # ✗ exported-by-intent but unmarked — importers cannot see it
@@ -438,7 +438,7 @@ Plain `throw "§ …"(args)` strings remain fine inside test helpers and local p
 
 **After an `is none` early-return guard on an immutable binding (parameter or `let`), continue with plain use — the guard narrows the rest of the block. A `!` assertion after the guard is redundant noise.**
 
-non-preferred · Evidence: `crates/radix-semantic/src/passes/typecheck/control.rs` (`join_flow_states` — "diverging edges contribute nothing", the guard's continuation keeps the refinement); `corpus/assertio/nonnulla.fab` (the `!` operator itself). Verified by probe and by `faber run`: `if r is none then return -1` then `return r.a` checks and runs on a `P ∪ none` parameter; the same holds for a typed `let` local and a call-result bound to a typed `let`.
+non-preferred · Evidence: `crates/radix-semantic/src/passes/typecheck/control.rs` (`join_flow_states` — "diverging edges contribute nothing", the guard's continuation keeps the refinement); `corpus/reference/operator-group/bang-dot/nonnulla.fab` (the `!` operator itself). Verified by probe and by `faber run`: `if r is none then return -1` then `return r.a` checks and runs on a `P ∪ none` parameter; the same holds for a typed `let` local and a call-result bound to a typed `let`.
 
 ```text
 # ✗ guard, then assert non-null on every use
@@ -478,7 +478,7 @@ Rule of thumb: once a call's positional arguments exceed roughly five, prefer a 
 
 **Tensor and vector arithmetic uses canonical operators (`+` `-` `⊗` `⊙` `⊘` `·`) where an operator form is legal, not intrinsic method-call twins.**
 
-non-preferred · Evidence: `corpus/tensor/arithmetic-elementwise.fab`, `glyph-matmul.fab`, `glyph-elementwise.fab`, `glyph-outer.fab`, `glyph-hadamard-divide.fab` (operator surfaces; `⊘` is element-wise divide at the multiplicative tier). The method twins still compile, so this is style, not a gate.
+non-preferred · Evidence: `corpus/reference/method/tensor/arithmetic-elementwise.fab`, `glyph-matmul.fab`, `glyph-elementwise.fab`, `glyph-outer.fab`, `glyph-hadamard-divide.fab` (operator surfaces; `⊘` is element-wise divide at the multiplicative tier). The method twins still compile, so this is style, not a gate.
 
 ```fab
 main {
@@ -506,7 +506,7 @@ Scope: numeric/tensor code. When reviewing method-call spellings of operations t
 
 **A matrix transpose uses the postfix `ᵀ` glyph (`[M,N] → [N,M]`; a tensor of known rank 3 or more swaps its last two axes), not the non-preferred `transpose()` method twin (la `transpone`); the glyph is sugar over the existing `Transpose` plan.**
 
-preferred · Evidence: `corpus/tensor/glyph-transpose.fab`, `grammar/EBNF.md` (Postfix tensor transpose); the method twin is `transpose`; the la spelling of it written in an en file is `SEM004 unknown_method`
+preferred · Evidence: `corpus/reference/operator-group/transpose/glyph-transpose.fab`, `grammar/EBNF.md` (Postfix tensor transpose); the method twin is `transpose`; the la spelling of it written in an en file is `SEM004 unknown_method`
 
 ```text
 # ✓ postfix transpose
@@ -531,12 +531,12 @@ no row/column distinction; matrices and tensors of known rank 3 or more transpos
 
 ## tensor-glyph-device-form
 
-**Device (`@ kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a · b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `SEM057 mut_tensor_param_rebind`); method-call spellings in device bodies are non-preferred.**
+**Device (`kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a · b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `SEM057 mut_tensor_param_rebind`); method-call spellings in device bodies are non-preferred.**
 
-preferred · Evidence: `corpus/kernel/` and `corpus/tensor/glyph-*.fab` exemplars. Scope: device-library code; device execution is target-specific (see `../../references/idioms.md`), so cite exemplars for what a kernel may contain.
+preferred · Evidence: the kernel kind dirs under `corpus/reference/kernel/` and the `corpus/reference/operator-group/*/glyph-*.fab` exemplars. Scope: device-library code; device execution is target-specific (see `../../references/idioms.md`), so cite exemplars for what a kernel may contain.
 
 ```fab
-# ✓ glyph body (`corpus/cuda/matmul-proof.fab`)
+# ✓ glyph body (`corpus/reference/kernel/cuda/matmul-proof.fab`, shown in its accepted legacy annotation spelling)
 @ kernel
 @ public
 fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
@@ -544,10 +544,17 @@ fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
 }
 ```
 
-```fab reject=SEM057
-@ kernel
+```fab
+# ✓ the same body under the canonical head
 @ public
-fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
+kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
+    out ⇇ a · b
+}
+```
+
+```fab reject=SEM057
+@ public
+kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
     out ← a · b
 }
 ```
@@ -556,7 +563,7 @@ fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
 
 **A shaped tensor maximum or minimum uses `reduce via max from` / `reduce via min from` with a caller-stated `coalesce` identity when the shape may be empty, not a hand-rolled counter loop with a sentinel. The operand must be a tensor (`tf32[4]`, `tensor<f32, …>`) or matrix; a `list` operand is `reducta_requires_shaped_iterable`.**
 
-non-preferred · Evidence: `corpus/summa/max-min.fab`; `crates/radix-parser/src/max_min_disambiguation_test.rs`; `grammar/EBNF.md` `reducta_expr`. For a `list`, use `.argmax()` / `.argmin()` or the infix `⤒` / `⤓` (see the next extremum entry). A bounded-prefix row max (a `for range` walk over a valid prefix, commented as deliberate) is not a finding.
+non-preferred · Evidence: `corpus/reference/concept/summa/max-min.fab`; `crates/radix-parser/src/max_min_disambiguation_test.rs`; `grammar/EBNF.md` `reducta_expr`. For a `list`, use `.argmax()` / `.argmin()` or the infix `⤒` / `⤓` (see the next extremum entry). A bounded-prefix row max (a `for range` walk over a valid prefix, commented as deliberate) is not a finding.
 
 ```text
 # ✗ row-max loop: a sentinel and a second counter walk the flat carrier
@@ -588,7 +595,7 @@ transform belongs in the operand (`reduce via max from (row ⊙ scale)`).
 
 **`∷` is for type-changing ascription; it is redundant when the receiver is already typed and an auto-conversion is allowed — `1.0 ∷ f32` into a `const f32` is noise.**
 
-non-preferred · Evidence: correct plain assignment is shown at `corpus/typi/sized-numerus.fab` (`let i64 signed ← narrow`).
+non-preferred · Evidence: correct plain assignment is shown at `corpus/reference/keyword/numerus/sized-numerus.fab` (`let i64 signed ← narrow`).
 
 ```text
 # ✗ receiver already f32; the cast restates the declaration
@@ -602,13 +609,13 @@ let f32 tolerance ← 0.01
 
 Keep `∷` where the receiver is untyped or no auto-conversion exists (`0x80 ∷ b8`, narrowing into an inferred place) — those ascriptions carry information.
 
-**Equality is exact-typed (SEM010) — casts in `≡` positions are load-bearing, not redundant.** `f32 ≡ 1.5` is rejected (`equality_exact_types_required`), so `assert x ≡ (10.0 ∷ f32)` on an `f32` receiver is the correct form (verified; the bare form compiles only when widths already match, e.g. the `ratio ≡ 3.5` compare in `corpus/conversio/valor-scalaria.fab`). This entry flags `∷` in binding/argument/default positions with auto-conversion — never inside `≡` comparisons against float literals.
+**Equality is exact-typed (SEM010) — casts in `≡` positions are load-bearing, not redundant.** `f32 ≡ 1.5` is rejected (`equality_exact_types_required`), so `assert x ≡ (10.0 ∷ f32)` on an `f32` receiver is the correct form (verified; the bare form compiles only when widths already match, e.g. the `ratio ≡ 3.5` compare in `corpus/reference/conversio/valor/valor-scalaria.fab`). This entry flags `∷` in binding/argument/default positions with auto-conversion — never inside `≡` comparisons against float literals.
 
 ## dimensional-types-when-fixed
 
 **Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, size N>` / `string<size N>`; not un-sized collections. Fixed dimensions enable loop unrolling and register representation.**
 
-non-preferred · Evidence: `corpus/tensor/bracket-access.fab` (`mut tf32[4] input ← tf32[4] {}`), `glyph-elementwise.fab` (`let vf32[3] a ← …`); sizing caveat (`matrix<T, [R,C]>` and `mf32[R,C]` are register types of the semantic and MIR layers; Rust/Go/TS package targets reject them until host representations exist)
+non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab` (`mut tf32[4] input ← tf32[4] {}`), `glyph-elementwise.fab` (`let vf32[3] a ← …`); sizing caveat (`matrix<T, [R,C]>` and `mf32[R,C]` are register types of the semantic and MIR layers; Rust/Go/TS package targets reject them until host representations exist)
 
 ```text
 # ✗ fixed-length data represented as an unbounded collection
@@ -625,7 +632,7 @@ main {
 }
 ```
 
-**Bounded-buffer family — shipped.** `list<T, size N>` (la `lista<T, magnitudo N>`), `string<size N>` and `ascii<size N>` are the capacity-bearing forms (`grammar/EBNF.md` Generic Collections lists the bounded list form as the shipped one). `list<T, size N>` is a capacity, at most N elements (`size 0 … N`), not an exact length; a length range is `size lo ‥ hi` (half open) or `size lo … hi`, and a fresh literal takes its destination's capacity, so `let list<int, size 0 … 3> pair ← [1, 2]` is legal (`corpus/lista/ranged-short-literal.fab`, `corpus/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, size 2> a ← [1.0, 2.0, 3.0]` is rejected (`SEM010 incompatible_tensor_index`), the type works in parameter position, and `append` on a bounded list is a failable call (`SEM011 failable_call_requires_handler` without a handler). The `string<_>` / `ascii<_>` capacity-hole forms are admitted but not fully shipped (EBNF row). Bounded `map` / `set` are not implied by the family.
+**Bounded-buffer family — shipped.** `list<T, size N>` (la `lista<T, magnitudo N>`), `string<size N>` and `ascii<size N>` are the capacity-bearing forms (`grammar/EBNF.md` Generic Collections lists the bounded list form as the shipped one). `list<T, size N>` is a capacity, at most N elements (`size 0 … N`), not an exact length; a length range is `size lo ‥ hi` (half open) or `size lo … hi`, and a fresh literal takes its destination's capacity, so `let list<int, size 0 … 3> pair ← [1, 2]` is legal (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, size 2> a ← [1.0, 2.0, 3.0]` is rejected (`SEM010 incompatible_tensor_index`), the type works in parameter position, and `append` on a bounded list is a failable call (`SEM011 failable_call_requires_handler` without a handler). The `string<_>` / `ascii<_>` capacity-hole forms are admitted but not fully shipped (EBNF row). Bounded `map` / `set` are not implied by the family.
 
 **Hardcoded-width variant spellings in closed host-vocabulary enums are temporary.** A graphics library's `VertexFormat` (`Float32x4`, `Uint32`, …) mirrors WebGPU `GPUVertexFormat` (itself inherited from three.js); the spellings are accepted only because component width is a runtime value generics cannot parameterize — not because they are canonical. The intent is to convert such unions to proper generics once value-parameterized generics land; the library marks them with a TEMPORARY SHAPE note, so do not flag them today, and treat new ones that mirror a host vocabulary the same way.
 
@@ -633,7 +640,7 @@ main {
 
 **Width markers are bare everywhere (`list<u8>`, `i32`, `f32`, `inf`); the wrapped `list<int<u8>>` / `int<i32>` forms (la `numerus<i32>`) are `PARSE040 numeric_wrapper_retired`, not a style choice. Collection sugar (`lf32`, `tf32[2, 3]`, `mf32[4, 4]`, `lu32`, `lb8`) only in numeric-primary modules, chosen per module rather than per repository, with one `# STYLE:` line at the top of the file.**
 
-non-preferred · The raw-bits list spellings `lb8`, `lb16`, `lb32`, `lb64` mean `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`; no other collection prefix takes bits widths. Evidence: the policy is chosen per module, not per repository (long collection head for general Faber, sugar for numeric/tensor-primary modules; wrapped forms are retired and rejected by the compiler); exemplar `corpus/tensor/index-width.fab` (`let list<u32> origin ← [r, c]`). The policy words keep their `<W>` argument (`trapping<u8>`, `wrapping<u8>`, `saturating<u8>`; la `exactus`, `modulus`, `saturatus`) — those are not retired wrappers.
+non-preferred · The raw-bits list spellings `lb8`, `lb16`, `lb32`, `lb64` mean `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`; no other collection prefix takes bits widths. Evidence: the policy is chosen per module, not per repository (long collection head for general Faber, sugar for numeric/tensor-primary modules; wrapped forms are retired and rejected by the compiler); exemplar `corpus/reference/type/tensor/index-width.fab` (`let list<u32> origin ← [r, c]`). The policy words keep their `<W>` argument (`trapping<u8>`, `wrapping<u8>`, `saturating<u8>`; la `exactus`, `modulus`, `saturatus`) — those are not retired wrappers.
 
 ```text
 # ✗ rejected (PARSE040 numeric_wrapper_retired): retired wrapped width
@@ -657,9 +664,9 @@ main {
 
 ## endian-conversion-not-manual-packing
 
-**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via Be|Le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via Le|Be` for one number, `list<f32> ↦ list<b8> via Le|Be` or `tensor<E, shape> ↦ list<b8> via Le|Be` for a whole list or tensor (`corpus/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/lista/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, Hex>`) is rejected.**
+**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via Be|Le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via Le|Be` for one number, `list<f32> ↦ list<b8> via Le|Be` or `tensor<E, shape> ↦ list<b8> via Le|Be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, Hex>`) is rejected.**
 
-non-preferred · Evidence: `corpus/conversio/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via Be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `Hex` `Bin` `Oct` `Be` `Le` `Bits` `Code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
+non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via Be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `Hex` `Bin` `Oct` `Be` `Le` `Bits` `Code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
 
 ```text
 # ✗ manual little-endian assembly
@@ -702,7 +709,7 @@ main {
 
 **Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
 
-non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for range 0 ‥ values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
+non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/reference/operator-group/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for range 0 ‥ values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
 
 ```text
 # ✗ open-ended counter walk over a fixed span
@@ -739,10 +746,10 @@ fn sum_step(list<int> values) → int {
 
 **Parameterize over the type instead of duplicating a function or shape per type: `fn identity<T>(T value) → T`, `union Result<T>`, `interface Responder<T>`, `class Something<A, B>`.**
 
-non-preferred · Evidence: `corpus/generic/generic.fab` (a generic identity function), `corpus/generic/genus.fab` (a generic `union` and a generic `interface`; grammar note: union/interface/class accept type-parameter lists). Class-generic application is grammar-admitted but corpus-thin — cite the grammar, not an exemplar, for `class<A, B>` until one lands.
+non-preferred · Evidence: `corpus/reference/concept/generic/generic.fab` (a generic identity function), `corpus/reference/concept/generic/genus.fab` (a generic `union` and a generic `interface`; grammar note: union/interface/class accept type-parameter lists). Class-generic application is grammar-admitted but corpus-thin — cite the grammar, not an exemplar, for `class<A, B>` until one lands.
 
 ```fab
-# ✓ from corpus/generic/generic.fab
+# ✓ from corpus/reference/concept/generic/generic.fab
 fn identity<T>(T value) → T {
     return value
 }
@@ -849,7 +856,7 @@ return "unknown digest algorithm: §"(algorithm)
 
 **A binding states its type on one side only. When the initializer already fixes the type, use an explicit inference slot (`let _ x ← …`, writable `mut _ x ← …`); when the declaration carries the type, let the right side infer (`let list<f32> xs ← empty`). An ordinary declaration always writes its type slot: `let x ← …` is `PARSE010 binding_type_slot_required`. Never write the same type on both sides.**
 
-non-preferred · Evidence: `corpus/type-hole-union/type-hole-union.fab` (canonical exemplar: `_` solves one inhabitant, `∪` accumulates members across flows, `list<∪>` learns heterogeneous elements; WARN016/WARN017 police cross-shape solves); `corpus/ego/ego.fab` (`let Capsa capsa ← Capsa { titulus = "prima" }`); `corpus/literalia/named-holes.fab` (`let _ named ← …`); typical offender: `let Quaternion av ← Quaternion {…}`
+non-preferred · Evidence: `corpus/reference/type/type-hole-union/type-hole-union.fab` (canonical exemplar: `_` solves one inhabitant, `∪` accumulates members across flows, `list<∪>` learns heterogeneous elements; WARN016/WARN017 police cross-shape solves); `corpus/reference/keyword/ego/ego.fab` (`let Capsa capsa ← Capsa { titulus = "prima" }`); `corpus/reference/existing-home/named-holes/named-holes.fab` (`let _ named ← …`); typical offender: `let Quaternion av ← Quaternion {…}`
 
 ```text
 # ✗ type restated on both sides — the constructor already names it
@@ -891,7 +898,7 @@ Scope: bindings whose other side is explicit. Public signatures — parameters, 
 
 **A tuple whose slots carry distinct roles is labeled: `tuple<gx: f32, gw: f32>` with by-label access (`pair.gx`) and by-label destructuring (`let {gx, gw} ← pair`). Positional `.0`/`[0]` access on a role-bearing tuple hides meaning.**
 
-non-preferred · Evidence: `corpus/literalia/labeled-elements.fab` (labeled construction, mixed labeled/unlabeled slots, label+hole composition, partial by-label binding with `rest`, identity erasure)
+non-preferred · Evidence: `corpus/reference/keyword/iuncta/labeled-elements.fab` (labeled construction, mixed labeled/unlabeled slots, label+hole composition, partial by-label binding with `rest`, identity erasure)
 
 ```text
 # ✗ role-bearing tuple read by position — the reader must remember the order
@@ -909,7 +916,7 @@ Live-surface notes from the exemplar: labels compose with holes (`tuple<loss: _,
 
 **Templates with multiple holes — or whose holes carry meaning — name them: `"§{greet} world"(greet: "Hello")`. A single trivial hole stays anonymous: `"Hello, §!"(name)`.**
 
-non-preferred · Evidence: `corpus/literalia/named-holes.fab` (named-only application, mixed named/anonymous with positional actuals, positional actual on a named hole erases identically); `corpus/scriptum/scriptum.fab` (anonymous single-slot form)
+non-preferred · Evidence: `corpus/reference/existing-home/named-holes/named-holes.fab` (named-only application, mixed named/anonymous with positional actuals, positional actual on a named hole erases identically); `corpus/reference/keyword/scriptum/scriptum.fab` (anonymous single-slot form)
 
 ```text
 # ✗ three anonymous holes — the call site is a guess-the-order exercise
@@ -937,7 +944,7 @@ Live-surface notes from the exemplar: mixed forms share one positional sequence 
 
 **`catch` (la `cape`) attaches to the narrowest block that can actually recover — the failing branch, loop, or resource block — one handler per distinct recovery strategy. Wrapping an entire function body in a single `do { … } catch { … }` to reach one deep throw collapses distinct failures into one handler and pushes recovery far from the failure.**
 
-non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks, every `if`/`elif`/`else` arm, `while`, `for`, `switch` (`grammar/EBNF.md` productions `arm`, `else_arm`, `dum_stmt`, `itera_stmt`, `elige_stmt`, `fac_stmt`; the `cura` resource block is retired and has no attachment point); `corpus/cape/cape.fab`, `corpus/cape/repro.fab` (arm-attached cape emits and rustc-compiles). Both shapes below check today; the whole-body form is a style finding, not a rejection.
+non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks, every `if`/`elif`/`else` arm, `while`, `for`, `switch` (`grammar/EBNF.md` productions `arm`, `else_arm`, `dum_stmt`, `itera_stmt`, `elige_stmt`, `fac_stmt`; the `cura` resource block is retired and has no attachment point); `corpus/reference/keyword/cape/cape.fab`, `corpus/reference/keyword/cape/repro.fab` (arm-attached cape emits and rustc-compiles). Both shapes below check today; the whole-body form is a style finding, not a rejection.
 
 ```text
 # ✗ one whole-body handler for three different failures; recovery knows nothing
@@ -1023,7 +1030,7 @@ Pair with `type-holes-no-duplication`: the binding states its type once, on the 
 
 **Negation is unary minus — `-1`, `-89.0`, `-half_width` — never subtraction from zero (`0 - 1`, `0.0 - 89.0`, `0.0 - half_width`).**
 
-non-preferred · Evidence: EBNF `unary_expr ::= ('-' | '¬' | 'non') unary_expr` (`grammar/EBNF.md`); `corpus/custodi/custodi.fab` (`return -1`), `corpus/intrinseca/fractus-comparatio.fab` (`let float value ← -3.75`). Both spellings compile; this is style. The original offenders (`0.0 - 89.0`, `0.0 - half_width`) no longer appear in the library; treat any remaining hit as residue.
+non-preferred · Evidence: EBNF `unary_expr ::= ('-' | '¬' | 'non') unary_expr` (`grammar/EBNF.md`); `corpus/reference/keyword/custodi/custodi.fab` (`return -1`), `corpus/reference/keyword/fractus/fractus-comparatio.fab` (`let float value ← -3.75`). Both spellings compile; this is style. The original offenders (`0.0 - 89.0`, `0.0 - half_width`) no longer appear in the library; treat any remaining hit as residue.
 
 ```text
 # ✗ subtraction from zero
@@ -1051,7 +1058,7 @@ Live compiler gap (re-probed): a bare negative literal in the compact consequent
 
 **Dispatch on a literal discriminant uses the value-branch statement — `switch x { case k { … } default { … } }` (la `elige`/`casu`/`ceterum`) — not an `if x ≡ k then return …` ladder.**
 
-non-preferred · Evidence: `corpus/elige/` (marked canonical, with a note that it works with text, number, and other comparable types; exemplars are la-locale — render through the reviewed file's locale); en surface from the locale pack (`switch`/`case`/`default`, `locale/en/pack.toml`); re-probed (en `switch`/`case`/`default` on `int`, block and `case 1 then return …` forms, check clean); a live ladder shape is `if code ≡ 1 then return …`. Do not confuse with `match` (`discerne`), which matches closed sets — unions, enums, variants — not numeric widths or lengths.
+non-preferred · Evidence: `corpus/reference/keyword/elige/` (marked canonical, with a note that it works with text, number, and other comparable types; exemplars are la-locale — render through the reviewed file's locale); en surface from the locale pack (`switch`/`case`/`default`, `locale/en/pack.toml`); re-probed (en `switch`/`case`/`default` on `int`, block and `case 1 then return …` forms, check clean); a live ladder shape is `if code ≡ 1 then return …`. Do not confuse with `match` (`discerne`), which matches closed sets — unions, enums, variants — not numeric widths or lengths.
 
 ```text
 # ✗ equality ladder over a code discriminant
@@ -1096,7 +1103,7 @@ Guard conditions stay `if` — range checks (`if code ≤ 2`), boolean predicate
 
 **Pairwise or elementwise extrema use `⤒` / `⤓`; a whole-tensor reduction uses `reduce via max from` / `reduce via min from` — neither needs a hand-rolled max/min branch.**
 
-non-preferred · Evidence: `corpus/summa/minmax-infix.fab` (scalar, list, tensor, and chained clamp); `corpus/summa/max-min.fab` (reduction expressions over shaped inputs); parser precedence in `crates/radix-parser/src/expr.rs`; `grammar/EBNF.md` `additive_expr` (`⤒ ⤓` sit at the `+ -` tier). Probed: `left ⤒ right` and `values ⤒ 4 ⤓ 8` over a `list<int>` check clean.
+non-preferred · Evidence: `corpus/reference/operator-group/maximum/minmax-infix.fab` (scalar, list, tensor, and chained clamp); `corpus/reference/concept/summa/max-min.fab` (reduction expressions over shaped inputs); parser precedence in `crates/radix-parser/src/expr.rs`; `grammar/EBNF.md` `additive_expr` (`⤒ ⤓` sit at the `+ -` tier). Probed: `left ⤒ right` and `values ⤒ 4 ⤓ 8` over a `list<int>` check clean.
 
 ```text
 # ✗ hand-rolled pairwise maximum and manual clamp (a `mut` loop binder is a fresh
@@ -1135,7 +1142,7 @@ tensor; `coalesce` remains the caller-stated identity for an empty source. A
 
 **Compatible numeric widths use lossless promoted-exact `≅` / `≇`; do not import a width-blind `==` mental model or force a strict `≡` comparison across widths.**
 
-non-preferred · Evidence: `corpus/operatores/numeric-value-eq.fab`; `crates/radix-semantic/src/passes/typecheck/ops.rs` (numeric promotion join and numeric-only gate); `crates/radix-semantic/src/passes/typecheck/numeric_value_equality_test.rs`; comparisons across number families are exact. Verified: `u16 ≡ i64` is `SEM010 equality_exact_types_required`, `u16 ≅ i64` checks.
+non-preferred · Evidence: `corpus/reference/operator/approx-eq/numeric-value-eq.fab`; `crates/radix-semantic/src/passes/typecheck/ops.rs` (numeric promotion join and numeric-only gate); `crates/radix-semantic/src/passes/typecheck/numeric_value_equality_test.rs`; comparisons across number families are exact. Verified: `u16 ≡ i64` is `SEM010 equality_exact_types_required`, `u16 ≅ i64` checks.
 
 ```text
 # ✗ mainstream width-blind equality is not a Faber operator
@@ -1200,7 +1207,7 @@ collection operator.
 
 **Choose the equality tier by intent: strict same-type `≡` / `≢`, promoted-exact numeric `≅` / `≇`, or fuzzy tolerance `≈` / `≉`; do not use a neighboring glyph as a vague synonym.**
 
-non-preferred · Evidence: the equality ladder described below; `crates/radix-semantic/src/passes/typecheck/ops.rs`; `corpus/intrinseca/fractus-approximata.fab`; integer-family `≈` follows one exact relative-1e-9 rule
+non-preferred · Evidence: the equality ladder described below; `crates/radix-semantic/src/passes/typecheck/ops.rs`; `corpus/reference/concept/fractus-approximata/fractus-approximata.fab`; integer-family `≈` follows one exact relative-1e-9 rule
 
 ```text
 # ✗ fuzzy glyph for an exact promoted-value check
@@ -1255,7 +1262,7 @@ canonical.
 
 ## kernel-region-split
 
-**A function that mixes host policy (`⇥` handling, host-side containers, I/O, `source`, optional-bias branches) with tensor math is two functions: an ordinary wrapper that keeps the policy, and a device region the wrapper calls. The region reuses existing `@ kernel` leaves first; where the wrapper must call a new one, that kernel is `@ public @ kernel` — a private `@ kernel` is a helper only other kernels may call.**
+**A function that mixes host policy (`⇥` handling, host-side containers, I/O, `source`, optional-bias branches) with tensor math is two functions: an ordinary wrapper that keeps the policy, and a device region the wrapper calls. The region reuses existing `kernel` leaves first; where the wrapper must call a new one, that declaration uses `@ public` before the `kernel` head — a private `kernel` is a helper only other kernels may call.**
 
 non-preferred · Evidence: the kernel visibility rule (host code calling a private kernel is a check-time error) in `crates/radix-semantic/src/passes/kernel_legality.rs` (`nucleum_private_host_call`, reported as `SEM008`). A host-free kernel may use the text error channel `⇥ string` and `throw`; another declared error type is refused as `SEM008 nucleum_typed_error_channel` and local handlers are refused, so a `⇥` signature alone neither requires nor permits a kernel; the split below is for bodies that actually need host policy. Cite the legality pass in findings.
 
@@ -1270,8 +1277,7 @@ fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseL
 }
 
 # ✗ rejected (SEM008 nucleum_private_host_call): a private kernel called from host code
-@ kernel
-fn dense_mlp(…) → tensor<f32, [T, D]> { … }
+kernel dense_mlp(…) → tensor<f32, [T, D]> { … }
 
 # ✓ wrapper keeps the policy; the math is a public kernel the wrapper calls
 fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseLayer<D, F> layer, f32 ε) → tensor<f32, [T, D]> ⇥ TransformerError {
@@ -1280,8 +1286,7 @@ fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseL
 }
 
 @ public
-@ kernel
-fn dense_mlp<size T, size D, size F>(
+kernel dense_mlp<size T, size D, size F>(
     tensor<f32, [T, D]> residual,
     tensor<f32, [T, D]> ln2,
     tensor<f32, [D, F]> wg,
@@ -1294,9 +1299,8 @@ fn dense_mlp<size T, size D, size F>(
 ```
 
 ```fab
-@ kernel
 @ public
-fn scale(f32 x) → f32 {
+kernel scale(f32 x) → f32 {
     return x * 2.0
 }
 
@@ -1306,12 +1310,12 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `@ kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it.
+The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it.
 
 Decision tree for a conversion unit:
 
-1. Body already all glyphs / `@ kernel` calls and host-free → mark `@ kernel`. Prefer calling existing kernel leaves over duplicating math.
-2. Mixed policy + math → wrapper keeps the policy; the math is (1) existing leaves, else (2) a new `@ public @ kernel` the wrapper calls, or a private `@ kernel` when only other kernels call it.
+1. Body already all glyphs / `kernel` calls and host-free → use the `kernel` head. Prefer calling existing kernel leaves over duplicating math.
+2. Mixed policy + math → wrapper keeps the policy; the math is (1) existing leaves, else (2) a new `kernel` with `@ public` that the wrapper calls, or a private `kernel` when only other kernels call it.
 3. One illegal nested call (host-side containers, `list.append` head loop, `source()`) → that call becomes an *argument* or its own later unit. Do not drag it into the region.
 4. Bias presence is host policy: pass a zero tensor; the kernel always adds. No `if has_bias` in a kernel.
 5. Session drivers, loaders, cache admit, sampling → not kernels. Record and skip.
@@ -1320,7 +1324,7 @@ Decision tree for a conversion unit:
 
 **A stored class field is the public read; do not wrap it as a same-name zero-arg method that only returns the field.**
 
-non-preferred · Evidence: a same-name getter that only returns a field gives one fact two spellings; field reads in `corpus/genus/genus.fab` (`print p.x`); the repaired shape is `class Metric { mut f32 loss; mut f32 accuracy }` read as `m.loss` (no `fn loss()` twins). File interfaces export struct fields, so `m.loss` typechecks across modules. Member `@ private` **is enforced**: reading a private member from outside the class is `SEM063 member_private_read` — so a getter whose field is private is a legitimate API, not a twin.
+non-preferred · Evidence: a same-name getter that only returns a field gives one fact two spellings; field reads in `corpus/reference/keyword/genus/genus.fab` (`print p.x`); the repaired shape is `class Metric { mut f32 loss; mut f32 accuracy }` read as `m.loss` (no `fn loss()` twins). File interfaces export struct fields, so `m.loss` typechecks across modules. Member `@ private` **is enforced**: reading a private member from outside the class is `SEM063 member_private_read` — so a getter whose field is private is a legitimate API, not a twin.
 
 ```text
 # ✗ stored facts duplicated as call-form twins
@@ -1381,7 +1385,7 @@ Not this entry: builtin collection methods (`list.length()`, `map.get(key)`), co
 
 **Every class field carries an explicit modifier — `let` (per instance, set once in the construction literal), `mut` (per instance, reassignable), or `const T X = e` (type-level compile-time constant); a bare `T name` field is rejected.**
 
-canon-violation · Evidence: `grammar/EBNF.md` `genus_field_decl` (`let` | `mut` per instance, `const` with `=` for the type-level constant; la `sit` | `varia`, `fixum`); `corpus/genus/genus.fab`; probe: a bare field is `PARSE010 field_modifier_missing`. Union shared fields (`field_decl`) keep the modifier optional.
+canon-violation · Evidence: `grammar/EBNF.md` `genus_field_decl` (`let` | `mut` per instance, `const` with `=` for the type-level constant; la `sit` | `varia`, `fixum`); `corpus/reference/keyword/genus/genus.fab`; probe: a bare field is `PARSE010 field_modifier_missing`. Union shared fields (`field_decl`) keep the modifier optional.
 
 ```text
 # ✗ rejected (PARSE010 field_modifier_missing)

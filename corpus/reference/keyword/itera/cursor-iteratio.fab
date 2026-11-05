@@ -1,0 +1,90 @@
++++ toml
+term = "itera"
+explains = ["itera"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Starts a for-each iteration statement."
+syntax = "itera <mode> <expression> <binding> <block>"
+aliases = ["iterate"]
+related = ["ex", "de", "ab"]
+locale = "en"
+
++++ text stdout
+Sync cursor iteration:
+  numerus: 0
+  numerus: 1
+  numerus: 2
+Sync collected:
+[0, 2, 4, 6, 8]
+Async cursor iteration:
+  async numerus: 0
+  async numerus: 1
+  async numerus: 2
+
++++ faber
+# =============================================================================
+# itera — Starts a for-each iteration statement.
+# =============================================================================
+#
+# What this teaches:
+#   • for-each iteration using stream functions — consumes values yielded via
+#     `cede` from `fiunt` and `fient` functions
+#   • sync and async stream modes — `fiunt` and `fient` function signatures
+#
+# Common mistakes:
+#   • Forgetting that stream functions must use `fiunt` or `fient` and yield
+#     values with `cede`.
+#
+# See also: ex, de, ab
+# =============================================================================
+
+# itera ex — cursor function return iteration
+#
+# itera ex <cursor-call> sit <item> { <body> }
+#
+# GRAMMAR:
+#   forInStmt  :← 'itera' 'ex' callExpr 'sit' ident block
+#   cursorDecl :← funcDecl 'fiunt' | funcDecl 'fient'
+#
+# EXPECTED OUTPUT:
+#   Sync cursor values and collected lista of doubled results.
+#
+# BACKEND:
+#   Rust lowers `fient` through the async-cursor carrier. Go supports the
+#   `fiunt` half and reports `fient` as an explicit target gap.
+
+# Multi-value sync stream function that yields values via cede
+fn grena(int n) generator → int {
+    for range 0 ‥ n let i {
+        yield i
+    }
+}
+
+# Multi-value async stream function that yields values via cede
+fn grena_futurum(int n) async_generator → int {
+    for range 0 ‥ n let i {
+        yield i
+    }
+}
+
+async_main {
+    # Direct consumption of cursor yield stream
+    print "Sync cursor iteration:"
+    for from grena(3) let n {
+        print "  numerus: §"(n)
+    }
+
+    # Collect all results from cursor function
+    mut list<int> effecta ← []
+    for from grena(5) let n {
+        effecta.append(n * 2)
+    }
+    print "Sync collected:"
+    print effecta
+    print "Async cursor iteration:"
+    for from grena_futurum(3) let n {
+        print "  async numerus: §"(n)
+    }
+}

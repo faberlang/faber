@@ -1,0 +1,67 @@
++++ toml
+term = "≡"
+explains = ["≢", "≡", "≥", "≤"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "equality", "equality_tail", "et_expr", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = true
+summary = "Equality and ordering comparisons returning bivalens."
+syntax = "<expression> ≡ <expression> | <expression> ≢ <expression> | <expression> ≤ <expression> | <expression> ≥ <expression>"
+related = ["≢", "≤", "≥", "est", "adfirma"]
+locale = "en"
+
++++ text stdout
+true
+true
+true
+true
+true
+
++++ faber
+test "equal and not-equal comparisons" {
+    assert 10 ≡ 10
+    assert 10 ≢ 5
+}
+
+test "ordering and chained interval" {
+    assert 5 ≤ 10
+    assert 10 ≥ 5
+    assert 0 ≺ 5 and 5 ≺ 10
+}
+# =============================================================================
+# ≡ — Equality and ordering comparisons returning bivalens.
+# =============================================================================
+#
+# What this teaches:
+#   • Comparison operators — `≡` (equal), `≢` (not equal), `≤` (less-or-equal), `≥` (greater-or-equal).
+#   • Chaining — Comparisons can be chained with `et` for interval tests like `0 < x et x < 10`.
+#
+# Common mistakes:
+#   • Using == instead of ≡ for equality, or != instead of ≢ for inequality — Faber uses Unicode operators.
+#
+# See also: ≢, ≤, ≥, est, adfirma
+# =============================================================================
+
+# operatores/comparatio — ≡ ≢ ≤ ≥
+#
+# GRAMMAR:
+#   cmpExpr :← expr ('≡' | '≢' | '≤' | '≥' | '<' | '>') expr
+#
+# EXPECTED OUTPUT:
+#   verum, verum, verum, verum, verum
+#
+# BACKEND:
+#   Scalar bivalens stdout; chain with et for interval tests.
+
+main {
+    let bool aequalis ← 10 ≡ 10
+    print aequalis
+    let bool diversus ← 10 ≢ 5
+    print diversus
+    let bool nonMaior ← 5 ≤ 10
+    print nonMaior
+    let bool nonMinor ← 10 ≥ 5
+    print nonMinor
+    let bool in_range ← 0 ≺ 5 and 5 ≺ 10
+    print in_range
+}

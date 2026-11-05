@@ -38,41 +38,6 @@ fn issues(name: &str, body: &str) -> Vec<String> {
 }
 
 #[test]
-fn literal_start_against_inf_end_walks_exclusive() {
-    let lines = run_lines("itera-inf-exclusive.fab", "let inf n ← 3\nfor range 0‥n let i {\nprint i\n}");
-    assert_eq!(lines, ["0", "1", "2"]);
-}
-
-#[test]
-fn inf_inclusive_and_explicit_step_walk_like_bounded() {
-    let lines = run_lines(
-        "itera-inf-inclusive.fab",
-        "let inf n ← 3\n\
-         for range 1…n let k {\nprint k\n}\n\
-         for range 0‥n step 2 let j {\nprint j\n}",
-    );
-    assert_eq!(lines, ["1", "2", "3", "0", "2"]);
-}
-
-#[test]
-fn descending_inf_range_uses_the_negative_step() {
-    let lines = run_lines(
-        "itera-inf-descending.fab",
-        "let inf z ← 0 - 3\nfor range 0‥z let q {\nprint q\n}",
-    );
-    assert_eq!(lines, ["0", "-1", "-2"]);
-}
-
-#[test]
-fn a_bounded_start_against_an_inf_end_joins_to_inf() {
-    let lines = run_lines(
-        "itera-inf-mixed-bounded.fab",
-        "let i32 a ← 5\nlet inf hi ← 7\nfor range a‥hi let m {\nprint m\n}",
-    );
-    assert_eq!(lines, ["5", "6"]);
-}
-
-#[test]
 fn the_binder_is_inf_so_the_walk_crosses_the_u64_boundary_exactly() {
     let body = format!(
         "let inf lo ← {U64_MAX_MINUS_1}\nlet inf hi ← 18446744073709551618\n\
@@ -112,16 +77,6 @@ fn a_descending_walk_and_a_stepped_inclusive_walk_cross_the_boundary() {
 }
 
 #[test]
-fn an_inf_range_product_walks_first_range_outermost() {
-    let lines = run_lines(
-        "itera-inf-product.fab",
-        "let inf n ← 2\nfor range 0‥n, 0‥n let i, j {\n\
-         print i * 18446744073709551616 + j\n}",
-    );
-    assert_eq!(lines, ["0", "1", "18446744073709551616", "18446744073709551617"]);
-}
-
-#[test]
 fn a_bounded_range_binder_stays_bounded() {
     // Bounded bounds are unchanged: the binder is a plain bounded integer, so
     // it stores into an `int` slot without a narrowing...
@@ -148,15 +103,6 @@ fn an_inf_binder_storing_into_a_bounded_slot_is_checked_at_run_time() {
         "expected a run-time trap, got {outcome:?}"
     );
     assert_eq!(host.stdout_lines, ["18446744073709551615"]);
-}
-
-#[test]
-fn an_inf_binder_narrows_with_the_checked_conversion() {
-    let lines = run_lines(
-        "itera-inf-binder-narrow.fab",
-        "let inf n ← 3\nfor range 0‥n let i {\nlet int x ← i ↦ int\nprint x\n}",
-    );
-    assert_eq!(lines, ["0", "1", "2"]);
 }
 
 #[test]

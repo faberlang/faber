@@ -1,6 +1,10 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ text stdout
+roundtrip-ok
+
++++ faber
 # N2 fs discovery: write a file, read it back, print it.
 # Output must match under `faber run` and a `faber build` Rust binary.
 

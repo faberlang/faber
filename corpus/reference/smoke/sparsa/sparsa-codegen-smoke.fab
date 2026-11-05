@@ -1,0 +1,35 @@
++++ toml
+term = "sparsa"
+kind = "smoke"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Sparse tensor codegen smoke for longitudo and nonnihil calls."
+syntax = "sparse<T, Figura>.length() | sparse<T, Figura>.count_nonzero()"
+related = ["sparsa", "tensor", "vacua"]
+locale = "en"
+
++++ text stdout
+6 0
+
++++ faber
+# =============================================================================
+# sparsa — Sparse tensor codegen smoke for longitudo and nonnihil calls.
+# =============================================================================
+#
+# What this teaches:
+#   • Sparse tensor intrinsics — `longitudo()` for rank and `nonnihil()` for stored element count
+#   • Codegen smoke — minimal proof that sparse tensor operations produce executable code
+#
+# Common mistakes:
+#   • confusing longitudo() (rank) with nonnihil() (stored nonzero count)
+#
+# See also: sparsa, tensor, vacua
+# =============================================================================
+
+main {
+    let sparse<float, [2, 3]> s ← empty
+    let int len ← s.length()
+    let int count ← s.count_nonzero()
+    print len, count
+}
