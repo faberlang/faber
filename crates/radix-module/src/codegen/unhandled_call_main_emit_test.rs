@@ -85,7 +85,9 @@ fn rust_aborts_on_an_unhandled_failable_call_in_main() {
 fn ts_throws_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirTypeScript, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "(() => {\n");
-    let unwrap = "if (!r.ok) { throw new Error(typeof r.error === \"string\" ? r.error";
+    // The unwrap throws an abort-flagged error, which the entry handler words
+    // as the runner's `abort:` line.
+    let unwrap = "if (!r.ok) { throw Object.assign(new Error(typeof r.error === \"string\" ? r.error";
     assert_eq!(main.matches(unwrap).count(), 4, "check, two risky, one method:\n{main}");
     assert!(main.contains("})(check(1))"), "{main}");
     assert!(main.contains("})(risky(2))"), "{main}");
@@ -97,15 +99,19 @@ fn go_panics_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirGo, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "func main()");
     assert!(
-        main.contains("func() { err := check(1); if err != nil { panic(err) } }()"),
+        main.contains("func() { err := check(1); if err != nil { panic(rt.TrapAbort(err.Error())) } }()"),
         "{main}"
     );
     assert!(
-        main.contains("l_x := func() int { v, err := risky(2); if err != nil { panic(err) }; return v }()"),
+        main.contains(
+            "l_x := func() int { v, err := risky(2); if err != nil { panic(rt.TrapAbort(err.Error())) }; return v }()"
+        ),
         "{main}"
     );
     assert!(
-        main.contains("func() int { v, err := l_k.Nimm(1); if err != nil { panic(err) }; return v }()"),
+        main.contains(
+            "func() int { v, err := l_k.Nimm(1); if err != nil { panic(rt.TrapAbort(err.Error())) }; return v }()"
+        ),
         "{main}"
     );
 }
@@ -133,10 +139,10 @@ fn python_raises_the_error_from_an_unhandled_failable_call_in_main() {
 fn a_handled_call_in_main_keeps_its_handler_on_every_backend() {
     let source = format!("{DECLS}{HANDLED}");
     let ts = emit(Target::HirTypeScript, &source);
-    assert!(!ts.contains("throw new Error(typeof r.error"), "{ts}");
+    assert!(!ts.contains("throw Object.assign(new Error(typeof r.error"), "{ts}");
     assert!(ts.contains("const t"), "{ts}");
     let go = emit(Target::HirGo, &source);
-    assert!(!go.contains("panic(err)"), "{go}");
+    assert!(!go.contains("panic(rt.TrapAbort(err.Error()))"), "{go}");
     assert!(go.contains("x, err := risky(int(-1))"), "{go}");
     let swift = emit(Target::HirSwift, &source);
     assert!(!swift.contains("try!"), "{swift}");
