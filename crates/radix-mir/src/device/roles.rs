@@ -24,7 +24,8 @@ use handroll::FxHashMap;
 /// Kernel safety tier defined by HIR and carried unchanged as an effective MIR fact.
 pub use radix_hir::KernelTier;
 use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
-use radix_lexer::Interner;
+use radix_lexer::{Interner, Span};
+use radix_types::NumericWidth;
 use serde::{Deserialize, Serialize};
 
 /// Explicit device facts for a source-derived or source-less function.
@@ -57,6 +58,13 @@ pub struct MirDeviceFunctionMetadata {
     /// refusal, not proof of target-specific emit support. Lowering also leaves this empty for a
     /// source-less function whose parent is not a kernel.
     pub refused_backends: MirRefusedBackends,
+    /// The first width-capability refusal behind `refused_backends`, when any
+    /// refused row refused over a numeric width. `None` when no row refuses or
+    /// every refusal was about something else (recursion, a callee, an
+    /// intermediate range). This detail lets consumers name the width and its
+    /// source location instead of a bare per-target refusal; it does not add a
+    /// refusal, and its width never narrows on any target.
+    pub width_refusal: Option<MirKernelWidthRefusal>,
     /// Effective safety tier after semantic analysis applies the safe switch. Emitters use this
     /// fact for math and index checks. Source-less synthetic kernels currently carry
     /// [`KernelTier::Default`]; this module does not recompute the tier.
@@ -83,6 +91,22 @@ impl MirDeviceBackend {
             Self::Wgsl => 4,
         }
     }
+}
+
+/// One width-capability refusal copied from a semantic requirement row.
+///
+/// The span addresses the module's entry-source bytes exactly as the semantic
+/// report recorded them; consumers that render a line number must translate
+/// with the same frontmatter-body offset they use for other MIR spans. The
+/// width marker is the Faber spelling (`f64`, `u64`, `d64`, …). This carrier
+/// names a refusal; it never substitutes one, and no field of it licenses a
+/// backend to narrow the width instead of refusing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirKernelWidthRefusal {
+    /// Where the refused width is needed, from the semantic requirement row.
+    pub span: Span,
+    /// The width no lane of the refusing target carries.
+    pub width: NumericWidth,
 }
 
 /// A set of [`MirDeviceBackend`]s with recorded semantic refusals for a kernel.

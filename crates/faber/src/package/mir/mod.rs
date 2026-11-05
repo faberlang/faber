@@ -137,16 +137,34 @@ fn device_section_builder(
     }
     // The Metal artifact is always part of the section, so a kernel Metal's
     // requirement row refuses stops the build by name before any emission.
+    // The refusal names the refused width and its entry-source line.
     let refused = super::device::metal_refused_kernels(lowered);
-    if let Some((_, reason)) = refused
+    if let Some((id, reason)) = refused
         .iter()
         .find(|(id, _)| program.kernels.iter().any(|kernel| kernel.function == *id))
     {
+        let located = lowered
+            .device_function_metadata
+            .get(id)
+            .and_then(|row| row.width_refusal)
+            .and_then(|refusal| super::device::width_refusal_location(diagnostic_path, refusal))
+            .map_or_else(|| reason.clone(), |at| format!("{reason} ({at})"));
+        let kernel_name = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.id == *id)
+            .and_then(|function| function.name)
+            .map_or_else(|| id.0.to_string(), |s| lowered.interner.resolve(s).to_owned());
         return Err(vec![mir_issue_diag(
             diagnostic_path,
             super::device::TARGET_REQUIREMENTS_ISSUE,
-            reason.clone(),
-        )]);
+            located.clone(),
+        )
+        .with_arg("target", "Metal")
+        .with_arg("kernel", kernel_name)
+        .with_arg("detail", located)]);
     }
     let device_inputs = resolve_device_inputs(prepared, lowered, &program, diagnostic_path)?;
     let selection = prepared.device_selection.unwrap_or(DeviceSelection::Auto);
@@ -1074,19 +1092,55 @@ fn session_dispatcher(
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {
+        // Name each refused kernel's width at its source line when the entry
+        // is readable, so a target refusal is by name and never a narrowing.
         let reasons = omitted
             .iter()
-            .map(|(_, reason)| reason.clone())
+            .map(|(id, reason)| {
+                let location = lowered
+                    .device_function_metadata
+                    .get(id)
+                    .and_then(|row| row.width_refusal)
+                    .and_then(|refusal| {
+                        super::device::width_refusal_location(input, refusal)
+                    });
+                match location {
+                    Some(at) => format!("{reason} ({at})"),
+                    None => reason.clone(),
+                }
+            })
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(vec![
-            mir_issue_diag(
-                input,
-                "E_DEVICE_NONE_ADMITTED",
-                format!("no kernel of this package lowers to the device: {reasons}"),
+        // Auto stays GPU-only for a program its GPU backends refuse (ruling
+        // 2026-10-31, device limits 1): name the explicit CPU routes in the
+        // refusal itself, in every rendering mode.
+        let gpu_refused_widths = !cuda
+            && omitted
+                .iter()
+                .any(|(_, reason)| reason.contains(super::device::TARGET_REQUIREMENTS_ISSUE));
+        let detail = if gpu_refused_widths {
+            format!(
+                "{reasons}; pass `--device cpu` (or set `[device] device = \"cpu\"` in the \
+manifest) to run these kernels natively on the CPU device"
             )
-            .with_arg("code", "E_DEVICE_NONE_ADMITTED".to_owned()),
-        ]);
+        } else {
+            reasons
+        };
+        let mut diagnostic = mir_issue_diag(
+            input,
+            "E_DEVICE_NONE_ADMITTED",
+            format!("no kernel of this package lowers to the device: {detail}"),
+        )
+        .with_arg("code", "E_DEVICE_NONE_ADMITTED".to_owned())
+        .with_arg("detail", detail.clone());
+        if gpu_refused_widths {
+            diagnostic = diagnostic.with_help(
+                "this package's kernels are refused by the selected GPU device; pass \
+`--device cpu` (or set `[device] device = \"cpu\"` in the manifest) to run them natively \
+on the CPU device",
+            );
+        }
+        return Err(vec![diagnostic]);
     }
     // Owned slabs are CUDA spanning only. The plan lays out only the roles the
     // spanning runtime can launch, so it must read the image before the

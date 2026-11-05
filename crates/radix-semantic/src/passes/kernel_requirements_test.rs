@@ -1216,6 +1216,73 @@ main {}
 }
 
 #[test]
+fn the_f64_row_that_refuses_portable_targets_is_the_cpu_admitted_row() {
+    // Device-limits ruling 1 (2026-10-31): one backend does not limit the
+    // language. The CPU device and CUDA admit f64 natively, so the report
+    // records the requirement itself while exactly the three portable rows
+    // refuse it. There is no CPU or CUDA row to refuse: admission there is
+    // the device image's own native-lane decision (proven end to end by the
+    // faber CPU-device f64 regression), never a narrowing of this width.
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn k(f64 x, tensor<i32, [4]> cells) → f64 {
+    let _ mean ← cells[[0]] ÷ cells[[1]]
+    return x + mean
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let kernel = fixture
+        .kernel_requirements
+        .kernels
+        .iter()
+        .find(|kernel| kernel.name == "k")
+        .expect("kernel row exists");
+    // The requirement is recorded, not erased: authored f64 and the f64 result
+    // of i32 true division both appear as Fractus/F64 carriers.
+    assert!(
+        kernel
+            .target_reports
+            .iter()
+            .flat_map(|report| &report.widths)
+            .any(|width| width.primitive == Primitive::Fractus && width.width == NumericWidth::F64),
+        "authored and inferred f64 widths are recorded: {:?}",
+        kernel.target_reports
+    );
+    // Rows exist for the portable targets only, in report order.
+    assert_eq!(
+        kernel
+            .target_reports
+            .iter()
+            .map(|report| report.target)
+            .collect::<Vec<_>>(),
+        Target::DEVICE_TARGETS.to_vec(),
+        "no CPU or CUDA refusal row exists to narrow f64"
+    );
+    for report in &kernel.target_reports {
+        assert!(!report.admitted, "{:?}: {:?}", report.target, report.failures);
+        // The refusal names the width by name; nothing else is refused.
+        for failure in &report.failures {
+            assert!(
+                matches!(
+                    failure,
+                    KernelRequirementFailure::UnsupportedFloatWidth {
+                        width: NumericWidth::F64,
+                        ..
+                    }
+                ),
+                "{:?}: only the f64 width is refused: {:?}",
+                report.target,
+                report.failures
+            );
+        }
+    }
+}
+
+#[test]
 fn unprovable_trapping_store_is_a_check_error() {
     let fixture = analyze_en(
         r"

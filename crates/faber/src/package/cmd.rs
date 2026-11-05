@@ -2110,12 +2110,56 @@ pub fn compile_package_metal_text(
                 )
                 .map(|output| output.source)
                 .map_err(|error| {
-                    vec![
-                        crate::package_diagnostic_error(error.message)
-                            .with_file(input_path.display().to_string())
-                            .with_arg("issue", error.issue)
-                            .with_arg("shape", error.shape),
-                    ]
+                    // Name the refused width's entry-source line beside the
+                    // probe's own message, mirroring the run route's refusal.
+                    let mut detail = None;
+                    let message = if error.issue == "kernel_target_requirements_not_met" {
+                        let shape = error.shape.clone();
+                        let location = lowered
+                            .validated
+                            .program()
+                            .functions
+                            .iter()
+                            .find(|function| {
+                                function.name.is_some_and(|name| {
+                                    lowered.interner.resolve(name) == shape
+                                })
+                            })
+                            .and_then(|function| {
+                                lowered
+                                    .device_function_metadata
+                                    .get(&function.id)
+                                    .and_then(|row| row.width_refusal)
+                            })
+                            .and_then(|refusal| {
+                                super::device::width_refusal_location(input_path, refusal)
+                                    .map(|at| (refusal.width.faber_marker(), at))
+                            });
+                        match location {
+                            Some((marker, at)) => {
+                                detail = Some(format!(
+                                    "the `{marker}` value it needs has no native Metal lane ({at})"
+                                ));
+                                format!("{} ({at})", error.message)
+                            }
+                            None => error.message.clone(),
+                        }
+                    } else {
+                        error.message.clone()
+                    };
+                    let mut diagnostic = crate::package_diagnostic_error(message)
+                        .with_file(input_path.display().to_string())
+                        .with_arg("issue", error.issue)
+                        .with_arg("shape", error.shape);
+                    for (name, value) in error.args {
+                        if name != "detail" || detail.is_none() {
+                            diagnostic = diagnostic.with_arg(name, value);
+                        }
+                    }
+                    if let Some(detail) = detail {
+                        diagnostic = diagnostic.with_arg("detail", detail);
+                    }
+                    vec![diagnostic]
                 })
             },
         )?
