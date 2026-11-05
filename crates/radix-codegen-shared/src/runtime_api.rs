@@ -273,6 +273,15 @@ pub const EXACT_CLAMP_U: RuntimeItem = exact_row_for("clamp_u", RuntimeKind::Sto
 
 /// `exact.chk`: Representation-range check in the TypeScript exact family, not a store-site check.
 pub const EXACT_CHK: RuntimeItem = exact_row_for("chk", RuntimeKind::Fn, EXACT_TS);
+/// `float.potentia`: IEEE-conforming fractus power (JS `Math.pow` keeps two
+/// historical NaNs the runner does not).
+pub const FLOAT_POTENTIA: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "potentia",
+    kind: RuntimeKind::Fn,
+    targets: &[Target::HirTypeScript],
+};
+
 /// `exact.chk_literal`: the literal-past-carrier trap, spelled like `store` spells it.
 pub const EXACT_CHK_LITERAL: RuntimeItem = exact_row_for("chk_literal", RuntimeKind::Fn, EXACT_TS);
 /// `exact.hi`: High-part extraction for TypeScript exact bitwise operations.
@@ -1355,6 +1364,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_STORE_INFERRED,
     EXACT_SUB,
     EXACT_CHK,
+    FLOAT_POTENTIA,
     EXACT_CHK_LITERAL,
     EXACT_HI,
     EXACT_LO,
