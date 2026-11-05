@@ -146,7 +146,7 @@ def main():
                            a.reps, a.warmup)
     print_row("sweep_numba grid (prange scenarios)", row,
               f"  cpu/call {cpu:.1f} ms (wall<<cpu means real parallelism)")
-    row, _ = time_sync(lambda: sweep_numpy.grid_output(), a.reps, a.warmup)
+    row = time_sync(lambda: sweep_numpy.grid_output(), a.reps, a.warmup)
     print_row("sweep_numpy grid (lockstep batches)", row)
 
     print("== process B: batched bisection (12 searches)")
@@ -158,7 +158,7 @@ def main():
         faber = str(Path(a.faber).resolve())
         sim_root = HERE.parent
         print("== faber routes: golden process (src package)")
-        row, _ = faber_seconds(faber, ["run", str(sim_root)], a.reps, a.warmup, str(sim_root))
+        row, _ = faber_seconds(faber, [faber, "run", str(sim_root)], a.reps, a.warmup, str(sim_root))
         print_row("runner route (interpreter, whole process)", row)
         with tempfile.TemporaryDirectory(prefix="drone-bench-") as tmp:
             built = subprocess.run([faber, "build", "-t", "rust", "-o", tmp, str(sim_root)],
@@ -182,12 +182,12 @@ def main():
 
         print("== faber routes: sweep grid + bisection (device)")
         for threads in a.threads.split(","):
-            row, kernel = faber_seconds(faber, ["run", "--device", "cpu", "--threads", threads,
+            row, kernel = faber_seconds(faber, [faber, "run", "--device", "cpu", "--threads", threads,
                                                 str(sim_root / "src" / "sweep.fab"), "--", "0", "1"],
                                         a.reps, a.warmup, str(sim_root))
             note = f"  kernel median {kernel['median']:.2f} ms" if kernel else ""
             print_row(f"cpu device, --threads {threads} (whole process)", row, note)
-        row, kernel = faber_seconds(faber, ["run", "--device", "reference",
+        row, kernel = faber_seconds(faber, [faber, "run", "--device", "reference",
                                             str(sim_root / "src" / "sweep.fab"), "--", "0", "1"],
                                     max(3, a.reps // 5), 1, str(sim_root))
         note = f"  kernel median {kernel['median']:.2f} ms" if kernel else ""
@@ -195,7 +195,7 @@ def main():
         if shutil.which("system_profiler") and subprocess.run(
                 ["system_profiler", "SPDisplaysDataType"], capture_output=True, text=True).stdout:
             try:
-                row, kernel = faber_seconds(faber, ["run", "--device", "metal",
+                row, kernel = faber_seconds(faber, [faber, "run", "--device", "metal",
                                                     str(sim_root / "src" / "sweep.fab"), "--", "0", "1"],
                                             a.reps, a.warmup, str(sim_root))
                 note = f"  kernel median {kernel['median']:.2f} ms" if kernel else ""
