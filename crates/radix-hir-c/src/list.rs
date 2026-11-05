@@ -29,7 +29,7 @@ use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirArrayElement, HirCallArg, HirExpression};
+use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
 use radix_lexer::octeti_literal::decode_octeti_hex;
@@ -334,6 +334,9 @@ impl Emitter<'_> {
         let Value::List(elem) = list.value else {
             return Err(unsupported("index access on a value that is not a list"));
         };
+        if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
+            return self.list_window(list, elem, index);
+        }
         let position = self.expr(index)?;
         if !matches!(position.value, Value::Int | Value::Exact) {
             return Err(unsupported("list index that is not an integer"));
@@ -373,6 +376,102 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+    }
+
+    /// Emit the list window `xs[start ‥ end]` / `xs[start … end]` with an
+    /// optional step as a fresh growable list. Without a step the header's
+    /// slicing helper carries the bounds policy itself: negative bounds trap
+    /// and the upper bound clamps to the length. A stepped window copies
+    /// admitted positions in a loop, one element at a time; a step that cannot
+    /// advance yields an empty list rather than a hang. The window is a copy:
+    /// the source list is read, never aliased.
+    ///
+    /// # Errors
+    /// Rejects a step or bound that is not an integer; propagates sequencing
+    /// and element errors.
+    pub(crate) fn list_window(
+        &mut self,
+        list: Operand,
+        elem: Elem,
+        index: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Intervallum {
+            start,
+            end,
+            step,
+            kind,
+        } = &index.kind
+        else {
+            return Err(unsupported("list window with a non-interval index"));
+        };
+        let from = self.expr(start)?;
+        let to = self.expr(end)?;
+        if !matches!(from.value, Value::Int | Value::Exact)
+            || !matches!(to.value, Value::Int | Value::Exact)
+        {
+            return Err(unsupported("list window bound that is not an integer"));
+        }
+        let stride = match step {
+            Some(expr) => {
+                let operand = self.expr(expr)?;
+                if !matches!(operand.value, Value::Int | Value::Exact) {
+                    return Err(unsupported("list window step that is not an integer"));
+                }
+                Some(operand)
+            }
+            None => None,
+        };
+        self.support.need(Helper::List(elem, ListOp::New));
+        let suffix = self.elem_suffix(elem)?;
+        let c_type = self.elem_list_c_pointer(elem)?;
+        let inclusive = matches!(kind, HirRangeKind::Inclusive);
+        let mut operands = match stride {
+            Some(operand) => vec![list, from, to, operand],
+            None => vec![list, from, to],
+        };
+        let prelude = self.sequence(&mut operands)?;
+        let [list, from, to] = [
+            operands[0].text.clone(),
+            operands[1].text.clone(),
+            operands[2].text.clone(),
+        ];
+        let stride = operands.get(3).map(|operand| operand.text.clone());
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let text = match stride {
+            None => {
+                // The inclusive end address is one past the included index;
+                // the helper's own clamp keeps it inside the storage.
+                let upper = if inclusive { format!("({to}) + 1") } else { to };
+                format!("({c_type})faber_list_{suffix}_slice(faber_a, {list}, {from}, {upper})")
+            }
+            Some(stride) => {
+                let at = format!("faber_r{}", self.temps);
+                self.temps += 1;
+                let cursor = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let step_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let from_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let to_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let comparison = if inclusive { "<=" } else { "<" };
+                format!(
+                    "(__extension__ ({{ {prelude}\
+                    int64_t {from_cell} = (int64_t)({from}); int64_t {to_cell} = (int64_t)({to}); \
+                    int64_t {step_cell} = (int64_t)({stride}); \
+                    faber_list_{suffix} *{slot} = faber_list_{suffix}_new(faber_a, 0); \
+                    if ({step_cell} > 0) {{ \
+                        for (int64_t {cursor} = {from_cell}; {cursor} {comparison} {to_cell}; {cursor} += {step_cell}) {{ \
+                            faber_list_{suffix}_push(faber_a, {slot}, faber_list_{suffix}_at({list}, {cursor})); \
+                        }} \
+                    }} \
+                    {slot}; }}))"
+                )
+            }
+        };
+        Ok(Operand::new(text, Value::List(elem)).with_effect(true))
     }
 
     /// Emit the failable element read `apud(i)`: a guarded read that faults the
