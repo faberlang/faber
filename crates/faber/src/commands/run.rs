@@ -1049,16 +1049,15 @@ fn try_device_session(
             &mut io::stdout(),
         ),
         DeviceSelection::Metal | DeviceSelection::Cuda => {
-            if device_session_selected(config, input, selection) {
-                Some(run_on_device_session(
-                    config, input, selection, cpu, host, stats, stats_file,
-                ))
-            } else {
-                None
-            }
+            run_gpu_on_device_session(config, input, selection, cpu, host, stats, stats_file)
         }
         DeviceSelection::Auto => {
-            let mut registry = package::mir::system_device_registry();
+            // Built only once the package is known to declare kernels: a kernel-free program
+            // must not open the GPUs.
+            let mut registry = package::mir::LazySystemRegistry::new(
+                package::mir::MetalSpan::Unspanned,
+                1,
+            );
             run_auto_on_device_session_with(
                 config,
                 input,
@@ -1084,20 +1083,97 @@ fn try_device_session(
 fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
-    registry: &mut radix_device_core::registry::DeviceRegistry,
+    registry: &mut impl package::mir::RegistrySource,
     host: &mut H,
     stats: bool,
     stats_file: Option<&std::path::PathBuf>,
     out: &mut dyn io::Write,
+) -> Option<Result<(), Vec<Diagnostic>>> {
+    run_gpu_on_device_session_if_kernels_with(
+        config,
+        input,
+        DeviceSelection::Auto,
+        registry,
+        host,
+        stats,
+        stats_file,
+        out,
+        package::mir::CpuDeviceShape::default(),
+    )
+}
+
+/// Attempt an explicit GPU session (`metal` or `cuda`) over the system registry.
+///
+/// Prepares the package once and decides on that unit: a package that declares no kernels yields
+/// `None` without opening a device, so the caller runs it on the host engine. Multiple Metal
+/// partitions request shared spanning; CUDA partitions request that many physical devices. GPU
+/// sessions clear CPU worker settings but retain the partition count. Requested artifact-write
+/// failures terminate the process.
+#[cfg(feature = "device-runtime")]
+fn run_gpu_on_device_session(
+    config: &radix::module::driver::Config,
+    input: &Path,
+    selection: DeviceSelection,
+    shape: package::mir::CpuDeviceShape,
+    host: &mut StdioHost,
+    stats: bool,
+    stats_file: Option<&std::path::PathBuf>,
+) -> Option<Result<(), Vec<Diagnostic>>> {
+    let metal_span = if shape.partitions.get() > 1 {
+        package::mir::MetalSpan::Shared
+    } else {
+        package::mir::MetalSpan::Unspanned
+    };
+    // `--partitions N` on CUDA puts each partition on its own physical device.
+    let cuda_partitions = if selection == DeviceSelection::Cuda {
+        shape.partitions.get()
+    } else {
+        1
+    };
+    let mut registry = package::mir::LazySystemRegistry::new(metal_span, cuda_partitions);
+    run_gpu_on_device_session_if_kernels_with(
+        config,
+        input,
+        selection,
+        &mut registry,
+        host,
+        stats,
+        stats_file,
+        &mut io::stdout(),
+        package::mir::CpuDeviceShape {
+            workers: None,
+            ..shape
+        },
+    )
+}
+
+/// Attempt a GPU session for `selection` with an injected registry source, host and note sink.
+///
+/// Returns `None` when the package declares no kernels (nothing ran, no device was opened);
+/// preparation, admission, image and execution failures of a claimed run are final. Statistics
+/// metadata is read before the run; a metadata failure is claimed only when the kernel probe
+/// selects a session for `selection`. Artifact destinations come from `stats` and `stats_file`.
+#[cfg(feature = "device-runtime")]
+#[allow(clippy::too_many_arguments)]
+fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>(
+    config: &radix::module::driver::Config,
+    input: &Path,
+    selection: DeviceSelection,
+    registry: &mut impl package::mir::RegistrySource,
+    host: &mut H,
+    stats: bool,
+    stats_file: Option<&std::path::PathBuf>,
+    out: &mut dyn io::Write,
+    shape: package::mir::CpuDeviceShape,
 ) -> Option<Result<(), Vec<Diagnostic>>> {
     let stats_requested = stats || stats_file.is_some();
     let metadata = if stats_requested {
         match run_stats::package_metadata(input) {
             Ok(metadata) => Some(metadata),
             // Metadata failure precedes any run: keep the route the package
-            // would have taken (device reports it, CPU reports its own).
+            // would have taken (device reports it, the host route reports its own).
             Err(diagnostic) => {
-                return device_session_selected(config, input, DeviceSelection::Auto)
+                return device_session_selected(config, input, selection)
                     .then(|| Err(vec![*diagnostic]));
             }
         }
@@ -1105,12 +1181,14 @@ fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
         None
     };
     let started = Instant::now();
-    match package::mir::run_package_on_device_session_if_kernels(
+    match package::mir::run_package_on_gpu_session_if_kernels(
         config,
         input,
+        selection,
         registry,
         host,
         stats_requested,
+        shape,
     ) {
         Ok(None) => None,
         Ok(Some(run)) => Some(finish_device_run(
@@ -1167,56 +1245,6 @@ fn run_cpu_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
 /// Emitted only when both package metadata and collected runner statistics are present.
 #[cfg(feature = "device-runtime")]
 const DEVICE_STATS_MARKER: &str = "device: dispatched (measured)";
-
-/// Run `input` on the in-process device session over the system registry,
-/// emitting host stats and a device receipt with `DEVICE_STATS_MARKER` when requested.
-///
-/// Multiple Metal partitions request shared spanning; CUDA partitions request that many physical
-/// devices. GPU sessions clear CPU worker settings but retain partition count. The caller must
-/// supply an explicit GPU selection; `auto` and CPU use their separate preparation/decline helpers.
-/// Requested artifact-write failures terminate the process.
-///
-/// # Errors
-///
-/// Returns metadata, admission, MIR preparation, image-build, or execution diagnostics. A failed
-/// execution may emit collected statistics before returning; it is never retried.
-#[cfg(feature = "device-runtime")]
-fn run_on_device_session(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    selection: DeviceSelection,
-    shape: package::mir::CpuDeviceShape,
-    host: &mut StdioHost,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-) -> Result<(), Vec<Diagnostic>> {
-    let metal_span = if shape.partitions.get() > 1 {
-        package::mir::MetalSpan::Shared
-    } else {
-        package::mir::MetalSpan::Unspanned
-    };
-    // `--partitions N` on CUDA puts each partition on its own physical device.
-    let cuda_partitions = if selection == DeviceSelection::Cuda {
-        shape.partitions.get()
-    } else {
-        1
-    };
-    let mut registry = package::mir::system_device_registry_spanning(metal_span, cuda_partitions);
-    run_on_device_session_shaped_with(
-        config,
-        input,
-        selection,
-        &mut registry,
-        host,
-        stats,
-        stats_file,
-        &mut io::stdout(),
-        package::mir::CpuDeviceShape {
-            workers: None,
-            ..shape
-        },
-    )
-}
 
 /// Run an explicit device session with an injected registry/host/note sink and default shape.
 ///
