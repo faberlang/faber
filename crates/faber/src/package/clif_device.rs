@@ -20,9 +20,12 @@
 //! interpreted engine inside the dispatcher, unchanged by this bridge.
 
 use std::cell::RefCell;
+use std::convert::Infallible;
+use std::path::Path;
 use std::rc::Rc;
 
 use faber_rt_clif::{Arena, List};
+use radix::module::Diagnostic;
 use radix::module::lexer::Span;
 use radix_mir::{MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation};
 use radix_mir_clif::abi::{self, device};
@@ -35,7 +38,187 @@ use radix_runtime_contract::tensor::{
     tensor_shape_element_count,
 };
 
+use super::clif_jit::run_image;
 use super::device::SessionKernelDispatcher;
+
+/// The device-bridge half of `faber run --target clif-jit`.
+///
+/// `analysis` is the run command's interpreter-shaped config result (with the
+/// requested device mode already applied) and the diagnostics pack it selected;
+/// a configuration failure is `None` and falls through, because the generic JIT
+/// compile reports it. Preparation runs exactly like the interpreter's device
+/// route, and only a unit that declares a compute-stage function claims the
+/// route: a claimed failure prints and exits, a claimed run never returns, and
+/// a kernel-free unit returns here so the caller continues with the generic
+/// kernel-free JIT compile unchanged.
+pub(super) fn run_if_kernel_package(
+    analysis: Option<(
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    )>,
+    input: &Path,
+    program_args: &[String],
+    diagnostic_mode: radix::services::DiagnosticMode,
+) {
+    let Some((config, pack)) = analysis else {
+        return;
+    };
+    match run_clif_jit_on_device(&config, input, program_args) {
+        DeviceJitOutcome::KernelFree => {}
+        DeviceJitOutcome::Failed(diagnostics) => {
+            crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, pack.as_ref());
+            eprintln!("compilation failed");
+            crate::exit_status::exit_for_compile_failure(&diagnostics);
+        }
+        DeviceJitOutcome::Ran(never) => match never {},
+    }
+}
+
+/// The claimed-or-not outcome of one device-bridge JIT attempt.
+enum DeviceJitOutcome {
+    /// The prepared unit declares no kernel; the caller falls through to the
+    /// generic kernel-free JIT compile, and nothing has executed here.
+    KernelFree,
+    /// The route claimed the input and failed before executing anything.
+    Failed(Vec<Diagnostic>),
+    /// The image ran and owns the process exit; never constructed on failure.
+    Ran(Infallible),
+}
+
+/// Prepare a kernel package and run its host half as a JIT image over the
+/// device-session bridge (K4): kernels dispatch through the CPU session the
+/// interpreted `--device cpu` route would drive, tensors are bridge-registry
+/// handles, and the entry shim finishes the session before the run status.
+///
+/// The config is the run command's interpreter-shaped config with the requested
+/// device mode; this function owns the JIT emission itself. Success never
+/// returns: the accepted image owns the process. Failures are final diagnostics
+/// on this explicit target; the generic kernel-free JIT route is a separate path
+/// this function does not touch. A package whose recorded constant CLI status
+/// is nonzero with a non-integer entry declines by name rather than dropping
+/// the status on the JIT's zero-return convention.
+///
+/// # Errors
+///
+/// Returns admission, preparation, image/dispatcher construction, or JIT
+/// emission diagnostics; nothing has executed when any of them fire.
+fn run_clif_jit_on_device(
+    config: &radix::module::driver::Config,
+    input: &Path,
+    program_args: &[String],
+) -> DeviceJitOutcome {
+    let input_path = crate::package::absolutize_path(input);
+    let mut host = radix_mir_runner::StdioHost::with_argumenta(program_args.to_vec());
+    let args = program_args.to_vec();
+    let outcome = radix::program::mir::with_interpreted_bound_package_mir(
+        config,
+        &input_path,
+        &mut host,
+        &crate::package::mir::faber_mir_seams(),
+        |lowered, validated, exit_code, _host| {
+            if !crate::package::mir::lowered_declares_kernels(lowered) {
+                return Ok(DeviceJitOutcome::KernelFree);
+            }
+            let mut registry = crate::package::mir::cpu_device_registry(None);
+            let admitted = match crate::package::mir::admit_device_session(
+                &input_path,
+                radix::program::mir::DeviceSelection::Cpu,
+                &mut registry,
+                crate::package::mir::CpuDeviceShape::default(),
+            ) {
+                Ok(admitted) => admitted,
+                Err(diagnostics) => return Ok(DeviceJitOutcome::Failed(diagnostics)),
+            };
+            match run_bound_clif_jit_on_device(
+                &input_path,
+                admitted,
+                lowered,
+                validated,
+                exit_code,
+                &args,
+            ) {
+                Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
+                Err(diagnostics) => Ok(DeviceJitOutcome::Failed(diagnostics)),
+            }
+        },
+    );
+    match outcome {
+        Ok(outcome) => outcome,
+        Err(diagnostics) => DeviceJitOutcome::Failed(diagnostics),
+    }
+}
+
+/// The prepared half of [`run_clif_jit_on_device`]: build the dispatcher, emit
+/// the JIT image against the bridge, install the bridge, and hand over.
+fn run_bound_clif_jit_on_device(
+    input: &Path,
+    admitted: crate::package::mir::AdmittedDeviceSession,
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    validated: &radix_mir::ValidatedMir<'_>,
+    exit_code: Option<i32>,
+    args: &[String],
+) -> Result<Infallible, Vec<Diagnostic>> {
+    let interner = validated
+        .validation()
+        .interner
+        .as_interner()
+        .ok_or_else(|| {
+            vec![radix::program::mir::mir_diag(
+                input,
+                "device run requires interner context",
+            )]
+        })?;
+    // A constant CLI status is only expressible when the entry itself returns
+    // the status; otherwise the JIT's zero return would drop it silently.
+    if exit_code.is_some_and(|code| code != 0) {
+        let types = validated.validation().types.as_table();
+        let entry_returns_status =
+            radix_mir::names::MirNames::new(validated.program(), types, interner)
+                .explicit_entry_function()
+                .is_some_and(|function| {
+                    matches!(
+                        types.get(function.return_ty.semantic_id()),
+                        radix_types::Type::Primitive(radix_types::Primitive::Numerus)
+                            | radix_types::Type::SizedNumeric(radix_types::Primitive::Numerus, _)
+                    )
+                });
+        if !entry_returns_status {
+            return Err(vec![radix::program::mir::mir_diag(
+                input,
+                "a constant CLI exit status with a non-integer entry is not carried by the \
+                 clif-jit device route",
+            )]);
+        }
+    }
+    let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)?;
+    let targets = dispatcher
+        .dispatcher
+        .borrow()
+        .dispatch_targets()
+        .into_iter()
+        .collect::<handroll::FxHashSet<_>>();
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    symbols.extend(bridge_symbols());
+    let route = radix_mir_clif::capability::DeviceRoute {
+        dispatch_targets: targets,
+    };
+    let program = radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &route)
+        .map_err(|error| vec![clif_refusal_diagnostic(input, &error)])?;
+    let image = radix::module::ClifJitOutput { program };
+    install(dispatcher.dispatcher, args.to_vec());
+    // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
+    #[allow(unreachable_code)]
+    Ok(run_image(&image, args))
+}
+
+/// Render one Cranelift emission refusal with the driver's codegen envelope.
+fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> Diagnostic {
+    Diagnostic::codegen_error(&error.message)
+        .with_arg("category", error.category.clone())
+        .with_arg("shape", error.shape.clone())
+        .with_arg("detail", error.detail.clone())
+        .with_file(input.display().to_string())
+}
 
 /// Bridge state for one JIT run: the session dispatcher and the tensor registry.
 struct BridgeState {

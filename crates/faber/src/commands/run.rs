@@ -168,6 +168,13 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
+            analysis_config(
+                &input_path,
+                args.locale.as_deref(),
+                args.diagnostics_locale.as_deref(),
+                args.device_mode.to_compiler(),
+            )
+            .ok(),
             &args.args,
             diagnostic_mode,
         ),
@@ -888,6 +895,38 @@ fn script_package_config(
     ),
     Box<Diagnostic>,
 > {
+    analysis_config(input, locale, diagnostics_locale, device_mode).map(
+        |(config, diagnostics_locale_pack)| {
+            let config = config.with_dev_locale_root();
+            let config = if package::resolve_safe_kernels(safe, input) {
+                config.with_safe_kernels()
+            } else {
+                config
+            };
+            (config, diagnostics_locale_pack)
+        },
+    )
+}
+
+/// The interpreter-shaped analysis configuration shared by the script runner and the
+/// clif-jit device route: TypeScript target identity (analysis only, no emission), the
+/// requested reader and diagnostics locales, and the supplied admission mode.
+///
+/// # Errors
+///
+/// Returns package-discovery, manifest, or locale-resolution diagnostics without printing/exiting.
+fn analysis_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
     package::config_with_locale(
         radix::module::Target::HirTypeScript,
         input,
@@ -895,13 +934,10 @@ fn script_package_config(
         diagnostics_locale,
     )
     .map(|(config, diagnostics_locale_pack)| {
-        let config = config.with_dev_locale_root().with_device_mode(device_mode);
-        let config = if package::resolve_safe_kernels(safe, input) {
-            config.with_safe_kernels()
-        } else {
-            config
-        };
-        (config, diagnostics_locale_pack)
+        (
+            config.with_device_mode(device_mode),
+            diagnostics_locale_pack,
+        )
     })
 }
 
