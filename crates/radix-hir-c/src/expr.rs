@@ -552,6 +552,9 @@ impl Emitter<'_> {
             HirExpressionKind::Clausura(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
             }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                self.call_default(body, default, expr)
+            }
             HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
             other => Err(unsupported(construct_name(other))),
         }
@@ -692,6 +695,89 @@ impl Emitter<'_> {
             Value::from(class),
         )
         .with_effect(effect))
+    }
+
+    /// Emit `call ⊥ default` as one statement expression: the call runs under a fresh
+    /// local `faber_chan`, so every fault it emits routes to this expression's handler
+    /// instead of the enclosing context, and a set channel evaluates the default into
+    /// the bound result. The default is emitted inside the failure branch — lazily
+    /// evaluated at run time — and its own failures take the enclosing route unchanged,
+    /// matching the analysis contract that `⊥` contains the call, not the fallback.
+    /// Works over any single-expression call body: a direct call, a method read such as
+    /// `xs.apud(i)`, or a checked window.
+    ///
+    /// # Errors
+    /// Rejects a body with statements or no tail expression, a missing result type, or
+    /// a default of another value class; propagates emission failures from the call and
+    /// the default.
+    fn call_default(
+        &mut self,
+        body: &radix_hir::HirBlock,
+        default: &HirExpression,
+        expr: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        if !body.statements.is_empty() {
+            return Err(unsupported("call default body with statements"));
+        }
+        let Some(call_expr) = body.expr.as_deref() else {
+            return Err(unsupported("call default without a call"));
+        };
+        let Some(ty) = expr.ty else {
+            return Err(unsupported("call default without a resolved type"));
+        };
+        let class = classify(self.types, ty)?;
+        self.support.need(Helper::Trap);
+        let channel = format!("faber_c{}", self.temps);
+        self.temps += 1;
+        self.channels.push(channel.clone());
+        let value = self.expr(call_expr);
+        let popped = self.channels.pop();
+        debug_assert_eq!(popped.as_deref(), Some(channel.as_str()));
+        let value = value?;
+        if value.value == Value::Void {
+            // A void call keeps statement shape: success falls through the same
+            // `if` the failure path reaches by its handler label.
+            let default_value = self.expr(default)?;
+            let default_value = self.settle(default_value, class)?;
+            if default_value.value != Value::from(class) {
+                return Err(unsupported("call default of another value class"));
+            }
+            let handler = if self.channel_handlers.remove(&channel) {
+                format!("{channel}_handler:; ")
+            } else {
+                String::new()
+            };
+            let text = wrap(
+                &format!("faber_chan {channel} = {{false, NULL}}; "),
+                &format!(
+                    "{}; {handler}if ({channel}.set) {{ {}; }}",
+                    value.text, default_value.text
+                ),
+            );
+            return Ok(Operand::new(text, Value::Void).with_effect(true));
+        }
+        // Bind the call's value first, so the handler label follows one complete
+        // declaration statement and the default overwrites only on failure.
+        let mut result = Operand::new(value.text, value.value);
+        let declaration = self.bind(&mut result)?;
+        let default_value = self.expr(default)?;
+        let default_value = self.settle(default_value, class)?;
+        if default_value.value != Value::from(class) {
+            return Err(unsupported("call default of another value class"));
+        }
+        let handler = if self.channel_handlers.remove(&channel) {
+            format!("{channel}_handler:; ")
+        } else {
+            String::new()
+        };
+        let text = wrap(
+            &format!("faber_chan {channel} = {{false, NULL}}; {declaration}"),
+            &format!(
+                "{handler}if ({channel}.set) {{ {} = {}; }} {}",
+                result.text, default_value.text, result.text
+            ),
+        );
+        Ok(Operand::new(text, value.value).with_effect(true))
     }
 
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
