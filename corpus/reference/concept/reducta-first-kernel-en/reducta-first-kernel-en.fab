@@ -38,8 +38,7 @@ related = ["reduce", "thread", "kernel", "none"]
 # See also: reducta-first-en, reducta-filum-en, thread, kernel
 # =============================================================================
 
-@ kernel
-fn t_first(tf32[32] a) → f32 ∪ none {
+kernel t_first(tf32[32] a) → f32 ∪ none {
     return reduce via first from a at [i] thread lane let s {
         return s ≻ 2.5
     }

@@ -43,21 +43,18 @@ locale = "en"
 # See also: nucleum, publica
 # =============================================================================
 
-@ kernel
 @ public
-fn scale_default(f32 x) → f32 {
+kernel scale_default(f32 x) → f32 {
     return x * 2.0
 }
 
-@ kernel relaxed
 @ public
-fn scale_relaxed(f32 x) → f32 {
+kernel scale_relaxed(f32 x) relaxed → f32 {
     return x * 2.0
 }
 
-@ kernel unsafe
 @ public
-fn scale_unsafe(f32 x) → f32 {
+kernel scale_unsafe(f32 x) unsafe → f32 {
     return x * 2.0
 }
 

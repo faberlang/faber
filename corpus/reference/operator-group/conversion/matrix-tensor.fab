@@ -27,7 +27,6 @@ locale = "en"
 # See also: ↦, matrix, tensor, Figura
 # =============================================================================
 
-
 # conversio — matrix to tensor
 #
 # WHY: the register-class matrix and the shaped tensor share their flat cell

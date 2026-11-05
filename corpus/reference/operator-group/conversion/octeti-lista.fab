@@ -30,7 +30,6 @@ locale = "en"
 # See also: ↦, list<b8>, lista, numerus
 # =============================================================================
 
-
 # conversio — list<b8> ↦ lista<u8>
 #
 # GRAMMAR:

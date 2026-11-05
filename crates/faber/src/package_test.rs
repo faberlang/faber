@@ -8370,7 +8370,7 @@ locale = "zh-Hans"
 fn installed_reader_locale_reference_examples_compile_from_installed_packs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale");
+        .join("corpus/product/reader-locale");
 
     // zh-Hant, ar, hi, vi removed: reader locale changes now
     // produce LOCALE002 lexer warnings before semantic analysis.
@@ -8659,7 +8659,7 @@ locale = "zh-Hans"
 fn thai_reader_locale_example_compiles_from_manifest() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus-product/reader-locale/th-TH");
+        .join("corpus/product/reader-locale/th-TH");
 
     let result = compile_with_faber_seams(&Config::default(), &example);
 
@@ -12026,7 +12026,7 @@ main args args exit 0 {
 #[cfg(feature = "hir-ts")]
 #[test]
 fn ts_package_emit_folds_sibling_module_into_one_stream() {
-    // regio shape (corpus-product/regio): the entry imports `./planum` with no
+    // regio shape (corpus/product/regio): the entry imports `./planum` with no
     // binding, the sibling declares `module geometry`, and the fold must drop
     // the sibling import because the unit body now lives in the same stream.
     let dir = test_temp_dir("ts-fold");

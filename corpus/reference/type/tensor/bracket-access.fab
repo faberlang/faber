@@ -31,9 +31,6 @@ locale = "en"
 # See also: tensor, accipe, ponde, lista
 # =============================================================================
 
-
-
-
 # tensor — bracket access sugar for accipe / ponde
 #
 # Rank-1 tensors accept scalar integer indices. Rank-N tensors use a list-shaped

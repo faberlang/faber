@@ -1,0 +1,45 @@
++++
+locale = "en"
++++
+import from "norma:process" process
+
+import from "./device_kernels" kernels
+
+import from "./device_prepare" prepare
+
+import from "./mesh" mesh
+
+fn run_probe() → void ⇥ string {
+    let mesh.Problem problem ← mesh.arguments(process.argv())
+    let mesh.Mesh model ← mesh.make(problem)
+    let int physical ← prepare.physical_dofs(problem)
+    let int padded ← prepare.padded_dofs(physical)
+    let tensor<f32, [24, 24]> stiffness ← prepare.element_stiffness(model)
+    let list<f32> displacement_values ← prepare.probe_values(physical, padded)
+    let tensor<f32, [size padded]> u ← displacement_values ↦ tensor<f32, [size padded]>
+    let list<f32> zeros ← prepare.zero_values(padded)
+    mut tensor<f32, [size padded]> raw ← zeros ↦ tensor<f32, [size padded]>
+    mut tensor<f32, [size padded]> projected ← zeros ↦ tensor<f32, [size padded]>
+    mut tensor<f32, [size padded]> diagonal ← zeros ↦ tensor<f32, [size padded]>
+    mut tensor<f32, [size padded]> rhs ← zeros ↦ tensor<f32, [size padded]>
+    mut tensor<f32, [size padded]> free ← zeros ↦ tensor<f32, [size padded]>
+    mut tensor<f32, [1]> dot_value ← tf32[1] {}
+    kernels.matvec(u, stiffness, problem.nx, problem.ny, problem.nz, physical ↦ i32, 0, mut raw)
+    kernels.matvec(u, stiffness, problem.nx, problem.ny, problem.nz, physical ↦ i32, 1, mut projected)
+    kernels.initialize(stiffness, problem.nx, problem.ny, problem.nz, physical ↦ i32, problem.fx ↦ f32, problem.fy ↦ f32, problem.fz ↦ f32, mut diagonal, mut rhs, mut free)
+    kernels.dot(u, u, mut dot_value)
+    print "probe,§0,§1,§2,§3,§4"(physical, padded, problem.nx, problem.ny, problem.nz)
+    for range 0 ‥ 576 let flat {
+        let int row ← flat / 24
+        let int col ← flat % 24
+        print "ke,§0,§1,§2"(row, col, stiffness[[row, col]])
+    }
+    for range 0 ‥ padded let lane {
+        print "lane,§0,§1,§2,§3,§4,§5,§6"(lane, u[lane], raw[lane], projected[lane], diagonal[lane], rhs[lane], free[lane])
+    }
+    print "dot,§"(dot_value[0])
+}
+
+main {
+    run_probe()
+}

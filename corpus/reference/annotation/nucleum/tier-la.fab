@@ -32,21 +32,18 @@ locale = "la"
 # See also: nucleum, publica
 # =============================================================================
 
-@ nucleum
 @ publica
-functio scala_communis(f32 x) → f32 {
+nucleum scala_communis(f32 x) → f32 {
     redde x * 2.0
 }
 
-@ nucleum laxus
 @ publica
-functio scala_laxa(f32 x) → f32 {
+nucleum scala_laxa(f32 x) laxus → f32 {
     redde x * 2.0
 }
 
-@ nucleum intutus
 @ publica
-functio scala_intuta(f32 x) → f32 {
+nucleum scala_intuta(f32 x) intutus → f32 {
     redde x * 2.0
 }
 

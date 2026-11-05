@@ -35,7 +35,6 @@ ff
 # See also: ↦, ascii, numerus
 # =============================================================================
 
-
 # conversio — n ↦ ascii<size N> via Hex|Bin|Oct
 #
 # <numerus> ↦ ascii<size N> via Hex|Bin|Oct

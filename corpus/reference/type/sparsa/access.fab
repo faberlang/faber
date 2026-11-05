@@ -27,7 +27,6 @@ locale = "en"
 # See also: sparsa, accipe, ponde
 # =============================================================================
 
-
 # sparsa — sparse access and update policy
 #
 # EXPECTED OUTPUT:

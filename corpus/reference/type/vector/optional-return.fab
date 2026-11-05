@@ -26,8 +26,6 @@ none
 # See also: vector
 # =============================================================================
 
-
-
 # A literal returned on one path and `null` on the other; `coalesce` reads the
 # present vector, or the fallback when the option is empty.
 #

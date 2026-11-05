@@ -29,7 +29,6 @@ locale = "en"
 # See also: ↦, lista, tensor, Figura
 # =============================================================================
 
-
 # conversio — literal-shaped lista to tensor
 #
 # WHY: the target tensor type witnesses both element type and static shape.

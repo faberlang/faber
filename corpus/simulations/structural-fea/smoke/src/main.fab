@@ -1,0 +1,107 @@
++++ text stdout
+smoke tip displacement 0.0000014285714285714286
+smoke relative residual after 8 steps 0.0
+
++++ faber
+# Route smoke for the structural fixture's solver workload, at the scale a
+# route fixture carries: the cantilever reduced to its axial bar chain, four
+# elements of stiffness E·A/h, applied element-wise without a global matrix
+# and solved by Jacobi-preconditioned conjugate gradients for a few steps,
+# exactly as the package solver does. The printed tip displacement and
+# residual are the same on the reference and CPU device routes.
+fn element_apply(list<f64> stiffness, list<f64> values) → list<f64> {
+    mut list<f64> result ← []
+    for range 0 ‥ values.length() let i {
+        result.append(0.0)
+    }
+    for range 0 ‥ values.length() - 1 let e {
+        let f64 k ← stiffness[e]
+        let f64 stretch ← values[e] - values[e + 1]
+        result[e] ← result[e] + k * stretch
+        result[e + 1] ← result[e + 1] - k * stretch
+    }
+    return result
+}
+
+fn dot(list<f64> a, list<f64> b) → f64 {
+    mut f64 total ← 0.0
+    for range 0 ‥ a.length() let i {
+        total ← total + a[i] * b[i]
+    }
+    return total
+}
+
+fn residual_norm(list<f64> values) → f64 {
+    mut f64 scale ← 0.0
+    for from values let value {
+        if value.abs() ≻ scale {
+            scale ← value.abs()
+        }
+    }
+    if scale ≡ 0.0 then return 0.0
+    mut f64 squares ← 0.0
+    for from values let value {
+        let f64 ratio ← value / scale
+        squares ← squares + ratio * ratio
+    }
+    return scale * squares.sqrt()
+}
+
+main {
+    let int nodes ← 5
+    let f64 modulus ← 70e9
+    let f64 area ← 0.01
+    let f64 length ← 1.0
+    let f64 load ← 1000.0
+    let f64 h ← length / ((nodes - 1) ↦ f64)
+    let f64 k ← modulus * area / h
+    mut list<f64> stiffness ← []
+    mut list<f64> diagonal ← [1.0]
+    for range 1 ‥ nodes let i {
+        stiffness.append(k)
+        diagonal.append(i ≺ nodes - 1 ✓ 2.0 * k ✗ k)
+    }
+    # The chain hangs from the fixed first node; only the tip carries the load.
+    mut list<f64> u ← []
+    mut list<f64> r ← []
+    mut list<f64> z ← []
+    for range 0 ‥ nodes let i {
+        u.append(0.0)
+        let f64 value ← i ≡ nodes - 1 ✓ load ✗ 0.0
+        r.append(value)
+        z.append(value / diagonal[i])
+    }
+    let f64 initial ← residual_norm(r)
+    mut list<f64> direction ← []
+    for from z let value {
+        direction.append(value)
+    }
+    mut f64 rz ← dot(r, z)
+    for range 0 ‥ 8 let step {
+        # A converged chain (rz = 0) keeps its displacement: the step would
+        # divide 0 by 0, so the remaining steps hold the solved state.
+        if rz ≡ 0.0 {
+            continue
+        }
+        let list<f64> product ← element_apply(stiffness, direction)
+        let f64 alpha ← rz / dot(direction, product)
+        for range 0 ‥ nodes let i {
+            if i ≢ 0 {
+                u[i] ← u[i] + alpha * direction[i]
+                r[i] ← r[i] - alpha * product[i]
+            }
+        }
+        mut list<f64> next ← []
+        for range 0 ‥ nodes let i {
+            next.append(r[i] / diagonal[i])
+        }
+        let f64 next_rz ← dot(r, next)
+        let f64 beta ← next_rz / rz
+        for range 0 ‥ nodes let i {
+            direction[i] ← next[i] + beta * direction[i]
+        }
+        rz ← next_rz
+    }
+    print "smoke tip displacement §"(u[nodes - 1])
+    print "smoke relative residual after 8 steps §"(residual_norm(r) / initial)
+}

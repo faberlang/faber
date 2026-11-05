@@ -30,7 +30,6 @@ gradus: 99
 # See also: elige, casu, ceterum
 # =============================================================================
 
-
 # elige — default branch with ceterum
 #
 # elige <expr> {

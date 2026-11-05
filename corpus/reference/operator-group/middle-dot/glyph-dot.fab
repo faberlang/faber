@@ -29,8 +29,6 @@ locale = "en"
 # See also: vector, matrix, tensor
 # =============================================================================
 
-
-
 # vector · vector → scalar dot product
 #
 # WHY: the `·` glyph is the rank-dispatched inner product. Rank-1 · rank-1 is

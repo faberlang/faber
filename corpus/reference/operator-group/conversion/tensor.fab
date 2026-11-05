@@ -34,7 +34,6 @@ locale = "en"
 # See also: ↦, tensor, lista
 # =============================================================================
 
-
 # conversio — tensor bridges and element-width conversion
 #
 # WHY: `lista ↦ tensor` uses a literal target shape when the target witnesses

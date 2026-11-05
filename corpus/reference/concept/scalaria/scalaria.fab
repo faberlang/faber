@@ -28,8 +28,6 @@ locale = "en"
 # See also: numerus, fractus, bivalens
 # =============================================================================
 
-
-
 # scalaria — scalar operations on primitive types
 #
 # Demonstrates numerus, fractus, and bivalens parameters with arithmetic,

@@ -36,8 +36,11 @@ Roma
 # (recoverable via a `⊥` default). Extra JSON keys are ignored.
 
 type Count = int
+
 type Total = Count
+
 type Label = string
+
 type Flag = bool
 
 class AliasDefaults {

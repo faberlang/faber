@@ -1,0 +1,261 @@
++++
+locale = "en"
++++
+import from "./case" case_data
+
+const f64 PI = 3.141592653589793238462643383279502884
+
+const f64 GAUSS_OUTER_NODE = 0.8611363115940525752239464888928095
+
+const f64 GAUSS_INNER_NODE = 0.3399810435848562648026657591032447
+
+const f64 GAUSS_OUTER_WEIGHT = 0.3478548451374538573730639492219994
+
+const f64 GAUSS_INNER_WEIGHT = 0.6521451548625461426269360507780006
+
+@ public
+class Geometry {
+    let int cells
+    let list<f64> face_x
+    let list<f64> face_area
+    let list<f64> cell_volume
+    let list<f64> cell_center
+}
+
+class CellIntegral {
+    let f64 volume
+    let f64 first_moment
+    let int next_segment
+}
+
+class AxialBounds {
+    let f64 x_start
+    let f64 x_end
+    let f64 span
+}
+
+class FaceData {
+    let list<f64> face_x
+    let list<f64> face_area
+}
+
+class CellData {
+    let list<f64> cell_volume
+    let list<f64> cell_center
+}
+
+@ public
+fn build_geometry(case_data.Case input, int cells) → Geometry ⇥ string {
+    validate_cell_count(cells)
+    let list<case_data.ContourNode> nodes ← input.contour.nodes
+    validate_nodes(nodes)
+    let AxialBounds bounds ← axial_bounds(nodes)
+    let FaceData faces ← build_faces(nodes, cells, bounds)
+    let CellData cells_data ← build_cells(nodes, cells, faces.face_x)
+    return Geometry { cells = cells, face_x = faces.face_x, face_area = faces.face_area, cell_volume = cells_data.cell_volume, cell_center = cells_data.cell_center }
+}
+
+fn validate_cell_count(int cells) → void ⇥ string {
+    if cells ≢ 64 and cells ≢ 128 and cells ≢ 256 and cells ≢ 100 and cells ≢ 200 and cells ≢ 400 {
+        throw "Q1DGEOM geometry_invalid_cell_count"
+    }
+    return
+}
+
+fn axial_bounds(list<case_data.ContourNode> nodes) → AxialBounds ⇥ string {
+    if nodes.length() ≺ 2 {
+        throw "Q1DGEOM contour_requires_two_nodes"
+    }
+    let case_data.ContourNode first_node ← nodes[0]
+    let case_data.ContourNode last_node ← nodes[nodes.length() - 1]
+    let f64 x_start ← first_node.x_m ↦ f64
+    let f64 x_end ← last_node.x_m ↦ f64
+    let f64 span ← x_end - x_start
+    if span ≤ 0.0 or not finite_f64(span) {
+        throw "Q1DGEOM invalid_axial_bounds"
+    }
+    return AxialBounds { x_start = x_start, x_end = x_end, span = span }
+}
+
+fn build_faces(list<case_data.ContourNode> nodes, int cells, AxialBounds bounds) → FaceData ⇥ string {
+    let f64 divisions ← cells ↦ f64
+    mut list<f64> face_x ← empty
+    mut list<f64> face_area ← empty
+    let int face_count ← cells + 1
+    for range 0 ‥ face_count let index {
+        let f64 fraction ← (index ↦ f64) / divisions
+        let f64 x ← bounds.x_start + bounds.span * fraction
+        let f64 radius ← radius_at(nodes, x)
+        let f64 area ← PI * radius * radius
+        if area ≤ 0.0 or not finite_f64(area) {
+            throw "Q1DGEOM invalid_face_area"
+        }
+        face_x.append(x)
+        face_area.append(area)
+    }
+    return FaceData { face_x = face_x, face_area = face_area }
+}
+
+fn build_cells(list<case_data.ContourNode> nodes, int cells, list<f64> face_x) → CellData ⇥ string {
+    if nodes.length() ≺ 2 {
+        throw "Q1DGEOM contour_requires_two_nodes"
+    }
+    mut list<f64> cell_volume ← empty
+    mut list<f64> cell_center ← empty
+    mut int first_segment ← 0
+    for range 0 ‥ cells let index {
+        let f64 left ← face_x[index]
+        let f64 right ← face_x[index + 1]
+        let CellIntegral integral ← integrate_cell(nodes, left, right, first_segment)
+        if integral.volume ≤ 0.0 or not finite_f64(integral.volume) {
+            throw "Q1DGEOM nonpositive_cell_volume"
+        }
+        let f64 center ← integral.first_moment / integral.volume
+        if not finite_f64(center) or center ≺ left or center ≻ right {
+            throw "Q1DGEOM invalid_volume_centroid"
+        }
+        cell_volume.append(integral.volume)
+        cell_center.append(center)
+        first_segment ← integral.next_segment
+    }
+    return CellData { cell_volume = cell_volume, cell_center = cell_center }
+}
+
+fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
+    if nodes.length() ≺ 2 {
+        throw "Q1DGEOM contour_requires_two_nodes"
+    }
+    mut f64 previous_x ← 0.0
+    for range 0 ‥ nodes.length() let index {
+        let case_data.ContourNode node ← nodes[index]
+        let f64 x ← node.x_m ↦ f64
+        let f64 radius ← node.radius_m ↦ f64
+        let f64 slope ← node.dr_dx ↦ f64
+        if not finite_f64(x) or not finite_f64(radius) or not finite_f64(slope) {
+            throw "Q1DGEOM non_finite_contour_node"
+        }
+        if radius ≤ 0.0 {
+            throw "Q1DGEOM nonpositive_contour_radius"
+        }
+        if index ≻ 0 and x ≤ previous_x {
+            throw "Q1DGEOM contour_x_not_strictly_increasing"
+        }
+        previous_x ← node.x_m
+    }
+    return
+}
+
+fn finite_f64(f64 number) → bool {
+    let u64 bits ← (number ↦ b64) ↦ u64
+    let u64 exponent ← bits ⇒ 52 ∧ 2047 ∷ u64
+    return exponent ≢ 2047 ∷ u64
+}
+
+fn radius_at(list<case_data.ContourNode> nodes, f64 x) → f64 ⇥ string {
+    let int segment_count ← nodes.length() - 1
+    for range 0 ‥ segment_count let segment {
+        let case_data.ContourNode right ← nodes[segment + 1]
+        let f64 right_x ← right.x_m ↦ f64
+        if x ≤ right_x then return radius_on_segment(nodes, segment, x)
+    }
+    let case_data.ContourNode last ← nodes[nodes.length() - 1]
+    let f64 radius ← last.radius_m ↦ f64
+    if radius ≤ 0.0 or not finite_f64(radius) {
+        throw "Q1DGEOM nonpositive_interpolated_radius"
+    }
+    return radius
+}
+
+fn radius_on_segment(list<case_data.ContourNode> nodes, int segment, f64 x) → f64 ⇥ string {
+    let case_data.ContourNode left_node ← nodes[segment]
+    let case_data.ContourNode right_node ← nodes[segment + 1]
+    let f64 x0 ← left_node.x_m ↦ f64
+    let f64 x1 ← right_node.x_m ↦ f64
+    let f64 h ← x1 - x0
+    if h ≤ 0.0 {
+        throw "Q1DGEOM contour_x_not_strictly_increasing"
+    }
+    let f64 r0 ← left_node.radius_m ↦ f64
+    let f64 r1 ← right_node.radius_m ↦ f64
+    let f64 m0 ← left_node.dr_dx ↦ f64
+    let f64 m1 ← right_node.dr_dx ↦ f64
+    let f64 t ← (x - x0) / h
+    let f64 t2 ← t * t
+    let f64 t3 ← t2 * t
+    let f64 h00 ← 2.0 * t3 - 3.0 * t2 + 1.0
+    let f64 h10 ← t3 - 2.0 * t2 + t
+    let f64 h01 ← -2.0 * t3 + 3.0 * t2
+    let f64 h11 ← t3 - t2
+    let f64 radius ← h00 * r0 + h10 * h * m0 + h01 * r1 + h11 * h * m1
+    if radius ≤ 0.0 or not finite_f64(radius) {
+        throw "Q1DGEOM nonpositive_interpolated_radius"
+    }
+    return radius
+}
+
+fn integrate_cell(list<case_data.ContourNode> nodes, f64 left, f64 right, int first_segment) → CellIntegral ⇥ string {
+    mut f64 volume ← 0.0
+    mut f64 first_moment ← 0.0
+    mut int segment ← first_segment
+    let int segment_count ← nodes.length() - 1
+    while segment ≺ segment_count {
+        let case_data.ContourNode segment_right ← nodes[segment + 1]
+        let f64 node_right_x ← segment_right.x_m ↦ f64
+        if node_right_x ≤ left {
+            segment ← segment + 1
+            continue
+        }
+        if node_right_x ≥ right {
+            let CellIntegral partial ← integrate_segment(nodes, segment, left, right)
+            volume ← volume + partial.volume
+            first_moment ← first_moment + partial.first_moment
+            if node_right_x ≡ right {
+                segment ← segment + 1
+            }
+            break
+        }
+        let CellIntegral partial ← integrate_segment(nodes, segment, left, right)
+        volume ← volume + partial.volume
+        first_moment ← first_moment + partial.first_moment
+        segment ← segment + 1
+    }
+    return CellIntegral { volume = volume, first_moment = first_moment, next_segment = segment }
+}
+
+fn integrate_segment(list<case_data.ContourNode> nodes, int segment, f64 cell_left, f64 cell_right) → CellIntegral ⇥ string {
+    let case_data.ContourNode node_left ← nodes[segment]
+    let case_data.ContourNode node_right ← nodes[segment + 1]
+    let f64 x0 ← node_left.x_m ↦ f64
+    let f64 x1 ← node_right.x_m ↦ f64
+    mut f64 left ← cell_left
+    if left ≺ x0 {
+        left ← x0
+    }
+    mut f64 right ← cell_right
+    if right ≻ x1 {
+        right ← x1
+    }
+    if right ≤ left then return CellIntegral { volume = 0.0, first_moment = 0.0, next_segment = segment }
+    let f64 midpoint ← (left + right) / 2.0
+    let f64 half_width ← (right - left) / 2.0
+    let f64 x_outer_left ← midpoint - half_width * GAUSS_OUTER_NODE
+    let f64 x_inner_left ← midpoint - half_width * GAUSS_INNER_NODE
+    let f64 x_inner_right ← midpoint + half_width * GAUSS_INNER_NODE
+    let f64 x_outer_right ← midpoint + half_width * GAUSS_OUTER_NODE
+    let f64 area_outer_left ← area_on_segment(nodes, segment, x_outer_left)
+    let f64 area_inner_left ← area_on_segment(nodes, segment, x_inner_left)
+    let f64 area_inner_right ← area_on_segment(nodes, segment, x_inner_right)
+    let f64 area_outer_right ← area_on_segment(nodes, segment, x_outer_right)
+    let f64 volume ← half_width * (GAUSS_OUTER_WEIGHT * (area_outer_left + area_outer_right) + GAUSS_INNER_WEIGHT * (area_inner_left + area_inner_right))
+    let f64 first_moment ← half_width * (GAUSS_OUTER_WEIGHT * (x_outer_left * area_outer_left + x_outer_right * area_outer_right) + GAUSS_INNER_WEIGHT * (x_inner_left * area_inner_left + x_inner_right * area_inner_right))
+    return CellIntegral { volume = volume, first_moment = first_moment, next_segment = segment }
+}
+
+fn area_on_segment(list<case_data.ContourNode> nodes, int segment, f64 x) → f64 ⇥ string {
+    let f64 radius ← radius_on_segment(nodes, segment, x)
+    let f64 area ← PI * radius * radius
+    if area ≤ 0.0 or not finite_f64(area) {
+        throw "Q1DGEOM invalid_area_integrand"
+    }
+    return area
+}

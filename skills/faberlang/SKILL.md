@@ -34,7 +34,7 @@ GPU emitters). Do not look for them here and do not describe how they work.
 | Grammar text | here | `grammar/sources/` |
 | Norma standard library | here | `lib/norma/{src,exempla,locale,proof}/` |
 | Locale packs | here | `locale/<id>/pack.toml`, `lib/norma/locale/` |
-| Corpus and corpus suite | here | `corpus/`, `corpus-product/`, `corpus-suites/public/` |
+| Corpus and corpus suite | here | `corpus/`, `corpus/product/`, `corpus-suites/public/` |
 
 ## Build and run
 
@@ -207,7 +207,7 @@ English fragments of the message and never add a shim.
   (`term`, `explains`, `kind`, `grammar`, `category`, `summary`, `syntax`,
   `related`, `locale`). A file owns the `faber explain` terms it lists, and each
   term has exactly one owner.
-- `corpus-product/<name>/` are packages with a `faber.toml`.
+- `corpus/product/<name>/` are packages with a `faber.toml`.
 - `corpus-suites/public/` is the verifier suite: `corpus.toml` holds the target
   recipes and default expectations, and `cases/` holds one `case.toml` per case.
 

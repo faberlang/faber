@@ -61,9 +61,6 @@ test "vel chains to the first non-nihil value" {
 # See also: nihil
 # =============================================================================
 
-
-
-
 # vel — nullish coalescing (not logical OR)
 #
 # <expr> vel <expr>   -- right side only when left is nihil

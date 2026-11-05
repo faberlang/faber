@@ -13,7 +13,6 @@ locale = "en"
 [0, 10, 10, 10, 0, 20, 20, 20, 0, 30, 30, 30]
 
 +++ faber
-
 # A lane owns its flattened row when the serial range stays inside its stride.
 
 fn fill_rows(mut tensor<i32, [12]> scratch, tensor<i32, [3]> lanes) → void {
@@ -21,7 +20,7 @@ fn fill_rows(mut tensor<i32, [12]> scratch, tensor<i32, [3]> lanes) → void {
         let i32 base ← k * 4
         let i64 lo ← 1
         let i64 hi ← 4
-        for range lo‥hi let j {
+        for range lo ‥ hi let j {
             scratch[[base + j]] ← value
         }
     }

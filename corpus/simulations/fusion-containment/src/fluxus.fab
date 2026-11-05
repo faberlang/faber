@@ -1,0 +1,189 @@
++++
+locale = "la"
++++
+# Unus interpolans psi bicubicus; derivatae eius dant Br et Bz.
+# Axis tabulae: R, Z, [psi, psi_R, psi_Z, psi_RZ]. G saltem 3.
+@ publica
+functio tabula<magnitudo G>(varia tensor<f32, [G, G, 4]> data) → vacuum {
+    sit f64 h ← 2.0 / ((G - 1) ↦ f64)
+    itera ab 0 ‥ G sit i {
+        sit f64 r ← 2.0 + (i ↦ f64) * h
+        itera ab 0 ‥ G sit j {
+            sit f64 z ← -1.0 + (j ↦ f64) * h
+            sit f64 d ← r * r - 9.0
+            data[[i, j, 0]] ← (0.03125 * d * d + 0.125 * r * r * z * z) ↦ f32
+            data[[i, j, 1]] ← (0.125 * r * d + 0.25 * r * z * z) ↦ f32
+            data[[i, j, 2]] ← 0.25 * r * r * z ↦ f32
+            data[[i, j, 3]] ← 0.5 * r * z ↦ f32
+        }
+    }
+}
+
+# Horner: valores p0,p1 et derivatae in coordinata cellae m0,m1.
+@ nucleum
+functio hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
+    sit f32 a ← 2.0 * (p0 - p1) + m0 + m1
+    sit f32 b ← 3.0 * (p1 - p0) - 2.0 * m0 - m1
+    redde ((a * t + b) * t + m0) * t + p0
+}
+
+@ nucleum
+functio derivata(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
+    sit f32 a ← 2.0 * (p0 - p1) + m0 + m1
+    sit f32 b ← 3.0 * (p1 - p0) - 2.0 * m0 - m1
+    redde (3.0 * a * t + 2.0 * b) * t + m0
+}
+
+@ nucleum
+functio cella(f32 q, i64 ultima) → i64 {
+    varia i64 i ← 0
+    dum i ≺ ultima et ((i + 1) ↦ f32) ≤ q {
+        i ← i + 1
+    }
+    redde i.maximus(0).minimus(9223372036854775807)
+}
+
+# r,z intra [2,4] x [-1,1]; extrema ut cellae ultimae fines leguntur.
+# Coordinatae extra tabulam ad fines limitantur, sicut in veteri campus.
+@ publica
+@ nucleum
+functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 component) → f32 {
+    si component ≡ 1 ergo redde 3.0 / r
+    sit i64 ultima ← G - 2
+    sit f32 scala ← ((G - 1) ↦ f32) * 0.5
+    sit f32 h ← 1.0 / scala
+    sit f32 qr ← ((r - 2.0) * scala).maximus(0.0).minimus((G - 1) ↦ f32)
+    sit f32 qz ← ((z + 1.0) * scala).maximus(0.0).minimus((G - 1) ↦ f32)
+    sit i64 i ← cella(qr, ultima).maximus(0).minimus(ultima)
+    sit i64 j ← cella(qz, ultima).maximus(0).minimus(ultima)
+    sit i64 ip ← (i + 1).maximus(0).minimus(G - 1)
+    sit i64 jp ← (j + 1).maximus(0).minimus(G - 1)
+    sit f32 u ← qr - (i ↦ f32)
+    sit f32 w ← qz - (j ↦ f32)
+    si component ≡ 0 {
+        sit f32 a ← derivata(data[[i, j, 0]], data[[i, jp, 0]], h * data[[i, j, 2]], h * data[[i, jp, 2]], w)
+        sit f32 b ← derivata(data[[ip, j, 0]], data[[ip, jp, 0]], h * data[[ip, j, 2]], h * data[[ip, jp, 2]], w)
+        sit f32 c ← derivata(data[[i, j, 1]], data[[i, jp, 1]], h * data[[i, j, 3]], h * data[[i, jp, 3]], w)
+        sit f32 d ← derivata(data[[ip, j, 1]], data[[ip, jp, 1]], h * data[[ip, j, 3]], h * data[[ip, jp, 3]], w)
+        redde -hermite(a, b, h * c, h * d, u) * scala / r
+    }
+    sit f32 a ← hermite(data[[i, j, 0]], data[[i, jp, 0]], h * data[[i, j, 2]], h * data[[i, jp, 2]], w)
+    sit f32 b ← hermite(data[[ip, j, 0]], data[[ip, jp, 0]], h * data[[ip, j, 2]], h * data[[ip, jp, 2]], w)
+    sit f32 c ← hermite(data[[i, j, 1]], data[[i, jp, 1]], h * data[[i, j, 3]], h * data[[i, jp, 3]], w)
+    sit f32 d ← hermite(data[[ip, j, 1]], data[[ip, jp, 1]], h * data[[ip, j, 3]], h * data[[ip, jp, 3]], w)
+    redde derivata(a, b, h * c, h * d, u) * scala / r
+}
+
+# Una particula per filum; velocitas tempore dimidio posita est.
+@ nucleum
+@ publica
+functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [G, G, 4]> tabula, i32 summa_graduum, f32 delta_t, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae, varia tensor<f32, [N]> tempora_ictuum) → vacuum {
+    itera ex semina apud [p] filum lane sit semen {
+        varia f32 x ← initia[[p, 0]]
+        varia f32 y ← initia[[p, 1]]
+        varia f32 z ← initia[[p, 2]]
+        varia f32 vx ← initia[[p, 3]]
+        varia f32 vy ← initia[[p, 4]]
+        varia f32 vz ← initia[[p, 5]]
+        {
+            # initia contains physical v(0); rotate backward by half the
+            # Boris angle so the stored velocity is the staggered v(-dt/2).
+            sit f32 r0 ← (x * x + y * y).radix()
+            sit f32 br0 ← pars(tabula, r0, z, 0)
+            sit f32 bp0 ← pars(tabula, r0, z, 1)
+            sit f32 bz0 ← pars(tabula, r0, z, 2)
+            sit f32 bx0 ← br0 * x / r0 - bp0 * y / r0
+            sit f32 by0 ← br0 * y / r0 + bp0 * x / r0
+            sit f32 bmag0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).radix()
+            si bmag0 ≻ 0.0 {
+                sit f32 h0 ← delta_t * bmag0 * 0.5
+                sit f32 th0 ← h0 / ((1.0 + h0 * h0).radix() + 1.0)
+                sit f32 tx0 ← -bx0 / bmag0 * th0
+                sit f32 ty0 ← -by0 / bmag0 * th0
+                sit f32 tz0 ← -bz0 / bmag0 * th0
+                sit f32 ss0 ← 2.0 / (1.0 + tx0 * tx0 + ty0 * ty0 + tz0 * tz0)
+                sit f32 ax0 ← vx + vy * tz0 - vz * ty0
+                sit f32 ay0 ← vy + vz * tx0 - vx * tz0
+                sit f32 az0 ← vz + vx * ty0 - vy * tx0
+                vx ← vx + (ay0 * tz0 - az0 * ty0) * ss0
+                vy ← vy + (az0 * tx0 - ax0 * tz0) * ss0
+                vz ← vz + (ax0 * ty0 - ay0 * tx0) * ss0
+            }
+        }
+        sit f32 vis_initia ← vx * vx + vy * vy + vz * vz
+        varia i32 gradus ← 0
+        varia f32 murus ← 0.0
+        varia f32 tempus_ictus ← -1.0
+        dum gradus ≺ summa_graduum et murus ≤ 0.0 {
+            sit f32 r ← (x * x + y * y).radix()
+            sit f32 br ← pars(tabula, r, z, 0)
+            sit f32 bp ← pars(tabula, r, z, 1)
+            sit f32 bz ← pars(tabula, r, z, 2)
+            sit f32 tx ← (br * x / r - bp * y / r) * delta_t * 0.5
+            sit f32 ty ← (br * y / r + bp * x / r) * delta_t * 0.5
+            sit f32 tz ← bz * delta_t * 0.5
+            sit f32 s ← 2.0 / (1.0 + tx * tx + ty * ty + tz * tz)
+            sit f32 ax ← vx + vy * tz - vz * ty
+            sit f32 ay ← vy + vz * tx - vx * tz
+            sit f32 az ← vz + vx * ty - vy * tx
+            sit f32 nx ← vx + (ay * tz - az * ty) * s
+            sit f32 ny ← vy + (az * tx - ax * tz) * s
+            sit f32 nz ← vz + (ax * ty - ay * tx) * s
+            vx ← nx
+            vy ← ny
+            vz ← nz
+            sit f32 vetus_x ← x
+            sit f32 vetus_y ← y
+            sit f32 vetus_z ← z
+            x ← x + vx * delta_t
+            y ← y + vy * delta_t
+            z ← z + vz * delta_t
+            gradus ← gradus + 1
+            sit f32 radius ← (x * x + y * y).radix()
+            si (radius - 3.0) * (radius - 3.0) + z * z ≥ 1.0 {
+                # Find the wall point along this step's straight drift segment.
+                # Endpoint bracketing is timestep-limited; grazing re-entry is
+                # checked by refinement, not silently claimed as exact dynamics.
+                varia f32 inferior ← 0.0
+                varia f32 superior ← 1.0
+                varia i32 iteratio ← 0
+                dum iteratio ≺ 24 {
+                    sit f32 medium ← (inferior + superior) * 0.5
+                    sit f32 mx ← vetus_x + medium * (x - vetus_x)
+                    sit f32 my ← vetus_y + medium * (y - vetus_y)
+                    sit f32 mz ← vetus_z + medium * (z - vetus_z)
+                    sit f32 mr ← (mx * mx + my * my).radix()
+                    si (mr - 3.0) * (mr - 3.0) + mz * mz ≥ 1.0 {
+                        superior ← medium
+                    }
+                    secus {
+                        inferior ← medium
+                    }
+                    iteratio ← iteratio + 1
+                }
+                sit f32 fractio ← (inferior + superior) * 0.5
+                x ← vetus_x + fractio * (x - vetus_x)
+                y ← vetus_y + fractio * (y - vetus_y)
+                z ← vetus_z + fractio * (z - vetus_z)
+                tempus_ictus ← ((gradus - 1) ↦ f32) * delta_t + fractio * delta_t
+                sit f32 radius_ictus ← (x * x + y * y).radix()
+                si z ≥ 0.0 {
+                    murus ← radius_ictus ≥ 3.0 ✓ 1.0 ✗ 2.0
+                }
+                secus {
+                    murus ← radius_ictus ≺ 3.0 ✓ 3.0 ✗ 4.0
+                }
+            }
+        }
+        tempora_ictuum[[p]] ← tempus_ictus
+        muri[[p]] ← murus
+        gradus_ultimi[[p]] ← gradus ↦ f32
+        loca_x[[p]] ← x
+        loca_y[[p]] ← y
+        loca_z[[p]] ← z
+        velocitates_x[[p]] ← vx
+        velocitates_y[[p]] ← vy
+        velocitates_z[[p]] ← vz
+        errores_energiae[[p]] ← ((vx * vx + vy * vy + vz * vz) / vis_initia - 1.0).absolutum()
+    }
+}

@@ -31,8 +31,6 @@ Marcus habet annos 30
 # See also: lege, lineam
 # =============================================================================
 
-
-
 # scriptum — string-template interpolation ("§" slots)
 #
 # "literal § more §"(arg1, arg2)   -- each § replaced by the corresponding arg

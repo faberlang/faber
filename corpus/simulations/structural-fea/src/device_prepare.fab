@@ -1,0 +1,59 @@
++++
+locale = "en"
++++
+import from "./element" element
+
+import from "./mesh" mesh
+
+@ public
+fn physical_dofs(mesh.Problem problem) → int {
+    return 3 * (problem.nx + 1) * (problem.ny + 1) * (problem.nz + 1)
+}
+
+@ public
+fn padded_dofs(int physical) → int {
+    return (physical + 31) / 32 * 32
+}
+
+@ public
+fn element_stiffness(mesh.Mesh model) → tensor<f32, [24, 24]> ⇥ string {
+    let list<f64> stiffness64 ← element.stiffness(model.hx, model.hy, model.hz, model.problem.young, model.problem.poisson)
+    mut list<f32> stiffness32 ← []
+    for range 0 ‥ stiffness64.length() let i {
+        let f32 value ← stiffness64[i] ↦ f32
+        let f64 widened ← value ↦ f64
+        if not mesh.finite(widened) {
+            throw "FEA015 device_stiffness_f32_nonfinite"
+        }
+        if i % 25 ≡ 0 and value ≤ (0.0 ↦ f32) {
+            throw "FEA015 device_stiffness_f32_nonpositive_diagonal"
+        }
+        stiffness32.append(value)
+    }
+    return stiffness32 ↦ tensor<f32, [24, 24]>
+}
+
+@ public
+fn probe_values(int physical, int padded) → list<f32> {
+    mut list<f32> values ← []
+    for range 0 ‥ padded let dof {
+        mut f32 value ← 123.0
+        if dof ≺ physical {
+            let int numerator ← dof * 7 % 37 - 18
+            let f32 numerator32 ← numerator ↦ f32
+            let f32 denominator32 ← 37.0
+            value ← numerator32 / denominator32
+        }
+        values.append(value)
+    }
+    return values
+}
+
+@ public
+fn zero_values(int count) → list<f32> {
+    mut list<f32> values ← []
+    for range 0 ‥ count let dof {
+        values.append(0.0)
+    }
+    return values
+}

@@ -1,0 +1,384 @@
++++
+locale = "en"
++++
+@ public
+class CompensatedSum {
+    let f64 sum
+    let f64 correction
+}
+
+@ public
+class ResidualMeasure {
+    let bool valid
+    let string issue
+    let f64 normalized
+}
+
+@ public
+class ResidualRatio {
+    let f64 value
+    let string status
+}
+
+@ public
+class SteadyAssessment {
+    let bool assessed
+    let bool passed
+    let f64 residual_ratio
+    let string ratio_status
+    let f64 mass_flow_relative_change
+    let f64 thrust_relative_change
+    let f64 window_start_over_t0
+    let f64 window_end_over_t0
+}
+
+@ public
+class AcceptedStepBudget {
+    let bool valid
+    let string issue
+    let f64 mass_boundary_stage0_kg
+    let f64 mass_boundary_stage1_kg
+    let f64 mass_absolute_boundary_stage0_kg
+    let f64 mass_absolute_boundary_stage1_kg
+    let f64 momentum_boundary_stage0_kg_m_s
+    let f64 momentum_boundary_stage1_kg_m_s
+    let f64 momentum_source_stage0_kg_m_s
+    let f64 momentum_source_stage1_kg_m_s
+    let f64 energy_boundary_stage0_J
+    let f64 energy_boundary_stage1_J
+    let f64 energy_absolute_boundary_stage0_J
+    let f64 energy_absolute_boundary_stage1_J
+}
+
+@ public
+class StockTotals {
+    let bool valid
+    let string issue
+    let f64 mass_kg
+    let f64 axial_momentum_kg_m_s
+    let f64 total_energy_J
+}
+
+@ public
+class BudgetInterval {
+    let bool valid
+    let string issue
+    let int accepted_steps
+    let f64 interval_start_s
+    let f64 interval_end_s
+    let f64 mass_storage_kg
+    let f64 mass_boundary_stage0_kg
+    let f64 mass_boundary_stage1_kg
+    let f64 mass_source_stage0_kg
+    let f64 mass_source_stage1_kg
+    let f64 mass_defect_kg
+    let f64 mass_absolute_boundary_stage0_kg
+    let f64 mass_absolute_boundary_stage1_kg
+    let f64 mass_absolute_boundary_flux_kg
+    let f64 mass_normalization_floor_kg
+    let f64 mass_normalized_abs_defect
+    let f64 axial_momentum_storage_kg_m_s
+    let f64 axial_momentum_boundary_stage0_kg_m_s
+    let f64 axial_momentum_boundary_stage1_kg_m_s
+    let f64 axial_momentum_source_stage0_kg_m_s
+    let f64 axial_momentum_source_stage1_kg_m_s
+    let f64 axial_momentum_defect_kg_m_s
+    let f64 energy_storage_J
+    let f64 energy_boundary_stage0_J
+    let f64 energy_boundary_stage1_J
+    let f64 energy_source_stage0_J
+    let f64 energy_source_stage1_J
+    let f64 energy_defect_J
+    let f64 energy_absolute_boundary_stage0_J
+    let f64 energy_absolute_boundary_stage1_J
+    let f64 energy_absolute_boundary_flux_J
+    let f64 energy_normalization_floor_J
+    let f64 energy_normalized_abs_defect
+}
+
+fn finite_f64(f64 value) → bool {
+    let f64 maximum ← 1.7976931348623157e308
+    return value ≤ maximum and value ≥ -maximum
+}
+
+fn positive_finite(f64 value) → bool {
+    return finite_f64(value) and value ≻ 0.0
+}
+
+fn empty_compensated_sum() → CompensatedSum {
+    return CompensatedSum { sum = 0.0, correction = 0.0 }
+}
+
+fn compensated_add(CompensatedSum total, f64 value) → CompensatedSum {
+    let f64 next ← total.sum + value
+    mut f64 correction ← total.correction
+    if total.sum.abs() ≥ value.abs() {
+        correction ← correction + (total.sum - next + value)
+    }
+    else {
+        correction ← correction + (value - next + total.sum)
+    }
+    return CompensatedSum { sum = next, correction = correction }
+}
+
+fn compensated_value(CompensatedSum total) → f64 {
+    return total.sum + total.correction
+}
+
+fn invalid_step_budget(string issue) → AcceptedStepBudget {
+    return AcceptedStepBudget { valid = false, issue = issue, mass_boundary_stage0_kg = 0.0, mass_boundary_stage1_kg = 0.0, mass_absolute_boundary_stage0_kg = 0.0, mass_absolute_boundary_stage1_kg = 0.0, momentum_boundary_stage0_kg_m_s = 0.0, momentum_boundary_stage1_kg_m_s = 0.0, momentum_source_stage0_kg_m_s = 0.0, momentum_source_stage1_kg_m_s = 0.0, energy_boundary_stage0_J = 0.0, energy_boundary_stage1_J = 0.0, energy_absolute_boundary_stage0_J = 0.0, energy_absolute_boundary_stage1_J = 0.0 }
+}
+
+fn invalid_stock_totals(string issue) → StockTotals {
+    return StockTotals { valid = false, issue = issue, mass_kg = 0.0, axial_momentum_kg_m_s = 0.0, total_energy_J = 0.0 }
+}
+
+fn invalid_budget_interval(string issue, f64 start_s, f64 end_s) → BudgetInterval {
+    return BudgetInterval { valid = false, issue = issue, accepted_steps = 0, interval_start_s = start_s, interval_end_s = end_s, mass_storage_kg = 0.0, mass_boundary_stage0_kg = 0.0, mass_boundary_stage1_kg = 0.0, mass_source_stage0_kg = 0.0, mass_source_stage1_kg = 0.0, mass_defect_kg = 0.0, mass_absolute_boundary_stage0_kg = 0.0, mass_absolute_boundary_stage1_kg = 0.0, mass_absolute_boundary_flux_kg = 0.0, mass_normalization_floor_kg = 0.0, mass_normalized_abs_defect = 0.0, axial_momentum_storage_kg_m_s = 0.0, axial_momentum_boundary_stage0_kg_m_s = 0.0, axial_momentum_boundary_stage1_kg_m_s = 0.0, axial_momentum_source_stage0_kg_m_s = 0.0, axial_momentum_source_stage1_kg_m_s = 0.0, axial_momentum_defect_kg_m_s = 0.0, energy_storage_J = 0.0, energy_boundary_stage0_J = 0.0, energy_boundary_stage1_J = 0.0, energy_source_stage0_J = 0.0, energy_source_stage1_J = 0.0, energy_defect_J = 0.0, energy_absolute_boundary_stage0_J = 0.0, energy_absolute_boundary_stage1_J = 0.0, energy_absolute_boundary_flux_J = 0.0, energy_normalization_floor_J = 0.0, energy_normalized_abs_defect = 0.0 }
+}
+
+@ public
+fn normalize_residual(f64 volume_weighted_abs_rho_rhs, f64 volume_weighted_abs_axial_momentum_rhs, f64 volume_weighted_abs_energy_rhs, f64 normalized_total_volume, f64 tau_over_t0) → ResidualMeasure {
+    if not finite_f64(volume_weighted_abs_rho_rhs) or not finite_f64(volume_weighted_abs_axial_momentum_rhs) or not finite_f64(volume_weighted_abs_energy_rhs) or volume_weighted_abs_rho_rhs ≺ 0.0 or volume_weighted_abs_axial_momentum_rhs ≺ 0.0 or volume_weighted_abs_energy_rhs ≺ 0.0 then return ResidualMeasure { valid = false, issue = "q1d_report.invalid_residual_sum", normalized = 0.0 }
+    if not positive_finite(normalized_total_volume) then return ResidualMeasure { valid = false, issue = "q1d_report.invalid_residual_volume", normalized = 0.0 }
+    if not positive_finite(tau_over_t0) then return ResidualMeasure { valid = false, issue = "q1d_report.invalid_residual_flow_time", normalized = 0.0 }
+    let f64 component_sum ← volume_weighted_abs_rho_rhs + volume_weighted_abs_axial_momentum_rhs + volume_weighted_abs_energy_rhs
+    let f64 value ← tau_over_t0 * 0.25 * component_sum / normalized_total_volume
+    if not finite_f64(value) or value ≺ 0.0 then return ResidualMeasure { valid = false, issue = "q1d_report.nonfinite_normalized_residual", normalized = 0.0 }
+    return ResidualMeasure { valid = true, issue = "", normalized = value }
+}
+
+@ public
+fn ratio_of_residuals(f64 initial, f64 current) → ResidualRatio {
+    if not finite_f64(initial) or not finite_f64(current) or initial ≺ 0.0 or current ≺ 0.0 then return ResidualRatio { value = 0.0, status = "invalid_residual" }
+    if initial ≡ 0.0 {
+        if current ≡ 0.0 then return ResidualRatio { value = 0.0, status = "finite" }
+        return ResidualRatio { value = 0.0, status = "undefined_initial_residual" }
+    }
+    let f64 value ← current / initial
+    if not finite_f64(value) then return ResidualRatio { value = 0.0, status = "overflow" }
+    return ResidualRatio { value = value, status = "finite" }
+}
+
+@ public
+fn accepted_step_budget(list<f32> diagnostics, f32 accepted_dt_over_t0, list<f32> face_area_over_rt2, f64 mass_storage_scale_kg, f64 momentum_storage_scale_kg_m_s, f64 energy_scale_J) → AcceptedStepBudget {
+    if diagnostics.length() ≢ 14 then return invalid_step_budget("q1d_report.diagnostic_shape_mismatch")
+    if face_area_over_rt2.length() ≺ 2 then return invalid_step_budget("q1d_report.face_area_shape_mismatch")
+    let f64 dt ← accepted_dt_over_t0 ↦ f64
+    if not positive_finite(dt) or not positive_finite(mass_storage_scale_kg) or not positive_finite(momentum_storage_scale_kg_m_s) or not positive_finite(energy_scale_J) then return invalid_step_budget("q1d_report.invalid_budget_scale_or_dt")
+    let int right_face ← face_area_over_rt2.length() - 1
+    let f64 area_left ← face_area_over_rt2[0] ↦ f64
+    let f64 area_right ← face_area_over_rt2[right_face] ↦ f64
+    if not positive_finite(area_left) or not positive_finite(area_right) then return invalid_step_budget("q1d_report.invalid_boundary_area")
+    for range 0 ‥ 14 let index {
+        if not finite_f64(diagnostics[index] ↦ f64) then return invalid_step_budget("q1d_report.nonfinite_boundary_diagnostic")
+    }
+    let f64 half_dt ← 0.5 * dt
+    let f64 mass_left0 ← -((diagnostics[0] ↦ f64) * area_left)
+    let f64 mass_right0 ← (diagnostics[1] ↦ f64) * area_right
+    let f64 mass_left1 ← -((diagnostics[6] ↦ f64) * area_left)
+    let f64 mass_right1 ← (diagnostics[7] ↦ f64) * area_right
+    let f64 momentum_left0 ← -((diagnostics[2] ↦ f64) * area_left)
+    let f64 momentum_right0 ← (diagnostics[3] ↦ f64) * area_right
+    let f64 momentum_left1 ← -((diagnostics[8] ↦ f64) * area_left)
+    let f64 momentum_right1 ← (diagnostics[9] ↦ f64) * area_right
+    let f64 energy_left0 ← -((diagnostics[4] ↦ f64) * area_left)
+    let f64 energy_right0 ← (diagnostics[5] ↦ f64) * area_right
+    let f64 energy_left1 ← -((diagnostics[10] ↦ f64) * area_left)
+    let f64 energy_right1 ← (diagnostics[11] ↦ f64) * area_right
+    let f64 mass_boundary0 ← half_dt * (mass_left0 + mass_right0) * mass_storage_scale_kg
+    let f64 mass_boundary1 ← half_dt * (mass_left1 + mass_right1) * mass_storage_scale_kg
+    let f64 mass_abs0 ← half_dt * (mass_left0.abs() + mass_right0.abs()) * mass_storage_scale_kg
+    let f64 mass_abs1 ← half_dt * (mass_left1.abs() + mass_right1.abs()) * mass_storage_scale_kg
+    let f64 momentum_boundary0 ← half_dt * (momentum_left0 + momentum_right0) * momentum_storage_scale_kg_m_s
+    let f64 momentum_boundary1 ← half_dt * (momentum_left1 + momentum_right1) * momentum_storage_scale_kg_m_s
+    let f64 momentum_source0 ← half_dt * (diagnostics[12] ↦ f64) * momentum_storage_scale_kg_m_s
+    let f64 momentum_source1 ← half_dt * (diagnostics[13] ↦ f64) * momentum_storage_scale_kg_m_s
+    let f64 energy_boundary0 ← half_dt * (energy_left0 + energy_right0) * energy_scale_J
+    let f64 energy_boundary1 ← half_dt * (energy_left1 + energy_right1) * energy_scale_J
+    let f64 energy_abs0 ← half_dt * (energy_left0.abs() + energy_right0.abs()) * energy_scale_J
+    let f64 energy_abs1 ← half_dt * (energy_left1.abs() + energy_right1.abs()) * energy_scale_J
+    if not finite_f64(mass_boundary0) or not finite_f64(mass_boundary1) or not finite_f64(mass_abs0) or not finite_f64(mass_abs1) or not finite_f64(momentum_boundary0) or not finite_f64(momentum_boundary1) or not finite_f64(momentum_source0) or not finite_f64(momentum_source1) or not finite_f64(energy_boundary0) or not finite_f64(energy_boundary1) or not finite_f64(energy_abs0) or not finite_f64(energy_abs1) then return invalid_step_budget("q1d_report.nonfinite_step_budget")
+    return AcceptedStepBudget { valid = true, issue = "", mass_boundary_stage0_kg = mass_boundary0, mass_boundary_stage1_kg = mass_boundary1, mass_absolute_boundary_stage0_kg = mass_abs0, mass_absolute_boundary_stage1_kg = mass_abs1, momentum_boundary_stage0_kg_m_s = momentum_boundary0, momentum_boundary_stage1_kg_m_s = momentum_boundary1, momentum_source_stage0_kg_m_s = momentum_source0, momentum_source_stage1_kg_m_s = momentum_source1, energy_boundary_stage0_J = energy_boundary0, energy_boundary_stage1_J = energy_boundary1, energy_absolute_boundary_stage0_J = energy_abs0, energy_absolute_boundary_stage1_J = energy_abs1 }
+}
+
+@ public
+fn stock_totals(list<f32> rho, list<f32> momentum_x, list<f32> total_energy, list<f32> cell_volume_over_rt3, f64 mass_storage_scale_kg, f64 momentum_storage_scale_kg_m_s, f64 energy_scale_J) → StockTotals {
+    let int cells ← rho.length()
+    if cells ≡ 0 or momentum_x.length() ≢ cells or total_energy.length() ≢ cells or cell_volume_over_rt3.length() ≢ cells then return invalid_stock_totals("q1d_report.stock_shape_mismatch")
+    if not positive_finite(mass_storage_scale_kg) or not positive_finite(momentum_storage_scale_kg_m_s) or not positive_finite(energy_scale_J) then return invalid_stock_totals("q1d_report.invalid_stock_scale")
+    mut CompensatedSum mass_sum ← empty_compensated_sum()
+    mut CompensatedSum momentum_sum ← empty_compensated_sum()
+    mut CompensatedSum energy_sum ← empty_compensated_sum()
+    for range 0 ‥ cells let cell {
+        let f64 density ← rho[cell] ↦ f64
+        let f64 momentum ← momentum_x[cell] ↦ f64
+        let f64 energy ← total_energy[cell] ↦ f64
+        let f64 volume ← cell_volume_over_rt3[cell] ↦ f64
+        if not finite_f64(density) or not finite_f64(momentum) or not finite_f64(energy) or not positive_finite(volume) then return invalid_stock_totals("q1d_report.invalid_stock_state_or_volume")
+        mass_sum ← compensated_add(mass_sum, density * volume)
+        momentum_sum ← compensated_add(momentum_sum, momentum * volume)
+        energy_sum ← compensated_add(energy_sum, energy * volume)
+    }
+    let f64 mass ← compensated_value(mass_sum) * mass_storage_scale_kg
+    let f64 momentum ← compensated_value(momentum_sum) * momentum_storage_scale_kg_m_s
+    let f64 energy ← compensated_value(energy_sum) * energy_scale_J
+    if not finite_f64(mass) or not finite_f64(momentum) or not finite_f64(energy) then return invalid_stock_totals("q1d_report.nonfinite_stock_total")
+    return StockTotals { valid = true, issue = "", mass_kg = mass, axial_momentum_kg_m_s = momentum, total_energy_J = energy }
+}
+
+@ public
+fn interval_budget(list<f32> accepted_dt_over_t0, list<f32> boundary_diagnostics, list<f32> face_area_over_rt2, f64 time_scale_s, f64 mass_storage_scale_kg, f64 momentum_storage_scale_kg_m_s, f64 energy_scale_J, StockTotals start, StockTotals end, f64 interval_start_s, f64 interval_end_s, f64 mdot_choked_kg_s, f64 cp_T0_J_kg) → BudgetInterval {
+    if not start.valid or not end.valid then return invalid_budget_interval("q1d_report.invalid_interval_stock", interval_start_s, interval_end_s)
+    if not finite_f64(start.mass_kg) or not finite_f64(start.axial_momentum_kg_m_s) or not finite_f64(start.total_energy_J) or not finite_f64(end.mass_kg) or not finite_f64(end.axial_momentum_kg_m_s) or not finite_f64(end.total_energy_J) then return invalid_budget_interval("q1d_report.nonfinite_interval_stock", interval_start_s, interval_end_s)
+    if accepted_dt_over_t0.length() ≡ 0 or boundary_diagnostics.length() ≢ accepted_dt_over_t0.length() * 14 then return invalid_budget_interval("q1d_report.interval_diagnostic_shape_mismatch", interval_start_s, interval_end_s)
+    if face_area_over_rt2.length() ≺ 2 then return invalid_budget_interval("q1d_report.face_area_shape_mismatch", interval_start_s, interval_end_s)
+    if not positive_finite(time_scale_s) or not positive_finite(mass_storage_scale_kg) or not positive_finite(momentum_storage_scale_kg_m_s) or not positive_finite(energy_scale_J) or not finite_f64(interval_start_s) or not finite_f64(interval_end_s) or interval_end_s ≤ interval_start_s or not positive_finite(mdot_choked_kg_s) or not positive_finite(cp_T0_J_kg) then return invalid_budget_interval("q1d_report.invalid_interval_scale_or_time", interval_start_s, interval_end_s)
+    mut CompensatedSum mass_boundary0_sum ← empty_compensated_sum()
+    mut CompensatedSum mass_boundary1_sum ← empty_compensated_sum()
+    mut CompensatedSum mass_absolute0_sum ← empty_compensated_sum()
+    mut CompensatedSum mass_absolute1_sum ← empty_compensated_sum()
+    mut CompensatedSum momentum_boundary0_sum ← empty_compensated_sum()
+    mut CompensatedSum momentum_boundary1_sum ← empty_compensated_sum()
+    mut CompensatedSum momentum_source0_sum ← empty_compensated_sum()
+    mut CompensatedSum momentum_source1_sum ← empty_compensated_sum()
+    mut CompensatedSum energy_boundary0_sum ← empty_compensated_sum()
+    mut CompensatedSum energy_boundary1_sum ← empty_compensated_sum()
+    mut CompensatedSum energy_absolute0_sum ← empty_compensated_sum()
+    mut CompensatedSum energy_absolute1_sum ← empty_compensated_sum()
+    mut CompensatedSum accepted_duration_sum ← empty_compensated_sum()
+    for range 0 ‥ accepted_dt_over_t0.length() let step {
+        let f64 accepted_dt ← accepted_dt_over_t0[step] ↦ f64
+        if not positive_finite(accepted_dt) then return invalid_budget_interval("q1d_report.invalid_accepted_dt", interval_start_s, interval_end_s)
+        accepted_duration_sum ← compensated_add(accepted_duration_sum, accepted_dt * time_scale_s)
+        mut list<f32> step_diagnostics ← empty
+        let int offset ← step * 14
+        for range 0 ‥ 14 let slot {
+            step_diagnostics.append(boundary_diagnostics[offset + slot])
+        }
+        let AcceptedStepBudget budget ← accepted_step_budget(step_diagnostics, accepted_dt_over_t0[step], face_area_over_rt2, mass_storage_scale_kg, momentum_storage_scale_kg_m_s, energy_scale_J)
+        if not budget.valid then return invalid_budget_interval(budget.issue, interval_start_s, interval_end_s)
+        mass_boundary0_sum ← compensated_add(mass_boundary0_sum, budget.mass_boundary_stage0_kg)
+        mass_boundary1_sum ← compensated_add(mass_boundary1_sum, budget.mass_boundary_stage1_kg)
+        mass_absolute0_sum ← compensated_add(mass_absolute0_sum, budget.mass_absolute_boundary_stage0_kg)
+        mass_absolute1_sum ← compensated_add(mass_absolute1_sum, budget.mass_absolute_boundary_stage1_kg)
+        momentum_boundary0_sum ← compensated_add(momentum_boundary0_sum, budget.momentum_boundary_stage0_kg_m_s)
+        momentum_boundary1_sum ← compensated_add(momentum_boundary1_sum, budget.momentum_boundary_stage1_kg_m_s)
+        momentum_source0_sum ← compensated_add(momentum_source0_sum, budget.momentum_source_stage0_kg_m_s)
+        momentum_source1_sum ← compensated_add(momentum_source1_sum, budget.momentum_source_stage1_kg_m_s)
+        energy_boundary0_sum ← compensated_add(energy_boundary0_sum, budget.energy_boundary_stage0_J)
+        energy_boundary1_sum ← compensated_add(energy_boundary1_sum, budget.energy_boundary_stage1_J)
+        energy_absolute0_sum ← compensated_add(energy_absolute0_sum, budget.energy_absolute_boundary_stage0_J)
+        energy_absolute1_sum ← compensated_add(energy_absolute1_sum, budget.energy_absolute_boundary_stage1_J)
+    }
+    let f64 mass_boundary0 ← compensated_value(mass_boundary0_sum)
+    let f64 mass_boundary1 ← compensated_value(mass_boundary1_sum)
+    let f64 mass_absolute0 ← compensated_value(mass_absolute0_sum)
+    let f64 mass_absolute1 ← compensated_value(mass_absolute1_sum)
+    let f64 momentum_boundary0 ← compensated_value(momentum_boundary0_sum)
+    let f64 momentum_boundary1 ← compensated_value(momentum_boundary1_sum)
+    let f64 momentum_source0 ← compensated_value(momentum_source0_sum)
+    let f64 momentum_source1 ← compensated_value(momentum_source1_sum)
+    let f64 energy_boundary0 ← compensated_value(energy_boundary0_sum)
+    let f64 energy_boundary1 ← compensated_value(energy_boundary1_sum)
+    let f64 energy_absolute0 ← compensated_value(energy_absolute0_sum)
+    let f64 energy_absolute1 ← compensated_value(energy_absolute1_sum)
+    let f64 mass_storage ← end.mass_kg - start.mass_kg
+    let f64 momentum_storage ← end.axial_momentum_kg_m_s - start.axial_momentum_kg_m_s
+    let f64 energy_storage ← end.total_energy_J - start.total_energy_J
+    let f64 mass_defect ← mass_storage + mass_boundary0 + mass_boundary1
+    let f64 momentum_defect ← momentum_storage + momentum_boundary0 + momentum_boundary1 - momentum_source0 - momentum_source1
+    let f64 energy_defect ← energy_storage + energy_boundary0 + energy_boundary1
+    let f64 duration ← interval_end_s - interval_start_s
+    let f64 integrated_dt_seconds ← compensated_value(accepted_duration_sum)
+    let f64 duration_scale ← interval_start_s.abs() + interval_end_s.abs() + integrated_dt_seconds.abs()
+    let f64 accepted_step_count ← accepted_dt_over_t0.length() ↦ f64
+    let f64 duration_tolerance ← 4.0 * 2.220446049250313e-16 * (accepted_step_count + 1.0) * duration_scale
+    if not positive_finite(duration) or not finite_f64(integrated_dt_seconds) or not finite_f64(duration_tolerance) or (duration - integrated_dt_seconds).abs() ≻ duration_tolerance then return invalid_budget_interval("q1d_report.accepted_dt_clock_mismatch", interval_start_s, interval_end_s)
+    let f64 mass_floor ← 1e-12 * mdot_choked_kg_s * duration
+    let f64 energy_floor ← 1e-12 * mdot_choked_kg_s * cp_T0_J_kg * duration
+    let f64 mass_absolute ← mass_absolute0 + mass_absolute1
+    let f64 energy_absolute ← energy_absolute0 + energy_absolute1
+    mut f64 mass_denominator ← mass_absolute
+    if mass_floor ≻ mass_denominator {
+        mass_denominator ← mass_floor
+    }
+    mut f64 energy_denominator ← energy_absolute
+    if energy_floor ≻ energy_denominator {
+        energy_denominator ← energy_floor
+    }
+    if not finite_f64(mass_defect) or not finite_f64(momentum_defect) or not finite_f64(energy_defect) or not positive_finite(mass_denominator) or not positive_finite(energy_denominator) or not finite_f64(mass_absolute) or not finite_f64(energy_absolute) or not positive_finite(mass_floor) or not positive_finite(energy_floor) then return invalid_budget_interval("q1d_report.nonfinite_interval_budget", interval_start_s, interval_end_s)
+    let f64 mass_normalized ← mass_defect.abs() / mass_denominator
+    let f64 energy_normalized ← energy_defect.abs() / energy_denominator
+    if not finite_f64(mass_normalized) or not finite_f64(energy_normalized) then return invalid_budget_interval("q1d_report.nonfinite_normalized_budget", interval_start_s, interval_end_s)
+    return BudgetInterval { valid = true, issue = "", accepted_steps = accepted_dt_over_t0.length(), interval_start_s = interval_start_s, interval_end_s = interval_end_s, mass_storage_kg = mass_storage, mass_boundary_stage0_kg = mass_boundary0, mass_boundary_stage1_kg = mass_boundary1, mass_source_stage0_kg = 0.0, mass_source_stage1_kg = 0.0, mass_defect_kg = mass_defect, mass_absolute_boundary_stage0_kg = mass_absolute0, mass_absolute_boundary_stage1_kg = mass_absolute1, mass_absolute_boundary_flux_kg = mass_absolute, mass_normalization_floor_kg = mass_floor, mass_normalized_abs_defect = mass_normalized, axial_momentum_storage_kg_m_s = momentum_storage, axial_momentum_boundary_stage0_kg_m_s = momentum_boundary0, axial_momentum_boundary_stage1_kg_m_s = momentum_boundary1, axial_momentum_source_stage0_kg_m_s = momentum_source0, axial_momentum_source_stage1_kg_m_s = momentum_source1, axial_momentum_defect_kg_m_s = momentum_defect, energy_storage_J = energy_storage, energy_boundary_stage0_J = energy_boundary0, energy_boundary_stage1_J = energy_boundary1, energy_source_stage0_J = 0.0, energy_source_stage1_J = 0.0, energy_defect_J = energy_defect, energy_absolute_boundary_stage0_J = energy_absolute0, energy_absolute_boundary_stage1_J = energy_absolute1, energy_absolute_boundary_flux_J = energy_absolute, energy_normalization_floor_J = energy_floor, energy_normalized_abs_defect = energy_normalized }
+}
+
+fn maximum_f64(f64 left, f64 right) → f64 {
+    if left ≻ right then return left
+    return right
+}
+
+fn minimum_f64(f64 left, f64 right) → f64 {
+    if left ≺ right then return left
+    return right
+}
+
+fn interpolated_segment_value(list<f64> times, list<f64> values, int index, f64 target) → f64 {
+    let f64 span ← times[index + 1] - times[index]
+    let f64 fraction ← (target - times[index]) / span
+    return values[index] + fraction * (values[index + 1] - values[index])
+}
+
+fn weighted_mean(list<f64> times, list<f64> values, f64 start, f64 end) → f64 {
+    mut CompensatedSum integral ← empty_compensated_sum()
+    let int segments ← times.length() - 1
+    for range 0 ‥ segments let index {
+        let f64 left ← maximum_f64(start, times[index])
+        let f64 right ← minimum_f64(end, times[index + 1])
+        if right ≻ left {
+            let f64 left_value ← interpolated_segment_value(times, values, index, left)
+            let f64 right_value ← interpolated_segment_value(times, values, index, right)
+            integral ← compensated_add(integral, 0.5 * (left_value + right_value) * (right - left))
+        }
+    }
+    return compensated_value(integral) / (end - start)
+}
+
+fn unavailable_assessment(f64 ratio, string ratio_status) → SteadyAssessment {
+    return SteadyAssessment { assessed = false, passed = false, residual_ratio = ratio, ratio_status = ratio_status, mass_flow_relative_change = 0.0, thrust_relative_change = 0.0, window_start_over_t0 = 0.0, window_end_over_t0 = 0.0 }
+}
+
+@ public
+fn assess_convergence(list<f64> time_over_t0, list<f64> residual, list<f64> exit_mass_flow, list<f64> thrust, f64 tau_over_t0, f64 residual_initial, f64 mdot_choked_scale, f64 thrust_scale) → SteadyAssessment {
+    let int count ← time_over_t0.length()
+    if count ≺ 2 or residual.length() ≢ count or exit_mass_flow.length() ≢ count or thrust.length() ≢ count then return unavailable_assessment(0.0, "invalid_samples")
+    if not positive_finite(tau_over_t0) or not positive_finite(mdot_choked_scale) or not positive_finite(thrust_scale) then return unavailable_assessment(0.0, "invalid_parameters")
+    for range 0 ‥ count let index {
+        if not finite_f64(time_over_t0[index]) or time_over_t0[index] ≺ 0.0 or not finite_f64(residual[index]) or not finite_f64(exit_mass_flow[index]) or not finite_f64(thrust[index]) or residual[index] ≺ 0.0 then return unavailable_assessment(0.0, "invalid_samples")
+        if index ≻ 0 and time_over_t0[index] ≤ time_over_t0[index - 1] then return unavailable_assessment(0.0, "invalid_samples")
+    }
+    let ResidualRatio ratio ← ratio_of_residuals(residual_initial, residual[count - 1])
+    if ratio.status ≡ "invalid_residual" then return unavailable_assessment(ratio.value, ratio.status)
+    let f64 time ← time_over_t0[count - 1]
+    let f64 window ← 5.0 * tau_over_t0
+    let f64 endpoint ← 0.1 * tau_over_t0
+    if not positive_finite(window) or not positive_finite(endpoint) then return unavailable_assessment(ratio.value, "invalid_parameters")
+    if time ≺ window then return unavailable_assessment(ratio.value, ratio.status)
+    let f64 start ← time - window
+    let f64 first_end ← start + endpoint
+    let f64 last_start ← time - endpoint
+    if start ≺ time_over_t0[0] or first_end ≻ time or last_start ≺ time_over_t0[0] then return unavailable_assessment(ratio.value, ratio.status)
+    let f64 mass_first ← weighted_mean(time_over_t0, exit_mass_flow, start, first_end)
+    let f64 mass_last ← weighted_mean(time_over_t0, exit_mass_flow, last_start, time)
+    let f64 thrust_first ← weighted_mean(time_over_t0, thrust, start, first_end)
+    let f64 thrust_last ← weighted_mean(time_over_t0, thrust, last_start, time)
+    if not finite_f64(mass_first) or not finite_f64(mass_last) or not finite_f64(thrust_first) or not finite_f64(thrust_last) then return unavailable_assessment(ratio.value, "overflow")
+    let f64 mass_denominator ← maximum_f64(maximum_f64(mass_first.abs(), mass_last.abs()), 1e-12 * mdot_choked_scale)
+    let f64 thrust_denominator ← maximum_f64(maximum_f64(thrust_first.abs(), thrust_last.abs()), 1e-12 * thrust_scale)
+    let f64 mass_change ← (mass_last - mass_first).abs() / mass_denominator
+    let f64 thrust_change ← (thrust_last - thrust_first).abs() / thrust_denominator
+    if not finite_f64(mass_change) or not finite_f64(thrust_change) then return unavailable_assessment(ratio.value, "overflow")
+    let bool passed ← ratio.status ≡ "finite" and ratio.value ≤ 1e-4 and mass_change ≤ 1e-3 and thrust_change ≤ 1e-3
+    return SteadyAssessment { assessed = true, passed = passed, residual_ratio = ratio.value, ratio_status = ratio.status, mass_flow_relative_change = mass_change, thrust_relative_change = thrust_change, window_start_over_t0 = start, window_end_over_t0 = time }
+}

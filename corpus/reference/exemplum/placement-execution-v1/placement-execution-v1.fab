@@ -25,8 +25,6 @@ locale = "en"
 # See also: tensor, placement, gpu, spine
 # =============================================================================
 
-
-
 # D-SPINE-02 S4 — placement-execution-v1
 # Minimal exemplar proof: rank-1 f32 Materialized tensor.
 # All placement operations go through the placement contract.
@@ -39,9 +37,8 @@ locale = "en"
 #   → __faber_gpu_v1_readback (placement)
 #   → host asserts [2.0, 4.0, 6.0, 8.0]
 
-@ kernel
 @ public
-fn multiply_by_two(tf32[4] data) → tf32[4] {
+kernel multiply_by_two(tf32[4] data) → tf32[4] {
     return data * 2.0
 }
 

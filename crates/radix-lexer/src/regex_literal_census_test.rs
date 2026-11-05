@@ -40,7 +40,7 @@ const MIN_FILES_VISITED: usize = 500;
 fn no_existing_fab_file_lexes_an_inline_regex_literal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
-    for dir in ["corpus", "lib", "acceptance", "examples", "corpus-product"] {
+    for dir in ["corpus", "lib", "acceptance", "examples", "corpus/product"] {
         collect_fab_files(&root, &root.join(dir), &mut files);
     }
     assert!(

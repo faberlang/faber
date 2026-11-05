@@ -38,8 +38,6 @@ locale = "la"
 # See also: tensor, fractus, lista
 # =============================================================================
 
-
-
 # tensor — lifted math functions
 #
 # WHY: rule 15 lifts the built-in math functions over a tensor. Each element is

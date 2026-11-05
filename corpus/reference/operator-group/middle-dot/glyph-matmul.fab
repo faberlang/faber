@@ -27,8 +27,6 @@ locale = "en"
 # See also: matrix, vector, tensor
 # =============================================================================
 
-
-
 # matrix · matrix → matrix (inner dim contract)
 #
 # WHY: `·` dispatches by rank — rank-2 · rank-2 is matrix multiplication. The
