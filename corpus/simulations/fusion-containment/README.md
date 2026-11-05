@@ -73,6 +73,24 @@ but ~17× faster than the interpreted CPU device projected to the same
 workload — a native CPU fallback between the two, not a Numba competitor
 on this kernel-shaped loop.
 
+**Where the 7× goes, and the ceiling for proof-driven emission**
+(receipt `receipts/perf-2026-11-04/rust-route-decomposition/`). The
+runtime `Tensor` accessor costs 7.3 ns per element access, of which the
+per-access mutex is ~5.5 ns and the checking layer ~1.8 ns; the hot loop
+additionally spends 18 `exact` i128 round-trips and 3 defensive tensor
+clones per particle-step on facts the compiler can prove (the table is
+never written during the loop, its shape is literal, and its indices are
+clamped into range). A hand-patch of the generated artifact that ONLY
+hoists the table into a one-time flat copy with unchecked interpolation —
+outputs byte-identical at 256/4,096/1,048,576 — runs the same workload in
+**10.6 s (7.0× faster, Numba-serial parity)**. The compiler already owns
+both halves of realizing this generally: the `exact_int_range` interval
+prover (needs min/max-with-literal clamp facts) and the
+`TensorLoopAccess` borrow-hoisting machinery (needs its admission
+generalized to proven read-only tensors, including small pure callees).
+Checks belong exactly where the compiler is unsure; none of this moves a
+trap or changes a result.
+
 Two numerical footnotes. Total steps differ from Faber by 131 of
 394,946,100 (3×10⁻⁷ relative): Faber's default kernel tier contracts FMAs
 and Numba does not, so a handful of wall-boundary decisions fall one step
