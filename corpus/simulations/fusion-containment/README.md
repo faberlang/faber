@@ -110,6 +110,26 @@ self-checks against the 256-particle fixture numbers). These are same-host
 ratios under the measurement rules of `performance/README.md`; they are
 not a general language-performance score.
 
+## Reference baselines and harnesses (`reference/`)
+
+The sim tree carries its own Python-family reference under
+[`reference/`](reference/): `orbit_baseline.py` implements the same
+simulation process as `src/{magna,orbita}.fab` twice — a vectorized NumPy
+path (masked stepping over the alive population) and a Numba `@njit` path
+(one lane per particle, `prange`, a `--single` serial mode,
+`error_model='numpy'`) — in binary32 with the Faber kernel's operand order.
+`compare_baseline.py` states and checks the agreement tolerance against any
+Faber transcript (wall-class counts exact, per-sample steps within one,
+totals within 10⁻⁶ relative, positions 5×10⁻⁴ absolute at equal steps,
+energy drift 10⁻⁴ absolute; the documented FMA wall-boundary flips are
+reported, never gated away). `bench_routes.py` times the same workload
+across routes in fresh interleaved processes (warmup discarded, medians with
+p10/p90, environment recorded) and refuses to write its output inside the
+repository: run outcomes and timing tables are report material, never
+commits. The baseline agrees with the fixture transcript at 256 particles
+and with the Metal and rust routes at 1,048,576 inside that tolerance; the
+retained 2026-11-04 receipts above remain the historical record.
+
 ## Published equilibrium field probe
 
 [`src/campus_publicus.fab`](src/campus_publicus.fab) reads the vendored
@@ -214,18 +234,20 @@ needs compiler-tooling follow-up, not a Faber language change.
 
 ## Quick route smoke
 
-The small route package reads the existing `fixtures/magna-256.args` values
-and performs a deterministic four-lane device checksum. It is a cheap check of
-the reference, CPU, and Metal routes; the full 256-particle integration remains
-covered by the commands above. Run these from the repository root:
+The smoke package runs the checked 256-particle fixture workload
+(`fixtures/magna-256.args` = `256 1 0`) through the package's own solver
+modules over a manifest template base — `magna.fab`'s launch graph with the
+fixture operands in place of the CLI arguments — and pins the fixture
+transcript as the `+++ text stdout` oracle inside `smoke/src/main.fab`. It is
+the served `sim/fusion-containment` case of the full corpus suite and a cheap
+check of the reference, CPU, and Metal routes; all three print the same
+nine-line transcript byte-identically. Run these from the repository root:
 
 ```sh
 target/debug/faber run --device reference corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device metal corpus/simulations/fusion-containment/smoke
 ```
-
-All routes print `fusion fixture workload checksum 258.2`.
 
 ---
 
