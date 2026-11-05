@@ -1175,8 +1175,26 @@ impl Emitter<'_> {
             }
             _ => {}
         }
+        // An unhandled text-payload fault aborts with the payload itself, the
+        // runner's unhandled form; other payload classes keep the generic trap.
+        let unhandled = match err {
+            Some(Ty::Text) => {
+                let channel_name = channel.as_deref().unwrap_or_default();
+                self.support.need(Helper::Trap);
+                Some(format!(
+                    "faber_abort((const char *)({channel_name}).value);"
+                ))
+            }
+            _ => None,
+        };
         let has_channel = channel.is_some();
-        let text = self.invoke_channel(&prelude, call, value, channel.as_deref())?;
+        let text = self.invoke_channel(
+            &prelude,
+            call,
+            value,
+            channel.as_deref(),
+            unhandled.as_deref(),
+        )?;
         // A boolean result carries its own parentheses like every truth operand.
         let text = if value == Value::Truth && prelude.is_empty() && !has_channel {
             format!("({text})")
@@ -1324,6 +1342,7 @@ impl Emitter<'_> {
         call: String,
         value: Value,
         channel: Option<&str>,
+        unhandled: Option<&str>,
     ) -> Result<String, CodegenError> {
         if let Some(channel) = channel {
             let caller_has_channel = self
@@ -1337,6 +1356,8 @@ impl Emitter<'_> {
                 )
             } else if caller_has_channel {
                 format!("if ({channel}.set) {{ *faber_e = {channel}; goto faber_fail; }}")
+            } else if let Some(with_payload) = unhandled {
+                format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
                 format!("if ({channel}.set) faber_trap(\"unhandled error\");")
@@ -2023,7 +2044,14 @@ impl Emitter<'_> {
             }
             return self.float_binary(op, l, r);
         }
-        let wide = ty.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))));
+        // A word operand runs in the modular ring, whose reduction is the
+        // identity inside the exact window, so the helpers agree with the
+        // ether there — and the zero divisor traps as the modular failure the
+        // runner reports, not the checked numerus one.
+        let modular = |t: Option<radix_types::TypeId>| {
+            t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
+        };
+        let wide = modular(ty) || modular(left.ty) || modular(right.ty);
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod => {
