@@ -34,7 +34,10 @@
 //! files, create symlinks, and launch arbitrary tools, so the workspace is not a security sandbox.
 
 use super::fixture::{Fixture, stdin_stream};
-use super::{Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, ms, run_bounded, summary_status};
+use super::{
+    Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_library_shaped, judge_lower_pass, ms,
+    run_bounded, runner_lower_args, summary_status,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -999,7 +1002,29 @@ fn run_case(
     } else if stale_build_pin {
         judge_stale_build_pin(case, &output)
     } else {
-        judge_phase(case, "run", &output)
+        let (status, reason) = judge_phase(case, "run", &output);
+        // A library-shaped case has no entry function, so the built program traps at
+        // startup exactly as the runner refuses. Its standard is "it builds": the
+        // program checks and lowers to valid MIR, judged from `check --lower`, like
+        // the runner path's detour.
+        if status == "fail" && is_library_shaped(case, &output) {
+            let lower_args = runner_lower_args(case);
+            let mut lower = Command::new(faber);
+            lower.args(&lower_args).current_dir(&case.dir);
+            match run_bounded(&mut lower, Stdio::null(), case.timeout) {
+                Ok(lowered) => {
+                    let mut lower_argv = vec![faber.display().to_string()];
+                    lower_argv.extend(lower_args.iter().cloned());
+                    row["phase"] = json!("lower");
+                    row["lower_command"] = json!({"argv": lower_argv, "cwd": case.dir});
+                    row["lower_exit"] = json!(lowered.status.code());
+                    judge_lower_pass(&lowered)
+                }
+                Err(error) => ("fail", Some(error.describe("lower"))),
+            }
+        } else {
+            (status, reason)
+        }
     };
     row["status"] = json!(status);
     row["reason"] = json!(reason);

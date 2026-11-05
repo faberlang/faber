@@ -1,7 +1,7 @@
 //! Rejection tests: each construct outside the subset fails by name, and the
 //! test asserts the `issue`, `target` and `construct` facts, never message text.
 
-use crate::test_support::rejected;
+use crate::test_support::{emitted, rejected};
 
 #[test]
 fn integer_beyond_the_representation_cap() {
@@ -11,27 +11,33 @@ fn integer_beyond_the_representation_cap() {
     );
 }
 
+// A constant zero divisor is a run-time fault, not an emission refusal: the
+// runner runs the division and reports it (corpus/behavior/numerus-faults).
 #[test]
-fn integer_division_by_zero() {
-    assert_eq!(
-        rejected("main {\n    print 7 / 0\n}"),
-        "integer division by zero"
+fn integer_division_by_zero_reaches_the_runtime_helper() {
+    assert!(
+        emitted("main {\n    print 7 / 0\n}").contains("faber_div("),
+        "{}",
+        emitted("main {\n    print 7 / 0\n}")
     );
 }
 
 #[test]
-fn integer_remainder_by_zero() {
-    assert_eq!(
-        rejected("main {\n    print 7 % 0\n}"),
-        "integer remainder by zero"
+fn integer_remainder_by_zero_reaches_the_runtime_helper() {
+    assert!(
+        emitted("main {\n    print 7 % 0\n}").contains("faber_rem("),
+        "{}",
+        emitted("main {\n    print 7 % 0\n}")
     );
 }
 
 #[test]
-fn integer_division_by_zero_constant() {
-    assert_eq!(
-        rejected("main {\n    let int z ← 0\n    print 7 / z\n}"),
-        "integer division by zero"
+fn integer_division_by_zero_local_reaches_the_runtime_helper() {
+    let source = "main {\n    let int z ← 0\n    print 7 / z\n}";
+    assert!(
+        emitted(source).contains("faber_div("),
+        "{}",
+        emitted(source)
     );
 }
 

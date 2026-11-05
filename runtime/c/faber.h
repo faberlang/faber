@@ -307,7 +307,9 @@ static inline faber_i128 faber_mul_wide(faber_i128 a, faber_i128 b) {
 static inline faber_i128 faber_div_wide(faber_i128 a, faber_i128 b) {
     faber_i128 quotient;
     if (b == 0) {
-        faber_trap("numerus division failed");
+        /* A word division by zero is a modular failure, never the checked
+         * numerus one: the runner's single wrapping-divisor text. */
+        faber_trap("modulus division failed");
     }
     quotient = a / b;
     if (a % b != 0 && ((a < 0) != (b < 0))) {
