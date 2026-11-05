@@ -102,6 +102,7 @@ pub(super) fn register_reference_candidates(
                 origin: MirFunctionOrigin::InferredKernelEntry,
                 lane_domain_local: None,
                 refused_backends: MirRefusedBackends::default(),
+                width_refusal: None,
                 tier: KernelTier::Default,
             },
         );
@@ -284,6 +285,7 @@ fn materialize_proven_with_roots(
                 },
                 lane_domain_local: None,
                 refused_backends: MirRefusedBackends::default(),
+                width_refusal: None,
                 tier: KernelTier::Default,
             },
         );
@@ -742,6 +744,7 @@ impl MirLowerer<'_> {
                     },
                     lane_domain_local: parts.lane_domain_local,
                     refused_backends: MirRefusedBackends::default(),
+                    width_refusal: None,
                     tier: KernelTier::Default,
                 },
             );

@@ -4638,6 +4638,10 @@ help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặ
 message = "thao tác thiết bị {code} thất bại: {detail}"
 help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
 
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "hạt nhân `{kernel}` không được chấp nhận cho {target}: {detail}"
+help = "Độ rộng được nêu không có làn gốc trên đích đó; bản thân hạt nhân vẫn là Faber hợp lệ. Chạy nó trên thiết bị CPU bằng `--device cpu`, hoặc chọn thiết bị cpu trong manifest."
+
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "thao tác thiết bị {code} thất bại: {detail}"
 help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"

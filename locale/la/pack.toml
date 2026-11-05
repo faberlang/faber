@@ -5632,6 +5632,10 @@ help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterat
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
 
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "nucleus `{kernel}` pro {target} non adimitur: {detail}"
+help = "Latitudo nominata in eo destinativo viam naturalem non habet; nucleus ipse Faber legitimus manet. Curri eum in machina CPU cum `--device cpu`, aut cpu destinativum in libro manifesti elige."
+
 [diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."

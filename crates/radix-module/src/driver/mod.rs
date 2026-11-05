@@ -1018,12 +1018,16 @@ fn generate_output(
 /// Require an admitted semantic requirement row for every top-level or method kernel.
 ///
 /// Missing rows fail closed. Conditional extent requirements remain admitted
-/// here because only the launch boundary can evaluate runtime extents.
+/// here because only the launch boundary can evaluate runtime extents. A width
+/// refusal is rendered by name (`` `f64` value at bytes 32..41 ``) rather than
+/// as a bare debug dump, and the first width refusal's span becomes the error's
+/// span so downstream reporting can locate it; the refusal stays per target and
+/// never narrows the width.
 fn reject_kernel_target_requirements(
     analysis: &AnalyzedModule,
     target_name: &str,
     target: Target,
-) -> Result<(), codegen::CodegenError> {
+) -> Result<(), SpannedCodegenError> {
     // Kernel numerics are admitted only when the same typed-HIR snapshot
     // carries a positive per-target requirement row. Unsupported widths and
     // unproved stores stay closed here; conditional extent rows remain
@@ -1056,20 +1060,39 @@ fn reject_kernel_target_requirements(
                         DiagnosticArg::new("issue", "kernel_requirements_missing"),
                         DiagnosticArg::new("target", target_name),
                     ],
-                });
+                }
+                .into());
             };
             if !requirement.admitted {
-                return Err(codegen::CodegenError {
-                    message: format!(
-                        "kernel `{}` is not admitted for {target_name}: {:?}",
-                        analysis.interner.resolve(name),
-                        requirement.failures
-                    ),
+                use semantic::passes::kernel_requirements::KernelRequirementFailure;
+                let mut width_refusals = Vec::new();
+                let mut first_span = None;
+                for failure in &requirement.failures {
+                    if let KernelRequirementFailure::UnsupportedFloatWidth { span, width }
+                    | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } = failure
+                    {
+                        width_refusals
+                            .push(format!("`{}` value at bytes {}..{}", width.faber_marker(), span.start, span.end));
+                        first_span.get_or_insert(*span);
+                    }
+                }
+                let detail = if width_refusals.is_empty() {
+                    format!("{:?}", requirement.failures)
+                } else {
+                    format!("{} (no native lane for that width on this target)", width_refusals.join(", "))
+                };
+                let message = format!(
+                    "kernel `{}` is not admitted for {target_name}: {detail}",
+                    analysis.interner.resolve(name),
+                );
+                return Err(SpannedCodegenError {
+                    message,
                     args: vec![
                         DiagnosticArg::new("issue", "kernel_target_requirements_not_met"),
                         DiagnosticArg::new("target", target_name),
                         DiagnosticArg::new("kernel", analysis.interner.resolve(name)),
                     ],
+                    span: first_span,
                 });
             }
         }

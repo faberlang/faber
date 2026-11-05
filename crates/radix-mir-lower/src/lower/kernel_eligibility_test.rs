@@ -58,6 +58,7 @@ fn root_metadata() -> MirDeviceFunctionMetadataMap {
             origin: MirFunctionOrigin::Source,
             lane_domain_local: None,
             refused_backends: MirRefusedBackends::default(),
+            width_refusal: None,
             tier: KernelTier::Default,
         },
     )])
@@ -423,6 +424,7 @@ fn prepared_variant_is_removed_with_an_attributable_rejection() {
             origin: MirFunctionOrigin::InferredKernelHelper,
             lane_domain_local: None,
             refused_backends: MirRefusedBackends::default(),
+            width_refusal: None,
             tier: KernelTier::Default,
         },
     );
@@ -470,6 +472,7 @@ fn prepared_variant_removal_preserves_each_dependency_reason_without_duplicates(
                 origin: MirFunctionOrigin::InferredKernelHelper,
                 lane_domain_local: None,
                 refused_backends: MirRefusedBackends::default(),
+                width_refusal: None,
                 tier: KernelTier::Default,
             },
         );
