@@ -446,7 +446,7 @@ impl Emitter<'_> {
                 format!("({c_type})faber_list_{suffix}_slice(faber_a, {list}, {from}, {upper})")
             }
             Some(stride) => {
-                let at = format!("faber_r{}", self.temps);
+                // The r-temp number stays reserved so the names after it do not shift.
                 self.temps += 1;
                 let cursor = format!("faber_w{}", self.temps);
                 self.temps += 1;
