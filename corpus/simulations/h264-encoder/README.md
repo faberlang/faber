@@ -8,6 +8,14 @@ is not part of the open-source export. The installed Faber 1.17.0 release
 reported `rust available=yes`; the source-only build does not carry this target.
 No `--device metal` or `--device cuda` route is involved.
 
+The same encoding process also exists as a **serial host path**
+(`src/serial.fab`): the per-macroblock slice encoders run in macroblock order
+on the calling thread, through the conversation-free stages (`src/intra.fab`,
+`src/inter.fab`). Macroblock slices are independent, so the serial path's
+bitstream and reconstruction are byte-identical to the native conversation
+path at every worker count; the corpus suite exercises the serial path on the
+runner.
+
 ## Build and run
 
 From the repository root, use the released Faber binary:
@@ -32,22 +40,26 @@ frames (one I picture and one P picture). The `.264` and reconstruction files
 are the expected outputs for QP 28 and four workers. The encoder writes an
 encode-only timer to stdout; elapsed time and encode time are distinct.
 
-## Quick fixture smoke
+## Suite smoke
 
-The small `smoke/` package reads the checked-in YUV fixture and passes its first
-four luma bytes through a deterministic tensor checksum. This validates cheap
-reference and CPU-device routes without requiring the released Rust emitter;
-it is not a substitute for running the encoder shown above. Run from the
-repository root:
+The `smoke/` package is the suite case (`sim/h264-encoder`): a self-contained
+seconds-scale encode of the same clip. It generates the checked fixture's
+bytes in code — `src/clipgen.fab` is the Faber port of the acceptance fixture
+producer's `translation` kind (seed 20261030) — encodes them through the
+serial host path, and prints the full Annex-B stream (byte-identical to the
+checked `expected/translation-16x16-2.264`), the reconstruction length and
+byte sum, and the moving-block count. The oracle in `smoke/src/main.fab`
+derives from those checked artifacts, whose decoded pixels FFmpeg matched to
+the checked reconstruction (see PROVENANCE.md). Run from the repository root:
 
 ```sh
-target/debug/faber run --device reference corpus/simulations/h264-encoder/smoke
-target/debug/faber run --device cpu --threads 2 corpus/simulations/h264-encoder/smoke
+target/debug/faber run corpus/simulations/h264-encoder/smoke
+target/debug/faber corpus corpus-suites/full --target runner --case sim/h264-encoder
 ```
 
-Both routes print `h264 fixture luma checksum 1140.0`.
-
-The released Faber binary is needed for `--target rust`; the open-source build
+The runner route is the interpreter executing the serial path; it is not the
+native Rust build and its timing is not the encoder's compiled speed. The
+released Faber binary is needed for `--target rust`; the open-source build
 omits that backend. This workload is native CPU work, not a device workload. Its
 `workers` argument controls concurrent native conversation jobs; the resulting
 bitstream and reconstructed pixels are deterministic across supported worker
