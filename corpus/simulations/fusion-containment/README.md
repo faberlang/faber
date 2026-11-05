@@ -9,6 +9,71 @@ on the CPU worker device or the Metal GPU. This is one host's CPU or one GPU,
 not a multi-node/multi-GPU claim. The Latin source files and the existing Latin
 README remain below; `src/magna.fab` is the small same-source route example.
 
+## Performance versus optimized Python (2026-11-04)
+
+The kernel-cost fix and the head-to-head comparison below were measured on
+one host (Apple M5 Max, 6 P-cores + 12 E-cores, macOS, AC power) with a
+release build of this checkout; every run is a fresh process, competitors
+were interleaved, and the full distribution is in the retained receipt
+[`corpus/acceptance/fusion-containment/receipts/perf-2026-11-04/`](../../corpus/acceptance/fusion-containment/receipts/perf-2026-11-04/).
+The comparison answers one question: for the identical `magna.fab` workload
+(same field table, seeds, Boris rotation, wall rule, float32 arithmetic and
+output classes), how does Faber's execution compare with what a Python
+practitioner writes — vectorized NumPy, or Numba (`@njit`, float32,
+`prange`, IEEE semantics, `error_model='numpy'`)?
+
+**Kernel cost fix, output-identical.** `src/orbita.fab` computed each grid
+cell index with a linear search of up to 31 compared iterations per call,
+twice per particle-step, because kernels previously lacked the f32→i32
+floor conversion. The conversion is now lowered on every route, and the
+kernel uses it directly. Outputs are byte-identical on the 256-particle
+fixture (matching `fixtures/magna-256.expected`) and on 4,096- and
+1,048,576-particle runs; gains: **CPU device 1.80×**, **Metal 1.37×**
+(51.3 ms → 37.5 ms GPU time at 1,048,576 particles), reference 1.18×.
+
+**Head-to-head at 1,048,576 particles (≈394.9M particle-steps).** All
+competitors produce identical wall-class counts; see the receipt for every
+sample.
+
+| Competitor | Kernel time (best) | Process wall (best) |
+| --- | ---: | ---: |
+| Faber `--device metal` | **0.036 s** (GPU busy; 0.18 s device execution incl. transfers) | **0.27 s** |
+| Numba, 18 threads (full CPU) | 0.615 s | 1.98 s |
+| Numba, 8 threads | 1.289 s | 3.36 s |
+| Numba, 1 thread | 10.20 s | 20.9 s |
+| NumPy vectorized | 26.3 s | 51.8 s |
+| Faber `--device cpu`, 8 threads (4,096 particles) | 4.9–11.0 s | 5.0–11.0 s |
+
+Kernel-to-kernel, the Metal route is **17× faster than full-pool Numba,
+36× faster than 8-thread Numba, and 727× faster than vectorized NumPy**;
+end-to-end (process wall) it is 7.4×–195× ahead of the Python routes.
+The CPU device route is honestly slower than Numba at matched thread
+counts (≈1,000× at 8 threads): it is an interpreted MIR execution used
+for portability and verification, not the performance path; Metal is.
+A GPU-Python route (for example MLX) would also use the GPU but cannot
+express this algorithm's per-particle early exit without the same masked
+stepping the NumPy vector path uses, which measured 727× slower than the
+Faber Metal kernel here; no MLX comparison is claimed.
+
+Two numerical footnotes. Total steps differ from Faber by 131 of
+394,946,100 (3×10⁻⁷ relative): Faber's default kernel tier contracts FMAs
+and Numba does not, so a handful of wall-boundary decisions fall one step
+earlier or later; wall classes, energies and all compared observables are
+unaffected. At 1,048,576 particles exactly one seeded particle starts with
+zero velocity (a CRT coincidence of the three seed congruences), making its
+energy drift 0/0 = NaN; Faber's Metal max-reduction drops the NaN and
+NumPy's `nanmax`-equivalent reports 5.8×10⁻⁶ vs Faber's 5.9×10⁻⁶ — same
+order, FMA-level difference.
+
+Reproduce with
+`corpus/acceptance/fusion-containment/perf/run_headtohead.py` (Faber
+release binary plus the pinned Numba environment: numba 0.61.2, numpy
+2.2.6, llvmlite 0.44.0 under an ignored `target/` venv) and
+`corpus/acceptance/fusion-containment/perf/baseline_orbit.py` (also
+self-checks against the 256-particle fixture numbers). These are same-host
+ratios under the measurement rules of `performance/README.md`; they are
+not a general language-performance score.
+
 ## Published equilibrium field probe
 
 [`src/campus_publicus.fab`](src/campus_publicus.fab) reads the vendored
