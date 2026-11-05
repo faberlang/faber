@@ -3,6 +3,7 @@ category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
+grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
 +++ jsonl stdout
 {"id": 1, "ok": true}

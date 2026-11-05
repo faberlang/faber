@@ -3,6 +3,7 @@ category = "console"
 term = "line"
 kind = "case"
 locale = "en"
+grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
 +++ text stdin
 10
