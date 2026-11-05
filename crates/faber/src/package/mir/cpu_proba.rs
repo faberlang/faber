@@ -14,10 +14,9 @@
 //! and opens a new hook for every execution attempt because runner completion tears down
 //! the previous session.
 
-use super::registry::default_cpu_workers;
 use super::{
-    CpuDeviceShape, cpu_device_registry, lowered_declares_kernels, open_device_session,
-    session_dispatcher,
+    CpuDeviceShape, cpu_device_registry, default_cpu_workers, lowered_declares_kernels,
+    open_device_session, session_dispatcher,
 };
 use radix::module::diagnostics::Diagnostic;
 use radix::module::mir::LoweredMirUnit;

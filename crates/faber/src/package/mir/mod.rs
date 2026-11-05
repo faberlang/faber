@@ -26,15 +26,12 @@
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 /// Fresh CPU dispatch sessions and linked-MIR callbacks for package test consumers.
 pub mod cpu_proba;
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-pub(crate) mod registry;
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
-pub use registry::{
-    LazySystemRegistry, MetalSpan, RegistrySource, cpu_device_registry, system_device_registry,
-    system_device_registry_spanning,
-};
 #[cfg(feature = "runner")]
 mod manifest;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+mod registry_source;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub use registry_source::{LazySystemRegistry, RegistrySource};
 
 #[cfg(test)]
 #[path = "mir_test.rs"]
@@ -1611,6 +1608,29 @@ pub(crate) fn lowered_declares_kernels(lowered: &radix::module::mir::LoweredMirU
         .any(|function| function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute))
 }
 
+/// Construct a registry containing one CPU runtime over the process-wide lane engine.
+///
+/// `workers` is a total budget shared by all logical partitions. `None` uses half the available
+/// parallelism, at least one; conversion to platform `usize` saturates if needed. Construction
+/// registers the runtime but does not open a session or build an image. Automatic GPU admission
+/// does not consider this CPU class; use an explicit CPU selection.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub fn cpu_device_registry(
+    workers: Option<std::num::NonZeroU32>,
+) -> radix_device_core::registry::DeviceRegistry {
+    let workers = workers
+        .or_else(default_cpu_workers)
+        .map_or(std::num::NonZeroUsize::MIN, |workers| {
+            std::num::NonZeroUsize::try_from(workers).unwrap_or(std::num::NonZeroUsize::MAX)
+        });
+    let mut registry = radix_device_core::registry::DeviceRegistry::new();
+    registry.register(Box::new(radix_device_cpu::CpuRuntime::new(
+        super::device::CpuLaneEngine::shared(),
+        workers,
+    )));
+    registry
+}
+
 /// Try a CPU device session with one shared worker budget across logical partitions.
 ///
 /// This is device dispatch through CPU lane execution, not the sequential reference route.
@@ -1636,7 +1656,7 @@ pub fn run_package_on_cpu_device_session<H: radix_mir_runner::Host + ?Sized>(
     collect_stats: bool,
 ) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
     let cpu = CpuDeviceShape {
-        workers: cpu.workers.or_else(registry::default_cpu_workers),
+        workers: cpu.workers.or_else(default_cpu_workers),
         ..cpu
     };
     let mut registry = cpu_device_registry(cpu.workers);
@@ -1701,4 +1721,98 @@ impl Default for CpuDeviceShape {
             partitions: std::num::NonZeroU32::MIN,
         }
     }
+}
+
+/// Return half the available parallelism as a nonzero worker count, clamped to `u32`.
+/// A failed OS query falls back to one; this implementation always returns `Some`.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub(crate) fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    std::num::NonZeroU32::new(u32::try_from(cores / 2).unwrap_or(u32::MAX).max(1))
+}
+
+/// Construct the system GPU registry with unspanned Metal and one-partition CUDA policy.
+///
+/// Delegates to [`system_device_registry_spanning`]; no CPU runtime is registered. Metal discovery
+/// and opening can occur immediately on macOS. CUDA registration probes driver-library presence,
+/// deferring device discovery until admission. An empty registry is valid, not an error result:
+/// later explicit selection distinguishes an unavailable class from no healthy admitted device.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub fn system_device_registry() -> radix_device_core::registry::DeviceRegistry {
+    system_device_registry_spanning(MetalSpan::Unspanned, 1)
+}
+
+/// Memory/queue model to install when registering the first available Metal device.
+///
+/// This selects a runtime wrapper, not a partition count or an admission result. It has no Metal
+/// effect on non-macOS hosts; CPU and CUDA registration are independent.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetalSpan {
+    /// One ordinary Metal runtime without a spanning wrapper.
+    Unspanned,
+    /// One allocation owner and queue shared by all logical partitions.
+    Shared,
+    /// Separate stores and queues for transport tests on one physical GPU.
+    PrivateCopies,
+}
+
+/// Register available system GPU runtimes with the requested spanning policies.
+///
+/// CUDA is registered only when the driver library is present. `cuda_partitions > 1` requests a
+/// physical-device spanning wrapper; otherwise the plain runtime is installed. Wrapper-construction
+/// failure also installs the plain runtime, which refuses a later multi-partition request. This
+/// parameter selects the wrapper, not the count later requested at admission: callers must pass a
+/// matching shape when opening. Physical spanning uses the lowest healthy device ordinals with
+/// separate memory and fails closed at open if too few devices exist.
+///
+/// On macOS, attempts to open only the first discovered Metal device. `metal_span` chooses a plain,
+/// shared-owner, or private-copy runtime on that same device; it does not select multiple GPUs.
+/// Metal discovery/open/wrapper failures silently omit that runtime. No CPU class is installed.
+/// This helper returns no diagnostics and builds no package image; an empty result is valid.
+/// Driver probing/opening can touch system libraries and hardware before later session admission.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub fn system_device_registry_spanning(
+    metal_span: MetalSpan,
+    cuda_partitions: u32,
+) -> radix_device_core::registry::DeviceRegistry {
+    let mut registry = radix_device_core::registry::DeviceRegistry::new();
+    if radix_device_cuda::driver_library_present() {
+        registry.register(radix_device_cuda::system_runtime_for_partitions(
+            cuda_partitions,
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(info) = radix_device_metal::system_devices().into_iter().next()
+        && let Ok(driver) = radix_device_metal::SystemMetalDriver::open(info.registry_id)
+    {
+        if metal_span == MetalSpan::PrivateCopies {
+            let registry_id = info.registry_id;
+            let mut first = Some(driver);
+            let factory: radix_device_core::span::ChildFactory = Box::new(move || {
+                let driver = match first.take() {
+                    Some(driver) => driver,
+                    None => radix_device_metal::SystemMetalDriver::open(registry_id).map_err(
+                        |error| {
+                            radix_device_core::HostError::invalid_args(format!(
+                                "a Metal partition driver did not open: {error:?}"
+                            ))
+                        },
+                    )?,
+                };
+                Ok(Box::new(radix_device_metal::MetalRuntime::new(driver))
+                    as Box<dyn radix_device_core::runtime::DeviceRuntime>)
+            });
+            if let Ok(spanning) = radix_device_core::span::SpanningRuntime::new(factory) {
+                registry.register(Box::new(spanning));
+            }
+        } else if metal_span == MetalSpan::Shared {
+            registry.register(Box::new(radix_device_core::span::SpanningRuntime::shared(
+                Box::new(radix_device_metal::MetalRuntime::new(driver)),
+            )));
+        } else {
+            registry.register(Box::new(radix_device_metal::MetalRuntime::new(driver)));
+        }
+    }
+    registry
 }
