@@ -15,10 +15,14 @@
 # The 13 device/cluster PKG001 issue rows now have message and help translations
 # in each of the six reader packs.
 #
+# 2026-11-04: +2 each (ar, vi, zh-Hans, zh-Hant) for the new
+# SEM001.test_section_module_private row (message + help) added with
+# `+++ faber test` sections; hi and th-TH translate it in the same change.
+
 [budget]
-ar = 813
+ar = 815
 hi = 879
 "th-TH" = 879
-vi = 739
-"zh-Hans" = 885
-"zh-Hant" = 885
+vi = 741
+"zh-Hans" = 887
+"zh-Hant" = 887

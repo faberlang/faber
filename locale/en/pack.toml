@@ -1479,6 +1479,9 @@ help = "declare the variable before use{?suggestion|; did you mean |?}"
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "unknown identifier"
 help = "declare or import the name before use{?suggestion|; did you mean |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "`{name}` is module-private in the program section this test section belongs to"
+help = "a `+++ faber test` section sees only `@ public` items of its program section; mark the declaration `@ public` or reach it through a public wrapper"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "unknown identifier"

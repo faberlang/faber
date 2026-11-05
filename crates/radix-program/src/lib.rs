@@ -106,6 +106,7 @@ pub mod rust_target;
 /// Bounded source discovery, frontmatter peeling, reader selection, and parsing.
 pub mod source_files;
 /// Include/exclude path matching for selecting package test-source roots.
+pub mod test_sections;
 pub mod test_source_filter;
 #[cfg(test)]
 /// Package fixtures and analysis seams shared by this crate's focused tests.

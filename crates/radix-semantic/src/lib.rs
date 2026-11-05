@@ -499,6 +499,14 @@ pub struct PassConfig {
     /// for the later legality and device-requirement analyses.
     pub deny_kernel_tiers: bool,
 
+    /// Sibling import specifier of a test-section unit's implicit self-import.
+    ///
+    /// Set only for the synthesized `+++ faber test` unit of a file that also has
+    /// a program section. Names that fail ordinary resolution are checked against
+    /// the program module's declarations under this key, so reaching for a
+    /// module-private item reports the named `test_section_module_private` issue
+    /// instead of a bare unknown name. `None` for every other unit.
+    pub self_test_import: Option<String>,
     /// Admit proven local device helpers to independence, legality, and
     /// requirement checks. Independence and requirements use a temporary
     /// kernel-marked proof view; legality receives the eligible identity set.
@@ -547,6 +555,7 @@ impl PassConfig {
             fold_literal_floats: true,
             deny_kernel_tiers: false,
             infer_kernel_helpers: false,
+        self_test_import: None,
         }
     }
 
@@ -692,6 +701,9 @@ pub fn analyze_with_cli(
     resolver.set_namespace_exports_from_strings(&config.namespace_exports, interner);
     resolver.set_namespace_seams_from_strings(&config.namespace_seams, interner);
     resolver.set_namespace_declarations_from_strings(&config.namespace_declarations, interner);
+    if let Some(specifier) = config.self_test_import.as_deref() {
+        resolver.set_self_test_import(specifier, interner);
+    }
 
     // Establish the AST-level symbol graph before any pass tries to bind names.
     if let Err(e) = passes::collect::collect(program, &mut resolver, &mut types) {

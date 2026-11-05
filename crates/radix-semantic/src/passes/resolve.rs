@@ -3073,6 +3073,15 @@ fn undefined_identifier_error(
             .with_arg("spelling", spelling.to_owned());
     }
 
+    // A test section's unresolved name may be a private member of its own
+    // program section: name that, so the error does not read as a missing
+    // test helper. Tests see only `@ public` items.
+    if let Some(issue) = resolver.self_test_rejection_issue(ident.name) {
+        return SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+            .with_arg("issue", issue)
+            .with_arg("name", spelling.to_owned());
+    }
+
     let mut error = SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
         .with_arg("issue", ISSUE_UNKNOWN_IDENTIFIER);
 

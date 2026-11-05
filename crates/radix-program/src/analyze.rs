@@ -55,7 +55,7 @@ use radix_module::driver::{
     PackageKernelTemplateAdmissions, ProviderUnit, ProviderUnitView, Session,
     analyze_source_with_kernel_template_admissions,
 };
-use radix_module::lexer::Interner;
+use radix_module::lexer::{Interner, Span};
 use radix_module::program::{provider_unit_for_peeled_target, provider_unit_for_target};
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 use radix_module::syntax::{ImportDecl, ImportKind, StmtKind};
@@ -75,7 +75,11 @@ use crate::library::{
 use crate::manifest::read_manifest;
 use crate::modules::module_segments_for_file;
 use crate::paths::normalize_path;
-use crate::source_files::{is_proba_source_path, load_package_source, package_source_files};
+use crate::source_files::{
+    is_proba_source_path, load_package_source, load_package_test_section, package_source_files,
+    LoadedPackageSource,
+};
+use crate::test_sections::{self_import_path, self_import_source_line, test_section_unit_path};
 use crate::test_source_filter::TestSourceFilter;
 use crate::{LibraryImportBinding, PackageFile};
 use radix_module::program::{program_declaration_surface, program_export_surface};
@@ -525,18 +529,24 @@ pub fn analyze_package_for_tests(
     analyze_package_spec(&config, spec, &library_resolver, true, proba_filter, seams)
 }
 
-/// Restrict discovery for a named `.proba` input, retaining existing excludes.
+/// Restrict discovery for a named test input, retaining existing excludes.
 ///
-/// Non-test inputs return `None`, leaving the caller's filter unchanged. Patterns
-/// are relative to a directory source root, or the entry's parent otherwise. The
-/// explicit file is a loader seed regardless of these patterns; the generated
-/// filter restricts additional discovered tests, not that seed.
+/// A named `.proba` restricts in every mode. A named `.fab` restricts only when
+/// its package is not manifest-backed: a standalone file is its own run, while a
+/// file under a manifest keeps the package-wide discovery `faber test` serves
+/// there. Other inputs return `None`, leaving the caller's filter unchanged.
+/// Patterns are relative to a directory source root, or the entry's parent
+/// otherwise. The explicit file is a loader seed regardless of these patterns;
+/// the generated filter restricts additional discovered tests, not that seed.
 fn explicit_proba_path_filter(
     spec: &PackageSpec,
     input: &Path,
     existing: Option<&TestSourceFilter>,
 ) -> Option<TestSourceFilter> {
-    if !is_proba_source_path(input) {
+    let named_standalone_fab = !spec.manifest_backed
+        && input.is_file()
+        && input.extension().and_then(|extension| extension.to_str()) == Some("fab");
+    if !is_proba_source_path(input) && !named_standalone_fab {
         return None;
     }
     let source_root = if spec.source_root.is_dir() {
@@ -880,6 +890,20 @@ fn analyze_package_spec_with_deadline(
                     namespace_seams,
                     namespace_declarations,
                     default_import_names: file.default_import_names.clone(),
+                    // A test-section unit self-imports its program section's public
+                    // items under the sibling specifier; only units with a program
+                    // section beside the tests get the implicit import.
+                    self_test_import: (crate::test_sections::is_test_section_unit_path(
+                        &file.path,
+                    ))
+                    .then(|| {
+                        crate::test_sections::program_path_of_test_unit(&file.path)
+                            .filter(|program_path| files_by_path.contains_key(program_path))
+                            .and_then(|program_path| {
+                                crate::test_sections::self_import_path(&program_path)
+                            })
+                    })
+                    .flatten(),
                 },
             },
             &kernel_template_admissions,
@@ -1331,11 +1355,12 @@ fn program_roots(
     nodes.keys().cloned().collect()
 }
 
-/// A `.proba` path is a root even with no test functions; ordinary modules are
-/// roots only when a top-level HIR function carries test metadata. This does not
-/// select individual cases or interpret ignored/focused test annotations.
+/// A `.proba` path or a synthesized test-section unit is a root even with no test
+/// functions; ordinary modules are roots only when a top-level HIR function
+/// carries test metadata. This does not select individual cases or interpret
+/// ignored/focused test annotations.
 fn node_is_test_root(node: &AnalyzedProgramNode) -> bool {
-    if is_proba_source_path(&node.path) {
+    if is_proba_source_path(&node.path) || crate::test_sections::is_test_section_unit_path(&node.path) {
         return true;
     }
     node.analysis.hir.items.iter().any(|item| {
@@ -1549,8 +1574,18 @@ fn load_package_with_session(
         let proba_only_seed =
             include_proba && proba_filter.is_some_and(|filter| !filter.is_empty());
         if proba_only_seed {
+            // Seed selected test roots only: `.proba` files, and `.fab` files the
+            // filter names (their `+++ faber test` sections are test roots too).
+            // Product modules still enter through imports.
+            let fab_test_allowed = |path: &Path| -> bool {
+                path.extension().and_then(|extension| extension.to_str()) == Some("fab")
+                    && proba_filter
+                        .is_some_and(|filter| filter.allows_path(&source_root_for_filter, path))
+            };
             all.into_iter()
-                .filter(|path| is_proba_source_path(path) && proba_allowed(path))
+                .filter(|path| {
+                    (is_proba_source_path(path) && proba_allowed(path)) || fab_test_allowed(path)
+                })
                 .collect::<Vec<_>>()
         } else {
             all.into_iter()
@@ -1586,6 +1621,22 @@ fn load_package_with_session(
     let mut files = Vec::new();
     let mut file_import_targets = Vec::new();
     let mut diagnostics = Vec::new();
+    // Synthesized `+++ faber test` units wait here for their queue turn; their
+    // import statements resolve like any file's, beside the real file.
+    let mut synthetic_test_units: BTreeMap<PathBuf, (LoadedPackageSource, Vec<String>)> =
+        BTreeMap::new();
+    // Every path some import resolved to, with its first import edge. A test-only
+    // file in this map is an attempted import of a file with no importable program.
+    let mut imported_targets: BTreeMap<PathBuf, (PathBuf, Span)> = BTreeMap::new();
+    let fab_test_section_allowed = |path: &Path| -> bool {
+        include_proba
+            && match proba_filter {
+                Some(filter) if !filter.is_empty() => {
+                    filter.allows_path(&source_root_for_filter, path)
+                }
+                _ => true,
+            }
+    };
 
     while let Some(path) = queue.pop_front() {
         // Queue and side-table deduplication use lexical keys, despite the
@@ -1596,14 +1647,78 @@ fn load_package_with_session(
             continue;
         }
 
-        let Some(loaded) = load_package_source(
-            &canonical,
-            compiler_manifest.as_ref(),
-            &session.config,
-            seams.locale_loader,
-            &mut diagnostics,
-        ) else {
-            continue;
+        let (loaded, synthetic_segments) = if let Some((unit, segments)) =
+            synthetic_test_units.remove(&canonical)
+        {
+            (unit, Some(segments))
+        } else {
+            let Some(loaded) = load_package_source(
+                &canonical,
+                compiler_manifest.as_ref(),
+                &session.config,
+                seams.locale_loader,
+                &mut diagnostics,
+            ) else {
+                continue;
+            };
+            // A real file may carry a `+++ faber test` section. Test mode exposes
+            // it as a synthesized unit; import of a test-only file is refused;
+            // build-mode discovery skips test-only files entirely.
+            let split = radix_module::driver::split_frontmatter(&loaded.raw_source).ok();
+            let test_only = split.as_ref().is_some_and(|split| split.is_test_only());
+            if split.as_ref().is_some_and(|split| split.test.is_some())
+                && fab_test_section_allowed(&canonical)
+            {
+                // The implicit self-import: the sibling selective import of the
+                // program section's public top-level names, rendered in this
+                // file's reader spellings and appended to the test source so the
+                // tests see exactly what a separate file would see. Sugar, not
+                // extra access: non-public names are not in the line.
+                let self_import_line = (!test_only)
+                    .then(|| self_import_path(&canonical))
+                    .flatten()
+                    .and_then(|specifier| {
+                        let exported = program_export_surface(&loaded.program, &loaded.interner)
+                            .into_iter()
+                            .filter(|(_, tier)| *tier == VisibilityTier::Publica)
+                            .map(|(name, _)| name)
+                            .collect::<Vec<_>>();
+                        self_import_source_line(&specifier, &exported, loaded.locale_pack.as_ref())
+                    });
+                let unit_path = test_section_unit_path(&canonical);
+                if let Some(unit) = load_package_test_section(
+                    &unit_path,
+                    &canonical,
+                    &loaded.raw_source,
+                    self_import_line.as_deref(),
+                    compiler_manifest.as_ref(),
+                    &session.config,
+                    seams.locale_loader,
+                    &mut diagnostics,
+                ) {
+                    let segments = test_section_module_segments(
+                        &spec.source_root,
+                        &canonical,
+                        loaded.frontmatter.as_ref(),
+                    );
+                    synthetic_test_units.insert(unit_path.clone(), (unit, segments));
+                    queue.push_back(unit_path);
+                }
+            }
+            if test_only {
+                if let Some((importer, span)) = imported_targets.get(&canonical) {
+                    diagnostics.push(
+                        test_only_import_forbidden_diagnostic(&canonical, importer, *span),
+                    );
+                } else if canonical == spec.entry && !include_proba {
+                    // Non-test mode naming a test-only entry: no program to build or run.
+                    diagnostics.push(test_only_entry_diagnostic(&canonical));
+                }
+                // Otherwise a discovered test-only file contributes no program unit:
+                // `faber build` skips it, and test mode already synthesized its unit.
+                continue;
+            }
+            (loaded, None)
         };
 
         let mut import_targets = Vec::new();
@@ -1617,7 +1732,11 @@ fn load_package_with_session(
             let import_path = loaded.interner.resolve(decl.path);
             match resolve_import(spec, library_resolver, &canonical, import_path) {
                 ImportResolution::Local(target) => {
-                    import_targets.push((index, ImportTarget::Local(normalize_path(&target))));
+                    let target = normalize_path(&target);
+                    imported_targets
+                        .entry(target.clone())
+                        .or_insert((canonical.clone(), decl.span));
+                    import_targets.push((index, ImportTarget::Local(target.clone())));
                     // Test sources may import product `.fab` modules; never the reverse.
                     if is_proba_source_path(&target) {
                         diagnostics.push(
@@ -1646,11 +1765,9 @@ fn load_package_with_session(
         }
 
         files.push(PackageFile {
-            module_segments: module_segments_for_file(
-                &spec.source_root,
-                &canonical,
-                loaded.frontmatter.as_ref(),
-            ),
+            module_segments: synthetic_segments.unwrap_or_else(|| {
+                module_segments_for_file(&spec.source_root, &canonical, loaded.frontmatter.as_ref())
+            }),
             path: canonical,
             raw_source: loaded.raw_source,
             source: loaded.body,
@@ -1703,6 +1820,55 @@ fn load_package_with_session(
         }
         Ok(files)
     }
+}
+
+/// Named refusal for importing a file whose only Faber section is a test.
+///
+/// A test-only `.fab` declares no importable program; importing it is an error
+/// even in test mode, matching the `.proba` rule it replaces.
+fn test_only_import_forbidden_diagnostic(
+    target: &std::path::Path,
+    importer: &std::path::Path,
+    span: Span,
+) -> Diagnostic {
+    crate::package_diagnostic_error(
+        "a test-only file (its first section is `+++ faber test`) cannot be imported; move shared helpers to a module with a program section",
+    )
+    .with_file(importer.display().to_string())
+    .with_span(span)
+    .with_arg("issue", "test_only_import_forbidden")
+    .with_arg("import", target.display().to_string())
+    .with_arg("remediation", "move_shared_helpers_to_program_module")
+}
+
+/// Named refusal for a non-test run of a test-only entry file.
+fn test_only_entry_diagnostic(path: &std::path::Path) -> Diagnostic {
+    crate::package_diagnostic_error(
+        "this file holds only a `+++ faber test` section; there is no program to build or run",
+    )
+    .with_file(path.display().to_string())
+    .with_arg("issue", "test_only_source")
+    .with_arg("remediation", "use_faber_test")
+}
+
+/// Module segments for a file's synthesized test-section unit: the file's own
+/// segments with `_test` appended to the last, keeping the unit's [`ModuleId`]
+/// distinct from the program's the way `stem.proba` becomes `stem_proba`.
+fn test_section_module_segments(
+    source_root: &std::path::Path,
+    file: &std::path::Path,
+    frontmatter: Option<&radix_module::driver::FileFrontmatter>,
+) -> Vec<String> {
+    let mut segments = module_segments_for_file(source_root, file, frontmatter);
+    let stem = file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "main".to_owned());
+    match segments.last_mut() {
+        Some(last) => *last = format!("{last}_test"),
+        None => segments.push(format!("{stem}_test")),
+    }
+    segments
 }
 
 /// Resolved import target retained alongside its source statement index.

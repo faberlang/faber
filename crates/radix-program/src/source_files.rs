@@ -336,20 +336,132 @@ pub fn load_package_source(
         }
     };
     // Section warnings carry physical lines, so they go in before the body-relative adjustment range.
-    diagnostics.extend(section_warning_diagnostics(&display_name, &peeled.warnings));
+    diagnostics.extend(section_warning_diagnostics(
+        &path.display().to_string(),
+        &peeled.warnings,
+    ));
+    let radix_module::driver::PeeledSource {
+        body,
+        frontmatter,
+        body_byte_offset,
+        ..
+    } = peeled;
+    let body = body.to_owned();
+    load_peeled_body(
+        path,
+        path,
+        raw_source,
+        frontmatter,
+        body,
+        body_byte_offset,
+        manifest,
+        config,
+        locale_loader,
+        diagnostics,
+    )
+}
+
+/// Load and parse the `+++ faber test` section of an already-read source file.
+///
+/// The test section is compiled only by `faber test`; this loader gives it the
+/// same frontmatter, manifest, and reader-locale treatment as the program
+/// section of the same file, so tests use the file's locale. Diagnostic line
+/// numbers are shifted by the test section's byte offset, so a diagnostic
+/// inside the tests points at the physical line of the original file while its
+/// file label is the caller's (`path` names the synthesized test unit).
+/// Byte spans remain body-relative, as for program loads.
+///
+/// # Errors
+///
+/// Appends diagnostics and returns `None` under the same conditions as
+/// [`load_package_source`], evaluated against the test section's text.
+pub fn load_package_test_section(
+    path: &Path,
+    locale_probe_path: &Path,
+    raw_source: &str,
+    appended_source: Option<&str>,
+    manifest: Option<&FaberManifest>,
+    config: &Config,
+    locale_loader: LocaleLoader,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<LoadedPackageSource> {
+    let display_name = path.display().to_string();
+    let peeled = match peel_raw_source(&display_name, raw_source) {
+        Ok(peeled) => peeled,
+        Err(error) => {
+            diagnostics.push(source_load_diagnostic(&display_name, &error));
+            return None;
+        }
+    };
+    let radix_module::driver::PeeledSource {
+        test,
+        frontmatter,
+        warnings,
+        ..
+    } = peeled;
+    // Section warnings carry physical lines, so they go in before any body-relative adjustment.
+    diagnostics.extend(section_warning_diagnostics(&display_name, &warnings));
+    let test = test?;
+    // Loader-synthesized statements (the implicit self-import) are appended after
+    // the authored test source: authored diagnostic lines keep pointing at their
+    // physical lines, and a diagnostic on the synthesized statement itself lands
+    // just past the section's last authored line.
+    let mut body = test.content.to_owned();
+    if let Some(appended) = appended_source
+        && !appended.is_empty()
+    {
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push('\n');
+        body.push_str(appended);
+        body.push('\n');
+    }
+    load_peeled_body(
+        path,
+        locale_probe_path,
+        raw_source.to_owned(),
+        frontmatter,
+        body,
+        test.byte_offset,
+        manifest,
+        config,
+        locale_loader,
+        diagnostics,
+    )
+}
+
+/// Shared body of the program and test-section loaders: validate, lex, parse.
+///
+/// `body` is the already-selected source text (program or test section) and
+/// `body_byte_offset` its start in `raw_source`. Section warnings are the
+/// caller's: the program loader emits them before this call.
+fn load_peeled_body(
+    path: &Path,
+    locale_probe_path: &Path,
+    raw_source: String,
+    frontmatter: Option<FileFrontmatter>,
+    body: String,
+    body_byte_offset: u32,
+    manifest: Option<&FaberManifest>,
+    config: &Config,
+    locale_loader: LocaleLoader,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<LoadedPackageSource> {
+    let display_name = path.display().to_string();
     if let Some(manifest) = manifest
         && let Some(diagnostic) =
-            validate_frontmatter_against_manifest(path, peeled.frontmatter.as_ref(), manifest)
+            validate_frontmatter_against_manifest(path, frontmatter.as_ref(), manifest)
     {
         diagnostics.push(diagnostic);
         return None;
     }
 
     let locale_pack = resolve_locale_pack(
-        path,
+        locale_probe_path,
         config,
         locale_loader,
-        peeled.frontmatter.as_ref(),
+        frontmatter.as_ref(),
         diagnostics,
     )
     .ok()?;
@@ -357,16 +469,7 @@ pub fn load_package_source(
     // source frontmatter; the product default is not a declaration.
     let locale_declared = config.locale_pack_explicit
         || manifest.is_some_and(|manifest| manifest.locale.locale.is_some())
-        || peeled
-            .frontmatter
-            .as_ref()
-            .and_then(FileFrontmatter::locale_result)
-            .is_some();
-    let body_byte_offset = peeled.body_byte_offset;
-    let radix_module::driver::PeeledSource {
-        body, frontmatter, ..
-    } = peeled;
-    let body = body.to_owned();
+        || frontmatter.as_ref().and_then(FileFrontmatter::locale_result).is_some();
     // Keep earlier files' diagnostics untouched when translating body-relative
     // lines back to physical lines, including an inserted wrong-locale note.
     let source_diagnostic_start = diagnostics.len();
