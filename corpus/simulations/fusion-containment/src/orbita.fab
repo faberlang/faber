@@ -1,13 +1,13 @@
 +++
 locale = "la"
 +++
-# Quaestio finita cellae: conversione fracti ad integrum non eget.
+# Cell index by direct f32→i32 floor conversion. The old form walked a
+# linear search (up to 31 compared iterations per call) because kernels
+# lacked the conversion; kernels lower it on every route now. q arrives
+# clamped to [0, 32], so floor(q) ≤ 32 and the clamp keeps the old
+# cella(q) = min(floor(q), 31) result exactly; the fallback is unreachable.
 nucleum cella(f32 q) → i32 {
-    varia i32 i ← 0
-    dum i ≺ 31 et ((i + 1) ↦ f32) ≤ q {
-        i ← i + 1
-    }
-    redde i.maximus(0).minimus(31)
+    redde (q ↦ i32 via Floor ⊥ 0).maximus(0).minimus(31)
 }
 
 nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32 u, f32 w) → f32 {
@@ -67,8 +67,8 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             sit f32 r ← (x * x + y * y).radix()
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
-            sit i32 i ← cella(qr)
-            sit i32 j ← cella(qz)
+            sit i32 i ← (qr ↦ i32 via Floor ⊥ 0).maximus(0).minimus(31)
+            sit i32 j ← (qz ↦ i32 via Floor ⊥ 0).maximus(0).minimus(31)
             sit f32 u ← qr - (i ↦ f32)
             sit f32 w ← qz - (j ↦ f32)
             sit f32 br ← interpola(tabula, i, j, 0, u, w)
