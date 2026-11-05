@@ -4463,8 +4463,11 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(place)?;
             self.builder.def_var(variable, value);
         }
-        if destination.is_some() && rep_of(self.state.input.types, callee.return_ty)? != Rep::Unit {
-            let rep = rep_of(self.state.input.types, callee.return_ty)?;
+        let result_rep = (destination.is_some())
+            .then(|| rep_of(self.state.input.types, callee.return_ty))
+            .transpose()?
+            .filter(|rep| *rep != Rep::Unit);
+        if let (Some(destination), Some(rep)) = (destination, result_rep) {
             if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
                 return Err(Decline::new("device call result representation"));
             }
@@ -4477,7 +4480,6 @@ impl FunctionLower<'_, '_> {
                 .call_runtime(&abi::LIST_GET, &[results, cell])?
                 .expect("list get returns bits");
             let value = self.element_value(bits, rep);
-            let destination = destination.expect("checked above");
             let (variable, _) = self.place_slot(destination)?;
             self.builder.def_var(variable, value);
         }

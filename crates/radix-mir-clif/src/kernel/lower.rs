@@ -1767,7 +1767,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .locals
             .iter()
             .find(|slot| slot.id == local)
-            .map_or(false, |slot| {
+            .is_some_and(|slot| {
                 matches!(
                     self.types.get(slot.ty.semantic_id()),
                     SemanticType::Tensor(..) | SemanticType::Matrix(..) | SemanticType::Sparsa(..)
