@@ -2394,9 +2394,19 @@ impl Emitter<'_> {
         };
         match fold_bitwise(op, a, b) {
             Some(value) => self.int(value),
-            None => Err(unsupported(
-                "integer constant beyond the 64-bit representation cap",
-            )),
+            // A pair the folder cannot hold (a shift past the exact window, a
+            // negative count) still runs: the runner evaluates it and faults,
+            // so the pair reaches the same runtime helper a dynamic operand
+            // pair takes.
+            None => {
+                self.support.need(Helper::Bitwise);
+                let effect = l.effect || r.effect;
+                let mut operands = [l, r];
+                let prelude = self.sequence(&mut operands)?;
+                let [l, r] = operands;
+                let text = wrap(&prelude, &format!("{name}({}, {})", l.text, r.text));
+                Ok(Operand::new(text, Value::Exact).with_effect(effect))
+            }
         }
     }
 
