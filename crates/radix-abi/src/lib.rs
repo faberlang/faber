@@ -522,6 +522,11 @@ abi_string_family! {
         SYMBOL_SERMO_MATERIALIZE_TEXT = "__faber_rt_v1_sermo_materialize_text",
         SYMBOL_SERMO_MATERIALIZE_VALOR = "__faber_rt_v1_sermo_materialize_valor",
         SYMBOL_SERMO_MATERIALIZE_I64_OR = "__faber_rt_v1_sermo_materialize_i64_or",
+        // `(ctx, array, interval) -> ptr_result`: copy the interval-selected window into a new list
+        // handle; element pointers remain shared while list slots are independent.
+        SYMBOL_ARRAY_WINDOW = "__faber_rt_v1_array_window",
+        // `(ctx, tensor) -> ptr_result`: materialize a rank-2 tensor with its axes transposed.
+        SYMBOL_TENSOR_TRANSPOSE = "__faber_rt_v1_tensor_transpose",
     }
 }
 
