@@ -47,6 +47,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[3]  # the worktree root containing corpus/
 MAGNA = HERE.parent / "src" / "magna.fab"
 ALL_ROUTES = ("faber-metal", "faber-cpu", "faber-reference",
               "numba-par", "numba-single", "numpy-vector")
@@ -75,8 +76,15 @@ def faber_version(faber):
 
 def run_one(name, cmd, timeout, out_dir, tag):
     started = time.monotonic()
-    proc = subprocess.run(cmd, cwd=HERE.parents[2], capture_output=True,
-                          text=True, timeout=timeout)
+    try:
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True,
+                              text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # A timeout is data, not a crash: record the cap kill and move on.
+        wall = time.monotonic() - started
+        (out_dir / f"{tag}.stderr").write_text(f"timeout after {timeout} s\n")
+        return {"route": name, "tag": tag, "wall_s": wall, "returncode": None,
+                "timeout_killed": True, "command": [str(c) for c in cmd]}
     wall = time.monotonic() - started
     record = {"route": name, "tag": tag, "wall_s": wall,
               "returncode": proc.returncode, "command": [str(c) for c in cmd]}
@@ -144,6 +152,14 @@ def main():
                     help="prebuilt rust-target magna binary (args: particles first_id)")
     ap.add_argument("--timeout", type=int, default=600)
     args = ap.parse_args()
+    # Resolve user-supplied paths against the launch directory once, so every
+    # subprocess sees absolute paths no matter which cwd the harness uses.
+    # absolute() and never resolve(): the venv python is a symlink to the base
+    # interpreter, and resolving it loses the venv's site-packages.
+    args.faber = args.faber.absolute()
+    args.python = args.python.absolute()
+    if args.rust_bin:
+        args.rust_bin = args.rust_bin.absolute()
 
     root = Path.cwd().resolve()
     out = args.out.resolve()
@@ -218,13 +234,21 @@ def main():
         by_route.setdefault(rec["route"], []).append(rec)
     summary_rows = []
     for route, runs in by_route.items():
-        walls = sorted(r["wall_s"] for r in runs)
+        killed = [r for r in runs if r.get("timeout_killed")]
+        done = [r for r in runs if not r.get("timeout_killed")]
         row = {"route": route, "reps": len(runs),
-               "median_wall_s": statistics.median(walls),
-               "p10_wall_s": walls[max(0, int(0.1 * len(walls)) - 1)],
-               "p90_wall_s": walls[min(len(walls) - 1, int(0.9 * len(walls)))],
-               "min_wall_s": walls[0], "max_wall_s": walls[-1],
-               "walls": walls}
+               "timeout_killed_count": len(killed)}
+        if done:
+            walls = sorted(r["wall_s"] for r in done)
+            row.update({
+                "median_wall_s": statistics.median(walls),
+                "p10_wall_s": walls[max(0, int(0.1 * len(walls)) - 1)],
+                "p90_wall_s": walls[min(len(walls) - 1, int(0.9 * len(walls)))],
+                "min_wall_s": walls[0], "max_wall_s": walls[-1],
+                "walls": walls})
+        if killed:
+            row["timeout_killed_walls"] = [r["wall_s"] for r in killed]
+        summary_rows.append(row)
         kernel = [r.get("kernel_s") or r.get("device_execution_s")
                   or r.get("gpu_busy_s") for r in runs]
         if any(k is not None and k > 0 for k in kernel):
