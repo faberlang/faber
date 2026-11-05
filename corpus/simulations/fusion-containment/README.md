@@ -55,6 +55,24 @@ express this algorithm's per-particle early exit without the same masked
 stepping the NumPy vector path uses, which measured 727× slower than the
 Faber Metal kernel here; no MLX comparison is claimed.
 
+**Native-compilation CPU routes** (probed 2026-11-04, receipt
+`receipts/perf-2026-11-04/native-cpu-routes/`): the Cranelift `clif`
+target fail-closes on this package — kernels, device values and lane
+reductions are named gaps — so CraneLift cannot run this workload. The
+`llvm-host` route is blocked by an upstream defect (the `faber-host-llvm`
+runtime archive does not compile at this tip: `?` in a non-`Result`
+closure, rustc E0277), recorded as a named incomplete result. The
+compiled-to-Rust target does run: `faber build --target rust` emits a
+cargo project whose release build executes the same workload natively,
+single-threaded — 0.29 s at 4,096 particles (summary identical to the
+device routes) and 74.4 s at 1,048,576 (wall-class counts and energy max
+identical to Metal; total steps diverge 0.105% on the Rust codegen's
+float-rounding path). That is ~7× slower than serial Numba (188 ns vs
+26 ns per particle-step; the generated code carries per-access guards)
+but ~17× faster than the interpreted CPU device projected to the same
+workload — a native CPU fallback between the two, not a Numba competitor
+on this kernel-shaped loop.
+
 Two numerical footnotes. Total steps differ from Faber by 131 of
 394,946,100 (3×10⁻⁷ relative): Faber's default kernel tier contracts FMAs
 and Numba does not, so a handful of wall-boundary decisions fall one step
