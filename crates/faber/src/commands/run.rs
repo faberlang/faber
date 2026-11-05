@@ -278,11 +278,7 @@ pub(super) fn cmd_run(args: RunArgs) {
 /// once and declines a kernel-free one without opening a device) and attempts the JIT only after
 /// that decline.
 #[cfg(feature = "mir-clif")]
-fn default_engine_takes_clif_jit(
-    args: &RunArgs,
-    input_path: &Path,
-    probe_kernels: bool,
-) -> bool {
+fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path, probe_kernels: bool) -> bool {
     if args.device == Some(DeviceChoice::Auto)
         || args.threads.is_some()
         || args.partitions.is_some()
@@ -709,7 +705,14 @@ fn interpret_path(
         // Declined as kernel-free: the default engine's JIT, when eligible, runs it next.
         #[cfg(feature = "mir-clif")]
         if let Some(note) = deferred_jit {
-            try_deferred_jit(path, program_args, locale, diagnostics_locale, device_mode, note);
+            try_deferred_jit(
+                path,
+                program_args,
+                locale,
+                diagnostics_locale,
+                device_mode,
+                note,
+            );
         }
         if stats_requested {
             let metadata = match run_stats::package_metadata(path) {
@@ -857,7 +860,14 @@ fn interpret_path(
     // Declined as kernel-free: the default engine's JIT, when eligible, runs it next.
     #[cfg(feature = "mir-clif")]
     if let Some(note) = deferred_jit {
-        try_deferred_jit(path, program_args, locale, diagnostics_locale, device_mode, note);
+        try_deferred_jit(
+            path,
+            program_args,
+            locale,
+            diagnostics_locale,
+            device_mode,
+            note,
+        );
     }
     let config = match selection.kernel_lowering() {
         radix::module::mir::KernelLowering::Host => config.with_host_kernels(),
@@ -1095,10 +1105,8 @@ fn try_device_session(
         DeviceSelection::Auto => {
             // Built only once the package is known to declare kernels: a kernel-free program
             // must not open the GPUs.
-            let mut registry = package::mir::LazySystemRegistry::new(
-                package::mir::MetalSpan::Unspanned,
-                1,
-            );
+            let mut registry =
+                package::mir::LazySystemRegistry::new(package::mir::MetalSpan::Unspanned, 1);
             run_auto_on_device_session_with(
                 config,
                 input,
