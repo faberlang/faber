@@ -27,8 +27,11 @@ import numpy as np
 import clipgen
 import h264_reference as ref
 
-ROOT = "../../../.."  # repo root from this file's directory
-FABER = "../../../../target/debug/faber"  # source-build faber, from this dir
+import os
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(_HERE, "..", "..", "..", ".."))  # radix repo root
+FABER = os.path.join(ROOT, "target", "debug", "faber")  # source-build faber
 BENCH_PKG = "corpus/simulations/h264-encoder/reference/faber-bench"
 
 SIZES = [
@@ -112,7 +115,8 @@ def run_faber_runner(width, height, frames):
         "encode_ms": fields["encode-nanoseconds"] / 1e6,
         "wall_ms": wall,
         "fp": (fields["stream-bytes"], fields["stream-sum"], fields["stream-weighted"],
-               fields["recon-sum"], fields["recon-weighted"], fields["moving"]),
+               fields["recon-bytes"], fields["recon-sum"], fields["recon-weighted"],
+               fields["moving"]),
     }
 
 
@@ -131,6 +135,8 @@ def summarize(name, times):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true", help="fewer repetitions")
+    parser.add_argument("--only", default=None,
+                        help="comma-separated size-name filter (dry runs)")
     args = parser.parse_args()
 
     check_power()
@@ -139,6 +145,8 @@ def main():
     print(json.dumps(env, indent=2))
 
     for name, width, height, frames in SIZES:
+        if args.only and name not in args.only.split(","):
+            continue
         print(f"\n## size {name} (qp {QP})")
         clip = clipgen.make_clip(width, height, frames)
         clip_np = np.frombuffer(clip, dtype=np.uint8)
