@@ -114,9 +114,10 @@ fn go_panics_on_an_unhandled_failable_call_in_main() {
 fn swift_aborts_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirSwift, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "struct Main");
-    assert!(main.contains("try! check(n: 1)"), "{main}");
-    assert!(main.contains("try! risky(n: 2)"), "{main}");
-    assert!(main.contains("try! l_k.nimm(n: 1)"), "{main}");
+    assert!(main.contains("faberTryBang { try check(n: 1) }"), "{main}");
+    assert!(main.contains("faberTryBang { try risky(n: 2) }"), "{main}");
+    assert!(main.contains("faberTryBang { try l_k.nimm(n: 1) }"), "{main}");
+    assert!(!main.contains("try!"), "{main}");
 }
 
 #[test]
@@ -166,7 +167,7 @@ incipit { nota helper() }
 }
 
 #[test]
-fn swift_uses_try_bang_for_a_throwing_callee_in_main() {
+fn swift_aborts_through_faber_try_bang_for_a_throwing_callee_in_main() {
     let source = r#"
 discretio GuardError {
     Invalid { textus causa }
@@ -182,5 +183,8 @@ incipit {
 }
 "#;
     let code = emit(Target::HirSwift, source);
-    assert!(code.contains("try! guarded(value: 2)"), "{code}");
+    assert!(code.contains("faberTryBang { try guarded(value: 2) }"), "{code}");
+    // The thrown error's message reaches the runner's `abort:` line.
+    assert!(code.contains("faberAbort(FaberRuntimeError.message(from: error))"), "{code}");
+    assert!(!code.contains("try!"), "{code}");
 }

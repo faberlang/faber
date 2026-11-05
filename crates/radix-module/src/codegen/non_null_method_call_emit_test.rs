@@ -91,14 +91,20 @@ fn go_emits_method_calls_through_the_pointer_storage() {
 }
 
 #[test]
-fn swift_emits_the_assertion_as_a_force_unwrap() {
-    // Operator ruling 2026-10-02: an explicit source assertion is Swift's `!`,
-    // including a mutating receiver (`xs!.append(3)` mutates in place).
+fn swift_emits_the_assertion_through_the_unwrap_property() {
+    // The asserted payload aborts with the runner's `unwrap of nihil` line
+    // (the trap contract) through the `faberUnwrapped` property, whose
+    // `_modify` accessor keeps a mutating receiver mutating in place
+    // (`xs!.append(3)`); a helper function would return an immutable copy
+    // and not compile. The index form keeps Swift's `!` place.
     let code = emit(Target::HirSwift);
-    assert!(code.contains("xs!.append(3)"), "{code}");
-    assert!(code.contains("xs!.count"), "{code}");
-    assert!(code.contains("xs![0]"), "{code}");
-    assert!(code.contains("t!.unicodeScalars.count"), "{code}");
+    assert!(code.contains("l_xs.faberUnwrapped.append(3)"), "{code}");
+    assert!(code.contains("l_xs.faberUnwrapped.count"), "{code}");
+    assert!(code.contains("l_xs![0]"), "{code}");
+    assert!(code.contains("l_t.faberUnwrapped.unicodeScalars.count"), "{code}");
+    assert!(code.contains("var faberUnwrapped: Wrapped"), "{code}");
+    assert!(code.contains("_modify"), "{code}");
+    assert!(code.contains("faberAbort(\"unwrap of nihil\")"), "{code}");
 }
 
 #[test]
