@@ -245,6 +245,11 @@ pub(crate) fn c_int64(value: i64) -> String {
     }
 }
 
+/// The report text of a failed `at` read (`apud`): the same payload the MIR
+/// lowering reports (`diagnostic_at_out_of_range` in `radix-module`), so a
+/// handler or `⊥` default sees the runner's failure on this route.
+pub(crate) const AT_OUT_OF_RANGE: &str = "at: index out of range or key missing";
+
 impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
     ///
@@ -1280,6 +1285,32 @@ impl Emitter<'_> {
             return Err(unsupported("value stored without a store check"));
         }
         Ok(operand)
+    }
+
+    /// The failure route for one raised channel fault whose payload is text: the
+    /// active handler's channel and its label, else the caller's `faber_e` and
+    /// `faber_fail`, else a trap with the payload. Callers place the returned
+    /// statements behind their own guard and never assume the route returns. A
+    /// handled route names the handler label, so registration in
+    /// `channel_handlers` is what makes the enclosing block emit that label.
+    pub(crate) fn fault_route(&mut self, payload: &str) -> String {
+        if let Some(active_channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(active_channel.clone());
+            return format!(
+                "{active_channel} = (faber_chan){{true, (const void *)({payload})}}; goto {active_channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        self.support.need(Helper::Trap);
+        format!("faber_trap({payload});")
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
