@@ -184,10 +184,21 @@ fn typescript_rejects_the_lifted_register_forms() {
     }
 }
 
+/// The Go carrier spells the vector pair, scalar, unary, `÷` and extrema rows
+/// (`LIFTED` up to the first comparison); the lane comparisons and fuzzy tests
+/// stay gated by name, and every matrix form stays gated.
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_rejects_the_lifted_register_forms() {
-    for body in LIFTED {
+    let comparisons = LIFTED
+        .iter()
+        .position(|body| body.contains("vector<bivalens"))
+        .expect("the vector comparison forms");
+    let (arithmetic, gated) = LIFTED.split_at(comparisons);
+    for body in arithmetic {
+        assert!(!rejected_with(Target::HirGo, body, VECTOR_ISSUE), "`{body}` is gated");
+    }
+    for body in gated {
         assert!(rejected_with(Target::HirGo, body, VECTOR_ISSUE), "`{body}`");
     }
     for body in LIFTED_MATRIX {

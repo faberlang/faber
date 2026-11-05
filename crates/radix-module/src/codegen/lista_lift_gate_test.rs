@@ -2,7 +2,8 @@
 //! rulings (`%` and `÷` over a list, unary `-`, the glyph forms `⊙ ⊘`, and a
 //! list against a scalar that joins to a wider element) have only the MIR
 //! runner as their executor — except on the Python target, which lowers them
-//! as comprehensions with the runner's equal-length trap. Every other
+//! as comprehensions with the runner's equal-length trap, and the TypeScript
+//! target, which lifts them per element on the Array carrier. Every other
 //! HIR-backed source target rejects them with the named
 //! `lista_lift_unsupported_on_target` diagnostic instead of printing the
 //! scalar operator between a list and a number. `+ -` between two lists and
@@ -63,11 +64,28 @@ const KEPT: &[&str] = &[
     "sit lista<u8> r ← bytes + 1",
 ];
 
+/// The TypeScript emitter lifts these forms per element on the Array carrier
+/// (the gate exempts it alongside Faber and Python), so no form reaches the
+/// lift issue. Every form emits except the `÷` glyph, which the TypeScript
+/// emitter still refuses by its own operator diagnostic.
 #[cfg(feature = "hir-ts")]
 #[test]
-fn typescript_rejects_the_runner_only_list_forms() {
+fn typescript_lowers_the_runner_only_list_forms() {
     for body in RUNNER_ONLY {
-        assert!(rejected_with(Target::HirTypeScript, body), "`{body}`");
+        assert!(!rejected_with(Target::HirTypeScript, body), "`{body}`");
+        let session = Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(Target::HirTypeScript)
+                .with_dev_locale_root(),
+        );
+        let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+        let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
+        if body.contains('÷') {
+            assert!(result.output.is_none(), "`{body}` unexpectedly emitted");
+        } else {
+            assert!(result.output.is_some(), "`{body}` refused: {:?}", result.diagnostics);
+        }
     }
 }
 

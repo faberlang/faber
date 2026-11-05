@@ -107,7 +107,10 @@ incipit {{
     // After the recovered conversion, an unrelated bare call in the entry
     // must still panic on error, not inherit the route's local failure frame.
     assert!(code.contains("v, err := adMensuram("), "{code}");
-    assert!(code.contains("; if err != nil { panic(err) }; return v }()"), "{code}");
+    assert!(
+        code.contains("; if err != nil { panic(rt.TrapAbort(err.Error())) }; return v }()"),
+        "{code}"
+    );
 }
 
 #[test]

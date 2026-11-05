@@ -1,8 +1,8 @@
 //! `target ⇇ value` through the HIR-backed source emitters: the Faber source
-//! emitter prints it back (the `faber format` round trip); every other source
-//! target other than Rust and TypeScript fails closed by name instead of
-//! emitting a wrong program; Rust emits the runtime's `write_values` call and
-//! TypeScript the carrier's `writeValues`.
+//! emitter prints it back (the `faber format` round trip); the remaining
+//! source targets other than Rust, TypeScript and Go fail closed instead of
+//! emitting a wrong program; Rust emits the runtime's `write_values` call,
+//! TypeScript the carrier's `writeValues` and Go the carrier's `Impone` fill.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -77,15 +77,20 @@ fn typescript_emits_the_write_values_carrier() {
 
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_fails_closed_by_name() {
+fn go_fills_the_targets_own_storage() {
     let result = compile(Target::HirGo, SOURCE);
-    assert!(result.output.is_none(), "Go must not emit a copy-into");
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("Go must emit a copy-into: {:?} {:?}", result.diagnostics, issues(&result));
+    };
     assert!(
-        issues(&result)
-            .iter()
-            .any(|issue| issue == "go_copy_into_unsupported"),
-        "{:?}",
-        issues(&result)
+        output.code.contains("(*p_out).Impone("),
+        "the copy-into is the tensor carrier's Impone fill:\n{}",
+        output.code
+    );
+    assert!(
+        !output.code.contains("p_out = "),
+        "the fill never rebinds the target:\n{}",
+        output.code
     );
 }
 
