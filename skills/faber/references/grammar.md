@@ -71,16 +71,25 @@ A file may label parts of itself with whole-line markers `+++ <format> [<name>] 
 | --- | --- |
 | `+++ toml` | TOML header, line 1 only |
 | `+++ faber` | the program |
+| `+++ faber test` | the tests, compiled and run only by `faber test` |
 | `+++ <format> stdin` / `stdout` / `stderr` | input and expected output, read by `faber corpus` |
 
 Stream formats: `text` (whitespace rule below), `json` (one document, compared by value: key order ignored, numbers by exact decimal), `jsonl` (one document per non-blank line), `base64` (exact bytes, MIME-wrapped at 76 characters, marker ends `sha256:<hex of decoded bytes>`). A missing or wrong digest is `PARSE052 base64_hash_missing` / `base64_hash_mismatch`, and its help prints the right digest. Over 64 KiB decoded, or lines over 76 characters, is a `PARSE052` warning. Use `base64` when a test must see exact bytes (trailing spaces, no final newline).
 
 - No markers: the whole file is the program (most files).
 - Code before the first marker is the program; sections may follow it.
-- Once a marker has appeared, the program needs its own `+++ faber`. Order is otherwise free; each section appears once; no closers.
+- Once a marker has appeared, at least one Faber section is required: `+++ faber` (program), `+++ faber test` (tests), or both. Order is otherwise free; each section appears once; no closers. `test` is reserved on `faber` markers beside the stream names.
 - The legacy bare pair `+++` … `+++` on line 1 is exactly `+++ toml` … `+++ faber` and stays valid. A bare `+++` anywhere else is an error, including after `+++ toml` (close it with `+++ faber`).
-- Any other line starting with `+++` is `PARSE052` with a named issue (`malformed_section_marker`, `unknown_section_format`, `duplicate_section`, `toml_not_first_line`, `missing_faber_section`, `empty_faber_section`, …). A multi-line string line starting with `+++` splits the file too: build it with a template hole.
-- `check`/`run`/`build` compile the program only; `format` rewrites the program only and keeps the other sections byte for byte, in order. Programs cannot read sections.
+- Any other line starting with `+++` is `PARSE052` with a named issue (`malformed_section_marker`, `unknown_section_format`, `duplicate_section`, `toml_not_first_line`, `missing_faber_section`, `empty_faber_section`, `empty_faber_test_section`, …). A multi-line string line starting with `+++` splits the file too: build it with a template hole; the marker-placement errors carry that hint.
+- `check`/`run`/`build` compile the program only and never compile a test section; `format` rewrites the program only and keeps the other sections byte for byte, in order. Programs cannot read sections.
+
+### Test sections (`+++ faber test`)
+
+- A file may hold one test section beside its program, either order. A file whose only Faber section is the tests is a **test-only file** (start it with the `+++ faber test` marker, or a `+++ toml` header followed by it): `faber test` runs it, `faber run`/`faber check` refuse it by name (`PKG001 test_only_source`), `faber build` skips it, and nothing may import it (`test_only_import_forbidden`). Importing a file brings only its program section, never its tests.
+- The tests see the program section exactly as a separate sibling file would: its `@ public` items only, in scope by name (an implicit self-import; not extra access). Calling a private helper is the named `SEM001 test_section_module_private` diagnostic; a test-authored helper that shares an export's name wins. A called function needs `@ public`, even in a small single file.
+- Standalone single files work: `faber test file.fab` analyzes the file's directory as a package, so the self-import and sibling imports link in-package instead of hitting the runner's provider-route refusal. `--no-package` keeps the bare route (imports there block on the MIR runner).
+- Stream sections describe `faber run` of the program; test results are pass/fail and never compared against a stream section. A trap case's contract is its exit status plus a pinned code/class (`stderr_contains`); its `text stderr` section documents the reference wording and does not judge it.
+- `.proba` files keep working during the transition; prefer test sections or test-only `.fab` files for new tests.
 - `faber corpus` feeds a stdin section (text formats normalized, `base64` byte for byte, then closed) and compares stdout/stderr sections by format; `text` ignores trailing spaces, edge blank lines, CRLF and the final newline on both sides, and output that is not valid JSON against `json`/`jsonl` is its own failure. One stream has one section, whatever its format; a stream given both as a section and as a sidecar, `case.toml` key or `--expected` is an error.
 
 ```fab

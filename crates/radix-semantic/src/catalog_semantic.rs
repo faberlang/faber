@@ -1453,6 +1453,9 @@ fn semantic_import_not_found_help(args: &[DiagnosticArg]) -> Option<String> {
             "mark the declaration `@ publica` to export it, or `@ interna` for same-package use"
                 .to_owned(),
         ),
+        "test_section_module_private" => Some(
+            "a `+++ faber test` section sees only `@ public` items of its own program section; mark the declaration `@ public` or reach it through a public wrapper".to_owned(),
+        ),
         _ => None,
     }
 }

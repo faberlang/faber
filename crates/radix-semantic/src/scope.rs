@@ -53,7 +53,7 @@ use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{DefId, HirExpression, TensorEdgePolicyRequirement};
-use radix_lexer::{Span, Symbol as LexSymbol};
+use radix_lexer::{Interner, Span, Symbol as LexSymbol};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -1168,6 +1168,9 @@ pub struct Resolver {
     namespace_seams: FxHashMap<LexSymbol, bool>,
     /// All target top-level names, including module-private, keyed by binding.
     namespace_declarations: FxHashMap<LexSymbol, FxHashMap<LexSymbol, VisibilityTier>>,
+    /// Import-path key of a test-section unit's implicit self-import, when this
+    /// resolver analyzes one. See [`Resolver::set_self_test_import`].
+    self_test_import: Option<LexSymbol>,
     /// Package-supplied typed file interfaces keyed by namespace binding name.
     file_interfaces: FxHashMap<LexSymbol, ImportedFileInterface>,
     /// Imported nominal export types keyed by portable nominal name.
@@ -1302,6 +1305,7 @@ impl Resolver {
             namespace_exports: FxHashMap::default(),
             namespace_seams: FxHashMap::default(),
             namespace_declarations: FxHashMap::default(),
+            self_test_import: None,
             file_interfaces: FxHashMap::default(),
             imported_nominal_types: FxHashMap::default(),
             ambiguous_imported_nominal_types: FxHashSet::default(),
@@ -2950,6 +2954,33 @@ impl Resolver {
     /// visibility only; callers still check member existence and surface admission. Missing seam
     /// flags are cross-package, and no diagnostic is emitted here.
     #[must_use]
+    /// Record the sibling import specifier a test-section unit implicitly
+    /// self-imports its program section under.
+    ///
+    /// `specifier` is the exact spelling of the synthesized selective import
+    /// (`./<stem>`); it must match a key installed into the namespace tables by
+    /// the same contract. Setting it twice keeps the last value.
+    pub fn set_self_test_import(&mut self, specifier: &str, interner: &mut Interner) -> LexSymbol {
+        let symbol = interner.intern(specifier);
+        self.self_test_import = Some(symbol);
+        symbol
+    }
+
+    /// Rejection issue for a name that resolves nowhere but is declared (and not
+    /// exported) in this test-section unit's own program section.
+    ///
+    /// Returns `None` when this unit has no self import, or when the name is
+    /// unknown to the program module as well; both keep the ordinary
+    /// unknown-name diagnostic.
+    #[must_use]
+    pub fn self_test_rejection_issue(&self, name: LexSymbol) -> Option<&'static str> {
+        let namespace = self.self_test_import?;
+        // A self import is always same-file, so the only reachable rejection is
+        // a module-private declaration; the dedicated issue names the test rule.
+        self.namespace_member_rejection_issue(namespace, name)
+            .map(|_| "test_section_module_private")
+    }
+
     pub fn namespace_member_rejection_issue(
         &self,
         namespace: LexSymbol,

@@ -1,3 +1,4 @@
++++ faber test
 # Colocated tests for main.fab.
 import from "./main" main
 

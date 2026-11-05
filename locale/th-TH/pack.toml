@@ -1000,6 +1000,9 @@ help = "ประกาศตัวแปรก่อนใช้{?suggestion|; 
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "ตัวระบุไม่รู้จัก"
 help = "ประกาศตัวแปรก่อนใช้{?suggestion|; หมายถึง |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "`{name}` เป็นแบบ module-private ในส่วนโปรแกรมของ test section นี้"
+help = "ส่วน `+++ faber test` เห็นเฉพาะรายการ `@ public` ของส่วนโปรแกรมของตัวเอง ทำเครื่องหมาย `@ public` ที่ประกาศ หรือเข้าถึงผ่านตัวรวมแบบ public"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "ตัวระบุไม่รู้จัก"

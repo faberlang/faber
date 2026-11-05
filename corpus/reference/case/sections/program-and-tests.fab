@@ -1,0 +1,24 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+
++++ faber
+@ public
+fn double(int x) → int {
+    return x * 2
+}
+
+main {
+    print double(21)
+}
+
++++ faber test
+test "doubles" {
+    assert double(21) ≡ 42
+}
+
++++ text stdout
+42

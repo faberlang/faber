@@ -20,7 +20,8 @@
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 use super::frontmatter::{
-    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, split_frontmatter,
+    FrontmatterError, SectionFormat, SectionStream, SectionWarning, StreamSection, TestSection,
+    split_frontmatter,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;
@@ -63,6 +64,10 @@ pub struct PeeledSource<'a> {
     pub frontmatter: Option<FileFrontmatter>,
     /// Program start in the raw document, in bytes; zero when no prefix is peeled.
     pub body_byte_offset: u32,
+    /// The file's `+++ faber test` section; `None` when the file has no test section.
+    /// The program `body` never includes it: `faber build`, `faber run` and importers
+    /// of this file do not compile the tests.
+    pub test: Option<TestSection<'a>>,
     /// Validated borrowed stdin/stdout/stderr sections in their original order.
     pub sections: Vec<StreamSection<'a>>,
     /// Non-fatal section findings; see [`section_warning_diagnostics`].
@@ -153,6 +158,7 @@ pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>,
         body: split.body,
         frontmatter,
         body_byte_offset: split.body_byte_offset,
+        test: split.test,
         sections: split.sections,
         warnings: split.warnings,
     })

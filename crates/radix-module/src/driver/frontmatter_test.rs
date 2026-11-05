@@ -269,6 +269,7 @@ fn every_error_has_an_issue_and_help() {
         FrontmatterError::TomlClosedByBareMarker { line: 2 },
         FrontmatterError::MissingProgram,
         FrontmatterError::EmptyProgram { line: 1 },
+        FrontmatterError::EmptyTest { line: 1 },
         FrontmatterError::Base64HashMissing { line: 1, actual: "00".to_owned() },
         FrontmatterError::Base64HashMismatch { line: 1, actual: "00".to_owned() },
         FrontmatterError::InvalidBase64 { line: 1, reason: "bad".to_owned() },
@@ -278,6 +279,183 @@ fn every_error_has_an_issue_and_help() {
     issues.dedup();
     assert_eq!(issues.len(), errors.len());
     assert!(errors.iter().all(|error| !error.help().is_empty()));
+}
+
+#[test]
+fn a_test_section_splits_beside_the_program_in_any_order() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ faber test\ntest \"t\" {}\n";
+    let split = split_frontmatter(source).expect("program plus test section");
+    assert_eq!(split.body, "main {}\n\n");
+    let test = split.test.expect("test section present");
+    assert_eq!(test.content, "test \"t\" {}\n");
+    assert_eq!(test.line, 7);
+    assert!(!split.is_test_only());
+
+    // Test first, program after: the free-order rule.
+    let source = "+++ faber test\ntest \"t\" {}\n\n+++ faber\nmain {}\n";
+    let split = split_frontmatter(source).expect("test before program");
+    assert_eq!(split.body, "main {}\n");
+    assert_eq!(split.test.expect("test section").content, "test \"t\" {}\n\n");
+}
+
+#[test]
+fn a_test_only_file_is_valid_and_carries_no_program() {
+    let source = "+++ faber test\nimport from \"./metrics\" metrics\n\ntest \"accuracy\" {}\n";
+    let split = split_frontmatter(source).expect("test-only file");
+    assert!(split.is_test_only());
+    assert_eq!(split.body, "");
+    let test = split.test.expect("test section");
+    assert_eq!(test.content, "import from \"./metrics\" metrics\n\ntest \"accuracy\" {}\n");
+    assert_eq!(test.line, 1);
+}
+
+#[test]
+fn code_first_program_may_carry_a_test_section() {
+    let source = "main { print 1 }\n\n+++ faber test\ntest \"t\" {}\n";
+    let split = split_frontmatter(source).expect("code-first program with tests");
+    assert_eq!(split.body, "main { print 1 }\n\n");
+    assert_eq!(split.test.expect("test").line, 3);
+    assert!(!split.is_test_only());
+}
+
+#[test]
+fn test_sections_are_unique_and_must_not_be_empty() {
+    assert_eq!(
+        split_error("+++ faber test\nt {}\n+++ faber test\nu {}\n"),
+        FrontmatterError::DuplicateSection { line: 3, section: "faber test".to_owned() }
+    );
+    assert_eq!(
+        split_error("+++ faber test\n+++ faber\nmain {}\n"),
+        FrontmatterError::EmptyTest { line: 1 }
+    );
+}
+
+#[test]
+fn a_stream_section_satisfies_the_faber_section_rule_with_a_test() {
+    // A test section alone satisfies "at least one Faber section" beside stream sections.
+    let split = split_frontmatter("+++ faber test\nt {}\n\n+++ text stdout\nout\n")
+        .expect("test plus stream");
+    assert!(split.is_test_only());
+    assert_eq!(split.sections[0].content, "out\n");
+}
+
+#[test]
+fn faber_takes_only_the_reserved_test_name() {
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n+++ faber other\nt {}\n"),
+        FrontmatterError::UnknownName { line: 3, format: "faber".to_owned(), name: "other".to_owned() }
+    );
+}
+
+/// The twelve conformance examples of want, as splitter cases with
+/// their expected results recorded. Ten of them also live as real corpus files
+/// under `corpus/reference/case/sections/` (the tree requires headers, so the
+/// headerless code-first form and the split-failing marker collision are
+/// recorded here only); `corpus/reference/case/line/all-three-sections.fab` is
+/// example 4's tree twin.
+#[test]
+fn the_twelve_section_conformance_examples_split_as_specified() {
+    // 1. A plain library module, no markers: the whole file is the program.
+    let split = split_frontmatter(
+        "# Text helpers shared by the quote service.\n\n@ public\nfn cents(int amount) → string {\n    return \"§.§\"(amount / 100, amount % 100)\n}\n",
+    )
+    .expect("example 1 splits");
+    assert!(split.test.is_none());
+    assert!(split.body.contains("fn cents"));
+
+    // 2. Code first, no header: the program runs to the first marker.
+    let split = split_frontmatter("main {\n    print 2 + 2\n}\n\n+++ text stdout\n4\n")
+        .expect("example 2 splits");
+    assert_eq!(split.body, "main {\n    print 2 + 2\n}\n\n");
+    assert!(split.test.is_none());
+    assert_eq!(split.sections[0].content, "4\n");
+
+    // 3. Legacy header plus a section.
+    let split = split_frontmatter(
+        "+++\nlocale = \"en\"\n+++\nmain {\n    let wrapping<u32> max ← 4294967295\n    print max + 1\n}\n\n+++ text stdout\n0\n",
+    )
+    .expect("example 3 splits");
+    assert_eq!(split.frontmatter_text, Some("locale = \"en\"\n"));
+    assert!(split.body.starts_with("main {"));
+
+    // 4. Spec order: input, expected output, then the program (tree twin:
+    // corpus/reference/case/line/all-three-sections.fab).
+    let split = split_frontmatter(
+        "+++ toml\nterm = \"line\"\nlocale = \"en\"\n\n+++ text stdin\n10\nforty\n32\n\n+++ text stdout\ntotal 42\n\n+++ text stderr\nskipped: «forty»\n\n+++ faber\nmain { … }\n",
+    )
+    .expect("example 4 splits");
+    assert_eq!(split.sections.len(), 3);
+    assert_eq!(split.sections[0].stream, super::SectionStream::Stdin);
+
+    // 5. Code and its tests in one file.
+    let split = split_frontmatter(
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn double(int x) → int {\n    return x * 2\n}\n\nmain {\n    print double(21)\n}\n\n+++ faber test\ntest \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n+++ text stdout\n42\n",
+    )
+    .expect("example 5 splits");
+    assert!(split.body.contains("fn double"));
+    assert_eq!(split.test.expect("example 5 has tests").content, "test \"doubles\" {\n    assert double(21) ≡ 42\n}\n\n");
+    assert!(!split.is_test_only());
+
+    // 6. A test-only file.
+    let split = split_frontmatter(
+        "+++ faber test\nimport from \"./metrics\" metrics\n\ntest \"accuracy of a perfect batch is one\" {\n    …\n}\n",
+    )
+    .expect("example 6 splits");
+    assert!(split.is_test_only());
+    assert_eq!(split.body, "");
+
+    // 7. A Norma-style module with tests in a section and no main.
+    let split = split_frontmatter(
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn clamp(int x, int lo, int hi) → int {\n    if x ≺ lo then return lo\n    if x ≻ hi then return hi\n    return x\n}\n\n+++ faber test\ntest \"inside the range is unchanged\" {\n    assert clamp(5, 0, 10) ≡ 5\n}\ntest \"below the range takes the floor\" {\n    assert clamp(-3, 0, 10) ≡ 0\n}\n",
+    )
+    .expect("example 7 splits");
+    assert!(split.body.contains("fn clamp"));
+    assert!(split.test.is_some());
+
+    // 8. A runtime trap: stream sections describe `faber run`; the header exit
+    // and the trap code are the contract, the stderr text documents the
+    // reference wording (operator ruling 2026-11-04).
+    let split = split_frontmatter(
+        "+++ toml\nlocale = \"en\"\nexit = 70\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    print xs[5]\n}\n\n+++ text stderr\nerror: array index out of bounds\n",
+    )
+    .expect("example 8 splits");
+    assert_eq!(split.sections[0].stream, super::SectionStream::Stderr);
+    assert!(split.test.is_none());
+
+    // 9. A compile-time reject: the expectation lives in the header.
+    let split = split_frontmatter(
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"PARSE001:adfirma_else_rejected\"]\n\n+++ faber\nmain {\n    assert 1 ≡ 1 else \"m\"\n}\n",
+    )
+    .expect("example 9 splits");
+    assert!(split.body.contains("else"));
+
+    // 10. Latin: the header locale applies to every Faber section.
+    let split = split_frontmatter(
+        "+++\nlocale = \"la\"\n+++\nfunctio par(numerus n) → bivalens {\n    redde n % 2 ≡ 0\n}\n\nincipit {\n    nota par(4)\n    nota par(7)\n}\n\n+++ text stdout\nverum\nfalsum\n",
+    )
+    .expect("example 10 splits");
+    assert!(split.body.contains("functio par"));
+
+    // 11. A marker collision: expected result is a split error whose help text
+    // names template holes.
+    let error = split_error(
+        "main {\n    let string template ← «\n+++ toml\nlocale = \"en\"\n+++ text stdout\nhello\n»\n    print template\n}\n",
+    );
+    assert_eq!(error, FrontmatterError::TomlNotFirstLine { line: 3 });
+    assert!(
+        error.help().contains("template hole"),
+        "collision help names template holes: {}",
+        error.help()
+    );
+
+    // 12. A documented limit of the whitespace rule: the trailing blank stdin
+    // line is normalized away, so the fed stream has two lines, not three.
+    let split = split_frontmatter(
+        "+++ text stdin\nfirst\nsecond\n\n+++ faber\nmain { … counts lines read … }\n",
+    )
+    .expect("example 12 splits");
+    let fed = super::normalize_section_text(split.sections[0].content);
+    assert_eq!(fed, "first\nsecond");
 }
 
 /// A `base64 <stream>` marker line with the correct digest for `bytes`, and its wrapped payload.

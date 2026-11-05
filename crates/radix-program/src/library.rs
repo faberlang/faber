@@ -1679,6 +1679,7 @@ fn analyze_cached_library_interface_body(
                 namespace_seams,
                 namespace_declarations,
                 default_import_names,
+                self_test_import: None,
             },
         },
         &kernel_template_admissions,

@@ -292,6 +292,11 @@ fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
     if package::manifestless_file_declares_non_kernel_import(input_path) {
         return false;
     }
+    // A test-only file has nothing to run; the interpreter route names that
+    // refusal, so the JIT must not silently run its empty program.
+    if package::manifestless_file_is_test_only(input_path) {
+        return false;
+    }
     if selection != DeviceSelection::Auto {
         let Ok((config, _)) = script_package_config(
             input_path,
@@ -745,6 +750,7 @@ fn interpret_path(
         Ok(source) => source,
         Err(err) => super::eprint_io_error(path, &err),
     };
+    super::refuse_test_only_source(&path.display().to_string(), &source);
 
     let (config, diagnostics_locale_pack) =
         match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {

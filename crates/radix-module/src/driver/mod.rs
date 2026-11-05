@@ -64,7 +64,7 @@ pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
     BASE64_SECTION_CAP, FrontmatterError, SectionFormat, SectionStream, SectionWarning, SplitFrontmatter,
-    StreamSection, normalize_section_text, split_frontmatter, stream_section_text,
+    StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "runner")]
@@ -146,6 +146,11 @@ pub struct ModuleImportContract {
     /// the last path segment; the keys of every map above already use it.
     /// Missing paths retain the parser's default binding spelling.
     pub default_import_names: BTreeMap<String, String>,
+    /// Sibling import specifier of a test-section unit's implicit self-import
+    /// (`./<stem>`), set only for the synthesized `+++ faber test` unit of a
+    /// file that also has a program section. Unresolved names in that unit are
+    /// checked against the program module's declarations under this key.
+    pub self_test_import: Option<String>,
 }
 
 /// Analyzed provider-module facts retained for HIR import emission.
@@ -4521,6 +4526,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         namespace_seams,
         namespace_declarations,
         default_import_names: _,
+        self_test_import,
     } = contract;
     let insere = insere::resolve_insere_files(&program, &interner, name);
     // Read the file's display words before the pack moves into the analysis.
@@ -4543,6 +4549,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         diagnostics: &mut diagnostics,
         insere_files: insere.files,
         lex_pack,
+        self_test_import,
     }) else {
         return Err(diagnostics);
     };
@@ -5064,6 +5071,9 @@ struct SemanticAnalysisInput<'a> {
     /// Used for type-spelling registration and HIR lowering so they match the
     /// input locale, not the output locale.
     lex_pack: Option<LocalePack>,
+    /// Sibling import specifier of a test-section unit's implicit self-import;
+    /// `None` for every other unit. See [`ModuleImportContract::self_test_import`].
+    self_test_import: Option<String>,
 }
 
 /// Run shared semantic passes using this source's import, locale, and embed facts.
@@ -5085,6 +5095,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
         diagnostics,
         insere_files,
         lex_pack,
+        self_test_import,
     } = input;
 
     // Shared analysis without Rust-only borrow. `target` is still recorded so
@@ -5108,6 +5119,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     // same seam the check service and the AIR advisory report use.
     pass_config.infer_kernel_helpers = session.config.device_mode == DeviceMode::Eligible;
     pass_config.insere_files = insere_files;
+    pass_config.self_test_import = self_test_import;
     pass_config.source_text = Some(std::sync::Arc::from(body));
     let semantic_result = semantic::analyze_with_cli(program, &pass_config, interner, cli_program);
 

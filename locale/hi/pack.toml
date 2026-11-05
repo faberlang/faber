@@ -1000,6 +1000,9 @@ help = "उपयोग से पहले चर घोषित करें{
 [diagnostics.SEM001.issues.unknown_identifier]
 message = "अज्ञात identifier"
 help = "उपयोग से पहले चर घोषित करें{?suggestion|; क्या आपका आशय |?}"
+[diagnostics.SEM001.issues.test_section_module_private]
+message = "इस test section के program section में `{name}` module-private है"
+help = "`+++ faber test` section अपने program section के केवल `@ public` items देखता है; घोषणा पर `@ public` लगाएँ या किसी public wrapper से पहुँचें"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "अज्ञात identifier"

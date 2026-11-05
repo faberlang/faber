@@ -482,8 +482,11 @@ fn is_test_source_file(path: &Path) -> bool {
 /// Select the `faber test` route for `path`.
 ///
 /// A single `.fab`/`.proba` under a discoverable package root uses package
-/// analysis so in-package imports resolve. `--no-package` keeps the bare
-/// single-file route. A directory without `faber.toml` is rejected with
+/// analysis so in-package imports resolve. A standalone source file with no
+/// package root does too: the file's own directory acts as a legacy package, so
+/// the file's `+++ faber test` section and sibling imports lower as in-package
+/// modules instead of runner-refused provider calls. `--no-package` keeps the
+/// bare single-file route. A directory without `faber.toml` is rejected with
 /// [`MANIFEST_LESS_TEST_MESSAGE`] instead of the legacy `main.fab` fallback.
 ///
 /// The override applies only to existing source files. Discovery errors fall
@@ -496,6 +499,7 @@ pub fn test_input_route(path: &Path, no_package: bool) -> TestInputRoute {
     }
     match discover_package(&path) {
         Ok(spec) if spec.manifest_backed => TestInputRoute::Package,
+        Ok(_) if is_test_source_file(&path) => TestInputRoute::Package,
         Ok(_) if path.is_dir() => TestInputRoute::ManifestLessDirectory,
         _ if is_test_source_file(&path) => TestInputRoute::SingleFile,
         _ => TestInputRoute::Package,
@@ -540,6 +544,23 @@ pub fn is_manifest_backed_or_directory_package_input(input: &Path) -> bool {
 /// Returns false on source-read, peeling, default-pack, or absent-parse-program
 /// failure. A recovered parse can still contain an import. This is not semantic
 /// validation and does not print the suppressed read/parse diagnostics.
+/// Whether an existing `.fab` file's only Faber section is a test.
+///
+/// Reads and splits the file with the default reader after extension and
+/// existence checks. Read, peel, or split failure returns false so the actual
+/// command path reports the error; this probe never diagnoses.
+pub fn manifestless_file_is_test_only(path: &Path) -> bool {
+    if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
+        return false;
+    }
+    let Ok(raw_source) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    radix::module::driver::split_frontmatter(&raw_source)
+        .map(|split| split.is_test_only())
+        .unwrap_or(false)
+}
+
 pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
