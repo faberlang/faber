@@ -72,7 +72,7 @@ fn fixed_multi_kernel_fixture_verifies_counts_on_the_fake_runtime() {
     let mut registry = fake_registry(vec![(0, 5), (5, 7), (12, 9)]);
     let mut host = BufferHost::default();
     let mut out = Vec::new();
-    super::run_on_device_session_with(
+    super::device_route::run_on_device_session_with(
         &config(),
         &entry,
         DeviceSelection::Metal,
@@ -136,7 +136,7 @@ fn fixed_multi_kernel_fixture_reports_the_product_receipt_on_metal() {
     let mut registry = faber_cli::package::mir::system_device_registry();
     let mut host = BufferHost::default();
     let mut out = Vec::new();
-    super::run_on_device_session_with(
+    super::device_route::run_on_device_session_with(
         &config(),
         &entry,
         DeviceSelection::Metal,
