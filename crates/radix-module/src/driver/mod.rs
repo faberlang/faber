@@ -722,7 +722,9 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
     not(feature = "mir-sexp"),
     not(feature = "mir-basic"),
     not(feature = "mir-wasm"),
-    not(feature = "mir-wgsl")
+    not(feature = "mir-wgsl"),
+    not(feature = "mir-evm"),
+    not(feature = "mir-clif")
 ))]
 /// Name a missing target feature instead of selecting a fallback emitter.
 fn unavailable_target_spanned(target: Target) -> SpannedCodegenError {
