@@ -351,6 +351,70 @@ incipit {
 }
 
 #[test]
+fn gt19_causal_mask_backward_zeroes_masked_positions_on_runner_path() {
+    const X: [f64; 9] = [0.5, -1.0, 2.0, 1.5, -0.25, 3.0, -2.0, 0.75, 1.25];
+    const CAUSAL_MASK: [f64; 9] = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0];
+
+    // The lower-triangular causal gate is part of the ordinary Faber primal.
+    // For mean((x ⊙ mask)^2), dL/dx = 2*x*mask^2/9 and
+    // dL/dmask = 2*x^2*mask/9. Thus all future (above-diagonal) score slots
+    // have exactly zero input gradient, independently of their score values.
+    let expected_loss = X
+        .iter()
+        .zip(CAUSAL_MASK)
+        .map(|(x, m)| (x * m).powi(2))
+        .sum::<f64>()
+        / 9.0;
+    let expected_dx: Vec<f64> = X
+        .iter()
+        .zip(CAUSAL_MASK)
+        .map(|(x, m)| 2.0 * x * m * m / 9.0)
+        .collect();
+    let expected_dmask: Vec<f64> = X
+        .iter()
+        .zip(CAUSAL_MASK)
+        .map(|(x, m)| 2.0 * x * x * m / 9.0)
+        .collect();
+
+    let source = r#"
+functio unitas() → vacuum { tacet }
+
+@ radix lane "air"
+@ radix backward "causal_backward"
+functio causal(tf32[3, 3] scores, tf32[3, 3] causal_mask) → fractus {
+    sit tf32[3, 3] visible ← scores ⊙ causal_mask
+    sit tf32[3, 3] squared ← visible ⊙ visible
+    redde squared.media()
+}
+
+incipit {
+    sit lista<f32> scores_flat ← [0.5, -1.0, 2.0, 1.5, -0.25, 3.0, -2.0, 0.75, 1.25]
+    sit lista<f32> mask_flat ← [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0]
+    sit tf32[3, 3] scores ← scores_flat ↦ tf32[3, 3]
+    sit tf32[3, 3] causal_mask ← mask_flat ↦ tf32[3, 3]
+    nota causal(scores, causal_mask)
+    sit iuncta<tf32[3, 3], tf32[3, 3]> gradients ← causal_backward(scores, causal_mask, unitas(), 1.0)
+    nota gradients[0] ↦ lista<f32>
+    nota gradients[1] ↦ lista<f32>
+}
+"#;
+
+    let stdout = run_gt19_la("gt19_causal_mask_backward.fab", source);
+    assert_eq!(stdout.len(), 3, "loss and both gradient slots should print");
+    let loss = stdout[0]
+        .parse::<f64>()
+        .expect("causal-mask loss should be numeric");
+    gt19_check_close("causal-mask loss", &[loss], &[expected_loss]);
+    let grad_scores = parse_fractus_list(&stdout[1]);
+    let grad_mask = parse_fractus_list(&stdout[2]);
+    gt19_check_close("causal-mask grad_scores", &grad_scores, &expected_dx);
+    gt19_check_close("causal-mask grad_mask", &grad_mask, &expected_dmask);
+    for index in [1, 2, 5] {
+        assert_eq!(grad_scores[index], 0.0, "future score slot {index} must be exactly masked");
+    }
+}
+
+#[test]
 fn gt19_rms_norm_backward_runs_on_runner_path() {
     let source = r#"
 functio unitas() → vacuum { tacet }
