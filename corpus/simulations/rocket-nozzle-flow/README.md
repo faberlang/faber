@@ -80,20 +80,28 @@ receipt and continuation checkpoint. Continue only while the preceding receipt
 asks for another segment. A `steady` or `horizon` termination ends the run;
 the case's `max_steps` limit remains global across resumes.
 
-## Retained host smoke
+## Suite smoke
 
-[`smoke/`](smoke/) remains a separate 24-step binary64 host-solver smoke. It
-loads the p89 fixture through the package's own loader and geometry builder,
-then checks a short SSP-RK2 horizon. The reference and multicore CPU routes
-print the same expected bytes:
+[`smoke/`](smoke/) is the suite-served route smoke, in the `a2-flood`
+pattern: a seconds-scale tiny slice through the package's own modules. It
+loads the p89 fixture through the package's strict loader and geometry
+builder, selects the case's own `coarse` mesh level (64 axial cells), and
+drives the production device solver (`advance_case_batch`, wired exactly as
+`run_case` wires it) for four accepted SSP-RK2 steps. Its `+++ text stdout`
+oracle is the real reference-route output, quantized to integers; the
+reference and multicore CPU routes print the same bytes:
 
 ```sh
 target/debug/faber run --device reference corpus/simulations/rocket-nozzle-flow/smoke
 target/debug/faber run --device cpu --threads 2 corpus/simulations/rocket-nozzle-flow/smoke
 ```
 
-This smoke is short correctness coverage. It does not establish CPU
-performance or Metal solver performance.
+The suite runs this case on the runner lane (`sim/rocket-nozzle-flow` in
+`corpus-suites/full/`). The smoke's wall time is dominated by the fixed
+per-invocation package analysis and device-image build of the q1D solver's
+kernel set; the four-step slice itself is milliseconds, and step count does
+not move the runtime. This smoke is short correctness coverage. It does not
+establish CPU performance or Metal solver performance.
 
 ## Current status and remaining scope
 
