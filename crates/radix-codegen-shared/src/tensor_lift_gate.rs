@@ -107,6 +107,15 @@ pub fn reject_tensor_lift(
                         return None;
                     }
                     register_form(self.types, self.interner, expr)
+                })
+                // The Go carrier spells the tensor elementwise rows (the
+                // `rt.Addita` family, the `Crea` broadcast, `Negata`), whole
+                // tensor equality (`Aequa`), and the vector register rows for
+                // pair, scalar and unary arithmetic; the rest of the register
+                // surface (comparisons, logic, select, extrema) and every
+                // matrix form stay gated.
+                .filter(|(family, label, _)| {
+                    !matches!(self.target, Target::HirGo) || !go_lift_supported(family, label)
                 });
             if self.found.is_none() {
                 walk_expr(self, expr);
@@ -176,6 +185,37 @@ pub fn reject_tensor_lift(
                 ],
             })
         }
+    }
+}
+
+/// Whether the Go emitter spells the classified lift: the tensor elementwise
+/// arithmetic rows, whole-tensor equality, and the vector register rows for
+/// pair, scalar and unary arithmetic. Every other family and label stays
+/// gated (the register comparisons, logic, select and extrema; every matrix
+/// form).
+fn go_lift_supported(family: &Family, label: &str) -> bool {
+    match family {
+        Family::Tensor | Family::TensorEquality => {
+            matches!(
+                label,
+                "+" | "-"
+                    | "*"
+                    | "/"
+                    | "÷"
+                    | "%"
+                    | "≡"
+                    | "≢"
+                    | "<"
+                    | ">"
+                    | "≤"
+                    | "≥"
+                    | "≅"
+                    | "≇"
+                    | "⤒ ⤓"
+            )
+        }
+        Family::Vector => matches!(label, "+" | "-" | "*" | "/" | "÷" | "%" | "⤒ ⤓"),
+        Family::Matrix => false,
     }
 }
 

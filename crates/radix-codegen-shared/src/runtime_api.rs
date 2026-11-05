@@ -179,6 +179,13 @@ pub const EXACT_CMP_INT_FLOAT: RuntimeItem = exact_row("cmp_int_float", RuntimeK
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
 pub const EXACT_DIV: RuntimeItem = exact_row_for("div", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// `exact.div_m`: wrapping-word (`modulus<W>`) division; the zero divisor
+/// takes the word's own wording (`modulus division failed`), not the numerus
+/// one. Go-only; the value math is the exact-carrier division.
+pub const EXACT_DIV_M: RuntimeItem = exact_row_for("div_m", RuntimeKind::Fn, EXACT_GO);
+/// `exact.mod_m`: wrapping-word (`modulus<W>`) remainder, same wording rule
+/// as [`EXACT_DIV_M`]. Go-only.
+pub const EXACT_MOD_M: RuntimeItem = exact_row_for("mod_m", RuntimeKind::Fn, EXACT_GO);
 /// `exact.fit`: Representation-fit entry, classified as an ordinary function rather than a store.
 pub const EXACT_FIT: RuntimeItem = exact_row("fit", RuntimeKind::Fn);
 /// `exact.int`: Integer-construction entry in the Rust exact family.
@@ -1301,6 +1308,8 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CMP_INT_FLOAT,
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
+    EXACT_DIV_M,
+    EXACT_MOD_M,
     EXACT_FIT,
     EXACT_INT,
     EXACT_MUL,
