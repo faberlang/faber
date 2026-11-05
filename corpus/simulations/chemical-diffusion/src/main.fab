@@ -45,17 +45,7 @@ fn initialize<size R, size C>(i32 case_id, mut tensor<f32, [R, C]> u, mut tensor
 
 fn advance_one<size R, size C>(i32 case_id, f32 dt, tensor<f32, [R, C]> old_u, tensor<f32, [R, C]> old_v, mut tensor<f32, [R, C]> next_u, mut tensor<f32, [R, C]> next_v, mut tensor<f32, [R, C]> reacted_u, mut tensor<f32, [R, C]> reacted_v) → void {
     kernels.react(old_u, old_v, mut reacted_u, mut reacted_v, case_id, dt)
-    let tensor<f32, [R, C]> stage_view_u ← reacted_u
-    let tensor<f32, [R, C]> stage_view_v ← reacted_v
-    let tensor<f32, [R, C]> up_u ← stage_view_u.shift([1, 0]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> down_u ← stage_view_u.shift([-1, 0]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> left_u ← stage_view_u.shift([0, 1]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> right_u ← stage_view_u.shift([0, -1]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> up_v ← stage_view_v.shift([1, 0]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> down_v ← stage_view_v.shift([-1, 0]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> left_v ← stage_view_v.shift([0, 1]).edge<wrap>().materialize()
-    let tensor<f32, [R, C]> right_v ← stage_view_v.shift([0, -1]).edge<wrap>().materialize()
-    kernels.diffuse(reacted_u, reacted_v, up_u, down_u, left_u, right_u, up_v, down_v, left_v, right_v, mut next_u, mut next_v, case_id, dt)
+    kernels.diffuse(reacted_u, reacted_v, mut next_u, mut next_v, case_id, dt)
 }
 
 fn advance<size R, size C>(int steps, i32 case_id, f32 dt, mut tensor<f32, [R, C]> current_u, mut tensor<f32, [R, C]> current_v, mut tensor<f32, [R, C]> next_u, mut tensor<f32, [R, C]> next_v, mut tensor<f32, [R, C]> reacted_u, mut tensor<f32, [R, C]> reacted_v) → void {
