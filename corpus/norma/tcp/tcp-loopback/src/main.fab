@@ -129,7 +129,7 @@ main {
     # caelum:ausculta with TLS: absent PEM paths fault NotFound before any
     # handshake. The TLS success path (live listener plus handshake) is proved
     # by the package-manager program: a real handshake needs
-    # PEM material from lib/norma/proof/integration/gen-test-certs at run time.
+    # PEM material from corpus/norma/integration/gen-test-certs at run time.
     mut bool tls_faulted ← false
     do {
         net.listen_tls(0, "/nonexistent/cert.pem", "/nonexistent/key.pem")
