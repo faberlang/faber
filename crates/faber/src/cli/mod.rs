@@ -23,9 +23,10 @@
 mod emit;
 
 use clap::{Parser, Subcommand, ValueEnum};
-/// Emission payload and shared target spelling table defined in `cli/emit.rs`.
-pub use emit::{EmitArgs, FaberCliTarget};
+/// Emission payload defined in `cli/emit.rs`; target spellings are shared with the product library.
+pub use emit::EmitArgs;
 use faber_cli::package::DeviceChoice;
+pub use faber_cli::target_catalog::FaberCliTarget;
 use std::path::PathBuf;
 
 /// Compile-time device admission, independent of runtime backend selection.

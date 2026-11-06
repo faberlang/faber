@@ -153,6 +153,15 @@ fn exit_runner_feature_unavailable(command: &str) -> ! {
     exit_status::exit_unavailable();
 }
 
+/// Report a command whose device-runtime support is absent and terminate with `UNAVAILABLE`.
+#[cfg(not(feature = "device-runtime"))]
+fn exit_device_runtime_feature_unavailable(command: &str) -> ! {
+    eprintln!(
+        "error: {command} requires the device-runtime feature; rebuild with feature `device-runtime`"
+    );
+    exit_status::exit_unavailable();
+}
+
 /// `faber check --air --json` machine rows (schema version 2).
 ///
 /// One JSON object per report row, one row per line. `schema_version` distinguishes the machine
@@ -447,7 +456,7 @@ fn dispatch(command: Command) {
             }
         }
         #[cfg(not(feature = "device-runtime"))]
-        Command::Worker(_) => exit_runner_feature_unavailable("worker"),
+        Command::Worker(_) => exit_device_runtime_feature_unavailable("worker"),
         #[cfg(feature = "runner")]
         Command::FmirRun(args) => cmd_fmir_run_image(args),
         #[cfg(not(feature = "runner"))]
