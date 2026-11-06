@@ -748,21 +748,15 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
 }
 
 #[test]
-fn a_suite_inside_its_cases_skips_its_own_build_workspace() {
+fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let suite = dir.path().join("behavior");
-    fs::create_dir_all(suite.join("borrow-alias")).expect("case group");
-    fs::write(suite.join("borrow-alias").join("probe.fab"), "main {\n}\n").expect("case");
-    fs::write(suite.join("corpus.toml"), "version = 1\ncases_dir = \".\"\n").expect("manifest");
-    // A lane's workspace output under `<suite>/target` is never a case.
-    let workspace = suite.join("target").join("corpus").join("ts");
-    fs::create_dir_all(&workspace).expect("workspace");
-    fs::write(workspace.join("copied.fab"), "main {\n}\n").expect("workspace file");
-    let loaded = super::load_suite(&suite, "runner")
-        .map_err(|error| error.message)
-        .expect("the suite serves its own directory");
-    let ids: Vec<&str> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
-    assert_eq!(ids, ["borrow-alias/probe.fab"]);
+    let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");
+    fs::create_dir(repo.join(".git")).expect("repository marker");
+    let suite = repo.join("corpus").join("behavior");
+    fs::create_dir_all(&suite).expect("suite dir");
+    let workspace = super::suite_workspace(&suite);
+    assert_eq!(workspace, repo.join("target/corpus/corpus/behavior"));
+    assert!(!workspace.starts_with(&suite));
 }
 
 #[cfg(unix)]

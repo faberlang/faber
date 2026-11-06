@@ -46,9 +46,10 @@
 //!
 //! Effects include reading manifests and input files, locating or materializing runtimes, launching child
 //! commands, draining both output pipes, and killing process groups on timeout. Build executors may
-//! write under `<suite>/target/corpus/<lane>`. The runner caps concurrency and restores suite order
-//! before printing schema-1 JSON case rows and a final summary to stdout; its human summary goes to
-//! stderr. Other executors own their corresponding row and summary production.
+//! write under the suite workspace (`suite_workspace`: `<repo>/target/corpus/<suite path>/<lane>`,
+//! never inside the suite). The runner caps concurrency and restores suite order before printing
+//! schema-1 JSON case rows and a final summary to stdout; its human summary goes to stderr. Other
+//! executors own their corresponding row and summary production.
 //!
 //! Load/configuration failures stop before execution with classified exit statuses; `fail_*`
 //! helpers print a JSON error row. Missing features use the relevant feature gate. During runner
@@ -1224,9 +1225,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         return Err(format!("cases directory is missing: {}", cases_root.display()).into());
     }
     let mut case_paths = Vec::new();
-    // A suite whose `corpus.toml` sits inside its own cases (`cases_dir = "."`)
-    // holds its build workspace there too; that tree is output, never cases.
-    find_cases(&cases_root, &root.join("target"), &mut case_paths)?;
+    find_cases(&cases_root, &mut case_paths)?;
     // Directory order is filesystem order; sorting by path makes both the case
     // list and the JSONL stream deterministic across machines and runs.
     case_paths.sort();
@@ -1395,12 +1394,30 @@ fn resolve_suite_roots(
         .collect()
 }
 
+/// Where a suite's lanes build: `<repo>/target/corpus/<suite path in repo>`, beside cargo's own
+/// output, so no build tree lands among sources. A suite outside any Git checkout builds under the
+/// Faber cache instead (`<cache>/corpus/<absolute suite path>`). Each lane takes its own
+/// subdirectory of the returned path.
+pub(super) fn suite_workspace(suite: &Path) -> PathBuf {
+    let suite = fs::canonicalize(suite).unwrap_or_else(|_| suite.to_path_buf());
+    if let Some(repo) = suite.ancestors().find(|dir| dir.join(".git").exists()) {
+        let relative = suite.strip_prefix(repo).unwrap_or(Path::new(""));
+        return repo.join("target").join("corpus").join(relative);
+    }
+    let relative: PathBuf = suite
+        .components()
+        .filter(|component| matches!(component, Component::Normal(_)))
+        .collect();
+    faber_cli::package::cache_dir()
+        .join("corpus")
+        .join(relative)
+}
+
 /// Collect the case paths under `dir`: a `case.toml` is a directory case, any other `.fab` file is
 /// a single-file case. A directory holding a `case.toml` is a case and is not descended into; any
 /// other directory is recursed into. A stray `.expected` outside a case directory is an error: a
-/// sidecar the loader would otherwise silently ignore is surfaced instead. The suite's build
-/// `workspace` is skipped wherever it falls inside `dir`.
-fn find_cases(dir: &Path, workspace: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
+/// sidecar the loader would otherwise silently ignore is surfaced instead.
+fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     let marker = dir.join(CASE_MANIFEST);
     if marker.is_file() {
         cases.push(marker);
@@ -1417,9 +1434,7 @@ fn find_cases(dir: &Path, workspace: &Path, cases: &mut Vec<PathBuf>) -> Result<
             .map_err(|error| unreadable(format!("cannot read case type: {error}")))?;
         let path = entry.path();
         if file_type.is_dir() {
-            if path != workspace {
-                find_cases(&path, workspace, cases)?;
-            }
+            find_cases(&path, cases)?;
         } else if file_type.is_file() {
             match path.extension().and_then(|ext| ext.to_str()) {
                 Some("fab") => cases.push(path),
