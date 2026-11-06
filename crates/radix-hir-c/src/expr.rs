@@ -467,13 +467,10 @@ impl Emitter<'_> {
             HirExpressionKind::Array(elements) => self.list_literal(expr, elements),
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
-                if base
-                    .ty
-                    .map(|ty| classify(self.types, ty))
-                    .transpose()?
-                    .is_some_and(|class| matches!(class, Ty::Tensor(_)))
+                if let Some(Ty::Tensor(elem)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
                 {
-                    return Err(unsupported("tensor indexing outside the C carrier subset"));
+                    return self.tensor_index_read(base, index, elem);
                 }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),

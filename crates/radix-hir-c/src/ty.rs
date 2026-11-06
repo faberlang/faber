@@ -781,6 +781,18 @@ impl TensorElem {
         }
     }
 
+    /// The semantic element class stored by this tensor carrier family.
+    pub(crate) fn ty(self) -> Ty {
+        match self {
+            Self::Int => Ty::Int,
+            Self::Float => Ty::Float,
+            Self::Float32 => Ty::Float32,
+            Self::Sized(width) => Ty::Sized(width),
+            Self::Modular(width) => Ty::Modular(width),
+            Self::Bits(width) => Ty::Bits(width),
+        }
+    }
+
     /// C family suffix matching the runtime's `FABER_TENSOR(NAME, ELEM)` invocation.
     pub(crate) fn marker(self) -> &'static str {
         match self {
