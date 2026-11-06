@@ -595,11 +595,14 @@ pub fn contract_shape_signature(
                     function.id.0
                 ))
             })?;
-            let (element_ty, _) =
-                data_flow_element_ty_and_count(function_local_ty(function, *first)?, validation)?;
+            let (element_ty, _) = data_flow_element_ty_and_count_or_runtime(
+                function_local_ty(function, *first)?,
+                validation,
+            )?;
             for (binding, local) in operands.iter().copied().enumerate() {
                 let ty = function_local_ty(function, local)?;
-                let (operand_ty, extent) = data_flow_element_ty_and_count(ty, validation)?;
+                let (operand_ty, extent) =
+                    data_flow_element_ty_and_count_or_runtime(ty, validation)?;
                 if binding == 0 {
                     signature.input = storage_input_with_local(0, operand_ty, extent, local);
                 } else {
@@ -635,6 +638,39 @@ pub fn contract_shape_signature(
                 y: 1,
                 z: 1,
             };
+            for &local in &operands {
+                let ty = function_local_ty(function, local)?;
+                let dims = crate::tensor_type::tensor_dims(ty, validation)
+                    .map_err(PlanMappingError::mapping)?;
+                let binding = signature
+                    .resources()
+                    .find(|resource| {
+                        resource.kind == MirKernelResourceKind::StorageBuffer
+                            && resource.source_local == Some(local)
+                    })
+                    .map(|resource| resource.binding)
+                    .ok_or_else(|| {
+                        PlanMappingError::mapping(
+                            "batched attention operand has no storage binding",
+                        )
+                    })?;
+                crate::abi::append_tensor_axis_extent_resources(
+                    &mut signature,
+                    &dims,
+                    binding,
+                    validation,
+                )
+                .map_err(|error| PlanMappingError::mapping(error.message))?;
+            }
+            if signature
+                .resources()
+                .any(MirKernelResource::is_runtime_shaped)
+            {
+                crate::device_program_plans::append_runtime_extent_count_channel(
+                    &mut signature,
+                    validation,
+                );
+            }
         }
         CollectionOpContract::SsmConv1d {
             length, channels, ..
@@ -1308,6 +1344,58 @@ pub fn elementwise_subchain_signature_for_emission(
             next_binding,
             MirType::semantic(extent_ty),
         ));
+        next_binding = next_binding.saturating_add(1);
+    }
+    // Carry call-time axes for every dynamic tensor resource so a rank-one
+    // bias can be indexed by its actual trailing width at launch.
+    let mut dynamic_axes = Vec::new();
+    for resource in signature.resources().filter(|resource| {
+        resource.kind == MirKernelResourceKind::StorageBuffer && resource.source_local.is_some()
+    }) {
+        let Some(local) = resource.source_local else {
+            continue;
+        };
+        let Ok(ty) = function_local_ty(function, local) else {
+            continue;
+        };
+        let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+            continue;
+        };
+        for (axis, dim) in dims.iter().enumerate() {
+            if matches!(dim, crate::tensor_type::Dim::Runtime)
+                && let Ok(axis) = u32::try_from(axis)
+            {
+                dynamic_axes.push((resource.binding, axis));
+            }
+        }
+    }
+    if !dynamic_axes.is_empty() {
+        let extent_ty = validation
+            .types
+            .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+            .ok_or_else(|| {
+                PlanMappingError::mapping(
+                    "runtime elementwise tensor axes require an existing u32 extent carrier",
+                )
+            })?;
+        for (tensor_binding, axis) in dynamic_axes {
+            signature.extra_inputs.push(MirKernelResource {
+                group: 0,
+                binding: next_binding,
+                kind: MirKernelResourceKind::TensorAxisExtent {
+                    tensor_binding,
+                    axis,
+                },
+                role: MirKernelResourceRole::Input,
+                access: MirKernelResourceAccess::Read,
+                element_ty: MirType::semantic(extent_ty),
+                element_count: 1,
+                source_local: None,
+                source_name: None,
+                reduced_projection: None,
+            });
+            next_binding = next_binding.saturating_add(1);
+        }
     }
     Ok(signature)
 }

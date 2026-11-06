@@ -167,9 +167,11 @@ pub fn geometry_for_call(
         // is one thread per output row element, so its launch is the output
         // element count from the call-site shape too. The plan's own `T`/`D`
         // facts may be runtime and are not read here.
-        CollectionKernelPlan::Elementwise | CollectionKernelPlan::Gather(_) => {
+        CollectionKernelPlan::Elementwise => {
+            validate_elementwise_call_shapes(unit, shapes)?;
             generic_1d(unit, output_count(unit, &counts)?)
         }
+        CollectionKernelPlan::Gather(_) => generic_1d(unit, output_count(unit, &counts)?),
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
         }
@@ -471,6 +473,61 @@ fn rms_normalization_geometry(
         },
         row_workgroup,
     )
+}
+
+/// Check the call-time elementwise indexing relation before deriving a generic launch.
+///
+/// Equal shapes and scalar/[1] broadcasts are admitted. A single rank extension
+/// `[D] -> [B,D]` is admitted only when its actual width equals the output's
+/// trailing axis. Any mismatch is a recoverable shape error before dispatch.
+fn validate_elementwise_call_shapes(
+    unit: &KernelUnit,
+    shapes: &[Vec<u64>],
+) -> Result<(), GeometryError> {
+    let output_index = unit
+        .resources
+        .iter()
+        .position(|resource| resource.access == MirKernelResourceAccess::Write)
+        .ok_or_else(|| {
+            GeometryError::new(
+                GEOMETRY_SHAPE_NOT_COVERED,
+                vec![(
+                    "reason",
+                    "elementwise launch has no output resource".to_owned(),
+                )],
+            )
+        })?;
+    let output = shapes.get(output_index).ok_or_else(|| {
+        GeometryError::new(
+            GEOMETRY_SHAPE_COUNT,
+            vec![("resource", output_index.to_string())],
+        )
+    })?;
+    let mismatch = || {
+        GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![(
+                "reason",
+                "elementwise runtime operand shape does not match the output or admitted broadcast relation".to_owned(),
+            )],
+        )
+    };
+    for (index, resource) in unit.resources.iter().enumerate() {
+        if resource.access != MirKernelResourceAccess::Read {
+            continue;
+        }
+        let input = shapes.get(index).ok_or_else(|| {
+            GeometryError::new(GEOMETRY_SHAPE_COUNT, vec![("resource", index.to_string())])
+        })?;
+        if input == output || input.is_empty() || input.as_slice() == [1] {
+            continue;
+        }
+        if output.len() == input.len() + 1 && input == &output[1..] {
+            continue;
+        }
+        return Err(mismatch());
+    }
+    Ok(())
 }
 
 /// Checked per-resource products for the single-launch path; no resource may be empty.
