@@ -30,8 +30,8 @@ use radix_types::{Type, TypeId, TypeTable};
 // and tests assert them by value, so renaming one is a diagnostic-identity
 // change, not a local refactor.
 const ISSUE: &str = "tensor_lift_unsupported_on_target";
-const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target";
-const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
+pub const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target";
+pub const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
 const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
 
 /// How the operands of a gated register form are written.
