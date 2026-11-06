@@ -652,6 +652,34 @@ fn the_go_tensor_vector_and_sparsa_rows_spell_as_the_flat_rt_names() {
 }
 
 #[test]
+fn the_go_matrix_rows_spell_as_rt_carrier_and_selection_names() {
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_MATRIX), "rt.MatrixMatrix");
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_NEW), "rt.MatrixNew");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_FROM_LIST),
+        "rt.MatrixFromList"
+    );
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_INDEX), "rt.MatrixIndex");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_INDEX_VALUE),
+        "rt.MatrixIndexValue"
+    );
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_INDEX_RANGE),
+        "rt.MatrixIndexRange"
+    );
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_SELECT), "rt.MatrixSelect");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_ELEMENT_COUNT),
+        "rt.MatrixElementCount"
+    );
+    assert_eq!(
+        spell(Target::HirTypeScript, &MATRIX_MATRIX).as_deref(),
+        Ok("matrix.Matrix")
+    );
+}
+
+#[test]
 fn the_go_carrier_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&ORDER_ORDER, "rt.OrderOrder"),
