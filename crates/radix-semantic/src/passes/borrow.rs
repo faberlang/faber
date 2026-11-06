@@ -983,12 +983,24 @@ impl<'a> BorrowChecker<'a> {
     /// Prefer a typed callee's signature; only an untyped named path falls back
     /// to the declaration index. `Some([])` denotes a zero-parameter signature,
     /// while `None` makes the caller visit arguments without destination checks.
-    fn call_params(&self, callee: &HirExpression) -> Option<&[ParamType]> {
+    fn call_params(&self, callee: &HirExpression) -> Option<Vec<ParamType>> {
         if let Some(ty) = callee.ty {
-            return Self::callee_signature(self.types, ty).map(|sig| sig.params.as_slice());
+            return Self::callee_signature(self.types, ty).map(|sig| sig.params.clone());
         }
         match &callee.kind {
-            HirExpressionKind::Path(def_id) => self.func_params.get(def_id).map(Vec::as_slice),
+            HirExpressionKind::Path(def_id) => self.func_params.get(def_id).cloned(),
+            // Imported namespace members are represented as `namespace.member` in HIR.
+            // They have no local function declaration to index, and may have no
+            // expression type, so recover the remapped contract from the resolver.
+            HirExpressionKind::Field(namespace, member) => {
+                let HirExpressionKind::Path(namespace_def) = namespace.kind else {
+                    return None;
+                };
+                let namespace = self.resolver.get_symbol(namespace_def)?.name;
+                self.resolver
+                    .namespace_file_function_canonical(namespace, *member)
+                    .map(|sig| sig.params.clone())
+            }
             _ => None,
         }
     }
@@ -1003,7 +1015,7 @@ impl<'a> BorrowChecker<'a> {
             }
             return;
         };
-        let params = params.to_vec();
+        let params = params;
         if matches!(&callee.kind, HirExpressionKind::Path(def_id)
             if self.kernel_fns.contains(def_id))
         {
@@ -1855,9 +1867,7 @@ impl<'a> BorrowChecker<'a> {
             return Vec::new();
         }
         let (params, args) = match &call.kind {
-            HirExpressionKind::Call(callee, _, args, _) => {
-                (self.call_params(callee).map(<[ParamType]>::to_vec), args)
-            }
+            HirExpressionKind::Call(callee, _, args, _) => (self.call_params(callee), args),
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 (self.user_method_params(receiver, *method), args)
             }
