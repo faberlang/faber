@@ -1,0 +1,46 @@
++++ toml
+term = "performance-helper-hot-loop"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "itera_stmt", "itera_clause", "itera_binding", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "assignment", "equality", "equality_tail", "additive_expr", "nota_stmt", "incipit_stmt"]
+category = "function"
+summary = "Compares a small helper call in a hot loop with the equivalent inlined arithmetic."
+syntax = "for from values let value { helper(value) }"
+related = ["itera", "functio", "performance-fast-forms"]
+locale = "en"
+
++++ text stdout
+14999950000
+
++++ faber
+# Helper calls can be measurable, but compiler inlining is backend-dependent.
+fn adjust(int value) → int {
+    return value * 3 + 1
+}
+
+fn sum_with_helper(list<int> values) → int {
+    mut int total ← 0
+    for from values let value {
+        total ← total + adjust(value)
+    }
+    return total
+}
+
+fn sum_inlined(list<int> values) → int {
+    mut int total ← 0
+    for from values let value {
+        total ← total + (value * 3 + 1)
+    }
+    return total
+}
+
+main args args {
+    mut list<int> values ← []
+    for range 0 ‥ 100000 let i {
+        values.append(i)
+    }
+    if args.length() ≻ 0 and args[0] ≡ "helper" {
+        print sum_with_helper(values)
+    } else {
+        print sum_inlined(values)
+    }
+}
