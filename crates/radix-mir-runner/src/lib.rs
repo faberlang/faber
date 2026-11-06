@@ -4311,7 +4311,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         flags.map(|flags| self.interner.resolve(flags)),
                     );
                     let program = RegexProgram::compile(&pattern_text).map_err(|payload| {
-                        RunnerError::internal(span, format!("constant regex is invalid: {payload}"))
+                        let mut error = RunnerError::conversion_with_issue(
+                            span,
+                            format!("invalid regex literal: {payload}"),
+                            "runner_invalid_regex_literal",
+                        );
+                        error.args.push(("construct".to_owned(), "regex literal".to_owned()));
+                        error.args.push(("detail".to_owned(), payload));
+                        error
                     })?;
                     let program = Rc::new(program);
                     self.regex_literals
