@@ -4113,22 +4113,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                                 .get(field)?
                                 .semantic_id()
                         }
-                        // An element of a tuple is its declared part.
-                        MirProjection::Index(MirOperand::Constant(MirConstant::Int(position)))
-                        | MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(
-                            position,
-                        ))) if matches!(self.types.get(ty), Type::Tuple(_)) => {
-                            let Type::Tuple(parts) = self.types.get(ty) else {
-                                return None;
-                            };
-                            *parts.get(usize::try_from(*position).ok()?)?
+                        MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
+                            match radix_mir::ty::tuple_index_projection(
+                                index,
+                                MirType::semantic(ty),
+                                self.types,
+                            )
+                            .ok()?
+                            {
+                                Some((_, element_ty)) => element_ty.semantic_id(),
+                                None => ty,
+                            }
                         }
                         // An element of a numeric collection renders at the
                         // collection's element width.
-                        MirProjection::Index(_)
-                        | MirProjection::ProvenIndex(_)
-                        | MirProjection::VectorLane(_)
-                        | MirProjection::MatrixCell { .. } => ty,
+                        MirProjection::VectorLane(_) | MirProjection::MatrixCell { .. } => ty,
                         _ => return None,
                     };
                 }
