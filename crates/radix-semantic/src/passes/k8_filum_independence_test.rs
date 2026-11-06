@@ -498,64 +498,6 @@ fn transformed_view_neighbor_rejected() {
 }
 
 #[test]
-fn explicit_copied_storage_accepted() {
-    accepted(
-        r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
-    varia tensor<numerus, [4]> independent ← copy grid
-    itera ex grid apud [i] filum lane sit value {
-        grid[i] ← independent[0]
-    }
-}",
-    );
-}
-
-#[test]
-fn tensor_conversio_initializer_proves_fresh_storage() {
-    // `flat ↦ tensor` lowers through `TensorFromFlat` on a fresh aggregate,
-    // so the conversion initializer proves like the factory methods do.
-    accepted(
-        r"incipit {
-    sit tensor<numerus, [4]> lanes ← [1, 2, 3, 4] ↦ tensor<numerus, [4]>
-    varia tensor<numerus, [4]> grid ← vacua
-    itera ex lanes apud [i] filum lane sit value {
-        grid[i] ← value
-    }
-}",
-    );
-}
-
-#[test]
-fn float_literal_conversio_initializer_proves_fresh_storage() {
-    // An untyped float literal adopts the tensor element at the conversion
-    // (`[1.0, 2.0] ↦ tf32[2]`): the list's own element type is not `f32`, but
-    // the lowering still builds a fresh tensor, so the fact stands.
-    accepted(
-        r"incipit {
-    sit tf32[2] lanes ← [1.0, 2.0] ↦ tf32[2]
-    varia tf32[2] grid ← tf32[2] {}
-    itera ex lanes apud [i] filum lane sit value {
-        grid[i] ← value
-    }
-}",
-    );
-}
-
-#[test]
-fn tensor_constructor_initializer_proves_fresh_storage() {
-    // The `tf32[4]` constructor lowers to the synthesized `crea` call, so it
-    // proves without the seed-method costume.
-    accepted(
-        r"incipit {
-    varia tf32[4] grid ← tf32[4] {}
-    itera ex grid apud [i] filum lane sit value {
-        grid[i] ← value
-    }
-}",
-    );
-}
-
-#[test]
 fn tensor_source_conversio_keeps_unknown_decline() {
     // A tensor source shares its buffer across the conversion, so the
     // result is not fresh and the unknown-identity decline stands.

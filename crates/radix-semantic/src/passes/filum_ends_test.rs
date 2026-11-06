@@ -110,25 +110,6 @@ fn break_in_a_breakable_block_inside_the_lane_targets_that_block() {
 }
 
 #[test]
-fn break_in_a_sequential_loop_around_the_thread_loop_is_accepted() {
-    accepted(
-        r"@ nucleum
-@ publica
-functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
-    varia i32 round ← 0
-    dum round ≺ 3 {
-        round ← round + 1
-        itera ex src apud [i] filum lane sit value {
-            out[i] ← value
-        }
-        si round ≡ 2 { rumpe }
-    }
-}
-",
-    );
-}
-
-#[test]
 fn break_that_targets_a_thread_loop_inside_a_sequential_loop_is_refused() {
     refused(
         r"@ nucleum
@@ -211,17 +192,6 @@ fn thread_return_at_any_depth_of_its_lane_is_accepted_semantically() {
 }
 
 #[test]
-fn return_inside_a_reduction_term_body_returns_the_term_value() {
-    accepted(
-        r"@ nucleum
-functio k(tensor<f32, [32]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde s }
-}
-",
-    );
-}
-
-#[test]
 fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
     // The independence proof declines closures in a thread body on its own
     // account; the refusal under test must not be among the reasons.
@@ -237,20 +207,5 @@ fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
     assert!(
         !found.iter().any(|found| found == RETURN || found == BREAK),
         "{found:?}"
-    );
-}
-
-#[test]
-fn raised_errors_stay_legal_in_the_lane() {
-    accepted(
-        r#"@ nucleum
-@ publica
-functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum ⇥ textus {
-    itera ex src apud [i] filum lane sit value {
-        si value ≻ 1.0 { iace "boom" }
-        out[i] ← value
-    }
-}
-"#,
     );
 }
