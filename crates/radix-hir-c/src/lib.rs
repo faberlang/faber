@@ -697,9 +697,14 @@ impl Emitter<'_> {
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
+        // Nested-list families are discovered while bodies were written (the
+        // support set holds their Struct rows), so their instantiations are
+        // collected after the bodies too.
+        let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
         let mut out = self.support.text(self.arena);
         out.push_str(&vector_declarations);
+        out.push_str(&nested_list_families);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
         // reference with its counts already in place.

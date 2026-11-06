@@ -68,9 +68,11 @@ fn generic_function() {
 
 #[test]
 fn nested_list_type() {
+    // A nested list emits through its own family (see `list_test`), but its
+    // display has no runtime row: the construct stays refused by name.
     assert_eq!(
         rejected("main {\n    let list<list<int>> grid ← [[1], [2]]\n    print grid\n}"),
-        "nested list type"
+        "display of a nested list"
     );
 }
 

@@ -973,6 +973,9 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("sorting a list of genus"));
         }
+        if matches!(elem, Elem::Nested(_)) {
+            return Err(unsupported("sorting a nested list"));
+        }
         if elem == Elem::OptionalInt {
             return Err(unsupported("sorting a list of optionals"));
         }
@@ -1009,6 +1012,15 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("optional query on a list of genus"));
+        }
+        // A nested list carries only the family-template queries: an indexed
+        // read. The order- and membership-based queries would call the
+        // comparator helpers, which no nested family instantiates.
+        if matches!(elem, Elem::Nested(_))
+            && !(op == MirCollectionOp::Index
+                && entry.return_kind != IntrinsicReturnKind::OptionInner)
+        {
+            return Err(unsupported("nested list method outside the subset"));
         }
         if elem == Elem::OptionalInt
             && !(op == MirCollectionOp::Index
@@ -1324,10 +1336,13 @@ impl Emitter<'_> {
     /// display string at runtime; it does not print itself.
     ///
     /// # Errors
-    /// Rejects genus or optional-element lists and propagates element-spelling or display-token literal errors.
+    /// Rejects genus, nested, or optional-element lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("display of a list of genus"));
+        }
+        if matches!(elem, Elem::Nested(_)) {
+            return Err(unsupported("display of a nested list"));
         }
         if elem == Elem::OptionalInt {
             return Err(unsupported("display of a list of optionals"));
