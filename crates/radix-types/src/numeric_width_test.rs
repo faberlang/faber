@@ -60,7 +60,7 @@ fn tensor_sugar_width_marker_strips_t_prefix() {
 }
 
 #[test]
-fn sparsa_sugar_width_marker_strips_s_prefix() {
+fn sparse_sugar_width_marker_strips_s_prefix() {
     assert_eq!(sparsa_sugar_width_marker("sf32"), Some("f32"));
     assert_eq!(sparsa_sugar_width_marker("su32"), Some("u32"));
     assert_eq!(sparsa_sugar_width_marker("si64"), Some("i64"));
@@ -81,7 +81,7 @@ fn is_numeric_width_type_sugar_recognizes_bare_and_prefixed_markers() {
 }
 
 #[test]
-fn lista_sugar_width_marker_strips_l_prefix() {
+fn list_sugar_width_marker_strips_l_prefix() {
     assert_eq!(lista_sugar_width_marker("lf32"), Some("f32"));
     assert_eq!(lista_sugar_width_marker("lu32"), Some("u32"));
     assert_eq!(lista_sugar_width_marker("li64"), Some("i64"));
@@ -90,7 +90,7 @@ fn lista_sugar_width_marker_strips_l_prefix() {
 }
 
 #[test]
-fn lista_sugar_accepts_bits_without_extending_other_prefixes() {
+fn list_sugar_accepts_bits_without_extending_other_prefixes() {
     for marker in ["b8", "b16", "b32", "b64"] {
         let short = format!("l{marker}");
         assert_eq!(lista_sugar_width_marker(&short), Some(marker));
@@ -115,7 +115,7 @@ fn lista_sugar_accepts_bits_without_extending_other_prefixes() {
 }
 
 #[test]
-fn parses_signed_and_unsigned_numerus_widths() {
+fn parses_signed_and_unsigned_integer_widths() {
     for (marker, expected) in [
         ("i8", NumericWidth::I8),
         ("i16", NumericWidth::I16),
@@ -135,7 +135,7 @@ fn parses_signed_and_unsigned_numerus_widths() {
 }
 
 #[test]
-fn rejects_float_markers_on_numerus() {
+fn rejects_float_markers_on_integer() {
     assert_eq!(
         NumericWidth::from_marker("f32", Primitive::Numerus),
         Err(WidthError::FloatOnNumerus)
@@ -147,7 +147,7 @@ fn rejects_float_markers_on_numerus() {
 }
 
 #[test]
-fn from_marker_admits_bf16_on_fractus() {
+fn from_marker_admits_bf16_on_float() {
     assert_eq!(
         NumericWidth::from_marker("bf16", Primitive::Fractus),
         Ok(NumericWidth::BF16)
@@ -226,7 +226,7 @@ fn widening_lattice_allows_i32_to_i64() {
 }
 
 #[test]
-fn bare_numerus_equals_i64_sized_form() {
+fn bare_integer_equals_i64_sized_form() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Numerus);
     let sized = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
@@ -234,7 +234,7 @@ fn bare_numerus_equals_i64_sized_form() {
 }
 
 #[test]
-fn tensor_element_rejects_textus() {
+fn tensor_element_rejects_text() {
     let mut types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
     assert!(!super::is_tensor_element_type(&types, textus));
@@ -243,7 +243,7 @@ fn tensor_element_rejects_textus() {
 }
 
 #[test]
-fn tensor_element_conversio_allows_sized_widen_and_narrow() {
+fn tensor_element_conversion_allows_sized_widen_and_narrow() {
     let mut types = TypeTable::new();
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
@@ -257,7 +257,7 @@ fn tensor_element_conversio_allows_sized_widen_and_narrow() {
 }
 
 #[test]
-fn tensor_element_conversio_rejects_cross_family_sized_pair() {
+fn tensor_element_conversion_rejects_cross_family_sized_pair() {
     let mut types = TypeTable::new();
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
@@ -396,7 +396,7 @@ fn modular_word_lowering_reports_typed_issues() {
 }
 
 #[test]
-fn checked_integer_conversio_covers_every_range_losing_pair() {
+fn checked_integer_conversion_covers_every_range_losing_pair() {
     use NumericWidth::{F64, I8, I16, I64, U8, U16, U64};
     assert!(NumericWidth::is_checked_integer_conversio(I64, U8));
     assert!(NumericWidth::is_checked_integer_conversio(I64, I8));
@@ -491,7 +491,7 @@ fn policy_words_never_implicitly_assign_across_their_family() {
 }
 
 #[test]
-fn conversio_widening_keeps_signed_into_f64_but_not_u64() {
+fn conversion_widening_keeps_signed_into_f64_but_not_u64() {
     use NumericWidth::{F64, I32, I64, U64};
     assert!(NumericWidth::is_conversio_widening(I32, F64));
     assert!(NumericWidth::is_conversio_widening(I64, F64));
@@ -500,7 +500,7 @@ fn conversio_widening_keeps_signed_into_f64_but_not_u64() {
 }
 
 #[test]
-fn i64_to_f64_is_not_assignable_but_tensor_element_conversio_allows_it() {
+fn i64_to_f64_is_not_assignable_but_tensor_element_conversion_allows_it() {
     let mut types = TypeTable::new();
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);

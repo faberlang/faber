@@ -288,7 +288,7 @@ fn window_rejects_negative_values_and_accepts_zero() {
 }
 
 #[test]
-fn fractus_values_compare_and_hash_by_canonical_bits() {
+fn float_values_compare_and_hash_by_canonical_bits() {
     // IEEE negative zero and positive zero are equal values; the model keeps
     // one canonical bit form so Eq and Hash agree (design §6.3 `fractus`).
     assert_eq!(PredicateValue::Fractus(-0.0), PredicateValue::Fractus(0.0));

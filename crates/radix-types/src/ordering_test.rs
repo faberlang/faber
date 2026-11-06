@@ -61,7 +61,7 @@ fn tuples_conform_only_when_every_element_does() {
 }
 
 #[test]
-fn genus_and_param_conform_through_the_caller() {
+fn struct_and_param_conform_through_the_caller() {
     let mut types = TypeTable::new();
     let genus = types.intern(Type::Struct(DefId(5000)));
     let other = types.intern(Type::Struct(DefId(5001)));
