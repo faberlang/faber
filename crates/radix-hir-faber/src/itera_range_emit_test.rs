@@ -57,7 +57,7 @@ impl KeywordSurface for EnSurface {
             "fixum" => "const",
             "sit" => "let",
             "varia" => "mut",
-            // The `en` pack's filum row (`filum = "thread"`), as emitted by
+            // The `en` pack's `filum` row (`filum = "thread"`), as emitted by
             // the locale-backed surface bridge.
             "filum" => "thread",
             key => key,
