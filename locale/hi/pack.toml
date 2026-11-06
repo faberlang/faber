@@ -3782,6 +3782,271 @@ help = "सीमा हटा दें, या उसके भीतर क�
 message = "इस {capta} सीमा के भीतर कुछ भी विफल नहीं हो सकता: इसका त्रुटि चैनल खाली है"
 help = "सीमा हटा दें, या उसके भीतर कोई विफल हो सकने वाली कॉल करें"
 
+
+[diagnostics.SEM060]
+message = "अमान्य स्थिरांक प्रारंभिक मान"
+help = "मान की गणना फ़ंक्शन में करें या निर्माण-समय के लिए `{praefixum}` उपयोग करें।"
+
+[diagnostics.SEM060.issues.constant_initializer_not_constant]
+message = "स्थिरांक `{name}` का प्रारंभिक मान संकलन-समय स्थिरांक नहीं है"
+help = "मान की गणना फ़ंक्शन में करें या निर्माण-समय के लिए `{praefixum}` उपयोग करें।"
+
+[diagnostics.SEM060.issues.constant_arithmetic_overflow]
+message = "स्थिरांक `{name}` का प्रारंभिक मान उसके प्रकार की सीमा से बाहर है"
+help = "मान की गणना फ़ंक्शन में करें या निर्माण-समय के लिए `{praefixum}` उपयोग करें।"
+
+[diagnostics.SEM060.issues.constant_division_by_zero]
+message = "स्थिरांक `{name}` के प्रारंभिक मान में शून्य से भाग है"
+help = "मान की गणना फ़ंक्शन में करें या निर्माण-समय के लिए `{praefixum}` उपयोग करें।"
+
+[diagnostics.SEM060.issues.constant_deferred]
+message = "स्थिरांक का प्रारंभिक मान बाद में गणना के लिए टला है"
+help = "मान की गणना फ़ंक्शन में करें या निर्माण-समय के लिए `{praefixum}` उपयोग करें।"
+
+[diagnostics.SEM060.issues.constant_dependency]
+message = "स्थिरांक का प्रारंभिक मान किसी गैर-स्थिर मान पर निर्भर है"
+help = "मान की गणना फ़ंक्शन में करें या निर्माण-समय के लिए `{praefixum}` उपयोग करें।"
+
+[diagnostics.SEM061]
+message = "अमान्य निर्माण-समय एम्बेड"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_file_missing]
+message = "एम्बेड की गई फ़ाइल `{path}` मौजूद नहीं है"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_file_unreadable]
+message = "एम्बेड की गई फ़ाइल `{path}` पढ़ी नहीं जा सकती"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_path_absolute]
+message = "एम्बेड किया गया पथ `{path}` निरपेक्ष है"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_path_escapes_package]
+message = "एम्बेड किया गया पथ `{path}` पैकेज से बाहर जाता है"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_no_source_root]
+message = "एम्बेड पथ `{path}` के लिए स्रोत-पैकेज उपलब्ध नहीं है"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_invalid_utf8]
+message = "एम्बेड की गई फ़ाइल `{path}` मान्य UTF-8 नहीं है"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_type_invalid]
+message = "`{insere}` का प्रकार `textus` या `{lista}<b8>` होना चाहिए"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_type_required]
+message = "`{insere}` के लिए `textus` या `{lista}<b8>` प्रकार घोषित करें"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM061.issues.insere_outside_constant]
+message = "`{insere}` केवल स्थिरांक के प्रारंभिक मान या फ़ील्ड के डिफ़ॉल्ट में मान्य है"
+help = "पैकेज के भीतर मौजूद पठनीय फ़ाइल एम्बेड करें; UTF-8 के लिए `textus`, कच्चे बाइट के लिए `{lista}<b8>` घोषित करें।"
+
+[diagnostics.SEM062]
+message = "शीर्ष-स्तरीय बाइंडिंग अमान्य है"
+help = "चलने-समय का मान फ़ंक्शन में रखें; मॉड्यूल-स्तर पर केवल स्थिरांक रखें।"
+
+[diagnostics.SEM062.issues.top_level_binding]
+message = "शीर्ष-स्तरीय `{name}` परिवर्तनशील बाइंडिंग नहीं हो सकता"
+help = "चलने-समय का मान फ़ंक्शन में रखें; मॉड्यूल-स्तर पर केवल स्थिरांक रखें।"
+
+[diagnostics.SEM063]
+message = "यहाँ सदस्य सुलभ नहीं है"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_private_read]
+message = "`{member}` `{owner}` के लिए निजी है; इसे यहाँ पढ़ा नहीं जा सकता"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_private_write]
+message = "`{member}` `{owner}` के लिए निजी है; इसे यहाँ लिखा नहीं जा सकता"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_private_call]
+message = "`{member}` `{owner}` के लिए निजी है; इसे यहाँ बुलाया नहीं जा सकता"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_interna_read]
+message = "`{owner}` का `{member}` दूसरे पैकेज से पढ़ने के लिए आंतरिक है"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_interna_write]
+message = "`{owner}` का `{member}` दूसरे पैकेज से लिखने के लिए आंतरिक है"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_interna_call]
+message = "`{owner}` का `{member}` दूसरे पैकेज से बुलाने के लिए आंतरिक है"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.union_member_visibility_differs]
+message = "यूनियन के सदस्यों में `{member}` की दृश्यता अलग है: {detail}"
+help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM064]
+message = "अमान्य `{praefixum}` प्रारंभिक मान"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_outside_constant]
+message = "`{praefixum}` केवल स्थिरांक का प्रारंभिक मान हो सकता है"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_captures_local]
+message = "`{name}` का `{praefixum}` स्थानीय `{captured}` मान पढ़ता है"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_type_parameter]
+message = "`{name}` का `{praefixum}` प्रकार पैरामीटर `{param}` पर निर्भर है"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_forbidden]
+message = "`{name}` का `{praefixum}` निषिद्ध प्रभाव `{effect}` तक पहुँचता है"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_failed]
+message = "निर्माण-समय `{praefixum}` गणना विफल हुई: {message}"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_step_limit]
+message = "`{name}` का `{praefixum}` {limit} चरणों में पूरा नहीं हुआ"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_no_result]
+message = "`{name}` का `{praefixum}` बिना मान लौटाए पूरा हुआ"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_result_not_literal]
+message = "`{name}` के `{praefixum}` परिणाम का शाब्दिक रूप नहीं है"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_unsupported]
+message = "`{name}` का `{praefixum}` निर्माण-समय पर नहीं चल सकता: {detail}"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.SEM064.issues.praefixum_import_unavailable]
+message = "`{name}` का `{praefixum}` अनुपलब्ध आयात `{callee}` तक पहुँचता है"
+help = "निर्माण-समय ब्लॉक को शुद्ध गणना तक सीमित रखें जो शाब्दिक मान लौटाए।"
+
+[diagnostics.WARN018]
+message = "लंबी स्ट्रिंग-जोड़ श्रृंखला; स्ट्रिंग टेम्पलेट बेहतर है"
+help = "लंबी जोड़ श्रृंखला के बजाय स्ट्रिंग टेम्पलेट (\"…§…\"(args)) उपयोग करें।"
+
+[diagnostics.WARN018.issues.prefer_string_template]
+message = "लंबी स्ट्रिंग-जोड़ श्रृंखला; स्ट्रिंग टेम्पलेट बेहतर है"
+help = "लंबी जोड़ श्रृंखला के बजाय स्ट्रिंग टेम्पलेट (\"…§…\"(args)) उपयोग करें।"
+
+[diagnostics.WARN019]
+message = "स्थानीय `mut` बाइंडिंग से बचें; `mut` पैरामीटर बेहतर है"
+help = "स्थानीय `mut` के बजाय विशिष्ट उधार को `mut` पैरामीटर के रूप में घोषित करें।"
+
+[diagnostics.WARN019.issues.mut_local]
+message = "स्थानीय `mut` बाइंडिंग से बचें; `mut` पैरामीटर बेहतर है"
+help = "स्थानीय `mut` के बजाय विशिष्ट उधार को `mut` पैरामीटर के रूप में घोषित करें।"
+
+[diagnostics.WARN021]
+message = "बाइंडिंग खाली-संग्रह चिह्न को छिपाती है"
+help = "खाली-संग्रह चिह्न चाहिए तो अलग बाइंडिंग नाम चुनें।"
+
+[diagnostics.WARN021.issues.empty_marker_shadowing]
+message = "बाइंडिंग खाली-संग्रह चिह्न को छिपाती है"
+help = "खाली-संग्रह चिह्न चाहिए तो अलग बाइंडिंग नाम चुनें।"
+
+[diagnostics.WARN021.issues.value_literal_shadowing]
+message = "बाइंडिंग मान शाब्दिक `{keyword}` को छिपाती है"
+help = "`{keyword}` मान शाब्दिक चाहिए तो दूसरा बाइंडिंग नाम चुनें।"
+
+[diagnostics.WARN022]
+message = "सीमाहीन `textus` सूचकांक UTF-8 पढ़ता है और गैर-ASCII पर विफल हो सकता है"
+help = "O(1) सूचकांक के लिए `textus<{magnitudo} N>` उपयोग करें या स्केलर पर पुनरावृत्ति करें।"
+
+[diagnostics.WARN022.issues.unbounded_textus_index]
+message = "सीमाहीन `textus` सूचकांक UTF-8 पढ़ता है और गैर-ASCII पर विफल हो सकता है"
+help = "O(1) सूचकांक के लिए `textus<{magnitudo} N>` उपयोग करें या स्केलर पर पुनरावृत्ति करें।"
+
+[diagnostics.WARN023]
+message = "प्रकार जाँच ऐसे `{type}` सदस्य का नाम लेती है जो `{union}` में नहीं है"
+help = "यूनियन में घोषित सदस्य से प्रकार सीमित करें या जाँचे जाने वाले प्रकार को ठीक करें।"
+
+[diagnostics.WARN023.issues.type_test_member_absent]
+message = "प्रकार जाँच ऐसे `{type}` सदस्य का नाम लेती है जो `{union}` में नहीं है"
+help = "यूनियन में घोषित सदस्य से प्रकार सीमित करें या जाँचे जाने वाले प्रकार को ठीक करें।"
+
+[diagnostics.WARN025]
+message = "यूनियन `{union}` के साझा सदस्य नहीं हैं; संकुचित करने तक केवल संग्रहित किया जा सकता है"
+help = "सदस्य उपयोग से पहले `{est}`/`{discerne}` से प्रकार सीमित करें।"
+
+[diagnostics.WARN025.issues.union_no_common_members]
+message = "यूनियन `{union}` के साझा सदस्य नहीं हैं; संकुचित करने तक केवल संग्रहित किया जा सकता है"
+help = "सदस्य उपयोग से पहले `{est}`/`{discerne}` से प्रकार सीमित करें।"
+
+[diagnostics.WARN026]
+message = "विधि `{method}` के हस्ताक्षर `{union}` के सदस्यों में अलग हैं"
+help = "सदस्य हस्ताक्षर एकसमान करें या विधि का नाम बदलें।"
+
+[diagnostics.WARN026.issues.union_method_signature_shadowed]
+message = "विधि `{method}` के हस्ताक्षर `{union}` के सदस्यों में अलग हैं"
+help = "सदस्य हस्ताक्षर एकसमान करें या विधि का नाम बदलें।"
+
+[diagnostics.WARN027]
+message = "फ़ंक्शन जटिलता सीमा से अधिक है"
+help = "फ़ंक्शन बाँटें या जाँच की जटिलता सीमा बढ़ाएँ।"
+
+[diagnostics.WARN027.issues.complexity_budget_exceeded]
+message = "फ़ंक्शन जटिलता सीमा से अधिक है"
+help = "फ़ंक्शन बाँटें या जाँच की जटिलता सीमा बढ़ाएँ।"
+
+[diagnostics.WARN028]
+message = "सदस्य पर `{annotation}` अनावश्यक है; सदस्य डिफ़ॉल्ट रूप से सार्वजनिक हैं"
+help = "टिप्पणी हटाएँ; सदस्य डिफ़ॉल्ट रूप से सार्वजनिक हैं।"
+
+[diagnostics.WARN028.issues.redundant_member_publica]
+message = "सदस्य पर `{annotation}` अनावश्यक है; सदस्य डिफ़ॉल्ट रूप से सार्वजनिक हैं"
+help = "टिप्पणी हटाएँ; सदस्य डिफ़ॉल्ट रूप से सार्वजनिक हैं।"
+
+[diagnostics.WARN029]
+message = "इस मिलान की पूर्णता जाँची नहीं गई"
+help = "`{ceterum}` शाखा जोड़ें या मिलान को अलग करें ताकि पैटर्न जाँचे जा सकें।"
+
+[diagnostics.WARN029.issues.coverage_unchecked]
+message = "इस मिलान की पूर्णता जाँची नहीं गई"
+help = "`{ceterum}` शाखा जोड़ें या मिलान को अलग करें ताकि पैटर्न जाँचे जा सकें।"
+
+[diagnostics.WARN030]
+message = "`{name}` के आगे का `_` Faber शैली नहीं है"
+help = "पहला `_` हटाएँ; शीर्ष-स्तरीय घोषणाएँ बिना चिह्न के निजी होती हैं।"
+
+[diagnostics.WARN030.issues.leading_underscore]
+message = "`{name}` के आगे का `_` Faber शैली नहीं है"
+help = "पहला `_` हटाएँ; शीर्ष-स्तरीय घोषणाएँ बिना चिह्न के निजी होती हैं।"
+
+[diagnostics.WARN031]
+message = "`{type}.{field}` चक्रीय संदर्भ में बंद होने योग्य मान रख सकता है"
+help = "`close()` स्पष्ट रूप से बुलाएँ या संदर्भ चक्र तोड़ें।"
+
+[diagnostics.WARN031.issues.closable_in_cycle]
+message = "`{type}.{field}` चक्रीय संदर्भ में बंद होने योग्य मान रख सकता है"
+help = "`close()` स्पष्ट रूप से बुलाएँ या संदर्भ चक्र तोड़ें।"
+
+[diagnostics.WARN032]
+message = "`{parameter}` केवल अंतिम `u32` होने के कारण कर्नेल `{kernel}` की लेन पहचान है"
+help = "`{filum}` लूप में `{apud}` से पुनरावृत्ति निर्देशांक बाँधें।"
+
+[diagnostics.WARN032.issues.positional_lane_param]
+message = "`{parameter}` केवल अंतिम `u32` होने के कारण कर्नेल `{kernel}` की लेन पहचान है"
+help = "`{filum}` लूप में `{apud}` से पुनरावृत्ति निर्देशांक बाँधें।"
+
+[diagnostics.WARN033]
+message = "कर्नेल का सूचकांक सीमा में सिद्ध नहीं हुआ; जाँच जारी रहेगी"
+help = "सीमा बताने के लिए सूचकांक को `x ↦ 0 ‥ N` में बदलें या `get` से पढ़ें।"
+
+[diagnostics.WARN033.issues.unproven_kernel_index]
+message = "कर्नेल का सूचकांक सीमा में सिद्ध नहीं हुआ; जाँच जारी रहेगी"
+help = "सीमा बताने के लिए सूचकांक को `x ↦ 0 ‥ N` में बदलें या `get` से पढ़ें।"
+
 [llm]
 system_prompt_snippet = "Emit Hindi reader-locale Faber using Hindi keywords for declarations, control flow, loops, returns, booleans, common primitive types, and list/map collections. Keep Faber glyph syntax unchanged. जब किसी स्ट्रिंग में उद्धरण चिह्न (\" या ') हो, तो उसे «…» से लिखें: गुइलेमे को किसी एस्केप की आवश्यकता नहीं होती।"
 exemplars = ["./exemplars/salve-munde.hi.fab"]
