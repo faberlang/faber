@@ -1,6 +1,6 @@
 //! Parser tests for the kernel declaration head (operator ruling
-//! 2026-10-30): `nucleum name<T>(params) [mode] …` parses as the same
-//! function declaration the `@ nucleum` annotation form marks, and the
+//! 2026-10-30): `kernel name<T>(params) [mode] …` parses as the same
+//! function declaration the `@ kernel` annotation form marks, and the
 //! head's mode synthesizes the annotation the form authors.
 //!
 //! Identity assertions target the structured `issue`, never rendered prose.
@@ -43,7 +43,7 @@ impl KeywordPack for EnKernelHeadPack {
     }
 }
 
-/// The single nucleum annotation riding a statement, with its parsed shape.
+/// The single kernel annotation riding a statement, with its parsed shape.
 fn nucleum_annotation(stmt: &Stmt) -> (bool, KernelTier) {
     let [annotation] = &stmt.annotations[..] else {
         panic!(
