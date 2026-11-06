@@ -222,7 +222,7 @@ impl FunctionLower<'_, '_> {
             return Ok(());
         }
         // The same box, read under the other open-data name: identity for a type onto itself,
-        // and for a json document read as `valor` (which accepts every document).
+        // and for a json document read as `value` (which accepts every document).
         let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
         let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
         // EDGE: a struct converted onto its own type keeps its record handle, as a plain copy does.

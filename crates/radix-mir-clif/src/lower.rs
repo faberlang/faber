@@ -291,7 +291,7 @@ pub struct ProgramInput<'a> {
     pub device: Option<&'a DeviceRoute>,
 }
 
-/// Whether `ty` holds `valor`/`json` data through lists, maps or options; such a value shows in
+/// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
 /// the dynamic display (bare text, sorted map keys), as the runner's `dynamic_display_type`.
 fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
     if depth > 8 {

@@ -7,8 +7,8 @@ impl FunctionLower<'_, '_> {
         destination: &MirPlace,
         aggregate: &MirAggregate,
     ) -> Lowered<()> {
-        // EDGE: a list literal in a `valor` slot (a leaf opener such as `[port ↦ valor]`) is
-        // typed `valor` itself. Its items are already `valor`; the built list is boxed as one.
+        // EDGE: a list literal in a `value` slot (a leaf opener such as `[port ↦ value]`) is
+        // typed `value` itself. Its items are already `value`; the built list is boxed as one.
         let open_literal = matches!(
             resolve(self.state.input.types, aggregate.ty.semantic_id()),
             Type::Primitive(Primitive::Valor)
@@ -2056,8 +2056,8 @@ impl FunctionLower<'_, '_> {
                 let tag = self.cell_tag_value(key_rep, key_ty)?;
                 let key = self.element_bits(key, key_rep);
                 // EDGE: an open-data map built by the host (a leaf reply record) keeps its values
-                // raw-tagged, while native code stores each `valor` as a box. The open read boxes
-                // a raw entry and passes a boxed one through, so both read as the same `valor`.
+                // raw-tagged, while native code stores each `value` as a box. The open read boxes
+                // a raw entry and passes a boxed one through, so both read as the same `value`.
                 if matches!(
                     resolve(self.state.input.types, value_ty.semantic_id()),
                     Type::Primitive(Primitive::Valor | Primitive::Json)

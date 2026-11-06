@@ -987,7 +987,7 @@ impl FunctionLower<'_, '_> {
         Ok(result)
     }
 
-    /// Emit the shared numerus-overflow trap.
+    /// Emit the shared number-overflow trap.
     pub(super) fn overflow_guard(&mut self, flag: Value) -> Lowered<()> {
         self.trap_if(flag, trap_text::NUMERUS_OVERFLOW)
     }

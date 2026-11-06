@@ -613,9 +613,9 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// A conversation handle materializing to a CLIF-supported value. The
-    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`numerus`,
-    /// `fractus`, `bivalens`, `textus`), the two list replies (`lista<b8>`,
-    /// `lista<textus>`), open data, and the two epoch forms (`vacuum` drain,
+    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`number`,
+    /// `float`, `bivalens`, `text`), the two list replies (`list<b8>`,
+    /// `list<text>`), open data, and the two epoch forms (`vacuum` drain,
     /// `instans`); every other target stays a named gap.
     fn sermo_materialization(&self, conversion: &MirConversion) -> bool {
         conversion.store.is_none()
@@ -825,7 +825,7 @@ impl<'a> ClifCapability<'a> {
                         Type::Map(..)
                     )
         );
-        // A leaf opener is typed `valor` in HIR while the operand keeps its
+        // A leaf opener is typed `value` in HIR while the operand keeps its
         // own scalar representation, so the `SermoSetOpener` conversion is an
         // identity at the type table. It boxes the payload the shims read, so
         // it is not the open-data gap the list and map conversions name.
@@ -841,9 +841,9 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        // A json document read as `valor` shares its box: `valor` accepts every document, so
-        // the conversion checks nothing (the reverse, `valor ↦ json`, validates the document).
-        let json_as_valor = matches!(
+        // A json document read as `value` shares its box: `value` accepts every document, so
+        // the conversion checks nothing (the reverse, `value ↦ json`, validates the document).
+        let json_as_value = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
@@ -858,8 +858,8 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Valor)
                     )
         );
-        // `valor ↦ lista<valor>` copies the document's list; the runner's element extraction
-        // onto `valor` is the identity, so no element is checked. Other element types extract
+        // `value ↦ list<value>` copies the document's list; the runner's element extraction
+        // onto `value` is the identity, so no element is checked. Other element types extract
         // (and may fail) one element at a time, which has no native route yet.
         let open_list = matches!(
             intrinsic,
@@ -880,7 +880,7 @@ impl<'a> ClifCapability<'a> {
                             )
                     )
         );
-        // `valor ↦ list<b8>` reads a list of byte values into a fresh byte list; every other
+        // `value ↦ list<b8>` reads a list of byte values into a fresh byte list; every other
         // payload, and every element outside the byte range, is the conversion's failure.
         let open_bytes = matches!(
             intrinsic,
@@ -918,8 +918,8 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json)
                     )
         );
-        // `valor ↦ json` checks the document (object root, finite numbers) and shares its box.
-        let valor_as_json = matches!(
+        // `value ↦ json` checks the document (object root, finite numbers) and shares its box.
+        let value_as_json = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
@@ -936,8 +936,8 @@ impl<'a> ClifCapability<'a> {
         );
         open_data
             || open_identity
-            || json_as_valor
-            || valor_as_json
+            || json_as_value
+            || value_as_json
             || open_map
             || open_list
             || open_bytes

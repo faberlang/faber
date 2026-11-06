@@ -611,10 +611,10 @@ mod tests {
     fn none_and_unions_with_none_admit_none() {
         let mut table = TypeTable::new();
         let nihil = table.primitive(Primitive::Nihil);
-        let numerus = table.primitive(Primitive::Numerus);
+        let number = table.primitive(Primitive::Numerus);
         assert!(admits_none(&table, nihil));
-        assert!(!admits_none(&table, numerus));
-        let union = table.intern(Type::Union(vec![numerus, nihil]));
+        assert!(!admits_none(&table, number));
+        let union = table.intern(Type::Union(vec![number, nihil]));
         assert!(admits_none(&table, union));
     }
 }
