@@ -1117,6 +1117,34 @@ pub fn use_package_compiler_for_build(
         && super::manifestless_file_declares_non_kernel_import(path)
 }
 
+/// Emit-specific routing that preserves the direct compiler lane for one `.fab` input.
+///
+/// Rust, FHIR, Metal text, Wasm text, and LLVM-host have package compiler routes for builds and
+/// checks, but `emit` on a lone source file is a compiler emission operation, not a package build.
+/// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
+/// decisions continue through [`use_package_compiler_from_args`].
+pub fn use_package_compiler_for_emit_from_args(
+    target: Target,
+    input: &[String],
+    force_package: bool,
+) -> bool {
+    if !force_package && !input.is_empty() && input[0] != "-" {
+        let path = super::absolutize_path(std::path::Path::new(&input[0]));
+        let direct_file_target = matches!(
+            target.as_str(),
+            "rust" | "fhir" | "metal-text" | "wasm-text" | "llvm-host"
+        );
+        if direct_file_target
+            && !path.is_dir()
+            && path.extension().is_some_and(|extension| extension == "fab")
+        {
+            return false;
+        }
+    }
+
+    use_package_compiler_from_args(target, input, force_package)
+}
+
 /// CLI-argument variant of [`use_package_compiler`].
 ///
 /// Empty `input` and a first argument of `-` return false even when `force_package` is true:

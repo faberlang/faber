@@ -100,3 +100,42 @@ fn target_not_in_this_build_uses_canonical_spelling_for_every_gated_target() {
         assert_eq!(reported, Some(target.as_str()));
     }
 }
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn emit_single_file_targets_keep_the_direct_compiler_route() {
+    let dir = test_temp_dir("emit-direct-single-file");
+    let source = dir.path().join("main.fab");
+    std::fs::write(&source, "main { }\n").expect("write source");
+    std::fs::write(
+        dir.path().join("faber.toml"),
+        "[package]\nname = \"routing\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write manifest");
+
+    let input = vec![source.display().to_string()];
+    for target in [
+        Target::HirRust,
+        Target::HirFhir,
+        Target::MirMetal,
+        Target::MirWasm,
+        Target::MirLlvmHost,
+    ] {
+        assert!(
+            !super::use_package_compiler_for_emit_from_args(target, &input, false),
+            "{target} lone .fab emission must use the direct compiler route"
+        );
+        assert!(
+            super::use_package_compiler_for_emit_from_args(target, &input, true),
+            "explicit package mode must still use package compilation for {target}"
+        );
+        assert!(
+            super::use_package_compiler_for_emit_from_args(
+                target,
+                &[dir.path().display().to_string()],
+                false,
+            ),
+            "directory emission must still use package compilation for {target}"
+        );
+    }
+}
