@@ -264,6 +264,8 @@ pub enum FileExportSnapshot {
         def_id: DefId,
         /// Resolved struct type in the consumer's type snapshot.
         ty: TypeId,
+        /// Declared generic parameter names in declaration order; empty means nongeneric.
+        type_params: Vec<Symbol>,
         /// Fields in declaration order; empty for a fieldless struct.
         fields: Vec<StructFieldSnapshot>,
         /// Imported method identities and signatures in producer order; empty when none are
@@ -869,7 +871,7 @@ pub struct FunctionProvenanceTableWire {
 /// imported authored device contracts with their body channels, closed scalar-f32 source proof
 /// contracts for imported ordinary callables, and test-hook presentation facts alongside their
 /// hook-expanded semantic test bodies.
-pub const SCHEMA_VERSION: u32 = 67;
+pub const SCHEMA_VERSION: u32 = 68;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
