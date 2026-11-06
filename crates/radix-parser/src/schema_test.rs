@@ -346,7 +346,7 @@ fn trailing_comment_after_column_is_not_a_nested_column() {
     // `columna` on a fresh line. The nested-column guard must scan the raw
     // trivia run (LineComment, Newline) for the newline instead of assuming
     // the raw next token is the newline.
-    // Regression: `columna numerus id # comment` falsely raised
+    // Regression: `columna number id # comment` falsely raised
     // `schema_nested_column`.
     let mut lexed = lex("schema S {\n  columna numerus id\n  columna textus nomen\n}\n");
     let ident_idx = lexed

@@ -11,7 +11,7 @@ fn sum_head_call_stays_ordinary() {
 #[test]
 fn non_head_sum_identifiers_stay_ordinary() {
     let _ = parse_ok("functio f() → numerus { sit numerus summa ← 2 redde summa }");
-    // Known-good lambda spelling named `summa` (closure parameter position).
+    // Known-good lambda spelling named `sum` (closure parameter position).
     let _ = parse_ok("sit _ summa ← (numerus a, numerus b) ∴ a + b");
     let _ = parse_ok("functio g(numerus summa) → numerus { redde summa }");
 }
