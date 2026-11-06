@@ -78,27 +78,27 @@ fn generic_applied_arg_preserves_index_kind() {
 #[test]
 fn access_marker_facts_intern_as_ref_wrappers() {
     let mut types = TypeTable::new();
-    let lista = types.array(types.primitive(Primitive::Numerus));
-    let own = types.access_marker(AccessMarker::Own, lista);
-    let copy = types.access_marker(AccessMarker::Copy, lista);
-    let shared = types.access_marker(AccessMarker::Ref, lista);
-    let exclusive = types.access_marker(AccessMarker::Mut, lista);
+    let list = types.array(types.primitive(Primitive::Numerus));
+    let own = types.access_marker(AccessMarker::Own, list);
+    let copy = types.access_marker(AccessMarker::Copy, list);
+    let shared = types.access_marker(AccessMarker::Ref, list);
+    let exclusive = types.access_marker(AccessMarker::Mut, list);
 
     assert!(matches!(
         types.get(own),
-        Type::Ref(SemanticMutability::Own, inner) if *inner == lista
+        Type::Ref(SemanticMutability::Own, inner) if *inner == list
     ));
     assert!(matches!(
         types.get(copy),
-        Type::Ref(SemanticMutability::Copy, inner) if *inner == lista
+        Type::Ref(SemanticMutability::Copy, inner) if *inner == list
     ));
     assert!(matches!(
         types.get(shared),
-        Type::Ref(SemanticMutability::Immutable, inner) if *inner == lista
+        Type::Ref(SemanticMutability::Immutable, inner) if *inner == list
     ));
     assert!(matches!(
         types.get(exclusive),
-        Type::Ref(SemanticMutability::Mutable, inner) if *inner == lista
+        Type::Ref(SemanticMutability::Mutable, inner) if *inner == list
     ));
     assert!(!types.equals(own, copy));
     assert!(!types.equals(own, shared));
@@ -122,7 +122,7 @@ fn access_marker_facts_intern_as_ref_wrappers() {
     assert!(!types.is_exclusive_value(exclusive));
     let (marker, payload) = types.peel_access_marker(shared);
     assert_eq!(marker, Some(AccessMarker::Ref));
-    assert_eq!(payload, lista);
+    assert_eq!(payload, list);
 }
 
 #[test]
@@ -181,10 +181,10 @@ fn scalar_carriers_reject_access_markers() {
 #[test]
 fn allows_assigning_concrete_type_to_unknown() {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let ignotum = types.primitive(Primitive::Ignotum);
 
-    assert!(types.is_assignable(textus, ignotum));
+    assert!(types.is_assignable(text, ignotum));
 }
 
 // F2 regression: Option<iuncta> must be assignable to ignotum.
@@ -207,9 +207,9 @@ fn option_tuple_assignable_to_unknown() {
 fn rejects_assigning_unknown_to_concrete_type() {
     let types = TypeTable::new();
     let ignotum = types.primitive(Primitive::Ignotum);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
-    assert!(!types.is_assignable(ignotum, textus));
+    assert!(!types.is_assignable(ignotum, text));
 }
 
 #[test]
@@ -223,23 +223,23 @@ fn still_assigns_same_type_id() {
 #[test]
 fn find_array_returns_the_interned_structural_entry() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let array = types.array(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let array = types.array(number);
     let count = types.type_count();
 
-    assert_eq!(types.find_array(numerus), Some(array));
-    assert_eq!(types.ensure_array(numerus), array);
+    assert_eq!(types.find_array(number), Some(array));
+    assert_eq!(types.ensure_array(number), array);
     assert_eq!(types.type_count(), count);
 }
 
 #[test]
 fn union_equality_ignores_member_order() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let first = types.intern(Type::Union(vec![textus, numerus]));
-    let second = types.intern(Type::Union(vec![numerus, textus]));
+    let first = types.intern(Type::Union(vec![text, number]));
+    let second = types.intern(Type::Union(vec![number, text]));
 
     assert!(types.equals(first, second));
 }
@@ -247,14 +247,14 @@ fn union_equality_ignores_member_order() {
 #[test]
 fn union_equality_falls_back_when_nested_numeric_keys_differ() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let numerus_i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let textus = types.primitive(Primitive::Textus);
-    let lista_numerus = types.array(numerus);
+    let text = types.primitive(Primitive::Textus);
+    let lista_numerus = types.array(number);
     let lista_numerus_i64 = types.array(numerus_i64);
 
-    let first = types.intern(Type::Union(vec![lista_numerus_i64, textus]));
-    let second = types.intern(Type::Union(vec![lista_numerus, textus]));
+    let first = types.intern(Type::Union(vec![lista_numerus_i64, text]));
+    let second = types.intern(Type::Union(vec![lista_numerus, text]));
 
     assert!(types.equals(first, second));
 }
@@ -262,27 +262,27 @@ fn union_equality_falls_back_when_nested_numeric_keys_differ() {
 #[test]
 fn union_equality_matches_semantic_duplicates_by_sort_key_run() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let numerus_i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let textus = types.primitive(Primitive::Textus);
-    let alias = types.intern(Type::Alias(DefId(0), numerus));
+    let text = types.primitive(Primitive::Textus);
+    let alias = types.intern(Type::Alias(DefId(0), number));
 
-    let first = types.intern(Type::Union(vec![alias, textus, numerus_i64, textus]));
-    let second = types.intern(Type::Union(vec![textus, numerus, textus, numerus]));
+    let first = types.intern(Type::Union(vec![alias, text, numerus_i64, text]));
+    let second = types.intern(Type::Union(vec![text, number, text, number]));
     assert!(types.equals(first, second));
 
-    let different_multiplicity = types.intern(Type::Union(vec![numerus, textus, textus, textus]));
+    let different_multiplicity = types.intern(Type::Union(vec![number, text, text, text]));
     assert!(!types.equals(first, different_multiplicity));
 }
 
 #[test]
 fn union_equality_still_matches_each_member_once() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let duplicate_text = types.intern(Type::Union(vec![textus, textus]));
-    let mixed = types.intern(Type::Union(vec![textus, numerus]));
+    let duplicate_text = types.intern(Type::Union(vec![text, text]));
+    let mixed = types.intern(Type::Union(vec![text, number]));
 
     assert!(!types.equals(duplicate_text, mixed));
 }
@@ -296,12 +296,12 @@ fn union_member_sort_key_peels_deep_acyclic_alias_chains() {
     // acyclic chains unboundedly — `equals(a, b) ⇒ key(a) == key(b)` is
     // structural for all acyclic inputs. Pin it with a 40-hop chain.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
 
     // a0 -> integer, a1 -> a0, ..., a39 -> a38 (40 alias hops, no cycle).
     let mut chain = Vec::with_capacity(40);
-    let mut inner = numerus;
+    let mut inner = number;
     for i in 0..40 {
         inner = types.intern(Type::Alias(DefId(i), inner));
         chain.push(inner);
@@ -309,10 +309,10 @@ fn union_member_sort_key_peels_deep_acyclic_alias_chains() {
 
     // equals peels the whole chain; the key must too, at every depth.
     for alias in &chain {
-        assert!(types.equals(*alias, numerus));
+        assert!(types.equals(*alias, number));
         assert_eq!(
             types.union_member_sort_key(*alias),
-            types.union_member_sort_key(numerus),
+            types.union_member_sort_key(number),
             "equals-true members must share a sort key at any alias depth"
         );
     }
@@ -322,7 +322,7 @@ fn union_member_sort_key_peels_deep_acyclic_alias_chains() {
     // dedup_by(equals)). A member sorting between the equals-true pair lets
     // the redundant alias survive a fixed-hop peel; a structural key cannot
     // leave it non-adjacent.
-    let mut members = vec![deepest, textus, numerus];
+    let mut members = vec![deepest, text, number];
     members.sort_by_key(|id| (types.union_member_sort_key(*id).0, id.0));
     members.dedup_by(|a, b| types.equals(*a, *b));
     assert_eq!(
@@ -334,19 +334,19 @@ fn union_member_sort_key_peels_deep_acyclic_alias_chains() {
 
     // Union canonical equality: both spellings compare equal after dedup.
     let spelled_deep = types.intern(Type::Union(members.clone()));
-    let spelled_plain = types.intern(Type::Union(vec![numerus, textus]));
+    let spelled_plain = types.intern(Type::Union(vec![number, text]));
     assert!(types.equals(spelled_deep, spelled_plain));
 }
 
 #[test]
 fn type_table_snapshot_round_trips_compound_types_and_indices() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
     let len = types.intern_index(IndexExpr::Literal(3));
-    let tensor = types.tensor_with_shape(numerus, len);
+    let tensor = types.tensor_with_shape(number, len);
     let record = types.record([
-        (radix_lexer::Symbol(7), textus),
+        (radix_lexer::Symbol(7), text),
         (radix_lexer::Symbol(8), tensor),
     ]);
 
@@ -460,43 +460,43 @@ fn instant_fine_to_coarse_not_assignable() {
 #[test]
 fn collection_kind_lowers_collection_types() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let lista = CollectionKind::Lista.lower(&mut types, &[textus]);
-    let tabula = CollectionKind::Tabula.lower(&mut types, &[textus, numerus]);
-    let copia = CollectionKind::Copia.lower(&mut types, &[textus]);
+    let list = CollectionKind::Lista.lower(&mut types, &[text]);
+    let tabula = CollectionKind::Tabula.lower(&mut types, &[text, number]);
+    let copia = CollectionKind::Copia.lower(&mut types, &[text]);
 
-    assert!(matches!(types.get(lista), Type::Array(inner) if *inner == textus));
+    assert!(matches!(types.get(list), Type::Array(inner) if *inner == text));
     assert!(
-        matches!(types.get(tabula), Type::Map(key, value) if *key == textus && *value == numerus)
+        matches!(types.get(tabula), Type::Map(key, value) if *key == text && *value == number)
     );
-    assert!(matches!(types.get(copia), Type::Set(inner) if *inner == textus));
+    assert!(matches!(types.get(copia), Type::Set(inner) if *inner == text));
 }
 
 #[test]
 fn collection_kind_lowers_queue_and_stack_types() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
     let capacity = types.intern_index(IndexExpr::Literal(4));
 
-    let queue = CollectionKind::Queue.lower(&mut types, &[numerus]);
-    let stack = CollectionKind::Stack.lower(&mut types, &[textus]);
-    let bounded_queue = types.bounded_queue(numerus, capacity);
-    let bounded_stack = types.bounded_stack(textus, capacity);
+    let queue = CollectionKind::Queue.lower(&mut types, &[number]);
+    let stack = CollectionKind::Stack.lower(&mut types, &[text]);
+    let bounded_queue = types.bounded_queue(number, capacity);
+    let bounded_stack = types.bounded_stack(text, capacity);
 
-    assert!(matches!(types.get(queue), Type::Queue(inner) if *inner == numerus));
-    assert!(matches!(types.get(stack), Type::Stack(inner) if *inner == textus));
+    assert!(matches!(types.get(queue), Type::Queue(inner) if *inner == number));
+    assert!(matches!(types.get(stack), Type::Stack(inner) if *inner == text));
     assert!(matches!(
         types.get(bounded_queue),
         Type::BoundedQueue { element, capacity: found }
-            if *element == numerus && *found == capacity
+            if *element == number && *found == capacity
     ));
     assert!(matches!(
         types.get(bounded_stack),
         Type::BoundedStack { element, capacity: found }
-            if *element == textus && *found == capacity
+            if *element == text && *found == capacity
     ));
     assert!(!types.equals(queue, bounded_queue));
     assert!(!types.equals(stack, bounded_stack));
@@ -505,14 +505,14 @@ fn collection_kind_lowers_queue_and_stack_types() {
 #[test]
 fn collection_kind_lowers_promise_and_cursor() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
 
-    let promissum = CollectionKind::Promissum.lower(&mut types, &[numerus]);
-    let cursor = CollectionKind::Cursor.lower(&mut types, &[textus]);
+    let promissum = CollectionKind::Promissum.lower(&mut types, &[number]);
+    let cursor = CollectionKind::Cursor.lower(&mut types, &[text]);
 
-    assert!(matches!(types.get(promissum), Type::Promissum(inner) if *inner == numerus));
-    assert!(matches!(types.get(cursor), Type::Cursor(inner) if *inner == textus));
+    assert!(matches!(types.get(promissum), Type::Promissum(inner) if *inner == number));
+    assert!(matches!(types.get(cursor), Type::Cursor(inner) if *inner == text));
 }
 
 #[test]
@@ -661,62 +661,62 @@ fn sized_numeric_widening_assignable_in_type_table() {
 #[test]
 fn nullable_inner_option_returns_inner() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let opt_numerus = types.option(numerus);
-    assert_eq!(types.nullable_inner(opt_numerus), Some(numerus));
+    let opt_numerus = types.option(number);
+    assert_eq!(types.nullable_inner(opt_numerus), Some(number));
 }
 
 #[test]
 fn nullable_inner_union_with_null_returns_inner() {
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
-    let union_nullable = types.intern(Type::Union(vec![textus, nihil]));
-    assert_eq!(types.nullable_inner(union_nullable), Some(textus));
+    let union_nullable = types.intern(Type::Union(vec![text, nihil]));
+    assert_eq!(types.nullable_inner(union_nullable), Some(text));
 }
 
 #[test]
 fn nullable_inner_union_without_null_returns_none() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
 
-    let union_plain = types.intern(Type::Union(vec![textus, numerus]));
+    let union_plain = types.intern(Type::Union(vec![text, number]));
     assert_eq!(types.nullable_inner(union_plain), None);
 }
 
 #[test]
 fn nullable_inner_union_multi_arm_with_null_returns_none() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
-    let union_multi = types.intern(Type::Union(vec![textus, numerus, nihil]));
+    let union_multi = types.intern(Type::Union(vec![text, number, nihil]));
     assert_eq!(types.nullable_inner(union_multi), None);
 }
 
 #[test]
 fn nullable_inner_alias_traverses_to_underlying() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let opt_numerus = types.option(numerus);
+    let opt_numerus = types.option(number);
     let alias = types.intern(Type::Alias(DefId(0), opt_numerus));
-    assert_eq!(types.nullable_inner(alias), Some(numerus));
+    assert_eq!(types.nullable_inner(alias), Some(number));
 }
 
 #[test]
 fn nullable_inner_alias_chain_to_option() {
     // Multi-hop Alias peel still reaches Option payload (acyclic path).
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let opt = types.option(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let opt = types.option(number);
     let mid = types.intern(Type::Alias(DefId(1), opt));
     let outer = types.intern(Type::Alias(DefId(2), mid));
-    assert_eq!(types.nullable_inner(outer), Some(numerus));
+    assert_eq!(types.nullable_inner(outer), Some(number));
 }
 
 #[test]
@@ -744,9 +744,9 @@ fn nullable_inner_mutual_cyclic_aliases_returns_none() {
 #[test]
 fn nullable_inner_non_nullable_primitive_returns_none() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
-    assert_eq!(types.nullable_inner(numerus), None);
+    assert_eq!(types.nullable_inner(number), None);
 }
 
 #[test]
@@ -765,16 +765,16 @@ fn bytes_unifies_bidirectionally_with_list_integer_u8() {
     // must be assignable so bytes carries every `lista` method and either slot
     // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
     let mut types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let lista_u8 = types.array(u8);
 
     assert!(
-        types.is_assignable(octeti, lista_u8),
+        types.is_assignable(bytes, lista_u8),
         "octeti should widen to lista<u8>"
     );
     assert!(
-        types.is_assignable(lista_u8, octeti),
+        types.is_assignable(lista_u8, bytes),
         "lista<u8> should narrow to octeti"
     );
 }
@@ -784,13 +784,13 @@ fn bytes_unifies_bidirectionally_with_list_integer_u8() {
 #[test]
 fn bytes_is_identical_to_list_bytes() {
     let mut types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let lista_u8 = types.array(u8);
 
-    assert!(types.equals(octeti, lista_u8));
-    assert!(types.equals(lista_u8, octeti));
-    assert_ne!(octeti, lista_u8, "interning keeps the byte-buffer carrier");
+    assert!(types.equals(bytes, lista_u8));
+    assert!(types.equals(lista_u8, bytes));
+    assert_ne!(bytes, lista_u8, "interning keeps the byte-buffer carrier");
     assert_eq!(
         types.find_equal(&Type::Array(u8)),
         Some(lista_u8),
@@ -803,7 +803,7 @@ fn bytes_is_identical_to_list_bytes() {
 fn character_widening_chain() {
     let mut types = TypeTable::new();
     let littera = types.primitive(Primitive::Littera);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let ascii = types.primitive(Primitive::Ascii);
     let one = types.intern_index(IndexExpr::Literal(1));
     let two = types.intern_index(IndexExpr::Literal(2));
@@ -811,8 +811,8 @@ fn character_widening_chain() {
     let ascii_two = types.bounded_ascii(two);
 
     assert!(types.is_assignable(ascii_one, littera));
-    assert!(types.is_assignable(littera, textus));
-    assert!(!types.is_assignable(textus, littera));
+    assert!(types.is_assignable(littera, text));
+    assert!(!types.is_assignable(text, littera));
     assert!(!types.is_assignable(littera, ascii_one));
     assert!(!types.is_assignable(ascii, littera));
     assert!(!types.is_assignable(ascii_two, littera));
@@ -824,18 +824,18 @@ fn bytes_does_not_unify_with_non_u8_list() {
     // WHY: bytes is specifically `lista<numerus<u8>>`, not any list. Other
     // element widths and other element types must not silently cross over.
     let mut types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let u16 = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
     let lista_u16 = types.array(u16);
-    let numerus = types.primitive(Primitive::Numerus);
-    let lista_numerus = types.array(numerus);
-    let textus = types.primitive(Primitive::Textus);
-    let lista_textus = types.array(textus);
+    let number = types.primitive(Primitive::Numerus);
+    let lista_numerus = types.array(number);
+    let text = types.primitive(Primitive::Textus);
+    let lista_textus = types.array(text);
 
-    assert!(!types.is_assignable(octeti, lista_u16));
-    assert!(!types.is_assignable(lista_u16, octeti));
-    assert!(!types.is_assignable(octeti, lista_numerus));
-    assert!(!types.is_assignable(octeti, lista_textus));
+    assert!(!types.is_assignable(bytes, lista_u16));
+    assert!(!types.is_assignable(lista_u16, bytes));
+    assert!(!types.is_assignable(bytes, lista_numerus));
+    assert!(!types.is_assignable(bytes, lista_textus));
 }
 
 #[test]
@@ -888,37 +888,37 @@ fn sparse_equals_compares_element_and_shape() {
 #[test]
 fn intern_canonicalizes_compound_types() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let first = types.intern(Type::Array(numerus));
-    let second = types.intern(Type::Array(numerus));
+    let first = types.intern(Type::Array(number));
+    let second = types.intern(Type::Array(number));
     assert_eq!(
         first, second,
         "structurally equal compound types must canonicalize to one TypeId"
     );
 
-    let opt1 = types.option(numerus);
-    let opt2 = types.option(numerus);
+    let opt1 = types.option(number);
+    let opt2 = types.option(number);
     assert_eq!(opt1, opt2, "Option canonicalizes");
 
-    let set1 = types.set(numerus);
-    let set2 = types.set(numerus);
+    let set1 = types.set(number);
+    let set2 = types.set(number);
     assert_eq!(set1, set2, "Set canonicalizes");
 
-    let map1 = types.map(numerus, numerus);
-    let map2 = types.map(numerus, numerus);
+    let map1 = types.map(number, number);
+    let map2 = types.map(number, number);
     assert_eq!(map1, map2, "Map canonicalizes");
 }
 
 #[test]
 fn intern_hash_cons_union_order_insensitive() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
     let before = types.type_count();
-    let first = types.intern(Type::Union(vec![textus, numerus]));
-    let second = types.intern(Type::Union(vec![numerus, textus]));
+    let first = types.intern(Type::Union(vec![text, number]));
+    let second = types.intern(Type::Union(vec![number, text]));
     assert_eq!(
         first, second,
         "union member order must not allocate a second TypeId under hash-cons"
@@ -934,11 +934,11 @@ fn intern_hash_cons_union_order_insensitive() {
 #[test]
 fn equals_is_stable_under_repeated_comparison() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let a = types.array(textus);
-    let b = types.array(textus);
-    let c = types.array(numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let a = types.array(text);
+    let b = types.array(text);
+    let c = types.array(number);
 
     assert!(types.equals(a, b));
     assert!(types.equals(a, b), "memoized equals must remain true");
@@ -949,10 +949,10 @@ fn equals_is_stable_under_repeated_comparison() {
 #[test]
 fn assignable_memo_keeps_directional_answers_stable() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let nihil = types.primitive(Primitive::Nihil);
     let ignotum = types.primitive(Primitive::Ignotum);
-    let option_numerus = types.option(numerus);
+    let option_numerus = types.option(number);
 
     // Repeated same-direction queries agree (memo hit must not flip answers).
     assert!(types.is_assignable(nihil, option_numerus));
@@ -972,10 +972,10 @@ fn assignable_memo_keeps_directional_answers_stable() {
     );
 
     // One-way `ignotum` sink: concrete flows in, unknown does not flow out.
-    assert!(types.is_assignable(numerus, ignotum));
-    assert!(!types.is_assignable(ignotum, numerus));
+    assert!(types.is_assignable(number, ignotum));
+    assert!(!types.is_assignable(ignotum, number));
     assert!(
-        !types.is_assignable(ignotum, numerus),
+        !types.is_assignable(ignotum, number),
         "directional memo key must not conflate (ignotum, numerus) with (numerus, ignotum)"
     );
 }
@@ -991,10 +991,10 @@ fn assignable_memo_keeps_directional_answers_stable() {
 #[test]
 fn assignable_memo_is_rebuilt_fresh_by_snapshot_restore() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let nihil = types.primitive(Primitive::Nihil);
     let ignotum = types.primitive(Primitive::Ignotum);
-    let option_numerus = types.option(numerus);
+    let option_numerus = types.option(number);
 
     // Populate the memo with directional answers.
     assert!(types.is_assignable(nihil, option_numerus));
@@ -1031,12 +1031,12 @@ fn find_equal_uses_semantic_equality() {
     let mut types = TypeTable::new();
     // `Primitive::Numerus` and `SizedNumeric(Numerus, I64)` are semantically equal
     // (equals returns true) but representationally distinct (derived PartialEq false).
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let numerus_i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    assert!(types.equals(numerus, numerus_i64));
+    assert!(types.equals(number, numerus_i64));
 
     // Intern Array(`numerus`).
-    let array_numerus = types.array(numerus);
+    let array_numerus = types.array(number);
 
     // find_equal for Array(numerus_i64) must find the existing Array(`numerus`)
     // because equals(`numerus`, numerus_i64) is true. A raw TypeId == comparison
@@ -1054,11 +1054,11 @@ fn find_equal_uses_semantic_equality() {
 #[test]
 fn find_equal_memo_hit_returns_stable_id() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let array_textus = types.array(textus);
+    let text = types.primitive(Primitive::Textus);
+    let array_textus = types.array(text);
 
-    let first = types.find_equal(&Type::Array(textus));
-    let second = types.find_equal(&Type::Array(textus));
+    let first = types.find_equal(&Type::Array(text));
+    let second = types.find_equal(&Type::Array(text));
     assert_eq!(first, Some(array_textus));
     assert_eq!(
         second, first,
@@ -1069,15 +1069,15 @@ fn find_equal_memo_hit_returns_stable_id() {
 #[test]
 fn find_equal_memo_no_stale_negative() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     // Candidate absent from the table: two consecutive misses must both be
     // None — misses are not cached, so a later intern is always observable.
-    let candidate = Type::Array(numerus);
+    let candidate = Type::Array(number);
     assert_eq!(types.find_equal(&candidate), None);
     assert_eq!(types.find_equal(&candidate), None);
 
-    let array_numerus = types.intern(Type::Array(numerus));
+    let array_numerus = types.intern(Type::Array(number));
     assert_eq!(
         types.find_equal(&candidate),
         Some(array_numerus),
@@ -1088,9 +1088,9 @@ fn find_equal_memo_no_stale_negative() {
 #[test]
 fn find_equal_memo_semantic_result_preserved() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let numerus_i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    assert!(types.equals(numerus, numerus_i64));
+    assert!(types.equals(number, numerus_i64));
 
     // Arena order matters: Array(numerus_i64) is interned first, so the linear
     // scan's first semantic match for candidate Array(`numerus`) is the earlier
@@ -1099,13 +1099,13 @@ fn find_equal_memo_semantic_result_preserved() {
     // fast path would return the later representative instead and change which
     // TypeId codegen renders.
     let array_i64 = types.array(numerus_i64);
-    let array_plain = types.array(numerus);
+    let array_plain = types.array(number);
     assert_ne!(
         array_i64, array_plain,
         "structural entries must stay distinct"
     );
 
-    let candidate = Type::Array(numerus);
+    let candidate = Type::Array(number);
     let first = types.find_equal(&candidate);
     assert_eq!(first, Some(array_i64), "first semantic match wins the scan");
 
@@ -1123,8 +1123,8 @@ fn find_equal_memo_semantic_result_preserved() {
 #[test]
 fn from_snapshot_rejects_dangling_type_ref() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let _array = types.array(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let _array = types.array(number);
     let mut snap = types.snapshot();
     let last = snap.types.len() - 1;
     snap.types[last] = Type::Array(TypeId(u32::MAX));
@@ -1137,9 +1137,9 @@ fn from_snapshot_rejects_dangling_type_ref() {
 #[test]
 fn from_snapshot_rejects_dangling_index_ref() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let shape = types.rank0_shape();
-    let tensor = types.tensor_with_shape(numerus, shape);
+    let tensor = types.tensor_with_shape(number, shape);
     let mut snap = types.snapshot();
     if let Type::Tensor(_, ref mut idx) = snap.types[tensor.0 as usize] {
         *idx = IndexId(u32::MAX);
@@ -1164,12 +1164,12 @@ fn def_id_invalid_is_sentinel() {
 #[test]
 fn assignable_rejects_cross_primitives() {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    assert!(!types.is_assignable(textus, numerus));
-    assert!(!types.is_assignable(numerus, textus));
-    assert!(!types.is_assignable(textus, types.primitive(Primitive::Fractus)));
+    assert!(!types.is_assignable(text, number));
+    assert!(!types.is_assignable(number, text));
+    assert!(!types.is_assignable(text, types.primitive(Primitive::Fractus)));
 }
 
 #[test]
@@ -1289,10 +1289,10 @@ fn f003_alias_wrapped_sized_numeric_widening_assignable() {
 fn f003_alias_wrapped_integer_to_float_not_assignable() {
     // Alias wrapping must not reopen the integer -> float family crossing.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let fractus = types.primitive(Primitive::Fractus);
-    let alias_numerus = types.intern(Type::Alias(DefId(3), numerus));
-    let alias_fractus = types.intern(Type::Alias(DefId(4), fractus));
+    let number = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
+    let alias_numerus = types.intern(Type::Alias(DefId(3), number));
+    let alias_fractus = types.intern(Type::Alias(DefId(4), float));
 
     assert!(
         !types.is_assignable(alias_numerus, alias_fractus),
@@ -1304,10 +1304,10 @@ fn f003_alias_wrapped_integer_to_float_not_assignable() {
 fn f003_alias_wrapped_bytes_list_unify_still_works() {
     // Alias-wrapped bytes and list<integer<u8>> must still unify bidirectionally.
     let mut types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let u8_id = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let lista_u8 = types.array(u8_id);
-    let alias_octeti = types.intern(Type::Alias(DefId(5), octeti));
+    let alias_octeti = types.intern(Type::Alias(DefId(5), bytes));
     let alias_lista_u8 = types.intern(Type::Alias(DefId(6), lista_u8));
 
     assert!(
@@ -1348,13 +1348,13 @@ fn f004_func_sig_equals_includes_type_params() {
     // semantically equal because PartialEq includes type_params → distinct
     // TypeIds. equals must agree: different type_params → not equal.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let sig_t = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(100))], // "T"
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -1367,7 +1367,7 @@ fn f004_func_sig_equals_includes_type_params() {
     let sig_u = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(200))], // "U"
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -1395,13 +1395,13 @@ fn f004_func_sig_equals_includes_type_params() {
 fn f004_func_sig_equal_when_type_params_match() {
     // Two FuncSig values with identical type_params must still be equal.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let sig_a = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(42))], // "T"
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -1414,7 +1414,7 @@ fn f004_func_sig_equal_when_type_params_match() {
     let sig_b = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(42))], // same "T"
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -1501,8 +1501,8 @@ fn gpd2_descriptor_hash_agrees_with_equality() {
 fn gpd2_descriptor_serde_round_trip_preserves_fields() {
     let typus_default = {
         let types = TypeTable::new();
-        let numerus = types.primitive(Primitive::Numerus);
-        SemanticGenericParamDefault::Typus(numerus)
+        let number = types.primitive(Primitive::Numerus);
+        SemanticGenericParamDefault::Typus(number)
     };
     let descriptor = GenericParamDescriptor {
         name: radix_lexer::Symbol(7),
@@ -1528,7 +1528,7 @@ fn gpd2_descriptor_serde_round_trip_preserves_fields() {
 #[test]
 fn gpd2_func_sig_equals_includes_sort_and_default() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
     let sig_of = |default: Option<SemanticGenericParamDefault>, sort: GenericParamSort| FuncSig {
         type_params: vec![GenericParamDescriptor {
@@ -1538,7 +1538,7 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
             default,
         }],
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
@@ -1617,13 +1617,13 @@ fn f064_nullable_inner_union_with_alias_wrapped_null() {
     // marker so the single non-null arm is extracted (F-064).
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let alias_nihil = types.intern(Type::Alias(DefId(10), nihil));
 
-    let union_with_alias_nihil = types.intern(Type::Union(vec![textus, alias_nihil]));
+    let union_with_alias_nihil = types.intern(Type::Union(vec![text, alias_nihil]));
     assert_eq!(
         types.nullable_inner(union_with_alias_nihil),
-        Some(textus),
+        Some(text),
         "F-064: alias-wrapped nihil must still be recognized as null marker"
     );
 }
@@ -1633,14 +1633,14 @@ fn f064_nullable_inner_alias_wrapped_union_with_aliased_null() {
     // Full chain: union wrapped in alias, with alias-wrapped nihil member.
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let alias_nihil = types.intern(Type::Alias(DefId(11), nihil));
-    let union = types.intern(Type::Union(vec![textus, alias_nihil]));
+    let union = types.intern(Type::Union(vec![text, alias_nihil]));
     let alias_union = types.intern(Type::Alias(DefId(12), union));
 
     assert_eq!(
         types.nullable_inner(alias_union),
-        Some(textus),
+        Some(text),
         "F-064: alias-wrapped union with alias-wrapped nihil must still extract payload"
     );
 }
@@ -1651,11 +1651,11 @@ fn f064_nullable_inner_alias_wrapped_null_union_multi_arm_still_returns_none() {
     // even when nihil is alias-wrapped (F-064).
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
     let alias_nihil = types.intern(Type::Alias(DefId(13), nihil));
 
-    let union_multi = types.intern(Type::Union(vec![textus, numerus, alias_nihil]));
+    let union_multi = types.intern(Type::Union(vec![text, number, alias_nihil]));
     assert_eq!(
         types.nullable_inner(union_multi),
         None,
@@ -1671,12 +1671,12 @@ fn f065_from_snapshot_rejects_dangling_nested_index_ref() {
     // must be rejected. Pre-F-065 only top-level index refs in Type nodes
     // were validated; nested Tuple children went unchecked (F-065).
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim3 = types.intern_index(IndexExpr::Literal(3));
     let shape_2x3 = types.intern_index(IndexExpr::Tuple(vec![dim2, dim3]));
     // Intern a tensor to anchor the shape in the snapshot.
-    let _tensor = types.tensor_with_shape(numerus, shape_2x3);
+    let _tensor = types.tensor_with_shape(number, shape_2x3);
 
     let mut snap = types.snapshot();
     // Corrupt the Tuple child: point dim2 to an out-of-bounds IndexId.
@@ -1732,10 +1732,10 @@ fn f066_tuple_different_length_not_assignable() {
 fn f066_applied_invariant_assignable() {
     // Applied<Vec, [`numerus`]> is assignable only to itself (invariant).
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let base = types.intern(Type::Struct(DefId(100)));
-    let applied_numerus = types.intern(Type::Applied(base, vec![AppliedArg::Type(numerus)]));
+    let applied_numerus = types.intern(Type::Applied(base, vec![AppliedArg::Type(number)]));
     let applied_i64 = types.intern(Type::Applied(base, vec![AppliedArg::Type(i64)]));
 
     // `numerus` == i64 via equals, so Applied should still be equal.
@@ -1777,13 +1777,13 @@ fn interval_step_is_part_of_type_identity() {
     // `intervallum<T>` is step `Literal(1)`; an explicit step is a distinct
     // type identity, and equality never converts across steps.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let step_one = types.intern_index(IndexExpr::Literal(1));
     let step_two = types.intern_index(IndexExpr::Literal(2));
 
-    let implicit_one = types.intervallum(numerus);
-    let explicit_one = types.intervallum_with_step(numerus, step_one);
-    let explicit_two = types.intervallum_with_step(numerus, step_two);
+    let implicit_one = types.intervallum(number);
+    let explicit_one = types.intervallum_with_step(number, step_one);
+    let explicit_two = types.intervallum_with_step(number, step_two);
 
     assert_eq!(
         implicit_one, explicit_one,
@@ -1930,10 +1930,10 @@ fn f066_atomic_not_assignable_across_elements() {
 #[test]
 fn infallible_promise_widens_to_failable() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let error_ty = types.primitive(Primitive::Textus);
-    let infallible = types.promissum(textus);
-    let failable = types.promissum_failable(textus, error_ty);
+    let infallible = types.promissum(text);
+    let failable = types.promissum_failable(text, error_ty);
 
     // promissum<T> widens to promissum<T ⇥ E> (numquam bottom channel).
     assert!(
@@ -1945,10 +1945,10 @@ fn infallible_promise_widens_to_failable() {
 #[test]
 fn failable_promise_does_not_narrow_to_infallible() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let error_ty = types.primitive(Primitive::Textus);
-    let infallible = types.promissum(textus);
-    let failable = types.promissum_failable(textus, error_ty);
+    let infallible = types.promissum(text);
+    let failable = types.promissum_failable(text, error_ty);
 
     // Failable promises must NOT narrow to infallible (erases alternate channel).
     assert!(
@@ -1960,11 +1960,11 @@ fn failable_promise_does_not_narrow_to_infallible() {
 #[test]
 fn failable_promise_assignable_checks_both_channels() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let a = types.promissum_failable(textus, textus);
-    let b = types.promissum_failable(textus, numerus);
+    let a = types.promissum_failable(text, text);
+    let b = types.promissum_failable(text, number);
 
     // Alternate channel mismatch: text not assignable to integer.
     assert!(
@@ -1981,10 +1981,10 @@ fn failable_promise_assignable_checks_both_channels() {
 #[test]
 fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let ascii = types.primitive(Primitive::Ascii);
-    let textus = types.primitive(Primitive::Textus);
-    let octeti = types.primitive(Primitive::Octeti);
+    let text = types.primitive(Primitive::Textus);
+    let bytes = types.primitive(Primitive::Octeti);
     let n8 = types.intern_index(IndexExpr::Literal(8));
     let n9 = types.intern_index(IndexExpr::Literal(9));
     let n64 = types.intern_index(IndexExpr::Literal(64));
@@ -1994,8 +1994,8 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
     let ascii9 = types.bounded_ascii(n9);
     let ascii64 = types.bounded_ascii(n64);
     let textus4 = types.bounded_textus(n4);
-    let lista8 = types.bounded_array(numerus, n8);
-    let lista = types.array(numerus);
+    let lista8 = types.bounded_array(number, n8);
+    let list = types.array(number);
     let octeti8 = types.bounded_octeti(n8);
 
     assert!(!types.equals(ascii8, ascii), "ascii<magnitudo 8> ≠ ascii");
@@ -2005,29 +2005,29 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
     );
     assert!(!types.equals(ascii, ascii64), "ascii ≠ ascii<magnitudo 64>");
     assert!(
-        !types.equals(textus4, textus),
+        !types.equals(textus4, text),
         "textus<magnitudo 4> ≠ textus"
     );
     assert!(
-        !types.equals(lista8, lista),
+        !types.equals(lista8, list),
         "lista<numerus, magnitudo 8> ≠ lista<numerus>"
     );
-    assert!(!types.equals(octeti8, octeti), "octeti<8> ≠ octeti");
+    assert!(!types.equals(octeti8, bytes), "octeti<8> ≠ octeti");
 
     assert!(!types.is_assignable(ascii8, ascii));
     assert!(!types.is_assignable(ascii, ascii8));
     assert!(types.is_assignable(ascii8, ascii9));
     assert!(!types.is_assignable(ascii9, ascii8));
-    assert!(!types.is_assignable(lista8, lista));
-    assert!(!types.is_assignable(lista, lista8));
+    assert!(!types.is_assignable(lista8, list));
+    assert!(!types.is_assignable(list, lista8));
     assert!(types.is_assignable(ascii8, ascii8));
     assert!(types.is_assignable(lista8, lista8));
 
-    assert!(matches!(types.get(lista), Type::Array(_)));
+    assert!(matches!(types.get(list), Type::Array(_)));
     assert!(matches!(
         types.get(lista8),
         Type::BoundedArray { element, capacity }
-            if *element == numerus && types.index_equals(*capacity, n8)
+            if *element == number && types.index_equals(*capacity, n8)
     ));
 }
 
@@ -2085,23 +2085,23 @@ fn bounded_ascii_one_is_not_bare_ascii() {
 fn bounded_ascii_one_assigns_to_text_like_bare_ascii() {
     let mut types = TypeTable::new();
     let ascii = types.primitive(Primitive::Ascii);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let n1 = types.intern_index(IndexExpr::Literal(1));
     let n8 = types.intern_index(IndexExpr::Literal(8));
     let ascii1 = types.bounded_ascii(n1);
     let ascii8 = types.bounded_ascii(n8);
 
-    assert!(types.is_assignable(ascii, textus), "bare ascii → textus");
+    assert!(types.is_assignable(ascii, text), "bare ascii → textus");
     assert!(
-        types.is_assignable(ascii1, textus),
+        types.is_assignable(ascii1, text),
         "ascii<magnitudo 1> → textus (D17 payload widening)"
     );
     assert!(
-        !types.is_assignable(ascii8, textus),
+        !types.is_assignable(ascii8, text),
         "ascii<magnitudo 8> reaches textus via ↦ conversio, not implicit widening"
     );
     assert!(
-        !types.is_assignable(textus, ascii1),
+        !types.is_assignable(text, ascii1),
         "textus ↛ ascii<magnitudo 1>"
     );
     assert!(
@@ -2328,17 +2328,17 @@ fn bits_types_order_by_bit_pattern_as_unsigned_integer() {
 #[test]
 fn ledger_is_a_distinct_two_argument_collection_from_map() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let map = CollectionKind::Tabula.lower(&mut types, &[textus, numerus]);
-    let ledger = CollectionKind::Tabulae.lower(&mut types, &[textus, numerus]);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let map = CollectionKind::Tabula.lower(&mut types, &[text, number]);
+    let ledger = CollectionKind::Tabulae.lower(&mut types, &[text, number]);
 
     assert_eq!(
         CollectionKind::from_name("tabulae"),
         Some(CollectionKind::Tabulae)
     );
     assert_eq!(CollectionKind::Tabulae.arity(), 2);
-    assert!(matches!(types.get(ledger), Type::Ledger(k, v) if *k == textus && *v == numerus));
+    assert!(matches!(types.get(ledger), Type::Ledger(k, v) if *k == text && *v == number));
     assert_ne!(map, ledger);
     assert!(!types.equals(map, ledger));
     assert!(!types.is_assignable(map, ledger));
@@ -2350,12 +2350,12 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
     // Need: a `sponte` slot and a merely defaulted slot are distinct
     // parameter contracts; their function types must not unify.
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
     let sig_of = |sponte: bool| FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: numerus,
+            ty: number,
             mode: SemanticParamMode::Owned,
             optional: true,
             sponte,
@@ -2377,7 +2377,7 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
 #[test]
 fn record_holes_struct_lookup_and_unit_tuple_helpers() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let struct_id = types.intern(Type::Struct(DefId(900)));
     assert_eq!(types.find_struct(DefId(900)), Some(struct_id));
     assert_eq!(types.find_struct(DefId(901)), None);
@@ -2388,9 +2388,9 @@ fn record_holes_struct_lookup_and_unit_tuple_helpers() {
     assert_eq!(types.find_tuple(&[]), Some(unit));
     assert_eq!(types.unit(), unit, "unit is reused once interned");
 
-    let pair = types.tuple(vec![numerus, struct_id]);
-    assert_eq!(types.find_tuple(&[numerus, struct_id]), Some(pair));
-    assert_eq!(types.find_tuple(&[struct_id, numerus]), None);
+    let pair = types.tuple(vec![number, struct_id]);
+    assert_eq!(types.find_tuple(&[number, struct_id]), Some(pair));
+    assert_eq!(types.find_tuple(&[struct_id, number]), None);
 
     let hole = types.intern(Type::Infer(InferVar(44)));
     let other_hole = types.intern(Type::Infer(InferVar(45)));
@@ -2411,25 +2411,25 @@ fn record_holes_struct_lookup_and_unit_tuple_helpers() {
 #[test]
 fn ranged_array_constructor_normalizes_the_unbounded_and_capacity_edges() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let unbounded = types.ranged_array(textus, 0, None);
-    assert!(matches!(types.get(unbounded), Type::Array(element) if *element == textus));
+    let text = types.primitive(Primitive::Textus);
+    let unbounded = types.ranged_array(text, 0, None);
+    assert!(matches!(types.get(unbounded), Type::Array(element) if *element == text));
 
     let explicit_capacity = types.intern_index(IndexExpr::Literal(4));
-    let zero_to_four = types.ranged_array(textus, 0, Some(4));
-    let bounded = types.bounded_array(textus, explicit_capacity);
+    let zero_to_four = types.ranged_array(text, 0, Some(4));
+    let bounded = types.bounded_array(text, explicit_capacity);
     assert!(matches!(types.get(zero_to_four), Type::BoundedArray { .. }));
     assert!(types.equals(zero_to_four, bounded));
 
-    let positive_minimum = types.ranged_array(textus, 2, None);
-    let finite_range = types.ranged_array(textus, 2, Some(9));
+    let positive_minimum = types.ranged_array(text, 2, None);
+    let finite_range = types.ranged_array(text, 2, Some(9));
     assert!(matches!(
         types.get(positive_minimum),
-        Type::RangedArray { element, min: 2, max: None } if *element == textus
+        Type::RangedArray { element, min: 2, max: None } if *element == text
     ));
     assert!(matches!(
         types.get(finite_range),
-        Type::RangedArray { element, min: 2, max: Some(9) } if *element == textus
+        Type::RangedArray { element, min: 2, max: Some(9) } if *element == text
     ));
     assert!(!types.equals(positive_minimum, finite_range));
 }
@@ -2560,23 +2560,23 @@ fn indexed_type_equality_compares_expression_structure_recursively() {
 #[test]
 fn type_family_predicates_accept_only_the_documented_shapes() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let fractus = types.primitive(Primitive::Fractus);
+    let number = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
     let instans = types.primitive(Primitive::Instans);
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let u32 = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let sized_instans = types.sized_instans(InstansPrecision::Millis);
 
-    for accepted in [numerus, instans, i32, u32, i64, sized_instans] {
+    for accepted in [number, instans, i32, u32, i64, sized_instans] {
         assert!(is_intervallum_bound_type(&types, accepted), "{accepted:?}");
     }
-    for rejected in [fractus, types.primitive(Primitive::Textus)] {
+    for rejected in [float, types.primitive(Primitive::Textus)] {
         assert!(!is_intervallum_bound_type(&types, rejected), "{rejected:?}");
     }
     assert!(is_atomic_element_type(&types, i32));
     assert!(is_atomic_element_type(&types, u32));
-    for rejected in [numerus, i64, fractus, sized_instans] {
+    for rejected in [number, i64, float, sized_instans] {
         assert!(!is_atomic_element_type(&types, rejected), "{rejected:?}");
     }
 
