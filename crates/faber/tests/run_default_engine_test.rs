@@ -302,17 +302,17 @@ fn kernel_declaring_inputs_keep_the_device_route() {
     assert_ne!(plain.status, Some(0), "{plain:?}");
 }
 
-/// Two input shapes whose semantics only the interpreted route serves today
-/// keep the runner under the default engine: an `@ cli` program's option
-/// values bind through package CLI planning (the clif lanes would run them
-/// with defaults), and a lone `.fab` file that imports a sibling module links
-/// through the package route (the single-file clif compile resolves no file
-/// imports). Pinned end to end by `run_integration_test.rs`
+/// Two input shapes the JIT serves through package preparation, as the interpreter does: an
+/// `@ cli` program's options bind from the program arguments (the JIT would otherwise run them
+/// with defaults), and a lone `.fab` file that imports a sibling module links through the
+/// package route (the single-file clif compile resolves no file imports). Both run on the JIT:
+/// strict engine mode, which refuses any interpreter landing, completes with the bound values.
+/// Pinned end to end by `run_integration_test.rs`
 /// (`run_cli_root_*_option_executes_without_cargo_or_rust_emit`,
-/// `run_import_cycle_failure_does_not_emit_rust`); this is the engine-side
-/// statement of the same contracts.
+/// `run_import_cycle_failure_does_not_emit_rust`); this is the engine-side statement of the
+/// same contracts.
 #[test]
-fn cli_options_and_file_imports_bind_on_the_interpreted_route() {
+fn cli_options_and_file_imports_bind_on_the_jit() {
     let dir = tempfile::tempdir().expect("scratch");
     let cli = dir.path().join("tool.fab");
     fs::write(
@@ -320,9 +320,15 @@ fn cli_options_and_file_imports_bind_on_the_interpreted_route() {
         "@ cli \"tool\"\n@ option verbose long \"verbose\" type bool\nmain args args {\n  print args.verbose\n}\n",
     )
     .expect("fixture");
-    let plain = outcome(faber().arg("run").arg(&cli).args(["--", "--verbose"]));
+    let plain = outcome(
+        faber()
+            .args(["run", "--strict-engine"])
+            .arg(&cli)
+            .args(["--", "--verbose"]),
+    );
     assert_eq!(plain.status, Some(0), "{plain:?}");
     assert_eq!(plain.stdout, b"true\n", "the option value must bind");
+    assert!(host_notes(&plain.stderr).is_empty(), "{plain:?}");
 
     let imported = dir.path().join("main.fab");
     fs::write(
@@ -335,9 +341,10 @@ fn cli_options_and_file_imports_bind_on_the_interpreted_route() {
         "@ public\nfn answer() → int { return 42 }\n",
     )
     .expect("sibling");
-    let plain = outcome(faber().arg("run").arg(&imported));
+    let plain = outcome(faber().args(["run", "--strict-engine"]).arg(&imported));
     assert_eq!(plain.status, Some(0), "{plain:?}");
     assert_eq!(plain.stdout, b"42\n", "the sibling import must link");
+    assert!(host_notes(&plain.stderr).is_empty(), "{plain:?}");
 }
 
 /// The `--debug` engine line names an accepted JIT run, and every note is stderr-only: stdout
@@ -404,23 +411,6 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
         "fn pag(int p optional coalesce 1) \u{2192} int { return p }\nmain {\n    print pag()\n}\n",
     )
     .expect("fixture");
-    let cli = dir.path().join("tool.fab");
-    fs::write(
-        &cli,
-        "@ cli \"tool\"\n@ option verbose long \"verbose\" type bool\nmain args args {\n  print args.verbose\n}\n",
-    )
-    .expect("fixture");
-    let imported = dir.path().join("imported.fab");
-    fs::write(
-        &imported,
-        "import from \"./jobs\" jobs\n\nmain {\n    print jobs.answer()\n}\n",
-    )
-    .expect("fixture");
-    fs::write(
-        dir.path().join("jobs.fab"),
-        "@ public\nfn answer() \u{2192} int { return 42 }\n",
-    )
-    .expect("sibling");
     let package = declined_package(dir.path(), "");
 
     let cases: Vec<(&str, Outcome, &str, &[u8])> = vec![
@@ -441,18 +431,6 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             outcome(faber().args(["run", "--shuffle-seed", "3"]).arg(&hello)),
             "--shuffle-seed needs the interpreter",
             b"hello\n",
-        ),
-        (
-            "cli entry",
-            outcome(faber().arg("run").arg(&cli).args(["--", "--verbose"])),
-            "CLI entry options are not bound by the JIT yet",
-            b"true\n",
-        ),
-        (
-            "sibling import",
-            outcome(faber().arg("run").arg(&imported)),
-            "sibling imports",
-            b"42\n",
         ),
     ];
     for (name, result, reason, stdout) in cases {
@@ -633,6 +611,379 @@ fn kernel_package_default_route_runs_its_host_on_the_jit() {
             .arg(&package),
     );
     assert_eq!(misuse.status, Some(64), "{misuse:?}");
+}
+
+/// The host half of a kernel program reads tensor extents on the JIT: `shape()` indexing and
+/// the size parameters of a shape-generic function (`R * C`) go through the device bridge, and
+/// `main args argv` reads the program arguments through the bridge's `processus::argv`. Both
+/// print what the interpreted host prints, with no interpreter note for the host half.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn kernel_host_tensor_extents_and_argv_run_on_the_jit() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let shapes = dir.path().join("shapes.fab");
+    fs::write(
+        &shapes,
+        r#"@ public
+kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
+    output ⇇ input * factor
+}
+
+fn rows<size R, size C>(tensor<f32, [R, C]> grid) → int {
+    return grid.shape()[0]
+}
+
+fn cells<size R, size C>(tensor<f32, [R, C]> grid) → int {
+    return R * C
+}
+
+fn width<size R, size C>(tensor<f32, [R, C]> grid) → int {
+    return C
+}
+
+main {
+    mut tf32[4] input ← tf32[4] {}
+    for range 0 ‥ 4 let i {
+        input[[i]] ← ((i + 1) * (i + 1)) ↦ f32
+    }
+    mut tf32[4] output ← tf32[4] {}
+    scale_into(input, 2.0, mut output)
+    print output[[3]]
+    let tensor<f32, [2, 3]> grid ← tf32[2, 3] {}
+    print rows(grid)
+    print cells(grid)
+    print width(grid)
+}
+"#,
+    )
+    .expect("fixture");
+    let arguments = dir.path().join("arguments.fab");
+    fs::write(
+        &arguments,
+        r#"@ public
+kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
+    output ⇇ input * factor
+}
+
+main args argv {
+    mut tf32[4] input ← tf32[4] {}
+    mut tf32[4] output ← tf32[4] {}
+    scale_into(input, 2.0, mut output)
+    print argv.length()
+    for from argv let word {
+        print word
+    }
+}
+"#,
+    )
+    .expect("fixture");
+    for (name, source, program_args) in [
+        ("shapes", &shapes, &[][..]),
+        ("arguments", &arguments, &["--", "a", "bb"][..]),
+    ] {
+        let oracle = outcome(
+            faber()
+                .args(["run", "--device", "reference"])
+                .arg(source)
+                .args(program_args),
+        );
+        assert_eq!(oracle.status, Some(0), "{name}: {oracle:?}");
+        let result = outcome(
+            faber()
+                .args(["run", "--debug", "--device", "cpu"])
+                .arg(source)
+                .args(program_args),
+        );
+        assert_eq!(result.status, Some(0), "{name}: {result:?}");
+        assert_eq!(result.stdout, oracle.stdout, "{name}: stdout");
+        assert!(
+            result
+                .stderr
+                .contains("debug: engine: clif-jit (default, device bridge)"),
+            "{name}: the host half ran on the JIT: {}",
+            result.stderr
+        );
+        assert!(
+            host_notes(&result.stderr).is_empty(),
+            "{name}: no host fallback: {}",
+            result.stderr
+        );
+    }
+}
+
+/// The counters the bridge prints under `--debug`: `(created, freed, peak)`.
+#[cfg(feature = "device-runtime")]
+fn bridge_tensor_counters(stderr: &str) -> (u64, u64, u64) {
+    let line = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("debug: device bridge tensors: "))
+        .unwrap_or_else(|| panic!("no bridge counters in: {stderr}"));
+    let field = |name: &str| -> u64 {
+        line.split(", ")
+            .find_map(|part| part.strip_prefix(name))
+            .and_then(|digits| digits.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no `{name}` in: {line}"))
+    };
+    (field("created "), field("freed "), field("peak "))
+}
+
+/// A host loop on the JIT frees the tensors it drops. Each pass makes a scratch tensor, hands it to
+/// a kernel and reads it back, so a bridge that never released handles would register one tensor
+/// per pass and make every later dispatch walk them all. The registry's peak must not follow the
+/// pass count, tensors the loop keeps (in a slot, and in a list) must stay readable across every
+/// collection, and the output is the interpreter's.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_long_host_loop_holds_a_bounded_number_of_bridge_tensors() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let program = |passes: u32| {
+        // Four tensors are kept however long the loop runs, so what the registry must hold is the
+        // same at every length.
+        let stride = passes / 4;
+        format!(
+            r#"@ public
+kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {{
+    output ⇇ input * factor
+}}
+
+fn step(tf32[4] input, f32 factor) → tf32[4] {{
+    mut tf32[4] output ← tf32[4] {{}}
+    scale_into(input, factor, mut output)
+    return output
+}}
+
+main {{
+    mut tf32[4] input ← tf32[4] {{}}
+    input[[2]] ← 4.0
+    mut list<tf32[4]> kept ← empty
+    mut f32 total ← 0.0
+    let f32 zero ← 0.0
+    for range 0 ‥ {passes} let i {{
+        let tf32[4] made ← step(input, 2.0)
+        total ← total + made[[2]] coalesce zero
+        if i % {stride} ≡ 0 then kept.append(made)
+    }}
+    for from kept let held {{
+        total ← total + held[[2]] coalesce zero
+    }}
+    print total
+}}
+"#
+        )
+    };
+    let mut peaks = Vec::new();
+    for passes in [1_000u32, 4_000] {
+        let source = dir.path().join(format!("loop{passes}.fab"));
+        fs::write(&source, program(passes)).expect("fixture");
+        let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        assert_eq!(oracle.status, Some(0), "{passes}: {oracle:?}");
+        let result = outcome(
+            faber()
+                .args(["run", "--debug", "--device", "cpu"])
+                .arg(&source),
+        );
+        assert_eq!(result.status, Some(0), "{passes}: {result:?}");
+        assert_eq!(result.stdout, oracle.stdout, "{passes}: stdout");
+        assert!(
+            result
+                .stderr
+                .contains("debug: engine: clif-jit (default, device bridge)"),
+            "{passes}: the host half ran on the JIT: {}",
+            result.stderr
+        );
+        assert!(
+            host_notes(&result.stderr).is_empty(),
+            "{passes}: no host fallback: {}",
+            result.stderr
+        );
+        let (created, freed, peak) = bridge_tensor_counters(&result.stderr);
+        assert!(
+            created >= u64::from(passes) * 2,
+            "{passes}: the loop registered its tensors: {created}"
+        );
+        assert!(
+            freed + 200 >= created,
+            "{passes}: the dropped tensors were freed, not kept: created {created}, freed {freed}"
+        );
+        assert!(
+            peak <= 200,
+            "{passes}: the registry held {peak} tensors at once"
+        );
+        peaks.push(peak);
+    }
+    assert!(
+        peaks[1] <= peaks[0] + 8,
+        "four times the passes held more tensors at once: {peaks:?}"
+    );
+}
+
+/// A byte list read as a tensor (`list<b8> ↦ tensor<E, dims> via Le|Be`) on the JIT host decodes
+/// through the interpreter's own dense decoder: literal and run-time extents, both byte orders,
+/// the dense element kinds, the `⊥` recovery and the caught and fatal length mismatch. The host
+/// half runs on the JIT with no fallback and prints, fails and exits as the interpreter does.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn byte_lists_decode_to_bridge_tensors_like_the_interpreter() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("bytes.fab");
+    fs::write(
+        &source,
+        r#"@ public
+kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
+    output ⇇ input * factor
+}
+
+fn matrix<size N, size K>(list<b8> raw, tensor<f32, [N]> rows, tensor<f32, [K]> cols) → tensor<f32, [N, K]> ⇥ string {
+    let tensor<f32, [N, K]> loaded ← raw ↦ tensor<f32, [size N, size K]> via Le
+    print rows[[1]] + cols[[0]]
+    return loaded
+}
+
+main {
+    mut tf32[4] input ← tf32[4] {}
+    mut tf32[4] output ← tf32[4] {}
+    scale_into(input, 2.0, mut output)
+    let list<b8> floats ← [0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64, 0, 0, 128, 64] ↦ list<b8>
+    let tensor<f32, [2, 2]> grid ← floats ↦ tensor<f32, [2, 2]> via Le
+    print grid[[0, 0]]
+    print grid[[1, 1]]
+    let tensor<f32, [4]> flat ← floats ↦ tensor<f32, [4]> via Le
+    print flat[[2]]
+    let tensor<f32, [4]> swapped ← floats ↦ tensor<f32, [4]> via Be
+    print swapped[[0]]
+    let list<b8> doubles ← [63, 240, 0, 0, 0, 0, 0, 0, 64, 4, 0, 0, 0, 0, 0, 0] ↦ list<b8>
+    let tensor<f64, [2]> pair ← doubles ↦ tensor<f64, [2]> via Be
+    print pair[[0]]
+    print pair[[1]]
+    let list<b8> ints ← [1, 0, 0, 0, 255, 255, 255, 255] ↦ list<b8>
+    let tensor<i32, [2]> signed ← ints ↦ tensor<i32, [2]> via Le
+    print signed[[0]]
+    print signed[[1]]
+    let list<b8> raw ← [7, 9, 250] ↦ list<b8>
+    let tensor<u8, [3]> octets ← raw ↦ tensor<u8, [3]>
+    print octets[[2]]
+    let tensor<f32, [2]> rows ← tf32[2] {}
+    let tensor<f32, [2]> cols ← tf32[2] {}
+    let tensor<f32, [2, 2]> general ← matrix(floats, rows, cols)
+    print general[[1, 0]]
+    let tensor<f32, [4]> fallback ← tf32[4] {}
+    let tensor<f32, [4]> short ← raw ↦ tensor<f32, [4]> via Le ⊥ fallback
+    print short[[0]]
+    do {
+        let tensor<f32, [4]> bad ← raw ↦ tensor<f32, [4]> via Le
+        print bad[[0]]
+    }
+    catch err {
+        print err
+    }
+    print "before"
+    let tensor<f32, [4]> fatal ← raw ↦ tensor<f32, [4]> via Le
+    print fatal[[0]]
+    print "after"
+}
+"#,
+    )
+    .expect("fixture");
+    let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(oracle.status, Some(65), "{oracle:?}");
+    assert!(
+        oracle.stdout.ends_with(b"before\n"),
+        "the fatal mismatch ends the run: {oracle:?}"
+    );
+    let result = outcome(
+        faber()
+            .args(["run", "--debug", "--device", "cpu"])
+            .arg(&source),
+    );
+    assert_eq!(result.status, oracle.status, "{result:?}");
+    assert_eq!(result.stdout, oracle.stdout, "stdout");
+    assert!(
+        result
+            .stderr
+            .contains("debug: engine: clif-jit (default, device bridge)"),
+        "the host half ran on the JIT: {}",
+        result.stderr
+    );
+    assert!(
+        host_notes(&result.stderr).is_empty(),
+        "no host fallback: {}",
+        result.stderr
+    );
+    let error_line = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("error:"))
+            .map(str::to_owned)
+    };
+    assert_eq!(error_line(&result.stderr), error_line(&oracle.stderr));
+}
+
+/// A kernel fault reaches the program at the first thing that observes the launch's output, and
+/// not before: the JIT host keeps kernel outputs on the device until the host looks, so a print
+/// is such a look. The text printed before the launch is out, the text after it never is, the
+/// run ends once with the packaged device diagnostic, and the exit status is the interpreter's.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_jit_host_kernel_fault_ends_the_run_before_the_next_print() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("fault.fab");
+    fs::write(
+        &source,
+        r#"@ kernel
+@ public
+fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {
+    let i32 lo ← 0
+    let i32 hi ← 4
+    for range lo‥hi let k {
+        dst[k + write] ← src[k] * 2.0
+    }
+}
+
+@ cli "fault-order"
+@ operand int write
+main args args {
+    let int write ← args.write
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    src[[1]] ← 1.5
+    mut tensor<f32, [8]> dst ← tf32[8] {}
+    print "before"
+    poke(src, write ↦ i32, mut dst)
+    print "after"
+}
+"#,
+    )
+    .expect("fixture");
+
+    // In range, the program prints both lines on the JIT route.
+    let clean = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&source)
+            .args(["--", "0"]),
+    );
+    assert_eq!(clean.status, Some(0), "{clean:?}");
+    assert_eq!(clean.stdout, b"before\nafter\n", "{clean:?}");
+
+    // One past the end of `dst`, the fault stops the run at the print after the launch.
+    let faulted = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&source)
+            .args(["--", "5"]),
+    );
+    assert_eq!(faulted.status, Some(70), "{faulted:?}");
+    assert_eq!(
+        faulted.stdout, b"before\n",
+        "nothing printed after the fault"
+    );
+    assert_eq!(
+        faulted
+            .stderr
+            .matches("error[PKG001:E_DEVICE_KERNEL_FAULT]")
+            .count(),
+        1,
+        "one packaged diagnostic: {}",
+        faulted.stderr
+    );
 }
 
 /// A kernel program whose host half the JIT declines runs on the interpreter against the same

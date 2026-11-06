@@ -186,6 +186,14 @@ pub const MAP_GET_OPT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I64],
     ret: Some(Ptr),
 };
+/// Value of a `map<textus, valor>` as open data: (map, key tag, key bits) -> the stored box, or
+/// a fresh box around a raw entry, or null for a missing key. An entry stored as an optional cell
+/// is returned as it is rather than boxed again.
+pub const MAP_GET_OPEN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_get_open",
+    params: &[Ptr, I32, I64],
+    ret: Some(Ptr),
+};
 /// Element as a boxed optional: (list, zero-based index) -> present element, or null out of range.
 /// Negative indices are out of range rather than counting from the end.
 pub const LIST_GET_OPT: RuntimeSymbol = RuntimeSymbol {
@@ -1157,6 +1165,22 @@ pub const DYN_BOX: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// An open-data list as a fresh list sharing its element cells: (box) -> list handle, or null
+/// when the box is absent or holds another payload kind.
+pub const DYN_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_list",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+
+/// Whether an open-data box is a json document: (box) -> 1 for an object root whose numbers
+/// are all finite, 0 for an absent box, another root kind or a non-finite number.
+pub const DYN_JSON: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_json",
+    params: &[Ptr],
+    ret: Some(I32),
+};
+
 /// Element tag of an `inf` handle.
 pub const TAG_INF: i64 = 16;
 /// An integer as an `inf` handle.
@@ -1182,6 +1206,14 @@ pub const INF_DIGITS: RuntimeSymbol = RuntimeSymbol {
 pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
     params: &[Ptr, Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Exact text parse into an inf: (text, radix) -> handle, radix 2, 8, 10 or 16. Malformed
+/// text sets [`PARSE_STATUS`] to 1 and returns null; success sets 0. A token longer than the
+/// runner's digit ceiling traps.
+pub const INF_PARSE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_parse",
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 /// `-value` over an inf.
@@ -1481,7 +1513,7 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
 /// can carry, in the order documented on [`DENSE_KIND_*`]. They select storage only; the
 /// numerics law (rounding at boundaries) belongs to the bridge implementation.
 pub mod device {
-    use super::{I32, I64, Ptr, RuntimeSymbol};
+    use super::{F64, I32, I64, Ptr, RuntimeSymbol};
 
     /// Dense backing kind code: IEEE binary32 read as a widened float.
     pub const DENSE_KIND_F32: i64 = 0;
@@ -1502,7 +1534,8 @@ pub mod device {
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
-    /// The handle is nonzero and owned by the bridge registry for the run's lifetime.
+    /// The handle is nonzero and owned by the bridge registry until generated code drops its
+    /// last reference (see [`FRAME_ENTER`] and [`TENSOR_PIN`]).
     /// Negative or nonintegral shape cells, or unrepresentable strides, terminate the run
     /// exactly as the interpreter's `tensor_create` internal errors do.
     pub const TENSOR_CREATE: RuntimeSymbol = RuntimeSymbol {
@@ -1554,6 +1587,24 @@ pub mod device {
         params: &[Ptr, I64, Ptr],
         ret: Some(I32),
     };
+    /// Read a tensor's extents: (handle) -> a fresh list of `TAG_INT` cells, one per axis in
+    /// axis order, as the interpreter's `shape()` read produces.
+    pub const TENSOR_SHAPE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_shape",
+        params: &[I64],
+        ret: Some(Ptr),
+    };
+    /// Evaluate one serialized shape extent against tagged call arguments:
+    /// (descriptor bytes, byte length, argument list) -> the extent as `f64`, which is the
+    /// interpreter's own result type for a shape size. The descriptor is a shape check with no
+    /// relations and a single size binding whose witness is the extent expression
+    /// ([`encode_shape_size`]). An invalid extent (overflow, a negative affine result, an
+    /// inexact division) terminates the run with the interpreter's shape failure.
+    pub const TENSOR_SHAPE_SIZE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_shape_size",
+        params: &[Ptr, I64, Ptr],
+        ret: Some(F64),
+    };
     /// Route one call to a device function through the embedder's kernel dispatcher:
     /// (function ordinal, mutable-argument mask, argument list) -> result list. The
     /// argument list carries one tagged cell per declared parameter; bit `i` of the mask
@@ -1573,6 +1624,63 @@ pub mod device {
         name: "__faber_clif_v1_entry_args",
         params: &[],
         ret: Some(Ptr),
+    };
+    /// Decode a byte image into a dense tensor: (byte list, shape list of `TAG_INT` cells, element
+    /// kind code, flags) -> handle. Flag bit 0 selects big-endian wide elements. The bridge reads
+    /// the bytes exactly as the interpreter's `list<b8> ↦ tensor via Le|Be` does. The handle is zero
+    /// when the byte count is not the shape's element count times the element width, which the
+    /// caller routes as the conversion's recoverable failure; a shape cell that is not a
+    /// nonnegative integer terminates the run.
+    pub const TENSOR_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_from_bytes",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
+    /// Whether a call to `symbol` can free bridged tensors, so a generated function publishes the
+    /// tensors it holds first. Only registrations collect: a creation, an empty tensor, a byte
+    /// image decoded to a tensor and a device call.
+    pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
+        [
+            TENSOR_CREATE.name,
+            TENSOR_EMPTY.name,
+            TENSOR_FROM_BYTES.name,
+            DEVICE_CALL.name,
+        ]
+        .contains(&symbol.name)
+    }
+
+    /// Make queued device work observable before host output: () -> void. A kernel's results are
+    /// read back when the host reads them, so the fault a launch recorded would otherwise
+    /// surface after later output; the output paths of a device-route module call this first,
+    /// and a fatal fault terminates the run with the dispatcher's error, as the interpreter's
+    /// output delivery point does.
+    pub const DEVICE_FLUSH: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_flush",
+        params: &[],
+        ret: None,
+    };
+    /// Open a root frame for one generated function: (word count) -> the address of that many
+    /// zeroed words. The function stores the handle of each tensor it holds there before any
+    /// call that can collect, so the registry sees every tensor the generated code still names.
+    /// The frame stack is the collector's only view of tensors held in registers and variables.
+    pub const FRAME_ENTER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_frame_enter",
+        params: &[I64],
+        ret: Some(Ptr),
+    };
+    /// Close the root frame opened at the given address, and every frame above it.
+    pub const FRAME_LEAVE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_frame_leave",
+        params: &[Ptr],
+        ret: None,
+    };
+    /// Make a tensor live for the rest of the run: (handle). A handle written into a runtime
+    /// aggregate (a list, record, map, option box or closure cell) is reachable from memory the
+    /// collector does not scan, and the arena that holds the aggregate is never freed either.
+    pub const TENSOR_PIN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_pin",
+        params: &[I64],
+        ret: None,
     };
     /// Finish the device session at program end: flush launched work, deliver leftover
     /// recoverable faults as the unhandled-fault failure, and release device resources.
@@ -1654,6 +1762,20 @@ pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec
     Some(bytes)
 }
 
+/// Encode one shape extent for [`device::TENSOR_SHAPE_SIZE`]: the [`encode_shape_check`] wire
+/// format of a check with no relations and one binding, so one decoder serves both symbols.
+///
+/// Returns `None` for a field-axis expression, which callers treat as a named decline.
+pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<Vec<u8>> {
+    encode_shape_check(&radix_mir::MirShapeCheck {
+        relations: Vec::new(),
+        size_bindings: vec![radix_mir::MirShapeBinding {
+            parameter: 0,
+            witness: expression.clone(),
+        }],
+    })
+}
+
 /// Runtime import catalogue whose names must match the `runtime/clif` exports.
 ///
 /// Lowering declares only the symbols it uses, not this whole slice. Catalogue order is
@@ -1714,6 +1836,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAP_SET,
     MAP_GET,
     MAP_GET_OPT,
+    MAP_GET_OPEN,
     LIST_GET_OPT,
     LIST_SUM_I64,
     LIST_SUM_F64,
@@ -1811,10 +1934,13 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_TO_FLOAT,
     DEC_TO_INT,
     DYN_BOX,
+    DYN_LIST,
+    DYN_JSON,
     INF_INT,
     INF_WIDE,
     INF_DIGITS,
     INF_BINARY,
+    INF_PARSE,
     INF_NEG,
     INF_COMPARE,
     INF_TEXT,

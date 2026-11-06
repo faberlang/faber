@@ -54,6 +54,7 @@ mod littera_test;
 #[cfg(test)]
 mod matrix_target_test;
 mod octeti_tensor;
+pub use octeti_tensor::{DenseDecodeError, decode_dense_tensor};
 mod rounding;
 #[cfg(test)]
 mod rounding_test;

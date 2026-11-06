@@ -188,21 +188,27 @@ pub(super) fn cmd_run(args: RunArgs) {
             exit_status::exit_usage();
         }
         #[cfg(feature = "mir-clif")]
-        Some(crate::cli::RunTarget::ClifJit) => package::cmd_run_clif_jit(
-            &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
-            analysis_config(
+        // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
+        // before anything ran; the interpreter route below reports that failure, text and status.
+        Some(crate::cli::RunTarget::ClifJit) => {
+            package::cmd_run_clif_jit(
                 &input_path,
                 args.locale.as_deref(),
                 args.diagnostics_locale.as_deref(),
                 args.device_mode.to_compiler(),
-            )
-            .ok(),
-            &args.args,
-            diagnostic_mode,
-        ),
+                analysis_config(
+                    &input_path,
+                    args.locale.as_deref(),
+                    args.diagnostics_locale.as_deref(),
+                    args.device_mode.to_compiler(),
+                )
+                .ok(),
+                package_prep_reason(&input_path).is_some(),
+                &args.args,
+                diagnostic_mode,
+            );
+            None
+        }
         #[cfg(not(feature = "mir-clif"))]
         Some(crate::cli::RunTarget::ClifJit) => {
             eprintln!(
@@ -280,9 +286,11 @@ enum EngineRoute {
 /// runs. `Interpret(Some(_))` names why the host half will execute on the slow MIR interpreter.
 /// An accepted JIT image owns the process and never returns.
 ///
-/// Options only the interpreter serves (statistics, shuffle seeds, ZIP archives, recognized CLI
-/// entries, and manifestless files with sibling imports) skip the attempt with their reason. Every
-/// other input is attempted: a program that declares kernels runs its host half on the JIT against
+/// Options only the interpreter serves (statistics, shuffle seeds, and ZIP archives) skip the
+/// attempt with their reason. A program that declares an `@ cli` entry, or a lone file that imports
+/// a sibling module, is attempted too: the JIT route prepares it like the interpreter's package
+/// route, which binds the authored operands and options and links the imports, and a bad operand
+/// ends the run with the interpreter route's own report. Every other input is attempted: a program that declares kernels runs its host half on the JIT against
 /// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
 /// other program compiles as one host program. Nothing here prepares the package a second time to
 /// choose the route: the kernel route decides from its single preparation, and when it must
@@ -315,18 +323,6 @@ fn default_engine_route(
     }
     #[cfg(feature = "mir-clif")]
     {
-        // The interpreter's package CLI route binds authored operands and options. The JIT route
-        // does not bind those option values, so running there could silently use defaults.
-        if input_declares_cli_entry(input_path) {
-            return EngineRoute::Interpret(Some(HostFallback::CliEntry));
-        }
-        // A lone `.fab` file that imports a sibling module links through the package route on
-        // the interpreter (`norma:` and kernel imports are its exceptions); the single-file clif
-        // compile resolves no file imports, so those files keep the interpreter rather than
-        // silently unlink them.
-        if package::manifestless_file_declares_non_kernel_import(input_path) {
-            return EngineRoute::Interpret(Some(HostFallback::FileImports));
-        }
         // A test-only file has nothing to run; the interpreter route names that refusal, so the
         // JIT must not silently run its empty program.
         if package::manifestless_file_is_test_only(input_path) {
@@ -342,11 +338,21 @@ fn default_engine_route(
             return EngineRoute::Interpret(None);
         };
         let counters = || enable_device_counter_report(args.debug);
+        let rendering = package::FailureRendering {
+            mode: if args.no_diagnostics {
+                radix::services::DiagnosticMode::Normal
+            } else {
+                radix::services::DiagnosticMode::Diagnostics
+            },
+            pack: diagnostics_locale_pack.clone(),
+        };
         let routing = package::KernelRouting {
             config: &config,
             selection,
             shape: cpu_device_shape(args, workers),
             before_interpreter: &counters,
+            package_prep: package_prep_reason(input_path),
+            rendering: &rendering,
         };
         match package::run_default_engine_or_decline(
             input_path,
@@ -998,7 +1004,9 @@ fn analysis_config(
 /// A single `.fab` file is its own entry; other paths use package discovery. Discovery/read failure
 /// or an unrecognized declaration returns false without diagnostics, leaving the actual run to
 /// report errors. Detection uses `crate::script::source_declares_cli_entry`, whose reader is the
-/// product default; recognition under other reader locales is not verified by this probe.
+/// product default; recognition under other reader locales is not verified by this probe. The JIT
+/// routes use the answer to prepare the entry like the interpreter's package route, which binds
+/// the authored operands and options.
 #[cfg(feature = "mir-clif")]
 fn input_declares_cli_entry(input_path: &Path) -> bool {
     let entry = if is_single_fab_file(input_path) {
@@ -1012,6 +1020,24 @@ fn input_declares_cli_entry(input_path: &Path) -> bool {
     fs::read_to_string(&entry).is_ok_and(|source| {
         crate::script::source_declares_cli_entry(&entry.display().to_string(), &source)
     })
+}
+
+/// Why a JIT run of `input_path` must be prepared like the interpreter's package route, or `None`.
+///
+/// The generic single-input compile binds no `@ cli` operands or options and resolves no sibling
+/// imports of a lone `.fab` file (`norma:` and kernel imports are its exceptions). A unit that
+/// needs either is prepared by the package route instead, which does both. The reason names what
+/// the interpreter would have been left to do, for builds that cannot prepare that way.
+#[cfg(feature = "mir-clif")]
+fn package_prep_reason(input_path: &Path) -> Option<faber_cli::engine_route::HostFallback> {
+    use faber_cli::engine_route::HostFallback;
+    if input_declares_cli_entry(input_path) {
+        Some(HostFallback::CliEntry)
+    } else if package::manifestless_file_declares_non_kernel_import(input_path) {
+        Some(HostFallback::FileImports)
+    } else {
+        None
+    }
 }
 
 /// Whether an interpreted path needs the package-MIR dispatcher for discovery/import linking.
