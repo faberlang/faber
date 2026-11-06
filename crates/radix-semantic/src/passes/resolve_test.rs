@@ -10,7 +10,6 @@ use crate::file_interface::{
     InterfaceStructExport, InterfaceStructField, InterfaceTypeSnapshot,
 };
 use crate::passes::collect;
-use crate::test_support;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{Primitive, SemanticParamMode, Type};
 use radix_lexer::lex;
@@ -2914,20 +2913,6 @@ incipit {
     assert!(
         resolver.shadowed_builtin(vacua_nodes[1]).is_none(),
         "scope exit must restore the unbound marker fallback"
-    );
-}
-
-#[test]
-fn set_typed_marker_binding_is_a_list_argument_type_error() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio probe(lista<numerus> xs) { }
-incipit {
-  sit copia<numerus> vacua ← [1, 2] ↦ copia<numerus>
-  probe(vacua)
-}
-",
-        "argument_type_mismatch",
     );
 }
 

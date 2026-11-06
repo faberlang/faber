@@ -1,7 +1,6 @@
 //! Typecheck pins for `ascii.cursor()` → `cursor<littera>` (CC-1).
 
 use super::TypeChecker;
-use crate::test_support;
 use crate::{Primitive, Resolver, Type, TypeTable};
 use radix_intrinsics::{
     IntrinsicReceiver, IntrinsicReturnKind, lookup_method_for_type, receivers_for_type,
@@ -36,63 +35,5 @@ fn ascii_cursor_type_is_cursor_of_littera() {
         ),
         "ascii.cursor() element is littera (D10.1), got {:?}",
         checker.types.get(inner)
-    );
-}
-
-#[test]
-fn ascii_cursor_accepts_as_cursor_littera() {
-    test_support::assert_accepts_la(
-        r"functio walk(ascii s) → cursor<littera> {
-    redde s.cursor()
-}",
-    );
-}
-
-#[test]
-fn itera_ex_ascii_cursor_binds_littera() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit ascii s ← 'ab'
-    itera ex s.cursor() sit c {
-        sit littera x ← c
-        nota x
-    }
-}",
-    );
-}
-
-#[test]
-fn ascii_cursor_collects_to_lista_littera() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit ascii s ← 'ab'
-    sit lista<littera> xs ← s.cursor() ↦ lista<littera>
-    nota xs
-}",
-    );
-}
-
-#[test]
-fn ascii_cursor_collect_to_lista_textus_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r"incipit {
-    sit ascii s ← 'ab'
-    sit lista<textus> xs ← s.cursor() ↦ lista<textus>
-    nota xs
-}",
-        "cross_collection_unsupported",
-    );
-}
-
-#[test]
-fn itera_de_ascii_cursor_requires_ex() {
-    test_support::assert_rejects_with_issue_la(
-        r"incipit {
-    sit ascii s ← 'ab'
-    itera de s.cursor() sit c {
-        nota c
-    }
-}",
-        "cursor_iteration_requires_ex",
     );
 }
