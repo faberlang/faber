@@ -1053,7 +1053,7 @@ fn cli_option_record_value(
         })))
     } else if matches!(option.ty, CliType::Octeti) {
         if option.default.is_some() {
-            // A defaulted octeti option is a non-optional `list<b8>`; the runtime rebinds the bytes
+            // A defaulted bytes option is a non-optional `list<b8>`; the runtime rebinds the bytes
             // from argv.
             MirRuntimeRecordValue::Array { ty: MirType::semantic(types.octeti_list()), items: Vec::new() }
         } else {
@@ -1086,7 +1086,7 @@ fn cli_operand_record_value(
     operand: &CliOperand,
 ) -> MirRuntimeRecordValue {
     if matches!(operand.ty, CliType::Octeti) && !operand.rest {
-        // An octeti operand is one `list<b8>` array; the runtime rebinds the bytes from argv.
+        // A byte-sequence operand is one `list<b8>` array; the runtime rebinds the bytes from argv.
         MirRuntimeRecordValue::Array { ty: MirType::semantic(types.octeti_list()), items: Vec::new() }
     } else if operand.rest || matches!(operand.ty, CliType::ListaTextus | CliType::ListaNumerus) {
         let element = cli_record_base_type(types, &operand.ty);
@@ -1134,7 +1134,7 @@ fn cli_type_zero_operand(interner: &mut Interner, ty: &CliType) -> MirOperand {
         CliType::Numerus => MirConstant::Int(0),
         CliType::Fractus => MirConstant::Float(0.0),
         CliType::Bivalens => MirConstant::Bool(false),
-        // List-shaped fields (including octeti, a `list<b8>`) are always array aggregates in the
+        // List-shaped fields (including bytes, a `list<b8>`) are always array aggregates in the
         // record; a zero constant is only reachable for a non-list fallback path.
         CliType::Octeti | CliType::ListaTextus | CliType::ListaNumerus => MirConstant::Nil,
     };
@@ -1446,22 +1446,22 @@ struct DiagnosticSymbols {
     /// name.
     nihil: Symbol,
     /// Lockstep `itera ex` runtime admission message: the fail-closed equal-length guard's panic
-    /// textus.
+    /// text.
     lockstep_length_mismatch: Symbol,
     /// Failed `numerus ↦ Ordo` payload: no member has the value.
     ordo_no_member: Symbol,
-    /// Integer `potentia` with a negative exponent: the arithmetic trap's panic textus.
+    /// Integer `potentia` with a negative exponent: the arithmetic trap's panic text.
     potentia_negative_exponent: Symbol,
-    /// A range step that is zero or negative at run time: the stride guard's panic textus.
+    /// A range step that is zero or negative at run time: the stride guard's panic text.
     range_step_not_positive: Symbol,
     /// Bracket store added a key to a map while a loop over it ran.
     map_changed_size: Symbol,
-    /// The checked `ponde` store's out-of-range error textus: the runtime-contract message the
+    /// The checked `ponde` store's out-of-range error text: the runtime-contract message the
     /// fatal index form also reports.
     ponde_invalid_index: Symbol,
-    /// The checked `accipe` read's out-of-range error textus.
+    /// The checked `accipe` read's out-of-range error text.
     accipe_invalid_index: Symbol,
-    /// The `at` read's (la `apud`) out-of-range index / missing key textus.
+    /// The `at` read's (la `apud`) out-of-range index / missing key text.
     at_out_of_range: Symbol,
     /// The list `slice` window's (la `sectio`) fault payload template: the fault kind plus start,
     /// end and list length as data.
@@ -2160,7 +2160,7 @@ fn annotations_exclusive(function: &HirFunction) -> bool {
 
 /// Map HIR function flags to MIR device roles.
 ///
-/// `MirDeviceRole` classifies compute entry (`Kernel`) and the nucleum composition role
+/// `MirDeviceRole` classifies compute entry (`Kernel`) and the kernel composition role
 /// (`Fragment`). Graphics shader stages (`@ vertex`/ `@ fragment`) set `is_vertex`/`is_fragment` on
 /// `HirFunction`, but the shader-stage identity seam is `MirKernelShaderStage`, not
 /// `MirDeviceRole`: execution stage and compute helper role are distinct.
@@ -2503,9 +2503,9 @@ pub struct FunctionBuilderContext<'a> {
     diagnostic_separator: Symbol,
     diagnostic_nihil: Symbol,
     /// Lockstep `itera ex` runtime admission message: the fail-closed equal-length guard's panic
-    /// textus.
+    /// text.
     diagnostic_lockstep_length_mismatch: Symbol,
-    /// Failed `numerus ↦ Ordo` payload textus.
+    /// Failed `numerus ↦ Ordo` payload text.
     diagnostic_ordo_no_member: Symbol,
     diagnostic_potentia_negative_exponent: Symbol,
     diagnostic_range_step_not_positive: Symbol,
@@ -2752,7 +2752,7 @@ pub struct FunctionBuilder<'a> {
     reduction_fold: Option<ReductionFoldContext>,
     /// Active `reducta via summa … filum` term capture: a valued `redde` inside the captured term
     /// body stores the term value into `term_result` and exits the body — the statements land in
-    /// the filum plan entry, not the kernel's inline flow.
+    /// the thread plan entry, not the kernel's inline flow.
     filum_capture: Option<FilumCapture>,
     handlers: Vec<HandlerContext>,
     /// Lexical resource scopes open in this body, innermost last. Blocks push one scope; normal
