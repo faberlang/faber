@@ -33,6 +33,7 @@ fn iteration(
             filum: binder,
             binding: DefId(90),
             binding_name: Symbol(90),
+            binding_ty: None,
             iter: Box::new(expression(91, HirExpressionKind::Vacua, span)),
             body: HirBlock::simple(Vec::new(), None, span),
             mutable: false,

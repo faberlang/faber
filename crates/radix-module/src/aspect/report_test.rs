@@ -662,6 +662,7 @@ fn itera_expr(
             filum: None,
             binding: DefId(50),
             binding_name: crate::lexer::Symbol(1),
+            binding_ty: None,
             iter: Box::new(source),
             body: HirBlock::default(),
             mutable: false,

@@ -1748,6 +1748,9 @@ pub enum HirExpressionKind {
         binding: DefId,
         /// Element binding name.
         binding_name: Symbol,
+        /// Resolved declared type of the element binding, filled during type checking.
+        #[serde(default)]
+        binding_ty: Option<TypeId>,
         /// Iterable expression.
         iter: Box<HirExpression>,
         /// Loop body.

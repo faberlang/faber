@@ -542,6 +542,7 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                         filum: Some((DefId(21), Symbol(21))),
                         binding: DefId(22),
                         binding_name: Symbol(22),
+                        binding_ty: None,
                         iter: Box::new(expr(23, HirExpressionKind::Vacua)),
                         body: tail(24),
                         mutable: false,
