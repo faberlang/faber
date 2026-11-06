@@ -1476,15 +1476,18 @@ fn resolve_suite_roots(
         .collect()
 }
 
-/// Where a suite's lanes build: `<repo>/target/corpus/<suite path in repo>`, beside cargo's own
-/// output, so no build tree lands among sources. A suite outside any Git checkout builds under the
-/// Faber cache instead (`<cache>/corpus/<absolute suite path>`). Each lane takes its own
-/// subdirectory of the returned path.
+/// Where a suite's lanes build: `<CARGO_TARGET_DIR>/corpus/<suite path in repo>`, or
+/// `<repo>/target/corpus/...` when Cargo's target directory is not configured. A suite outside
+/// any Git checkout builds under the Faber cache instead (`<cache>/corpus/<absolute suite path>`).
+/// Each lane takes its own subdirectory of the returned path.
 pub(super) fn suite_workspace(suite: &Path) -> PathBuf {
     let suite = fs::canonicalize(suite).unwrap_or_else(|_| suite.to_path_buf());
     if let Some(repo) = suite.ancestors().find(|dir| dir.join(".git").exists()) {
         let relative = suite.strip_prefix(repo).unwrap_or(Path::new(""));
-        return repo.join("target").join("corpus").join(relative);
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo.join("target"));
+        return target_dir.join("corpus").join(relative);
     }
     let relative: PathBuf = suite
         .components()
