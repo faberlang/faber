@@ -66,6 +66,37 @@ fn reject_with_arg_slug(call_rest: &str) -> Option<&str> {
     None
 }
 
+/// The first top-level argument of a call, given the text after its opening paren.
+/// Nested calls, vectors, and blocks are skipped while finding the outer comma.
+fn first_call_argument(call_rest: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    for (at, ch) in call_rest.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return None,
+            ')' | ']' | '}' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => return Some(&call_rest[..at]),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Slugs from `error_with_args_at(vec![issue("slug"), ...], span)` calls.
+fn error_with_args_at_issue_slugs(source: &str, slugs: &mut BTreeSet<String>) {
+    for (at, _) in source.match_indices("error_with_args_at(") {
+        let rest = &source[at + "error_with_args_at(".len()..];
+        let Some(args) = first_call_argument(rest) else {
+            continue;
+        };
+        for (issue_at, _) in args.match_indices("issue(") {
+            if let Some(slug) = leading_slug(&args[issue_at + "issue(".len()..]) {
+                slugs.insert(slug.to_owned());
+            }
+        }
+    }
+}
+
 fn emitted_issue_slugs(source: &str) -> BTreeSet<String> {
     let mut slugs = BTreeSet::new();
     let lines: Vec<&str> = source.lines().collect();
@@ -112,6 +143,9 @@ fn emitted_issue_slugs(source: &str) -> BTreeSet<String> {
             }
         }
     }
+    // `error_with_args_at(vec![issue("slug"), ...], span)`; read the first
+    // argument as a whole because the issue helper call is nested in `vec!`.
+    error_with_args_at_issue_slugs(source, &mut slugs);
     slugs
 }
 
@@ -157,6 +191,32 @@ fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
     assert!(
         missing.is_empty(),
         "issue slugs emitted by radix-semantic with no en pack row (locale/en/pack.toml): {missing:?}"
+    );
+}
+
+#[test]
+fn scanner_reads_the_slug_of_one_line_error_with_args_at_issue_helper() {
+    let source = r#"self.error_with_args_at(vec![issue("one_line_slug")], span);"#;
+    assert_eq!(
+        emitted_issue_slugs(source),
+        BTreeSet::from(["one_line_slug".to_owned()])
+    );
+}
+
+#[test]
+fn scanner_reads_the_slug_of_split_error_with_args_at_issue_helper() {
+    let source = r#"
+        self.error_with_args_at(
+            vec![
+                issue("split_issue_slug"),
+                DiagnosticArg::new("detail", "ignored"),
+            ],
+            span,
+        );
+    "#;
+    assert_eq!(
+        emitted_issue_slugs(source),
+        BTreeSet::from(["split_issue_slug".to_owned()])
     );
 }
 
@@ -268,6 +328,20 @@ fn air_purity_method_issues_require_the_template_argument() {
             "{issue} renders shared baseline help when its method argument is present"
         );
     }
+}
+
+/// WARN003 explain help must tell users that a conversion reached by `↦` is used.
+#[test]
+fn unused_function_explain_help_mentions_conversion_usage_by_arrow() {
+    let help = super::semantic_spec(SemanticErrorKind::Warning(
+        crate::WarningKind::UnusedFunction,
+    ))
+    .help
+    .expect("WARN003 has explain help");
+    assert!(
+        help.contains("↦") && help.contains("conversion"),
+        "WARN003 help should explain that a conversion reached by `↦` counts as used: {help}"
+    );
 }
 
 /// Catalog help renders as Markdown, so the backticks inside every `Some(help)`
