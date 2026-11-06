@@ -808,8 +808,12 @@ pub(super) fn lower_module(
         }
     }
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
-    // Implicit-sret uses a Cranelift-only hidden pointer; a multi-return runtime ABI would
-    // misinterpret it. Keep every non-local signature within the ordinary C convention.
+    check_runtime_boundary(state.module)?;
+    Ok(incipit)
+}
+
+fn check_runtime_boundary(module: &dyn Module) -> Result<(), Decline> {
+    // Imported and exported functions cross a runtime ABI that does not support multiple returns.
     for (id, declaration) in module.declarations().get_functions() {
         if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
             return Err(Decline::new(format!(
@@ -818,7 +822,7 @@ pub(super) fn lower_module(
             )));
         }
     }
-    Ok(incipit)
+    Ok(())
 }
 
 /// Mask or sign-extension recipe for modular representatives.
