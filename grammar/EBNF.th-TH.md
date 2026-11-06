@@ -3464,13 +3464,13 @@ en reader spelling is "at": `วน ออก grid ที่ [r, c]` reads as it
   (element iteration); `วน ช่วง` range loops and `วน จาก` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`เส้นใย` lane binder (FLD K2).** An optional `เส้นใย IDENTIFIER` clause
-  (`filum_clause`, shared with `ลดรูป`) follows the `ที่` clause and
-  precedes the mutability marker: `วน ออก t ที่ [i, j] เส้นใย f กำหนด v { … }`.
-  The clause also parses without `ที่` (`วน ออก t เส้นใย f กำหนด v { … }`).
-  The parser claims `เส้นใย` only in that slot, so a binder named `เส้นใย` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`เส้นใย` binder/stores (FLD K2).** Optional `เส้นใย IDENTIFIER` follows
+  `ที่` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<ทูเพิล<K1, …, Kn>, V>`,

@@ -143,6 +143,8 @@ struct Aliases {
     stores: Vec<(HirExpression, HirExpression)>,
     /// Possible storage for each bound definition; absent paths initially yield empty facts.
     values: FxHashMap<DefId, Facts>,
+    /// Declared type of each possible storage root, used only for proofs that need physical shape.
+    root_types: FxHashMap<DefId, TypeId>,
     /// Field storage by backing root and field symbol, so aliases share field facts too.
     fields: FxHashMap<(DefId, Symbol), Facts>,
     /// Initializers of the immutable locals of the analysed body: an affine
@@ -221,10 +223,20 @@ impl Aliases {
             .filter(|local| !local.mutable && !local.is_await && !local.runtime_provided)
             .filter_map(|local| local.init.clone().map(|init| (local.def_id, init)))
             .collect();
+        let mut root_types = params
+            .iter()
+            .map(|param| (param.def_id, param.ty))
+            .collect::<FxHashMap<_, _>>();
+        for local in &declarations.bindings {
+            if let Some(ty) = local.ty {
+                root_types.entry(local.def_id).or_insert(ty);
+            }
+        }
         let mut result = Self {
             bindings: declarations.bindings,
             stores: declarations.stores,
             values: parameter_roots(params, types, mode),
+            root_types,
             inits,
             ..Self::default()
         };
@@ -1162,6 +1174,94 @@ fn counted_range(
     Some((binding, (lo, hi)))
 }
 
+fn tensor_shape_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::IndexId>> {
+    let mut ty = types.peel_access_marker(ty).1;
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, target) => ty = *target,
+            Type::Tensor(_, shape) => {
+                return match types.get_index(*shape) {
+                    radix_types::IndexExpr::Tuple(dims) => Some(dims.clone()),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The binder at each physical axis when the address is exactly a permutation of the lane's bare
+/// coordinates. This shape-only fact is also recorded for legacy-accepted identity stores, so a
+/// second write cannot silently use a different permutation just because that write used the
+/// pre-existing exact-coordinate rule rather than the shape-checked amendment.
+fn lane_coordinate_permutation(
+    physical: &[Coordinate],
+    composed: &[Coordinate],
+) -> Option<Vec<DefId>> {
+    if physical.len() != composed.len() || physical.len() < 2 {
+        return None;
+    }
+    let binders = composed
+        .iter()
+        .map(Coordinate::plain_variable)
+        .collect::<Option<Vec<_>>>()?;
+    let mut seen = vec![false; binders.len()];
+    let mut permutation = Vec::with_capacity(physical.len());
+    for coordinate in physical {
+        let binder = coordinate.plain_variable()?;
+        let domain_axis = binders.iter().position(|candidate| *candidate == binder)?;
+        if seen[domain_axis] {
+            return None;
+        }
+        seen[domain_axis] = true;
+        permutation.push(binder);
+    }
+    seen.into_iter().all(|axis| axis).then_some(permutation)
+}
+
+/// Whether a physical-coordinate permutation has destination axes carrying the matching
+/// source-domain size terms, with the tuple length equal to the domain rank.
+fn permuted_lane_store(
+    permutation: &[DefId],
+    composed: &[Coordinate],
+    root: DefId,
+    source: &HirExpression,
+    aliases: &Aliases,
+    types: &TypeTable,
+) -> bool {
+    if permutation.len() != composed.len() || permutation.len() < 2 {
+        return false;
+    }
+    let Some(source_ty) = source.ty else {
+        return false;
+    };
+    let Some(domain) = tensor_shape_dims(source_ty, types) else {
+        return false;
+    };
+    let Some(root_ty) = aliases.root_types.get(&root).copied() else {
+        return false;
+    };
+    let Some(destination) = tensor_shape_dims(root_ty, types) else {
+        return false;
+    };
+    if domain.len() != composed.len() || destination.len() != domain.len() {
+        return false;
+    }
+    let Some(binders) = composed
+        .iter()
+        .map(Coordinate::plain_variable)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    permutation.iter().enumerate().all(|(axis, binder)| {
+        binders
+            .iter()
+            .position(|candidate| candidate == binder)
+            .is_some_and(|domain_axis| types.index_equals(destination[axis], domain[domain_axis]))
+    })
+}
+
 /// Convert view-local components to root-storage coordinates; `None` means an unknown transform,
 /// insufficient axes, or checked arithmetic overflow. With no transforms, preserve even an empty
 /// coordinate vector. Later checks use exact vector equality, not general affine equivalence.
@@ -1781,6 +1881,9 @@ struct WrittenAccesses {
     /// Common row certificate, or `None` if absent or lost after incompatible writes. Once lost,
     /// a later differing write cannot restore the certificate for the whole group.
     ownership: Option<RowOwnership>,
+    /// The axis-to-lane-binder permutation established by exact-coordinate writes. Unlike row
+    /// ownership, this remains meaningful when no leading-axis row certificate exists.
+    lane_permutation: Option<Vec<DefId>>,
 }
 
 /// Collect a complete outer lane nest, then validate shared writes before shared reads.
@@ -1887,13 +1990,34 @@ fn prove(
             } else {
                 None
             };
+            let source_facts = &owner.source;
+            let writes_source = source_facts
+                .storage
+                .iter()
+                .any(|source_storage| source_storage.root == storage.root);
+            let lane_permutation = if access.depth == 1 && !writes_source {
+                physical
+                    .as_ref()
+                    .and_then(|physical| lane_coordinate_permutation(physical, &access.composed))
+            } else {
+                None
+            };
+            let permuted_store = lane_permutation.as_ref().is_some_and(|permutation| {
+                permuted_lane_store(
+                    permutation,
+                    &access.composed,
+                    storage.root,
+                    source,
+                    aliases,
+                    types,
+                )
+            });
             // One loop keeps its element fetch as the expected address (a write
             // into the storage the loop reads takes no invariant components).
             // In a nest the address must be the whole chain's composed
             // coordinate, so no inner iteration repeats a cell an outer one
             // also writes.
             let valid = if access.depth == 1 {
-                let source_facts = &owner.source;
                 let expected: Vec<_> = source_facts
                     .storage
                     .iter()
@@ -1902,7 +2026,8 @@ fn prove(
                     .collect();
                 !access.composed.is_empty()
                     && lane_part.is_some()
-                    && (leading_lane_coordinate
+                    && (permuted_store
+                        || leading_lane_coordinate
                         || flattened_lane_row
                         || if expected.is_empty() {
                             lane_part.as_ref() == Some(&access.composed)
@@ -1925,14 +2050,22 @@ fn prove(
                     .coordinates
                     .iter()
                     .any(|old| *old != physical);
-                if differing
-                    && writes_for_root
-                        .ownership
-                        .is_none_or(|old| Some(old) != ownership)
+                let permutation_conflict = lane_permutation
+                    .as_ref()
+                    .zip(writes_for_root.lane_permutation.as_ref())
+                    .is_some_and(|(new, old)| new != old);
+                if permutation_conflict
+                    || (differing
+                        && writes_for_root
+                            .ownership
+                            .is_none_or(|old| Some(old) != ownership))
                 {
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
+                }
+                if writes_for_root.lane_permutation.is_none() {
+                    writes_for_root.lane_permutation = lane_permutation.clone();
                 }
                 if !writes_for_root.coordinates.contains(&physical) {
                     writes_for_root.coordinates.push(physical);
