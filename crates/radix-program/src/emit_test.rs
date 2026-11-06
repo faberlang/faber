@@ -495,7 +495,7 @@ entry = "main.fab"
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_octeti_body_extraction_emits_octeti_match() {
+fn value_bytes_body_extraction_emits_bytes_match() {
     // Inferentia HTTP body seam: the provider delivers valor octeti; `value ↦
     // bytes` must extract `Valor::Octeti` (not the generic FromValor lista path).
     let dir = temp_dir("valor-octeti-extract");

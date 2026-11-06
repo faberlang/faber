@@ -39,7 +39,7 @@ fn provider_route_symbols_keep_their_text_after_module_merge() {
 }
 
 #[test]
-fn filum_declaration_symbols_keep_their_text_after_module_merge() {
+fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     let mut source = Interner::new();
     let filum_binder = source.intern("filum_f");
     let term_binder_name = source.intern("term");
