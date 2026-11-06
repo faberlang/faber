@@ -597,6 +597,18 @@ help = "اكتب `{keyword} T {name} ← {marker} value`؛ و`{name} ← {marker
 message = "تم إلغاء تصريح `{keyword}` وقت التشغيل؛ `{name}` اسم وقت تشغيل"
 help = "اكتب `{sit} T {name} ← …` (أو `{sit} _ {name} ← …` لاستنتاج النوع)؛ `{fixum}` يعبّر عن حقيقة وقت الترجمة ويأتي مع `=`"
 
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "تقبل `let size {name}` الصيغة `←` مع قيمة فقط؛ صيغة `=` الثابتة هي `const size`"
+help = "اكتب `const size {name} = <natural-number literal>` لحجم ثابت، أو `let size {name} ← <value>` لشاهد وقت التشغيل"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "لا يعرّف `ref size` شاهدًا للحجم"
+help = "اكتب `let size N ← value` لشاهد وقت التشغيل، أو `const size N = literal` لحجم ثابت"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "يحتاج شاهد الحجم وقت التشغيل إلى قيمة ابتدائية بعد `let size {name}`"
+help = "اكتب `let size {name} ← value` لربط بُعد وقت التشغيل"
+
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "يجب أن يكتب تصريح `{keyword}` خانة النوع؛ لا نوع للاسم `{name}`"
 help = "اكتب `{keyword} T {name} ← …`، أو `{keyword} _ {name} ← …` لاستنتاج النوع"

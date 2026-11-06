@@ -597,6 +597,18 @@ help = "เขียน `{keyword} T {name} ← {marker} value`; ต่อมา
 message = "การประกาศ `{keyword}` ขณะรันถูกยกเลิกแล้ว; `{name}` เป็นชื่อขณะรัน"
 help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} _ {name} ← …` เพื่อให้อนุมานชนิด); `{fixum}` ระบุข้อเท็จจริงตอนคอมไพล์และใช้คู่กับ `=`"
 
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` ใช้ได้เฉพาะรูป `←` ที่มีค่า; รูป `=` แบบคงที่ต้องเป็น `const size`"
+help = "เขียน `const size {name} = <natural-number literal>` สำหรับขนาดคงที่ หรือ `let size {name} ← <value>` สำหรับพยานขนาดขณะทำงาน"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` ไม่ได้ประกาศพยานขนาด"
+help = "เขียน `let size N ← value` สำหรับพยานขณะทำงาน หรือ `const size N = literal` สำหรับขนาดคงที่"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "พยานขนาดขณะทำงานต้องมีค่าเริ่มต้นหลัง `let size {name}`"
+help = "เขียน `let size {name} ← value` เพื่อผูกมิติขณะทำงาน"
+
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "การประกาศ `{keyword}` ต้องเขียนช่องชนิด; `{name}` ไม่มีชนิด"
 help = "เขียน `{keyword} T {name} ← …` หรือ `{keyword} _ {name} ← …` เพื่อให้อนุมานชนิด"

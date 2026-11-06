@@ -597,6 +597,18 @@ help = "`{keyword} T {name} ← {marker} value` लिखें; बाद क�
 message = "रन-टाइम `{keyword}` घोषणा हटा दी गई है; `{name}` एक रन-टाइम नाम है"
 help = "`{sit} T {name} ← …` लिखें (प्रकार अनुमान के लिए `{sit} _ {name} ← …`); `{fixum}` कंपाइल-टाइम तथ्य बताता है और `=` के साथ आता है"
 
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` में केवल मान के साथ `←` रूप मान्य है; स्थिर `=` रूप `const size` है"
+help = "स्थिर आकार के लिए `const size {name} = <natural-number literal>` लिखें, या रन-टाइम साक्षी के लिए `let size {name} ← <value>` लिखें"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` आकार-साक्षी घोषित नहीं करता"
+help = "रन-टाइम साक्षी के लिए `let size N ← value`, या स्थिर आकार के लिए `const size N = literal` लिखें"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "रन-टाइम आकार-साक्षी के लिए `let size {name}` के बाद आरंभिक मान चाहिए"
+help = "रन-टाइम आयाम बाँधने के लिए `let size {name} ← value` लिखें"
+
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "`{keyword}` घोषणा में प्रकार का स्थान लिखना ज़रूरी है; `{name}` के लिए कोई प्रकार नहीं लिखा"
 help = "`{keyword} T {name} ← …` लिखें, या प्रकार अनुमान के लिए `{keyword} _ {name} ← …`"
