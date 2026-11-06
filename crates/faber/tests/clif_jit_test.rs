@@ -33,6 +33,15 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+    })
+}
+
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(format!("{name}.fab"));
     fs::write(&path, text).expect("write source");
@@ -605,11 +614,7 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        jit.stderr.contains("CODEGEN001") && jit.stderr.contains("b64 to u64 conversion"),
-        "{}",
-        jit.stderr
-    );
+    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
     assert_eq!(plain.status, runner.status);
     assert_eq!(plain.stdout, runner.stdout);
@@ -632,11 +637,7 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        jit.stderr.contains("CODEGEN001") && jit.stderr.contains("b64 to u64 conversion"),
-        "{}",
-        jit.stderr
-    );
+    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
     assert_eq!(plain.status, runner.status);
     assert_eq!(plain.stdout, runner.stdout);

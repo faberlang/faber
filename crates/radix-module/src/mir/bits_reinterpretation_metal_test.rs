@@ -2,20 +2,16 @@
 
 use super::test_support::compile_metal_text;
 
-const BITS_REINTERPRETATION_KERNELS: &str = r#"@ nucleum
+const BITS_REINTERPRETATION_KERNELS: &str = r#"+++
+locale = "la"
++++
+@ nucleum
 @ publica
 functio float_bits(tensor<f32, [4]> src, varia tensor<f32, [4]> dst) → vacuum {
     itera ex src apud [i] filum lane sit value {
         sit b32 bits ← value ↦ b32
         dst[[i]] ← bits ↦ f32
     }
-}
-
-incipit {
-    sit tensor<f32, [4]> floats ← [1.0, -2.5, 0.0, 3.25] ↦ tensor<f32, [4]>
-    varia tensor<f32, [4]> roundtripped ← tensor<f32, [4]> {}
-    float_bits(floats, varia roundtripped)
-    nota roundtripped ↦ lista<f32>
 }
 "#;
 
