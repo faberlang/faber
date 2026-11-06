@@ -324,7 +324,9 @@ pub(super) fn remap_runtime_call_text_symbols(
                 }
             }
         }
-        MirIntrinsic::FilumReduce(reduction) => remap_reduction_sum_text_symbols(reduction, source, target),
+        MirIntrinsic::FilumReduce(reduction) => {
+            remap_reduction_sum_text_symbols(reduction, source, target)
+        }
         MirIntrinsic::TensorShapeCheck(check) => {
             for relation in &mut check.relations {
                 remap_shape_expr_text_symbols(&mut relation.left, source, target);
