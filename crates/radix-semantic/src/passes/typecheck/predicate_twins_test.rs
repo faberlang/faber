@@ -1,4 +1,4 @@
-//! Predicate-fold contracts for the Lista-only `omnia`/`quilibet` twins.
+//! Predicate-fold contracts for the list-only `omnia`/`quilibet` twins.
 //!
 //! Both rows reuse the existing `Predicate` parameter shape and publish a
 //! boolean result. Runtime empty-list, ordering, and short-circuit laws are

@@ -1,11 +1,11 @@
-//! CTFP-2 pins: bounded string conversio rows — `ascii<N> ↦ textus`,
+//! CTFP-2 pins: bounded string conversion rows — `ascii<N> ↦ textus`,
 //! `textus<N> ↦ textus`, `ascii<N> ↔ ascii<M>` (D7 resize: copy initialized
 //! prefix, fail-closed overflow). The landed AEU-5 `lista<T,magnitudo N> ↦ tensor<T,[N]>`
 //! row is pinned by `lista_tensor_conversio` tests — cited, not duplicated.
 
-// --- ascii<N> ↦ textus ------------------------------------------------------
+// --- ascii<N> ↦ text ------------------------------------------------------
 
-// --- textus<N> ↦ textus -----------------------------------------------------
+// --- text<N> ↦ text -----------------------------------------------------
 
 // --- ascii<N> ↔ ascii<M> (resize: copy initialized prefix) -----------------
 

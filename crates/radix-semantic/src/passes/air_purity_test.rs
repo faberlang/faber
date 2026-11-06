@@ -453,7 +453,7 @@ functio ce_loss(tf32[2, 2] logits, tf32[2, 2] targets) → fractus {
 }
 
 // ---------------------------------------------------------------------------
-// ARC-1 (air-reducta-cumulata): red drivers pinning the decline paths.
+// ARC-1 (air-reduced-cumulata): red drivers pinning the decline paths.
 // Named combines must themselves target the AIR lane; closure combines
 // additionally hit the stable closure reject.
 // ---------------------------------------------------------------------------
@@ -510,7 +510,7 @@ functio loss(tf32[2, 2] x) → fractus {
 
 #[test]
 fn base_lane_cumulata_is_registered_on_lista_only() {
-    // ARC-2: the base lane now owns the lista scan row, while tensor
+    // ARC-2: the base lane now owns the list scan row, while tensor
     // admission remains reserved for ARC-3+.
     assert!(
         radix_intrinsics::lookup_method(radix_intrinsics::IntrinsicReceiver::Lista, "cumulata", 2,)
@@ -1057,7 +1057,7 @@ functio b(bivalens bad) → numerus {
 
 #[test]
 fn air_lane_declines_recovery_arm_type_mismatch() {
-    // Statement form: the region's normal exit is a numerus value (redde 1),
+    // Statement form: the region's normal exit is a number value (redde 1),
     // but the recovery arm exits without a value of that type.
     let handled = air_errors(
         r#"
@@ -1073,7 +1073,7 @@ functio d(bivalens bad) → numerus {
     );
     expect_air_issue(&handled, "recovery_type_mismatch");
 
-    // Per-arm form: the then arm completes with a numerus value, so the
+    // Per-arm form: the then arm completes with a number value, so the
     // recovery arm must resolve to the same value type.
     let then_catch = air_errors(
         r#"
@@ -1243,7 +1243,7 @@ functio loss(tf32[2, 2] x) → numerus {
 }
 
 // ---------------------------------------------------------------------------
-// ATH-3 (AIR Tier 0.5): recovery-arm Conversio slice. A conversion with an
+// ATH-3 (AIR Tier 0.5): recovery-arm conversion slice. A conversion with an
 // inline `⊥` default resolves its failure inside its own expression —
 // self-resolved union dataflow, admitted like a locally-resolved handler. A
 // conversion without recovery is a boundary throw and keeps the

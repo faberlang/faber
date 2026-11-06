@@ -62,7 +62,7 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
 /// Seed the compiler-shipped conversion rows in the coherence registry.
 ///
 /// The pairs are the builtin `textus <-> octeti` (`lista<b8>`)
-/// re-presentations that the typecheck conversio checks already admit.
+/// re-presentations that the typecheck conversion checks already admit.
 /// Seeding them as builtin rows makes the single coherence registry the
 /// authority for their identity: a user `@ conversio` row enrolling the same
 /// ordered pair later fails closed as a builtin shadow instead of silently

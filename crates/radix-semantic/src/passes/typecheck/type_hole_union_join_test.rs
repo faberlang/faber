@@ -125,7 +125,7 @@ fn common_type_heterogeneous_monomorphic_still_mismatches() {
     let numerus = checker.numerus_type();
     let textus = checker.types.primitive(Primitive::Textus);
 
-    // No silent union widen: numerus vs textus without a hole still errors.
+    // No silent union widen: number vs text without a hole still errors.
     let result = checker.common_type(numerus, textus, span);
     assert_eq!(result, checker.error_type);
     assert!(

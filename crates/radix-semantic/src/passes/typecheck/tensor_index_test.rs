@@ -309,7 +309,7 @@ fn tensor_arithmetic_mixed_width_result_narrows_at_the_store() {
     );
 }
 
-// --- tensor reductions (Commit B: summa / media) ---
+// --- tensor reductions (Commit B: sum / media) ---
 
 #[test]
 fn tensor_reduction_summa_returns_element_type() {
@@ -335,7 +335,7 @@ fn tensor_reduction_summa_integer_tensor_returns_numerus() {
 
 #[test]
 fn tensor_reduction_summa_on_numerus_i32_tensor() {
-    // EDGE: explicit-width integer tensor summa keeps the element width.
+    // EDGE: explicit-width integer tensor sum keeps the element width.
     accepts(
         r"incipit {
   sit tensor<i32, [3]> grid ← vacua
@@ -347,7 +347,7 @@ fn tensor_reduction_summa_on_numerus_i32_tensor() {
 
 #[test]
 fn tensor_reduction_media_numerus_family_returns_f64() {
-    // WHY: media over an integer tensor must reduce to fractus<f64> so integer
+    // WHY: media over an integer tensor must reduce to float<f64> so integer
     // division never silently truncates the mean.
     accepts(
         r"incipit {
@@ -371,7 +371,7 @@ fn tensor_reduction_media_fractus_f32_keeps_width() {
 
 #[test]
 fn tensor_reduction_media_numerus_rejects_integer_return() {
-    // media never returns an integer type; binding to numerus must fail.
+    // media never returns an integer type; binding to number must fail.
     rejects_with_issue(
         r"incipit {
   sit tensor<numerus, [3]> grid ← vacua

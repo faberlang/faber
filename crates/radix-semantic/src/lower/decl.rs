@@ -619,7 +619,7 @@ impl Lowerer<'_> {
 
         // The authored kernel declaration head is presentation data: record
         // which surface the author wrote so re-emission preserves it (the
-        // nucleum annotation both heads carry stays the semantic authority).
+        // kernel annotation both heads carry stays the semantic authority).
         if decl.kernel_head {
             self.presentation.kernel_head_defs.push(def_id);
         }

@@ -600,7 +600,7 @@ fn host_function_keeps_the_repeated_size_entry_check() {
 
 #[test]
 fn device_function_records_no_entry_shape_relation() {
-    // Q3: kernels and nucleum fragments are checked at the typed call site
+    // Q3: kernels and kernel fragments are checked at the typed call site
     // and the host launch boundary, never by a runtime call at entry.
     assert_eq!(entry_relation_count(true, false), 0);
 }

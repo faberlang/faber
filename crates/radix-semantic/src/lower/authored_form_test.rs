@@ -107,7 +107,7 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
     ));
     assert_eq!(Some(long_form.ty), long_ty, "witness equals HIR type");
 
-    // Fused lista sugar: root SHORT, element SHORT, identical witnesses.
+    // Fused list sugar: root SHORT, element SHORT, identical witnesses.
     let (fused_form, fused_ty) = first_declared_form(&fixture, "fused");
     assert_eq!(
         fused_form.head,

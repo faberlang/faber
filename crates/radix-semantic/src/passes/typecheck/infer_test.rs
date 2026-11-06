@@ -155,7 +155,7 @@ fn function_type_join_uses_contravariant_params() {
     };
     let func_a = types.function(sig_a.clone());
 
-    // f2: (fractus) → void  (wider param)
+    // f2: (float) → void  (wider param)
     let sig_b = FuncSig {
         type_params: vec![],
         params: vec![ParamType {
@@ -191,7 +191,7 @@ fn function_type_join_uses_contravariant_params() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let vacuous_span = radix_lexer::Span::default();
 
-    // Sanity: f32 is assignable to fractus (widening), but not vice versa.
+    // Sanity: f32 is assignable to float (widening), but not vice versa.
     let f32_resolved = checker.resolve_inferred_type(f32_id);
     let fractus_resolved = checker.resolve_inferred_type(fractus);
     assert!(
@@ -203,11 +203,11 @@ fn function_type_join_uses_contravariant_params() {
         "F-012 precondition: f32 must be assignable to fractus (widening)"
     );
 
-    // Under the old covariant Join, (f32)→void and (fractus)→void would
-    // unsoundly join to (fractus)→void (wider param). Under the fixed
+    // Under the old covariant Join, (f32)→void and (float)→void would
+    // unsoundly join to (float)→void (wider param). Under the fixed
     // contravariant Join using Assign for params, incompatible param types
     // cause the join to fail because Assign checks is_assignable(param_b, param_a)
-    // = is_assignable(fractus, f32) = false.
+    // = is_assignable(float, f32) = false.
     let joined = checker.unify_join(func_a, func_b, vacuous_span, "test");
     let resolved = checker.resolve_inferred_type(joined);
     assert!(

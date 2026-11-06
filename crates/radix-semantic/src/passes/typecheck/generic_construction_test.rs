@@ -125,7 +125,7 @@ incipit {
 #[test]
 fn generic_class_construction_with_applied_ascription_typechecks() {
     // `(C { value = 1 }) ∷ C<numerus>` — the applied target substitutes `T ↦
-    // numerus` into the field before the initializer is checked.
+    // number` into the field before the initializer is checked.
     test_support::assert_accepts_la(
         r"genus C<T> {
     varia T value

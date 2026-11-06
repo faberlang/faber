@@ -52,7 +52,7 @@ use radix_lexer::{Interner, Symbol};
 /// this bound does not prescribe a backend's inlining policy.
 pub(super) const MAX_INLINE_DEPTH: usize = 8;
 
-/// The issue a reduction term reports: the filum issue is about loops.
+/// The issue a reduction term reports: the thread issue is about loops.
 const REDUCTION_EFFECT_ISSUE: &str = "reducta_body_effect";
 
 /// What an instance-method callee takes from its receiver.
@@ -840,7 +840,7 @@ struct ReductionTerms<'a> {
 impl HirVisitor for ReductionTerms<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            // A filum body is the loop proof's: its reductions fold inside
+            // A thread body is the loop proof's: its reductions fold inside
             // the iteration and see their helper calls there.
             HirExpressionKind::Itera {
                 filum: Some(_),
@@ -959,7 +959,7 @@ impl HirVisitor for TermCalls<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// Effects outside a filum body
+// Effects outside a thread body
 // ---------------------------------------------------------------------------
 
 /// Collects what the effects outside every `filum` body can disturb. A call
