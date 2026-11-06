@@ -595,7 +595,7 @@ help = "เขียน `{keyword} T {name} ← {marker} value`; ต่อมา
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "การประกาศ `{keyword}` ขณะรันถูกยกเลิกแล้ว; `{name}` เป็นชื่อขณะรัน"
-help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} _ {name} ← …` เพื่อให้อนุมานชนิด); `{fixum}` ระบุข้อเท็จจริงตอนคอมไพล์และใช้คู่กับ `=`"
+help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} {magnitudo} N ← value` สำหรับพยานขนาดขณะรัน); `{fixum}` รวมถึง `{fixum} {magnitudo}` ใช้ได้เฉพาะตอนคอมไพล์และต้องใช้ `=`; initializer แบบ await ใช้ `{sit}` ไม่ใช่ `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` ใช้ได้เฉพาะรูป `←` ที่มีค่า; รูป `=` แบบคงที่ต้องเป็น `const size`"

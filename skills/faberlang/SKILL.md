@@ -261,8 +261,10 @@ expectation, never something to silence.
   lands in a sized cell. Never clamp or trap per operation.
 - The `size` type is the exact naturals, including zero. Runtime `int` to
   `size` conversion is always an explicit lift at its checked store
-  (`const size N ← n`, or `size n` in a tensor extent); a negative value is a
-  recoverable error, and a bare identifier is never an implicit lift. An `int`
+  (`let size N ← n`, or `size n` in a tensor extent); a negative value is a
+  recoverable error, and a bare identifier is never an implicit lift. An
+  initialized `let size` is a write-once size witness, while `const size N = 64`
+  is the compile-time form. An `int`
   parameter does not become a size by inference: the explicit marker belongs
   where the run-time value is supplied. Reading a size value as read-only `int`
   is safe widening. Keep the lift and force distinct in compiler changes;

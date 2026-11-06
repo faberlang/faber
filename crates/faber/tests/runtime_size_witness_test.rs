@@ -28,16 +28,7 @@ fn run_size_spelling(
 #[test]
 fn let_size_witness_builds_and_prints_on_the_reference_runner() {
     let dir = tempfile::tempdir().expect("scratch directory");
-    let (let_stdout, let_stderr, let_ok) =
-        run_size_spelling(dir.path(), "let-size.fab", "let size R ← rows");
-    assert!(let_ok, "let size runner failed:\n{let_stderr}");
-
-    let (const_stdout, const_stderr, const_ok) =
-        run_size_spelling(dir.path(), "const-size.fab", "const size R ← rows");
-    assert!(const_ok, "legacy const size runner failed:\n{const_stderr}");
-    assert_eq!(let_stdout, const_stdout);
-    assert!(
-        !let_stdout.trim().is_empty(),
-        "tensor output must be printed"
-    );
+    let (stdout, stderr, ok) = run_size_spelling(dir.path(), "let-size.fab", "let size R ← rows");
+    assert!(ok, "let size runner failed:\n{stderr}");
+    assert!(!stdout.trim().is_empty(), "tensor output must be printed");
 }

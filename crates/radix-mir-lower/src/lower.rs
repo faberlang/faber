@@ -3293,7 +3293,7 @@ impl<'a> FunctionBuilder<'a> {
             } else if let Some(site) = &local.await_store {
                 self.lower_await_store(init, MirPlace::local(id), mir_ty, site.clone(), span)?;
             } else if local.size_decl && !local.size_static {
-                // A runtime `const size` is a lift store: evaluate its source once, check the
+                // A runtime `let size` is a lift store: evaluate its source once, check the
                 // scalar witness for non-negativity, then store.
                 let value = self.lower_expr_value(init)?;
                 self.runtime_call_to_place(

@@ -595,7 +595,7 @@ help = "اكتب `{keyword} T {name} ← {marker} value`؛ و`{name} ← {marker
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "تم إلغاء تصريح `{keyword}` وقت التشغيل؛ `{name}` اسم وقت تشغيل"
-help = "اكتب `{sit} T {name} ← …` (أو `{sit} _ {name} ← …` لاستنتاج النوع)؛ `{fixum}` يعبّر عن حقيقة وقت الترجمة ويأتي مع `=`"
+help = "اكتب `{sit} T {name} ← …` (أو `{sit} {magnitudo} N ← value` لشاهد حجم وقت التشغيل)؛ `{fixum}`، بما في ذلك `{fixum} {magnitudo}`، لوقت الترجمة فقط ويستخدم `=`؛ والتهيئة المنتظرة تستخدم `{sit}` لا `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "تقبل `let size {name}` الصيغة `←` مع قيمة فقط؛ صيغة `=` الثابتة هي `const size`"

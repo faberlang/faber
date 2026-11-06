@@ -41,8 +41,8 @@ fn layer_rows_assign<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> wei
 }
 
 fn exercise(int rows, int cols) → void {
-    const size R ← rows
-    const size C ← cols
+    let size R ← rows
+    let size C ← cols
     mut tensor<f32, [size R, size C]> x ← tf32[size R, size C] {}
     mut tensor<f32, [size C]> weight ← tf32[size C] {}
     mut tensor<f32, [size C]> bias ← tf32[size C] {}

@@ -930,7 +930,7 @@ help = "write `{fixum} T {name} = …`; a module-level constant is spelled like 
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "a run-time `{keyword}` declaration was retired; `{name}` is a run-time name"
-help = "write `{sit} T {name} ← …` (or `{sit} _ {name} ← …` to infer the type); `{fixum}` states a compile-time fact and goes with `=`"
+help = "write `{sit} T {name} ← …` (or `{sit} {magnitudo} N ← value` for a run-time size witness); `{fixum}`, including `{fixum} {magnitudo}`, is compile-time only and uses `=`; awaited initializers use `{sit}`, not `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` accepts only `←` with a value; the static `=` form is `const size`"

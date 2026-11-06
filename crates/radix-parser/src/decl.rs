@@ -322,7 +322,7 @@ impl Parser {
         };
 
         if self.check_keyword_ident(TokenKind::Magnitudo) {
-            return self.parse_size_decl(mutability, true);
+            return self.parse_size_decl(mutability, true, keyword);
         }
 
         let stmt = self.parse_var_decl_rest(mutability, keyword.clone(), true)?;
@@ -838,10 +838,12 @@ impl Parser {
     /// Requires `magnitudo`, a name, and an initializer. Writable size bindings fail before the
     /// name is read. `allow_static` keeps `=` exclusive to `const size`; the static path checks
     /// that the first initializer token is an integer, then uses ordinary expression parsing.
+    /// A retired run-time `const size` is consumed whole and diagnosed, including its await form.
     fn parse_size_decl(
         &mut self,
         mutability: AstMutability,
         allow_static: bool,
+        keyword: String,
     ) -> Result<StmtKind, ParseError> {
         let size_span = self.current_span();
         self.expect_keyword_ident(TokenKind::Magnitudo)?;
@@ -868,7 +870,9 @@ impl Parser {
                 .with_arg("issue", "size_static_requires_literal"));
             }
             true
-        } else if self.eat(&TokenKind::Assign) {
+        } else if self.eat(&TokenKind::Assign)
+            || (allow_static && self.eat(&TokenKind::AwaitAssign))
+        {
             false
         } else if !allow_static {
             return Err(
@@ -881,6 +885,14 @@ impl Parser {
             false
         };
         let init = Box::new(self.parse_expression()?);
+        if allow_static && !is_static {
+            self.errors.push(
+                ParseError::structured(ParseErrorKind::DeclarationInvalid, size_span)
+                    .with_arg("issue", "runtime_const_retired")
+                    .with_arg("keyword", keyword)
+                    .with_arg("name", self.interner.resolve(name.name)),
+            );
+        }
         Ok(StmtKind::SizeDecl(radix_syntax::SizeDecl {
             name,
             init,
@@ -956,7 +968,7 @@ impl Parser {
         if self.check_keyword_ident(TokenKind::Magnitudo)
             && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
         {
-            return self.parse_size_decl(AstMutability::Immutable, false);
+            return self.parse_size_decl(AstMutability::Immutable, false, keyword);
         }
 
         if self.at_typed_sit_decl() {

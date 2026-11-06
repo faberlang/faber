@@ -47,11 +47,11 @@ const_init ::= insere_expr | expression
 # [018] insere_expr
 insere_expr ::= '嵌入' STRING
 # [019] fixum_decl
-fixum_decl ::= ('常量' type_annotation IDENTIFIER '=' const_init) | ('变量' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl ::= ('常量' '维度' IDENTIFIER '=' NATURAL) | ('常量' type_annotation IDENTIFIER '=' const_init) | ('变量' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [020] figendum_decl
 figendum_decl ::= ('等定' | '等变') type_annotation IDENTIFIER '←' expression
 # [021] sit_decl
-sit_decl ::= '设' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl ::= ('设' '维度' IDENTIFIER '←' expression) | ('设' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [022] ref_decl
 ref_decl ::= '借自' concrete_type IDENTIFIER '←' expression
 # [023] array_destruct
@@ -1340,10 +1340,13 @@ use a top-level function.
   `_` is the explicit request to infer, and the type-omitted `设 name ← e`
   (likewise `变量 name`, `借自 name`, `常量 name`) is `PARSE010`
   `binding_type_slot_required`. It may be declared without an initializer and
-  assigned exactly once later, then frozen. `变量` (en `mut`) = writable name
+  assigned exactly once later, then frozen, except a size witness, which needs
+  its initializer immediately. `变量` (en `mut`) = writable name
   (reassignable). `常量` (en `const`) = compile-time constant only, and it goes
   with `=`: a run-time `常量 T name ← e` is `PARSE010` `runtime_const_retired`
-  (write `设`), and the old English spelling `var` is `PARSE010` `var_retired`
+  (write `设`); the same holds for `常量 维度 N ← e` (write
+  `设 维度 N ← e`). `常量 维度 N = 64` remains a static size
+  constant. The old English spelling `var` is `PARSE010` `var_retired`
   (write `mut`).
 - `借自 T name ← place` (en `ref T name ← place`) is a re-pointable name that
   reads through to a place: the name may be bound to another place, a write
@@ -1352,11 +1355,12 @@ use a top-level function.
   (`PARSE010` `ref_local_value_marker`).
 - `等定` / `等变` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
-- `↢` is the await-directed initializer for an ordinary declaration:
-  `常量 T name ↢ future`, `变量 T name ↢ future`, or `设 _ name ↢ future`.
-  It has the same await and alternate-propagation semantics as
+- `↢` is the await-directed initializer for an ordinary run-time declaration:
+  `变量 T name ↢ future` or `设 T name ↢ future`. It has the same await and
+  alternate-propagation semantics as `等变 T name ← future` or
   `等定 T name ← future`, but it is not a general expression operator and
-  cannot target an existing place.
+  cannot target an existing place. `常量`/`const` has no await initializer:
+  compile-time constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `变量 _ name ← value`
 - `设 _ name ← value` is the inferred write-once local; `设 T name ← value` is the typed one
 - `设 _ name` (no initializer) is the inferred deferred
@@ -1371,7 +1375,12 @@ use a top-level function.
   and the other operators on scalars, module constants, earlier constants) and
   must fit `T` whatever `T`'s overflow policy: `常量 u8 d = 300` is a compile
   error even for `saturating<u8>`. `常量 _ x = 10` infers `int`. The result is
-  an ordinary immutable local of type `T`. `变量` never takes `=`
+  an ordinary immutable local of type `T`. For a size, `常量 维度 N = 64`
+  is its compile-time form; `设 维度 N ← e` (en `let size N ← e`) is a
+  write-once run-time size witness that may appear in type dimensions. It must
+  have an initializer; deferred `设 维度 N`, `变量 维度 N` and
+  `借自 维度 N` are not witnesses. The retired `常量 维度 N ← e`
+  spelling is `PARSE010 runtime_const_retired`. `变量` never takes `=`
   (`varia_compile_time_initializer`), and a value that is not known at compile
   time is stored with `←` (`constant_initializer_not_constant`, SEM060).
 - Deferred init: `设 numerus x` or `设 x` declares an uninitialized immutable
@@ -1383,18 +1392,18 @@ use a top-level function.
 A plain `←` bind into a writable name shares the source value; `拷贝` and
 `拥有` are the two legal ways to detach it. Binding a shareable payload — a
 collection or a genus value, including an `Option` or alias of one — from a
-read-only source (a `常量` local or a module constant) into a writable
+read-only source (a `设` or `常量` local, or a module constant) into a writable
 `变量` name is `SEM065` `const_shared_into_var`; scalars bind by value and
 are always legal.
 
-| Binding (target `变量 b`) | `常量` / module-constant source | `变量` source |
-| -------------------------- | -------------------------------- | -------------- |
+| Binding (target `变量 b`) | `设` / `常量` / module-constant source | `变量` source |
+| -------------------------- | --------------------------------------- | -------------- |
 | `变量 T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
 | `变量 T b ← 拷贝 a` (en `拷贝`) | accepted — `b` is an independent value | accepted — independent value |
 | `变量 T b ← 拥有 a` (en `拥有`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
 | `取自 a 变量 x, 其余 r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value; the `其余` binder shares the whole source, so a shareable source is SEM065 too | accepted — each binder shares its field, `其余` shares the whole source; the source evaluates once |
 
-- An immutable target never triggers SEM065: `常量 T b ← a` is accepted for
+- An immutable target never triggers SEM065: `设 T b ← a` is accepted for
   every source.
 - An unmarked or `借自`/`ref` parameter source is outside SEM065; the borrow
   pass tracks the alias and refuses in-place mutation through it (for example
@@ -2388,7 +2397,7 @@ matrix and the numeric model; this file states only the language.
 | `trapped<R, T>` | built-in discriminated union of a `陷阱` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `匹配` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `捕获` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `设 维度 N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `常量 维度 N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 

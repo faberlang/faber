@@ -30,7 +30,7 @@ kernel k<size N>(tensor<d64, [N]> xs, tensor<d64, [N]> ys, mut tensor<i32, [N]> 
 
 main {
     let int n ← 3
-    const size N ← n
+    let size N ← n
     let list<d64> xl ← [5.0, 15.0, 25.0]
     let list<d64> yl ← [10.0, 10.0, 10.0]
     let tensor<d64, [size N]> xs ← xl ↦ tensor<d64, [size N]>

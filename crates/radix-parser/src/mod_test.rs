@@ -5682,23 +5682,41 @@ impl KeywordPack for EnSizePack {
 }
 
 #[test]
-fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
-    for source in ["{ const size H ← 3 }", "{ fixum magnitudo H ← 3 }"] {
-        let result = if source.contains(" size ") {
-            parse(lex_with_locale_pack(source, &EnSizePack))
+fn let_size_declaration_parses_and_const_runtime_forms_are_rejected() {
+    for (source, keyword, parse_latin) in [
+        ("{ const size H ← 3 }", "const", false),
+        ("{ fixum magnitudo H ← 3 }", "fixum", true),
+        ("{ const size H ↢ future }", "const", false),
+    ] {
+        let result = if parse_latin {
+            parse_program_la(source)
         } else {
-            parse_ok(source)
+            parse(lex_with_locale_pack(source, &EnSizePack))
         };
-        assert!(result.success(), "{source}: {:?}", result.errors);
-        let program = result.program.as_ref().expect("program");
-        let StmtKind::Block(body) = &program.statements[0].kind else {
-            panic!("expected block");
-        };
-        let StmtKind::SizeDecl(decl) = &body.statements[0].kind else {
-            panic!("expected size declaration");
-        };
-        assert_eq!(symbol_name(&result, decl.name.name), "H");
-        assert!(!decl.is_static);
+        let retired = result.errors.iter().find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "runtime_const_retired")
+        });
+        let retired = retired.unwrap_or_else(|| {
+            panic!(
+                "expected runtime_const_retired for {source}: {:?}",
+                result.errors
+            )
+        });
+        assert!(
+            retired
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == keyword)
+        );
+        assert!(
+            retired
+                .args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == "H")
+        );
     }
 
     for source in ["{ let size N ← n }", "{ sit magnitudo N ← n }"] {
