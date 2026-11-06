@@ -4563,3 +4563,36 @@ help = "resource scope को runner या उत्पन्न Rust से �
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "समकालिक टेंसर स्रोतों के आकार समान सिद्ध नहीं हैं"
 help = "समान ज्ञात रैंक और हर अक्ष पर सिद्ध समान विस्तार वाले टेंसर स्रोत उपयोग करें; केवल तत्वों की समान संख्या पर्याप्त नहीं है।"
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "itera शीर्ष में अल्पविराम के बाद नया {ex} या {ab} खंड होना चाहिए"
+help = "साथ चलने वाले स्रोतों के बीच {et} लिखें, या अल्पविराम के बाद {ex} / {ab} दोहराएँ"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "de पुनरावृत्ति में केवल एक स्रोत होता है; उसके साथ अल्पविराम वाला खंड नहीं हो सकता"
+help = "एक de स्रोत रखें; de को भीतर के खंडों के साथ न जोड़ें"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "पुनरावृत्ति बाइंडर समूह खंडों की संख्या से मेल नहीं खाते"
+help = "हर लूप खंड के लिए अल्पविराम से अलग बाइंडर समूह लिखें"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "नेस्टेड लूप खंड अभी समर्थित नहीं हैं"
+help = "अभी एक ही लूप खंड उपयोग करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "साथ चलने वाले स्रोतों की समान लंबाई सिद्ध नहीं की जा सकती"
+help = "स्थिर रूप से समान लंबाई वाले स्रोत उपयोग करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "मानचित्र और समुच्चय साथ चलने वाले स्रोतों के रूप में समर्थित नहीं हैं"
+help = "{et} से जुड़े सूची स्रोत उपयोग करें"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "साथ चलने वाला {ex} खंड श्रेणी और पुनरावृत्त स्रोतों को नहीं मिला सकता"
+help = "{ab} श्रेणी खंड उपयोग करें या {ex} के साथ केवल पुनरावृत्त स्रोत रखें"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "{ab} श्रेणी खंड {et} से स्रोत नहीं जोड़ सकता"
+help = "हर श्रेणी को अल्पविराम के बाद अलग खंड में लिखें"

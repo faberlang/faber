@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= '当' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= '遍历' (itera_clause ((',' | '且') itera_clause)* | '借自' expression) apud_clause? filum_clause? ('设' | '变量') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍历' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? filum_clause? ('设' | '变量') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('取自' | '范围') expression
+itera_clause ::= ('取自' | '范围') expression ('且' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('且' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -2490,7 +2490,7 @@ prefer sugar. Choose per module or file.
 
 
 - `当` = while
-- `遍历` has explicit source clauses: every clause starts with `取自` or `范围`; comma-separated clauses mean nested loops, while `且` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `遍历 范围 r1, 范围 r2 设 i, j { … }` is nested range iteration, while `遍历 取自 a 且 取自 b 设 x, y { … }` walks both sources together. `遍历 借自 …` remains unary key iteration. `步` belongs to a range expression, as in `遍历 范围 0 ‥ 10 步 2 设 i { 显示 i }`.
+- `遍历` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `且`/`and`, with one same-clause binder per source joined by `且`/`and`. An `范围`/`range` clause is one range; joining ranges with `且` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `变量`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`且` is the source separator. `借自` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `步` belongs to a range expression, as in `遍历 范围 0 ‥ 10 步 2 设 i { 显示 i }`.
 - In an `遍历 ... 线程` lane body, `返回 线程` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `返回` stays forbidden there; `返回 线程` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `继续` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `步`).** The bounds alone pick the

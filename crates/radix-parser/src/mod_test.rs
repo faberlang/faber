@@ -782,11 +782,12 @@ fn parses_itera_loop_apud_clause_and_preserves_coordinate_order() {
         let coordinates = iter_stmt
             .apud
             .iter()
+            .flatten()
             .map(|ident| symbol_name(&result, ident.name))
             .collect::<Vec<_>>();
         assert_eq!(coordinates, expected);
         assert!(matches!(
-            &iter_stmt.bindings[..],
+            &iter_stmt.bindings[0][..],
             [BindingPattern::Ident(_)]
         ));
     }
@@ -2538,7 +2539,7 @@ fn parses_itera_loop() {
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(matches!(iter_stmt.mode, IteraMode::Ab));
+    assert!(matches!(iter_stmt.clauses[0].mode, IteraMode::Ab));
     assert!(matches!(iter_stmt.mutability, AstMutability::Immutable));
     assert!(matches!(iter_stmt.body, IfBody::Ergo(_)));
 }
@@ -2553,10 +2554,10 @@ fn parses_itera_array_pattern_binder() {
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(matches!(iter_stmt.mode, IteraMode::Ex));
+    assert!(matches!(iter_stmt.clauses[0].mode, IteraMode::Ex));
     let BindingPattern::Array {
         elements, is_rest, ..
-    } = &iter_stmt.bindings[0]
+    } = &iter_stmt.bindings[0][0]
     else {
         panic!("expected array binding pattern binder");
     };
@@ -2581,7 +2582,7 @@ fn parses_itera_object_pattern_binder() {
     };
     let BindingPattern::Object {
         fields, is_rest, ..
-    } = &iter_stmt.bindings[0]
+    } = &iter_stmt.bindings[0][0]
     else {
         panic!("expected object binding pattern binder");
     };
@@ -2607,12 +2608,12 @@ fn parses_itera_pattern_binder_all_modes() {
         // IteraMode has no PartialEq; discriminant equality is exact for this
         // fieldless enum and constrains the mode (unlike matches!(mode, mode)).
         assert_eq!(
-            std::mem::discriminant(&iter_stmt.mode),
+            std::mem::discriminant(&iter_stmt.clauses[0].mode),
             std::mem::discriminant(&mode),
             "mode mismatch for {source}"
         );
         assert!(
-            matches!(iter_stmt.bindings[0], BindingPattern::Array { .. }),
+            matches!(iter_stmt.bindings[0][0], BindingPattern::Array { .. }),
             "expected array binder for {source}"
         );
     }
@@ -2631,7 +2632,7 @@ fn parses_itera_pattern_binder_element_forms() {
     assert!(matches!(iter_stmt.mutability, AstMutability::Mutable));
     let BindingPattern::Array {
         elements, is_rest, ..
-    } = &iter_stmt.bindings[0]
+    } = &iter_stmt.bindings[0][0]
     else {
         panic!("expected array binding pattern binder");
     };
@@ -2651,7 +2652,7 @@ fn parses_itera_object_pattern_alias() {
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    let BindingPattern::Object { fields, .. } = &iter_stmt.bindings[0] else {
+    let BindingPattern::Object { fields, .. } = &iter_stmt.bindings[0][0] else {
         panic!("expected object binding pattern binder");
     };
     assert_eq!(fields.len(), 1);
@@ -3049,6 +3050,7 @@ fn parses_itera_apud_clause_on_en_at_surface() {
     let coordinates = iter_stmt
         .apud
         .iter()
+        .flatten()
         .map(|ident| symbol_name(&result, ident.name))
         .collect::<Vec<_>>();
     assert_eq!(coordinates, ["i", "j"]);
@@ -3056,18 +3058,24 @@ fn parses_itera_apud_clause_on_en_at_surface() {
 
 #[test]
 fn parses_en_for_range_series_at_surface() {
-    // The documented English spelling of the NR-1 `ab` range series parses
-    // through the same source/binder series shape (`en` pack: range = ab).
-    let result = parse_ok_en("for range 0‥m, 0‥n, 0‥k let i, j, p { }");
+    // The documented English spelling of the nested range-clause form parses
+    // through the same clause/source/binder grouping (`range` = `ab`).
+    let result = parse_ok_en("for range 0‥m, range 0‥n, range 0‥k let i, j, p { }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     assert_eq!(
-        std::mem::discriminant(&iter_stmt.mode),
+        std::mem::discriminant(&iter_stmt.clauses[0].mode),
         std::mem::discriminant(&IteraMode::Ab)
     );
-    assert_eq!(iter_stmt.sources.len(), 3);
+    assert_eq!(iter_stmt.clauses.len(), 3);
+    assert!(
+        iter_stmt
+            .clauses
+            .iter()
+            .all(|clause| { matches!(clause.mode, IteraMode::Ab) && clause.sources.len() == 1 })
+    );
     assert_eq!(iter_stmt.bindings.len(), 3);
 }
 

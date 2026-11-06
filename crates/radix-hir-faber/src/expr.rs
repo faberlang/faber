@@ -72,12 +72,25 @@ const NON_NULL_CHAIN: PostfixChainPrefixes = PostfixChainPrefixes {
     call_open: "!(",
 };
 
-/// Choose the output surface's immutable or mutable loop-binder keyword.
-///
-/// `mutable` selects canonical `varia` versus `sit`; this helper does not check
-/// which binding markers the parser permits in a particular loop header.
 fn loop_binder_keyword(mutable: bool, surface: &impl KeywordSurface) -> &str {
     surface.contextual_keyword(if mutable { "varia" } else { "sit" })
+}
+
+/// Emit immutable or mutable loop-binder markers in the selected reader surface.
+///
+/// English composes mutability as `let mut`; Latin has the single `sit` / `varia`
+/// marker pair. Other localized surfaces follow their `sit` and `varia` rows.
+fn write_loop_binder_marker(writer: &mut CodeWriter, mutable: bool, surface: &impl KeywordSurface) {
+    if mutable {
+        let immutable = surface.contextual_keyword("sit");
+        if immutable != "sit" {
+            writer.write(immutable);
+            writer.write(" ");
+        }
+        writer.write(surface.contextual_keyword("varia"));
+    } else {
+        writer.write(surface.contextual_keyword("sit"));
+    }
 }
 
 /// Borrowed tail data shared by optional and non-null chain emission.
@@ -750,11 +763,11 @@ impl super::FaberCodegen<'_> {
                 let pattern = self.destructure_run(&block.statements);
                 let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
                 if let Some((binding, _)) = pattern {
-                    writer.write(super::stmt::destructure_keyword(binding, surface));
+                    write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     self.write_destructure_pattern(&binding.pattern, surface, writer);
                 } else {
-                    writer.write(loop_binder_keyword(*mutable, surface));
+                    write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(*binding_name));
                 }
@@ -773,16 +786,16 @@ impl super::FaberCodegen<'_> {
                 mutable,
                 ..
             } => {
-                // Lockstep series: `itera ex s1, s2 [apud [i]] sit b1, b2`.
-                // The analyzed form has at most one shared coordinate; binder
-                // names retain comma separation to preserve series structure.
+                // Lockstep series use `et` for both sources and their binders.
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Ex));
                 writer.write(" ");
                 for (index, source) in sources.iter().enumerate() {
                     if index > 0 {
-                        writer.write(", ");
+                        writer.write(" ");
+                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(" ");
                     }
                     self.write_expr(source, names, surface, writer);
                 }
@@ -794,11 +807,13 @@ impl super::FaberCodegen<'_> {
                     writer.write("]");
                 }
                 writer.write(" ");
-                writer.write(loop_binder_keyword(*mutable, surface));
+                write_loop_binder_marker(writer, *mutable, surface);
                 writer.write(" ");
                 for (index, (_, binding_name)) in bindings.iter().enumerate() {
                     if index > 0 {
-                        writer.write(", ");
+                        writer.write(" ");
+                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(" ");
                     }
                     writer.write(&self.symbol_to_string(*binding_name));
                 }
@@ -809,11 +824,9 @@ impl super::FaberCodegen<'_> {
                 });
                 writer.write("}");
             }
-            // The Cartesian range product emits as the source-declared `ab`
-            // series: extents once in source order (first range outermost),
-            // binders in the same order, and no `apud` clause because this is
-            // a product rather than a zip. Locale spellings use the same
-            // keyword/contextual-keyword surface as the lockstep arm.
+            // A legacy range-product HIR node prints the equivalent explicit
+            // nested clauses; the parser and lowering no longer use an implicit
+            // comma-separated range series.
             HirExpressionKind::IteraRange {
                 ranges,
                 bindings,
@@ -823,16 +836,16 @@ impl super::FaberCodegen<'_> {
             } => {
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("ab"));
-                writer.write(" ");
                 for (index, range) in ranges.iter().enumerate() {
                     if index > 0 {
                         writer.write(", ");
                     }
+                    writer.write(surface.contextual_keyword("ab"));
+                    writer.write(" ");
                     self.write_expr(range, names, surface, writer);
                 }
                 writer.write(" ");
-                writer.write(loop_binder_keyword(*mutable, surface));
+                write_loop_binder_marker(writer, *mutable, surface);
                 writer.write(" ");
                 for (index, (_, binding_name)) in bindings.iter().enumerate() {
                     if index > 0 {
