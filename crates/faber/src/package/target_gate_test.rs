@@ -8,6 +8,33 @@ fn arg<'a>(diag: &'a Diagnostic, name: &str) -> Option<&'a str> {
 }
 
 #[test]
+fn refusal_help_lists_compiled_targets_not_the_refused_target() {
+    let available = Target::ALL
+        .iter()
+        .copied()
+        .find(|target| super::target_compiled_in(*target))
+        .expect("at least one target is compiled in");
+    let refused = Target::ALL
+        .iter()
+        .copied()
+        .find(|target| !super::target_compiled_in(*target))
+        .expect("test build has a gated target");
+    let help = target_not_in_this_build(refused)
+        .help
+        .expect("refusal always carries help");
+    assert!(help.contains(available.as_str()), "{help}");
+    assert!(!help.contains(refused.as_str()), "{help}");
+}
+
+#[test]
+fn every_gated_target_has_a_nonempty_message() {
+    for target in Target::ALL.iter().copied().filter(|target| !target_compiled_in(*target)) {
+        let diag = target_not_in_this_build(target);
+        assert!(!diag.message.trim().is_empty(), "{}", target.as_str());
+    }
+}
+
+#[test]
 fn diagnostic_carries_issue_code_target_and_help() {
     for target in [
         Target::HirRust,

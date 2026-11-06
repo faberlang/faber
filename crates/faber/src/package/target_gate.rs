@@ -125,13 +125,25 @@ fn feature_compiled(feature: &str) -> bool {
 pub fn target_not_in_this_build(target: Target) -> Diagnostic {
     let name = target.as_str();
     let feature = target.required_feature().unwrap_or(RUNNER_FEATURE);
+    let available = Target::ALL
+        .iter()
+        .copied()
+        .filter(|candidate| target_compiled_in(*candidate))
+        .map(Target::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let target_list = if available.is_empty() {
+        "no targets".to_owned()
+    } else {
+        available
+    };
     let help = if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
         format!(
-            "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`, or run `faber targets` to list the targets this build has"
+            "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`. Targets compiled into this build: {target_list}"
         )
     } else {
         format!(
-            "target `{name}` ships in the official faber release; use the official faber release to build or emit it, or run `faber targets` to list the targets this build has"
+            "target `{name}` ships in the official faber release; use the official faber release to build or emit it. Targets compiled into this build: {target_list}"
         )
     };
     crate::package_diagnostic_error(format!(
