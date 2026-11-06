@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 #[test]
-fn convert_reports_filewise_failure_for_multi_file_kernel_package() {
+fn convert_imported_mutable_output_from_latin_to_english() {
     let root = tempfile::tempdir().expect("create two-file package root");
     let package = root.path().join("convert-kernel-package");
     write_convert_kernel_package(&package);
@@ -28,29 +28,59 @@ fn convert_reports_filewise_failure_for_multi_file_kernel_package() {
         String::from_utf8_lossy(&check.stderr)
     );
 
-    let conversion = Command::new(&binary)
-        .args(["convert", "--to", "la", "--check", "--no-diagnostics"])
+    // Establish the Latin source surface, then exercise the reported direction
+    // on the entry file while its mutable parameter contract comes from import.
+    let to_latin = Command::new(&binary)
+        .args(["convert", "--from", "en", "--to", "la", "--write"])
         .arg(&package)
         .output()
-        .expect("convert two-file package file-by-file");
-    assert!(!conversion.status.success());
-    let stderr = String::from_utf8_lossy(&conversion.stderr);
-    let has_kernel_contract_diagnostic = stderr.lines().any(|line| {
-        line.strip_prefix("error[")
-            .and_then(|label| label.split_once(']'))
-            .is_some_and(|(identity, _)| identity == "SEM057:call_marker_on_read_only")
-    });
+        .expect("convert package fixture to Latin");
     assert!(
-        has_kernel_contract_diagnostic,
-        "file-at-a-time analysis loses the imported kernel call contract:\n{stderr}"
+        to_latin.status.success(),
+        "fixture conversion to Latin must succeed:\n{}",
+        String::from_utf8_lossy(&to_latin.stderr)
+    );
+
+    let main = package.join("src/main.fab");
+    let conversion = Command::new(&binary)
+        .args([
+            "convert",
+            "--from",
+            "la",
+            "--to",
+            "en",
+            "--stdout",
+            "--no-diagnostics",
+        ])
+        .arg(&main)
+        .output()
+        .expect("convert Latin entry with imported mutable output");
+    assert!(
+        conversion.status.success(),
+        "conversion must use the imported callee's mutable parameter mode:\n{}",
+        String::from_utf8_lossy(&conversion.stderr)
+    );
+    let english = String::from_utf8(conversion.stdout).expect("English Faber output is UTF-8");
+    assert!(
+        english.contains("kernels.fill(mut output)"),
+        "the call-marked mutable output must survive conversion:\n{english}"
+    );
+
+    fs::write(&main, english).expect("write converted entry for package recheck");
+    let recheck = Command::new(&binary)
+        .args(["check", package.to_str().expect("utf8 package path")])
+        .output()
+        .expect("check converted package");
+    assert!(
+        recheck.status.success(),
+        "converted entry must revalidate as a package:\n{}",
+        String::from_utf8_lossy(&recheck.stderr)
     );
 }
 
-/// Follow-up acceptance test for whole-package conversion. This currently
-/// fails because `convert` calls the single-document analyzer for each file;
-/// remove the ignore once package analysis and per-file re-emission are wired.
+/// Package-directory conversion must retain imported mutable parameter modes
+/// while processing its source files, then produce a package that checks.
 #[test]
-#[ignore = "follow-up: convert package inputs using whole-package analysis"]
 fn convert_multi_file_kernel_package_then_check_converted_package() {
     let root = tempfile::tempdir().expect("create two-file package root");
     let package = root.path().join("convert-kernel-package");

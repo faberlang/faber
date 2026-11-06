@@ -229,7 +229,8 @@ fn validate_target_locale(locale: &str) {
 /// stdin uses `<stdin>`. `source` is authoritative text. `to` has already passed embedded-pack
 /// validation; `from == None` delegates source-locale selection to `format::format_session`.
 /// Success includes reconstructed locale frontmatter, not merely the emitted body. The shared
-/// helper deliberately does not preserve imported parameter access markers as formatting does.
+/// helper retains imported parameter access markers during analysis so mutable call arguments are
+/// checked against the imported declaration, as in formatting and check.
 ///
 /// # Errors
 ///
