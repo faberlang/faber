@@ -307,7 +307,7 @@ pub(super) fn cli_operand_value(
 ) -> Option<MirOperand> {
     let constant = match &operand.operand.ty {
         CliType::Textus | CliType::Ignotum => {
-            let payload = textus_literal_payload(value);
+            let payload = text_literal_payload(value);
             MirConstant::String(unit.analysis.interner.intern(&payload))
         }
         CliType::Numerus => {
@@ -413,7 +413,7 @@ pub(super) fn cli_operand_list_item_value(
 ) -> Option<MirOperand> {
     match &operand.operand.ty {
         CliType::Textus | CliType::Ignotum | CliType::ListaTextus => {
-            let payload = textus_literal_payload(value);
+            let payload = text_literal_payload(value);
             Some(MirOperand::Constant(MirConstant::String(
                 unit.analysis.interner.intern(&payload),
             )))
@@ -460,7 +460,7 @@ pub(super) fn cli_option_value(
 ) -> Option<MirRuntimeRecordValue> {
     let constant = match &option.option.ty {
         CliType::Textus | CliType::Ignotum => {
-            let payload = textus_literal_payload(value);
+            let payload = text_literal_payload(value);
             MirConstant::String(unit.analysis.interner.intern(&payload))
         }
         CliType::Numerus => {
@@ -525,7 +525,7 @@ pub(super) fn cli_default_value(
 ) -> Option<MirOperand> {
     let constant = match (ty, default) {
         (CliType::Textus | CliType::Ignotum, CliDefault::Text(value)) => {
-            let payload = textus_literal_payload(value);
+            let payload = text_literal_payload(value);
             MirConstant::String(unit.analysis.interner.intern(&payload))
         }
         (CliType::Numerus, CliDefault::Integer(value)) => MirConstant::Int(*value),
@@ -895,12 +895,12 @@ pub(super) fn cli_record_type(
             return if rest { types.array(bytes) } else { bytes };
         }
         CliType::ListaTextus => {
-            let textus = types.primitive(Primitive::Textus);
-            return types.array(textus);
+            let text = types.primitive(Primitive::Textus);
+            return types.array(text);
         }
         CliType::ListaNumerus => {
-            let numerus = types.primitive(Primitive::Numerus);
-            return types.array(numerus);
+            let number = types.primitive(Primitive::Numerus);
+            return types.array(number);
         }
     };
     let base = types.primitive(base);
@@ -913,7 +913,7 @@ pub(super) fn cli_record_type(
 /// Escapes backslash, double quote, newline, carriage return, and tab; other Unicode characters
 /// are copied unchanged. An empty input returns an empty string. This encodes literal data rather
 /// than interpreting user-provided escapes; byte operands deliberately bypass it.
-pub(super) fn textus_literal_payload(text: &str) -> String {
+pub(super) fn text_literal_payload(text: &str) -> String {
     let mut escaped = String::new();
     for ch in text.chars() {
         match ch {
