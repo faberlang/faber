@@ -358,8 +358,15 @@ message = "不接受 inline 注释"
 help = "把 # 注释放在它所说明的代码上一行"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# 注释必须独占一行；请把注释移到代码上方"
-help = "把 # 注释放在它所说明的代码上一行"
+message = "# 注释可以放在结束语句或开启代码块的行尾"
+help = "请将注释放在完整语句或左花括号之后；不要放在尚未完成的表达式中。"
+[diagnostics.CODEGEN001]
+message = "无法重新生成源代码"
+help = "请先修复重新生成问题，再进行格式化或转换"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format 和 convert 尚不能保留已接受的行尾注释"
+help = "在支持保留注释的重新生成之前，请保持源文件不变"
 
 [diagnostics.PARSE000]
 message = "解析时发生 lexer 错误"

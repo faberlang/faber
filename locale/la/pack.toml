@@ -399,8 +399,15 @@ message = "inline comments are not accepted"
 help = "put the # comment on its own line above the code it documents"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments must start a line; move this comment above the code"
-help = "put the # comment on its own line above the code it documents"
+message = "Commentarium # in fine lineae poni potest, si linea sententiam finit vel corpus aperit"
+help = "Commentarium pone post sententiam perfectam vel post aperturam corporis; intra expressionem imperfectam ne ponas."
+[diagnostics.CODEGEN001]
+message = "codicis iterata scriptio defecit"
+help = "errorem iteratae scriptionis corrige antequam formam mutas aut convertis"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format et convert commentaria lineae fines accepta nondum servare possunt"
+help = "fontem immutatum relinque donec iterata scriptio commentaria servet"
 
 [diagnostics.PARSE000]
 message = "lexer error while parsing"

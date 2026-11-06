@@ -358,8 +358,15 @@ message = "inline comments स्वीकार नहीं हैं"
 help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments को पंक्ति की शुरुआत में होना चाहिए; इस comment को code के ऊपर ले जाएं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment उस पंक्ति के अंत में हो सकता है जो statement समाप्त करती है या block खोलती है"
+help = "comment को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर न रखें।"
+[diagnostics.CODEGEN001]
+message = "source को फिर से emit नहीं किया जा सका"
+help = "format या convert करने से पहले re-emission की समस्या ठीक करें"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format और convert अभी स्वीकार किए गए end-of-line comments सुरक्षित नहीं रख सकते"
+help = "जब तक comments सुरक्षित रखने वाला re-emission उपलब्ध न हो, source को अपरिवर्तित रखें"
 
 [diagnostics.PARSE000]
 message = "parsing के दौरान lexer error"

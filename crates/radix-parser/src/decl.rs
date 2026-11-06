@@ -231,12 +231,14 @@ impl Parser {
         };
 
         let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
         Ok(Stmt {
             id,
             kind,
             span,
             annotations: head_annotation.into_iter().collect(),
             leading_trivia,
+            trailing_comment,
         })
     }
 
@@ -1591,6 +1593,7 @@ impl Parser {
             ));
         }
         self.advance();
+        let opener_comment = self.parse_inline_comment();
 
         let mut members = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
@@ -1611,6 +1614,7 @@ impl Parser {
             implements,
             members,
             end_trivia,
+            opener_comment,
         }))
     }
 
@@ -1866,11 +1870,13 @@ impl Parser {
         };
 
         let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
         Ok(ClassMember {
             leading_trivia,
             annotations,
             kind,
             span,
+            trailing_comment,
         })
     }
 
@@ -4196,6 +4202,7 @@ impl Parser {
     /// Parse a block beneath the entry guard, using `start` for normal or partial-block spans.
     fn parse_block_body(&mut self, start: Span) -> Result<BlockStmt, ParseError> {
         self.expect_issue(&TokenKind::LBrace, "block_start")?;
+        let opener_comment = self.parse_inline_comment();
 
         let mut stmts = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() && !self.budget_exhausted {
@@ -4225,6 +4232,7 @@ impl Parser {
             return Ok(BlockStmt {
                 statements: stmts,
                 end_trivia: Vec::new(),
+                opener_comment,
                 span,
             });
         }
@@ -4240,6 +4248,7 @@ impl Parser {
         Ok(BlockStmt {
             statements: stmts,
             end_trivia,
+            opener_comment,
             span,
         })
     }
