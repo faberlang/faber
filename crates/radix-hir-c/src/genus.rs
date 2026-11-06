@@ -708,6 +708,33 @@ impl Emitter<'_> {
         base: &HirExpression,
         name: Symbol,
     ) -> Result<Operand, CodegenError> {
+        // A CLI argument record's field reads through the parser's struct, not
+        // the genus layout the analyzed record type would refuse to name.
+        if let radix_hir::HirExpressionKind::Path(def_id) = &base.kind
+            && let Some(binding) = self.cli_bindings.get(def_id)
+        {
+            let (surface_index, var) = binding.clone();
+            let field_name = self.names.resolve_symbol(name).to_owned();
+            let plan = self
+                .cli
+                .as_ref()
+                .ok_or_else(|| unsupported("CLI record without a plan"))?;
+            let surface = if plan.entry.index == surface_index {
+                &plan.entry
+            } else {
+                plan.commands
+                    .iter()
+                    .filter_map(|command| command.surface.as_ref())
+                    .find(|surface| surface.index == surface_index)
+                    .ok_or_else(|| unsupported("CLI record surface missing"))?
+            };
+            let field = surface
+                .fields
+                .iter()
+                .find(|field| field.binding == field_name)
+                .ok_or_else(|| unsupported("field the CLI record does not declare"))?;
+            return Ok(Self::cell_read(&format!("{var}.{}", field.c_name), field.class));
+        }
         // A type-level constant has its own storage. Resolve it before interpreting the genus
         // path as an instance, which would try to read storage that a type name does not own.
         if let radix_hir::HirExpressionKind::Path(def_id) = &base.kind {

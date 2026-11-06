@@ -205,6 +205,17 @@ impl Emitter<'_> {
     fn local(&mut self, out: &mut String, local: &HirLocal) -> Result<(), CodegenError> {
         // The entry's arguments are the one runtime-provided binding.
         let entry_args = local.init.is_none() && self.entry_args == Some(local.name);
+        // A CLI entry's record variable: the prelude already parsed argv into
+        // it, so this statement registers the binding for field reads and
+        // writes nothing.
+        if entry_args && self.cli_entry_var.is_some() {
+            let var = self
+                .cli_entry_var
+                .clone()
+                .ok_or_else(|| unsupported("CLI entry without a parsed record variable"))?;
+            self.cli_bindings.insert(local.def_id, (0, var));
+            return Ok(());
+        }
         if local.is_await || (local.runtime_provided && !entry_args) || local.await_store.is_some()
         {
             return Err(unsupported("await or runtime-provided binding"));
