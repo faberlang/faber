@@ -111,6 +111,23 @@ const SUITE_STEP_TIMEOUT: Duration = Duration::from_secs(600);
 /// that called `setsid` escapes the group kill and can still hold a pipe.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
+/// Iterate diagnostics with refusals before advisory warnings, preserving source order per group.
+///
+/// Analysis can report warnings before a later target error; corpus reasons lead with the blocker
+/// while retaining the original order within each severity group.
+pub(super) fn diagnostics_error_first<'a>(
+    diagnostics: &'a [radix::Diagnostic],
+) -> impl Iterator<Item = &'a radix::Diagnostic> + 'a {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .chain(
+            diagnostics
+                .iter()
+                .filter(|diagnostic| !diagnostic.is_error()),
+        )
+}
+
 /// One suite's `corpus.toml`, read from the suite root. `deny_unknown_fields`
 /// keeps a misspelled key from silently configuring nothing: an unknown key
 /// fails the load instead of being ignored.
