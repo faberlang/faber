@@ -3,7 +3,7 @@
 //! The G03 fixture mirrors the real MIR lowering of
 //! `corpus/simulations/swarm-decimal/repros/g03-wrapping-xor-then-multiply.fab`
 //! (`(z ⊻ (z ⇒ 30)) * m` stored into `wrapping<u64>`): the shift, xor and
-//! multiply temporaries carry the range-rule `numerus<u64>` type, and the
+//! multiply temporaries carry the range-rule `number<u64>` type, and the
 //! store is a `Convert` node with a store site into the word cell. Every
 //! counterexample proves one conservative stop.
 
@@ -20,9 +20,9 @@ use radix_types::{IntPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 struct Tys {
     /// `wrapping<u64>` — the plain word cell.
     word: TypeId,
-    /// `numerus<u64>` — the range-rule type of G03's intermediates.
+    /// `number<u64>` — the range-rule type of G03's intermediates.
     exact: TypeId,
-    /// Bare `numerus`.
+    /// Bare `number`.
     plain: TypeId,
     /// `wrapping<u64, 0‥2^64-1>` — a ranged wrapping cell.
     ranged: TypeId,
@@ -763,7 +763,7 @@ fn constant_and_copy_roots_yield_no_region() {
 
 #[test]
 fn bare_numerus_temps_join() {
-    // The unbounded bare `numerus` family reduces under the word the same
+    // The unbounded bare `number` family reduces under the word the same
     // way: the homomorphism does not care which exact carrier the
     // intermediate was typed with.
     let (types, tys) = types();

@@ -192,11 +192,11 @@ fn by_span(sites: &[CostSite], start: u32) -> &CostSite {
 }
 
 fn family_fixture(types: &mut TypeTable, interner: &mut Interner) -> MirProgram {
-    let numerus = prim(types, Primitive::Numerus);
-    let fractus = prim(types, Primitive::Fractus);
-    let octeti = prim(types, Primitive::Octeti);
-    let textus = prim(types, Primitive::Textus);
-    let valor = prim(types, Primitive::Valor);
+    let number = prim(types, Primitive::Numerus);
+    let float = prim(types, Primitive::Fractus);
+    let bytes = prim(types, Primitive::Octeti);
+    let text = prim(types, Primitive::Textus);
+    let value = prim(types, Primitive::Valor);
     let json = prim(types, Primitive::Json);
     let regex = prim(types, Primitive::Regex);
     let i32 = i32_ty(types);
@@ -207,24 +207,24 @@ fn family_fixture(types: &mut TypeTable, interner: &mut Interner) -> MirProgram 
     program(function(
         types,
         vec![
-            param(0, numerus),
-            param(1, octeti),
-            param(2, textus),
-            param(3, valor),
+            param(0, number),
+            param(1, bytes),
+            param(2, text),
+            param(3, value),
             param(4, dynamic_tensor),
             param(5, regex),
         ],
         vec![
-            local(10, fractus),
+            local(10, float),
             local(11, i32),
-            local(12, numerus),
-            local(13, textus),
+            local(12, number),
+            local(13, text),
             local(14, genus),
             local(15, list),
             local(16, regex),
             local(17, json),
-            local(18, numerus),
-            local(19, textus),
+            local(18, number),
+            local(19, text),
         ],
         vec![block(
             0,
@@ -232,18 +232,18 @@ fn family_fixture(types: &mut TypeTable, interner: &mut Interner) -> MirProgram 
                 convert_stmt(
                     site_span(100),
                     10,
-                    conversion(MirConversionFlavor::Cast, numerus, fractus),
+                    conversion(MirConversionFlavor::Cast, number, float),
                     place(0),
                 ),
-                convert_stmt(site_span(200), 11, runtime(octeti, i32), place(1)),
-                convert_stmt(site_span(300), 12, runtime(textus, numerus), place(2)),
-                convert_stmt(site_span(400), 13, runtime(numerus, textus), place(0)),
-                convert_stmt(site_span(500), 14, runtime(valor, genus), place(3)),
+                convert_stmt(site_span(200), 11, runtime(bytes, i32), place(1)),
+                convert_stmt(site_span(300), 12, runtime(text, number), place(2)),
+                convert_stmt(site_span(400), 13, runtime(number, text), place(0)),
+                convert_stmt(site_span(500), 14, runtime(value, genus), place(3)),
                 convert_stmt(site_span(600), 15, runtime(dynamic_tensor, list), place(4)),
-                convert_stmt(site_span(700), 16, runtime(textus, regex), place(2)),
-                convert_stmt(site_span(800), 17, runtime(valor, json), place(3)),
-                convert_stmt(site_span(900), 18, runtime(textus, numerus), literal),
-                convert_stmt(site_span(1000), 19, runtime(regex, textus), place(5)),
+                convert_stmt(site_span(700), 16, runtime(text, regex), place(2)),
+                convert_stmt(site_span(800), 17, runtime(value, json), place(3)),
+                convert_stmt(site_span(900), 18, runtime(text, number), literal),
+                convert_stmt(site_span(1000), 19, runtime(regex, text), place(5)),
             ],
             ret(),
         )],
@@ -262,9 +262,9 @@ fn walker_emits_one_site_per_basis_family() {
     assert_eq!(cast.tag, CostTag::Class(CostClass::C0));
     assert!(!cast.hot);
 
-    let octeti = by_span(&sites, 200);
-    assert_eq!(octeti.family, CostFamily::OctetiWindowUnpack);
-    assert_eq!(octeti.tag, CostTag::Class(CostClass::C0));
+    let bytes = by_span(&sites, 200);
+    assert_eq!(bytes.family, CostFamily::OctetiWindowUnpack);
+    assert_eq!(bytes.tag, CostTag::Class(CostClass::C0));
 
     let textus_numerus = by_span(&sites, 300);
     assert_eq!(textus_numerus.family, CostFamily::TextusToNumerus);
@@ -335,14 +335,14 @@ fn walker_amplifies_static_tensor_and_leaves_dynamic_unamplified() {
 #[test]
 fn walker_tags_loop_members_hot_and_straightline_cold() {
     let types = TypeTable::new();
-    let numerus = prim(&types, Primitive::Numerus);
-    let textus = prim(&types, Primitive::Textus);
+    let number = prim(&types, Primitive::Numerus);
+    let text = prim(&types, Primitive::Textus);
     let flag = prim(&types, Primitive::Bivalens);
     let sites = sites_of(
         program(function(
             &types,
-            vec![param(0, flag), param(1, numerus)],
-            vec![local(2, textus), local(3, textus)],
+            vec![param(0, flag), param(1, number)],
+            vec![local(2, text), local(3, text)],
             vec![
                 block(
                     0,
@@ -361,7 +361,7 @@ fn walker_tags_loop_members_hot_and_straightline_cold() {
                     vec![convert_stmt(
                         site_span(10),
                         2,
-                        runtime(numerus, textus),
+                        runtime(number, text),
                         place(1),
                     )],
                     MirTerminator {
@@ -374,7 +374,7 @@ fn walker_tags_loop_members_hot_and_straightline_cold() {
                     vec![convert_stmt(
                         site_span(20),
                         3,
-                        runtime(numerus, textus),
+                        runtime(number, text),
                         place(1),
                     )],
                     ret(),
@@ -393,14 +393,14 @@ fn walker_tags_loop_members_hot_and_straightline_cold() {
 fn walker_folds_constant_operand_and_literal_fed_local() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
-    let textus = prim(&types, Primitive::Textus);
-    let numerus = prim(&types, Primitive::Numerus);
+    let text = prim(&types, Primitive::Textus);
+    let number = prim(&types, Primitive::Numerus);
     let literal = MirConstant::String(interner.intern("7"));
     let sites = sites_of(
         program(function(
             &types,
             Vec::new(),
-            vec![local(0, textus), local(1, numerus), local(2, numerus)],
+            vec![local(0, text), local(1, number), local(2, number)],
             vec![block(
                 0,
                 vec![
@@ -410,17 +410,17 @@ fn walker_folds_constant_operand_and_literal_fed_local() {
                             value: MirValue {
                                 id: MirValueId(0),
                                 kind: MirValueKind::Operand(MirOperand::Constant(literal.clone())),
-                                ty: textus,
+                                ty: text,
                                 span: site_span(1),
                             },
                         },
                         span: site_span(1),
                     },
-                    convert_stmt(site_span(10), 1, runtime(textus, numerus), place(0)),
+                    convert_stmt(site_span(10), 1, runtime(text, number), place(0)),
                     convert_stmt(
                         site_span(20),
                         2,
-                        runtime(textus, numerus),
+                        runtime(text, number),
                         MirOperand::Constant(literal),
                     ),
                 ],
@@ -502,22 +502,22 @@ fn walker_buckets_package_call_and_provider_as_u() {
 #[test]
 fn walker_records_function_source_and_statement_span() {
     let types = TypeTable::new();
-    let numerus = prim(&types, Primitive::Numerus);
-    let fractus = prim(&types, Primitive::Fractus);
+    let number = prim(&types, Primitive::Numerus);
+    let float = prim(&types, Primitive::Fractus);
     let source = DefId(7);
     let sites = sites_of(
         program(function_with(
             &types,
             Some(source),
             None,
-            vec![param(0, numerus)],
-            vec![local(1, fractus)],
+            vec![param(0, number)],
+            vec![local(1, float)],
             vec![block(
                 0,
                 vec![convert_stmt(
                     Span::new(40, 55),
                     1,
-                    conversion(MirConversionFlavor::Cast, numerus, fractus),
+                    conversion(MirConversionFlavor::Cast, number, float),
                     place(0),
                 )],
                 ret(),

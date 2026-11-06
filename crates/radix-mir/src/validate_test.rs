@@ -303,7 +303,7 @@ fn layernorm_valid_rank2_axis0() {
 #[test]
 fn layernorm_invalid_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -311,7 +311,7 @@ fn layernorm_invalid_not_tensor() {
         1e-5,
         false,
         false,
-        Some(numerus), // input is numerus, not tensor
+        Some(number), // input is number, not tensor
         None,
         None,
         None,
@@ -559,7 +559,7 @@ fn layernorm_invalid_epsilon_non_positive() {
 #[test]
 fn layernorm_invalid_gamma_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -568,7 +568,7 @@ fn layernorm_invalid_gamma_not_tensor() {
         true, // has gamma
         false,
         None,
-        Some(numerus), // gamma is numerus, not tensor
+        Some(number), // gamma is number, not tensor
         None,
         None,
     );
@@ -582,7 +582,7 @@ fn layernorm_invalid_gamma_not_tensor() {
 #[test]
 fn layernorm_invalid_beta_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -591,8 +591,8 @@ fn layernorm_invalid_beta_not_tensor() {
         true, // has gamma
         true, // has beta
         None,
-        None,          // gamma is fine
-        Some(numerus), // beta is numerus
+        None,         // gamma is fine
+        Some(number), // beta is number
         None,
     );
     let errors = validate(&program, &types);
@@ -605,7 +605,7 @@ fn layernorm_invalid_beta_not_tensor() {
 #[test]
 fn layernorm_invalid_result_not_tensor() {
     let mut types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -616,7 +616,7 @@ fn layernorm_invalid_result_not_tensor() {
         None,
         None,
         None,
-        Some(numerus), // return type is numerus
+        Some(number), // return type is number
     );
     let errors = validate(&program, &types);
     assert!(
@@ -1106,10 +1106,10 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
 #[test]
 fn array_aggregate_accepts_spread_of_bounded_array() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let array_tid = types.array(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let array_tid = types.array(number);
     let cap = types.intern_index(IndexExpr::Literal(2));
-    let bounded_tid = types.bounded_array(numerus, cap);
+    let bounded_tid = types.bounded_array(number, cap);
 
     let program = array_spread_program(array_tid, bounded_tid);
     let errors = validate(&program, &types);
@@ -1119,8 +1119,8 @@ fn array_aggregate_accepts_spread_of_bounded_array() {
 #[test]
 fn set_aggregate_spread_is_rejected_by_validation() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let set_ty = types.set(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let set_ty = types.set(number);
 
     let program = collection_spread_program(MirAggregateKind::Set, set_ty, set_ty);
     let errors = validate(&program, &types);
@@ -1135,9 +1135,9 @@ fn set_aggregate_spread_is_rejected_by_validation() {
 #[test]
 fn array_aggregate_rejects_spread_of_mismatched_element() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let bivalens = types.primitive(Primitive::Bivalens);
-    let array_tid = types.array(numerus);
+    let array_tid = types.array(number);
     let cap = types.intern_index(IndexExpr::Literal(2));
     let bounded_tid = types.bounded_array(bivalens, cap);
 
@@ -1366,10 +1366,10 @@ fn tuple_index_projection_out_of_bounds() {
 fn tuple_index_projection_non_constant() {
     let mut types = TypeTable::new();
     let bivalens = types.primitive(Primitive::Bivalens);
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let tuple_tid = types.tuple(vec![bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
-    let numerus_mty = MirType::semantic(numerus);
+    let numerus_mty = MirType::semantic(number);
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -1716,9 +1716,9 @@ fn accepts_detached_conversion_recovery_region() {
     );
 }
 
-/// Build a runtime `convert` lowering a flat `lista<f64>` to
+/// Build a runtime `convert` lowering a flat `list<f64>` to
 /// `tensor<f64, [2, 8]>`, with an optional `⊥` recovery operand.
-fn lista_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, MirProgram) {
+fn list_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, MirProgram) {
     let mut types = TypeTable::new();
     let f64_id = types.primitive(Primitive::Fractus);
     let lista_ty = MirType::semantic(types.array(f64_id));
@@ -1792,9 +1792,9 @@ fn lista_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, 
 }
 
 #[test]
-fn recovered_lista_to_tensor_conversio_validates() {
+fn recovered_list_to_tensor_conversio_validates() {
     let (types, program) =
-        lista_to_tensor_convert_program(Some(MirOperand::Temp(crate::MirTempId(2))));
+        list_to_tensor_convert_program(Some(MirOperand::Temp(crate::MirTempId(2))));
     let errors = validate(&program, &types);
     assert!(
         errors.is_empty(),
@@ -1804,8 +1804,8 @@ fn recovered_lista_to_tensor_conversio_validates() {
 }
 
 #[test]
-fn unrecovered_lista_to_tensor_conversio_rejected() {
-    let (types, program) = lista_to_tensor_convert_program(None);
+fn unrecovered_list_to_tensor_conversio_rejected() {
+    let (types, program) = list_to_tensor_convert_program(None);
     let errors = validate(&program, &types);
     assert!(
         errors

@@ -159,10 +159,10 @@ pub fn option_chain_base_ty(ty: MirType, types: &TypeTable) -> MirType {
 ///
 /// Function constants yield the referenced function's return type, not a callable signature.
 /// Other constants map to semantic primitive types, except unsigned and big-integer values
-/// which prefer an already-interned `numerus<u64>` or `numerus<inf>` respectively and fall
-/// back to bare `numerus` when absent. Signed integers use bare `numerus` even if a sized row
+/// which prefer an already-interned `number<u64>` or `number<inf>` respectively and fall
+/// back to bare `number` when absent. Signed integers use bare `number` even if a sized row
 /// is available. `Unit` and `Nil` remain distinct (`vacuum` and `nihil`). `ShapeSize` is
-/// classified as `fractus` like a float. Use `constant_ty_with_index` to avoid rebuilding the
+/// classified as `float` like a float. Use `constant_ty_with_index` to avoid rebuilding the
 /// index for repeated queries.
 ///
 /// # Errors
@@ -220,7 +220,7 @@ pub fn constant_ty_with_index(
     Ok(MirType::semantic(types.primitive(primitive)))
 }
 
-/// The interned `numerus<width>` row, or the unsized `numerus` row when that
+/// The interned `number<width>` row, or the unsized `number` row when that
 /// width is not declared.
 fn sized_numerus_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
     types
@@ -305,7 +305,7 @@ pub fn tuple_index_projection(
 /// Return the semantic element/result type for a supported dynamic index projection.
 ///
 /// Arrays, tensors, and vectors yield their element type; maps and ledgers yield their value
-/// type. Unbounded text yields text. Byte sequences require an interned `numerus<u8>`;
+/// type. Unbounded text yields text. Byte sequences require an interned `number<u8>`;
 /// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`. Tuple
 /// element reads use [`tuple_index_projection`]. Aliases are followed, but index operand types,
 /// bounds, and runtime encodings are not checked. Every successful result is semantic-only,

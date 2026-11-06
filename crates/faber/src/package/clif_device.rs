@@ -1151,7 +1151,7 @@ unsafe extern "C" fn tensor_from_flat(
             if data.len() > count {
                 trap(
                     arena,
-                    radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG,
+                    radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
                 );
             }
             let fill = cell_value(arena, state, fill_tag, fill_bits);

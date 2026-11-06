@@ -35,7 +35,7 @@ use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 
-/// f32 (`fractus<f32>`) — the fixture's scalar surface.
+/// f32 (`float<f32>`) — the fixture's scalar surface.
 fn f32(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
 }

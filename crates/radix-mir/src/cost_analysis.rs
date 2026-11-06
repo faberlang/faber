@@ -133,7 +133,7 @@ pub enum CostFamily {
     TextusToNumerus,
     /// Integer-to-text formatting; floating-point sources do not match this row.
     NumerusToTextus,
-    /// Dynamic `valor` to a struct; checked before the broader JSON/record family.
+    /// Dynamic `value` to a struct; checked before the broader JSON/record family.
     GenusRecordExtraction,
     /// Array/list to tensor or tensor to array/list, independent of element type and shape.
     ListTensor,
@@ -145,7 +145,7 @@ pub enum CostFamily {
     RegisterLista,
     /// Text-to-regular-expression conversion.
     TextusToRegex,
-    /// Dynamic `valor` to JSON, or JSON to a struct.
+    /// Dynamic `value` to JSON, or JSON to a struct.
     ValorJson,
     /// Operand-trace override used by the walker, never returned by the type-pair classifier.
     ConstantOperand,
@@ -283,7 +283,7 @@ pub fn classify_conversion(conversion: &MirConversion, types: &TypeTable) -> Cos
 ///
 /// `Cast` and `Proven` flavors match [`CostFamily::Cast`] without consulting types. Other flavors
 /// use ordered type predicates, ignoring layout, conversion parameters, and recovery facts. In
-/// particular, `valor` to struct takes precedence over JSON-related cases, and numeric pairs are
+/// particular, `value` to struct takes precedence over JSON-related cases, and numeric pairs are
 /// the last fallback before unknown. No match yields [`CostFamily::UnknownExtern`], not a legality
 /// error. Never returns [`CostFamily::ConstantOperand`]; operand tracing is separate from type
 /// classification.

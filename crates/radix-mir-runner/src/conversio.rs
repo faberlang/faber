@@ -31,7 +31,7 @@ use super::value::{
 use super::{Runner, RunnerError};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Span, Symbol};
-use radix_mir::lista_tensor_conversio::{ListaToTensorShape, resolve_lista_to_tensor_shape};
+use radix_mir::list_tensor_conversion::{ListToTensorShape, resolve_list_to_tensor_shape};
 use radix_mir::{MirConversion, MirNamedOperand, MirOperand, MirStructFieldDefaults};
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};
 use radix_types::{

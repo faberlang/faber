@@ -538,7 +538,7 @@ pub(crate) fn flat_tensor_conversion(
         return None;
     };
     (resolve(table, *from) == resolve(table, *to)
-        && radix_mir::lista_tensor_conversio::literal_tensor_dims(target, table).is_some())
+        && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
 }
 
@@ -1091,7 +1091,7 @@ impl FunctionLower<'_, '_> {
         shape: Option<&MirOperand>,
         what: &'static str,
     ) -> Lowered<Value> {
-        match radix_mir::lista_tensor_conversio::literal_tensor_dims(
+        match radix_mir::list_tensor_conversion::literal_tensor_dims(
             target.semantic_id(),
             self.state.input.types,
         ) {

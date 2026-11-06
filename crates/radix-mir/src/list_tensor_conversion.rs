@@ -4,13 +4,13 @@
 //! whose leaf types use that same arena. Only alias wrappers are peeled; callers must supply
 //! valid IDs and acyclic alias/index graphs. Results are shape facts, borrowed leaves, or typed
 //! refusals, not diagnostics or evaluated buffers. Element equality uses `TypeTable::equals`,
-//! which can update its comparison cache; only `ensure_lista_numerus_type` adds arena entries.
+//! which can update its comparison cache; only `ensure_list_number_type` adds arena entries.
 //! Invalid visited IDs can panic, and alias normalization has no cycle guard. There is no I/O.
 //!
 //! [`crate::validate`] uses source admission to require the `TensorFromFlat` route. The MIR runner
 //! uses concrete target dimensions and the count-failure sentinel below; runtime construction
 //! still checks buffer length. HIR-to-MIR lowering in `radix-mir-lower` uses the separate
-//! `radix-semantic::lista_tensor_conversio` policy, which can also carry symbolic target shapes.
+//! `radix-semantic::list_tensor_conversion` policy, which can also carry symbolic target shapes.
 //! This module does not solve those shapes or prove runtime element counts.
 
 use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
@@ -22,7 +22,7 @@ use radix_types::{IndexId, Primitive, Type, TypeId, TypeTable};
 /// target `Figura`. This exact wording is a sentinel: the runner recognizes
 /// the runtime failure by comparing the message text, so it must stay stable
 /// and is never localized.
-pub const LISTA_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
+pub const LIST_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
     "tensor structa element count does not match shape";
 
 /// Shape evidence available from a tensor target, independent of its source list.
@@ -30,7 +30,7 @@ pub const LISTA_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
 /// A concrete shape is not proof that a buffer has the required number of elements. These
 /// queries neither solve inference variables nor preserve a separate symbolic-shape result.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ListaToTensorShape {
+pub enum ListToTensorShape {
     /// Concrete, nonnegative dimensions in axis order, each representable as `i64`.
     /// Includes evaluable affine/exact-division terms. Empty means rank zero, not unknown;
     /// zero extents are preserved rather than rejected.
@@ -41,18 +41,18 @@ pub enum ListaToTensorShape {
     InferOneD,
 }
 
-/// Why a `lista ↦ tensor` conversion does not apply to a source/target pair.
+/// Why a `list ↦ tensor` conversion does not apply to a source/target pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListaToTensorError {
+pub enum ListToTensorError {
     /// The pair is not a list-to-tensor conversion at all (source not a list
     /// or bounded list, target not a tensor).
-    NotListaToTensor,
+    NotListToTensor,
     /// The normalized source element is an unbounded array. This check does not classify
     /// bounded or ranged element arrays as nested lists.
     NestedLista,
     /// Source and target element types are unequal under `TypeTable::equals`.
     ElementMismatch,
-    /// The bounded source element is neither primitive nor sized `numerus`/`fractus`.
+    /// The bounded source element is neither primitive nor sized `number`/`float`.
     /// This route restricts elements to that set for its numeric-zero padding contract.
     NonNumericElement,
     /// Bounded capacity and target shape are not equal rank-one concrete extents fitting
@@ -66,7 +66,7 @@ pub enum ListaToTensorError {
 /// fields allow caller construction too; the guarantees apply to analyzer-produced values.
 /// Type IDs remain local to its `TypeTable`, and references cannot outlive the input HIR.
 #[derive(Debug)]
-pub struct RectangularListaLiteral<'a> {
+pub struct RectangularListLiteral<'a> {
     /// Target element type, semantically equal to each leaf's recorded type but not
     /// necessarily the same numeric `TypeId`.
     pub leaf_elem: TypeId,
@@ -79,7 +79,7 @@ pub struct RectangularListaLiteral<'a> {
 
 /// Why a list expression is not a rectangular rank-2 literal for a target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RectangularListaLiteralError {
+pub enum RectangularListLiteralError {
     /// The source or a row is not an array literal, or the target is not a tensor.
     NonNestedLiteral,
     /// The tensor target lacks exactly two concrete dimensions representable as `i64`.
@@ -112,16 +112,16 @@ pub enum RectangularListaLiteralError {
 /// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic and
 /// belong to `types`, as described in the module input contract.
 #[must_use]
-pub fn resolve_lista_to_tensor_shape(
+pub fn resolve_list_to_tensor_shape(
     target: TypeId,
     types: &TypeTable,
-) -> Option<ListaToTensorShape> {
+) -> Option<ListToTensorShape> {
     let Type::Tensor(_, shape_id) = normalized_type(target, types) else {
         return None;
     };
     Some(match i64s_from_literal_index(*shape_id, types) {
-        Some(dims) => ListaToTensorShape::Literal(dims),
-        None => ListaToTensorShape::InferOneD,
+        Some(dims) => ListToTensorShape::Literal(dims),
+        None => ListToTensorShape::InferOneD,
     })
 }
 
@@ -146,7 +146,7 @@ pub fn literal_tensor_dims(target: TypeId, types: &TypeTable) -> Option<Vec<i64>
 // `TensorFromFlat` shape operand. This policy exposes only concrete dimensions or a flat-length
 // fallback; it does not reconstruct a runtime symbolic shape from type parameters.
 
-/// Whether a `lista ↦ tensor` conversion applies to this source/target pair,
+/// Whether a `list ↦ tensor` conversion applies to this source/target pair,
 /// and why not when it does not.
 ///
 /// Admits an unbounded array with an equal tensor element type, or a bounded numeric array
@@ -156,16 +156,16 @@ pub fn literal_tensor_dims(target: TypeId, types: &TypeTable) -> Option<Vec<i64>
 /// construction must still verify runtime length. No element conversion is performed.
 ///
 /// # Errors
-/// Returns the first failing rule as a `ListaToTensorError`. Within the bounded route, nesting
+/// Returns the first failing rule as a `ListToTensorError`. Within the bounded route, nesting
 /// and element equality are checked before numeric eligibility and capacity equality.
 ///
 /// # Panics
 /// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic.
-pub fn validate_lista_to_tensor_source(
+pub fn validate_list_to_tensor_source(
     source: TypeId,
     target: TypeId,
     types: &TypeTable,
-) -> Result<(), ListaToTensorError> {
+) -> Result<(), ListToTensorError> {
     match (
         normalized_type(source, types),
         normalized_type(target, types),
@@ -173,23 +173,23 @@ pub fn validate_lista_to_tensor_source(
         (Type::Array(source_elem), Type::Tensor(target_elem, _)) => {
             validate_flat_source(*source_elem, *target_elem, types)
         }
-        // A bounded `lista<T, magnitudo N>` snapshots into a padded
+        // A bounded `list<T, magnitudo N>` snapshots into a padded
         // `tensor<T, [N]>`: numeric `T` only, and the capacity must equal the
         // rank-1 literal dim so every padded slot is a real fill value.
         (Type::BoundedArray { element, capacity }, Type::Tensor(target_elem, shape)) => {
             let elem = *element;
             validate_flat_source(elem, *target_elem, types)?;
             if !is_numeric_element(elem, types) {
-                return Err(ListaToTensorError::NonNumericElement);
+                return Err(ListToTensorError::NonNumericElement);
             }
             let dim = rank_one_literal_dim(*shape, types);
             let capacity = rank_one_literal_dim(*capacity, types);
             if dim.is_none() || dim != capacity {
-                return Err(ListaToTensorError::CapacityMismatch);
+                return Err(ListToTensorError::CapacityMismatch);
             }
             Ok(())
         }
-        _ => Err(ListaToTensorError::NotListaToTensor),
+        _ => Err(ListToTensorError::NotListToTensor),
     }
 }
 
@@ -209,13 +209,13 @@ fn validate_flat_source(
     source_elem: TypeId,
     target_elem: TypeId,
     types: &TypeTable,
-) -> Result<(), ListaToTensorError> {
+) -> Result<(), ListToTensorError> {
     if matches!(normalized_type(source_elem, types), Type::Array(_)) {
-        return Err(ListaToTensorError::NestedLista);
+        return Err(ListToTensorError::NestedLista);
     }
 
     if !types.equals(source_elem, target_elem) {
-        return Err(ListaToTensorError::ElementMismatch);
+        return Err(ListToTensorError::ElementMismatch);
     }
 
     Ok(())
@@ -242,12 +242,12 @@ pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
 /// Both capacity and tensor shape must resolve to the same single `i64` dimension; zero is
 /// allowed. Returns the source's element ID and that extent, or `None` for any failed shape,
 /// source-kind, or numeric check. This helper does not compare the tensor's element type:
-/// call `validate_lista_to_tensor_source` as well when full source admission is required.
+/// call `validate_list_to_tensor_source` as well when full source admission is required.
 ///
 /// # Panics
 /// Panics on out-of-range visited type/index IDs. Alias/index graphs must be acyclic.
 #[must_use]
-pub fn resolve_bounded_lista_padded_shape(
+pub fn resolve_bounded_list_padded_shape(
     source: TypeId,
     target: TypeId,
     types: &TypeTable,
@@ -279,27 +279,27 @@ pub fn resolve_bounded_lista_padded_shape(
 /// never from the product of the declared extents.
 ///
 /// # Errors
-/// Returns the first `RectangularListaLiteralError`. Target shape is checked before source
+/// Returns the first `RectangularListLiteralError`. Target shape is checked before source
 /// structure; then rows/cells are checked in source order. Empty arrays, shape disagreement,
 /// spreads/inference placeholders, nonliteral or untyped leaves, and unequal leaf types fail.
 ///
 /// # Panics
 /// Panics on out-of-range visited type/index IDs, including leaf type IDs used for equality.
 /// Alias/index graphs must be acyclic and all type IDs must belong to `types`.
-pub fn analyze_rectangular_lista_literal<'a>(
+pub fn analyze_rectangular_list_literal<'a>(
     expr: &'a HirExpression,
     target: TypeId,
     types: &TypeTable,
-) -> Result<RectangularListaLiteral<'a>, RectangularListaLiteralError> {
+) -> Result<RectangularListLiteral<'a>, RectangularListLiteralError> {
     let literal_target = rank_two_literal_target(target, types)?;
     let HirExpressionKind::Array(rows) = &expr.kind else {
-        return Err(RectangularListaLiteralError::NonNestedLiteral);
+        return Err(RectangularListLiteralError::NonNestedLiteral);
     };
     if rows.is_empty() {
-        return Err(RectangularListaLiteralError::Ragged);
+        return Err(RectangularListLiteralError::Ragged);
     }
     if rows.len() != literal_target.rows {
-        return Err(RectangularListaLiteralError::ShapeMismatch);
+        return Err(RectangularListLiteralError::ShapeMismatch);
     }
 
     // Capacity from the walked leaves only — declared dims are untrusted
@@ -315,7 +315,7 @@ pub fn analyze_rectangular_lista_literal<'a>(
         )?;
     }
 
-    Ok(RectangularListaLiteral {
+    Ok(RectangularListLiteral {
         leaf_elem: literal_target.elem,
         dims: literal_target.dims,
         flat_leaves,
@@ -336,18 +336,18 @@ struct RankTwoLiteralTarget {
 fn rank_two_literal_target(
     target: TypeId,
     types: &TypeTable,
-) -> Result<RankTwoLiteralTarget, RectangularListaLiteralError> {
+) -> Result<RankTwoLiteralTarget, RectangularListLiteralError> {
     let Type::Tensor(elem, _) = normalized_type(target, types) else {
-        return Err(RectangularListaLiteralError::NonNestedLiteral);
+        return Err(RectangularListLiteralError::NonNestedLiteral);
     };
     let elem = *elem;
-    let ListaToTensorShape::Literal(dims) = resolve_lista_to_tensor_shape(target, types)
-        .ok_or(RectangularListaLiteralError::NonLiteralTarget)?
+    let ListToTensorShape::Literal(dims) = resolve_list_to_tensor_shape(target, types)
+        .ok_or(RectangularListLiteralError::NonLiteralTarget)?
     else {
-        return Err(RectangularListaLiteralError::NonLiteralTarget);
+        return Err(RectangularListLiteralError::NonLiteralTarget);
     };
     if dims.len() != 2 {
-        return Err(RectangularListaLiteralError::NonLiteralTarget);
+        return Err(RectangularListLiteralError::NonLiteralTarget);
     }
     let rows = dim_to_usize(dims[0])?;
     let cols = dim_to_usize(dims[1])?;
@@ -368,32 +368,30 @@ fn collect_literal_row_leaves<'a>(
     target_elem: TypeId,
     types: &TypeTable,
     flat_leaves: &mut Vec<&'a HirExpression>,
-) -> Result<(), RectangularListaLiteralError> {
+) -> Result<(), RectangularListLiteralError> {
     let HirArrayElement::Expr(row_expr) = row else {
-        return Err(RectangularListaLiteralError::Spread);
+        return Err(RectangularListLiteralError::Spread);
     };
     let HirExpressionKind::Array(cells) = &row_expr.kind else {
-        return Err(RectangularListaLiteralError::NonNestedLiteral);
+        return Err(RectangularListLiteralError::NonNestedLiteral);
     };
     if cells.is_empty() {
-        return Err(RectangularListaLiteralError::Ragged);
+        return Err(RectangularListLiteralError::Ragged);
     }
     if cells.len() != expected_cols {
-        return Err(RectangularListaLiteralError::RowLengthMismatch);
+        return Err(RectangularListLiteralError::RowLengthMismatch);
     }
 
     for cell in cells {
         let HirArrayElement::Expr(leaf) = cell else {
-            return Err(RectangularListaLiteralError::Spread);
+            return Err(RectangularListLiteralError::Spread);
         };
         if !matches!(leaf.kind, HirExpressionKind::Literal(_)) {
-            return Err(RectangularListaLiteralError::NonLiteralLeaf);
+            return Err(RectangularListLiteralError::NonLiteralLeaf);
         }
-        let leaf_ty = leaf
-            .ty
-            .ok_or(RectangularListaLiteralError::AbsentLeafType)?;
+        let leaf_ty = leaf.ty.ok_or(RectangularListLiteralError::AbsentLeafType)?;
         if !types.equals(leaf_ty, target_elem) {
-            return Err(RectangularListaLiteralError::ElementMismatch);
+            return Err(RectangularListLiteralError::ElementMismatch);
         }
         flat_leaves.push(leaf);
     }
@@ -402,27 +400,27 @@ fn collect_literal_row_leaves<'a>(
 
 /// Convert a dimension without truncation; even a valid `i64` extent may exceed host `usize`.
 /// Zero passes here but cannot produce a successful nonempty rectangular literal.
-fn dim_to_usize(dim: i64) -> Result<usize, RectangularListaLiteralError> {
-    usize::try_from(dim).map_err(|_| RectangularListaLiteralError::ShapeMismatch)
+fn dim_to_usize(dim: i64) -> Result<usize, RectangularListLiteralError> {
+    usize::try_from(dim).map_err(|_| RectangularListLiteralError::ShapeMismatch)
 }
 
-/// Find the already-interned unbounded `lista<numerus>` shape-operand carrier.
+/// Find the already-interned unbounded `list<number>` shape-operand carrier.
 ///
 /// Returns a table-local ID, or `None` if that exact array entry is absent; no arena entry is
-/// added and alias-equivalent array entries are not searched. `ensure_lista_numerus_type`
+/// added and alias-equivalent array entries are not searched. `ensure_list_number_type`
 /// establishes the carrier when mutable access is available.
 #[must_use]
-pub fn lista_numerus_type(types: &TypeTable) -> Option<TypeId> {
+pub fn list_number_type(types: &TypeTable) -> Option<TypeId> {
     types.find_array(types.primitive(Primitive::Numerus))
 }
 
-/// Return the table-local `lista<numerus>` shape carrier, interning it if absent.
+/// Return the table-local `list<number>` shape carrier, interning it if absent.
 ///
 /// Existing IDs stay unchanged; repeated calls reuse the same array entry. This is the only
 /// helper here that extends the type arena, for callers preparing typed shape-list operands.
-pub fn ensure_lista_numerus_type(types: &mut TypeTable) -> TypeId {
-    let numerus = types.primitive(Primitive::Numerus);
-    types.ensure_array(numerus)
+pub fn ensure_list_number_type(types: &mut TypeTable) -> TypeId {
+    let number = types.primitive(Primitive::Numerus);
+    types.ensure_array(number)
 }
 
 /// Peel only aliases, not access wrappers or inference solutions, for the policy queries.
@@ -437,5 +435,5 @@ fn normalized_type(mut ty: TypeId, types: &TypeTable) -> &Type {
 }
 
 #[cfg(test)]
-#[path = "lista_tensor_conversio_test.rs"]
+#[path = "list_tensor_conversion_test.rs"]
 mod tests;

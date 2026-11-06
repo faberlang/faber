@@ -450,7 +450,7 @@ fn identity_sum_fixture(
     let coordinate = MirLocalId(0);
     let term = MirLocalId(1);
     let helper_id = MirFunctionId(1);
-    let filum = MirFilumReduceOp {
+    let thread = MirFilumReduceOp {
         op: MirReduceOp::Sum,
         form: MirFilumForm::Grid,
         filum_binder: None,
@@ -481,7 +481,7 @@ fn identity_sum_fixture(
             kind: MirStatementKind::RuntimeCall {
                 destination: Some(MirPlace::temp(MirTempId(1))),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::FilumReduce(filum),
+                    intrinsic: MirIntrinsic::FilumReduce(thread),
                     args: vec![
                         MirOperand::Place(MirPlace::local(source)),
                         MirOperand::Temp(MirTempId(0)),
@@ -952,11 +952,11 @@ fn inline_identity_grid_sum_is_admitted_without_a_helper_function() {
     else {
         panic!("fixture has a grid sum call");
     };
-    let MirIntrinsic::FilumReduce(filum) = &mut call.intrinsic else {
+    let MirIntrinsic::FilumReduce(thread) = &mut call.intrinsic else {
         panic!("fixture has a filum reduction");
     };
-    filum.term_captures = None;
-    filum.term_result = filum.term_binder;
+    thread.term_captures = None;
+    thread.term_result = thread.term_binder;
     call.args.pop();
     assert_eq!(analyze_identity_sum(&types, &program, &signature), Some(0));
 }

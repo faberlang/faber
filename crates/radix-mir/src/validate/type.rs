@@ -399,7 +399,7 @@ impl Validator<'_, '_> {
             }
             // Bounded text buffers use the shared scalar-result rules, while
             // ranges produce text windows. Bounded byte buffers are separate:
-            // their range result preserves the `octeti` carrier.
+            // their range result preserves the `bytes` carrier.
             Type::BoundedAscii { .. } | Type::BoundedTextus { .. } => {
                 if let Some((_, index_ty)) = index
                     && let Some(bound) = self.intervallum_bound(index_ty)
@@ -482,7 +482,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Keep text indexing and range windows in the `textus` carrier.
+    /// Keep text indexing and range windows in the `text` carrier.
     /// Supplied scalar indices or range bounds must be integer-assignable; an
     /// absent index type skips this check. Type errors do not suppress the result.
     fn project_textus_index(
@@ -624,9 +624,9 @@ impl Validator<'_, '_> {
                         None
                     }
                 };
-                // `octeti<N>[lo‥hi]` is an `octeti` window: the static byte
+                // `bytes<N>[lo‥hi]` is an `bytes` window: the static byte
                 // buffer projects to the opaque unbounded carrier, not to its
-                // `u8` cell. A scalar `octeti<N>[i]` still yields the `u8`
+                // `u8` cell. A scalar `bytes<N>[i]` still yields the `u8`
                 // element through the same element-type tables.
                 let octeti_window = view.length.is_some()
                     && matches!(
@@ -828,7 +828,7 @@ impl Validator<'_, '_> {
     }
 
     /// Require an integer semantic type for a linearized tensor/view index.
-    /// Both plain and sized `numerus` are accepted; no width or bounds proof is made.
+    /// Both plain and sized `number` are accepted; no width or bounds proof is made.
     pub(crate) fn require_device_view_index(&mut self, index_ty: MirType, span: Span) {
         match self.type_kind(index_ty) {
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {}
@@ -1037,7 +1037,7 @@ impl Validator<'_, '_> {
     /// Check a literal against an integer, modular, saturating, ranged, or bits slot.
     /// Integer range comparisons widen signed/unsigned 64-bit payloads to `i128`;
     /// bits slots require a nonnegative fitting pattern. Exact big integers are
-    /// accepted only by unbounded `numerus`. Other operands/types return `false`.
+    /// accepted only by unbounded `number`. Other operands/types return `false`.
     pub(crate) fn integer_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
         let MirOperand::Constant(constant) = operand else {
             return false;
@@ -1105,13 +1105,13 @@ impl Validator<'_, '_> {
 
     /// Recover the default semantic type carried implicitly by a MIR constant.
     /// Unsigned and big-integer constants reuse an existing sized type, falling
-    /// back to plain `numerus` if absent. Shape sizes are `fractus`; function
+    /// back to plain `number` if absent. Shape sizes are `float`; function
     /// constants are `ignotum` here and receive callable handling elsewhere.
     /// No literal payload is validated and no new type is interned.
     pub(crate) fn constant_ty(&self, value: &MirConstant) -> MirType {
         match value {
             MirConstant::Int(_) => self.primitive(Primitive::Numerus),
-            // Unsigned constants carry the sized `numerus<u64>` type so typed
+            // Unsigned constants carry the sized `number<u64>` type so typed
             // boundaries (tabula keys, copia members) accept them exactly.
             MirConstant::UInt(_) => self
                 .context

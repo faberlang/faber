@@ -1,9 +1,9 @@
-//! MLC-1: `octeti<N>` byte `DeviceView` layout facts.
+//! MLC-1: `bytes<N>` byte `DeviceView` layout facts.
 //!
 //! A statically-bounded byte buffer resolves to a rank-1 `u8` device view
 //! (host-staged per the existing tensor facts) with its static length; a
 //! capacity that is not a compile-time literal stays opaque, as does the
-//! unbounded `octeti` primitive.
+//! unbounded `bytes` primitive.
 //!
 //! MLC-3 extends the census: `BoundedArray<T, N>` / `BoundedAscii<N>` /
 //! `BoundedTextus<N>` moved from opaque-by-design to physical aggregate rows
@@ -65,11 +65,11 @@ fn bounded_octeti_with_non_literal_capacity_stays_opaque() {
 #[test]
 fn unbounded_octeti_primitive_stays_opaque() {
     let types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let table = MirLayoutTable::from_types(&types);
 
     let layout = table
-        .layout_for_type(MirType::semantic(octeti))
+        .layout_for_type(MirType::semantic(bytes))
         .expect("octeti layout fact");
     assert_eq!(layout.kind, MirLayoutKind::OpaqueHandle);
 }
@@ -277,7 +277,7 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     rows.push(Type::Enum(DefId(11)));
     rows.push(Type::Union(vec![int64_ty, float64_ty]));
     // OpaqueHandle by design (21): the nine non-physical primitives plus the
-    // twelve opaque carriers. `octeti<N>` with a literal capacity refines to
+    // twelve opaque carriers. `bytes<N>` with a literal capacity refines to
     // a byte `DeviceView` (pinned by MLC-1) and the bounded array/ascii/
     // text families to physical aggregates (MLC-3); the census seats here
     // are the runtime-length / non-literal-capacity states, which stay opaque
@@ -474,8 +474,8 @@ enum SizedNumericOutcome {
     PhysicalScalar,
     LoudError,
 }
-/// Sized-numeric width sub-table: for each width, the outcome on `numerus`
-/// and on `fractus`. A new width lands a row here or the match stops
+/// Sized-numeric width sub-table: for each width, the outcome on `number`
+/// and on `float`. A new width lands a row here or the match stops
 /// compiling.
 fn width_sub_table(width: NumericWidth) -> (SizedNumericOutcome, SizedNumericOutcome) {
     match width {
@@ -494,21 +494,21 @@ fn width_sub_table(width: NumericWidth) -> (SizedNumericOutcome, SizedNumericOut
             SizedNumericOutcome::LoudError,
             SizedNumericOutcome::PhysicalScalar,
         ),
-        // bf16-U3: `fractus<bf16>` resolves its own named scalar row;
-        // `numerus<bf16>` stays a loud missing fact.
+        // bf16-U3: `float<bf16>` resolves its own named scalar row;
+        // `number<bf16>` stays a loud missing fact.
         NumericWidth::BF16 => (
             SizedNumericOutcome::LoudError,
             SizedNumericOutcome::PhysicalScalar,
         ),
-        // Kernel-wide types ruling 2026-10-28: `numerus<d64>` is the `D64`
-        // scalar layout (an `i64` mantissa at scale 10^-8); `fractus<d64>` is
+        // Kernel-wide types ruling 2026-10-28: `number<d64>` is the `D64`
+        // scalar layout (an `i64` mantissa at scale 10^-8); `float<d64>` is
         // not a type and stays a loud error.
         NumericWidth::D64 => (
             SizedNumericOutcome::PhysicalScalar,
             SizedNumericOutcome::LoudError,
         ),
-        // inf track U4: `numerus<inf>` is the unsized `Magnus` scalar layout
-        // (ruling 46); `fractus<inf>` is not a type and stays a loud error.
+        // inf track U4: `number<inf>` is the unsized `Magnus` scalar layout
+        // (ruling 46); `float<inf>` is not a type and stays a loud error.
         NumericWidth::Inf => (
             SizedNumericOutcome::PhysicalScalar,
             SizedNumericOutcome::LoudError,
@@ -565,34 +565,34 @@ fn resolve_outcome(table: &MirLayoutTable, ty: radix_types::TypeId) -> SizedNume
 fn every_sized_numeric_width_matches_its_sub_table_row() {
     for width in all_numeric_widths() {
         let mut types = TypeTable::new();
-        let numerus = types.sized_numeric(Primitive::Numerus, width);
-        let fractus = types.sized_numeric(Primitive::Fractus, width);
+        let number = types.sized_numeric(Primitive::Numerus, width);
+        let float = types.sized_numeric(Primitive::Fractus, width);
         let table = MirLayoutTable::from_types(&types);
         let (numerus_outcome, fractus_outcome) = width_sub_table(width);
         let numerus_marker = width.faber_marker();
         assert_eq!(
-            resolve_outcome(&table, numerus),
+            resolve_outcome(&table, number),
             numerus_outcome,
             "numerus<{numerus_marker}>"
         );
         if width == NumericWidth::D64 {
             assert_eq!(
                 table
-                    .layout_for_type(MirType::semantic(numerus))
+                    .layout_for_type(MirType::semantic(number))
                     .unwrap()
                     .kind,
                 MirLayoutKind::Scalar(MirScalarLayout::D64)
             );
         }
         assert_eq!(
-            resolve_outcome(&table, fractus),
+            resolve_outcome(&table, float),
             fractus_outcome,
             "fractus<{numerus_marker}>"
         );
     }
 }
 
-/// The named pending-error rows: `fractus<bf16>` stays loud until bf16 owns
+/// The named pending-error rows: `float<bf16>` stays loud until bf16 owns
 /// `MirScalarLayout::BF16`, and family-mismatch widths are loud too.
 #[test]
 fn unmapped_sized_numerics_error_loudly_with_the_width_named() {
@@ -616,7 +616,7 @@ fn unmapped_sized_numerics_error_loudly_with_the_width_named() {
 }
 
 // MLC-3: the bounded families own physical layout rows — `BoundedArray<T, N>`
-// is a fixed-capacity row of `T`, and `ascii<N>`/`textus<N>` are byte
+// is a fixed-capacity row of `T`, and `ascii<N>`/`text<N>` are byte
 // aggregates (`u8 × N` storage plus the runtime length member). These were
 // the three OpaqueHandle resolutions the unit pinned red first; the rows
 // below are the corrected facts. Scalar reads (OQ1 default) stay with AEU-7 —
@@ -625,10 +625,10 @@ fn unmapped_sized_numerics_error_loudly_with_the_width_named() {
 #[test]
 fn bounded_array_resolves_physical_row_of_t_with_element_fact() {
     let mut types = TypeTable::new();
-    let numerus = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let cap = types.intern_index(IndexExpr::Literal(4));
     let array_ty = types.intern(Type::BoundedArray {
-        element: numerus,
+        element: number,
         capacity: cap,
     });
     let table = MirLayoutTable::from_types(&types);
@@ -650,9 +650,9 @@ fn bounded_array_resolves_physical_row_of_t_with_element_fact() {
 #[test]
 fn bounded_array_with_non_scalar_element_keeps_physical_row_without_element_fact() {
     let mut types = TypeTable::new();
-    let numerus = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let cap = types.intern_index(IndexExpr::Literal(2));
-    let row = types.intern(Type::Tuple(vec![numerus]));
+    let row = types.intern(Type::Tuple(vec![number]));
     let array_ty = types.intern(Type::BoundedArray {
         element: row,
         capacity: cap,
@@ -769,12 +769,12 @@ fn sparsa_with_non_scalar_element_or_unresolvable_figura_stays_opaque() {
 #[test]
 fn bounded_families_with_non_literal_capacity_stay_opaque() {
     let mut types = TypeTable::new();
-    let numerus = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let dynamic_cap = types.intern_index(IndexExpr::Unspecified);
     let interval_step = types.intern_index(IndexExpr::Literal(1));
     let bounded = [
         types.intern(Type::BoundedArray {
-            element: numerus,
+            element: number,
             capacity: dynamic_cap,
         }),
         types.intern(Type::BoundedTextus {
@@ -798,7 +798,7 @@ fn bounded_families_with_non_literal_capacity_stay_opaque() {
     }
 }
 
-// bf16-U3: `fractus<bf16>` resolves to its own named scalar layout — never
+// bf16-U3: `float<bf16>` resolves to its own named scalar layout — never
 // MissingFact and never a silent f32 row.
 #[test]
 fn fractus_bf16_resolves_to_named_bf16_scalar_layout() {

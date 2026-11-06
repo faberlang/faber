@@ -702,7 +702,7 @@ pub fn kernel_local_shape(
 ///
 /// Tensor aliases are followed. `Some(vec![])` represents a rank-zero scalar with one element,
 /// or a tensor whose literal shape tuple is empty. Scalars require an admitted kernel element
-/// layout; the unsized `fractus` default is excluded even though its layout is `F64`. A nonliteral
+/// layout; the unsized `float` default is excluded even though its layout is `F64`. A nonliteral
 /// tensor dimension, unsupported non-tensor result, or unavailable fallback layout yields `None`;
 /// layout errors are suppressed. Literal tensor dimensions are copied without positivity or
 /// product checks, and symbolic index expressions are not evaluated.
@@ -891,7 +891,7 @@ pub(crate) fn vector_param_layout(
 
 /// Select a scalar cell type or admit a tensor view and return its semantic element type.
 ///
-/// Scalars must be kernel buffer elements; the unsized `fractus` default is refused despite its
+/// Scalars must be kernel buffer elements; the unsized `float` default is refused despite its
 /// inferred `F64` layout. Views must meet `require_kernel_device_view`, with host-owned host-locus
 /// tensors admitted only when explicitly enabled for the entry boundary. This opt-in describes
 /// admission, not an implicit host-to-device transfer.
@@ -1040,7 +1040,7 @@ pub(crate) fn require_kernel_device_view(
 /// Count one cell for an admitted scalar or the checked literal product for a tensor view.
 /// Layout lookup and unsupported layout families return ABI errors. This is not view admission:
 /// callers must check storage, locus, contiguity, and element type separately. In particular, this
-/// scalar-layout test alone does not distinguish the unsized `fractus` default from explicit
+/// scalar-layout test alone does not distinguish the unsized `float` default from explicit
 /// `f64`; `buffer_element_type` must make that semantic check.
 pub(crate) fn buffer_element_count(
     ty: MirType,
