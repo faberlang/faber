@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Integer methods: `abs`, `sign`, `minimum`, `maximum` and `power`. All are
 # exact: `abs` of `i64::MIN` reaches `2^63`, still in the representation cap,

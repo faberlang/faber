@@ -199,46 +199,9 @@ impl Drop for WorkerProcess {
     }
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::prepare_worker_files;
-    use std::fs;
-    use std::os::unix::fs::symlink;
-
-    #[test]
-    fn worker_files_do_not_follow_symlinks_in_predictable_legacy_directory() {
-        let targets = tempfile::tempdir().unwrap();
-        let config_target = targets.path().join("protected-config");
-        let log_target = targets.path().join("protected-log");
-        fs::write(&config_target, b"keep config").unwrap();
-        fs::write(&log_target, b"keep log").unwrap();
-
-        let mut worker = u64::MAX;
-        let legacy = loop {
-            let candidate =
-                std::env::temp_dir().join(format!("faber-cluster-{}-{worker}", std::process::id()));
-            match fs::create_dir(&candidate) {
-                Ok(()) => break candidate,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    worker = worker.checked_sub(1).expect("available worker id");
-                }
-                Err(error) => panic!("create legacy test directory: {error}"),
-            }
-        };
-        symlink(&config_target, legacy.join("worker.json")).unwrap();
-        symlink(&log_target, legacy.join("worker.log")).unwrap();
-
-        let (directory, path, log) = prepare_worker_files(worker, b"worker configuration").unwrap();
-        drop(log);
-        assert_ne!(path.parent(), Some(legacy.as_path()));
-        assert_eq!(fs::read(&path).unwrap(), b"worker configuration");
-        assert_eq!(fs::read(&config_target).unwrap(), b"keep config");
-        assert_eq!(fs::read(&log_target).unwrap(), b"keep log");
-
-        drop(directory);
-        fs::remove_dir_all(legacy).unwrap();
-    }
-}
+#[cfg(test)]
+#[path = "client_test.rs"]
+mod tests;
 
 /// One admitted worker control channel plus reusable channels for pending halo snapshots.
 ///

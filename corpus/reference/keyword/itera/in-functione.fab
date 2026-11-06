@@ -10,13 +10,6 @@ aliases = ["iterate"]
 related = ["ex", "de", "ab"]
 locale = "en"
 
-+++ text stdout
-15
-5
-2
-60
-20
-
 +++ faber
 
 # =============================================================================
@@ -88,3 +81,10 @@ main {
     print summa([10, 20, 30])
     print maximum([5, 12, 8, 20, 3])
 }
+
++++ text stdout
+15
+5
+2
+60
+20

@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 @ public
 import from "norma:console" console
 

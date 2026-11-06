@@ -9,14 +9,6 @@ syntax = "charta.read_file<textus>(via) | call 'solum:carpe' (via) ↦ lista<tex
 related = ["ad", "fs", "lege", "carpe", "hauri"]
 locale = "en"
 
-+++ text stdout
-prima
-secunda
-
-["prima", "secunda"]
-[0x70, 0x72, 0x69, 0x6d, 0x61, 0x0a, 0x73, 0x65, 0x63, 0x75, 0x6e, 0x64, 0x61, 0x0a]
-fs lege carpe hauri parata
-
 +++ faber
 # =============================================================================
 # solum lege carpe hauri — solum file reads are shape-specific routes.
@@ -68,3 +60,11 @@ main {
     print data
     print "fs lege carpe hauri parata"
 }
+
++++ text stdout
+prima
+secunda
+
+["prima", "secunda"]
+[0x70, 0x72, 0x69, 0x6d, 0x61, 0x0a, 0x73, 0x65, 0x63, 0x75, 0x6e, 0x64, 0x61, 0x0a]
+fs lege carpe hauri parata

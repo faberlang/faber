@@ -9,9 +9,6 @@ aliases = ["import"]
 related = ["importa", "ex", "publica", "ut", "nomen"]
 locale = "en"
 
-+++ text stdout
-braced-fields
-
 +++ faber
 # =============================================================================
 # importa — braced record fields are reader-pack words
@@ -41,3 +38,6 @@ braced-fields
 import from "norma:text" public text as t
 
 print "braced-fields"
+
++++ text stdout
+braced-fields

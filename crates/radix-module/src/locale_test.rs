@@ -171,10 +171,16 @@ fn locale_pack_completeness_la_matches_generated_scaffold() {
         pack_key_set(installed.types.keys()),
     );
     assert_pack_canonicals_match("la", &scaffold, &installed);
+    let mut expected_diagnostics = pack_key_set(scaffold.diagnostics.keys());
+    expected_diagnostics.extend(
+        radix_runtime_contract::fault_codes::FAULT_CODES
+            .iter()
+            .map(|fault| fault.code.to_owned()),
+    );
     assert_pack_keys_match(
         "la",
         "diagnostic",
-        pack_key_set(scaffold.diagnostics.keys()),
+        expected_diagnostics,
         pack_key_set(installed.diagnostics.keys()),
     );
 }

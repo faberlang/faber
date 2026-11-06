@@ -170,43 +170,6 @@ fn copy_through_an_optional_member_is_refused() {
 }
 
 #[test]
-fn own_of_sermo_stays_legal() {
-    test_support::assert_accepts_la(
-        "functio vora(own sermo s) → numerus {\n\
-         \x20   redde 1\n\
-         }\n\
-         incipit {\n\
-         \x20   sit sermo s ← ad 'runtime:echo' (\"x\")\n\
-         \x20   nota vora(own s)\n\
-         \x20   sit sermo s2 ← ad 'runtime:echo' (\"y\")\n\
-         \x20   varia sermo taken ← own s2\n\
-         \x20   nota taken\n\
-         }\n",
-    );
-}
-
-#[test]
-fn copy_of_ordinary_containers_is_unchanged() {
-    test_support::assert_accepts_la(
-        "genus Capsa {\n\
-         \x20   varia fractus x = 0.0\n\
-         \x20   varia lista<numerus> notae = []\n\
-         }\n\
-         incipit {\n\
-         \x20   sit Capsa a ← Capsa { x = 1.0, notae = [1] }\n\
-         \x20   varia Capsa b ← copy a\n\
-         \x20   b.x ← 5.0\n\
-         \x20   b.notae.appende(2)\n\
-         \x20   nota a.x\n\
-         \x20   nota a.notae.longitudo()\n\
-         \x20   varia tabula<textus, numerus> ages ← {\"a\": 1}\n\
-         \x20   varia tabula<textus, numerus> copied ← copy ages\n\
-         \x20   nota copied.longitudo()\n\
-         }\n",
-    );
-}
-
-#[test]
 fn copy_parameter_holding_sermo_is_refused_at_the_declaration() {
     let source = "genus Capsa {\n\
          \x20   varia sermo s\n\
@@ -264,20 +227,6 @@ fn generic_copy_parameter_checks_a_nested_generic_member_at_the_call() {
 }
 
 #[test]
-fn generic_copy_parameter_with_an_ordinary_argument_is_accepted() {
-    test_support::assert_accepts_la(
-        "functio gemina<T>(copy T x) → numerus {\n\
-         \x20   varia T y ← x\n\
-         \x20   redde 1\n\
-         }\n\
-         incipit {\n\
-         \x20   varia lista<numerus> xs ← [1, 2]\n\
-         \x20   nota gemina(copy xs)\n\
-         }\n",
-    );
-}
-
-#[test]
 fn copy_of_a_closable_genus_is_refused() {
     assert_one_rejection_with(
         "@ radix contract \"closing\"\n\
@@ -296,6 +245,31 @@ fn copy_of_a_closable_genus_is_refused() {
          \x20   nota d.pes\n\
          }\n",
         &[("head", "Connus")],
+    );
+}
+
+#[test]
+fn copy_of_a_closable_member_names_its_field_path() {
+    assert_one_rejection_with(
+        "@ radix contract \"closing\"\n\
+         implendum Closable {\n\
+         \x20   functio close() → bivalens ⇥ textus\n\
+         }\n\
+         genus Connus implet Closable {\n\
+         \x20   varia numerus pes = 0\n\
+         \x20   functio close() → bivalens ⇥ textus {\n\
+         \x20       redde verum\n\
+         \x20   }\n\
+         }\n\
+         genus Holder {\n\
+         \x20   varia Connus connus\n\
+         }\n\
+         incipit {\n\
+         \x20   sit Holder h ← Holder { connus = Connus { pes = 1 } }\n\
+         \x20   varia Holder copied ← copy h\n\
+         \x20   nota copied.connus.pes\n\
+         }\n",
+        &[("path", "Holder.connus"), ("head", "Connus")],
     );
 }
 

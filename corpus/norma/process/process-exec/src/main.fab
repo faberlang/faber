@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-process-exec-ok
-
 +++ faber
 # Execute both process exec routes, capture's success and non-zero status
 # paths. The Go leaf tests pin captured bytes and exit-code records directly.
@@ -17,3 +14,6 @@ main {
     let void _ ← call 'processus:captura' (["printf", "proof-ok"]) ↦ void
     print "process-exec-ok"
 }
+
++++ text stdout
+process-exec-ok

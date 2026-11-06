@@ -47,6 +47,8 @@ pub mod package;
 pub mod postprocess;
 /// Embedded exempla term table and construction of explain registries.
 pub mod reference;
+/// Shared target spelling catalog and feature-derived rows used by `faber targets`.
+pub mod target_catalog;
 
 /// Stable code for product/package diagnostics constructed by [`package_diagnostic_error`].
 ///

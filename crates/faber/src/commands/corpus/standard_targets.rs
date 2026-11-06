@@ -132,6 +132,7 @@ fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
         run: Vec::new(),
         package_run: Vec::new(),
         product: false,
+        release: false,
         files: BTreeMap::new(),
         links: BTreeMap::new(),
         stdout_lines: BTreeMap::new(),
@@ -291,9 +292,8 @@ fn python_recipe() -> SuiteTarget {
         "interpreter=$(command -v python3) || {{ printf 'faber python target requires Python {minimum} or newer; found no python3 on PATH\\n' >&2; exit 1; }}; version=$(\"$interpreter\" -c 'import sys; print(\"%d.%d\" % (sys.version_info[0], sys.version_info[1]))') || exit $?; major=${{version%%.*}}; minor=${{version#*.}}; if [ \"$major\" -lt 3 ] || {{ [ \"$major\" -eq 3 ] && [ \"$minor\" -lt {minimum_minor} ]; }}; then printf 'faber python target requires Python {minimum} or newer; found %s\\n' \"$version\" >&2; exit 1; fi; exec \"$interpreter\" \"$@\"",
         minimum = faber_cli::package::python_version::MINIMUM_PYTHON_VERSION,
         minimum_minor = faber_cli::package::python_version::MINIMUM_PYTHON_VERSION
-            .split('.')
-            .nth(1)
-            .expect("minimum Python version has a minor version"),
+            .split_once('.')
+            .map_or("", |(_, minor)| minor),
     );
     recipe.run = vec![
         "sh".to_owned(),

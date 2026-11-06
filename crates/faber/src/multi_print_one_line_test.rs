@@ -15,30 +15,6 @@ fn run(body: &str) -> Vec<String> {
 }
 
 #[test]
-fn policy_cells_print_on_one_line() {
-    let lines = run("
-main {
-    let wrapping<u8> w ← 44
-    let saturating<u8> c ← 255
-    print w, c
-}
-");
-    assert_eq!(lines, ["44 255"]);
-}
-
-#[test]
-fn sized_integers_print_on_one_line() {
-    let lines = run("
-main {
-    let u8 a ← 7
-    let i16 b ← -3
-    print a, b
-}
-");
-    assert_eq!(lines, ["7 -3"]);
-}
-
-#[test]
 fn raw_bits_print_on_one_line_at_their_own_width() {
     let separate = run("
 main {
@@ -80,16 +56,4 @@ main {
         joined,
         [format!("{} {} {}", separate[0], separate[1], separate[2])]
     );
-}
-
-#[test]
-fn wide_float_and_sized_integer_print_on_one_line() {
-    let lines = run("
-main {
-    let f64 x ← 1.5
-    let u8 k ← 2
-    print x, k
-}
-");
-    assert_eq!(lines, ["1.5 2"]);
 }

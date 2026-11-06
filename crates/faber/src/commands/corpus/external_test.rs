@@ -1,7 +1,10 @@
 use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
 use crate::commands::corpus::fixture::Fixture;
-use crate::commands::corpus::{CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation};
+use crate::commands::corpus::{
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
+};
 use std::collections::BTreeMap;
+use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Output};
@@ -23,6 +26,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: Some("fragment".to_owned()),
             reason: None,
             expect: None,
@@ -49,6 +53,45 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+#[test]
+fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
+    let suite = tempfile::tempdir().expect("suite directory");
+    let cases = suite.path().join("cases");
+    fs::create_dir_all(&cases).expect("case directory");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\n",
+    )
+    .expect("suite manifest");
+    fs::write(
+        cases.join("test-only.fab"),
+        "+++ toml\ndiagnostics = [\"PKG001:test_only_source\"]\n+++ faber test\n\
+         test \"only test section\" { assert 1 ≡ 1 }\n",
+    )
+    .expect("single-file source");
+
+    let external = load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("external target case: {error}"));
+    let rust = load_suite(suite.path(), "rust")
+        .unwrap_or_else(|error| panic!("rust target case: {error}"));
+    for case in [&external.cases[0], &rust.cases[0]] {
+        assert!(case.target.rejects, "header oracle supplies the reject pin");
+        assert_eq!(case.target.reject_tokens, ["PKG001:test_only_source"]);
+    }
+
+    let refusal = exited(65, "error[PKG001:test_only_source] no program to check\n");
+    assert_eq!(
+        super::judge_api_emit_failure(&external.cases[0], "error[PKG001:test_only_source]"),
+        ("rejected", None),
+        "the external API judge honors the resolved header oracle"
+    );
+    assert_eq!(
+        judge_reject_tokens(&rust.cases[0], &refusal),
+        Some(("rejected", None)),
+        "the rust emit judge honors the same header oracle"
+    );
 }
 
 #[test]
@@ -869,4 +912,59 @@ fn external_case_runs_emitted_source_and_applies_stdout_normalization() {
         std::fs::read(workspace.join("case_0000/main.src")).expect("read staged source"),
         b"emit"
     );
+}
+
+/// A `release = true` recipe builds the optimized profile: its product build
+/// passes `--release` to `faber build`, and a recipe without it does not.
+#[test]
+fn release_recipe_passes_release_to_the_product_build() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for release in [false, true] {
+        let dir = tempfile::tempdir().expect("temporary external target");
+        let faber = dir.path().join("fake-faber");
+        let recorded = dir.path().join("build-args.txt");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '#!/bin/sh\\nprintf right\\\\n\\n' > program\nchmod +x program\nprintf '%s/program\\n' \"$PWD\"\n",
+            recorded.display()
+        );
+        std::fs::write(&faber, script).expect("write stand-in faber");
+        std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+            .expect("mark stand-in faber executable");
+        let mut built = case(Outcome::Pass, None);
+        built.target.diagnostic_contains = None;
+        built.dir = dir.path().to_path_buf();
+        built.input = dir.path().join("input.fab");
+        built.expect = Some(Expected {
+            exit: 0,
+            exit_nonzero: false,
+            stdout: None,
+            stderr: None,
+            stdout_contains: Some("right".to_owned()),
+            stderr_contains: None,
+            check_only: false,
+        });
+        let recipe: crate::commands::corpus::SuiteTarget = toml::from_str(&format!(
+            "emit = \"sample\"\nextension = \"src\"\nproduct = true\nrelease = {release}\nrun = [\"{{artifact}}\"]\n"
+        ))
+        .expect("release recipe parses");
+        let mut build_ms = 0.0;
+        let row = super::run_case(
+            &built,
+            0,
+            "custom",
+            "external",
+            &recipe,
+            &faber,
+            dir.path(),
+            &dir.path().join("workspace"),
+            std::time::Instant::now(),
+            &mut build_ms,
+        );
+        assert_eq!(row["status"], "pass", "{row}");
+        let args = std::fs::read_to_string(&recorded).expect("read recorded build args");
+        let args: Vec<&str> = args.lines().collect();
+        assert_eq!(args[..3], ["build", "-t", "sample"], "{args:?}");
+        assert_eq!(args.contains(&"--release"), release, "{args:?}");
+    }
 }

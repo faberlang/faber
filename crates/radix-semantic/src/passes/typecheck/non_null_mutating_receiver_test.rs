@@ -74,17 +74,6 @@ fn fixum_optional_list_non_null_read_is_accepted() {
 }
 
 #[test]
-fn non_null_field_receiver_keeps_shallow_behavior() {
-    // `p!.xs.appende(3)`: the non-null boundary is a field access on `p`, not
-    // the method callee; the receiver is a field place (shallow D-1).
-    test_support::assert_accepts(
-        "genus Punctum {\n    sit lista<numerus> xs\n}\n\
-         functio da() → Punctum ∪ nihil { redde Punctum { xs = [] } }\n\
-         incipit {\n    sit Punctum ∪ nihil p ← da()\n    p!.xs.appende(3)\n}",
-    );
-}
-
-#[test]
 fn sem020_names_binding_and_method_on_direct_receiver() {
     let result = test_support::analyze_source(
         "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",

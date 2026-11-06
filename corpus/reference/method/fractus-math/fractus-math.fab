@@ -9,21 +9,6 @@ syntax = "x.sqrt() | x.exp() | x.ln() | x.log10() | x.sin() | x.cos() | x.tan()"
 related = ["tensor", "fractus", "intrinseca"]
 locale = "en"
 
-+++ text stdout
-1.4142135
-1.4142135623730951
-NaN
--inf
-NaN
-3.0
-inf
-NaN
-inf
-2.7182817
-0.84147096
-1.0
-0.5463024898437905
-
 +++ faber
 # =============================================================================
 # fractus-math — Built-in math functions as methods on a scalar float
@@ -101,3 +86,18 @@ main {
     print cosine64(0.0)
     print tangent64(0.5)
 }
+
++++ text stdout
+1.4142135
+1.4142135623730951
+NaN
+-inf
+NaN
+3.0
+inf
+NaN
+inf
+2.7182817
+0.84147096
+1.0
+0.5463024898437905

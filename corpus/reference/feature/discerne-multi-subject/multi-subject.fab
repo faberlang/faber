@@ -9,15 +9,6 @@ syntax = "discerne <a> et <b> { casu <pattern> et <pattern> { ... } ceterum { ..
 related = ["discerne", "casu", "discretio", "ceterum"]
 locale = "en"
 
-+++ text stdout
-circle-square 1,2
-circle-first 1
-dot-second
-dot-second
-other
-left-right
-other
-
 +++ faber
 # A match over two scrutinees. The header is `match a and b`; every arm lists
 # one pattern per subject joined by `and`; the arms are tried in order and the
@@ -80,3 +71,12 @@ main {
     print pair(Left, Right)
     print pair(Right, Right)
 }
+
++++ text stdout
+circle-square 1,2
+circle-first 1
+dot-second
+dot-second
+other
+left-right
+other

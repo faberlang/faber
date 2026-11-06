@@ -91,14 +91,14 @@ fn optional_tabula_missing_key_returns_none() {
 }
 
 #[test]
-fn valor_tabula_missing_key_returns_nil() {
+fn value_tabula_missing_key_returns_nil() {
     let value = eval_missing_tabula_key_typed(Primitive::Valor, |_, element| element)
         .expect("tabula<textus, value> missing key must yield nihil, not a hard runner error");
     assert_eq!(value, Value::Nil);
 }
 
 /// Evaluate `value est lista<numerus, magnitudo 8>` (or `non est`) against one runner value.
-fn eval_bounded_lista_type_check(value: Value, positive: bool) -> Value {
+fn eval_bounded_list_type_check(value: Value, positive: bool) -> Value {
     let mut type_table = TypeTable::new();
     let numerus = type_table.primitive(Primitive::Numerus);
     let bool_ty = type_table.primitive(Primitive::Bivalens);
@@ -145,22 +145,22 @@ fn eval_bounded_lista_type_check(value: Value, positive: bool) -> Value {
 }
 
 #[test]
-fn a_boxed_list_is_a_bounded_lista() {
+fn a_boxed_list_is_a_bounded_list() {
     let list = Value::Array(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)])));
     assert_eq!(
-        eval_bounded_lista_type_check(list.clone(), true),
+        eval_bounded_list_type_check(list.clone(), true),
         Value::Bool(true)
     );
     assert_eq!(
-        eval_bounded_lista_type_check(list, false),
+        eval_bounded_list_type_check(list, false),
         Value::Bool(false)
     );
 }
 
 #[test]
-fn a_non_list_is_not_a_bounded_lista() {
+fn a_non_list_is_not_a_bounded_list() {
     assert_eq!(
-        eval_bounded_lista_type_check(Value::Int(1), true),
+        eval_bounded_list_type_check(Value::Int(1), true),
         Value::Bool(false)
     );
 }

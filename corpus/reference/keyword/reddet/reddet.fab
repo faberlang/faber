@@ -14,9 +14,6 @@ related = ["figendum", "tacebit", "fiet", "redde"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-9
-
 +++ faber
 # =============================================================================
 # reddet — Await-return
@@ -40,3 +37,6 @@ incipiet {
     figendum numerus v ← exterior()
     nota v
 }
+
++++ text stdout
+9

@@ -5,10 +5,10 @@ kind = "case"
 locale = "en"
 grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
-+++ json stdout
-{"total": 42, "items": [1, 2], "label": "café"}
-
 +++ faber
 main {
     print «{"label":"caf\\u00e9","items":[1,2],"total":42.0}»
 }
+
++++ json stdout
+{"total": 42, "items": [1, 2], "label": "café"}

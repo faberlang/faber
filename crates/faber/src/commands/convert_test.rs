@@ -926,6 +926,43 @@ fn convert_localizes() {
 }
 
 #[test]
+fn convert_en_to_la_refuses_inline_comments_without_overwriting_source() {
+    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
+    let path = dir.path().join("inline-comment.fab");
+    let source =
+        "+++\nlocale = \"en\"\n\n+++\nfn retained() → int {\n    return 1 # keep this comment\n}\n";
+    fs::write(&path, source).expect("write inline-comment fixture");
+
+    let output = run_convert(&[
+        "--from",
+        "en",
+        "--to",
+        "la",
+        "--write",
+        path.to_str().expect("utf8 path"),
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(65),
+        "convert must refuse: {stderr}"
+    );
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(
+        stderr.contains("CODEGEN001"),
+        "named refusal code: {stderr}"
+    );
+    assert!(
+        stderr.contains("inline_comment_not_preserved"),
+        "convert must name the comment-preservation refusal: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(path).expect("read unchanged source"),
+        source
+    );
+}
+
+#[test]
 fn convert_check_passes_on_braced_futura_exempla() {
     let path = exempla("reference/annotation/futura/futura-braced.fab");
     let mut child = Command::new(faber_binary())

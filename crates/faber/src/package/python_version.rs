@@ -24,7 +24,7 @@ fn parse_version(version: &str) -> Option<(u32, u32)> {
 }
 
 fn minimum_version() -> (u32, u32) {
-    parse_version(MINIMUM_PYTHON_VERSION).expect("minimum Python version is valid")
+    parse_version(MINIMUM_PYTHON_VERSION).unwrap_or((u32::MAX, u32::MAX))
 }
 
 /// Resolve `python3` from PATH, query its version once, and refuse an unsupported interpreter.

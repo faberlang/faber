@@ -1,7 +1,7 @@
-//! A-57: `HirAnnotationValue::Float` re-emits as a fractus literal.
+//! A-57: `HirAnnotationValue::Float` re-emits as a float literal.
 //!
 //! A whole-valued float spelled `7` re-parses as an integer literal and fails
-//! against a `fractus` contract field, so the arm must keep the decimal point
+//! against a `float` contract field, so the arm must keep the decimal point
 //! the way `format_float_literal` does.
 
 use crate::{FaberCodegen, KeywordSurface, TypeBindingKind};

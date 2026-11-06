@@ -256,7 +256,7 @@ incipit {
         poke(varia grid)
     }
 }",
-        "unproved_call_effect",
+        "write_not_own_coordinate",
     );
     // A user method with a built-in-looking name is not an intrinsic proof.
     rejected(

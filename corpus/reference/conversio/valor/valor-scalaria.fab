@@ -9,16 +9,6 @@ syntax = "<valor-expression> ↦ numerus | fractus | bivalens | textus | ascii |
 related = ["↦", "⊥", "instans", "textus"]
 locale = "en"
 
-+++ text stdout
-42
-3.5
-7.0
-true
-salve
-1979-05-27T07:32:00Z
-yes
-0
-
 +++ faber
 # =============================================================================
 # valor — Scalar valor ↦ T extraction via FromValor (variant match, fractus widen, textus|instans wire).
@@ -78,3 +68,13 @@ main {
     print token
     print recovered
 }
+
++++ text stdout
+42
+3.5
+7.0
+true
+salve
+1979-05-27T07:32:00Z
+yes
+0

@@ -8,10 +8,6 @@ syntax = "<expression>?(<args>) | <expression>?[<index>]"
 related = ["?(", "?[", "?."]
 locale = "en"
 
-+++ text stdout
-10
-7
-
 +++ faber
 # Optional chains capture the receiver before evaluating their operands.
 
@@ -35,3 +31,7 @@ main {
     }
     print f?(arg())
 }
+
++++ text stdout
+10
+7

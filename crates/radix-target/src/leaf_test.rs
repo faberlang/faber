@@ -92,21 +92,21 @@ fn supported_leaves_wasm_is_stdio_only() {
 }
 
 #[test]
-fn supported_leaves_clif_is_fs_stdio_process_and_clock() {
-    assert_eq!(
-        Target::MirClif.supported_leaves(),
-        &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock]
-    );
-    for leaf in [Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock] {
-        assert!(Target::MirClif.supports_leaf(leaf), "clif serves {leaf:?}");
-    }
-    for leaf in [
-        Leaf::Entropy,
+fn supported_leaves_clif_is_fs_stdio_process_clock_and_network() {
+    let served = [
+        Leaf::Fs,
+        Leaf::Stdio,
+        Leaf::Process,
+        Leaf::Clock,
         Leaf::Tcp,
         Leaf::Http,
         Leaf::Websocket,
-        Leaf::Machine,
-    ] {
+    ];
+    assert_eq!(Target::MirClif.supported_leaves(), &served);
+    for leaf in served {
+        assert!(Target::MirClif.supports_leaf(leaf), "clif serves {leaf:?}");
+    }
+    for leaf in [Leaf::Entropy, Leaf::Machine] {
         assert!(
             !Target::MirClif.supports_leaf(leaf),
             "clif must refuse {leaf:?}: no native port in the runtime archive"

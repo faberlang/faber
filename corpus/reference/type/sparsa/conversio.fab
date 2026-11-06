@@ -9,9 +9,6 @@ syntax = "tensor<T, F> ↦ sparse<T, F> | sparse<T, F> ↦ tensor<T, F>"
 related = ["sparsa", "tensor", "↦"]
 locale = "en"
 
-+++ text stdout
-2 4
-
 +++ faber
 # =============================================================================
 # sparsa — Same-shape tensor ↔ sparse representation conversio.
@@ -40,3 +37,6 @@ main {
     let tf32[2, 2] roundtrip ← sparse ↦ tensor<f32, [2, 2]>
     print sparse.count_nonzero(), roundtrip.length()
 }
+
++++ text stdout
+2 4

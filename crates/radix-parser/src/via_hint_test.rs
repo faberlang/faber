@@ -1,6 +1,6 @@
 //! D11.9 `via` convert-hint clause on a `↦` conversion.
 //!
-//! Contract: `conversio_expr ::= '↦' type via_clause? inline_default?` with
+//! Contract: `conversion_expr ::= '↦' type via_clause? inline_default?` with
 //! `via_clause ::= 'via' IDENTIFIER`. The clause binds tighter than the `⊥`
 //! default, chains left to right, and `via` stays an ordinary identifier
 //! everywhere the clause cannot start (it is contextual, never reserved).
@@ -18,15 +18,15 @@ fn initializer(result: &ParseResult, index: usize) -> &Expr {
     var.init.as_deref().expect("initializer")
 }
 
-fn conversio(expr: &Expr) -> &ConversioExpr {
-    let ExprKind::Conversio(conversio) = &expr.kind else {
+fn conversion(expr: &Expr) -> &ConversioExpr {
+    let ExprKind::Conversio(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    conversio
+    conversion
 }
 
-fn via_name(result: &ParseResult, conversio: &ConversioExpr) -> Option<String> {
-    conversio
+fn via_name(result: &ParseResult, conversion: &ConversioExpr) -> Option<String> {
+    conversion
         .via
         .as_ref()
         .map(|via| result.interner.resolve(via.name).to_owned())
@@ -36,17 +36,17 @@ fn via_name(result: &ParseResult, conversio: &ConversioExpr) -> Option<String> {
 fn via_clause_carries_its_hint_on_the_conversion() {
     for hint in ["Hex", "Bin", "Oct", "Be", "Le", "Bits", "Code"] {
         let result = parse_ok(&format!("sit _ n ← s ↦ u32 via {hint}"));
-        let conversio = conversio(initializer(&result, 0));
-        assert_eq!(via_name(&result, conversio).as_deref(), Some(hint));
-        assert!(conversio.recovery.is_none());
+        let conversion = conversion(initializer(&result, 0));
+        assert_eq!(via_name(&result, conversion).as_deref(), Some(hint));
+        assert!(conversion.recovery.is_none());
     }
 }
 
 #[test]
 fn conversion_without_via_has_no_hint() {
     let result = parse_ok("sit _ n ← s ↦ u32");
-    let conversio = conversio(initializer(&result, 0));
-    assert!(conversio.via.is_none());
+    let conversion = conversion(initializer(&result, 0));
+    assert!(conversion.via.is_none());
 }
 
 #[test]
@@ -121,20 +121,20 @@ fn via_binds_tighter_than_the_up_tack_default() {
     // `x ↦ u32 via Hex ⊥ 0` is `(x ↦ u32 via Hex) ⊥ 0`: one conversion whose
     // clause is finished before the default fills the recovery slot.
     let result = parse_ok(r#"sit _ n ← "ff" ↦ u32 via Hex ⊥ 0"#);
-    let conversio = conversio(initializer(&result, 0));
-    assert_eq!(via_name(&result, conversio).as_deref(), Some("Hex"));
-    let recovery = conversio.recovery.as_deref().expect("recovery expression");
+    let conversion = conversion(initializer(&result, 0));
+    assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
+    let recovery = conversion.recovery.as_deref().expect("recovery expression");
     assert!(matches!(recovery.kind, ExprKind::Literal(Literal::Int(0))));
 }
 
 #[test]
 fn chained_conversions_each_carry_their_own_via() {
     let result = parse_ok("sit _ x ← buf[0‥2] ↦ u16 via Le ↦ f16 via Bits ↦ f32");
-    let outer = conversio(initializer(&result, 0));
+    let outer = conversion(initializer(&result, 0));
     assert!(outer.via.is_none(), "the last hop has no clause");
-    let middle = conversio(&outer.expr);
+    let middle = conversion(&outer.expr);
     assert_eq!(via_name(&result, middle).as_deref(), Some("Bits"));
-    let inner = conversio(&middle.expr);
+    let inner = conversion(&middle.expr);
     assert_eq!(via_name(&result, inner).as_deref(), Some("Le"));
     assert!(matches!(inner.expr.kind, ExprKind::Index(_)));
 }
@@ -142,8 +142,8 @@ fn chained_conversions_each_carry_their_own_via() {
 #[test]
 fn via_after_a_type_argument_target_keeps_the_type_arguments() {
     let result = parse_ok("sit _ n ← b ↦ ascii<8> via Hex");
-    let conversio = conversio(initializer(&result, 0));
-    assert_eq!(via_name(&result, conversio).as_deref(), Some("Hex"));
+    let conversion = conversion(initializer(&result, 0));
+    assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
 }
 
 #[test]
@@ -163,8 +163,8 @@ fn a_statement_starting_with_via_after_a_conversion_is_a_new_statement() {
     // The clause is claimed only on the conversion's own line, so a following
     // line that begins with the identifier `via` does not join the conversion.
     let result = parse_ok("sit _ k ← s ↦ numerus\nsit _ via ← k\n");
-    let conversio = conversio(initializer(&result, 0));
-    assert!(conversio.via.is_none());
+    let conversion = conversion(initializer(&result, 0));
+    assert!(conversion.via.is_none());
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
 }
@@ -172,8 +172,8 @@ fn a_statement_starting_with_via_after_a_conversion_is_a_new_statement() {
 #[test]
 fn a_via_call_after_a_conversion_line_is_a_new_statement() {
     let result = parse_ok("sit _ k ← s ↦ numerus\nvia(k)\n");
-    let conversio = conversio(initializer(&result, 0));
-    assert!(conversio.via.is_none());
+    let conversion = conversion(initializer(&result, 0));
+    assert!(conversion.via.is_none());
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
 }
@@ -194,8 +194,8 @@ fn a_second_via_clause_is_not_part_of_the_conversion() {
     // is left over as ordinary identifier statements (semantic analysis then
     // reports the unknown names).
     let result = parse_ok("sit _ n ← s ↦ u32 via Hex via Bin");
-    let conversio = conversio(initializer(&result, 0));
-    assert_eq!(via_name(&result, conversio).as_deref(), Some("Hex"));
+    let conversion = conversion(initializer(&result, 0));
+    assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 3);
 }
@@ -246,9 +246,9 @@ fn a_translated_pack_chooses_its_own_clause_word() {
         &pack,
     ));
     assert!(result.success(), "errors: {:?}", result.errors);
-    let conversio = conversio(initializer(&result, 0));
-    assert_eq!(via_name(&result, conversio).as_deref(), Some("Hex"));
-    assert!(conversio.recovery.is_some());
+    let conversion = conversion(initializer(&result, 0));
+    assert_eq!(via_name(&result, conversion).as_deref(), Some("Hex"));
+    assert!(conversion.recovery.is_some());
 }
 
 #[test]
@@ -258,9 +258,9 @@ fn a_translated_pack_does_not_claim_the_latin_spelling() {
     // over as ordinary identifier statements.
     let pack = ArabicClausePack;
     let result = parse(lex_with_locale_pack("ليكن _ n ← s ↦ u32 via Hex", &pack));
-    let conversio = conversio(initializer(&result, 0));
+    let conversion = conversion(initializer(&result, 0));
     assert!(
-        conversio.via.is_none(),
+        conversion.via.is_none(),
         "Latin via is not the clause word here"
     );
 }

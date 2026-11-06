@@ -51,8 +51,8 @@ const LOAD_FN: &str = "fn load(string path) → tf32[_, _] {
 fn pin_store_opaque_axes_pin_to_named_sizes_green() {
     accepts(&format!(
         "{LOAD_FN}main {{
-    const size H ← 2
-    const size W ← 3
+    let size H ← 2
+    let size W ← 3
     let tf32[H, W] elev ← load(\"x\")
     print elev.shape().get(0)
     print elev.shape().get(1)

@@ -5,8 +5,8 @@
 
 use crate::test_support::{
     ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_issue,
-    assert_parse_error_matches, has_arg, parse_ok, parse_program, span_for, symbol_name,
-    test_span_between,
+    assert_parse_error_matches, has_arg, parse_ok, parse_program, parse_program_la, span_for,
+    symbol_name, test_span_between,
 };
 use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
@@ -615,7 +615,7 @@ incipit argumenta args {}
 }
 
 #[test]
-fn omitted_optio_type_is_left_for_textus_defaulting() {
+fn omitted_optio_type_is_left_for_string_defaulting() {
     let result = parse_ok(
         r#"
 @ optio output longum "output" descriptio "Output path"
@@ -1846,7 +1846,7 @@ fn parses_sit_deferred_binding_without_initializer() {
 
 #[test]
 fn parses_fixum_deferred_binding_without_initializer() {
-    // TARGET: typed deferred immutable — `fixum numerus x` with no initializer.
+    // TARGET: typed deferred immutable — `fixum number x` with no initializer.
     let result = parse_ok(
         r"
 sit numerus pending
@@ -2068,7 +2068,7 @@ functio main() → numerus {
     };
     assert!(matches!(init.kind, ExprKind::Verte(_)));
 
-    // Bare { } is now a JSON valor literal (Goal Stage 2 of inline-json-valor).
+    // Bare { } is now a JSON value literal (Goal Stage 2 of inline-json-value).
     // The anonymous Faber record { key = expr } is retired.
     let StmtKind::Var(raw_object) = &body.statements[1].kind else {
         panic!("expected raw object binding");
@@ -2143,9 +2143,9 @@ functio facere(vector<f32, magnitudo 3> lanes) → Gen<3> {
 
 #[test]
 fn parses_list_hole_bracket_constructor() {
-    // `lista<_>[1, 2]` is a stated bracket constructor: the collection head
+    // `list<_>[1, 2]` is a stated bracket constructor: the collection head
     // claims the `[ … ]` element list and the array becomes the `verte`
-    // target, instead of `lista` falling back to an identifier and `<` to a
+    // target, instead of `list` falling back to an identifier and `<` to a
     // comparison.
     let result = parse_ok(
         r"
@@ -3563,7 +3563,7 @@ incipit {
 }
 
 #[test]
-fn parses_block_si_when_condition_ends_with_star_textus_literal() {
+fn parses_block_si_when_condition_ends_with_star_string_literal() {
     let result = parse_ok(
         r#"
 functio f(textus segmentum) → vacuum {
@@ -5000,7 +5000,7 @@ fn parses_variandum_await_binding() {
 }
 
 #[test]
-fn parses_await_directed_fixum_binding() {
+fn parses_await_directed_let_binding() {
     let result = parse_ok("functio f() fiet → vacuum { sit numerus x ↢ fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -5134,7 +5134,7 @@ fn parses_posture_in_implendum_method_signature() {
 // destructuring, awaited) are asserted in the semantic cluster.
 
 #[test]
-fn conversio_assign_typed_fixum_and_varia_initializers_parse() {
+fn conversion_assign_typed_fixum_and_varia_initializers_parse() {
     let result = parse_ok("sit numerus n ↤ \"42\"\nvaria numerus count ↤ raw ⊥ 0");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
@@ -5161,7 +5161,7 @@ fn conversio_assign_typed_fixum_and_varia_initializers_parse() {
 // issue flows through the compile pipeline.
 
 #[test]
-fn conversio_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue() {
+fn conversion_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue() {
     // `fixum _` has no written type → no concrete conversion target.
     assert_parse_error_issue(
         "incipit {\n  sit _ answer ↤ \"42\"\n}",
@@ -5170,7 +5170,7 @@ fn conversio_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue()
 }
 
 #[test]
-fn conversio_assign_sit_initializer_rejects_with_concrete_type_issue() {
+fn conversion_assign_sit_initializer_rejects_with_concrete_type_issue() {
     // `sit` is an inferred binding (≡ `fixum _`) → no concrete target.
     assert_parse_error_issue(
         "incipit {\n  sit _ answer ↤ \"42\"\n}",
@@ -5179,7 +5179,7 @@ fn conversio_assign_sit_initializer_rejects_with_concrete_type_issue() {
 }
 
 #[test]
-fn conversio_assign_untyped_destructuring_initializer_rejects_with_concrete_type_issue() {
+fn conversion_assign_untyped_destructuring_initializer_rejects_with_concrete_type_issue() {
     // Untyped destructuring patterns have no concrete conversion target.
     assert_parse_error_issue(
         "incipit {\n  fixum { field } ↤ \"x\"\n}",
@@ -5188,7 +5188,7 @@ fn conversio_assign_untyped_destructuring_initializer_rejects_with_concrete_type
 }
 
 #[test]
-fn conversio_assign_awaited_binding_initializer_rejects_with_await_issue() {
+fn conversion_assign_awaited_binding_initializer_rejects_with_await_issue() {
     // `figendum`/`variandum` retain `←` (goal decision 6): implicit
     // conversion plus await ordering needs a separate language decision.
     for source in [
@@ -5671,6 +5671,7 @@ impl KeywordPack for EnSizePack {
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "mut" => Some("varia"),
+            "ref" => Some("de"),
             _ => None,
         }
     }
@@ -5681,12 +5682,48 @@ impl KeywordPack for EnSizePack {
 }
 
 #[test]
-fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
-    for source in ["{ const size H ← 3 }", "{ fixum magnitudo H ← 3 }"] {
-        let result = if source.contains(" size ") {
+fn let_size_declaration_parses_and_const_runtime_forms_are_rejected() {
+    for (source, keyword, parse_latin) in [
+        ("{ const size H ← 3 }", "const", false),
+        ("{ fixum magnitudo H ← 3 }", "fixum", true),
+        ("{ const size H ↢ future }", "const", false),
+    ] {
+        let result = if parse_latin {
+            parse_program_la(source)
+        } else {
+            parse(lex_with_locale_pack(source, &EnSizePack))
+        };
+        let retired = result.errors.iter().find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "runtime_const_retired")
+        });
+        let retired = retired.unwrap_or_else(|| {
+            panic!(
+                "expected runtime_const_retired for {source}: {:?}",
+                result.errors
+            )
+        });
+        assert!(
+            retired
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == keyword)
+        );
+        assert!(
+            retired
+                .args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == "H")
+        );
+    }
+
+    for source in ["{ let size N ← n }", "{ sit magnitudo N ← n }"] {
+        let result = if source.contains(" let ") {
             parse(lex_with_locale_pack(source, &EnSizePack))
         } else {
-            parse_ok(source)
+            parse_program_la(source)
         };
         assert!(result.success(), "{source}: {:?}", result.errors);
         let program = result.program.as_ref().expect("program");
@@ -5694,15 +5731,17 @@ fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
             panic!("expected block");
         };
         let StmtKind::SizeDecl(decl) = &body.statements[0].kind else {
-            panic!("expected size declaration");
+            panic!("expected size declaration: {:?}", body.statements[0].kind);
         };
-        assert_eq!(symbol_name(&result, decl.name.name), "H");
+        assert_eq!(symbol_name(&result, decl.name.name), "N");
         assert!(!decl.is_static);
     }
 
     for (source, issue) in [
         ("{ size H ← 3 }", "size_requires_const"),
         ("{ mut size H ← 3 }", "size_is_write_once"),
+        ("{ let size N = 64 }", "size_static_requires_const"),
+        ("{ ref size N ← n }", "size_witness_requires_let"),
     ] {
         let result = parse(lex_with_locale_pack(source, &EnSizePack));
         assert!(
@@ -5722,6 +5761,27 @@ fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
             );
         }
     }
+
+    // Deferred `let size` is not a witness and is rejected by name before a
+    // following tensor declaration can use it as a dimension.
+    let deferred = parse(lex_with_locale_pack(
+        "{ let size N\n let tf32[N] value ← tf32[N] {} }",
+        &EnSizePack,
+    ));
+    assert!(
+        deferred.errors.iter().any(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "size_witness_requires_initializer")
+                && error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "N")
+        }),
+        "deferred size witness: {:?}",
+        deferred.errors
+    );
 
     let static_result = parse(lex_with_locale_pack("{ const size N = 3 }", &EnSizePack));
     assert!(

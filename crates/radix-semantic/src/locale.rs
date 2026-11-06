@@ -2847,6 +2847,11 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
     all_diagnostic_specs()
         .into_iter()
         .map(|spec| spec.code.to_string())
+        .chain(
+            radix_runtime_contract::fault_codes::FAULT_CODES
+                .iter()
+                .map(|fault| fault.code.to_string()),
+        )
         .collect()
 }
 

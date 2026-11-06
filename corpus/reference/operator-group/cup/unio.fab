@@ -9,12 +9,6 @@ syntax = "typus <name> = <type> ∪ <type>"
 related = ["typus", "discerne", "discretio"]
 locale = "en"
 
-+++ text stdout
-42
-salve
-n: 7
-t: faber
-
 +++ faber
 # =============================================================================
 # ∪ — Inline value unions and discerne on discretio variants.
@@ -79,3 +73,9 @@ main {
     print describe(variant Numerus { v = 7 } ∷ Forma)
     print describe(variant Textus { v = "faber" } ∷ Forma)
 }
+
++++ text stdout
+42
+salve
+n: 7
+t: faber

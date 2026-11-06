@@ -10,9 +10,6 @@ syntax = "tensor<T, Figura> | tensor<T, []>"
 related = ["tensor", "lista"]
 locale = "en"
 
-+++ text stdout
-1
-
 +++ faber
 # =============================================================================
 # tensor — tensor<T, Figura> declaration shell with rank-0 vacua.
@@ -48,3 +45,6 @@ main {
     let tensor<f32, []> roundtrip ← identity(empty)
     print roundtrip.length()
 }
+
++++ text stdout
+1

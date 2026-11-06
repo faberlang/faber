@@ -2,6 +2,6 @@ class Aliud {
     mut string nuntius
 }
 
-fn probe(Aliud ∪ string v) → bool {
+fn probe(string ∪ Aliud v) → bool {
     return v is int
 }

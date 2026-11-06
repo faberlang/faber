@@ -48,7 +48,7 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, Type, i64s_from_literal_in
 /// Storage family that elementwise operations must preserve, independently of length bounds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ElementwiseCollectionKind {
-    /// Unbounded, capacity-bounded, or ranged lista storage.
+    /// Unbounded, capacity-bounded, or ranged list storage.
     Array,
     /// Unbounded or capacity-bounded FIFO storage.
     Queue,
@@ -627,7 +627,9 @@ impl Validator<'_, '_> {
                             self.error(span, "filum group key operand count overflows usize");
                             return;
                         };
-                        if rank == 0
+                        let flat_nested =
+                            op.form == MirFilumForm::Nested && rank == 0 && op.group.is_none();
+                        if (!flat_nested && rank == 0)
                             || ![
                                 1 + rank + term_operands + group_operands,
                                 2 + rank + term_operands + group_operands,
@@ -1133,7 +1135,7 @@ impl Validator<'_, '_> {
     /// Check sermo arities, nominal receivers, and represented storage/result constraints.
     ///
     /// Handle-taking operations must receive the corresponding conversation/view struct; finish
-    /// accepts either view. Resource-id lookup also requires a textus kind operand. Storage release
+    /// accepts either view. Resource-id lookup also requires a text kind operand. Storage release
     /// requires a temporary or an unprojected place and a `vacuum` result. Drain additionally
     /// requires a cursor/async-cursor receiver and an array result whose element can receive cursor
     /// elements. Receive accepts either `Option` or `Union` without proving its frame members.
@@ -2425,7 +2427,7 @@ impl Validator<'_, '_> {
                 let arg_ty = match self.type_kind(receiver_ty) {
                     Type::Primitive(Primitive::Numerus | Primitive::Fractus)
                     | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _) => receiver_ty,
-                    // Tensors returned above; a lista receiver clamps by its
+                    // Tensors returned above; a list receiver clamps by its
                     // element type.
                     Type::Array(element)
                     | Type::BoundedArray { element, .. }
@@ -2584,8 +2586,8 @@ impl Validator<'_, '_> {
                         "tensor shape receiver is not tensor, matrix or sparsa",
                     );
                 }
-                // Do not require an unbounded lista: a result can carry static rank in its
-                // bounds. This check establishes only the lista category, not the element
+                // Do not require an unbounded list: a result can carry static rank in its
+                // bounds. This check establishes only the list category, not the element
                 // type or agreement between its length and the receiver's rank.
                 if !matches!(
                     self.type_kind(call.return_ty),
@@ -2860,12 +2862,13 @@ impl Validator<'_, '_> {
                 };
                 // The coordinate read admits a `matrix<T, [R, C]>` receiver on
                 // the same element/result contract as a tensor.
-                let element = match self.type_kind(receiver_ty) {
-                    Type::Tensor(element, _) | Type::Matrix(element, _) => *element,
-                    _ => {
-                        self.error(span, "tensor get receiver is not tensor");
-                        return;
-                    }
+                // Coordinate reads and writes may be routed through an access-marker or alias
+                // wrapper (for example, a mutable tensor alias). Peel those transparent wrappers
+                // before classifying the receiver; MIR lowering already guarantees that a write
+                // came from a semantically writable place.
+                let Some(element) = self.tensor_or_matrix_element_type(receiver_ty) else {
+                    self.error(span, "tensor get receiver is not tensor");
+                    return;
                 };
                 let result_ok = match self.type_kind(call.return_ty) {
                     Type::Option(inner) => self.context.types.equals(*inner, element),
@@ -2961,7 +2964,7 @@ impl Validator<'_, '_> {
                     .get(1)
                     .and_then(|arg| self.validate_operand(scope, arg, span))
                 {
-                    // IDs must be tensor storage with u32 elements, not an integer lista.
+                    // IDs must be tensor storage with u32 elements, not an integer list.
                     // A dynamic extent can still have a known rank; compare rank whenever
                     // the shape representation supplies it.
                     let is_u32_ids = matches!(
@@ -3378,28 +3381,52 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Append `message` at `span` unless the top-level semantic type is exactly `Tensor`.
+    /// Append `message` unless the semantic type, after transparent alias/access-marker wrappers,
+    /// is exactly `Tensor`.
     ///
-    /// Does not unwrap aliases or validate elements, extents, or layout; the type ID must address
-    /// the context's arena. Failure records a diagnostic without stopping the caller.
+    /// Does not validate elements, extents, or layout; the type ID must address the context's
+    /// arena. Failure records a diagnostic without stopping the caller.
     pub(crate) fn require_tensor_type(&mut self, ty: MirType, span: Span, message: &'static str) {
-        if !matches!(self.type_kind(ty), Type::Tensor(_, _)) {
+        if self.tensor_leaf_kind(ty) != Some(false) {
             self.error(span, message);
         }
     }
 
-    /// Append `message` unless the semantic type is a tensor or matrix.
-    ///
-    /// Coordinate reads/writes admit both categories. This tests only the outer type constructor,
-    /// not index rank, element compatibility, or layout, and does not unwrap aliases.
+    /// Append `message` unless the semantic type is a tensor or matrix after peeling transparent
+    /// alias/access-marker wrappers.
     pub(crate) fn require_tensor_or_matrix_type(
         &mut self,
         ty: MirType,
         span: Span,
         message: &'static str,
     ) {
-        if !matches!(self.type_kind(ty), Type::Tensor(_, _) | Type::Matrix(_, _)) {
+        if self.tensor_leaf_kind(ty).is_none() {
             self.error(span, message);
+        }
+    }
+
+    /// Return the element type of a tensor or matrix after peeling aliases and access markers.
+    fn tensor_or_matrix_element_type(&self, ty: MirType) -> Option<radix_types::TypeId> {
+        let mut ty = ty.semantic_id();
+        loop {
+            match self.context.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Tensor(element, _) | Type::Matrix(element, _) => return Some(*element),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether `ty` transparently wraps a tensor or matrix.
+    fn tensor_leaf_kind(&self, ty: MirType) -> Option<bool> {
+        let mut ty = ty.semantic_id();
+        loop {
+            match self.context.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Tensor(_, _) => return Some(false),
+                Type::Matrix(_, _) => return Some(true),
+                _ => return None,
+            }
         }
     }
 
@@ -4162,7 +4189,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Reject an eligible, recovery-free lista-to-tensor conversion on the generic runtime route.
+    /// Reject an eligible, recovery-free list-to-tensor conversion on the generic runtime route.
     ///
     /// Eligibility comes from `validate_lista_to_tensor_source`, using the actual source operand
     /// type and declared target type in the context's arena. Eligible calls must use the
@@ -4206,7 +4233,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Classify top-level lista, queue, or stack types, ignoring capacity/range refinements.
+    /// Classify top-level list, queue, or stack types, ignoring capacity/range refinements.
     ///
     /// `None` excludes sets, tensors, and all other types. Unlike `collection_element_ty`, this
     /// narrower classification identifies only storage families supported by elementwise calls.
@@ -4224,9 +4251,9 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Return a semantic-only element type for lista, queue, stack, or set storage.
+    /// Return a semantic-only element type for list, queue, stack, or set storage.
     ///
-    /// Bounded/ranged lista and bounded queue/stack forms share their unbounded family's element
+    /// Bounded/ranged list and bounded queue/stack forms share their unbounded family's element
     /// rule. `None` means another outer type, including tensors and maps, not failed inference.
     /// Layout IDs and length refinements are not propagated; aliases are not unwrapped.
     pub(crate) fn collection_element_ty(&self, collection_ty: MirType) -> Option<MirType> {

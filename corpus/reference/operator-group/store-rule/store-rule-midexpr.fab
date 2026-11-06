@@ -9,12 +9,6 @@ syntax = "(a + b) / 2 | (tensor + scalar) / scalar"
 related = ["tensor", "lift-arith", "arithmetic-elementwise"]
 locale = "en"
 
-+++ text stdout
-[150, 15]
-[150, 15]
-[150, 55]
-[[150, 55]]
-
 +++ faber
 # =============================================================================
 # store rule — Q-X3 (operator ruling 2026-10-15, need): `(a + b) / 2`
@@ -42,3 +36,9 @@ main {
     let matrix<u16, [1, 2]> mc ← (ma + 100) / 2
     print mc
 }
+
++++ text stdout
+[150, 15]
+[150, 15]
+[150, 55]
+[[150, 55]]

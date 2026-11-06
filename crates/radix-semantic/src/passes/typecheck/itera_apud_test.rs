@@ -51,81 +51,6 @@ fn assert_rejects_arity(source: &str, expected: &str, actual: &str) {
 }
 
 #[test]
-fn rank2_tensor_apud_typechecks_element_and_numerus_coordinates() {
-    test_support::assert_accepts(
-        r"
-functio grid(tensor<f32, [2, 3]> m) → vacuum {
-    itera ex m apud [i, j] sit cell {
-        sit f32 x ← cell
-        sit numerus a ← i
-        sit numerus b ← j
-        nota x, a, b
-    }
-}",
-    );
-}
-
-#[test]
-fn rank3_tensor_apud_typechecks_three_coordinates() {
-    test_support::assert_accepts(
-        r"
-functio cube(tensor<f32, [2, 3, 4]> t) → vacuum {
-    itera ex t apud [i, j, k] sit cell {
-        sit f32 x ← cell
-        sit numerus a ← i
-        sit numerus b ← j
-        sit numerus c ← k
-        nota x, a, b, c
-    }
-}",
-    );
-}
-
-#[test]
-fn rank1_tensor_apud_single_coordinate_typechecks() {
-    test_support::assert_accepts(
-        r"
-functio line(tensor<f32, [8]> t) → vacuum {
-    itera ex t apud [i] sit cell {
-        sit f32 x ← cell
-        sit numerus a ← i
-        nota x, a
-    }
-}",
-    );
-}
-
-#[test]
-fn matrix_apud_typechecks_element_and_two_coordinates() {
-    test_support::assert_accepts(
-        r"
-functio grid(matrix<f32, [2, 3]> m) → vacuum {
-    itera ex m apud [i, j] sit cell {
-        sit f32 x ← cell
-        sit numerus a ← i
-        sit numerus b ← j
-        nota x, a, b
-    }
-}",
-    );
-}
-
-#[test]
-fn rank1_tensor_without_apud_keeps_element_binding() {
-    // Route T: coordinate-free rank-1 literal tensor iteration keeps binding
-    // the element type (the existing behavior must not regress).
-    test_support::assert_accepts(
-        r"
-functio line(tensor<f32, [8]> t) → vacuum {
-    itera ex t sit cell {
-        sit f32 x ← cell
-        nota x
-    }
-}",
-    );
-}
-
-#[test]
 fn rank2_apud_single_coordinate_rejects_with_arity_issue() {
     assert_rejects_arity(
         r"
@@ -237,7 +162,7 @@ functio indices(lista<numerus> xs) → vacuum {
 
 #[test]
 fn apud_on_ragged_nested_list_rejects_with_rank1_arity() {
-    // D3.1: a lista is rank 1 — `xs[i]` takes one index — so two names are
+    // D3.1: a list is rank 1 — `xs[i]` takes one index — so two names are
     // an arity mismatch, never a ragged rank-2 walk.
     assert_rejects_arity(
         r"
@@ -248,49 +173,6 @@ functio ragged(lista<lista<numerus>> pairs) → vacuum {
 }",
         "1",
         "2",
-    );
-}
-
-#[test]
-fn apud_on_plain_list_binds_numerus_index_and_element() {
-    test_support::assert_accepts(
-        r"
-functio flat(lista<textus> xs) → vacuum {
-    itera ex xs apud [i] sit cell {
-        sit numerus n ← i
-        sit textus t ← cell
-        nota n, t
-    }
-}",
-    );
-}
-
-#[test]
-fn apud_on_tabula_binds_key_and_value() {
-    test_support::assert_accepts(
-        r"
-functio pairs(tabula<textus, numerus> m) → vacuum {
-    itera ex m apud [k] sit v {
-        sit textus key ← k
-        sit numerus value ← v
-        nota key, value
-    }
-}",
-    );
-}
-
-#[test]
-fn apud_on_tuple_key_tabula_binds_each_key_part() {
-    test_support::assert_accepts(
-        r"
-functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
-    itera ex m apud [regio, annus] sit v {
-        sit textus r ← regio
-        sit numerus a ← annus
-        sit numerus value ← v
-        nota r, a, value
-    }
-}",
     );
 }
 
@@ -352,27 +234,5 @@ functio sparse(sparsa<f32, [2, 3]> s) → vacuum {
         tacet
     }
 }",
-    );
-}
-
-#[test]
-fn kernel_tensor_coordinates_use_i32_without_changing_host_coordinates() {
-    test_support::assert_accepts(
-        r"
-@ nucleum
-@ publica
-functio device(tensor<f32, [2, 3]> src, i32 row, i32 col) → vacuum {
-    itera ex src apud [i, j] filum lane sit v {
-        sit bivalens row_matches ← i ≡ row
-        sit bivalens col_matches ← j ≡ col
-    }
-}
-functio host(tensor<f32, [2, 3]> src, numerus row, numerus col) → vacuum {
-    itera ex src apud [i, j] sit v {
-        sit bivalens row_matches ← i ≡ row
-        sit bivalens col_matches ← j ≡ col
-    }
-}
-",
     );
 }

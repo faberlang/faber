@@ -5,23 +5,18 @@ category = "library"
 canonical = true
 summary = "Fragment stage body that reads the predefined `uv` stage name (SS-U1)."
 locale = "la"
-+++ faber
 
++++ faber
 # Fragment stage body reading the predefined stage-scoped `uv` name (vec2<f32>).
 # The `uv` varying is declared through the generic `varying` contract role.
 
 @ shader_contract "varying"
-functio varying_matches(
-    textus source_name, numerus location, numerus format_code,
-    numerus interpolation_code, numerus role_code
-) → bivalens {
+functio varying_matches(textus source_name, numerus location, numerus format_code, numerus interpolation_code, numerus role_code) → bivalens {
     redde verum
 }
 
 @ shader_contract "fragment_output"
-functio fragment_output_matches(
-    numerus location, numerus format_code, numerus role_code
-) → bivalens {
+functio fragment_output_matches(numerus location, numerus format_code, numerus role_code) → bivalens {
     redde verum
 }
 

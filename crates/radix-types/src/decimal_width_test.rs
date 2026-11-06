@@ -5,7 +5,7 @@ use crate::numeric_width::decimal_text_to_scaled;
 use crate::{NumericWidth, Primitive, WidthError};
 
 #[test]
-fn d_markers_parse_on_numerus_only() {
+fn d_markers_parse_on_integer_only() {
     // `d32` was removed (D11.7): a dedicated error, never a width.
     assert_eq!(
         NumericWidth::from_marker("d32", Primitive::Numerus),
@@ -15,7 +15,7 @@ fn d_markers_parse_on_numerus_only() {
         NumericWidth::from_marker("d64", Primitive::Numerus),
         Ok(NumericWidth::D64)
     );
-    // d-markers reject on fractus (the mirror of FloatOnNumerus).
+    // d-markers reject on float (the mirror of FloatOnNumerus).
     assert_eq!(
         NumericWidth::from_marker("d32", Primitive::Fractus),
         Err(WidthError::UnrecognizedMarker)
@@ -24,7 +24,7 @@ fn d_markers_parse_on_numerus_only() {
         NumericWidth::from_marker("d64", Primitive::Fractus),
         Err(WidthError::UnrecognizedMarker)
     );
-    // f-markers still reject on numerus (surgical relaxation only).
+    // f-markers still reject on integer (surgical relaxation only).
     assert_eq!(
         NumericWidth::from_marker("f32", Primitive::Numerus),
         Err(WidthError::FloatOnNumerus)
@@ -37,7 +37,7 @@ fn decimal_lattice_has_one_width() {
         NumericWidth::D64,
         NumericWidth::D64
     ));
-    // decimals never cross into the integer or fractus lattices
+    // decimals never cross into the integer or float lattices
     for other in [
         NumericWidth::I64,
         NumericWidth::U64,

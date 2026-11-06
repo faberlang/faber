@@ -207,7 +207,11 @@ fn block_of(tail: HirExpression) -> HirBlock {
     HirBlock::simple(Vec::new(), Some(Box::new(tail)), Span::default())
 }
 
-fn si_of(ty: TypeId, then_tail: HirExpression, else_tail: HirExpression) -> HirExpression {
+fn conditional_expression(
+    ty: TypeId,
+    then_tail: HirExpression,
+    else_tail: HirExpression,
+) -> HirExpression {
     typed(
         1,
         ty,
@@ -228,23 +232,27 @@ fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
 
     // Either tail being decimal arithmetic is enough.
     assert!(yields_exact_decimal_tail(
-        &si_of(d64, mul(10, d64), path(11, d64)),
+        &conditional_expression(d64, mul(10, d64), path(11, d64)),
         &types
     ));
     assert!(yields_exact_decimal_tail(
-        &si_of(d64, path(11, d64), mul(10, d64)),
+        &conditional_expression(d64, path(11, d64), mul(10, d64)),
         &types
     ));
     // Stored leaves in every tail stay stored.
     assert!(!yields_exact_decimal_tail(
-        &si_of(d64, path(10, d64), path(11, d64)),
+        &conditional_expression(d64, path(10, d64), path(11, d64)),
         &types
     ));
     // Nested branching tails are followed.
     let nested = typed(
         2,
         d64,
-        HirExpressionKind::Block(block_of(si_of(d64, mul(10, d64), path(11, d64)))),
+        HirExpressionKind::Block(block_of(conditional_expression(
+            d64,
+            mul(10, d64),
+            path(11, d64),
+        ))),
     );
     assert!(yields_exact_decimal_tail(&nested, &types));
     // A `discerne` arm body counts.
@@ -279,7 +287,7 @@ fn branching_construct_of_other_type_or_plain_arithmetic_is_not_a_decimal_tail()
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     // Not itself decimal-typed.
     assert!(!yields_exact_decimal_tail(
-        &si_of(i64, mul(10, d64), path(11, d64)),
+        &conditional_expression(i64, mul(10, d64), path(11, d64)),
         &types
     ));
     // Plain decimal arithmetic is not a branching construct.

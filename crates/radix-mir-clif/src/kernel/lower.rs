@@ -1891,7 +1891,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirIntrinsic::Convert(conversion) => {
                 self.lower_convert(destination, conversion, &call.args)
             }
-            MirIntrinsic::FilumReduce(op) => self.lower_filum_reduce(destination, op, &call.args),
+            MirIntrinsic::FilumReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
             _ => Err("kernel body runtime call".to_owned()),
         }
     }
@@ -1994,7 +1994,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// (`filum_grid.rs`), including its fixed 1,024-element partial order for float sums/products.
     /// The term function is a compiled internal helper called with captures, then per-axis
     /// coordinates, then the element.
-    fn lower_filum_reduce(
+    fn lower_thread_reduce(
         &mut self,
         destination: Option<&MirPlace>,
         op: &radix_mir::MirFilumReduceOp,

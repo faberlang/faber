@@ -9,13 +9,6 @@ syntax = "b8 ∪ none x | list<b8> ∪ none xs | list<list<b8>> rows"
 related = ["bits", "bits-display", "optionalis"]
 locale = "en"
 
-+++ text stdout
-0xff
-none
-[0xde, 0xad]
-none
-[[0x01], [0x02, 0xff]]
-
 +++ faber
 # =============================================================================
 # bits — Display of optional and nested bits values
@@ -62,3 +55,10 @@ main {
     let list<list<b8>> rows ← [[1], [2, 255]]
     print rows
 }
+
++++ text stdout
+0xff
+none
+[0xde, 0xad]
+none
+[[0x01], [0x02, 0xff]]

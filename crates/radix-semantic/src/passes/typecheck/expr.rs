@@ -222,7 +222,7 @@ fn itera_apud_coordinates(
             };
         }
     };
-    // Coordinate-free value iteration over a lista or tabula stays legal.
+    // Coordinate-free value iteration over a list or tabula stays legal.
     if !has_coordinates || index_types.len() == coordinate_count {
         return IteraApud::Admitted(if has_coordinates {
             index_types
@@ -1060,6 +1060,7 @@ impl TypeChecker<'_> {
                 coordinates: coordinate_bindings,
                 binding,
                 binding_name,
+                binding_ty,
                 iter,
                 body: block,
                 ..
@@ -1067,6 +1068,7 @@ impl TypeChecker<'_> {
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
+                binding_ty,
                 iter,
                 block,
             ),
@@ -1581,7 +1583,7 @@ impl TypeChecker<'_> {
     /// peeling access markers. Coordinates require `Ex` and its index surface.
     ///
     /// AIR tensor coordinates can narrow to literal extent ranges; other
-    /// nucleum tensor/matrix coordinates use signed 32-bit carriers. Binder
+    /// kernel tensor/matrix coordinates use signed 32-bit carriers. Binder
     /// types and range/extent facts are installed before loop-entry mutation
     /// analysis, which can invalidate unsafe facts. Body scope and range
     /// binders are released afterwards. Diagnostics do not suppress the body
@@ -1592,6 +1594,7 @@ impl TypeChecker<'_> {
         mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
+        binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
     ) -> TypeId {
@@ -1641,7 +1644,7 @@ impl TypeChecker<'_> {
         // Arity rule: the `apud` names are exactly what goes in
         // the index brackets to get the element back, so their count
         // equals the iterable's rank — tensor shape length, matrix 2,
-        // lista 1, tabula 1 or its tuple-key arity — never a partial
+        // list 1, tabula 1 or its tuple-key arity — never a partial
         // bind. A rank >= 2 tensor without an `apud` clause is arity
         // 0 != rank. Unindexed iterables (copia, cursors, text, …)
         // reject `apud` fail-closed.
@@ -1723,6 +1726,7 @@ impl TypeChecker<'_> {
             _ => {}
         }
         self.check_loop_block_over(std::iter::once(&**iter), block);
+        *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
             std::iter::once(binding).chain(coordinate_bindings.iter().map(|(def_id, _)| *def_id)),
         );

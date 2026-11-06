@@ -382,12 +382,19 @@ message = "comment khối kiểu C chưa được kết thúc; Faber dùng # cho
 help = "đặt # trước comment thay cho // hoặc /* */"
 
 [diagnostics.LEX007]
-message = "không chấp nhận comment nội dòng"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # chỉ được ở cuối dòng kết thúc một câu lệnh hoàn chỉnh hoặc mở khối"
+help = "Đặt # sau câu lệnh hoàn chỉnh hoặc dấu ngoặc mở khối; không đặt trong biểu thức chưa hoàn chỉnh."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "comment # phải bắt đầu một dòng; chuyển comment này lên phía trên đoạn mã"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # có thể ở cuối dòng kết thúc một câu lệnh hoặc mở một khối"
+help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn mở khối; không đặt trong biểu thức chưa hoàn tất."
+[diagnostics.CODEGEN001]
+message = "không thể tái phát sinh mã nguồn"
+help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format và convert chưa thể giữ comment cuối dòng được chấp nhận"
+help = "giữ nguyên mã nguồn cho đến khi hỗ trợ tái phát sinh bảo toàn comment"
 
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
@@ -623,7 +630,19 @@ help = "viết `{keyword} T {name} ← {marker} value`; một `{name} ← {marke
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "khai báo `{keyword}` lúc chạy đã bị loại bỏ; `{name}` là một tên lúc chạy"
-help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} _ {name} ← …` để suy ra kiểu); `{fixum}` nêu một sự thật lúc biên dịch và đi với `=`"
+help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} {magnitudo} N ← value` cho chứng nhân kích thước lúc chạy); `{fixum}`, kể cả `{fixum} {magnitudo}`, chỉ dành cho lúc biên dịch và dùng `=`; initializer await dùng `{sit}`, không dùng `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` chỉ nhận dạng `←` kèm giá trị; dạng `=` tĩnh là `const size`"
+help = "viết `const size {name} = <natural-number literal>` cho kích thước tĩnh, hoặc `let size {name} ← <value>` cho chứng nhân lúc chạy"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` không khai báo chứng nhân kích thước"
+help = "viết `let size N ← value` cho chứng nhân lúc chạy, hoặc `const size N = literal` cho kích thước tĩnh"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "chứng nhân kích thước lúc chạy cần giá trị khởi tạo sau `let size {name}`"
+help = "viết `let size {name} ← value` để liên kết một chiều lúc chạy"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "khai báo `{keyword}` phải ghi chỗ kiểu; `{name}` chưa có kiểu"
@@ -1936,6 +1955,10 @@ help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "không khớp kiểu biểu thức"
 help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "biểu thức mã thoát của main phải có kiểu số nguyên"
+help = "dùng biểu thức số nguyên cho mã thoát của main"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "giá trị ngoại lai có kiểu không xác định ({found}) không thể lưu vào ô có kiểu {expected}"
@@ -4404,6 +4427,7 @@ help = "Đóng danh sách tọa độ bằng `]` sau các tên."
 
 [diagnostics.PARSE001.issues.expected_keyword]
 message = "cần '{keyword}'"
+help = "thêm '{keyword}' vào đây"
 
 [diagnostics.PARSE001.issues.reducta_source]
 message = "cần nguồn reduction sau toán tử reduction"
@@ -4873,3 +4897,85 @@ help = "Dùng mệnh đề khoảng {ab} hoặc chỉ dùng nguồn có thể l�
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "Mệnh đề khoảng {ab} không thể nối các nguồn bằng {et}"
 help = "Viết mỗi khoảng thành một mệnh đề riêng sau dấu phẩy"
+
+[diagnostics.ENGINE001]
+message = 'đang chạy trên trình thông dịch MIR (chậm): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'từ chối chạy trên trình thông dịch MIR (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'kernel `{kernel}` chạy trên máy thực thi lane thông dịch (chậm): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'cần `{mori}` trước thông điệp {adfirma}'
+
+help = 'viết {adfirma} cond {mori} message'
+[diagnostics.PARSE001.issues.membership_keyword_retired]
+message = "`{keyword}` là toán tử membership đã bị loại bỏ; membership được viết bằng `{glyph}`"
+help = "viết `{glyph}` (hoặc `∉` để phủ định) giữa phần tử và tập hợp hoặc khoảng"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "không tìm thấy tệp"
+help = "Kiểm tra đường dẫn và quyền truy cập."
+
+[diagnostics.ERR002]
+message = "không có quyền thực hiện thao tác"
+help = "Kiểm tra quyền cần thiết."
+
+[diagnostics.ERR003]
+message = "đường dẫn không phải thư mục"
+help = "Dùng đường dẫn thư mục cho thao tác này."
+
+[diagnostics.ERR004]
+message = "đường dẫn là thư mục, không phải tệp"
+help = "Dùng đường dẫn tệp thay vì thư mục."
+
+[diagnostics.ERR005]
+message = "đối số không hợp lệ"
+help = "Cung cấp đối số được thao tác chấp nhận."
+
+[diagnostics.ERR006]
+message = "mục đã tồn tại"
+help = "Chọn tên mới hoặc cho phép thay thế."
+
+[diagnostics.ERR007]
+message = "thao tác đã hết thời gian chờ"
+help = "Thử lại hoặc tăng thời gian chờ."
+
+[diagnostics.ERR008]
+message = "kết nối bị từ chối"
+help = "Kiểm tra dịch vụ có đang chạy và nhận kết nối."
+
+[diagnostics.ERR009]
+message = "kết nối bị đặt lại"
+help = "Thử kết nối lại."
+
+[diagnostics.ERR010]
+message = "địa chỉ đang được sử dụng"
+help = "Chọn địa chỉ khác hoặc giải phóng địa chỉ này."
+
+[diagnostics.ERR011]
+message = "thao tác nhập/xuất thất bại"
+help = "Kiểm tra thiết bị, luồng hoặc hệ thống tệp."
+
+[diagnostics.ERR012]
+message = "tài nguyên đã đóng"
+help = "Mở hoặc tạo tài nguyên trước khi dùng."
+
+[diagnostics.ERR013]
+message = "giá trị chưa được thiết lập"
+help = "Đặt giá trị trước khi đọc."
+
+[diagnostics.ERR014]
+message = "tài nguyên không khả dụng"
+help = "Kiểm tra tài nguyên có khả dụng trên hệ thống."
+
+[diagnostics.ERR015]
+message = "thao tác đã bị hủy"
+help = "Chỉ thử lại nếu thao tác an toàn khi lặp lại."

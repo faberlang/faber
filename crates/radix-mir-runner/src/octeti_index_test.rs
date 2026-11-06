@@ -8,7 +8,7 @@ use radix_mir::{
 };
 use radix_types::{TypeId, TypeTable};
 
-fn eval_octeti_index(receiver: Value, index: Value) -> Result<Value, RunnerError> {
+fn eval_bytes_index(receiver: Value, index: Value) -> Result<Value, RunnerError> {
     let type_table = TypeTable::new();
     let interner = Interner::new();
     let context = MirValidationContext::new(&type_table);
@@ -59,7 +59,7 @@ fn exclusive_range(start: i64, end: i64) -> Value {
     Value::Tuple(vec![Value::Int(start), Value::Int(end), Value::Bool(false)])
 }
 
-fn eval_declared_lista_index(
+fn eval_declared_list_index(
     receiver: Value,
     index: Value,
     optional: bool,
@@ -119,8 +119,8 @@ fn eval_declared_lista_index(
 }
 
 #[test]
-fn bounded_lista_dynamic_oob_is_a_hard_runner_error() {
-    let error = eval_declared_lista_index(
+fn bounded_list_dynamic_oob_is_a_hard_runner_error() {
+    let error = eval_declared_list_index(
         Value::Array(std::rc::Rc::new(std::cell::RefCell::new(vec![
             Value::Int(1),
             Value::Int(2),
@@ -135,8 +135,8 @@ fn bounded_lista_dynamic_oob_is_a_hard_runner_error() {
 }
 
 #[test]
-fn unbounded_lista_dynamic_oob_stays_nil_in_runner() {
-    let value = eval_declared_lista_index(
+fn unbounded_list_dynamic_oob_stays_nil_in_runner() {
+    let value = eval_declared_list_index(
         Value::Array(std::rc::Rc::new(std::cell::RefCell::new(vec![
             Value::Int(1),
             Value::Int(2),
@@ -149,8 +149,8 @@ fn unbounded_lista_dynamic_oob_stays_nil_in_runner() {
 }
 
 #[test]
-fn octeti_index_range_in_bounds_copies_window() {
-    let result = eval_octeti_index(
+fn bytes_index_range_in_bounds_copies_window() {
+    let result = eval_bytes_index(
         Value::Octeti(vec![0xde, 0xad, 0xbe, 0xef]),
         exclusive_range(0, 4),
     )
@@ -159,8 +159,8 @@ fn octeti_index_range_in_bounds_copies_window() {
 }
 
 #[test]
-fn octeti_index_range_out_of_bounds_fails() {
-    let err = eval_octeti_index(
+fn bytes_index_range_out_of_bounds_fails() {
+    let err = eval_bytes_index(
         Value::Octeti(vec![0xde, 0xad, 0xbe, 0xef]),
         exclusive_range(0, 5),
     )
@@ -175,21 +175,21 @@ fn octeti_index_range_out_of_bounds_fails() {
 }
 
 #[test]
-fn octeti_index_range_accepts_byte_list_carrier() {
+fn bytes_index_range_accepts_byte_list_carrier() {
     let receiver = Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
         [0xde, 0xad, 0xbe, 0xef]
             .into_iter()
             .map(|byte| Value::Int(i64::from(byte)))
             .collect(),
     )));
-    let result = eval_octeti_index(receiver, exclusive_range(0, 4))
+    let result = eval_bytes_index(receiver, exclusive_range(0, 4))
         .expect("byte-list carrier must support octeti window reads");
     assert_eq!(result, Value::Octeti(vec![0xde, 0xad, 0xbe, 0xef]));
 }
 
 #[test]
-fn octeti_index_scalar_still_returns_byte() {
-    let result = eval_octeti_index(Value::Octeti(vec![0xde, 0xad, 0xbe, 0xef]), Value::Int(1))
+fn bytes_index_scalar_still_returns_byte() {
+    let result = eval_bytes_index(Value::Octeti(vec![0xde, 0xad, 0xbe, 0xef]), Value::Int(1))
         .expect("in-bounds octeti scalar");
     assert_eq!(result, Value::Int(0xad));
 }
@@ -242,14 +242,14 @@ fn eval_list_window(
     runner.eval_runtime_call(&call, Span::default())
 }
 
-fn numerus_element(types: &mut TypeTable) -> TypeId {
+fn integer_element(types: &mut TypeTable) -> TypeId {
     types.primitive(radix_types::Primitive::Numerus)
 }
 
 #[test]
-fn list_window_over_numerus_copies_the_range() {
+fn list_window_over_integer_copies_the_range() {
     let receiver = list_of((10..15).map(Value::Int).collect());
-    let result = eval_list_window(receiver, exclusive_range(1, 4), numerus_element)
+    let result = eval_list_window(receiver, exclusive_range(1, 4), integer_element)
         .expect("in-bounds list window");
     assert_eq!(
         result,
@@ -258,7 +258,7 @@ fn list_window_over_numerus_copies_the_range() {
 }
 
 #[test]
-fn list_window_over_textus_copies_the_range() {
+fn list_window_over_text_copies_the_range() {
     let receiver = list_of(vec![
         Value::Str("a".into()),
         Value::Str("b".into()),
@@ -287,7 +287,7 @@ fn list_window_over_bits_b8_copies_the_range() {
 #[test]
 fn list_window_past_the_end_fails_not_short() {
     let receiver = list_of((0..3).map(Value::Int).collect());
-    let error = eval_list_window(receiver, exclusive_range(1, 4), numerus_element)
+    let error = eval_list_window(receiver, exclusive_range(1, 4), integer_element)
         .expect_err("a window past the end must fail");
     assert_eq!(error.issue, "runner_list_window_out_of_bounds");
     assert_eq!(error.arg("start"), Some("1"));
@@ -298,7 +298,7 @@ fn list_window_past_the_end_fails_not_short() {
 #[test]
 fn list_window_empty_range_is_an_empty_list() {
     let receiver = list_of((0..3).map(Value::Int).collect());
-    let result = eval_list_window(receiver, exclusive_range(2, 2), numerus_element)
+    let result = eval_list_window(receiver, exclusive_range(2, 2), integer_element)
         .expect("empty list window");
     assert_eq!(result, list_of(vec![]));
 }
@@ -308,14 +308,14 @@ fn list_window_inclusive_range_keeps_the_end() {
     let receiver = list_of((0..4).map(Value::Int).collect());
     let inclusive = Value::Tuple(vec![Value::Int(1), Value::Int(2), Value::Bool(true)]);
     let result =
-        eval_list_window(receiver, inclusive, numerus_element).expect("inclusive list window");
+        eval_list_window(receiver, inclusive, integer_element).expect("inclusive list window");
     assert_eq!(result, list_of(vec![Value::Int(1), Value::Int(2)]));
 }
 
 #[test]
 fn list_window_far_past_the_end_dies() {
     let receiver = list_of((0..3).map(Value::Int).collect());
-    let error = eval_list_window(receiver, exclusive_range(1, 9), numerus_element)
+    let error = eval_list_window(receiver, exclusive_range(1, 9), integer_element)
         .expect_err("a window past the end must die");
     assert_eq!(error.issue, "runner_list_window_out_of_bounds");
     assert_eq!(error.arg("start"), Some("1"));

@@ -12,7 +12,7 @@ use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AstMutability, BindingPattern, StmtKind, VarDecl};
 
 /// English surface for the binding words only: `const`/`var` resolve to the
-/// `fixum`/`varia` identities, `int` to `numerus`.
+/// `fixum`/`varia` identities, `int` to `number`.
 struct EnBindingPack;
 
 impl KeywordPack for EnBindingPack {

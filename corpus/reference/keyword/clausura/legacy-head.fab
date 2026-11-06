@@ -10,10 +10,6 @@ aliases = ["legacy clausura head"]
 related = ["clausura", "∴"]
 locale = "en"
 
-+++ text stdout
-10
-5
-
 +++ faber
 # =============================================================================
 # clausura — legacy lambda head
@@ -49,3 +45,7 @@ main {
     let _ b ← (int x, int y) ∴ x + y
     print b(2, 3)
 }
+
++++ text stdout
+10
+5

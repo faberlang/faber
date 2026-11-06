@@ -9,25 +9,6 @@ syntax = "<n> ↦ string | ascii | char, <char> ↦ int | string, <string> ↦ c
 related = ["↦", "char", "string", "ascii", "list<b8>", "Code"]
 locale = "en"
 
-+++ text stdout
-7
-42
-7
-?
-7
--1
-x
-ü
-?
-hi
-?
-h
---
-65
-A
-?
-?
-
 +++ faber
 # =============================================================================
 # char — conversions of a one-letter string (littera, D10.6).
@@ -108,3 +89,22 @@ main {
     let char beyond ← 1114112 ↦ char via Code ⊥ '?'
     print beyond
 }
+
++++ text stdout
+7
+42
+7
+?
+7
+-1
+x
+ü
+?
+hi
+?
+h
+--
+65
+A
+?
+?

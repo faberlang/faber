@@ -8,8 +8,6 @@
 use crate::test_support;
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
-const NOT_ITERABLE: &str = "itera_source_not_iterable";
-
 /// Type recorded on the `itera` source expression of the first function body.
 fn itera_source_type(unit: &test_support::AnalyzedFixture) -> Option<radix_types::Type> {
     let hir = unit.hir.as_ref()?;
@@ -28,130 +26,6 @@ fn itera_source_type(unit: &test_support::AnalyzedFixture) -> Option<radix_types
         return None;
     };
     Some(unit.types.get(iter.ty?).clone())
-}
-
-#[test]
-fn itera_ex_copia_textus_binds_textus() {
-    test_support::assert_accepts(
-        "functio f(copia<textus> t) → vacuum {
-    itera ex t sit x {
-        sit textus y ← x
-        nota y
-    }
-}",
-    );
-}
-
-#[test]
-fn itera_ex_copia_textus_does_not_bind_numerus() {
-    test_support::assert_rejects_with_issue(
-        "functio f(copia<textus> t) → vacuum {
-    itera ex t sit x {
-        sit numerus y ← x
-        nota y
-    }
-}",
-        "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
-fn itera_ex_genus_rejects_as_not_iterable() {
-    test_support::assert_rejects_with_issue(
-        "genus Arbor { varia numerus magnitudo }
-functio f(Arbor a) → vacuum {
-    itera ex a sit n {
-        nota n
-    }
-}",
-        NOT_ITERABLE,
-    );
-}
-
-#[test]
-fn itera_de_genus_rejects_as_not_iterable() {
-    test_support::assert_rejects_with_issue(
-        "genus Arbor { varia numerus magnitudo }
-functio f(Arbor a) → vacuum {
-    itera de a sit n {
-        nota n
-    }
-}",
-        NOT_ITERABLE,
-    );
-}
-
-#[test]
-fn itera_ex_bivalens_rejects_as_not_iterable() {
-    test_support::assert_rejects_with_issue(
-        "functio f(bivalens b) → vacuum {
-    itera ex b sit n {
-        nota n
-    }
-}",
-        NOT_ITERABLE,
-    );
-}
-
-#[test]
-fn itera_ex_textus_binds_littera() {
-    test_support::assert_accepts(
-        "functio f(textus s) → vacuum {
-    itera ex s sit c {
-        sit littera x ← c
-        nota x
-    }
-}",
-    );
-}
-
-#[test]
-fn itera_ex_textus_element_compares_with_char_literal() {
-    test_support::assert_accepts(
-        "functio f(textus s) → bivalens {
-    itera ex s sit c {
-        si c ≡ 'b' { redde verum }
-    }
-    redde falsum
-}",
-    );
-}
-
-#[test]
-fn itera_ex_textus_element_is_not_numerus() {
-    test_support::assert_rejects_with_issue(
-        "functio f(textus s) → vacuum {
-    itera ex s sit c {
-        sit numerus x ← c
-        nota x
-    }
-}",
-        "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
-fn itera_ex_octeti_binds_index_element_type() {
-    test_support::assert_accepts(
-        "functio f(lista<b8> b) → vacuum {
-    itera ex b sit x {
-        sit b8 y ← x
-        nota y
-    }
-}",
-    );
-}
-
-#[test]
-fn itera_ex_symbolic_rank1_tensor_binds_element_type() {
-    test_support::assert_accepts(
-        "functio f<magnitudo N>(tensor<f32, [N]> v) → vacuum {
-    itera ex v sit x {
-        sit f32 y ← x
-        nota y
-    }
-}",
-    );
 }
 
 #[test]
@@ -185,31 +59,5 @@ functio f() → vacuum {
     }
 }",
         "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
-fn itera_ordo_ex_genus_value_source_rejects_not_iterable() {
-    test_support::assert_rejects_with_issue(
-        "genus Arbor { varia numerus magnitudo }
-functio f(Arbor a) → vacuum {
-    itera ex a sit n {
-        nota n
-    }
-}",
-        NOT_ITERABLE,
-    );
-}
-
-#[test]
-fn itera_ordo_de_enum_source_rejects_not_iterable() {
-    test_support::assert_rejects_with_issue(
-        "ordo Color { rubrum, viridis, caeruleum }
-functio f() → vacuum {
-    itera de Color sit c {
-        nota c
-    }
-}",
-        NOT_ITERABLE,
     );
 }

@@ -9,15 +9,6 @@ syntax = "<type> ∪ none <name> ← _ { <field> = <value>, … }"
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-1
-2
-7
-9
-5
-3
-4
-
 +++ faber
 # =============================================================================
 # genus — the inferred constructor against an optional slot
@@ -61,3 +52,12 @@ main {
     print m?["a"] coalesce (-1)
     print pondus(_ { "a": 4 })
 }
+
++++ text stdout
+1
+2
+7
+9
+5
+3
+4

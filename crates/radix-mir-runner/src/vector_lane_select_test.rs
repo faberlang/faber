@@ -22,7 +22,7 @@ fn vector() -> Value {
     Value::Vector(Rc::new(RefCell::new(lanes())))
 }
 
-fn lista() -> Value {
+fn list() -> Value {
     Value::Array(Rc::new(RefCell::new(lanes())))
 }
 
@@ -79,9 +79,9 @@ fn in_range_lane_reads_the_lane() {
 }
 
 #[test]
-fn past_the_width_fails_like_a_lista() {
+fn past_the_width_fails_like_a_list() {
     let vector_error = read(vector(), 3).unwrap_err();
-    let lista_error = read(lista(), 3).unwrap_err();
+    let lista_error = read(list(), 3).unwrap_err();
     assert_eq!(
         failure_identity(&vector_error),
         failure_identity(&lista_error)
@@ -89,9 +89,9 @@ fn past_the_width_fails_like_a_lista() {
 }
 
 #[test]
-fn negative_lane_fails_like_a_lista() {
+fn negative_lane_fails_like_a_list() {
     let vector_error = read(vector(), -1).unwrap_err();
-    let lista_error = read(lista(), -1).unwrap_err();
+    let lista_error = read(list(), -1).unwrap_err();
     assert_eq!(
         failure_identity(&vector_error),
         failure_identity(&lista_error)
@@ -110,10 +110,10 @@ fn in_range_lane_write_replaces_only_that_lane() {
 }
 
 #[test]
-fn out_of_range_lane_write_fails_like_a_lista() {
+fn out_of_range_lane_write_fails_like_a_list() {
     for at in [3, -1] {
         let vector_error = write(vector(), at).unwrap_err();
-        let lista_error = write(lista(), at).unwrap_err();
+        let lista_error = write(list(), at).unwrap_err();
         assert_eq!(
             failure_identity(&vector_error),
             failure_identity(&lista_error)

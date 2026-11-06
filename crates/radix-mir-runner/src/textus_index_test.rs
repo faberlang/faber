@@ -64,11 +64,11 @@ fn index(text: &str, at: i64, return_ty: impl FnOnce(&mut TypeTable) -> TypeId) 
     .expect("text index")
 }
 
-fn textus(types: &mut TypeTable) -> TypeId {
+fn text_type(types: &mut TypeTable) -> TypeId {
     types.primitive(Primitive::Textus)
 }
 
-fn optional_textus(types: &mut TypeTable) -> TypeId {
+fn optional_text(types: &mut TypeTable) -> TypeId {
     let inner = types.primitive(Primitive::Textus);
     types.option(inner)
 }
@@ -77,30 +77,30 @@ fn contains(haystack: &str, needle: Value) -> Result<Value, RunnerError> {
     eval_collection(
         MirCollectionOp::Contains,
         vec![Value::Str(haystack.to_owned().into()), needle],
-        textus,
+        text_type,
     )
 }
 
 #[test]
-fn textus_index_declared_textus_is_a_str() {
-    assert_eq!(index("12", 0, textus), Value::Str("1".into()));
+fn text_index_declared_text_is_a_str() {
+    assert_eq!(index("12", 0, text_type), Value::Str("1".into()));
 }
 
 #[test]
-fn textus_get_declared_optional_textus_is_a_str_or_nil() {
-    assert_eq!(index("12", 1, optional_textus), Value::Str("2".into()));
-    assert_eq!(index("12", 5, optional_textus), Value::Nil);
+fn text_get_declared_optional_text_is_a_str_or_nil() {
+    assert_eq!(index("12", 1, optional_text), Value::Str("2".into()));
+    assert_eq!(index("12", 5, optional_text), Value::Nil);
 }
 
 /// F-40 repro: `"0123456789".contains(s.get(0) coalesce "?")`.
 #[test]
 fn contains_accepts_the_text_index_result() {
-    let needle = index("12", 0, optional_textus);
+    let needle = index("12", 0, optional_text);
     assert_eq!(
         contains("0123456789", needle).expect("contains"),
         Value::Bool(true)
     );
-    let needle = index("zz", 0, optional_textus);
+    let needle = index("zz", 0, optional_text);
     assert_eq!(
         contains("0123456789", needle).expect("contains"),
         Value::Bool(false)
@@ -116,7 +116,7 @@ fn contains_with_a_str_needle_is_unchanged() {
 }
 
 #[test]
-fn textus_index_declared_littera_keeps_the_compact_carrier() {
+fn text_index_declared_littera_keeps_the_compact_carrier() {
     assert_eq!(
         index("ab", 0, |types| types.primitive(Primitive::Littera)),
         Value::Ascii(b'a')
@@ -124,7 +124,7 @@ fn textus_index_declared_littera_keeps_the_compact_carrier() {
 }
 
 #[test]
-fn textus_index_declared_ascii1_keeps_the_compact_carrier() {
+fn text_index_declared_ascii1_keeps_the_compact_carrier() {
     let value = index("ab", 1, |types| {
         let one = types.intern_index(IndexExpr::Literal(1));
         types.bounded_ascii(one)
@@ -140,7 +140,7 @@ fn text_range(text: &str, lo: i64, hi: i64) -> Result<Value, RunnerError> {
             Value::Str(text.to_owned().into()),
             Value::Tuple(vec![Value::Int(lo), Value::Int(hi), Value::Bool(false)]),
         ],
-        textus,
+        text_type,
     )
 }
 
@@ -188,15 +188,15 @@ fn text_range_empty_at_the_end_is_the_empty_string() {
 }
 
 #[test]
-fn textus_get_non_ascii_is_the_ith_character_or_nil() {
-    assert_eq!(index("Grüße", 2, optional_textus), Value::Str("ü".into()));
-    assert_eq!(index("Grüße", 9, optional_textus), Value::Nil);
+fn text_get_non_ascii_is_the_ith_character_or_nil() {
+    assert_eq!(index("Grüße", 2, optional_text), Value::Str("ü".into()));
+    assert_eq!(index("Grüße", 9, optional_text), Value::Nil);
 }
 
 #[test]
 fn text_get_negative_index_is_nil() {
-    assert_eq!(index("hé", 1, optional_textus), Value::Str("é".into()));
-    assert_eq!(index("hé", -1, optional_textus), Value::Nil);
+    assert_eq!(index("hé", 1, optional_text), Value::Str("é".into()));
+    assert_eq!(index("hé", -1, optional_text), Value::Nil);
 }
 
 /// `s[lo‥hi step n]`: the interval carrier with the step as a fourth part.
@@ -212,7 +212,7 @@ fn stepped_text_range(text: &str, lo: i64, hi: i64, step: i64) -> Result<Value, 
                 Value::Int(step),
             ]),
         ],
-        textus,
+        text_type,
     )
 }
 

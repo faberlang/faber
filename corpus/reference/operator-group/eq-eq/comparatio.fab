@@ -10,13 +10,6 @@ syntax = "<expression> ≡ <expression> | <expression> ≢ <expression> | <expre
 related = ["≢", "≤", "≥", "est", "adfirma"]
 locale = "en"
 
-+++ text stdout
-true
-true
-true
-true
-true
-
 +++ faber
 test "equal and not-equal comparisons" {
     assert 10 ≡ 10
@@ -65,3 +58,10 @@ main {
     let bool in_range ← 0 ≺ 5 and 5 ≺ 10
     print in_range
 }
+
++++ text stdout
+true
+true
+true
+true
+true

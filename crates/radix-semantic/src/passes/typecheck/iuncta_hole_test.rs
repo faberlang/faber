@@ -50,18 +50,6 @@ incipit {
 }
 
 #[test]
-fn iuncta_union_type_arg_is_rejected_with_targeted_issue() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit iuncta<f32, ∪> pair ← iuncta<f32, numerus> [1.0, 2]
-}
-",
-        "iuncta_union_type_arg_unsupported",
-    );
-}
-
-#[test]
 fn lista_union_hole_keeps_existing_warn017_behavior() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"

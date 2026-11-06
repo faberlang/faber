@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-process-env-ok
-
 +++ faber
 # Environment, current directory, pid, argv and chdir routes are all opened
 # through the Go/runner leaf bridge. Detailed record and path assertions live
@@ -18,3 +15,6 @@ main {
     assert pid ≻ 0
     print "process-env-ok"
 }
+
++++ text stdout
+process-env-ok

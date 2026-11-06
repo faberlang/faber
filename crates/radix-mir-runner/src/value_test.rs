@@ -208,7 +208,7 @@ fn mixed_integer_float_equality_uses_numeric_promotion() {
 }
 
 #[test]
-fn scalar_get_ascii1_equals_textus_literal() {
+fn scalar_get_ascii1_equals_text_literal() {
     // `s.get(i)` yields `ascii<1>`; textus literals are heap `Str`. Equality
     // joins the carriers by character value per the Textus `accipe` contract.
     let span = Span::default();
@@ -583,7 +583,7 @@ fn empty_bounded_byte_list_displays_as_an_empty_token_list() {
 }
 
 #[test]
-fn octeti_carrier_without_a_bits_hint_keeps_text_display() {
+fn bytes_carrier_without_a_bits_hint_keeps_text_display() {
     let interner = radix_lexer::Interner::new();
     let empty = handroll::FxHashMap::default();
     let bytes = Value::Octeti(vec![b'a', b'b']);
@@ -1249,7 +1249,7 @@ fn modular_operands_report_the_ring_issue_for_a_zero_divisor() {
 }
 
 #[test]
-fn exact_division_without_a_modular_operand_keeps_the_numerus_issue() {
+fn exact_division_without_a_modular_operand_keeps_the_integer_issue() {
     let error = runner_binop(NumericWidth::U8, false, false, 1, 0, MirBinOp::Div)
         .expect_err("a zero divisor traps");
     assert_eq!(error.issue, "runner_numerus_division_failed");

@@ -1,6 +1,6 @@
-//! Parser tests for structured `@ nucleum` / `@ nucleum fragment`.
+//! Parser tests for structured `@ kernel` / `@ kernel fragment`.
 //!
-//! `@ nucleum fragment` is typed modifier data on the nucleum annotation, not
+//! `@ kernel fragment` is typed modifier data on the kernel annotation, not
 //! an untyped name/argument. Standalone `@ fragment` stays the graphics
 //! annotation.
 
@@ -40,7 +40,7 @@ enum AnnotationKindSnapshot {
 }
 
 #[test]
-fn parses_bare_nucleum_sugar_as_structured_entry() {
+fn parses_bare_kernel_sugar_as_structured_entry() {
     assert_eq!(
         first_annotation_kind("@ nucleum\nfunctio k() → vacuum { }\n"),
         AnnotationKindSnapshot::Nucleum { fragment: false }
@@ -48,7 +48,7 @@ fn parses_bare_nucleum_sugar_as_structured_entry() {
 }
 
 #[test]
-fn parses_nucleum_fragment_sugar_as_structured_modifier() {
+fn parses_kernel_fragment_sugar_as_structured_modifier() {
     assert_eq!(
         first_annotation_kind("@ nucleum fragment\nfunctio h() → vacuum { }\n"),
         AnnotationKindSnapshot::Nucleum { fragment: true }
@@ -56,7 +56,7 @@ fn parses_nucleum_fragment_sugar_as_structured_modifier() {
 }
 
 #[test]
-fn nucleum_fragment_sugar_is_not_untyped_argument() {
+fn kernel_fragment_sugar_is_not_untyped_argument() {
     let result = parse_ok("@ nucleum fragment\nfunctio h() → vacuum { }\n");
     let program = result.program.as_ref().expect("program");
     match &program.statements[0].annotations[0].kind {
@@ -71,7 +71,7 @@ fn nucleum_fragment_sugar_is_not_untyped_argument() {
 }
 
 #[test]
-fn rejects_same_line_nucleum_fragment_sugar_before_functio() {
+fn rejects_same_line_kernel_fragment_sugar_before_functio() {
     assert_parse_error_matches(
         "@ nucleum fragment functio h() → vacuum { }\n",
         ParseExpectation::Args(&[
@@ -104,7 +104,7 @@ fn parses_bare_fragment_braced_as_graphics_annotation() {
 }
 
 #[test]
-fn parses_bare_nucleum_braced_as_structured_entry() {
+fn parses_bare_kernel_braced_as_structured_entry() {
     assert_eq!(
         first_annotation_kind("@ nucleum { }\nfunctio k() → vacuum { }\n"),
         AnnotationKindSnapshot::Nucleum { fragment: false }
@@ -112,7 +112,7 @@ fn parses_bare_nucleum_braced_as_structured_entry() {
 }
 
 #[test]
-fn parses_nucleum_braced_fragment_verum_as_structured_modifier() {
+fn parses_kernel_braced_fragment_verum_as_structured_modifier() {
     assert_eq!(
         first_annotation_kind("@ nucleum { fragment = verum }\nfunctio h() → vacuum { }\n"),
         AnnotationKindSnapshot::Nucleum { fragment: true }
@@ -120,7 +120,7 @@ fn parses_nucleum_braced_fragment_verum_as_structured_modifier() {
 }
 
 #[test]
-fn parses_nucleum_braced_fragment_falsum_as_structured_entry() {
+fn parses_kernel_braced_fragment_falsum_as_structured_entry() {
     assert_eq!(
         first_annotation_kind("@ nucleum { fragment = falsum }\nfunctio k() → vacuum { }\n"),
         AnnotationKindSnapshot::Nucleum { fragment: false }
@@ -152,7 +152,7 @@ fn rejects_removed_lane_even_when_the_value_is_not_a_string() {
 }
 
 #[test]
-fn rejects_nucleum_fragment_combined_with_graphics_fragment() {
+fn rejects_kernel_fragment_combined_with_graphics_fragment() {
     assert_parse_error_matches(
         "@ nucleum fragment\n@ fragment\nfunctio h() → vacuum { }\n",
         ParseExpectation::Issue("nucleum_fragment_conflicts_with_fragment"),
@@ -160,7 +160,7 @@ fn rejects_nucleum_fragment_combined_with_graphics_fragment() {
 }
 
 #[test]
-fn rejects_braced_nucleum_fragment_combined_with_graphics_fragment() {
+fn rejects_braced_kernel_fragment_combined_with_graphics_fragment() {
     assert_parse_error_matches(
         "@ nucleum { fragment = verum }\n@ fragment\nfunctio h() → vacuum { }\n",
         ParseExpectation::Issue("nucleum_fragment_conflicts_with_fragment"),
@@ -168,7 +168,7 @@ fn rejects_braced_nucleum_fragment_combined_with_graphics_fragment() {
 }
 
 #[test]
-fn rejects_doubled_nucleum_sugar() {
+fn rejects_doubled_kernel_sugar() {
     assert_parse_error_matches(
         "@ nucleum\n@ nucleum\nfunctio k() → vacuum { }\n",
         ParseExpectation::Issue("duplicate_nucleum"),
@@ -176,7 +176,7 @@ fn rejects_doubled_nucleum_sugar() {
 }
 
 #[test]
-fn rejects_nucleum_plus_nucleum_fragment() {
+fn rejects_kernel_plus_kernel_fragment() {
     assert_parse_error_matches(
         "@ nucleum\n@ nucleum fragment\nfunctio k() → vacuum { }\n",
         ParseExpectation::Issue("duplicate_nucleum"),
@@ -184,7 +184,7 @@ fn rejects_nucleum_plus_nucleum_fragment() {
 }
 
 #[test]
-fn rejects_doubled_nucleum_braced() {
+fn rejects_doubled_kernel_braced() {
     assert_parse_error_matches(
         "@ nucleum { }\n@ nucleum { fragment = verum }\nfunctio k() → vacuum { }\n",
         ParseExpectation::Issue("duplicate_nucleum"),
@@ -192,7 +192,7 @@ fn rejects_doubled_nucleum_braced() {
 }
 
 #[test]
-fn rejects_unexpected_token_after_nucleum_sugar() {
+fn rejects_unexpected_token_after_kernel_sugar() {
     assert_parse_error_matches(
         "@ nucleum 5\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[
@@ -203,7 +203,7 @@ fn rejects_unexpected_token_after_nucleum_sugar() {
 }
 
 #[test]
-fn rejects_an_unknown_word_after_nucleum_as_an_unknown_tier() {
+fn rejects_an_unknown_word_after_kernel_as_an_unknown_tier() {
     assert_parse_error_matches(
         "@ nucleum ignotum\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "unknown_nucleum_tier"), ("name", "ignotum")]),
@@ -211,7 +211,7 @@ fn rejects_an_unknown_word_after_nucleum_as_an_unknown_tier() {
 }
 
 #[test]
-fn rejects_unexpected_token_after_nucleum_fragment_sugar() {
+fn rejects_unexpected_token_after_kernel_fragment_sugar() {
     assert_parse_error_matches(
         "@ nucleum fragment 5\nfunctio h() → vacuum { }\n",
         ParseExpectation::Args(&[
@@ -221,7 +221,7 @@ fn rejects_unexpected_token_after_nucleum_fragment_sugar() {
     );
 }
 
-fn nucleum_tier(source: &str) -> radix_syntax::KernelTier {
+fn kernel_tier(source: &str) -> radix_syntax::KernelTier {
     let result = parse_ok(source);
     let program = result.program.as_ref().expect("program");
     match &program.statements[0].annotations[0].kind {
@@ -231,18 +231,18 @@ fn nucleum_tier(source: &str) -> radix_syntax::KernelTier {
 }
 
 #[test]
-fn nucleum_tier_words_parse_to_their_tier() {
+fn kernel_tier_words_parse_to_their_tier() {
     use radix_syntax::KernelTier;
     assert_eq!(
-        nucleum_tier("@ nucleum\nfunctio k() → vacuum { }\n"),
+        kernel_tier("@ nucleum\nfunctio k() → vacuum { }\n"),
         KernelTier::Default
     );
     assert_eq!(
-        nucleum_tier("@ nucleum laxus\nfunctio k() → vacuum { }\n"),
+        kernel_tier("@ nucleum laxus\nfunctio k() → vacuum { }\n"),
         KernelTier::Relaxed
     );
     assert_eq!(
-        nucleum_tier("@ nucleum intutus\nfunctio k() → vacuum { }\n"),
+        kernel_tier("@ nucleum intutus\nfunctio k() → vacuum { }\n"),
         KernelTier::Unsafe
     );
 }

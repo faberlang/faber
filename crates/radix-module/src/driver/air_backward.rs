@@ -1,0 +1,1027 @@
+//! AIR reverse-derivative bundles: preparing AIR replacements and companions before HIR-to-MIR
+//! lowering, then installing, rewriting, instantiating and finalizing them in the lowered program.
+
+use super::{
+    AnalyzedModule, DiagnosticArg, FreshMirFunctionIds, Primitive, RadixLane, SpannedCodegenError, Type,
+    air_mir_from_analysis, generate_air_lane_backward_with_companion, replace_air_lane_mir,
+};
+
+/// AIR replacements and reverse-derivative inputs prepared before HIR-to-MIR lowering.
+///
+/// [`prepare_air_backward_bundle`] extends the analyzed type arena before the
+/// HIR lowerer clones it. [`apply_air_backward_bundle`] then installs functions
+/// and companion relations into the lowered program and revalidates it. The
+/// bundle, analyzed carrier, and lowering result must come from the same run;
+/// type IDs and source definitions are not portable between unrelated bundles.
+#[cfg(feature = "device")]
+pub struct AirBackwardBundle {
+    /// AIR-derived MIR functions to replace by source definition or append.
+    /// This bare program is validated in the destination context at installation.
+    pub air_mir: crate::mir::MirProgram,
+    /// Validated AIR primals and callees used for bottom-up companion generation.
+    pub air_program: crate::air::AirProgram,
+    /// Global `(operand_ty → transposed_ty)` map for `MatMul` VJP operand
+    /// types, merged from every AIR function (annotated primals + unannotated
+    /// callees). Keys and values belong to the AIR program's analyzed type arena.
+    /// The reverse-AD transform uses direct lookup rather than scanning that
+    /// arena; empty means no transpose types were required during preparation.
+    pub matmul_transpose_types: handroll::FxHashMap<crate::semantic::TypeId, crate::semantic::TypeId>,
+}
+
+/// Backward-annotated primal metadata derived live from the analyzed unit at
+/// the phase that needs it (pre-interning in [`prepare_air_backward_bundle`],
+/// companion installation in [`apply_air_backward_bundle`]).
+#[cfg(feature = "device")]
+pub(super) struct AirBackwardPrimal {
+    pub(super) primal_def_id: crate::hir::DefId,
+    pub(super) companion_def_id: crate::hir::DefId,
+    /// Types of selected differentiable inputs, in parameter declaration order.
+    pub(super) selected_input_types: Vec<crate::semantic::TypeId>,
+    /// `DefIds` of selected differentiable input parameters, in declaration order.
+    pub(super) selected_param_sources: Vec<crate::hir::DefId>,
+    pub(super) ret_ty: crate::semantic::TypeId,
+    /// Annotated companion name from @ radix backward "name".
+    pub(super) companion_name: crate::lexer::Symbol,
+    /// Whether the primal's HIR marks it as a device kernel. Its companion
+    /// must join the same device program rather than execute as a host helper.
+    pub(super) device_resident: bool,
+}
+
+/// Derive top-level backward-primal metadata from HIR and the lowered AIR program.
+///
+/// Requires an AIR function, a HIR return type, and differentiable parameters.
+/// Empty means no annotated function passed those filters; selection alone does
+/// not prove the derivative's shape or result contract.
+#[cfg(feature = "device")]
+pub(super) fn backward_primal_metadata(
+    analysis: &AnalyzedModule,
+    air_program: &crate::air::AirProgram,
+) -> Vec<AirBackwardPrimal> {
+    use crate::hir::HirItemKind;
+
+    let mut primals = Vec::new();
+
+    // Build a lookup from DefId to AirFunction from the already-lowered AIR.
+    let air_functions: handroll::FxHashMap<crate::hir::DefId, &crate::air::AirFunction> = air_program
+        .functions
+        .iter()
+        .map(|f| (f.source, f))
+        .collect();
+
+    for (primal_def_id, backward) in analysis.radix_lanes.iter_backward() {
+        // The primal must have an AIR-lowered function (generic declarations
+        // that never specialized have none).
+        if !air_functions.contains_key(&primal_def_id) {
+            continue;
+        }
+
+        // Get the HIR function for this backward-annotated def.
+        let hir_function = analysis
+            .hir
+            .items
+            .iter()
+            .find(|item| item.def_id == primal_def_id)
+            .and_then(|item| match &item.kind {
+                HirItemKind::Function(f) => Some(f),
+                _ => None,
+            });
+
+        let Some(hir_function) = hir_function else {
+            continue;
+        };
+
+        // Companion relation metadata needs a return type and selected inputs;
+        // the shared ABI predicate below chooses differentiable parameters.
+        let Some(ret_ty) = hir_function.ret_ty else {
+            continue;
+        };
+        if hir_function.params.is_empty() {
+            continue;
+        }
+
+        // Collect differentiable tensor params dynamically. The filter is
+        // the shared companion-ABI predicate, the one the semantic signature
+        // and the AIR transform lay gradient slots out with.
+        let mut selected_input_types = Vec::new();
+        let mut selected_param_sources = Vec::new();
+        for param in &hir_function.params {
+            if crate::semantic::companion_abi::differentiates(param.ty, &analysis.types) {
+                selected_input_types.push(param.ty);
+                selected_param_sources.push(param.def_id);
+            }
+        }
+        if selected_input_types.is_empty() {
+            continue;
+        }
+
+        primals.push(AirBackwardPrimal {
+            primal_def_id,
+            companion_def_id: backward.companion_def_id,
+            selected_input_types,
+            selected_param_sources,
+            ret_ty,
+            companion_name: backward.companion_name,
+            device_resident: hir_function.is_kernel,
+        });
+    }
+
+    primals
+}
+
+/// Prepare AIR backward companion data *before* HIR→MIR lowering.
+///
+/// Call this before the HIR lowerer clones `analysis.types`. It interns gradient
+/// tuples, transpose types, and intermediate reduced tensor shapes needed by
+/// the later immutable reverse-derivative walk. Mutations are not rolled back
+/// on failure.
+///
+/// Returns `None` when no AIR lane or backward annotation exists, or AIR lowering
+/// yields no concrete functions. Generic declarations can remain templates with
+/// no executable companions. `Some` must be paired with MIR lowered from this
+/// same analysis after preparation; skipping a required bundle does not install
+/// derivative companions.
+///
+/// # Errors
+///
+/// Returns a [`SpannedCodegenError`] when AIR lowering or backward companion
+/// preparation fails.
+#[cfg(feature = "device")]
+pub fn prepare_air_backward_bundle(
+    analysis: &mut AnalyzedModule,
+) -> Result<Option<AirBackwardBundle>, SpannedCodegenError> {
+    let has_air = analysis
+        .radix_lanes
+        .iter()
+        .any(|(_, lane)| lane == RadixLane::Air);
+
+    let has_backward = analysis.radix_lanes.has_backward();
+
+    if !has_air || !has_backward {
+        return Ok(None);
+    }
+
+    let (air_program, air_mir) = air_mir_from_analysis(analysis)?;
+    if air_program.functions.is_empty() {
+        // Generic AIR declarations are source/FHIR templates.  The semantic
+        // specialization pass only admits concrete, reachable instances, so
+        // an annotated template with no concrete call site has no executable
+        // backward bundle to prepare.
+        return Ok(None);
+    }
+
+    // Pre-intern gradient-tuple types for every AIR function so that
+    // `transform_reverse_ad` can find them via `find_tuple` when it runs
+    // inside `generate_companions_bottom_up` (which receives an immutable
+    // `&TypeTable` that cannot intern new tuples itself).
+    //
+    // Without this, `find_tuple` returns None for interprocedural callees
+    // whose parameter-type combinations have never been interned, and the
+    // sentinel `TypeId(u32::MAX)` stored in `CalleeCompanionInfo::func_sig_ret`
+    // later panics in `walk_block_reverse` when `types.get(sentinel)` is
+    // called.
+    for function in &air_program.functions {
+        let tensor_param_tys: Vec<crate::semantic::TypeId> = function
+            .params
+            .iter()
+            .filter(|p| crate::semantic::tensor_type_directed::is_tensor_type(p.ty, &analysis.types))
+            .map(|p| p.ty)
+            .collect();
+        if !tensor_param_tys.is_empty() {
+            analysis.types.tuple(tensor_param_tys);
+        }
+    }
+
+    // Pre-intern transposed tensor types for MatMul operands across ALL
+    // functions (annotated primals + unannotated callees) so the reverse-AD
+    // transform can resolve them during bottom-up companion generation
+    // rather than scanning the type table. Covering every function
+    // makes MatMul VJP coverage deterministic for unannotated callees that
+    // today only succeed when a whole-table scan finds the type by accident.
+    // Each function's map merges into one global (operand_ty → transposed_ty)
+    // map carried on the bundle; TypeIds are globally interned in the shared
+    // TypeTable, so a single keyed map is valid across the whole call DAG.
+    let mut matmul_transpose_types: handroll::FxHashMap<crate::semantic::TypeId, crate::semantic::TypeId> =
+        handroll::FxHashMap::default();
+    for function in &air_program.functions {
+        matmul_transpose_types.extend(crate::air::reverse_ad::ensure_matmul_transpose_types(
+            function,
+            &mut analysis.types,
+        ));
+        // Pre-intern the intermediate tensor types produced by broadcast
+        // cotangent reductions (SumAxis chains and the Fill re-broadcast)
+        // for the same reason as the matmul transpose types above: the
+        // reverse-AD walk holds only `&TypeTable` and must resolve every
+        // intermediate reduced shape already interned. A broadcast-using
+        // primal (bias-broadcast body) otherwise hits
+        // `reverse_ad_broadcast_reduction_missing_type` during companion
+        // generation despite a valid broadcast derivative.
+        crate::air::reverse_ad::ensure_broadcast_reduction_types(function, &mut analysis.types);
+    }
+
+    // Tensor constants generated by VJPs lower through flat data and shape
+    // lists. Intern those carriers before lowering clones the analysis table;
+    // their availability must not depend on lists declared by the source.
+    let shape_element = analysis.types.primitive(Primitive::Numerus);
+    analysis.types.array(shape_element);
+
+    // Pre-intern axis-reduced tensor shapes for every interned tensor type so
+    // reduction-style VJPs (RmsNorm, Laminatio) resolve their intermediate
+    // reduced tensors during the immutable walk: `reduced_tensor_type_after_axis`
+    // can only find shapes that are already interned, and a rank-2 `rms_norm`
+    // primal otherwise fails companion generation with
+    // `reverse_ad_rms_norm_missing_reduced_type` even though the VJP is
+    // well-formed. Same invariant as the matmul/broadcast pre-interning above;
+    // the cursor runs to a fixpoint over the growing table so reduced shapes
+    // of freshly interned shapes are covered too. Rank-1 shapes reduce to the
+    // scalar element type, which is always interned, so only rank ≥ 2 needs
+    // the pass.
+    let mut cursor = 0;
+    while cursor < analysis.types.type_count() {
+        #[expect(clippy::cast_possible_truncation)]
+        let ty = radix_types::TypeId(cursor as u32);
+        cursor += 1;
+        let Type::Tensor(elem, shape) = analysis.types.get(ty) else {
+            continue;
+        };
+        let (elem, shape) = (*elem, *shape);
+        analysis.types.array(elem);
+        let dims = match analysis.types.get_index(shape) {
+            radix_types::IndexExpr::Tuple(dims) if dims.len() >= 2 => dims.clone(),
+            _ => continue,
+        };
+        for axis in 0..dims.len() {
+            let mut reduced = dims.clone();
+            reduced.remove(axis);
+            let reduced_shape = analysis
+                .types
+                .intern_index(radix_types::IndexExpr::Tuple(reduced));
+            analysis.types.tensor_with_shape(elem, reduced_shape);
+        }
+    }
+
+    // Pre-intern types needed by the reverse AD transform: the unit type
+    // (empty tuple) for the residual bundle parameter, then the gradient
+    // tuple for each backward-annotated primal. `transform_reverse_ad` runs
+    // against `&TypeTable` views that cannot intern, so every shape it may
+    // look up must already be in the analyzed table here — lowering then
+    // clones this table into its lowering-owned extension arena, keeping the
+    // interned shapes visible along the whole lowering path.
+    analysis.types.unit();
+    for primal in backward_primal_metadata(analysis, &air_program) {
+        analysis.types.tuple(primal.selected_input_types.clone());
+    }
+
+    Ok(Some(AirBackwardBundle { air_mir, air_program, matmul_transpose_types }))
+}
+
+/// Install AIR replacements and backward companions into a lowered MIR carrier.
+///
+/// Consume a bundle from [`prepare_air_backward_bundle`] only after
+/// `crate::mir::lower_analyzed_unit` has lowered the same prepared analysis.
+/// The arenas, source identities, and lane metadata must still agree. This
+/// replaces AIR primals, generates companions bottom-up, records lossless
+/// primal/companion relations, and finalizes available shape instances.
+///
+/// Program mutations consume and rebuild the validation token; success returns
+/// a validated carrier with updated companion/template side tables, not a bare
+/// mutated program. `no_fuse` disables annotated-companion fusion. Companion
+/// relation construction currently retains selected-input/output slices for
+/// the process lifetime.
+///
+/// # Errors
+///
+/// Returns a [`SpannedCodegenError`] for replacement, generation, relation,
+/// shape-finalization, ID-exhaustion, or MIR-validation failures. Consumed MIR
+/// and bundle state are not returned on error.
+#[cfg(feature = "device")]
+pub fn apply_air_backward_bundle<'a>(
+    lowered: crate::mir::LoweredMirUnit<'a>,
+    bundle: AirBackwardBundle,
+    analysis: &AnalyzedModule,
+    no_fuse: bool,
+) -> Result<crate::mir::LoweredMirUnit<'a>, SpannedCodegenError> {
+    use crate::air::reverse_ad_callgraph::generate_companions_bottom_up;
+    use handroll::FxHashMap;
+
+    let mut lowered = replace_air_lane_mir(lowered, bundle.air_mir)?;
+    let mut fresh_ids = FreshMirFunctionIds::after(
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .map(|function| function.id),
+    );
+
+    // Build maps for bottom-up companion generation from the derived primals.
+    let primals = backward_primal_metadata(analysis, &bundle.air_program);
+    let backward_def_ids: Vec<crate::hir::DefId> = primals.iter().map(|s| s.primal_def_id).collect();
+
+    let companion_names: FxHashMap<crate::hir::DefId, crate::lexer::Symbol> = primals
+        .iter()
+        .map(|s| (s.primal_def_id, s.companion_name))
+        .collect();
+
+    let predeclared_companions: FxHashMap<crate::hir::DefId, crate::hir::DefId> = primals
+        .iter()
+        .map(|s| (s.primal_def_id, s.companion_def_id))
+        .collect();
+
+    // Run bottom-up companion generation.  This produces companions for all
+    // functions in the call DAG (annotated primals + unannotated callees) and
+    // a populated callee_info map so Call bindings are resolved.
+    let mut names = crate::air::AirNameAllocator::new();
+    let generated = generate_companions_bottom_up(
+        &bundle.air_program,
+        &backward_def_ids,
+        &companion_names,
+        &predeclared_companions,
+        &mut names,
+        lowered.validated.validation().types.as_table(),
+        &bundle.matmul_transpose_types,
+        &mut lowered.interner,
+    )
+    .map_err(|errors| {
+        let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+        SpannedCodegenError {
+            message: format!("call-graph companion generation failed: {}", messages.join("; ")),
+            args: vec![DiagnosticArg::new("issue", "air_companion_generation_failed")],
+            span: None,
+        }
+    })?;
+
+    // Companion generation interns generated names (`__backward_callee_N`)
+    // into `lowered.interner` after `build_lowering_validation` cloned it into
+    // the validated context. Re-prove the token against the refreshed table so
+    // patch re-validation, FMIR image snapshots and runner name resolution
+    // resolve the generated symbols instead of indexing past the stale clone.
+    let (program, mut context) = lowered.validated.into_parts();
+    context.interner = crate::mir::MirInterner::Owned(std::sync::Arc::new(lowered.interner.clone()));
+    lowered.validated = crate::mir::ValidatedMir::new(program, context).map_err(|errors| {
+        let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+        SpannedCodegenError {
+            message: format!(
+                "MIR validation after backward companion addition failed: {}",
+                messages.join("; ")
+            ),
+            args: vec![DiagnosticArg::new(
+                "issue",
+                "mir_validation_after_companion_addition_failed",
+            )],
+            span: None,
+        }
+    })?;
+
+    // Index annotated companions by primal DefId for primal matching.
+    let annotated_by_primal: FxHashMap<crate::hir::DefId, &crate::air::AirFunction> = {
+        // Companions use their own DefId as `source`, not the primal's. Build
+        // a source-to-companion map once, then resolve each primal by identity.
+        let companions_by_source: FxHashMap<crate::hir::DefId, &crate::air::AirFunction> = generated
+            .annotated_companions
+            .iter()
+            .map(|companion| (companion.source, companion))
+            .collect();
+        let mut map = FxHashMap::default();
+        for primal in &primals {
+            let companion_def_id = primal.companion_def_id;
+            if let Some(&companion) = companions_by_source.get(&companion_def_id) {
+                map.insert(primal.primal_def_id, companion);
+            }
+        }
+        map
+    };
+
+    // For each annotated primal, run the validation/installation chain using the
+    // generated companion and the populated callee_info map.
+    for primal in &primals {
+        let Some(companion) = annotated_by_primal.get(&primal.primal_def_id) else {
+            return Err(SpannedCodegenError {
+                message: format!("companion not found for annotated primal DefId({})", primal.primal_def_id.0),
+                args: vec![DiagnosticArg::new("issue", "air_companion_missing_for_primal")],
+                span: None,
+            });
+        };
+        let companion = (*companion).clone();
+        // The returned entry carries the primal-to-companion facts onto
+        // the lowered unit (the owned carrier), so the device-program
+        // constructor can materialize the companion as device kernels.
+        let (next, entry) =
+            generate_air_lane_backward_with_companion(primal, companion, lowered, &mut fresh_ids, no_fuse)?;
+        lowered = next;
+        // Fail-closed carrier insertion: duplicate or
+        // contradictory relation rows for one primal are a hard error, never
+        // a silent overwrite.
+        lowered
+            .companions
+            .try_insert(entry)
+            .map_err(|error| SpannedCodegenError {
+                message: format!("companion relation carrier rejected: {error}"),
+                args: vec![DiagnosticArg::new("issue", "air_companion_carrier_rejected")],
+                span: None,
+            })?;
+    }
+
+    lowered = install_unannotated_companions(lowered, &generated.unannotated_companions, &mut fresh_ids)?;
+
+    finalize_air_backward_shapes(lowered)
+}
+
+/// Validate and append generated callee companions with collision-free function IDs.
+///
+/// Their source definitions already connect interprocedural calls. Patching
+/// consumes the prior token and returns only revalidated MIR.
+#[cfg(feature = "device")]
+pub(super) fn install_unannotated_companions<'a>(
+    mut lowered: crate::mir::LoweredMirUnit<'a>,
+    companions: &[crate::air::AirFunction],
+    fresh_ids: &mut FreshMirFunctionIds,
+) -> Result<crate::mir::LoweredMirUnit<'a>, SpannedCodegenError> {
+    // Emit unannotated callee companions into the MIR program.  These are
+    // companions for functions that are called but not themselves annotated
+    // with @ radix backward.  They must be lowered to MIR so the backward
+    // sub-companion Call targets are available at link time.
+    let mut unannotated_functions = Vec::new();
+    for companion in companions {
+        let companion_program = crate::air::AirProgram { functions: vec![companion.clone()] };
+        crate::air::validate_program(&companion_program).map_err(|errors| {
+            let messages: Vec<String> = errors.iter().map(|e| format!("{e:?}")).collect();
+            SpannedCodegenError {
+                message: format!("unannotated callee companion AIR validation failed: {}", messages.join("; ")),
+                args: vec![DiagnosticArg::new("issue", "air_companion_validation_failed")],
+                span: None,
+            }
+        })?;
+        let companion_mir = radix_air_bridge::to_mir_program(
+            &companion_program,
+            &radix_air_bridge::AirToMirContext::with_interner_and_types(
+                &lowered.interner,
+                lowered.validated.validation().types.as_table(),
+            ),
+        )
+        .map_err(|errors| {
+            let messages: Vec<String> = errors.iter().map(|e| format!("{e:?}")).collect();
+            SpannedCodegenError {
+                message: format!("unannotated callee companion MIR lowering failed: {}", messages.join("; ")),
+                args: vec![DiagnosticArg::new("issue", "air_companion_mir_lowering_failed")],
+                span: None,
+            }
+        })?;
+        for mut function in companion_mir.functions {
+            function.id = fresh_ids.next()?;
+            unannotated_functions.push(function);
+        }
+    }
+    lowered = lowered
+        .patch_program(|program| {
+            program.functions.extend(unannotated_functions);
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .map_err(|error| match error {
+            radix_mir::validate::PatchProgramError::Patch(never) => match never {},
+            radix_mir::validate::PatchProgramError::Validation(errors) => {
+                let messages = errors
+                    .iter()
+                    .map(|error| error.message.clone())
+                    .collect::<Vec<_>>();
+                SpannedCodegenError {
+                    message: format!(
+                        "MIR validation after backward companion addition failed: {}",
+                        messages.join("; ")
+                    ),
+                    args: vec![DiagnosticArg::new(
+                        "issue",
+                        "mir_validation_after_companion_addition_failed",
+                    )],
+                    span: None,
+                }
+            }
+        })?;
+    Ok(lowered)
+}
+
+/// Apply concrete shape bindings from existing call-site monomorphizations to
+/// AIR-generated backward MIR after the bundle has been installed.
+///
+/// AIR companions are generated after ordinary HIR-to-MIR monomorphization, so
+/// they cannot participate in that earlier pass. Candidate shape tuples come
+/// from all existing shape-bearing monomorphizations: each companion is tried
+/// against tuples matching its shape-symbol count, and failed instantiations
+/// are skipped. Call rewriting then infers actual bindings and requires a
+/// corresponding concrete instance. Symbolic templates are retained separately
+/// for package linking; executable shape-size survivors fail closed.
+#[cfg(feature = "device")]
+pub(super) fn finalize_air_backward_shapes(
+    mut lowered: crate::mir::LoweredMirUnit<'_>,
+) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
+    use crate::mir::MirMonomorphizationKey;
+    use crate::mir::generic::MirShapeBindings;
+
+    const UNRESOLVED_SHAPE_SIZE_SURVIVOR: &str = "unresolved shape-size constant survives monomorphization";
+
+    let companion_sources = lowered
+        .companions
+        .iter()
+        .map(|entry| entry.companion)
+        .collect::<handroll::FxHashSet<_>>();
+    let mut companion_templates = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .filter(|function| {
+            function
+                .source
+                .is_some_and(|source| companion_sources.contains(&source))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    lowered = carry_air_backward_templates(lowered, &companion_templates);
+    if companion_templates.is_empty() {
+        reject_shape_size_survivors(&lowered.validated.program().functions, UNRESOLVED_SHAPE_SIZE_SURVIVOR)?;
+        return Ok(lowered);
+    }
+
+    let concrete_shapes = lowered
+        .monomorphizations
+        .iter()
+        .filter(|monomorphization| !monomorphization.key.shape_args.is_empty())
+        .map(|monomorphization| monomorphization.key.shape_args.clone())
+        .collect::<handroll::FxHashSet<_>>();
+    if concrete_shapes.is_empty() {
+        // A symbolic companion with no concrete call-site instance is a
+        // template, not executable MIR. It stays available for later package
+        // linking and is outside the whole-executable-program survivor net.
+        return Ok(lowered);
+    }
+
+    // Clone the token's table once: AIR shape finalization interns the
+    // concrete tuple/index carriers the generated companion instances carry,
+    // and that extension must not write the table the current token still
+    // validates against. The clone is handed back to the re-validated token
+    // as its owned table below, so its lifetime is bounded by the token —
+    // no compilation-lifetime leak.
+    let mut types =
+        radix_types::TypeTable::from_snapshot(lowered.validated.validation().types.snapshot()).map_err(|message| {
+            SpannedCodegenError {
+                message: format!("MIR type metadata clone failed: {message}"),
+                args: vec![DiagnosticArg::new("issue", "mir_type_metadata_clone_failed")],
+                span: None,
+            }
+        })?;
+    let mut next_ids = FreshMirFunctionIds::after(
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .map(|function| function.id),
+    );
+    let mut instances = Vec::new();
+    let mut monomorphizations = Vec::new();
+    let mut instance_ids = handroll::FxHashMap::default();
+    let mut instance_return_types = handroll::FxHashMap::default();
+
+    for template in &mut companion_templates {
+        let symbols = companion_shape_symbols(&types, template);
+        for shape_args in &concrete_shapes {
+            if symbols.len() != shape_args.len() {
+                continue;
+            }
+            let bindings = symbols
+                .iter()
+                .copied()
+                .zip(shape_args.iter().copied())
+                .collect::<MirShapeBindings>();
+            let Some(mut instance) = finalize_air_backward_instance(&mut types, template, &bindings) else {
+                continue;
+            };
+            instance.id = next_ids.next()?;
+            let Some(source) = instance.source else {
+                return Err(SpannedCodegenError {
+                    message: "AIR companion instance has no source identity".to_owned(),
+                    args: vec![DiagnosticArg::new("issue", "air_companion_missing_source")],
+                    span: None,
+                });
+            };
+            let key = MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: shape_args.clone() };
+            instance_ids.insert(key.clone(), instance.id);
+            instance_return_types.insert(key.clone(), instance.return_ty);
+            monomorphizations.push(crate::mir::MirMonomorphization { key, function: instance.id });
+            instances.push(instance);
+        }
+    }
+
+    if instances.is_empty() {
+        reject_shape_size_survivors(&lowered.validated.program().functions, UNRESOLVED_SHAPE_SIZE_SURVIVOR)?;
+        return Ok(lowered);
+    }
+
+    let template_ids = companion_templates
+        .iter()
+        .map(|function| function.id)
+        .collect::<handroll::FxHashSet<_>>();
+    let (mut program, validation) = lowered.validated.into_parts();
+    rewrite_air_backward_calls(
+        &mut program.functions,
+        &types,
+        &companion_sources,
+        &instance_ids,
+        &instance_return_types,
+    )?;
+    program
+        .functions
+        .retain(|function| !template_ids.contains(&function.id));
+    program.functions.extend(instances);
+    reject_shape_size_survivors(&program.functions, UNRESOLVED_SHAPE_SIZE_SURVIVOR)?;
+    let concrete_validation = validation.with_owned_types(types);
+    lowered.validated = crate::mir::ValidatedMir::new(program, concrete_validation).map_err(|errors| {
+        let messages = errors
+            .iter()
+            .map(|error| error.message.clone())
+            .collect::<Vec<_>>();
+        SpannedCodegenError {
+            message: format!(
+                "MIR validation after backward shape finalization failed: {}",
+                messages.join("; ")
+            ),
+            args: vec![DiagnosticArg::new(
+                "issue",
+                "mir_validation_after_shape_finalization_failed",
+            )],
+            span: errors.first().map(|error| error.span),
+        }
+    })?;
+    lowered.monomorphizations.extend(monomorphizations);
+    Ok(lowered)
+}
+
+/// Resolve definition-based companion calls to concrete shape instances in place.
+///
+/// Infers shape bindings from argument types and retypes destination locals or
+/// temps so later calls see concrete results. Values are tracked per block.
+/// Missing instances, incompatible arguments, and companion `TryCall` forms
+/// return errors; partial mutations belong to an unvalidated program only.
+#[cfg(feature = "device")]
+pub(super) fn rewrite_air_backward_calls(
+    functions: &mut [crate::mir::MirFunction],
+    types: &crate::semantic::TypeTable,
+    companion_sources: &handroll::FxHashSet<crate::hir::DefId>,
+    instances: &handroll::FxHashMap<crate::mir::MirMonomorphizationKey, crate::mir::MirFunctionId>,
+    instance_return_types: &handroll::FxHashMap<crate::mir::MirMonomorphizationKey, crate::mir::MirType>,
+) -> Result<(), SpannedCodegenError> {
+    use crate::mir::generic::{MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index};
+    use crate::mir::{
+        MirCallee, MirGenericBindings, MirMonomorphizationKey, MirOperand, MirPlaceBase, MirStatementKind,
+        MirTerminatorKind,
+    };
+
+    // Shape binding reads slot/value types, not full projection typing or
+    // constant inference; an unavailable witness contributes no bindings.
+    fn operand_ty(
+        locals: &[crate::mir::MirLocal],
+        temps: &[crate::mir::MirTemp],
+        values: &handroll::FxHashMap<crate::mir::MirValueId, crate::mir::MirType>,
+        operand: &MirOperand,
+    ) -> Option<crate::mir::MirType> {
+        match operand {
+            MirOperand::Place(place) => match place.base {
+                MirPlaceBase::Local(id) => locals
+                    .iter()
+                    .find(|local| local.id == id)
+                    .map(|local| local.ty),
+                MirPlaceBase::Temp(id) => temps.iter().find(|temp| temp.id == id).map(|temp| temp.ty),
+            },
+            MirOperand::Temp(id) => temps.iter().find(|temp| temp.id == *id).map(|temp| temp.ty),
+            MirOperand::Value(id) => values.get(id).copied(),
+            MirOperand::Constant(_) => None,
+        }
+    }
+
+    let templates = functions
+        .iter()
+        .filter_map(|function| function.source.map(|source| (source, function.clone())))
+        .filter(|(source, _)| companion_sources.contains(source))
+        .collect::<handroll::FxHashMap<_, _>>();
+
+    for function in functions {
+        // Operand types are read from the live locals and temps: an earlier
+        // companion call in this function has already retyped its destination,
+        // and a later call consuming it must bind against that concrete type.
+        for block in &mut function.blocks {
+            let mut values = handroll::FxHashMap::default();
+            for statement in &mut block.statements {
+                if let MirStatementKind::Assign { value, .. } = &statement.kind {
+                    values.insert(value.id, value.ty);
+                }
+                let MirStatementKind::Call { destination, callee, args } = &mut statement.kind else {
+                    continue;
+                };
+                let MirCallee::Definition { source, .. } = callee else {
+                    continue;
+                };
+                let Some(template) = templates.get(source) else {
+                    continue;
+                };
+                let mut bindings = MirShapeBindings::default();
+                let mut type_bindings = MirGenericBindings::default();
+                for (expected, argument) in template.params.iter().zip(args.iter()) {
+                    let Some(actual) = operand_ty(&function.locals, &function.temps, &values, argument) else {
+                        continue;
+                    };
+                    if !bind_generic_type_witness_with_shapes(
+                        types,
+                        expected.ty,
+                        actual,
+                        &mut type_bindings,
+                        &mut bindings,
+                    ) {
+                        return Err(SpannedCodegenError {
+                            message: "call argument type mismatch".to_owned(),
+                            args: vec![DiagnosticArg::new("issue", "air_companion_call_argument_type_mismatch")],
+                            span: Some(statement.span),
+                        });
+                    }
+                }
+                let symbols = companion_shape_symbols(types, template);
+                let shape_args = symbols
+                    .iter()
+                    .filter_map(|symbol| {
+                        bindings
+                            .get(symbol)
+                            .copied()
+                            .map(|shape| canonical_index(types, shape))
+                    })
+                    .collect::<Vec<_>>();
+                let key = MirMonomorphizationKey { source: *source, type_args: Vec::new(), shape_args };
+                let Some(&target) = instances.get(&key) else {
+                    return Err(SpannedCodegenError {
+                        message: "generic call signature has unresolved type parameter".to_owned(),
+                        args: vec![DiagnosticArg::new("issue", "air_companion_unresolved_type_parameter")],
+                        span: Some(statement.span),
+                    });
+                };
+                if let Some(destination) = destination {
+                    let Some(&concrete_return) = instance_return_types.get(&key) else {
+                        return Err(SpannedCodegenError {
+                            message: "generic companion instance is missing".to_owned(),
+                            args: vec![DiagnosticArg::new("issue", "air_companion_instance_missing")],
+                            span: Some(statement.span),
+                        });
+                    };
+                    match destination.base {
+                        MirPlaceBase::Local(id) => {
+                            if let Some(local) = function.locals.iter_mut().find(|local| local.id == id) {
+                                local.ty = concrete_return;
+                            }
+                        }
+                        MirPlaceBase::Temp(id) => {
+                            if let Some(temp) = function.temps.iter_mut().find(|temp| temp.id == id) {
+                                temp.ty = concrete_return;
+                            }
+                        }
+                    }
+                }
+                *callee = MirCallee::Function(target);
+            }
+
+            if let MirTerminatorKind::TryCall { callee: MirCallee::Definition { source, .. }, .. } =
+                &block.terminator.kind
+                && templates.contains_key(source)
+            {
+                return Err(SpannedCodegenError {
+                    message: "generic call signature has unresolved type parameter".to_owned(),
+                    args: vec![DiagnosticArg::new("issue", "air_companion_unresolved_type_parameter")],
+                    span: Some(block.terminator.span),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Retain symbolic companion bodies and ordered shape parameters for package linking.
+///
+/// Existing generic parameter entries win; templates with no shape symbols
+/// need no sidecar row. The standalone program body is not removed here.
+#[cfg(feature = "device")]
+pub(super) fn carry_air_backward_templates<'a>(
+    mut lowered: crate::mir::LoweredMirUnit<'a>,
+    templates: &[crate::mir::MirFunction],
+) -> crate::mir::LoweredMirUnit<'a> {
+    // AIR companions are generated after ordinary unit monomorphization, so
+    // the lowerer cannot place them in `generic_templates` itself. Package
+    // linking sees only that sidecar when it must instantiate a companion for
+    // a caller in another unit. Carry the generated body and its shape-key
+    // declaration into the same sidecar before the package merge. The body
+    // stays in `program` for the standalone route; package instantiation uses
+    // this copy as the template and its canonical key discipline.
+    let carried = {
+        let types = lowered.validated.validation().types.as_table();
+        templates
+            .iter()
+            .filter_map(|template| {
+                let source = template.source?;
+                let symbols = companion_shape_symbols(types, template);
+                (!symbols.is_empty()).then_some((source, template.clone(), symbols))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (source, template, symbols) in carried {
+        if lowered
+            .generic_params
+            .iter()
+            .any(|(existing, _)| *existing == source)
+        {
+            continue;
+        }
+        lowered.generic_templates.push(template);
+        lowered.generic_params.push((
+            source,
+            symbols
+                .into_iter()
+                .map(|name| crate::mir::MirGenericParam { name, is_shape: true, runtime_witness: None })
+                .collect(),
+        ));
+    }
+    lowered
+}
+
+/// Collect unique shape symbols in first-encounter order from parameters, then return type.
+///
+/// Recurses through tensor-like carriers, tuples, affine bases, and divisions.
+/// This order defines companion shape-argument keys; it is not alphabetical.
+#[cfg(feature = "device")]
+pub(super) fn companion_shape_symbols(
+    types: &crate::semantic::TypeTable,
+    function: &crate::mir::MirFunction,
+) -> Vec<crate::lexer::Symbol> {
+    fn collect_index(
+        types: &crate::semantic::TypeTable,
+        index: crate::semantic::IndexId,
+        symbols: &mut Vec<crate::lexer::Symbol>,
+    ) {
+        match types.get_index(index) {
+            crate::semantic::IndexExpr::Param(symbol) => {
+                if !symbols.contains(symbol) {
+                    symbols.push(*symbol);
+                }
+            }
+            crate::semantic::IndexExpr::Tuple(dims) => {
+                for dim in dims {
+                    collect_index(types, *dim, symbols);
+                }
+            }
+            crate::semantic::IndexExpr::Affine { base, .. } => collect_index(types, *base, symbols),
+            crate::semantic::IndexExpr::Divide { numerator, .. } => collect_index(types, *numerator, symbols),
+            crate::semantic::IndexExpr::Literal(_)
+            | crate::semantic::IndexExpr::Runtime(_)
+            | crate::semantic::IndexExpr::Infer(_)
+            | crate::semantic::IndexExpr::Unspecified => {}
+        }
+    }
+
+    fn collect_type(
+        types: &crate::semantic::TypeTable,
+        ty: crate::semantic::TypeId,
+        symbols: &mut Vec<crate::lexer::Symbol>,
+    ) {
+        match types.get(ty) {
+            crate::semantic::Type::Tensor(inner, shape)
+            | crate::semantic::Type::Vector(inner, shape)
+            | crate::semantic::Type::Matrix(inner, shape)
+            | crate::semantic::Type::Sparsa(inner, shape) => {
+                collect_type(types, *inner, symbols);
+                collect_index(types, *shape, symbols);
+            }
+            crate::semantic::Type::Tuple(elements) => {
+                for element in elements {
+                    collect_type(types, *element, symbols);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut symbols = Vec::new();
+    for param in &function.params {
+        collect_type(types, param.ty.semantic_id(), &mut symbols);
+    }
+    collect_type(types, function.return_ty.semantic_id(), &mut symbols);
+    symbols
+}
+
+/// Clone a companion template and substitute shape-dependent types and constants.
+///
+/// Extends `types` as needed and expands deferred vector operations. `None`
+/// means instantiation, constant substitution, or vector expansion failed;
+/// already-interned types are not rolled back.
+#[cfg(feature = "device")]
+pub(super) fn finalize_air_backward_instance(
+    types: &mut crate::semantic::TypeTable,
+    template: &crate::mir::MirFunction,
+    bindings: &crate::mir::generic::MirShapeBindings,
+) -> Option<crate::mir::MirFunction> {
+    use crate::mir::generic::substitute_shape_size_constants;
+
+    let mut function = template.clone();
+    let span = function.span;
+    for param in &mut function.params {
+        param.ty = instantiate_air_backward_type(types, param.ty, bindings, span)?;
+    }
+    for local in &mut function.locals {
+        local.ty = instantiate_air_backward_type(types, local.ty, bindings, span)?;
+    }
+    for temp in &mut function.temps {
+        temp.ty = instantiate_air_backward_type(types, temp.ty, bindings, span)?;
+    }
+    function.return_ty = instantiate_air_backward_type(types, function.return_ty, bindings, span)?;
+    function.error_ty = match function.error_ty {
+        Some(ty) => Some(instantiate_air_backward_type(types, ty, bindings, span)?),
+        None => None,
+    };
+    for block in &mut function.blocks {
+        for statement in &mut block.statements {
+            match &mut statement.kind {
+                crate::mir::MirStatementKind::Assign { value, .. } => {
+                    value.ty = instantiate_air_backward_type(types, value.ty, bindings, span)?;
+                }
+                crate::mir::MirStatementKind::RuntimeCall { call, .. } => {
+                    call.return_ty = instantiate_air_backward_type(types, call.return_ty, bindings, span)?;
+                    if let crate::mir::MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
+                        conversion.source_ty =
+                            instantiate_air_backward_type(types, conversion.source_ty, bindings, span)?;
+                        conversion.target_ty =
+                            instantiate_air_backward_type(types, conversion.target_ty, bindings, span)?;
+                    }
+                }
+                crate::mir::MirStatementKind::Construct { aggregate, .. } => {
+                    aggregate.ty = instantiate_air_backward_type(types, aggregate.ty, bindings, span)?;
+                }
+                crate::mir::MirStatementKind::Call { .. } => {}
+            }
+        }
+    }
+    if !substitute_shape_size_constants(types, &mut function, bindings) {
+        return None;
+    }
+    // The instance is executable: expand its deferred vector ops now, and
+    // refuse an instance whose ops cannot expand.
+    let mut errors = Vec::new();
+    crate::mir::expand_deferred_vector_ops(types, &mut function, &mut errors);
+    errors.is_empty().then_some(function)
+}
+
+/// Substitute shape bindings, including nested tuple elements, into a MIR type.
+///
+/// Newly interned types belong to `types`; `None` discards the instantiator's
+/// detailed error for this candidate so another shape combination may be tried.
+#[cfg(feature = "device")]
+pub(super) fn instantiate_air_backward_type(
+    types: &mut crate::semantic::TypeTable,
+    ty: crate::mir::MirType,
+    bindings: &crate::mir::generic::MirShapeBindings,
+    span: crate::lexer::Span,
+) -> Option<crate::mir::MirType> {
+    if let crate::semantic::Type::Tuple(elements) = types.get(ty.semantic_id()).clone() {
+        let elements = elements
+            .into_iter()
+            .map(|element| {
+                instantiate_air_backward_type(types, crate::mir::MirType::semantic(element), bindings, span)
+                    .map(crate::mir::MirType::semantic_id)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return Some(crate::mir::MirType::semantic(
+            types.intern(crate::semantic::Type::Tuple(elements)),
+        ));
+    }
+    crate::mir::generic::instantiate_generic_type_with_shapes(
+        types,
+        ty,
+        &crate::mir::MirGenericBindings::default(),
+        bindings,
+        span,
+    )
+    .ok()
+}
+
+/// Refuse the first executable function retaining a symbolic shape-size constant.
+#[cfg(feature = "device")]
+pub(super) fn reject_shape_size_survivors(
+    functions: &[crate::mir::MirFunction],
+    message: &str,
+) -> Result<(), SpannedCodegenError> {
+    for function in functions {
+        let mut function = function.clone();
+        if crate::mir::generic::function_contains_shape_size(&mut function) {
+            return Err(SpannedCodegenError {
+                message: message.to_owned(),
+                args: vec![DiagnosticArg::new(
+                    "issue",
+                    "unresolved_shape_size_constant_survives_monomorphization",
+                )],
+                span: Some(function.span),
+            });
+        }
+    }
+    Ok(())
+}

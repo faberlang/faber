@@ -9,16 +9,6 @@ syntax = "for from tensor at [i, j, k] let cell { }"
 related = ["apud", "itera", "ex", "tensor"]
 locale = "en"
 
-+++ text stdout
-0 0 0 1.0
-0 0 1 2.0
-0 1 0 3.0
-0 1 1 4.0
-1 0 0 5.0
-1 0 1 6.0
-1 1 0 7.0
-1 1 1 8.0
-
 +++ faber
 # =============================================================================
 # apud rank-3 — `at [i, j, k]` walks a cube with three nested coordinates.
@@ -53,3 +43,13 @@ main {
         print i, j, k, cell
     }
 }
+
++++ text stdout
+0 0 0 1.0
+0 0 1 2.0
+0 1 0 3.0
+0 1 1 4.0
+1 0 0 5.0
+1 0 1 6.0
+1 1 0 7.0
+1 1 1 8.0

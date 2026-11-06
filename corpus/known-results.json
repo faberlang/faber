@@ -56,35 +56,6 @@
       }
     }
   },
-  "reference/case/sections/compile-time-reject.fab": {
-    "targets": {
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "adfirma_else_rejected"
-      }
-    }
-  },
-  "reference/case/sections/runtime-trap-stderr.fab": {
-    "targets": {
-      "runner": {
-        "outcome": "pass",
-        "expect": {
-          "exit": 70,
-          "check_only": false
-        }
-      }
-    }
-  },
-  "reference/case/sections/test-only-file.fab": {
-    "targets": {
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "test_only_source"
-      }
-    }
-  },
   "reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab": {
     "targets": {
       "runner": {
@@ -601,25 +572,6 @@
       }
     }
   },
-  "reference/method/tensor/axis-builtins-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "axis_reduction_out_of_range"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "axis_reduction_out_of_range"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "axis_reduction_out_of_range"
-      }
-    }
-  },
   "reference/operator-group/bang-dot/nonnull-none-abort.fab": {
     "targets": {
       "runner": {
@@ -1112,11 +1064,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.initializer_annotation_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM011:ascii_literal_too_long"
       }
     }
   },
@@ -1405,25 +1352,6 @@
       }
     }
   },
-  "reference/reject/cape/receptio-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM059.rethrow_in_recovery"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM059.rethrow_in_recovery"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM059:dum_loop"
-      }
-    }
-  },
   "reference/reject/cede/cede-outside-generator-reject.fab": {
     "targets": {
       "mir": {
@@ -1652,25 +1580,6 @@
       }
     }
   },
-  "reference/reject/d32/d32-removed.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.removed_decimal_width_d32"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.removed_decimal_width_d32"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM008:removed_decimal_width_d32"
-      }
-    }
-  },
   "reference/reject/d64-arithmetic-family-crossing/family-mix-reject.fab": {
     "targets": {
       "mir": {
@@ -1744,25 +1653,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "decimal_literal_out_of_range"
-      }
-    }
-  },
-  "reference/reject/discerne-closed-set/closed-set-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.discerne_pattern_not_in_closed_set"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.discerne_pattern_not_in_closed_set"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:discerne_pattern_not_in_closed_set"
       }
     }
   },
@@ -1853,11 +1743,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM014.cannot_infer_empty_list_element_type"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:membership_requires_collection"
       }
     }
   },
@@ -2010,25 +1895,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "numeric_value_equality_operands_required"
-      }
-    }
-  },
-  "reference/reject/generic-call-size-argument-incomplete/call-size-args-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "expected_expression"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "expected_expression"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "PARSE030:expected_expression"
       }
     }
   },
@@ -2404,11 +2270,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.argument_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:incompatible_tensor_index"
       }
     }
   },
@@ -2423,11 +2284,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.initializer_annotation_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:expression_type_mismatch"
       }
     }
   },
@@ -2442,68 +2298,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.initializer_annotation_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:numerus_literal_out_of_range"
-      }
-    }
-  },
-  "reference/reject/inf/inf-param-error.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.nucleum_host_type"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.nucleum_host_type"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM008:nucleum_host_type"
-      }
-    }
-  },
-  "reference/reject/inf/inf-prefix-error.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM002.unknown_type"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM002.unknown_type"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM002:unknown_type"
-      }
-    }
-  },
-  "reference/reject/inf/inf-tensor-error.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.tensor_element_unbounded"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.tensor_element_unbounded"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM008:tensor_element_unbounded"
       }
     }
   },
@@ -2868,44 +2662,6 @@
       }
     }
   },
-  "reference/reject/itera/apud-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.itera_apud_requires_indexed_iterable"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.itera_apud_requires_indexed_iterable"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:itera_apud_arity_mismatch"
-      }
-    }
-  },
-  "reference/reject/itera/lockstep-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.itera_lockstep_length_mismatch"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.itera_lockstep_length_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:itera_lockstep_source_binder_arity_mismatch"
-      }
-    }
-  },
   "reference/reject/itera/range-product-decline.fab": {
     "targets": {
       "mir": {
@@ -2917,11 +2673,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.itera_range_mixed_source"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:itera_range_source_binder_arity_mismatch"
       }
     }
   },
@@ -3012,11 +2763,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.return_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM016:unsupported_conversio"
       }
     }
   },
@@ -3031,11 +2777,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.return_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM016:unsupported_conversio"
       }
     }
   },
@@ -3316,11 +3057,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.initializer_annotation_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM011:lista_capacity_mismatch"
       }
     }
   },
@@ -3492,25 +3228,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "index_provably_out_of_bounds"
-      }
-    }
-  },
-  "reference/reject/maxima/extrema-ex-retired.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_legacy_head"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_legacy_head"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "reducta_legacy_head"
       }
     }
   },
@@ -3758,25 +3475,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "ref_field_refused"
-      }
-    }
-  },
-  "reference/reject/mutabilitas/grammar-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM050.use_after_move"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM050.use_after_move"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM050:use_after_move"
       }
     }
   },
@@ -4388,25 +4086,6 @@
       }
     }
   },
-  "reference/reject/nucleum/legality-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.nucleum_raw_lane_id"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM008.nucleum_raw_lane_id"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM008:nucleum_host_effect"
-      }
-    }
-  },
   "reference/reject/nucleum/tier-duplicate-reject.fab": {
     "targets": {
       "mir": {
@@ -4651,44 +4330,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "format_type_unsupported"
-      }
-    }
-  },
-  "reference/reject/praefixum-receiver/praefixum-self-error.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM064.praefixum_captures_local"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM064.praefixum_captures_local"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM064:praefixum_captures_local"
-      }
-    }
-  },
-  "reference/reject/praefixum-type-parameter/praefixum-type-parameter-error.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM064.praefixum_type_parameter"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM064.praefixum_type_parameter"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM064:praefixum_type_parameter"
       }
     }
   },
@@ -4993,101 +4634,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "ranged_policy_unsigned_negative_bound"
-      }
-    }
-  },
-  "reference/reject/reducta-first-decline/reducta-first-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_first_requires_body"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_first_requires_body"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "reducta_first_requires_body"
-      }
-    }
-  },
-  "reference/reject/reducta/reducta-bare.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_requires_via"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_requires_via"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "reducta_requires_via"
-      }
-    }
-  },
-  "reference/reject/reducta/reducta-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_filum_requires_nucleum_kernel"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_filum_requires_nucleum_kernel"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "reducta_filum_requires_nucleum_kernel"
-      }
-    }
-  },
-  "reference/reject/reducta/reducta-pro-multikey-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_group_rank_mismatch"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_group_rank_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:reducta_group_rank_mismatch"
-      }
-    }
-  },
-  "reference/reject/reducta/reducta-unknown-op.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_unknown_operator"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_unknown_operator"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "reducta_unknown_operator"
       }
     }
   },
@@ -5680,44 +5226,6 @@
       }
     }
   },
-  "reference/reject/summa/summa-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.reducta_term_type_non_scalar"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.reducta_term_type_non_scalar"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:reducta_filum_requires_nucleum_kernel"
-      }
-    }
-  },
-  "reference/reject/summa/summa-ex-retired.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_legacy_head"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "reducta_legacy_head"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "reducta_legacy_head"
-      }
-    }
-  },
   "reference/reject/tabula/arity-reject.fab": {
     "targets": {
       "mir": {
@@ -5775,25 +5283,6 @@
       }
     }
   },
-  "reference/reject/tabula/key-not-hashable.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.copia_element_not_hashable"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.copia_element_not_hashable"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:tabula_key_not_hashable"
-      }
-    }
-  },
   "reference/reject/tabula/map-index-type-reject.fab": {
     "targets": {
       "mir": {
@@ -5810,25 +5299,6 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "map_index_type_mismatch"
-      }
-    }
-  },
-  "reference/reject/tensor-view/view-escape-decline.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.tensor_view_escape"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.tensor_view_escape"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM057:tensor_view_escape"
       }
     }
   },
@@ -6071,11 +5541,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.initializer_annotation_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM011:textus_literal_too_long"
       }
     }
   },
@@ -6090,11 +5555,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.return_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM016:unsupported_conversio"
       }
     }
   },
@@ -6109,11 +5569,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.return_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM016:unsupported_conversio"
       }
     }
   },
@@ -6128,11 +5583,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.return_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM016:unsupported_conversio"
       }
     }
   },
@@ -6155,120 +5605,6 @@
       }
     }
   },
-  "reference/reject/transfer/copy-into-alias-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.copy_into_alias"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.copy_into_alias"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM057:copy_into_alias"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-chain-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "PARSE030.copy_into_chain"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "PARSE030.copy_into_chain"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "PARSE030:copy_into_chain"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-not-storage-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.copy_into_target_not_storage"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.copy_into_target_not_storage"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM057:copy_into_target_not_storage"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-not-tensor-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM011.copy_into_target_not_tensor"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM011.copy_into_target_not_tensor"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM011:copy_into_target_not_tensor"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-rebind-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.mut_tensor_param_rebind"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.mut_tensor_param_rebind"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM057:mut_tensor_param_rebind"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-shape-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.incompatible_tensor_index"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.incompatible_tensor_index"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:incompatible_tensor_index"
-      }
-    }
-  },
   "reference/reject/transfer/copy-into-sink-reject.fab": {
     "targets": {
       "mir": {
@@ -6280,49 +5616,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM020.copy_into_target_immutable"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM012:transfer_sink_retired"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-target-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM020.copy_into_target_immutable"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM020.copy_into_target_immutable"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM020:copy_into_target_immutable"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-type-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.copy_into_type_mismatch"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM010.copy_into_type_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:copy_into_type_mismatch"
       }
     }
   },
@@ -6337,30 +5630,6 @@
         "outcome": "rejects",
         "phase": "emit",
         "diagnostic_contains": "SEM010.initializer_annotation_mismatch"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM010:copy_into_value_used"
-      }
-    }
-  },
-  "reference/reject/transfer/copy-into-view-target-reject.fab": {
-    "targets": {
-      "mir": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.copy_into_target_view"
-      },
-      "roundtrip": {
-        "outcome": "rejects",
-        "phase": "emit",
-        "diagnostic_contains": "SEM057.copy_into_target_view"
-      },
-      "runner": {
-        "outcome": "rejects",
-        "phase": "run",
-        "diagnostic_contains": "SEM057:copy_into_target_view"
       }
     }
   },

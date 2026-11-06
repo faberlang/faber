@@ -238,6 +238,7 @@ fn test_block() -> BlockStmt {
     BlockStmt {
         statements: vec![],
         end_trivia: Vec::new(),
+        opener_comment: None,
         span: Span::new(0, 1),
     }
 }
@@ -295,6 +296,7 @@ fn walk_func_decl_err() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut visitor = CountVisitor::new();
@@ -327,6 +329,7 @@ fn walk_probandum_setup() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut visitor = CountVisitor::new();
@@ -377,6 +380,7 @@ fn walk_si_walks_catch_binding_and_body() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut visitor = CountVisitor::new();
@@ -398,6 +402,7 @@ fn sin_tail_chain_beyond_max_depth_fails_closed() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut probe = DepthProbe::new();
@@ -420,6 +425,7 @@ fn sin_tail_chain_within_max_depth_walks_clean() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut probe = DepthProbe::new();
@@ -465,6 +471,7 @@ fn walk_discern_patterns() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut visitor = CountVisitor::new();
@@ -521,6 +528,7 @@ fn func_stmt(decl: FuncDecl) -> Stmt {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     }
 }
 
@@ -576,6 +584,7 @@ fn walk_itera_walks_apud_and_filum_idents() {
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
+        trailing_comment: None,
     };
 
     let mut visitor = IdentLog::new();

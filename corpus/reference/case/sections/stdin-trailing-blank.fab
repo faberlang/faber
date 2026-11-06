@@ -5,10 +5,6 @@ kind = "case"
 locale = "en"
 grammar = ["fab_file"]
 
-+++ text stdin
-first
-second
-
 +++ faber
 main {
     mut int count ← 0
@@ -21,6 +17,10 @@ main {
     }
     print "lines §"(count)
 }
+
++++ text stdin
+first
+second
 
 +++ text stdout
 lines 2

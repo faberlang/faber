@@ -27,7 +27,7 @@ fn ok(body: &str) -> Vec<String> {
 }
 
 /// The flat `list<f32>` the tensor side flattens into is the target element
-/// lista; spelling the list type in the program keeps that arena entry
+/// list; spelling the list type in the program keeps that arena entry
 /// interned, as it is in any program that names a `f32` list.
 const F32_LIST: &str = "let list<f32> seed ← [1.0, 2.0, 3.0] ↦ list<f32>";
 

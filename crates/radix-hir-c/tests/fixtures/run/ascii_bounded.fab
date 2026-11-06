@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # `ascii` is an ASCII-only text; `ascii<size N>` and `string<size N>` are bounded text.
 # The bytes are the same counted UTF-8 value a `string` is, the typechecker
@@ -36,6 +37,6 @@ main {
     let ascii<size 8> padded ← 37 ↦ ascii<size 8> via Hex
     let ascii<size 8> bits ← 255 ↦ ascii<size 8> via Bin
     let ascii<size 3> oct ← 255 ↦ ascii<size 3> via Oct
-    let ascii<_> inferred ← 255 ↦ ascii<_> via Hex
+    let ascii<size 2> inferred ← 255 ↦ ascii<_> via Hex
     print hex, padded, bits, oct, inferred
 }

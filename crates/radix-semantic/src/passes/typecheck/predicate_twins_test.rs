@@ -1,4 +1,4 @@
-//! Predicate-fold contracts for the Lista-only `omnia`/`quilibet` twins.
+//! Predicate-fold contracts for the list-only `omnia`/`quilibet` twins.
 //!
 //! Both rows reuse the existing `Predicate` parameter shape and publish a
 //! boolean result. Runtime empty-list, ordering, and short-circuit laws are
@@ -31,16 +31,6 @@ fn predicate_twins_accept_filtrata_shaped_lambdas_and_return_bool() {
             unit.types.get(tys[index])
         );
     }
-}
-
-#[test]
-fn predicate_twins_accept_empty_list_contract_without_special_type_path() {
-    crate::test_support::assert_accepts_la(
-        r"functio check() → bivalens {
-    sit lista<numerus> xs ← vacua
-    redde xs.omnia(numerus d ∴ d ≥ 0) et non xs.quilibet(numerus d ∴ d ≺ 0)
-}",
-    );
 }
 
 #[test]

@@ -4390,8 +4390,8 @@ fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) → voi
 main args args {
     let int rows ← args.rows
     let int cols ← args.cols
-    const size R ← rows
-    const size C ← cols
+    let size R ← rows
+    let size C ← cols
     mut tensor<f32, [R, C]> src ← tf32[R, C] {}
     mut tensor<f32, [4]> out ← tf32[4] {}
     mx(src, mut out)

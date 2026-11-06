@@ -47,11 +47,11 @@ const_init ::= insere_expr | expression
 # [018] insere_expr
 insere_expr ::= 'insere' STRING
 # [019] fixum_decl
-fixum_decl ::= ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl ::= ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [020] figendum_decl
 figendum_decl ::= ('figendum' | 'variandum') type_annotation IDENTIFIER '←' expression
 # [021] sit_decl
-sit_decl ::= 'sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl ::= ('sit' 'magnitudo' IDENTIFIER '←' expression) | ('sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [022] ref_decl
 ref_decl ::= 'de' concrete_type IDENTIFIER '←' expression
 # [023] array_destruct
@@ -1209,11 +1209,20 @@ trailing spaces or a missing final newline, which the text rule ignores.
 
 Every marker opens a section. There are no closers: a section runs to the next
 marker line or the end of the file. Each section, and each stream whatever its
-format, appears at most once, and the
-order is free, except that the header is always on line 1. Any other line that
+format, appears at most once, in any order; the parser accepts any order, except
+that the header is always on line 1. One empty line immediately before each
+marker after the first line is a separator, not section content. Any additional
+empty lines before a marker belong to the section above it. The reader removes
+exactly the one separator line and preserves the others. Any other line that
 starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
 hole or a helper.
+
+`faber format` writes the header first, then the program, then tests, then run
+fixtures ordered by stream: stdin, stdout, stderr. Fixture format does not affect
+its position, and repeated sections of the same kind keep their order. The
+formatter preserves section payload bytes while sorting and normalizing
+separators; an unknown kind stays among the same neighbours and is reported.
 
 Where the program is:
 
@@ -1233,8 +1242,8 @@ error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
 
 `check`, `run`, `build` and `emit` compile only the program section and ignore
 the others; programs cannot read any section. Diagnostics point at lines of the
-original file. `format` rewrites only the program section and keeps every
-other section's bytes, and the order of the sections, unchanged. Structural
+original file. `format` rewrites the program section and writes recognized
+sections in the canonical order above, keeping their payload bytes unchanged. Structural
 errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
 `unknown_section_format`, `unknown_section_name`, `duplicate_section`,
 `toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
@@ -1340,10 +1349,13 @@ use a top-level function.
   `_` is the explicit request to infer, and the type-omitted `sit name ← e`
   (likewise `varia name`, `de name`, `fixum name`) is `PARSE010`
   `binding_type_slot_required`. It may be declared without an initializer and
-  assigned exactly once later, then frozen. `varia` (en `mut`) = writable name
+  assigned exactly once later, then frozen, except a size witness, which needs
+  its initializer immediately. `varia` (en `mut`) = writable name
   (reassignable). `fixum` (en `const`) = compile-time constant only, and it goes
   with `=`: a run-time `fixum T name ← e` is `PARSE010` `runtime_const_retired`
-  (write `sit`), and the old English spelling `var` is `PARSE010` `var_retired`
+  (write `sit`); the same holds for `fixum magnitudo N ← e` (write
+  `sit magnitudo N ← e`). `fixum magnitudo N = 64` remains a static size
+  constant. The old English spelling `var` is `PARSE010` `var_retired`
   (write `mut`).
 - `de T name ← place` (en `ref T name ← place`) is a re-pointable name that
   reads through to a place: the name may be bound to another place, a write
@@ -1352,11 +1364,12 @@ use a top-level function.
   (`PARSE010` `ref_local_value_marker`).
 - `figendum` / `variandum` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
-- `↢` is the await-directed initializer for an ordinary declaration:
-  `fixum T name ↢ future`, `varia T name ↢ future`, or `sit _ name ↢ future`.
-  It has the same await and alternate-propagation semantics as
+- `↢` is the await-directed initializer for an ordinary run-time declaration:
+  `varia T name ↢ future` or `sit T name ↢ future`. It has the same await and
+  alternate-propagation semantics as `variandum T name ← future` or
   `figendum T name ← future`, but it is not a general expression operator and
-  cannot target an existing place.
+  cannot target an existing place. `fixum`/`const` has no await initializer:
+  compile-time constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `varia _ name ← value`
 - `sit _ name ← value` is the inferred write-once local; `sit T name ← value` is the typed one
 - `sit _ name` (no initializer) is the inferred deferred
@@ -1371,7 +1384,12 @@ use a top-level function.
   and the other operators on scalars, module constants, earlier constants) and
   must fit `T` whatever `T`'s overflow policy: `fixum u8 d = 300` is a compile
   error even for `saturating<u8>`. `fixum _ x = 10` infers `int`. The result is
-  an ordinary immutable local of type `T`. `varia` never takes `=`
+  an ordinary immutable local of type `T`. For a size, `fixum magnitudo N = 64`
+  is its compile-time form; `sit magnitudo N ← e` (en `let size N ← e`) is a
+  write-once run-time size witness that may appear in type dimensions. It must
+  have an initializer; deferred `sit magnitudo N`, `varia magnitudo N` and
+  `de magnitudo N` are not witnesses. The retired `fixum magnitudo N ← e`
+  spelling is `PARSE010 runtime_const_retired`. `varia` never takes `=`
   (`varia_compile_time_initializer`), and a value that is not known at compile
   time is stored with `←` (`constant_initializer_not_constant`, SEM060).
 - Deferred init: `sit numerus x` or `sit x` declares an uninitialized immutable
@@ -1383,18 +1401,18 @@ use a top-level function.
 A plain `←` bind into a writable name shares the source value; `copy` and
 `own` are the two legal ways to detach it. Binding a shareable payload — a
 collection or a genus value, including an `Option` or alias of one — from a
-read-only source (a `fixum` local or a module constant) into a writable
+read-only source (a `sit` or `fixum` local, or a module constant) into a writable
 `varia` name is `SEM065` `const_shared_into_var`; scalars bind by value and
 are always legal.
 
-| Binding (target `varia b`) | `fixum` / module-constant source | `varia` source |
-| -------------------------- | -------------------------------- | -------------- |
+| Binding (target `varia b`) | `sit` / `fixum` / module-constant source | `varia` source |
+| -------------------------- | --------------------------------------- | -------------- |
 | `varia T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
 | `varia T b ← copy a` (en `copy`) | accepted — `b` is an independent value | accepted — independent value |
 | `varia T b ← own a` (en `own`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
 | `ex a varia x, ceteri r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value; the `ceteri` binder shares the whole source, so a shareable source is SEM065 too | accepted — each binder shares its field, `ceteri` shares the whole source; the source evaluates once |
 
-- An immutable target never triggers SEM065: `fixum T b ← a` is accepted for
+- An immutable target never triggers SEM065: `sit T b ← a` is accepted for
   every source.
 - An unmarked or `de`/`ref` parameter source is outside SEM065; the borrow
   pass tracks the alias and refuses in-place mutation through it (for example
@@ -2388,7 +2406,7 @@ matrix and the numeric model; this file states only the language.
 | `trapped<R, T>` | built-in discriminated union of a `capta` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `discerne` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `cape` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `sit magnitudo N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `fixum magnitudo N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
@@ -3274,16 +3292,27 @@ call, never the intrinsic.
 
 ### Comments
 
-Faber accepts **line comments only**: `#` through end of line. The `#` must be the
-first non-whitespace token on the logical line (optional leading ASCII spaces or
-tabs only — other Unicode space separators are not skipped by the lexer).
-A `#` that follows any other token on the same line is a **lex error** with the
-message `# comments must start a line; move this comment above the code`.
+Faber accepts line comments from `#` through the end of the line. A line-start
+comment (after optional ASCII spaces or tabs) attaches forward as
+`leading_trivia` to the next statement or declaration. An end-of-line comment
+is also accepted after code only when the code on that same line completes a
+statement or declaration, or ends at `{` opening a block. It attaches as
+trailing trivia to the completed statement/declaration or to the block opener;
+a comment after `}` belongs to the statement or declaration that closes the
+block. A comment inside a multi-line unfinished expression, or after an
+operator that leaves the expression unfinished, is refused with
+`LEX007:inline_hash_after_code`: “# comments may end a line that ends a
+statement or opens a block.”
 
-Valid line-start comments attach forward as `leading_trivia` on the following
-statement or declaration (see comment-preservation). `#` inside string literals,
-`ascii` literals, `forma` templates, and other delimited literals is **not** a
-comment.
+Placement shorthand (comments are trivia, not grammar tokens):
+
+```ebnf
+line-comment = '#' *(non-newline)
+inline-placement = line-start | complete-statement line-comment | block-opener line-comment
+```
+
+`#` inside string literals, `ascii` literals, `forma` templates, and other
+delimited literals is **not** a comment.
 
 ---
 

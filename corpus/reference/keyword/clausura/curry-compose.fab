@@ -10,16 +10,6 @@ aliases = []
 related = ["clausura", "functio"]
 locale = "en"
 
-+++ text stdout
-11
-12
-101
-13
-12
-6
-9
-20
-
 +++ faber
 # =============================================================================
 # clausura/curry-compose — closures returned from functions.
@@ -72,3 +62,13 @@ main {
     print v
     print fs[1](10)
 }
+
++++ text stdout
+11
+12
+101
+13
+12
+6
+9
+20

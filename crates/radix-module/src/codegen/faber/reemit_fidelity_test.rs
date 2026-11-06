@@ -1002,7 +1002,7 @@ fn reduction_as_a_binary_operand_stays_grouped() {
 #[test]
 fn inference_hole_locals_stay_holes() {
     // `sit x ← …` must not materialize the inferred type: a materialized
-    // bounded-lista annotation narrows later spread legality on re-check.
+    // bounded-list annotation narrows later spread legality on re-check.
     //
     // D5.7 retired top-level `fixum`; this binding moves inside `incipit`
     // (the hole spelling under test is unrelated to item vs. local scope).

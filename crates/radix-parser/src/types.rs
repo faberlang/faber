@@ -38,7 +38,7 @@ use std::collections::HashSet;
 
 /// Heads whose arguments are capacities spelled in the type surface itself.
 ///
-/// `lista`, `queue`, `stack`, `textus`, and `ascii` carry their bound in the
+/// `list`, `queue`, `stack`, `text`, and `ascii` carry their bound in the
 /// type, so their applied arguments keep the explicit `Type` shape. Generic heads
 /// (`Box<T>`, user genera) use the kinded split instead: their parameter kinds
 /// are only known from declaration metadata.
@@ -508,7 +508,7 @@ impl Parser {
         loop {
             let param =
                 if path.len() == 1 && name_str == "lista" && self.looks_like_sized_range_arg() {
-                    // A count range after the `size` marker: `lista<T, magnitudo 1…8>`.
+                    // A count range after the `size` marker: `list<T, magnitudo 1…8>`.
                     self.advance();
                     let mut range = self.parse_range_arg()?;
                     range.sized = true;
@@ -527,7 +527,7 @@ impl Parser {
                 } else if path.len() == 1 && name_str == "ratio" {
                     GenericArgExpr::Type(self.parse_ratio_type_argument(&mut labels)?)
                 } else if path.len() == 1 && is_bounded_capacity_head(name_str) {
-                    // lista/queue/stack/textus/ascii spell their capacity in
+                    // list/queue/stack/text/ascii spell their capacity in
                     // the type surface itself, so their arguments keep
                     // the explicit `Type` shape (NATURAL interns as a
                     // named type) rather than the kinded split.
@@ -689,7 +689,7 @@ impl Parser {
         Ok(FuncTypeExpr { params, ret, err })
     }
 
-    /// Expand an already-consumed list-width head into `lista` with one bare-width element.
+    /// Expand an already-consumed list-width head into `list` with one bare-width element.
     ///
     /// Reject both `<...>` and bracket suffixes rather than silently ignoring an authored
     /// capacity. Interned synthetic names and the element span use the original head's span.
@@ -782,11 +782,11 @@ impl Parser {
         Ok(TypeExprKind::Sparsa(Box::new(elem), shape))
     }
 
-    /// Reject the retired wrapped numeric spelling `numerus<W>` / `fractus<W>`.
+    /// Reject the retired wrapped numeric spelling `number<W>` / `float<W>`.
     ///
     /// A width marker is its own type (`i32`, `f32`, `d64`, `inf`); the wrapped
-    /// form, the marker holes (`numerus<_>`) and the wrong-family forms
-    /// (`numerus<f32>`) are all retired. The policy words (`saturatus<W>`,
+    /// form, the marker holes (`number<_>`) and the wrong-family forms
+    /// (`number<f32>`) are all retired. The policy words (`saturatus<W>`,
     /// `modulus<W>`, `exactus<W>`) keep their argument and never reach here.
     ///
     /// Once the complete wrapper parses, its migration diagnostic is accumulated rather

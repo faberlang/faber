@@ -7,12 +7,6 @@ summary = "sit declares a run-time name that is written once; fixum is compile-t
 syntax = "sit [type] <name> ← <expression>"
 locale = "la"
 
-+++ text stdout
-Salve, Marcus!
-42
-10
-1
-
 +++ faber
 # `sit` is the run-time, write-once name. The type is optional: `sit _ x ← e`
 # infers it, `sit T x ← e` states it. `fixum` is only for compile-time facts
@@ -44,3 +38,9 @@ incipit {
     nota elige(verum)
     nota elige(falsum)
 }
+
++++ text stdout
+Salve, Marcus!
+42
+10
+1

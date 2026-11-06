@@ -8,10 +8,6 @@ summary = "Batched tensor contraction reads borrowed transpose and slice layouts
 related = ["tensor", "matmul", "ᵀ"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
-[5.0, 6.0, 7.0, 8.0]
-
 +++ faber
 # Each batch is multiplied by the same transposed identity matrix.
 # Transpose and slice borrow storage; materialize creates the returned copy.
@@ -25,3 +21,7 @@ main {
     print product.flatten()
     print second.materialize().flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+[5.0, 6.0, 7.0, 8.0]

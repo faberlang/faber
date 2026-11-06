@@ -9,11 +9,6 @@ syntax = "verum | falsum"
 related = ["falsum", "bivalens", "verum"]
 locale = "en"
 
-+++ text stdout
-true
-false
-true
-
 +++ faber
 main {
     let bool enabled ← true
@@ -22,3 +17,8 @@ main {
     print disabled
     print enabled and not disabled
 }
+
++++ text stdout
+true
+false
+true

@@ -1,4 +1,4 @@
-//! Type-conversion (conversio) codegen tests. Each compiles a small Faber program
+//! Type-conversion (conversion) codegen tests. Each compiles a small Faber program
 //! to Rust and asserts the emitted conversion pattern.
 
 use super::compile;
@@ -6,7 +6,7 @@ use crate::codegen::Target;
 use crate::driver::ModuleCompileRequest;
 use crate::test_support::test_session_la;
 
-// ── conversio glyph form ──
+// ── conversion glyph form ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -88,7 +88,7 @@ fn conversio_to_textus_emits_to_string() {
     assert!(output.code.contains(".to_string()"));
 }
 
-// ── textus / octeti conversio ──
+// ── text / bytes conversion ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -166,7 +166,7 @@ fn ascii_octeti_conversio_emits_correct_lowering() {
     );
 }
 
-// ── scalar conversio ──
+// ── scalar conversion ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -257,7 +257,7 @@ fn instans_narrow_conversio_emits_ad_praecisionem() {
     );
 }
 
-// ── valor conversio codegen ──
+// ── value conversion codegen ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -550,7 +550,7 @@ fn instans_to_textus_conversio_emits_to_rfc3339() {
     );
 }
 
-// ── collection conversio ──
+// ── collection conversion ──
 
 #[cfg(feature = "hir-rust")]
 #[test]

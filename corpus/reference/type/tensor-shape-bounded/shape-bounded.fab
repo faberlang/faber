@@ -9,13 +9,6 @@ syntax = "t.shape()[k] | let list<int, _> dims ← t.shape() | t.shape() ↦ lis
 related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-3
-3
-[2, 3]
-2
-[2, 3, 7]
-
 +++ faber
 # =============================================================================
 # tensor shape bounded — shape() has the tensor's rank as its length.
@@ -49,3 +42,10 @@ main {
     wide.append(7)
     print wide
 }
+
++++ text stdout
+3
+3
+[2, 3]
+2
+[2, 3, 7]

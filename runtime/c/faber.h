@@ -12,7 +12,7 @@
  * numeric model, ruling 17a): intermediates are `faber_i128` inside the
  * representation cap [-2^63, 2^64 - 1], checked after every operation, and
  * the 64-bit width applies once, where a value is stored. A trap prints the
- * runner's `error: <reason>` text to stderr and exits with status 1. The MIR
+ * runner's `error: <reason>` text to stderr and exits with its sysexits class. The MIR
  * runner (`faber run`) is the oracle for every behavior here; the Rust
  * runtime (`runtime/rust/src/exact.rs`, `display.rs`) is the sibling.
  *
@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sysexits.h>
 
 /* No fused multiply-add contraction, in every language mode: clang honors
  * the standard pragma; gcc ignores it and contracts by default in its GNU
@@ -133,16 +134,23 @@ typedef const char *faber_text;
 /* Traps                                                                    */
 /* ------------------------------------------------------------------------ */
 
-static inline _Noreturn void faber_trap(const char *reason) {
+static inline _Noreturn void faber_trap_class(const char *reason, int exit_class) {
     fprintf(stderr, "error: %s\n", reason);
-    exit(1);
+    exit(exit_class);
 }
 
-/* A panic: the runner's `abort: <reason>` (a violated precondition rather than
- * a failed store), exit status 1. */
-static inline _Noreturn void faber_abort(const char *reason) {
+static inline _Noreturn void faber_trap(const char *reason) {
+    faber_trap_class(reason, EX_SOFTWARE);
+}
+
+static inline _Noreturn void faber_abort_class(const char *reason, int exit_class) {
     fprintf(stderr, "abort: %s\n", reason);
-    exit(1);
+    exit(exit_class);
+}
+
+/* The caller supplies fault-specific classes when it carries the shared fault table. */
+static inline _Noreturn void faber_abort(const char *reason) {
+    faber_abort_class(reason, EX_SOFTWARE);
 }
 
 /* Decimal text of an exact value into a caller buffer of at least 41 bytes
@@ -248,6 +256,23 @@ static inline faber_i128 faber_add(faber_i128 a, faber_i128 b) {
 
 static inline faber_i128 faber_sub(faber_i128 a, faber_i128 b) {
     return faber_cap(a - b);
+}
+
+/* Advance an exact range counter only when the next value still satisfies its
+ * endpoint test. Avoiding a terminal, out-of-range update is observable for a
+ * range that ends at INT64_MIN or INT64_MAX: the runner checks the next loop
+ * condition without trapping on a value the body never visits. Bounds and
+ * the positive stride are already validated and lie inside the integer cap, so
+ * their distance fits safely in faber_i128. */
+static inline faber_i128 faber_range_advance(faber_i128 current, faber_i128 end,
+                                            faber_i128 step, bool ascending,
+                                            bool inclusive, bool *done) {
+    faber_i128 distance = ascending ? end - current : current - end;
+    if ((inclusive && step > distance) || (!inclusive && step >= distance)) {
+        *done = true;
+        return current;
+    }
+    return ascending ? faber_add(current, step) : faber_sub(current, step);
 }
 
 static inline faber_i128 faber_mul(faber_i128 a, faber_i128 b) {
@@ -450,10 +475,11 @@ static inline bool faber_approx_int(faber_i128 a, faber_i128 b) {
     return (faber_i128)1000000000 * difference <= larger;
 }
 
-/* The two integer method twins with no operator: `absolutum` and `potentia`
- * (`faber::exact::pow`); `abs` can reach `2^63` for `i64::MIN`, still in the
- * cap. A negative exponent aborts as the runner's `pow` panics. */
 static inline faber_i128 faber_abs(faber_i128 value) {
+    /* The runner's integer method keeps i64::MIN in the signed int cell. */
+    if (value == INT64_MIN) {
+        return value;
+    }
     return value < 0 ? faber_cap(-value) : value;
 }
 
@@ -504,7 +530,7 @@ static inline int64_t faber_store_i64(faber_i128 value, const char *at) {
     if (value < INT64_MIN || value > INT64_MAX) {
         char text[41];
         fprintf(stderr, "error: %s does not fit in `i64` (%s)\n", faber_i128_text(value, text), at);
-        exit(1);
+        exit(EX_SOFTWARE);
     }
     return (int64_t)value;
 }
@@ -519,7 +545,7 @@ static inline int64_t faber_store_i64(faber_i128 value, const char *at) {
             char text[41];                                                           \
             fprintf(stderr, "error: %s does not fit in `" #NAME "` (%s)\n",          \
                     faber_i128_text(value, text), at);                               \
-            exit(1);                                                                 \
+            exit(EX_SOFTWARE);                                                        \
         }                                                                            \
         return (TYPE)value;                                                          \
     }                                                                                \
@@ -1083,14 +1109,15 @@ static inline int64_t faber_fmod_i64(int64_t a, int64_t b) {
 /* The arena                                                                */
 /* ------------------------------------------------------------------------ */
 
-/* Chunks from `malloc`, bump allocation aligned to `max_align_t`, nothing
- * freed while the program runs. The root arena belongs to `main` and reaches
- * every function as the hidden first parameter `faber_a`; there is no global
- * current arena. */
+/* Chunks from `malloc`, bump allocation aligned for the decimal carrier
+ * (faber_i128) and max_align_t, nothing freed while the program runs.
+ * The root arena belongs to `main` and reaches every function as the hidden
+ * first parameter `faber_a`; there is no global current arena. */
 typedef struct faber_chunk {
     struct faber_chunk *next;
     size_t size;
     size_t used;
+    max_align_t alignment;
     unsigned char data[];
 } faber_chunk;
 
@@ -1200,7 +1227,9 @@ static inline uint64_t faber_hash_f64_key(double value) {
 #define FABER_HASH_F64(value) faber_hash_f64_key(value)
 
 static inline void *faber_alloc(faber_arena *arena, size_t size) {
-    const size_t align = _Alignof(max_align_t);
+    const size_t max_align = _Alignof(max_align_t);
+    const size_t dec_align = _Alignof(faber_i128);
+    const size_t align = max_align > dec_align ? max_align : dec_align;
     faber_chunk *chunk = arena->head;
     size_t capacity;
     if (chunk != NULL) {
@@ -1818,7 +1847,7 @@ static inline int64_t faber_dec_store(faber_dec value, const char *at, const cha
         char text[48];
         fprintf(stderr, "error: %s does not fit in `d64` (%s)%s\n",
                 faber_dec_text_into(value, text), at, inferred);
-        exit(1);
+        exit(EX_SOFTWARE);
     }
     return stored;
 }
@@ -1908,7 +1937,7 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
             exp++;
         }
         if (*exp < '0' || *exp > '9') {
-            faber_trap("textus to numerus conversion failed");
+            faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
         }
         while (*exp >= '0' && *exp <= '9') {
             if (e > 100000000) {
@@ -1918,14 +1947,14 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
             exp++;
         }
         if (*exp != '\0') {
-            faber_trap("textus to numerus conversion failed");
+            faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
         }
         exp10 += sign * e;
     } else if (*rest != '\0') {
-        faber_trap("textus to numerus conversion failed");
+        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
     }
     if (!seen_digit) {
-        faber_trap("textus to numerus conversion failed");
+        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
     }
     if (negative) {
         mantissa = -mantissa;
@@ -2157,6 +2186,17 @@ static inline int64_t faber_list_index(faber_i128 index, int64_t length) {
 FABER_LIST_FAMILY(i64, int64_t, 0)
 /* Optional signed integers retain the presence bit as part of each element. */
 FABER_LIST_FAMILY(opt_i64, faber_opt_i64, ((faber_opt_i64){0}))
+/* Optional cells are already optional values: get preserves the stored
+ * carrier and reports only whether the list index exists. */
+static inline bool faber_list_opt_i64_get(const faber_list_opt_i64 *list,
+                                          faber_i128 index,
+                                          faber_opt_i64 *out) {
+    if (index < 0 || index >= list->len) {
+        return false;
+    }
+    *out = list->items[index];
+    return true;
+}
 FABER_LIST_FAMILY(text, faber_text, faber_text_empty.s)
 FABER_LIST_FAMILY(bool, bool, false)
 FABER_LIST_FAMILY(f64, double, 0.0)
@@ -2400,6 +2440,32 @@ static inline faber_text faber_list_f32_show(faber_arena *arena, const faber_lis
     for (index = 0; index < list->len; index++) {
         char buffer[FABER_F32_TEXT];
         const char *text = faber_f32_text(list->items[index], buffer);
+        size_t length = strlen(text);
+        if (index > 0) {
+            out[at++] = ',';
+            out[at++] = ' ';
+        }
+        memcpy(out + at, text, length);
+        at += length;
+    }
+    out[at++] = ']';
+    out[at] = '\0';
+    return faber_text_seal(out - sizeof(faber_text_header), at, (int64_t)at);
+}
+
+/* A lifted f32 list operation is represented by f32 lanes but the runner
+ * displays that operation's list through its promoted float carrier. */
+static inline faber_text faber_list_f32_show_as_float(faber_arena *arena,
+                                                      const faber_list_f32 *list) {
+    size_t capacity = faber_collection_size_add(
+        3, faber_collection_size_mul(faber_collection_count_size(list->len), FABER_F64_TEXT + 2));
+    char *out = (char *)faber_alloc(arena, sizeof(faber_text_header) + capacity) + sizeof(faber_text_header);
+    size_t at = 0;
+    int64_t index;
+    out[at++] = '[';
+    for (index = 0; index < list->len; index++) {
+        char buffer[FABER_F64_TEXT];
+        const char *text = faber_f64_text((double)list->items[index], buffer);
         size_t length = strlen(text);
         if (index > 0) {
             out[at++] = ',';
@@ -3628,7 +3694,7 @@ static inline int64_t faber_text_count_cps(const char *from, size_t length) {
  * bounded-text store. */
 static inline faber_text faber_bounded_text(faber_text text, int64_t capacity) {
     if (faber_text_length(text) > capacity) {
-        faber_trap("textus to bounded textus conversion failed");
+        faber_trap_class("textus to bounded textus conversion failed", EX_DATAERR);
     }
     return text;
 }
@@ -3637,22 +3703,31 @@ static inline faber_text faber_bounded_text(faber_text text, int64_t capacity) {
  * capacity in code points, and the program ends otherwise. */
 static inline faber_text faber_bounded_ascii(faber_text text, int64_t capacity) {
     if (faber_text_length(text) > capacity) {
-        faber_trap("ascii to bounded ascii conversion failed");
+        faber_trap_class("ascii to bounded ascii conversion failed", EX_DATAERR);
     }
     return text;
 }
 
-/* `s.slice(from, to)`: code-point positions, clamped to the text, empty when
- * `from` is not before `to`; a negative position traps as the runner does. */
+/* `s.slice(from, to)`: code-point positions. Valid windows are copied; an
+ * invalid window aborts with the runner's bounds payload instead of silently
+ * clamping the requested endpoint. */
 static inline faber_text faber_text_slice(faber_arena *arena, faber_text text, faber_i128 from,
                                           faber_i128 to) {
     const unsigned char *start = (const unsigned char *)text;
     const unsigned char *end;
     faber_i128 index = 0;
-    if (from < 0 || to < 0) {
-        faber_trap("expected non-negative numerus index");
+    int64_t length = faber_text_length(text);
+    if (from < 0 || from > to || to > length) {
+        char from_text[41];
+        char to_text[41];
+        char length_text[41];
+        char reason[160];
+        (void)snprintf(reason, sizeof reason, "slice_out_of_range %s %s %s",
+                       faber_i128_text(from, from_text), faber_i128_text(to, to_text),
+                       faber_i128_text(length, length_text));
+        faber_abort(reason);
     }
-    if (from >= to) {
+    if (from == to) {
         return faber_text_empty.s;
     }
     while (*start != 0 && index < from) {
@@ -3665,7 +3740,7 @@ static inline faber_text faber_text_slice(faber_arena *arena, faber_text text, f
         index++;
     }
     return faber_text_make(arena, (const char *)start, (size_t)(end - start),
-                           index > from ? (int64_t)(index - from) : 0);
+                           (int64_t)(index - from));
 }
 
 /* `s[i]`: the code point at `index` as text. */
@@ -3704,28 +3779,55 @@ static inline bool faber_text_ends_with(faber_text text, faber_text suffix) {
            memcmp(text + text_length - suffix_length, suffix, suffix_length) == 0;
 }
 
-/* Case mapping is ASCII only: a byte outside ASCII would need the Unicode
- * tables, so it stops the program rather than answer differently from the
- * runner. */
+/* Case mapping covers ASCII and the one-to-one Latin-1 alphabet mappings. Other
+ * non-ASCII code points are refused rather than silently mapped differently. */
 static inline faber_text faber_text_case(faber_arena *arena, faber_text text, bool upper) {
     size_t length = (size_t)faber_text_hdr(text)->bytes;
     char *buffer = faber_alloc(arena, sizeof(faber_text_header) + length + 1);
-    char *out = buffer + sizeof(faber_text_header);
-    size_t index;
-    for (index = 0; index < length; index++) {
-        unsigned char c = (unsigned char)text[index];
-        if (c >= 0x80) {
-            faber_abort("unsupported on target c: case mapping of non-ASCII text");
+    unsigned char *out = (unsigned char *)buffer + sizeof(faber_text_header);
+    const unsigned char *p = (const unsigned char *)text;
+    size_t written = 0;
+    int64_t codepoints = 0;
+    while (*p != 0) {
+        size_t step = faber_utf8_step(p);
+        uint32_t cp = faber_utf8_decode(p, step);
+        uint32_t mapped = cp;
+        if (cp < 0x80) {
+            if (upper && cp >= 'a' && cp <= 'z') {
+                mapped = cp - 'a' + 'A';
+            } else if (!upper && cp >= 'A' && cp <= 'Z') {
+                mapped = cp - 'A' + 'a';
+            }
+        } else if (upper && cp == 0x00DF) {
+            faber_abort("unsupported on target c: expanding case mapping");
+        } else if (upper && cp == 0x00FF) {
+            faber_abort("unsupported on target c: case mapping outside Latin-1");
+        } else if (upper && ((cp >= 0x00E0 && cp <= 0x00F6) ||
+                             (cp >= 0x00F8 && cp <= 0x00FE))) {
+            mapped = cp - 0x20;
+        } else if (!upper && ((cp >= 0x00C0 && cp <= 0x00D6) ||
+                              (cp >= 0x00D8 && cp <= 0x00DE))) {
+            mapped = cp + 0x20;
+        } else if (cp >= 0x80 && cp <= 0xFF) {
+            /* No case change, but it is a supported Latin-1 code point. */
+            mapped = cp;
+        } else if (cp >= 0x80) {
+            faber_abort("unsupported on target c: case mapping outside Latin-1");
         }
-        if (upper && c >= 'a' && c <= 'z') {
-            c = (unsigned char)(c - 'a' + 'A');
-        } else if (!upper && c >= 'A' && c <= 'Z') {
-            c = (unsigned char)(c - 'A' + 'a');
+        if (mapped >= 0x80 && mapped <= 0xBF) {
+            memcpy(out + written, p, step);
+            written += step;
+        } else if (mapped < 0x80) {
+            out[written++] = (unsigned char)mapped;
+        } else {
+            out[written++] = 0xC3;
+            out[written++] = (unsigned char)(mapped - 0x40);
         }
-        out[index] = (char)c;
+        p += step;
+        codepoints++;
     }
-    out[length] = '\0';
-    return faber_text_seal(buffer, length, (int64_t)length);
+    out[written] = '\0';
+    return faber_text_seal(buffer, written, codepoints);
 }
 
 /* Unicode White_Space, which `trim` strips from both ends. */
@@ -3865,25 +3967,29 @@ enum {
     FABER_CONV_BYTES_TEXT = 6
 };
 
-static inline _Noreturn void faber_conv_fail(int kind, int why) {
+static inline const char *faber_conv_reason(int kind, int why) {
     switch (kind) {
     case FABER_CONV_TEXT_INT:
-        faber_trap(why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
-                                            : "textus to numerus conversion out of range");
+        return why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
+                                        : "textus to numerus conversion out of range";
     case FABER_CONV_TEXT_FLOAT:
-        faber_trap("textus to fractus conversion failed");
+        return "textus to fractus conversion failed";
     case FABER_CONV_TEXT_BOOL:
-        faber_trap("text to bivalens conversion failed");
+        return "text to bivalens conversion failed";
     case FABER_CONV_ASCII_PACK:
-        faber_trap(why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
-                                              : "ascii_pack_width_overflow");
+        return why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
+                                          : "ascii_pack_width_overflow";
     case FABER_CONV_BYTES_TEXT:
-        faber_trap("list<b8> to textus conversion failed");
+        return "list<b8> to textus conversion failed";
     case FABER_CONV_INT_INT:
-        faber_trap("numerus to numerus conversion out of range");
+        return "numerus to numerus conversion out of range";
     default:
-        faber_trap("fractus to numerus conversion out of range");
+        return "fractus to numerus conversion out of range";
     }
+}
+
+static inline _Noreturn void faber_conv_fail(int kind, int why) {
+    faber_trap_class(faber_conv_reason(kind, why), EX_DATAERR);
 }
 
 /* `numerus ↦ ascii<N> via Hex|Bin|Oct`: the zero-padded fixed-width digits

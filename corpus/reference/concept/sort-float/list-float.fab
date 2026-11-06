@@ -6,11 +6,6 @@ category = "sort"
 grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
-+++ text stdout
-[-1.5, -0.0, -0.0, 0.0, 0.0, 1.0, 2.5]
-[2.5, 1.0, 0.0, 0.0, -0.0, -0.0, -1.5]
-[2.5, 0.0, -1.5, -0.0, 1.0, 0.0, -0.0]
-
 +++ faber
 # Floats use IEEE total order: -0.0 sorts before +0.0, varia ascending order.
 incipit {
@@ -19,3 +14,8 @@ incipit {
     nota ordinata via descendens ex xs
     nota xs
 }
+
++++ text stdout
+[-1.5, -0.0, -0.0, 0.0, 0.0, 1.0, 2.5]
+[2.5, 1.0, 0.0, 0.0, -0.0, -0.0, -1.5]
+[2.5, 0.0, -1.5, -0.0, 1.0, 0.0, -0.0]

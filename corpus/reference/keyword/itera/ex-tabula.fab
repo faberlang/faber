@@ -9,12 +9,6 @@ syntax = "for from <tabula> let <value> { <body> }"
 related = ["tabula", "de", "ex", "itera"]
 locale = "en"
 
-+++ text stdout
-1
-2
-3
-6
-
 +++ faber
 # =============================================================================
 # ex-tabula — `for from <tabula>` value iteration.
@@ -70,3 +64,9 @@ main {
     }
     print totum
 }
+
++++ text stdout
+1
+2
+3
+6

@@ -25,8 +25,10 @@
 //! single-file header may also carry the corpus reject oracle `diagnostics = ["CODE:issue", ...]`
 //! (operator decision 2026-11-04): the case is then refused with every token present on any
 //! target it runs on — the same key `scripta/grammar-reject-harness` enforces on exempla — and
-//! an explicit pin still overrides it. Other header keys belong to the corpus and the compiler
-//! and are ignored. A bare input is judged the same way as a single-file case.
+//! an explicit pin still overrides it. A `runner` target pin may set `device_mode = "explicit"`
+//! or `"eligible"`; the runner forwards that choice to `--device-mode` and leaves the CLI default
+//! untouched when omitted. Other header keys belong to the corpus and the compiler and are
+//! ignored. A bare input is judged the same way as a single-file case.
 //!
 //! Target dispatch is separate from compiler target availability. `runner` executes here;
 //! feature-gated `rust`, `canonical`, `gpu`, and `clif-jit` executors live in sibling files under
@@ -58,6 +60,8 @@
 //! A completed summary returns normally only when at least one case was judged and none failed;
 //! all-not-applicable or failing runs exit 1. Executor-wide setup failures may exit earlier.
 
+pub(super) mod shared;
+
 #[cfg(feature = "hir-rust")]
 mod canonical;
 #[cfg(feature = "mir-clif")]
@@ -88,13 +92,14 @@ use fixture::{Fixture, Golden, InputSections, read_input_sections, stdin_stream}
 use radix::module::codegen::Target;
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(test)]
+use shared::{ChildError, DrainMessage, collect_drains};
+use shared::{directory_entries, json_line, parse_toml, run_bounded};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -110,10 +115,6 @@ const CASE_TIMEOUT_SECS: u64 = 120;
 /// target prepare command. Those compile many members at once and legitimately outlast
 /// a single case.
 const SUITE_STEP_TIMEOUT: Duration = Duration::from_secs(600);
-/// Grace for the drain threads after the process group is killed: a descendant
-/// that called `setsid` escapes the group kill and can still hold a pipe.
-const DRAIN_GRACE: Duration = Duration::from_secs(2);
-
 /// Iterate diagnostics with refusals before advisory warnings, preserving source order per group.
 ///
 /// Analysis can report warnings before a later target error; corpus reasons lead with the blocker
@@ -185,7 +186,8 @@ struct SuiteManifest {
 
 /// One `[targets.<name>]` recipe: how the `external` lane turns a case's
 /// emitted source into a runnable artifact. The built-in executors (`runner`,
-/// `clif-jit`) use none of this; `rust` and `canonical` read only `runtime`;
+/// `clif-jit`) use none of this; `rust` reads only `runtime` and `release`,
+/// `canonical` only `runtime`;
 /// `gpu` reads only `mode`. Command lists are templates whose `{suite}`,
 /// `{runtime}`, `{workspace}`, `{case_dir}`, `{source}` and `{artifact}`
 /// placeholders the lane substitutes before spawning.
@@ -226,6 +228,12 @@ struct SuiteTarget {
     /// emit-and-link recipe.
     #[serde(default)]
     product: bool,
+    /// Build the optimized profile: `faber build --release` for every product
+    /// or package build this lane runs, and `cargo build --release` on the
+    /// `rust` lane. A suite that measures speed (`corpus/bench`) sets it; a
+    /// correctness suite leaves it off and builds the debug profile.
+    #[serde(default)]
+    release: bool,
     /// Extra files written into the case workspace before building (a
     /// `go.mod`, a module map), each a template expanded with the lane's paths.
     #[serde(default)]
@@ -418,6 +426,9 @@ struct TargetExpectation {
     observed_exit: Option<i32>,
     /// Program arguments replacing the case-wide list; `Some([])` deliberately clears it.
     args: Option<Vec<String>>,
+    /// Compiler device admission for runner executions; omitted leaves faber's explicit default.
+    /// This setting is only meaningful for the in-memory runner target.
+    device_mode: Option<crate::cli::DeviceMode>,
     /// Diagnostic fragment (or rustfmt/Clippy text) naming a diagnostic failure; required for
     /// diagnostic `known-fail`/`rejects` pins and expected emit rejection on a passing case.
     /// Output/status failure kinds have their own oracles instead.
@@ -458,6 +469,7 @@ impl TargetExpectation {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -586,227 +598,6 @@ impl Case {
     }
 }
 
-/// A child step that failed to spawn/poll or exceeded its execution/pipe-drain deadline.
-enum ChildError {
-    /// The process could not be spawned or polled; carrying the io::Error
-    /// keeps the "cannot start" phrasing distinct from a case verdict.
-    Io(io::Error),
-    /// The exceeded bound and any captured output with a reap status. Cleanup attempts to kill
-    /// the child/group; retained bytes let batched executors identify completed work.
-    Timeout(Duration, Option<Output>),
-}
-
-impl ChildError {
-    /// The row-level phrasing of the failure: `what` names the step ("runner",
-    /// "Rust emit", …), so a timeout says which bound was exceeded.
-    pub(super) fn describe(&self, what: &str) -> String {
-        match self {
-            Self::Io(error) => format!("cannot start {what}: {error}"),
-            Self::Timeout(limit, _) => {
-                format!("timeout: {what} did not finish within {}s", limit.as_secs())
-            }
-        }
-    }
-
-    /// Output collected before timeout cleanup completed, if the direct child was reaped.
-    /// `None` means an I/O error or no reap status, not necessarily that the pipes were empty.
-    fn partial_output(&self) -> Option<&Output> {
-        match self {
-            Self::Timeout(_, output) => output.as_ref(),
-            Self::Io(_) => None,
-        }
-    }
-
-    /// Whether the child exceeded its wall-clock bound, even if reaping failed.
-    fn is_timeout(&self) -> bool {
-        matches!(self, Self::Timeout(..))
-    }
-}
-
-/// Messages from detached pipe readers to the bounded collector. Each stream preserves its own
-/// chunk order; there is no ordering guarantee between stdout and stderr.
-enum DrainMessage {
-    /// Bytes from stream index 0 (stdout) or 1 (stderr); no other index is valid.
-    Data(usize, Vec<u8>),
-    /// That stream stopped reading, either at EOF, after a read error, or with no pipe supplied.
-    Closed(usize),
-}
-
-/// Capture both output streams while waiting for a child, with a wall-clock deadline.
-///
-/// Replaces the command's stdin/stdout/stderr configuration. On Unix the child leads a fresh
-/// process group; timeout cleanup attempts to kill the group and direct child. Other platforms
-/// use the process-tree fallback below. Drain threads prevent full pipes from blocking the child,
-/// but captured bytes are kept in memory with no size cap. Pipe read errors end that stream and
-/// are not surfaced as `ChildError::Io`.
-///
-/// # Errors
-///
-/// Spawn/poll errors return `ChildError::Io`; exceeding the child or pipe-closure deadline returns
-/// `Timeout`, retaining partial output when a reap status is available. Cleanup is best-effort,
-/// not a guarantee that detached descendants die. Drain grace can extend beyond `limit`, including
-/// a fresh grace floor after observing normal child exit, so `limit` is not a strict return bound.
-fn run_bounded(command: &mut Command, stdin: Stdio, limit: Duration) -> Result<Output, ChildError> {
-    command
-        .stdin(stdin)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    let mut child = command.spawn().map_err(ChildError::Io)?;
-    let (drained, receiver) = mpsc::channel();
-    drain(child.stdout.take(), 0, drained.clone());
-    drain(child.stderr.take(), 1, drained);
-    let deadline = Instant::now() + limit;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                kill_process_group(child.id());
-                child.kill().ok();
-                let status = child.wait().ok();
-                let mut parts = [None, None];
-                let mut closed = [false, false];
-                collect_drains(
-                    &receiver,
-                    &mut parts,
-                    &mut closed,
-                    Instant::now() + DRAIN_GRACE,
-                );
-                let partial = status.map(|status| Output {
-                    status,
-                    stdout: parts[0].take().unwrap_or_default(),
-                    stderr: parts[1].take().unwrap_or_default(),
-                });
-                return Err(ChildError::Timeout(limit, partial));
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(2)),
-            Err(error) => return Err(ChildError::Io(error)),
-        }
-    };
-    // The deadline stays in force past the direct child's exit: a descendant that
-    // inherited a pipe keeps it open, so joining the drain threads could block
-    // until that descendant exits on its own. A parent that only observes the exit
-    // after the deadline still needs a fresh grace floor for in-flight drain sends;
-    // with the deadline still ahead of that floor the bound is unchanged.
-    let mut parts = [None, None];
-    let mut closed = [false, false];
-    let collected = deadline.max(Instant::now() + DRAIN_GRACE);
-    if collect_drains(&receiver, &mut parts, &mut closed, collected) {
-        return Ok(Output {
-            status,
-            stdout: parts[0].take().unwrap_or_default(),
-            stderr: parts[1].take().unwrap_or_default(),
-        });
-    }
-    // Pipes still open at the deadline. Kill the group — the leader's pgid stays
-    // valid while any member lives — then reap the child and give the drains a
-    // short grace. A descendant that called `setsid` escapes the kill and can
-    // still hold a pipe, so the detached drain threads are abandoned rather than
-    // joined; dropping the receiver makes their final send fail harmlessly.
-    kill_process_group(child.id());
-    child.wait().ok();
-    collect_drains(
-        &receiver,
-        &mut parts,
-        &mut closed,
-        Instant::now() + DRAIN_GRACE,
-    );
-    Err(ChildError::Timeout(
-        limit,
-        Some(Output {
-            status,
-            stdout: parts[0].take().unwrap_or_default(),
-            stderr: parts[1].take().unwrap_or_default(),
-        }),
-    ))
-}
-
-/// Read each child pipe on its own detached thread so a chatty child cannot fill it
-/// and stall. `which` must be 0 for stdout or 1 for stderr, matching `collect_drains`' arrays.
-/// `None` sends only `Closed`. Chunks are forwarded as they arrive, preserving useful progress
-/// messages when a bounded process is killed before its pipes reach EOF. Read errors are treated
-/// like EOF; a dropped receiver ends the reader when its next send fails.
-fn drain(pipe: Option<impl Read + Send + 'static>, which: usize, drained: Sender<DrainMessage>) {
-    thread::spawn(move || {
-        if let Some(mut pipe) = pipe {
-            let mut buffer = [0_u8; 16_384];
-            loop {
-                match pipe.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(count) => {
-                        if drained
-                            .send(DrainMessage::Data(which, buffer[..count].to_vec()))
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-        drained.send(DrainMessage::Closed(which)).ok();
-    });
-}
-
-/// Collect stream chunks into caller-owned buffers until both readers stop or waiting expires.
-/// Existing buffers/closure flags are preserved so timeout cleanup can continue collection. A true
-/// result means two `Closed` messages arrived, not that reads were error-free. Buffered messages
-/// can still be consumed after `deadline`; false includes channel disconnection as well as timeout.
-/// The channel must carry only stream indices 0 and 1, or array indexing panics.
-fn collect_drains(
-    receiver: &Receiver<DrainMessage>,
-    parts: &mut [Option<Vec<u8>>; 2],
-    closed: &mut [bool; 2],
-    deadline: Instant,
-) -> bool {
-    while !closed[0] || !closed[1] {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match receiver.recv_timeout(remaining) {
-            Ok(DrainMessage::Data(which, bytes)) => {
-                parts[which].get_or_insert_with(Vec::new).extend(bytes);
-            }
-            Ok(DrainMessage::Closed(which)) => {
-                closed[which] = true;
-                parts[which].get_or_insert_with(Vec::new);
-            }
-            Err(_) => return false,
-        }
-    }
-    true
-}
-
-/// Kill every process in `leader`'s process group: the child was made its own
-/// group leader at spawn, so the negated pgid reaches its descendants too
-/// (a build tool's compiler, a shell's children). The standard library has
-/// no way to signal a process group, so this shells out to the external
-/// `kill` binary rather than take a libc dependency for one call. Failures
-/// are ignored: a group that is already gone is the common case, and the
-/// caller still reaps the direct child.
-#[cfg(unix)]
-fn kill_process_group(leader: u32) {
-    Command::new("kill")
-        .args(["-KILL", "--"])
-        .arg(format!("-{leader}"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok();
-}
-
-/// The non-Unix fallback of the group kill: `taskkill /T` walks the child's
-/// process tree. Failures are ignored for the same reason as on Unix.
-#[cfg(not(unix))]
-fn kill_process_group(leader: u32) {
-    Command::new("taskkill")
-        .args(["/F", "/T", "/PID"])
-        .arg(leader.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok();
-}
-
 /// One summary status shared by every target: failures win, otherwise at least one judged result
 /// is required. Callers count reproduced `rejects` with `passed`, and not-applicable in neither
 /// success count. An empty or all-not-applicable run returns `no-applicable-cases`.
@@ -902,6 +693,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                     .as_ref()
                     .and_then(|item| item.runtime.as_deref())
                     .unwrap_or_else(|| fail_config("rust target requires [targets.rust] runtime")),
+                suite.recipe.as_ref().is_some_and(|item| item.release),
                 &faber,
                 discover_ms,
                 started,
@@ -1016,7 +808,13 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
-        println!("{result}");
+        match json_line(&result) {
+            Ok(line) => println!("{line}"),
+            Err(error) => {
+                eprintln!("error: could not serialize corpus result row: {error}");
+                exit_status::exit_software();
+            }
+        }
     }
     let status = summary_status(passed + rejected, expected_failures, failed);
     // Keep a grep-friendly `failed: <n>` total for human logs on stderr without contaminating
@@ -1026,22 +824,25 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         args.target,
         suite.cases.len()
     );
-    println!(
-        "{}",
-        json!({
-            "schema": 1,
-            "type": "summary",
-            "target": args.target,
-            "cases": suite.cases.len(),
-            "passed": passed,
-            "rejected": rejected,
-            "expected_failures": expected_failures,
-            "not_applicable": not_applicable,
-            "failed": failed,
-            "status": status,
-            "timing_ms": {"discover": discover_ms, "total": ms(started)}
-        })
-    );
+    match json_line(&json!({
+        "schema": 1,
+        "type": "summary",
+        "target": args.target,
+        "cases": suite.cases.len(),
+        "passed": passed,
+        "rejected": rejected,
+        "expected_failures": expected_failures,
+        "not_applicable": not_applicable,
+        "failed": failed,
+        "status": status,
+        "timing_ms": {"discover": discover_ms, "total": ms(started)}
+    })) {
+        Ok(line) => println!("{line}"),
+        Err(error) => {
+            eprintln!("error: could not serialize corpus summary: {error}");
+            exit_status::exit_software();
+        }
+    }
     if status != "pass" {
         std::process::exit(1);
     }
@@ -1224,8 +1025,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
             format!("cannot read {}: {error}", manifest_path.display()),
         )
     })?;
-    let suite: SuiteManifest = toml::from_str(&text)
-        .map_err(|error| format!("invalid {}: {error}", manifest_path.display()))?;
+    let suite: SuiteManifest = parse_toml(&text, &format!("invalid {}", manifest_path.display()))?;
     if suite.version != 1 {
         return Err(format!("unsupported corpus.toml version {}", suite.version).into());
     }
@@ -1462,15 +1262,18 @@ fn resolve_suite_roots(
         .collect()
 }
 
-/// Where a suite's lanes build: `<repo>/target/corpus/<suite path in repo>`, beside cargo's own
-/// output, so no build tree lands among sources. A suite outside any Git checkout builds under the
-/// Faber cache instead (`<cache>/corpus/<absolute suite path>`). Each lane takes its own
-/// subdirectory of the returned path.
+/// Where a suite's lanes build: `<CARGO_TARGET_DIR>/corpus/<suite path in repo>`, or
+/// `<repo>/target/corpus/...` when Cargo's target directory is not configured. A suite outside
+/// any Git checkout builds under the Faber cache instead (`<cache>/corpus/<absolute suite path>`).
+/// Each lane takes its own subdirectory of the returned path.
 pub(super) fn suite_workspace(suite: &Path) -> PathBuf {
     let suite = fs::canonicalize(suite).unwrap_or_else(|_| suite.to_path_buf());
     if let Some(repo) = suite.ancestors().find(|dir| dir.join(".git").exists()) {
         let relative = suite.strip_prefix(repo).unwrap_or(Path::new(""));
-        return repo.join("target").join("corpus").join(relative);
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo.join("target"));
+        return target_dir.join("corpus").join(relative);
     }
     let relative: PathBuf = suite
         .components()
@@ -1496,11 +1299,9 @@ fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
         return Ok(());
     }
     let unreadable = |message: String| SuiteError::with_status(exit_status::NO_INPUT, message);
-    for entry in fs::read_dir(dir)
+    for entry in directory_entries(dir)
         .map_err(|error| unreadable(format!("cannot read {}: {error}", dir.display())))?
     {
-        let entry =
-            entry.map_err(|error| unreadable(format!("cannot read case entry: {error}")))?;
         let file_type = entry
             .file_type()
             .map_err(|error| unreadable(format!("cannot read case type: {error}")))?;
@@ -1756,8 +1557,8 @@ fn parse_case(
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
 ) -> Result<Case, String> {
-    let mut manifest: CaseManifest = toml::from_str(text)
-        .map_err(|error| format!("invalid {}: {error}", manifest_path.display()))?;
+    let mut manifest: CaseManifest =
+        parse_toml(text, &format!("invalid {}", manifest_path.display()))?;
     if manifest.version != 1 {
         return Err(format!(
             "unsupported case.toml version {} in {}",
@@ -1902,6 +1703,7 @@ fn resolve_case(
                 failure_kind: None,
                 observed_exit: None,
                 args: None,
+                device_mode: None,
                 diagnostic_contains: None,
                 reason: None,
                 expect: None,
@@ -1957,6 +1759,11 @@ fn resolve_case(
         .is_some_and(|why| why.trim().is_empty())
     {
         return Err(format!("{id}: known_fail_why must not be empty"));
+    }
+    if expectation.device_mode.is_some() && target != "runner" {
+        return Err(format!(
+            "{id}: device_mode is supported only by the runner target"
+        ));
     }
     let target_expect = expectation.expect.clone();
     let expect = if rooted
@@ -2185,20 +1992,31 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// `--device reference` pins sequential MIR execution independently of host capabilities.
-/// Program arguments, when nonempty, follow `--` so they cannot become faber options.
+/// The runner forwards a case's optional `[targets.runner].device_mode` to compiler invocations;
+/// absent that setting, the CLI's explicit-mode default is left intact.
 pub(super) fn runner_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
         "reference".to_owned(),
-        case.input.display().to_string(),
     ];
+    append_device_mode_args(&mut args, case);
+    args.push(case.input.display().to_string());
     if !case.args.is_empty() {
         args.push("--".to_owned());
         args.extend(case.args.iter().cloned());
     }
     args
+}
+
+fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
+    if let Some(mode) = case.target.device_mode {
+        args.push("--device-mode".to_owned());
+        args.push(match mode {
+            crate::cli::DeviceMode::Explicit => "explicit".to_owned(),
+            crate::cli::DeviceMode::Eligible => "eligible".to_owned(),
+        });
+    }
 }
 
 /// Execute one case through a `faber run --device reference` child and judge it.
@@ -2305,11 +2123,10 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 /// Arguments after the `faber` executable for the library-shaped standard: check the
 /// program and lower it to validated MIR without executing anything.
 pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
-    vec![
-        "check".to_owned(),
-        "--lower".to_owned(),
-        case.input.display().to_string(),
-    ]
+    let mut args = vec!["check".to_owned(), "--lower".to_owned()];
+    append_device_mode_args(&mut args, case);
+    args.push(case.input.display().to_string());
+    args
 }
 
 pub(super) fn is_check_only_library_candidate(case: &Case) -> bool {

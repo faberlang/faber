@@ -37,6 +37,7 @@ mod expr;
 mod float;
 mod genus;
 mod helpers;
+mod host_worker_count;
 mod items;
 mod leaf_routes;
 mod list;
@@ -52,6 +53,8 @@ mod tensor;
 mod valor;
 mod vector;
 
+pub use host_worker_count::with_host_worker_count;
+
 /// Shared C export-symbol spelling, also used by package import resolution.
 ///
 /// See `sanitize_export_name` in `items.rs` for the prefix and replacement policy. This re-export
@@ -59,6 +62,7 @@ mod vector;
 pub use items::sanitize_export_name;
 mod text;
 mod textops;
+mod trap;
 mod ty;
 
 #[cfg(test)]
@@ -729,8 +733,9 @@ impl Emitter<'_> {
         out.push_str(&equal_definitions);
         out.push_str(&copy_definitions);
         if self.module_only {
-            // A package module defines functions only; the entry unit's
-            // translation unit carries the one `main`.
+            // Package modules have no entry point, but their emitted functions
+            // may still propagate a text-payload fault into an unhandled abort.
+            append_abort_class_selector(&mut out);
             return Ok((out, self.support.uses_arena()));
         }
         if self.uses_args {
@@ -751,10 +756,16 @@ impl Emitter<'_> {
         if hir.entry.is_none() {
             // Match the no-entry refusal at the executable boundary rather than silently
             // producing a successful empty program. The runtime owns the trap's exit behavior.
-            out.push_str("    faber_trap(\"no entry function in MIR program\");\n}\n");
+            out.push_str("    ");
+            out.push_str(&crate::trap::c_trap_lit(
+                "no entry function in MIR program",
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            ));
+            out.push_str(";\n}\n");
         } else {
             out.push_str("    return 0;\n}\n");
         }
+        append_abort_class_selector(&mut out);
         Ok((out, self.support.uses_arena()))
     }
 
@@ -818,6 +829,27 @@ impl Emitter<'_> {
             }
         }
     }
+}
+
+/// Add the shared fault-code class selector only when a generated dynamic abort needs it.
+///
+/// Its prototype precedes all emitted call sites; the definition can follow `main` so the
+/// stable text snapshots for programs without dynamic aborts stay unchanged.
+fn append_abort_class_selector(out: &mut String) {
+    if !out.contains("faber_abort_dynamic(") {
+        return;
+    }
+    let include = "#include \"faber.h\"";
+    let Some(include_end) = out.find(include).map(|index| index + include.len()) else {
+        return;
+    };
+    out.insert_str(
+        include_end,
+        "\n\nstatic inline int faber_abort_exit_class(const char *reason);\n\
+         static inline _Noreturn void faber_abort_dynamic(const char *reason);",
+    );
+    out.push('\n');
+    out.push_str(&crate::trap::abort_class_selector());
 }
 
 /// True when emitted C reads the hidden arena `faber_a` as an identifier,

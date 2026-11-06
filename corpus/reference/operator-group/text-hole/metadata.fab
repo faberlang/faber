@@ -10,10 +10,6 @@ syntax = "\"<template>\"(<args>...)"
 related = ["textus", "scribe"]
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-1 + 2 = 3
-
 +++ faber
 # =============================================================================
 # § — String-template substitution holes inside quoted literals.
@@ -45,3 +41,7 @@ main {
     print "Salve, §!"(nomen)
     print "§ + § = §"(1, 2, 3)
 }
+
++++ text stdout
+Salve, Marcus!
+1 + 2 = 3

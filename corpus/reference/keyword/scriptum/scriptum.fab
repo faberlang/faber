@@ -10,11 +10,6 @@ syntax = "\"<template>\"(<args>...)"
 related = ["lege", "lineam"]
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-Marcus habet annos 30
-10 + 20 ← 30
-
 +++ faber
 # =============================================================================
 # scriptum — Creates a formatted string with `§` placeholders.
@@ -57,3 +52,8 @@ main {
     let string summa ← "10 + 20 ← §"(10 + 20)
     print summa
 }
+
++++ text stdout
+Salve, Marcus!
+Marcus habet annos 30
+10 + 20 ← 30

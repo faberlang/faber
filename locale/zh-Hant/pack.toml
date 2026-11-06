@@ -354,12 +354,19 @@ message = "未結束的 C 風格區塊註解；Faber 的行註解使用 #"
 help = "註解請以 # 開頭，而不是 // 或 /* */"
 
 [diagnostics.LEX007]
-message = "不接受行內註解"
-help = "將 # 註解放在其說明的程式碼上一行"
+message = "# 註解只能位於結束完整陳述式或開啟區塊的行尾"
+help = "將 # 放在完整陳述式或左大括號之後；不要放在未完成的運算式中。"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# 註解必須獨占一行；請將註解移到程式碼上方"
-help = "將 # 註解放在其說明的程式碼上一行"
+message = "# 註解可以放在結束陳述式或開啟區塊的行尾"
+help = "請將註解放在完整陳述式或左大括號之後；不要放在尚未完成的運算式中。"
+[diagnostics.CODEGEN001]
+message = "無法重新產生原始碼"
+help = "請先修復重新產生問題，再進行格式化或轉換"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format 和 convert 尚不能保留已接受的行尾註解"
+help = "在支援保留註解的重新產生之前，請保持原始碼不變"
 
 [diagnostics.PARSE000]
 message = "剖析時發生詞法分析器錯誤"
@@ -639,7 +646,19 @@ help = "寫成 `{keyword} T {name} ← {marker} value`；之後的 `{name} ← {
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "執行期的 `{keyword}` 宣告已廢止；`{name}` 是執行期名稱"
-help = "寫成 `{sit} T {name} ← …`（或用 `{sit} _ {name} ← …` 推斷型別）；`{fixum}` 表示編譯期事實，與 `=` 搭配"
+help = "寫成 `{sit} T {name} ← …`（執行期尺寸見證寫成 `{sit} {magnitudo} N ← value`）；`{fixum}`（包括 `{fixum} {magnitudo}`）僅用於編譯期並使用 `=`；await 初始化使用 `{sit}`，而非 `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` 只接受帶值的 `←` 形式；靜態 `=` 形式應為 `const size`"
+help = "靜態尺寸請寫 `const size {name} = <natural-number literal>`，執行期見證請寫 `let size {name} ← <value>`"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` 不會宣告尺寸見證"
+help = "執行期見證請寫 `let size N ← value`，靜態尺寸請寫 `const size N = literal`"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "執行期尺寸見證需要在 `let size {name}` 後提供初始值"
+help = "寫成 `let size {name} ← value` 以繫結執行期維度"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "`{keyword}` 宣告必須寫出型別位；`{name}` 沒有型別"
@@ -1948,6 +1967,10 @@ help = "使運算式型別符合預期型別"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "運算式型別不相符"
 help = "使運算式型別符合預期型別"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main 結束運算式必須是整數型別"
+help = "為 main 結束碼使用整數運算式"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知型別的外部值（{found}）不能存入型別為 {expected} 的儲存格"
@@ -4578,3 +4601,117 @@ help = "使用範圍子句 {ab}，或在 {ex} 中僅使用可迭代來源"
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "範圍子句 {ab} 不能用 {et} 連接來源"
 help = "將每個範圍寫成逗號後的獨立子句"
+
+[diagnostics.ENGINE001]
+message = '正在 MIR 直譯器上執行（緩慢）：{detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = '拒絕在 MIR 直譯器上執行（嚴格引擎模式）：{detail}'
+
+[diagnostics.ENGINE002]
+message = '核心 `{kernel}` 正在直譯式 lane 引擎上執行（緩慢）：{detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`（嚴格引擎模式）：{detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = '{adfirma} 訊息前需要 `{mori}`'
+
+help = '寫成 {adfirma} cond {mori} message'
+
+[diagnostics.LOCALE003]
+message = 'frontmatter 中的 reader locale `{locale_id}` 未知或無效'
+
+help = '檢查 locale id 是否為標準程式庫 reader 路徑下有效的 reader locale 目錄名稱'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'frontmatter 中的 locale `{locale_id}` 不是有效的 locale 識別碼；locale ids 必須是簡單目錄名稱'
+
+help = '在已設定的 reader-pack root 下使用單一目錄名稱，而非路徑。'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter 宣告 locale `{locale_id}`，但未設定 language-pack root'
+
+help = '設定 reader-pack root，然後選擇其下的 locale 目錄。'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'frontmatter locale `{locale_id}` 解析到 language-pack root 之外'
+
+help = '檢查 locale 目錄及其符號連結；其 pack 必須解析於已設定的 reader-pack root 內。'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'frontmatter 中的 reader locale `{locale_id}` 未知：{detail}'
+
+help = '檢查 locale 目錄是否包含可讀取且有效的 `pack.toml`。'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'frontmatter 的 `locale` 鍵必須是字串'
+
+help = '將 `locale` 寫成加引號的字串，例如 `locale = "en"`。'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = '此 source 的 reader locale 尚未解析'
+
+help = '檢查 locale id 是否為標準程式庫 reader 路徑下有效的 reader locale 目錄名稱'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "找不到檔案"
+help = "检查路径是否存在且可访问。"
+
+[diagnostics.ERR002]
+message = "沒有執行此操作的權限"
+help = "检查所需权限和访问策略。"
+
+[diagnostics.ERR003]
+message = "路徑不是目錄"
+help = "此操作请使用目录路径。"
+
+[diagnostics.ERR004]
+message = "路徑是目錄而非檔案"
+help = "请使用文件路径而非目录。"
+
+[diagnostics.ERR005]
+message = "引數無效"
+help = "提供此操作接受的参数。"
+
+[diagnostics.ERR006]
+message = "項目已存在"
+help = "选择新名称或允许替换。"
+
+[diagnostics.ERR007]
+message = "操作逾時"
+help = "重试操作或延长超时时间。"
+
+[diagnostics.ERR008]
+message = "連線遭拒"
+help = "检查服务是否正在运行并接受连接。"
+
+[diagnostics.ERR009]
+message = "連線已重設"
+help = "尝试重新连接。"
+
+[diagnostics.ERR010]
+message = "位址已被使用"
+help = "选择其他地址或释放此地址。"
+
+[diagnostics.ERR011]
+message = "輸入/輸出操作失敗"
+help = "检查底层设备、流或文件系统。"
+
+[diagnostics.ERR012]
+message = "資源已關閉"
+help = "使用前先打开或创建资源。"
+
+[diagnostics.ERR013]
+message = "值尚未設定"
+help = "读取前先设置所需值。"
+
+[diagnostics.ERR014]
+message = "資源無法使用"
+help = "检查此资源在系统上是否可用。"
+
+[diagnostics.ERR015]
+message = "操作已取消"
+help = "仅在操作可安全重复时重试。"

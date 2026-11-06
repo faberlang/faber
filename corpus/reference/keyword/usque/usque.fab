@@ -10,12 +10,6 @@ syntax = "<expression> usque <expression>"
 related = ["ante", "…"]
 locale = "en"
 
-+++ text stdout
-0
-1
-2
-3
-
 +++ faber
 # =============================================================================
 # usque — Creates an inclusive range with a Latin keyword.
@@ -47,3 +41,9 @@ main {
         print i
     }
 }
+
++++ text stdout
+0
+1
+2
+3

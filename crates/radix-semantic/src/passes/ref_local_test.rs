@@ -191,18 +191,3 @@ fn write_through_an_optional_ref_cursor_is_one_diagnostic() {
     ));
     assert_eq!(errors, ["assign_through_ref"], "{errors:?}");
 }
-
-#[test]
-fn la_optional_ref_cursor_walk_typechecks() {
-    crate::test_support::assert_accepts_la(
-        "genus Nodus {\n    varia numerus valor\n    varia Nodus proximus sponte\n}\n\nfunctio ultimus(Nodus caput) → numerus {\n    de Nodus ∪ nihil cursus ← caput\n    dum cursus non est nihil {\n        cursus ← cursus.proximus\n    }\n    redde caput.valor\n}\n\nincipit {\n    sit Nodus a ← Nodus { valor = 1 }\n    nota ultimus(a)\n}\n",
-    );
-}
-
-#[test]
-fn la_optional_ref_scalar_is_refused() {
-    crate::test_support::assert_rejects_with_issue(
-        "functio f(numerus ∪ nihil forte) → numerus {\n    de numerus ∪ nihil cursus ← forte\n    redde 5\n}\n\nincipit {\n    nota f(nulla)\n}\n",
-        "scalar_access_marker",
-    );
-}

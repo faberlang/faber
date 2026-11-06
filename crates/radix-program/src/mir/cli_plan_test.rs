@@ -19,9 +19,9 @@ fn generic_applied_arg_preserves_index_kind() {
 #[test]
 fn import_semantic_type_preserves_nested_compound_shape() {
     let mut source = radix_types::TypeTable::new();
-    let numerus = source.primitive(radix_types::Primitive::Numerus);
-    let array = source.array(numerus);
-    let tuple = source.tuple(vec![array, numerus]);
+    let number = source.primitive(radix_types::Primitive::Numerus);
+    let array = source.array(number);
+    let tuple = source.tuple(vec![array, number]);
     let input = source.intervallum(tuple);
 
     let mut target = radix_types::TypeTable::new();
@@ -200,9 +200,9 @@ fn run() args args {
     assert_eq!(lines, vec!["-x".to_owned()]);
 }
 
-// ── octeti/bytes CLI values ────────────────────────────────
+// ── byte CLI values ────────────────────────────────
 //
-// A `list<b8>` (`lista<b8>` in Latin) option or rest operand arrives
+// A `list<b8>` (the Latin spelling is `lista<b8>`) option or rest operand arrives
 // on the package-MIR runner as the argument's UTF-8 byte list, not as text:
 // the option field is `lista<b8>` and the rest field is a row list of those.
 // The Rust emitter side of the same need is pinned in
@@ -218,7 +218,7 @@ main args args {
 "#;
 
 #[test]
-fn package_mir_cli_octeti_option_value_is_the_arguments_utf8_bytes() {
+fn package_mir_cli_bytes_option_value_is_the_arguments_utf8_bytes() {
     let lines = run_cli_package(
         "cli-octeti-option",
         &[("main.fab", OCTETI_OPTION_MAIN)],
@@ -257,7 +257,7 @@ main args args {
 "#;
 
 #[test]
-fn package_mir_cli_octeti_rest_operand_value_is_rows_of_utf8_bytes() {
+fn package_mir_cli_bytes_rest_operand_value_is_rows_of_utf8_bytes() {
     let lines = run_cli_package(
         "cli-octeti-rest",
         &[("main.fab", OCTETI_REST_OPERAND_MAIN)],
@@ -787,16 +787,16 @@ fn greet() args args {}
 fn import_semantic_type_preserves_bounded_and_map_shapes() {
     use radix_types::{IndexExpr, Primitive, Type, TypeTable};
     let mut source = TypeTable::new();
-    let numerus = source.primitive(Primitive::Numerus);
+    let number = source.primitive(Primitive::Numerus);
     let cap = source.intern_index(IndexExpr::Literal(4));
     let inputs = [
-        source.bounded_array(numerus, cap),
-        source.bounded_queue(numerus, cap),
-        source.bounded_stack(numerus, cap),
+        source.bounded_array(number, cap),
+        source.bounded_queue(number, cap),
+        source.bounded_stack(number, cap),
         source.bounded_textus(cap),
         source.bounded_ascii(cap),
         source.bounded_octeti(cap),
-        source.map(numerus, numerus),
+        source.map(number, number),
     ];
 
     let mut target = TypeTable::new();
@@ -814,7 +814,7 @@ fn import_semantic_type_preserves_bounded_and_map_shapes() {
         })
         .collect();
 
-    let numerus = target.primitive(Primitive::Numerus);
+    let number = target.primitive(Primitive::Numerus);
     let literal_four = |target: &TypeTable, cap| target.get_index(cap) == &IndexExpr::Literal(4);
     let shapes: Vec<_> = outputs
         .iter()
@@ -822,12 +822,12 @@ fn import_semantic_type_preserves_bounded_and_map_shapes() {
             Type::BoundedArray { element, capacity }
             | Type::BoundedQueue { element, capacity }
             | Type::BoundedStack { element, capacity } => {
-                element == numerus && literal_four(&target, capacity)
+                element == number && literal_four(&target, capacity)
             }
             Type::BoundedTextus { capacity }
             | Type::BoundedAscii { capacity }
             | Type::BoundedOcteti { capacity } => literal_four(&target, capacity),
-            Type::Map(key, value) => key == numerus && value == numerus,
+            Type::Map(key, value) => key == number && value == number,
             other => panic!("unexpected imported shape {other:?}"),
         })
         .collect();

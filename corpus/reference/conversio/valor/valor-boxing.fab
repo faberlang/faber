@@ -9,15 +9,6 @@ syntax = "<typed-expression> ↦ valor"
 related = ["↦", "valor", "list<b8>", "lista", "tabula", "genus", "tensor"]
 locale = "en"
 
-+++ text stdout
-42
-[222, 173]
-[1, 2]
-{"alpha": 10}
-3
-4
-[5, 6]
-
 +++ faber
 # =============================================================================
 # valor — T ↦ valor boxing for scalar, byte, collection, genus, and tensor carriers.
@@ -69,3 +60,12 @@ main {
     let value boxedTensor ← grid ↦ value
     print boxedTensor
 }
+
++++ text stdout
+42
+[222, 173]
+[1, 2]
+{"alpha": 10}
+3
+4
+[5, 6]

@@ -9,12 +9,6 @@ syntax = "<string>[<index>]"
 related = ["textus", "textus-quaestiones"]
 locale = "en"
 
-+++ text stdout
-G
-ü
-ß
-e
-
 +++ faber
 # =============================================================================
 # textus — s[i] is the i-th Unicode character
@@ -43,3 +37,9 @@ main {
     print s[3]
     print s[4]
 }
+
++++ text stdout
+G
+ü
+ß
+e

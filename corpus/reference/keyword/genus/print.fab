@@ -9,14 +9,6 @@ syntax = "print <genus value>"
 related = ["genus", "discretio", "nota"]
 locale = "en"
 
-+++ text stdout
-Punctum { x = 1, nomen = "hello" }
-Vacuus {}
-Involucrum { p = Punctum { x = 1, nomen = "hello" }, gradus = [0, 1, 2], titulus = "t" }
-Nuntius.Pulsus { x = 1, y = "hello" }
-Nuntius.Finis
-hello
-
 +++ faber
 # =============================================================================
 # genus — Printing shows the construction literal
@@ -80,3 +72,11 @@ main {
     print f
     print "hello"
 }
+
++++ text stdout
+Punctum { x = 1, nomen = "hello" }
+Vacuus {}
+Involucrum { p = Punctum { x = 1, nomen = "hello" }, gradus = [0, 1, 2], titulus = "t" }
+Nuntius.Pulsus { x = 1, y = "hello" }
+Nuntius.Finis
+hello

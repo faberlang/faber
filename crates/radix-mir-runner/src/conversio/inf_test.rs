@@ -8,7 +8,7 @@ use radix_lexer::{Interner, Span};
 use radix_mir::{MirConversion, MirConversionFlavor, MirProgram, MirType, MirValidationContext};
 use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-fn textus_to_inf(text: String) -> Result<Value, RunnerError> {
+fn text_to_inf(text: String) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
     let source = types.primitive(Primitive::Textus);
     let target = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf));
@@ -35,16 +35,16 @@ fn textus_to_inf(text: String) -> Result<Value, RunnerError> {
 #[test]
 fn a_digit_token_past_the_parse_ceiling_is_a_resource_fault() {
     let digits = "9".repeat(RUNNER_INF_PARSE_DIGIT_CEILING + 1);
-    let error = textus_to_inf(digits.clone()).expect_err("over-long token must be refused");
+    let error = text_to_inf(digits.clone()).expect_err("over-long token must be refused");
     assert_eq!(error.issue, RUNNER_ISSUE_INF_SIZE_EXHAUSTED);
     // The sign is not a digit, so a signed token is held to the same bound.
-    let error = textus_to_inf(format!("-{digits}")).expect_err("over-long signed token");
+    let error = text_to_inf(format!("-{digits}")).expect_err("over-long signed token");
     assert_eq!(error.issue, RUNNER_ISSUE_INF_SIZE_EXHAUSTED);
 }
 
 #[test]
 fn a_digit_token_within_the_ceiling_parses_in_full() {
     let digits = format!("1{}", "0".repeat(999));
-    let value = textus_to_inf(digits).expect("a 1000-digit token parses");
+    let value = text_to_inf(digits).expect("a 1000-digit token parses");
     assert!(matches!(value, Value::Magnus(_)), "got {value:?}");
 }

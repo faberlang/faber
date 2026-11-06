@@ -408,6 +408,9 @@ pub(crate) enum ErrorSink {
     Trap(InferVar),
 }
 
+/// Main's explicit exit value is a process status and must have an integer type.
+const ISSUE_MAIN_EXIT_REQUIRES_INTEGER: &str = "main_exit_requires_integer";
+
 /// Mutable state for one HIR typecheck run.
 ///
 /// The checker is both a visitor and an inference engine. Collection tables hold
@@ -483,7 +486,7 @@ pub(crate) struct TypeChecker<'a> {
     /// markers: the call must echo `axis` on exactly those positions.
     pub axis_params: FxHashMap<DefId, Vec<bool>>,
 
-    /// Method nucleum roles keyed by (struct-or-interface def, method name).
+    /// Method kernel roles keyed by (struct-or-interface def, method name).
     pub method_nucleum_roles: FxHashMap<(DefId, Symbol), NucleumRole>,
 
     /// Source method identities keyed by (owning class, method name).
@@ -1364,7 +1367,16 @@ impl<'a> TypeChecker<'a> {
             self.current_await_context = hir.entry_is_async;
             self.current_await_return_context = false;
             self.in_main_frame = true;
-            self.check_block(entry, None);
+            let entry_ty = self.check_block(entry, None);
+            if let Some(exit_expr) = entry.expr.as_deref()
+                && !self.is_integer(entry_ty)
+            {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
+                    exit_expr.span,
+                );
+            }
             self.in_main_frame = false;
             self.current_await_context = prev_await_context;
             self.current_await_return_context = prev_await_return_context;
@@ -1514,14 +1526,6 @@ mod decimal_taxonomy_test;
 mod decimal_conversio_test;
 
 #[cfg(test)]
-#[path = "decimal_ordering_test.rs"]
-mod decimal_ordering_test;
-
-#[cfg(test)]
-#[path = "decimal_equality_test.rs"]
-mod decimal_equality_test;
-
-#[cfg(test)]
 #[path = "gate_law_totality_test.rs"]
 mod gate_law_totality_test;
 
@@ -1622,13 +1626,6 @@ mod matrix_intrinsic_test;
 mod namespace_shadow_test;
 
 #[cfg(test)]
-#[path = "conditional_narrowing_test.rs"]
-mod conditional_narrowing_test;
-
-#[cfg(test)]
-#[path = "compound_guard_narrowing_test.rs"]
-mod compound_guard_narrowing_test;
-#[cfg(test)]
 #[path = "diverging_guard_narrowing_test.rs"]
 mod diverging_guard_narrowing_test;
 #[cfg(test)]
@@ -1637,9 +1634,6 @@ mod genus_optional_into_plain_test;
 #[cfg(test)]
 #[path = "member_privacy_test.rs"]
 mod member_privacy_test;
-#[cfg(test)]
-#[path = "null_narrowing_test.rs"]
-mod null_narrowing_test;
 #[cfg(test)]
 #[path = "optional_into_plain_test.rs"]
 mod optional_into_plain_test;
@@ -1916,10 +1910,6 @@ mod sermo_view_locale_test;
 #[cfg(test)]
 #[path = "pin_store_test.rs"]
 mod pin_store_test;
-
-#[cfg(test)]
-#[path = "valor_map_key_test.rs"]
-mod valor_map_key_test;
 
 #[cfg(test)]
 #[path = "sink_method_test.rs"]

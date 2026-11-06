@@ -33,8 +33,8 @@ impl KeywordSurface for LatinSurface {
 fn emit_shape_error() -> String {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
     let enum_def = DefId(radix_types::USER_DEF_ID_BASE);
     let incompatible_def = DefId(radix_types::USER_DEF_ID_BASE + 1);
     let mismatch_def = DefId(radix_types::USER_DEF_ID_BASE + 2);
@@ -48,7 +48,7 @@ fn emit_shape_error() -> String {
                 type_params: Vec::new(),
                 commune_fields: vec![HirVariantField {
                     name: interner.intern("message"),
-                    ty: textus,
+                    ty: text,
                     span: span(),
                 }],
                 variants: vec![
@@ -64,12 +64,12 @@ fn emit_shape_error() -> String {
                         fields: vec![
                             HirVariantField {
                                 name: interner.intern("expected"),
-                                ty: numerus,
+                                ty: number,
                                 span: span(),
                             },
                             HirVariantField {
                                 name: interner.intern("actual"),
-                                ty: numerus,
+                                ty: number,
                                 span: span(),
                             },
                         ],

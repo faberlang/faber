@@ -8,9 +8,6 @@ syntax = "let list<int> xs ← own [1, 2, 3]"
 related = ["own", "lista"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # mutabilitas — own fresh RHS (MU-3)
@@ -20,3 +17,6 @@ main {
     let list<int> xs ← own [1, 2, 3]
     print xs.length()
 }
+
++++ text stdout
+3

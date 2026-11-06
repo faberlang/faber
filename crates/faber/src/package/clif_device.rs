@@ -109,9 +109,19 @@ pub(super) fn run_if_kernel_package(
             eprintln!("compilation failed");
             crate::exit_status::exit_for_compile_failure(&diagnostics);
         }
-        DeviceJitOutcome::Interpreted(_) => {
-            unreachable!("the explicit route reports a refusal; only the default route resumes")
-        }
+        DeviceJitOutcome::Interpreted(result) => match result {
+            Ok(()) => {
+                eprintln!(
+                    "error: explicit Cranelift route unexpectedly returned an interpreted run"
+                );
+                crate::exit_status::exit_software();
+            }
+            Err(diagnostics) => {
+                crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, pack.as_ref());
+                eprintln!("compilation failed");
+                crate::exit_status::exit_for_compile_failure(&diagnostics);
+            }
+        },
         DeviceJitOutcome::Ran(never) => match never {},
     }
 }
@@ -1483,7 +1493,7 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 4;
-        u32::from_le_bytes(word.try_into().expect("four bytes"))
+        u32::from_le_bytes([word[0], word[1], word[2], word[3]])
     }
     /// Read eight little-endian bytes or trap on a short descriptor.
     fn u64_at(arena: &Arena, bytes: &[u8], at: &mut usize) -> u64 {
@@ -1491,7 +1501,9 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 8;
-        u64::from_le_bytes(word.try_into().expect("eight bytes"))
+        u64::from_le_bytes([
+            word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7],
+        ])
     }
     /// Read sixteen little-endian bytes or trap on a short descriptor.
     fn i128_at(arena: &Arena, bytes: &[u8], at: &mut usize) -> i128 {
@@ -1499,7 +1511,10 @@ fn decode_shape_check(arena: &Arena, bytes: &[u8]) -> MirShapeCheck {
             trap(arena, "device bridge shape descriptor");
         };
         *at += 16;
-        i128::from_le_bytes(word.try_into().expect("sixteen bytes"))
+        i128::from_le_bytes([
+            word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7], word[8],
+            word[9], word[10], word[11], word[12], word[13], word[14], word[15],
+        ])
     }
     /// Read one recursive extent expression.
     fn expr(arena: &Arena, bytes: &[u8], at: &mut usize) -> MirShapeExpr {

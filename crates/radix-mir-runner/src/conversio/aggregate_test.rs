@@ -401,7 +401,7 @@ fn json_genus_fields_do_not_coerce_strings_booleans_or_fractional_floats() {
 }
 
 #[test]
-fn json_genus_integer_field_widens_into_fractus() {
+fn json_genus_integer_field_widens_into_float() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     intern_json_genus_names(&mut interner);
@@ -430,7 +430,7 @@ fn json_genus_integer_field_widens_into_fractus() {
 }
 
 #[test]
-fn json_and_valor_missing_field_policies_stay_distinct() {
+fn json_and_value_missing_field_policies_stay_distinct() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     intern_json_genus_names(&mut interner);
@@ -601,7 +601,7 @@ fn vector_to_tensor_keeps_lanes_in_order() {
 }
 
 #[test]
-fn matrix_to_lista_flattens_row_major() {
+fn matrix_to_list_flattens_row_major() {
     let mut types = TypeTable::new();
     let element = f32_element(&mut types);
     let shape = literal_shape(&mut types, &[2, 2]);
@@ -721,7 +721,7 @@ fn json_genus_f32_field_rounds_exactly_as_the_static_path() {
 }
 
 #[test]
-fn valor_to_sized_fractus_rounds_exactly_as_the_static_path() {
+fn value_to_sized_float_rounds_exactly_as_the_static_path() {
     let mut types = TypeTable::new();
     let valor = types.primitive(Primitive::Valor);
     let f64_ty = types.primitive(Primitive::Fractus);
@@ -1045,7 +1045,7 @@ fn json_genus_invalid_nullable_container_payload_fails_as_one_conversion() {
 }
 
 #[test]
-fn lista_conversio_to_queue_and_stack_preserves_order() {
+fn list_conversion_to_queue_and_stack_preserves_order() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Numerus);
     let lista_ty = types.intern(Type::Array(element));

@@ -9,10 +9,6 @@ syntax = "mut list<int> empty ← empty"
 related = ["vacua", "lista", "tabula", "copia"]
 locale = "en"
 
-+++ text stdout
-42 2 true
-95 1 secundus
-
 +++ faber
 # =============================================================================
 # empty — typed empty collections, plus an empty-named binding
@@ -60,3 +56,7 @@ main {
     # Shadowing pin last so earlier `empty` inits stay the marker.
     mut list<int> empty ← empty
 }
+
++++ text stdout
+42 2 true
+95 1 secundus

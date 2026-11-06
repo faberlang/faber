@@ -3,8 +3,8 @@
 //! Direction 1 (registry → owner): every `INTRINSICS` row is resolved by a
 //! synthetic method call through the real module MIR lowerer — one probe per
 //! admitted receiver dtype (the sweep is load-bearing: pre-`cc869ff8b`
-//! `lower_potentia` armed fractus only and a single-dtype probe would have
-//! stayed green on the numerus gap). A row that reaches the
+//! `lower_potentia` armed float only and a single-dtype probe would have
+//! stayed green on the number gap). A row that reaches the
 //! unsupported-method fallthrough on ANY admitted dtype is a gap.
 //!
 //! Direction 2 (owner → admission): every `MirCollectionOp` variant is
@@ -75,7 +75,7 @@ fn lista_dtypes() -> Vec<Dtype> {
 
 fn numeric_dtypes() -> Vec<Dtype> {
     // The Numeric family is admitted on BOTH scalar dtypes; sweeping both is
-    // the law (SEM011 numerus-only rows reject fractus at the gate and the
+    // the law (SEM011 number-only rows reject float at the gate and the
     // sweep pins that instead of counting it green).
     vec![
         dtype("numerus", "numerus", "varia numerus r ← 5", "", "", "1", "numerus", "0"),
@@ -199,7 +199,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "",
             "0.5",
             "fractus",
-            // The coordinate lista the Matrix `accipe`/`apud`/`ponde` rows
+            // The coordinate list the Matrix `accipe`/`apud`/`ponde` rows
             // take; `[0, 0]` is provably in range for `[2, 2]`.
             "[0, 0]",
         )],
@@ -462,7 +462,7 @@ enum ProbeOutcome {
     MethodFallthrough,
     /// The dispatch chain resolved an owner and emitted MIR; a deeper
     /// lowering stage rejected the emitted shape (deliberate ceilings like
-    /// the lista scan op). Not a registry→owner gap.
+    /// the list scan op). Not a registry→owner gap.
     OwnedDeeper(String),
     /// Harness defect: the probe source failed for reasons unrelated to
     /// method admission. Fail loudly so the generator is fixed, never skipped.
@@ -517,7 +517,7 @@ fn probe(source: &str, session: &Session) -> ProbeOutcome {
                 ProbeOutcome::MethodFallthrough
             } else {
                 // The dispatch chain resolved an owner and emitted MIR; a
-                // deeper unsupported surface (e.g. the lista scan op,
+                // deeper unsupported surface (e.g. the list scan op,
                 // `collection cumulata before array MIR lowering`) is a
                 // different lane's design state, not a registry→owner gap.
                 ProbeOutcome::OwnedDeeper(joined)
@@ -549,7 +549,7 @@ const RATCHET: &[(&str, &str)] = &[];
 const AIR_LANE_CLASSES: &[&str] = &[
     "AIR.maxima",
     "AIR.minima",
-    // LSR-W0-SEMANTIC: identity-table twin rows with a Lista (host) registry
+    // LSR-W0-SEMANTIC: identity-table twin rows with a List (host) registry
     // owner but no Tensor row and no AirTensorOp mapping — the device method
     // family adopts them mechanically in a later wave; kernel-lane calls
     // fail closed in AIR lowering today.
@@ -701,7 +701,7 @@ fn probe_air_gaps(registry_gaps: &BTreeSet<String>) -> BTreeSet<String> {
     for name in candidates {
         // Armed := a registry Tensor row for the name whose direction-1 probe
         // is green (collection op, dedicated dispatch like `lower_tensor_silu`,
-        // or the AIR-lane reducta/cumulata dispatch which has no Tensor
+        // or the AIR-lane reduce/cumulata dispatch which has no Tensor
         // registry row at all).
         let tensor_row_green = (0..=4).any(|arity| {
             lookup_method(IntrinsicReceiver::Tensor, name, arity)
@@ -815,7 +815,7 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::Maximum,
         MirCollectionOp::Approximate,
         MirCollectionOp::Sum,
-        // LSR-W0-SEMANTIC: the lista method twins — reachable through the
+        // LSR-W0-SEMANTIC: the list method twins — reachable through the
         // method registry probe surface (`.argmax()` / `.argmin()`).
         MirCollectionOp::ArgMax,
         MirCollectionOp::ArgMin,
@@ -906,7 +906,7 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
 
     // Permanent internal allowlist — a design fact, not a worklist.
     let permanent: &[MirCollectionOp] = &[
-        // Operator surface (lista glyph arithmetic → array kernels).
+        // Operator surface (list glyph arithmetic → array kernels).
         MirCollectionOp::ArrayAdd,
         MirCollectionOp::ArraySub,
         MirCollectionOp::ArrayMul,

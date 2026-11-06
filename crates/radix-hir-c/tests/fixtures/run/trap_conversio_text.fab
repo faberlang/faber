@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Text that is not a number ends the program with the runner's text.
 main {

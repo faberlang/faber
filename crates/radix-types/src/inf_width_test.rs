@@ -24,7 +24,7 @@ const BOUNDED_INTEGERS: [NumericWidth; 8] = [
 ];
 
 #[test]
-fn inf_parses_as_a_numerus_marker_and_rejects_on_fractus() {
+fn inf_parses_as_integer_marker_and_rejects_on_float() {
     assert_eq!(
         NumericWidth::from_marker("inf", Primitive::Numerus),
         Ok(NumericWidth::Inf)

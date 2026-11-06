@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use radix::module::codegen::Target;
 use radix::module::{ClifEngine, ClifRuntimeTable, CompileResult, Diagnostic, Output};
 
-use super::cmd::{package_compile_result, use_package_compiler};
+use super::cmd::{package_compile_result, use_package_compiler_with_locale};
 
 /// A JIT compile result before this module prints diagnostics or starts execution.
 /// The image variant, not target identity alone, authorizes process handoff.
@@ -73,7 +73,7 @@ fn compile_jit(
     device_mode: radix::module::driver::DeviceMode,
 ) -> JitCompile {
     let target = Target::MirClif;
-    let is_package = use_package_compiler(target, input, false);
+    let is_package = use_package_compiler_with_locale(target, input, false, locale);
     let input_path: PathBuf = if is_package {
         crate::package::absolutize_path(input)
     } else {
@@ -318,7 +318,7 @@ pub fn run_default_engine_or_decline(
                 locale_pack,
             } => (diagnostics, locale_pack),
         };
-    let _ = locale_pack;
+    drop(locale_pack);
     decline_for(&diagnostics)
 }
 
@@ -447,7 +447,7 @@ fn try_kernel_route(
     }
     #[allow(unreachable_code)]
     {
-        let _ = program_args;
+        let _program_args = program_args;
         match entry {
             KernelEntry::Explicit { .. } => Ok(()),
             KernelEntry::Default { routing, .. } => {

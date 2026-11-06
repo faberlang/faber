@@ -1,4 +1,4 @@
-//! Parser pins for the contextual `reducta via Op` expression.
+//! Parser pins for the contextual `reduce via Op` expression.
 
 use crate::test_support::{
     ParseExpectation, assert_parse_error_issue, assert_parse_error_matches, parse_ok, parse_program,

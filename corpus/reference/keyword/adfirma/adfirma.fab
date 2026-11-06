@@ -11,7 +11,6 @@ aliases = ["assert"]
 related = ["proba", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 test "assertions validate invariants" {
     let int x ← 10
@@ -73,3 +72,5 @@ main {
     assert viget
     assert viget ≡ true panic "vigere debet"
 }
+
++++ text stdout

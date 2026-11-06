@@ -1,4 +1,4 @@
-//! Tests for rectangular lista-to-tensor shape resolution.
+//! Tests for rectangular list-to-tensor shape resolution.
 //!
 //! These tests prove that rectangular list literals resolve to tensor shapes
 //! and that irregular or type-mismatched lists produce the expected

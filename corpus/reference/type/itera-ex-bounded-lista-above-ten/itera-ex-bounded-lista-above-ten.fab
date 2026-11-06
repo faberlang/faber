@@ -9,10 +9,6 @@ syntax = "for from list<T and size N> let x { }"
 related = ["itera-ex-bounded-lista", "lista", "ex", "itera", "longitudo"]
 locale = "en"
 
-+++ text stdout
-4.0
-6
-
 +++ faber
 # =============================================================================
 # itera-ex-bounded-lista-above-ten — value loop above the Route B split cap.
@@ -55,3 +51,7 @@ main {
     let list<int, size 64> xs ← [1, 2, 3]
     print count(xs)
 }
+
++++ text stdout
+4.0
+6

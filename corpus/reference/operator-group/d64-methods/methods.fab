@@ -9,18 +9,6 @@ syntax = "d64 s ← b.sign()"
 related = ["numerus", "d64", "signum", "potentia"]
 locale = "en"
 
-+++ text stdout
--2.25
-1.5
-2.25
--1
-1
-0
-2
-1
-0.6
-2.25
-
 +++ faber
 # =============================================================================
 # d64 — the numeric method surface on the decimal carrier
@@ -85,3 +73,15 @@ main {
     print ds.sum()
     print a.power(2)
 }
+
++++ text stdout
+-2.25
+1.5
+2.25
+-1
+1
+0
+2
+1
+0.6
+2.25

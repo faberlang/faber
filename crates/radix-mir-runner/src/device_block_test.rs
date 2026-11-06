@@ -578,7 +578,7 @@ fn an_omnia_block_inside_a_loop_continues_past_a_delivered_error() {
 }
 
 #[test]
-fn no_open_block_propagates_through_a_textus_function_and_neither_is_fatal() {
+fn no_open_block_propagates_through_a_text_function_and_neither_is_fatal() {
     let n = num();
     // f2: `⇥ textus` caller of the kernel with no block of its own.
     let propagate = |types: &TypeTable| {

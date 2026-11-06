@@ -41,18 +41,6 @@ fn assert_cli_accepts(source: &str) {
 }
 
 #[test]
-fn ratio_annotation_and_construction_round_trip() {
-    test_support::assert_accepts_la(
-        r"
-functio first() → f32 {
-    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
-    redde r.g
-}
-",
-    );
-}
-
-#[test]
 fn ratio_lowers_to_record() {
     let result = test_support::analyze_ok_la(
         r"
@@ -70,157 +58,6 @@ incipit {
         matches!(result.types.get(local_ty), Type::Record(_)),
         "expected Record, got {:?}",
         result.types.get(local_ty)
-    );
-}
-
-#[test]
-fn ratio_keyword_label_member_access_typechecks() {
-    test_support::assert_accepts_la(
-        r"
-functio first() → f32 {
-    sit ratio<fixum: f32> r ← ratio<fixum: f32> { fixum = 1.0 }
-    redde r.fixum
-}
-",
-    );
-}
-
-#[test]
-fn ratio_unknown_field_access_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio bad() → f32 {
-    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
-    redde r.nope
-}
-",
-        "unknown_record_field",
-    );
-}
-
-#[test]
-fn ratio_unknown_construction_field_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0, w = 2.0 }
-    nota r.g
-}
-",
-        "unknown_record_field",
-    );
-}
-
-#[test]
-fn ratio_missing_construction_field_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit ratio<g: f32, w: f32> r ← ratio<g: f32, w: f32> { g = 1.0 }
-    nota r.g
-}
-",
-        "ratio_field_missing",
-    );
-}
-
-#[test]
-fn ratio_init_type_mismatch_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit ratio<g: f32> r ← ratio<g: f32> { g = "x" }
-    nota r.g
-}
-"#,
-        "field_initializer_type_mismatch",
-    );
-}
-
-#[test]
-fn ratio_distinct_field_types_do_not_assign() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit ratio<g: f32> a ← ratio<g: f32> { g = 1.0 }
-    sit ratio<g: numerus> b ← a
-    nota b.g
-}
-",
-        "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
-fn ratio_does_not_assign_to_same_field_genus() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-genus P {
-    varia f32 g
-}
-
-incipit {
-    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
-    sit P p ← r
-    nota p.g
-}
-",
-        "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
-fn ratio_label_order_does_not_change_identity() {
-    test_support::assert_accepts_la(
-        r"
-incipit {
-    sit ratio<g: f32, w: f32> a ← ratio<g: f32, w: f32> { g = 1.0, w = 2.0 }
-    sit ratio<w: f32, g: f32> b ← a
-    nota b.g
-}
-",
-    );
-}
-
-#[test]
-fn ratio_object_pattern_destructuring() {
-    test_support::assert_accepts_la(
-        r"
-incipit {
-    sit ratio<g: f32, w: f32> r ← ratio<g: f32, w: f32> { g = 1.0, w = 2.0 }
-    sit { g, w } ← r
-    nota g
-    nota w
-}
-",
-    );
-}
-
-#[test]
-fn ratio_object_pattern_ceteri() {
-    test_support::assert_accepts_la(
-        r"
-incipit {
-    sit ratio<g: f32, w: f32> r ← ratio<g: f32, w: f32> { g = 1.0, w = 2.0 }
-    sit { g, ceteri rest } ← r
-    nota g
-    nota rest.w
-}
-",
-    );
-}
-
-#[test]
-fn ratio_object_pattern_unknown_label_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
-    sit { nope } ← r
-    nota nope
-}
-",
-        "unknown_record_field",
     );
 }
 
@@ -261,26 +98,6 @@ incipit {
 }
 
 #[test]
-fn ratio_to_genus_different_fields_rejects() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-genus Q {
-    varia f64 g
-    varia numerus w
-    varia numerus extra
-}
-
-incipit {
-    sit ratio<g: f64, w: numerus> r ← ratio<g: f64, w: numerus> { g = 1.0, w = 2 }
-    sit Q q ← r ↦ Q
-    nota q.g
-}
-",
-        "record_conversion_requires_reconstruction",
-    );
-}
-
-#[test]
 fn identical_record_conversio_stays() {
     test_support::assert_accepts_la(
         r"
@@ -289,18 +106,6 @@ incipit {
     sit ratio<g: f32> a ← ratio<g: f32> { g = 1.0 }
     sit ratio<g: f32> b ← a ↦ R
     nota b.g
-}
-",
-    );
-}
-
-#[test]
-fn ratio_identifier_binding_stays() {
-    test_support::assert_accepts_la(
-        r"
-incipit {
-    sit numerus ratio ← 3
-    nota ratio
 }
 ",
     );

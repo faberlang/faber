@@ -1243,7 +1243,7 @@ impl Emitter<'_> {
                 let channel_name = channel.as_deref().unwrap_or_default();
                 self.support.need(Helper::Trap);
                 Some(format!(
-                    "faber_abort((const char *)({channel_name}).value);"
+                    "faber_abort_dynamic((const char *)({channel_name}).value);"
                 ))
             }
             _ => None,
@@ -1389,7 +1389,7 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        format!("faber_trap({payload});")
+        format!("faber_abort_dynamic({payload});")
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
@@ -1421,7 +1421,13 @@ impl Emitter<'_> {
                 format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
-                format!("if ({channel}.set) faber_trap(\"unhandled error\");")
+                format!(
+                    "if ({channel}.set) {{ {} }}",
+                    crate::trap::c_trap_lit(
+                        "unhandled error",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    )
+                )
             };
             let channel_init = format!("faber_chan {channel} = {{false, NULL}}; ");
             if value == Value::Void {

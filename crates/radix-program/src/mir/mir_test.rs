@@ -487,7 +487,7 @@ fn is_known_fmir_kernel_requirement_rejects_missing_verb() {
 }
 
 #[test]
-fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
+fn package_mir_accepts_bytes_option_operand_and_rest_operand() {
     use super::cli_values::{
         cli_record_type, is_package_mir_supported_operand, is_package_mir_supported_option,
     };
@@ -504,7 +504,7 @@ fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
         default: None,
         span: Span::default(),
     };
-    // A plain and a final rest octeti operand are both package-MIR operands.
+    // A plain and a final rest byte operand are both package-MIR operands.
     assert!(is_package_mir_supported_operand(&operand(false), true));
     assert!(is_package_mir_supported_operand(&operand(true), true));
     assert!(!is_package_mir_supported_operand(&operand(true), false));
@@ -534,7 +534,7 @@ fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
 // ── fmir_text_cli_value_type ───────────────────────────────────────────────
 
 #[test]
-fn fmir_text_cli_value_type_maps_textus_and_ignotum() {
+fn fmir_text_cli_value_type_maps_text_and_unknown() {
     assert!(matches!(
         fmir_text_cli_value_type(&radix_module::cli::CliType::Textus),
         Some(FmirTextCliValueType::Textus)
@@ -566,7 +566,7 @@ fn fmir_text_cli_value_type_maps_bivalens() {
 }
 
 #[test]
-fn fmir_text_cli_value_type_maps_lista_textus() {
+fn fmir_text_cli_value_type_maps_list_text() {
     assert!(matches!(
         fmir_text_cli_value_type(&radix_module::cli::CliType::ListaTextus),
         Some(FmirTextCliValueType::ListaTextus)
@@ -574,7 +574,7 @@ fn fmir_text_cli_value_type_maps_lista_textus() {
 }
 
 #[test]
-fn fmir_text_runtime_cli_value_type_maps_rest_textus_to_lista() {
+fn fmir_text_runtime_cli_value_type_maps_rest_text_to_list() {
     let operand = radix_module::cli::CliOperand {
         binding: "files".to_owned(),
         binding_symbol: radix_module::lexer::Interner::default().intern("files"),

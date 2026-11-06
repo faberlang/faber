@@ -1,7 +1,7 @@
 //! Need: text methods on bounded cord receivers (`ascii<N>`,
 //! `string<N>`) widen the receiver to `textus` at the lowering seam, the same
 //! copy a `↦ textus` conversion performs. The checker already resolves these
-//! intrinsics for cord receivers; MIR validation requires the unbounded textus.
+//! intrinsics for cord receivers; MIR validation requires the unbounded text.
 //!
 //! ASCII-typed arguments of the text predicates, `split` and `replace` take the
 //! same seam: bare `ascii` and `ascii<1>` widen implicitly to `textus` (the

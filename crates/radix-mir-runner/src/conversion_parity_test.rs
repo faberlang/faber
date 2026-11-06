@@ -218,7 +218,7 @@ fn conversion_arm_call_runs_once_only_on_propagate_error_path() {
 /// no float path: an ascription cast of a float is an internal error, never a
 /// saturating conversion. `bivalens ∷ numerus` still casts to 0/1.
 #[test]
-fn numerus_ascription_cast_has_no_float_path() {
+fn integer_ascription_cast_has_no_float_path() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::{MirConstant, MirConversion, MirConversionFlavor, MirOperand, MirProgram};
@@ -284,7 +284,7 @@ fn numerus_ascription_cast_has_no_float_path() {
 /// a truncation outside `W`, NaN, or an infinity fails (or takes the `⊥`
 /// default) instead of saturating.
 #[test]
-fn float_to_numerus_runtime_conversion_is_a_check() {
+fn float_to_integer_runtime_conversion_is_a_check() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::{MirConstant, MirConversion, MirConversionFlavor, MirOperand, MirProgram};
@@ -368,7 +368,7 @@ fn float_to_numerus_runtime_conversion_is_a_check() {
 
 /// Run `lista<numerus> ↦ lista<numerus, magnitudo capacity>` over `items`, with an
 /// optional `⊥` recovery constant.
-fn run_bounded_lista_conversio(
+fn run_bounded_list_conversion(
     capacity: u64,
     items: &[i64],
     recovery: Option<radix_mir::MirOperand>,
@@ -424,25 +424,25 @@ fn int_array(items: &[i64]) -> Value {
 
 /// A list shorter than the capacity converts to the same elements.
 #[test]
-fn bounded_lista_conversio_fits() {
-    let result = run_bounded_lista_conversio(4, &[1, 2, 3], None).expect("fits capacity 4");
+fn bounded_list_conversion_fits() {
+    let result = run_bounded_list_conversion(4, &[1, 2, 3], None).expect("fits capacity 4");
     assert_eq!(result, int_array(&[1, 2, 3]));
 }
 
 /// A list exactly at the capacity converts.
 #[test]
-fn bounded_lista_conversio_exact() {
-    let result = run_bounded_lista_conversio(3, &[1, 2, 3], None).expect("fits capacity 3");
+fn bounded_list_conversion_exact() {
+    let result = run_bounded_list_conversion(3, &[1, 2, 3], None).expect("fits capacity 3");
     assert_eq!(result, int_array(&[1, 2, 3]));
 }
 
 /// A list over the capacity takes the `⊥` recovery value.
 #[test]
-fn bounded_lista_conversio_overflow_takes_recovery() {
+fn bounded_list_conversion_overflow_takes_recovery() {
     use radix_mir::{MirConstant, MirOperand};
 
     let recovery = MirOperand::Constant(MirConstant::Int(7));
-    let result = run_bounded_lista_conversio(2, &[1, 2, 3], Some(recovery))
+    let result = run_bounded_list_conversion(2, &[1, 2, 3], Some(recovery))
         .expect("overflow recovers with the ⊥ value");
     assert_eq!(result, Value::Int(7));
 }
@@ -450,8 +450,8 @@ fn bounded_lista_conversio_overflow_takes_recovery() {
 /// A list over the capacity with no `⊥` fails the conversion; it is a
 /// conversion failure, not an unsupported target.
 #[test]
-fn bounded_lista_conversio_overflow_without_recovery_errs() {
-    let error = run_bounded_lista_conversio(2, &[1, 2, 3], None)
+fn bounded_list_conversion_overflow_without_recovery_errs() {
+    let error = run_bounded_list_conversion(2, &[1, 2, 3], None)
         .expect_err("overflow without recovery fails the conversion");
     assert_ne!(
         error.issue,
@@ -543,7 +543,7 @@ fn bounded_ascii_resize_over_capacity_fails_without_recovery() {
 /// Run `lista<f32> ↦ tensor<f32, [2, 8]>` over `count` elements. With
 /// `recover`, the `⊥` operand reads a one-element recovery tensor held in
 /// local 0, so a taken recovery is distinguishable from the declared shape.
-fn run_lista_to_tensor_conversio(count: usize, recover: bool) -> Result<Value, RunnerError> {
+fn run_list_to_tensor_conversion(count: usize, recover: bool) -> Result<Value, RunnerError> {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::{
@@ -609,17 +609,17 @@ fn tensor_shape(value: &Value) -> Vec<i64> {
 /// A list whose length differs from the declared `[2, 8]` extents takes the
 /// `⊥` recovery value instead of building a mis-shaped tensor.
 #[test]
-fn lista_to_tensor_conversio_recovers_on_length_mismatch() {
+fn list_to_tensor_conversion_recovers_on_length_mismatch() {
     let result =
-        run_lista_to_tensor_conversio(3, true).expect("length mismatch recovers with the ⊥ value");
+        run_list_to_tensor_conversion(3, true).expect("length mismatch recovers with the ⊥ value");
     assert_eq!(tensor_shape(&result), vec![1]);
 }
 
 /// A length mismatch with no `⊥` fails the conversion; it is a conversion
 /// failure, not an unsupported target.
 #[test]
-fn lista_to_tensor_conversio_fails_on_length_mismatch_without_recovery() {
-    let error = run_lista_to_tensor_conversio(3, false)
+fn list_to_tensor_conversion_fails_on_length_mismatch_without_recovery() {
+    let error = run_list_to_tensor_conversion(3, false)
         .expect_err("length mismatch without recovery fails the conversion");
     assert_eq!(error.code, crate::RUNNER_CODE_CONVERSION);
 }
@@ -627,9 +627,9 @@ fn lista_to_tensor_conversio_fails_on_length_mismatch_without_recovery() {
 /// A list holding exactly the product of the declared extents builds the
 /// tensor in the declared shape, with or without a `⊥` operand.
 #[test]
-fn lista_to_tensor_conversio_matching_length_builds_tensor() {
-    let plain = run_lista_to_tensor_conversio(16, false).expect("16 elements fill [2, 8]");
+fn list_to_tensor_conversion_matching_length_builds_tensor() {
+    let plain = run_list_to_tensor_conversion(16, false).expect("16 elements fill [2, 8]");
     assert_eq!(tensor_shape(&plain), vec![2, 8]);
-    let guarded = run_lista_to_tensor_conversio(16, true).expect("16 elements fill [2, 8]");
+    let guarded = run_list_to_tensor_conversion(16, true).expect("16 elements fill [2, 8]");
     assert_eq!(tensor_shape(&guarded), vec![2, 8]);
 }

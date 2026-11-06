@@ -1347,7 +1347,7 @@ fn warning_only_semantic_diagnostics_still_emit_output() {
     assert!(result.diagnostics.iter().all(|d| !d.is_error()));
 }
 
-// ── textus concatenation (slow, spawns external toolchain) ──
+// ── text concatenation (slow, spawns external toolchain) ──
 
 #[ignore = "slow: spawns external toolchain smoke (cargo/go/tsc); run with --ignored"]
 #[test]

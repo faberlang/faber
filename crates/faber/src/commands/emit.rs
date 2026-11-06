@@ -90,6 +90,107 @@ pub fn cmd_emit_faber(command: EmitCommand, format: bool, linter: bool) {
     cmd_emit_with_locale(command, format, linter);
 }
 
+/// Emit a single-unit postcard FHIR artifact without entering package emission.
+///
+/// The FHIR envelope belongs to `faber build`; this route only accepts one `.fab` file. It
+/// preserves the compiler's single-unit source identity and uses the product locale loader so
+/// source frontmatter remains available in installed builds.
+#[cfg(feature = "hir-fhir")]
+pub fn cmd_emit_fhir(command: EmitCommand) {
+    use std::path::PathBuf;
+
+    let input_path = if command.input.is_empty() || command.input[0] == "-" {
+        eprintln!("error: FHIR emission requires a file path input (stdin not supported)");
+        faber_cli::exit_status::exit_usage();
+    } else {
+        PathBuf::from(&command.input[0])
+    };
+    if input_path
+        .extension()
+        .is_none_or(|extension| extension != "fab")
+    {
+        eprintln!(
+            "error: FHIR emission requires a .fab input file; got '{}'",
+            input_path.display()
+        );
+        faber_cli::exit_status::exit_usage();
+    }
+    let source = std::fs::read_to_string(&input_path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read '{}': {error}", input_path.display());
+        faber_cli::exit_status::exit_no_input();
+    });
+
+    let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+        &command.input,
+        command.locale.as_deref(),
+    ) {
+        Ok(pack) => pack,
+        Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+    };
+    let content_hash = {
+        let mut hasher = handroll::Sha256::new();
+        hasher.update(source.as_bytes());
+        hasher.finalize_hex()
+    };
+    let relative_path = input_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown.fab")
+        .to_owned();
+    let output_path = command
+        .output
+        .unwrap_or_else(|| input_path.with_extension("fhir"));
+    let locale_base = emit_locale_base().with_target(radix::Target::HirFhir);
+    let config = match code_pack {
+        Some(pack) if command.locale.is_some() => locale_base.with_resolved_locale_pack(pack),
+        Some(pack) => locale_base.with_locale_pack(pack),
+        None => locale_base,
+    };
+    let session = radix::Session::new(config);
+    let analyzed =
+        match radix::program::analyze_prepared_program_path(&session, &input_path, &source) {
+            Ok(unit) => unit,
+            Err(diagnostics) => {
+                for diagnostic in &diagnostics {
+                    if diagnostic.is_error() {
+                        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
+                    }
+                }
+                eprintln!("error: analysis failed for '{}'", input_path.display());
+                faber_cli::exit_status::exit_data_error();
+            }
+        };
+    let artifact =
+        radix::module::hir::serialize::from_analyzed(&analyzed, &content_hash, &relative_path);
+    let bytes = postcard::to_allocvec(&artifact).unwrap_or_else(|error| {
+        eprintln!("error: postcard serialization failed: {error}");
+        faber_cli::exit_status::exit_software();
+    });
+    write_fhir_bytes(&output_path, &bytes);
+    eprintln!("wrote {} bytes to {}", bytes.len(), output_path.display());
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+pub fn cmd_emit_fhir(_command: EmitCommand) {
+    crate::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
+}
+
+/// Write an opaque FHIR payload, creating its parent directory when necessary.
+#[cfg(feature = "hir-fhir")]
+fn write_fhir_bytes(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        eprintln!("error: failed to create '{}': {error}", parent.display());
+        faber_cli::exit_status::exit_cant_create();
+    }
+    std::fs::write(path, bytes).unwrap_or_else(|error| {
+        eprintln!("error: failed to write '{}': {error}", path.display());
+        faber_cli::exit_status::exit_cant_create();
+    });
+}
+
 /// Preserve structured missing-path rendering; other locale failures use their message alone.
 /// Always terminates with the diagnostic's classified status before compilation can start.
 fn report_locale_diagnostic(diagnostic: &radix::module::diagnostics::Diagnostic) -> ! {
@@ -294,6 +395,11 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
         None => code_pack.clone(),
     };
 
+    if command.target == radix::module::codegen::Target::HirFhir {
+        emit_fhir_single_file(&command, code_pack.as_ref());
+        return;
+    }
+
     let result = if command.target == radix::module::codegen::Target::MirWgsl {
         compile_wgsl_with_library_bindings(&command, code_pack.as_ref(), &locale_base)
     } else {
@@ -377,6 +483,110 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
         linter,
     );
     print!("{code}");
+}
+
+/// Serialize a single source file to the direct FHIR artifact format.
+///
+/// FHIR is a compiler artifact rather than a normal `Output` variant: the direct `radix emit`
+/// route analyzes the source, snapshots its HIR, and writes postcard bytes. Keep this single-file
+/// path separate from package FHIR emission and from the compiler's artifact-dispatch refusal.
+#[cfg(feature = "hir-fhir")]
+fn emit_fhir_single_file(
+    command: &EmitCommand,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+) {
+    use std::path::PathBuf;
+
+    if command.input.is_empty() || command.input[0] == "-" {
+        eprintln!("error: FHIR emission requires a file path input (stdin not supported)");
+        faber_cli::exit_status::exit_usage();
+    }
+    let input_path = PathBuf::from(&command.input[0]);
+    if input_path
+        .extension()
+        .is_none_or(|extension| extension != "fab")
+    {
+        eprintln!(
+            "error: FHIR emission requires a .fab input file; got '{}'",
+            input_path.display()
+        );
+        faber_cli::exit_status::exit_usage();
+    }
+    let source = std::fs::read_to_string(&input_path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read '{}': {error}", input_path.display());
+        faber_cli::exit_status::exit_no_input();
+    });
+    let content_hash = handroll::sha256_hex(source.as_bytes());
+    let relative_path = input_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown.fab")
+        .to_owned();
+    let output_path = command
+        .output
+        .clone()
+        .unwrap_or_else(|| input_path.with_extension("fhir"));
+
+    let mut config = radix::Config::default()
+        .with_target(radix::module::codegen::Target::HirFhir)
+        .with_dev_locale_root();
+    if let Some(pack) = code_pack {
+        config = if command.locale.is_some() {
+            config.with_resolved_locale_pack(pack.clone())
+        } else {
+            config.with_locale_pack(pack.clone())
+        };
+    }
+    let session = radix::Session::new(config);
+    let analyzed =
+        match radix::program::analyze_prepared_program_path(&session, &input_path, &source) {
+            Ok(analyzed) => analyzed,
+            Err(diagnostics) => {
+                for diagnostic in &diagnostics {
+                    if diagnostic.is_error() {
+                        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
+                    }
+                }
+                eprintln!("error: analysis failed for '{}'", input_path.display());
+                faber_cli::exit_status::exit_data_error();
+            }
+        };
+    let artifact =
+        radix::module::hir::serialize::from_analyzed(&analyzed, &content_hash, &relative_path);
+    let bytes = postcard::to_allocvec(&artifact).unwrap_or_else(|error| {
+        eprintln!("error: postcard serialization failed: {error}");
+        faber_cli::exit_status::exit_software();
+    });
+    if let Some(parent) = output_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent).unwrap_or_else(|error| {
+            eprintln!(
+                "error: failed to create output directory '{}': {error}",
+                parent.display()
+            );
+            faber_cli::exit_status::exit_cant_create();
+        });
+    }
+    std::fs::write(&output_path, &bytes).unwrap_or_else(|error| {
+        eprintln!(
+            "error: failed to write FHIR artifact '{}': {error}",
+            output_path.display()
+        );
+        faber_cli::exit_status::exit_cant_create();
+    });
+    eprintln!("wrote {} bytes to {}", bytes.len(), output_path.display());
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+fn emit_fhir_single_file(
+    _command: &EmitCommand,
+    _code_pack: Option<&radix::module::locale::LocalePack>,
+) {
+    super::package::target_gate::exit_target_not_in_this_build(
+        radix::module::codegen::Target::HirFhir,
+    );
 }
 
 /// When the single-file route refused an import-reaching

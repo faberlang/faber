@@ -7,12 +7,14 @@
 //! terms, including through nested helper frames. All definition IDs retain their module scope.
 //!
 //! Helpers are synchronous, non-streaming `@ nucleum` functions or struct methods with bodies,
-//! regardless of visibility or entry/fragment role. This eligibility test does not prove kernel
-//! legality or validate an error channel. The parent coordinator runs that separate legality
-//! check later. Foreign `ignotum` callees, opaque calls, runtime-dispatched methods, recursion,
-//! unsupported argument binding, and excessive inline depth produce named refusals rather than
-//! supplying missing proof evidence. Declines accumulate in `BodyProof::errors`; accesses remain
-//! in its temporary access table for the parent's storage/coordinate checks.
+//! regardless of visibility or entry/fragment role. Same-module ordinary functions with bodies
+//! are also candidates when called from a lane body; their bodies undergo exactly the same
+//! caller-relative proof. This eligibility test does not prove kernel legality or validate an
+//! error channel. The parent coordinator runs that separate legality check later. Foreign
+//! `ignotum` callees, opaque calls, runtime-dispatched methods, recursion, unsupported argument
+//! binding, and excessive inline depth produce named refusals rather than supplying missing proof
+//! evidence. Declines accumulate in `BodyProof::errors`; accesses remain in its temporary access
+//! table for the parent's storage/coordinate checks.
 //!
 //! Methods resolve by receiver struct and method name. A method frame maps `ego` and tensor
 //! instance-field roots to the receiver and its held storage. Root overlap is checked explicitly
@@ -50,7 +52,7 @@ use radix_lexer::{Interner, Symbol};
 /// this bound does not prescribe a backend's inlining policy.
 pub(super) const MAX_INLINE_DEPTH: usize = 8;
 
-/// The issue a reduction term reports: the filum issue is about loops.
+/// The issue a reduction term reports: the thread issue is about loops.
 const REDUCTION_EFFECT_ISSUE: &str = "reducta_body_effect";
 
 /// What an instance-method callee takes from its receiver.
@@ -107,7 +109,15 @@ impl<'a> Module<'a> {
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Function(function) => {
-                    add_helper(&mut helpers, item.def_id, function, None, types, interner);
+                    add_helper(
+                        &mut helpers,
+                        item.def_id,
+                        function,
+                        None,
+                        true,
+                        types,
+                        interner,
+                    );
                 }
                 HirItemKind::Struct(strukt) => {
                     for method in &strukt.methods {
@@ -131,6 +141,7 @@ impl<'a> Module<'a> {
                             method.def_id,
                             &method.func,
                             Some(receiver),
+                            false,
                             types,
                             interner,
                         );
@@ -190,16 +201,17 @@ enum Resolved<'m, 'a> {
     Opaque,
 }
 
-/// Register one callable as a helper if it qualifies: an inlinable kernel
-/// with a body. Its own locals and non-aggregate parameters join the
-/// owned-def set (a call owns them for the loop it runs in), and its alias
-/// equations are built in per-parameter root mode so a call site can map
-/// each parameter root to an argument's storage.
+/// Register one callable as a helper if it qualifies: an inlinable kernel, or (for a top-level
+/// function) a synchronous ordinary function, with a body. Its own locals and non-aggregate
+/// parameters join the owned-def set (a call owns them for the loop it runs in), and its alias
+/// equations are built in per-parameter root mode so a call site can map each parameter root to
+/// an argument's storage.
 fn add_helper<'a>(
     helpers: &mut FxHashMap<DefId, Helper<'a>>,
     def: DefId,
     function: &'a HirFunction,
     receiver: Option<Receiver>,
+    allow_ordinary: bool,
     types: &TypeTable,
     interner: &Interner,
 ) {
@@ -208,7 +220,7 @@ fn add_helper<'a>(
         // nothing to look through.
         return;
     };
-    if !is_inlinable_kernel(function) {
+    if !is_inlinable_kernel(function) && !(allow_ordinary && is_inlinable_ordinary(function)) {
         return;
     }
     let mut owned = Owned::default();
@@ -390,6 +402,19 @@ impl HirVisitor for Reach<'_> {
 /// reused by typechecking's callable collection; it is not a device-safety proof.
 pub(crate) fn is_inlinable_kernel(function: &HirFunction) -> bool {
     function.nucleum_role().is_some()
+        && !function.is_async
+        && !function.posture.is_async()
+        && !function.is_generator
+        && !function.posture.is_stream()
+}
+
+/// Whether a top-level ordinary callable can be considered for caller-relative helper proof.
+/// This deliberately admits only host-role, non-graphics functions with the same synchronous
+/// posture bounds as kernel helpers; safety comes from analyzing the complete body at each call.
+fn is_inlinable_ordinary(function: &HirFunction) -> bool {
+    function.nucleum_role().is_none()
+        && !function.is_vertex
+        && !function.is_fragment
         && !function.is_async
         && !function.posture.is_async()
         && !function.is_generator
@@ -815,7 +840,7 @@ struct ReductionTerms<'a> {
 impl HirVisitor for ReductionTerms<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            // A filum body is the loop proof's: its reductions fold inside
+            // A thread body is the loop proof's: its reductions fold inside
             // the iteration and see their helper calls there.
             HirExpressionKind::Itera {
                 filum: Some(_),
@@ -934,7 +959,7 @@ impl HirVisitor for TermCalls<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// Effects outside a filum body
+// Effects outside a thread body
 // ---------------------------------------------------------------------------
 
 /// Collects what the effects outside every `filum` body can disturb. A call

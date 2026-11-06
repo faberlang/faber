@@ -8,9 +8,6 @@ syntax = "reducta via summa ex <tensor> apud [i] varia s { redde <term> }"
 related = ["summa", "apud", "varia", "tensor"]
 locale = "la"
 
-+++ text stdout
-10.0
-
 +++ faber
 # =============================================================================
 # summa varia binder — mutable element binding in a sequential reduction
@@ -35,3 +32,6 @@ incipit {
     sit tf32[4] a ← flat ↦ tensor<f32, [4]>
     nota total(a)
 }
+
++++ text stdout
+10.0

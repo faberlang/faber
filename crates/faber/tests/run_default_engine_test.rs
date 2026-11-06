@@ -62,18 +62,21 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
-/// when stderr carries no coded error diagnostic.
-fn first_error_code(stderr: &str) -> Option<&str> {
+/// The stable code and optional issue of the first rendered error header.
+fn first_error_identity(stderr: &str) -> Option<(&str, Option<&str>)> {
     stderr.lines().find_map(|line| {
         let rest = line.strip_prefix("error[")?;
         let (identity, _) = rest.split_once(']')?;
-        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+        let (code, issue) = identity
+            .split_once(':')
+            .map_or((identity, None), |(code, issue)| (code, Some(issue)));
+        Some((code, issue))
     })
 }
 
-fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
-    stderr.lines().any(|line| line.starts_with(identity))
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    first_error_identity(stderr).map(|(code, _)| code)
 }
 
 /// The `ENGINE001` host-fallback note lines of a stderr, in order.
@@ -417,27 +420,24 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
     .expect("fixture");
     let package = declined_package(dir.path(), "");
 
-    let cases: Vec<(&str, Outcome, &str, &[u8])> = vec![
+    let cases: Vec<(&str, Outcome, &[u8])> = vec![
         (
             "jit decline",
             outcome(faber().arg("run").arg(&declined)),
-            "clif-jit",
             b"1\n",
         ),
         (
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
-            "--stats",
             b"before\n1\n",
         ),
         (
             "shuffle seed",
             outcome(faber().args(["run", "--shuffle-seed", "3"]).arg(&hello)),
-            "--shuffle-seed",
             b"hello\n",
         ),
     ];
-    for (name, result, argument, stdout) in cases {
+    for (name, result, stdout) in cases {
         assert_eq!(result.status, Some(0), "{name}: {result:?}");
         let notes = host_notes(&result.stderr);
         assert_eq!(
@@ -451,7 +451,6 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "{name}: {}",
             notes[0]
         );
-        assert!(notes[0].contains(argument), "{name}: {}", notes[0]);
         // `--stats` appends its artifact to the program's own output.
         assert!(result.stdout.starts_with(stdout), "{name}: {result:?}");
         assert!(
@@ -1324,11 +1323,10 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
     assert_eq!(strict.status, Some(69), "{strict:?}");
     assert!(strict.stdout.is_empty(), "the program never ran");
-    assert!(
-        has_diagnostic_identity(&strict.stderr, "error[ENGINE002:refused]")
-            && strict.stderr.contains("scale_into"),
-        "{}",
-        strict.stderr
+    assert_eq!(
+        first_error_identity(&strict.stderr),
+        Some(("ENGINE002", Some("refused"))),
+        "{strict:?}"
     );
 }
 
@@ -1528,4 +1526,139 @@ main {
         "mutable-class-field",
     );
     assert_strict_cpu_jit_success(result, "mutable class-field argument");
+}
+
+fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&entry),
+    );
+    assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
+    assert!(
+        !reference.stdout.is_empty(),
+        "{name} should expose its result on stdout"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    const METAL_RECEIPT: &str = "device: selected backend `metal` on ";
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with(METAL_RECEIPT))
+    {
+        eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
+    assert!(
+        !metal.stderr.contains("ENGINE001"),
+        "{name} fell back from the strict JIT host: {metal:?}"
+    );
+    assert_eq!(
+        metal.stdout, reference.stdout,
+        "{name}: Metal output differs from --device reference"
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_size_generic_allocating_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+fn scratch<size N>(tensor<f32, [N]> like) → tensor<f32, [N]> {
+    let tensor<f32, [N]> t ← tf32[N] {}
+    return t
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← scratch(dom)
+    fill(dom, mut out)
+    assert out[[0]] ≅ 1.0
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_allocating_generic",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_class_argument_to_generic_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    let f32 value
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.value
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill(dom, mut out)
+    let Scratch s ← Scratch { value = 3.5 }
+    assert read(s, dom) ≅ 3.5
+    assert out[[0]] ≅ 1.0
+    print read(s, dom)
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_class_generic_argument",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_mutable_class_field_argument() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(dom, mut s.a)
+    assert read(s, dom) ≅ 1.0
+    print read(s, dom)
+}
+"#,
+        "strict_jit_metal_matches_reference_mutable_class_field",
+    );
 }

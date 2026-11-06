@@ -105,7 +105,7 @@ functio resolve(tf32[3] source) → tf32[3] {
 #[test]
 fn convert_shift_cast_operand_parenthesizes() {
     // S1-U2 defect 1: `(n ⇒ 24) ↦ numerus<u8>` re-emitted without the operand
-    // parens binds as `n ⇒ (24 ↦ numerus<u8>)` on re-parse (the conversio is
+    // parens binds as `n ⇒ (24 ↦ numerus<u8>)` on re-parse (the conversion is
     // tighter than the shift in the grammar), so every shift-cast broke
     // serialize.fab (36), train.fab, cache.fab.
     let source = r#"+++

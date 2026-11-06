@@ -100,7 +100,7 @@ fn runtime_extents() -> Vec<IndexExpr> {
 }
 
 #[test]
-fn octeti_tensor_runtime_extent_reads_the_shape_operand() {
+fn bytes_tensor_runtime_extent_reads_the_shape_operand() {
     let bits: Vec<u32> = (0..6).map(|i| 0x4000_0000 + i).collect();
     let value = convert_extents(
         le_bytes_of(&bits),
@@ -118,7 +118,7 @@ fn octeti_tensor_runtime_extent_reads_the_shape_operand() {
 }
 
 #[test]
-fn octeti_tensor_runtime_extent_length_mismatch_is_recoverable() {
+fn bytes_tensor_runtime_extent_length_mismatch_is_recoverable() {
     // 24 bytes against a [2, 2] shape operand: 16 bytes expected.
     let err = convert_extents(
         vec![0_u8; 24],
@@ -145,7 +145,7 @@ fn octeti_tensor_runtime_extent_length_mismatch_is_recoverable() {
 }
 
 #[test]
-fn octeti_tensor_runtime_extent_without_shape_operand_is_internal() {
+fn bytes_tensor_runtime_extent_without_shape_operand_is_internal() {
     let err = convert_extents(vec![0_u8; 24], F32, runtime_extents(), None, "Le", None)
         .expect_err("no shape operand");
     assert_eq!(err.code, "runner_internal");
@@ -153,7 +153,7 @@ fn octeti_tensor_runtime_extent_without_shape_operand_is_internal() {
 }
 
 #[test]
-fn octeti_tensor_f32_le_is_bit_exact() {
+fn bytes_tensor_f32_le_is_bit_exact() {
     // +1.5, quiet NaN with payload, -0.0, smallest subnormal, +inf, -inf.
     let bits = [
         0x3fc0_0000_u32,
@@ -168,7 +168,7 @@ fn octeti_tensor_f32_le_is_bit_exact() {
 }
 
 #[test]
-fn octeti_tensor_f32_kind_and_shape() {
+fn bytes_tensor_f32_kind_and_shape() {
     let value = convert(le_bytes_of(&[0, 0]), F32, &[2], "Le", None).expect("le f32");
     let tensor = tensor(value);
     let tensor = tensor.borrow();
@@ -177,7 +177,7 @@ fn octeti_tensor_f32_kind_and_shape() {
 }
 
 #[test]
-fn octeti_tensor_be_is_byte_swapped_le() {
+fn bytes_tensor_be_is_byte_swapped_le() {
     let le = [0x3f80_0000_u32, 0x4000_0000, 0x7fc0_1234];
     let be_bytes: Vec<u8> = le.iter().flat_map(|b| b.to_be_bytes()).collect();
     let value = convert(be_bytes.clone(), F32, &[3], "Be", None).expect("be f32");
@@ -189,7 +189,7 @@ fn octeti_tensor_be_is_byte_swapped_le() {
 }
 
 #[test]
-fn octeti_tensor_dense_kinds() {
+fn bytes_tensor_dense_kinds() {
     let cases: [((Primitive, NumericWidth), usize, DenseKind); 6] = [
         ((Primitive::Fractus, NumericWidth::F64), 8, DenseKind::F64),
         ((Primitive::Numerus, NumericWidth::I32), 4, DenseKind::I32),
@@ -205,7 +205,7 @@ fn octeti_tensor_dense_kinds() {
 }
 
 #[test]
-fn octeti_tensor_integer_values_and_endianness() {
+fn bytes_tensor_integer_values_and_endianness() {
     let value = convert(
         vec![0x78, 0x56, 0x34, 0x12, 0xff, 0xff, 0xff, 0xff],
         (Primitive::Numerus, NumericWidth::I32),
@@ -249,7 +249,7 @@ fn tensor_first(value: &Value) -> Value {
 }
 
 #[test]
-fn octeti_tensor_boxed_small_widths() {
+fn bytes_tensor_boxed_small_widths() {
     let i8s = convert(
         vec![0x01, 0xff, 0x80],
         (Primitive::Numerus, NumericWidth::I8),
@@ -291,7 +291,7 @@ fn octeti_tensor_boxed_small_widths() {
 }
 
 #[test]
-fn octeti_tensor_two_d_is_row_major() {
+fn bytes_tensor_two_d_is_row_major() {
     let bits: Vec<u32> = (0..6).map(|i| 0x4000_0000 + i).collect();
     let bytes = le_bytes_of(&bits);
     let value = convert(bytes.clone(), F32, &[2, 3], "Le", None).expect("2-d");
@@ -310,7 +310,7 @@ fn octeti_tensor_two_d_is_row_major() {
 }
 
 #[test]
-fn octeti_tensor_length_mismatch_is_recoverable_conversion() {
+fn bytes_tensor_length_mismatch_is_recoverable_conversion() {
     for bytes in [vec![0_u8; 7], vec![0_u8; 9], Vec::new()] {
         let err = convert(bytes, F32, &[2], "Le", None).expect_err("wrong length");
         assert_eq!(err.code, "runner_conversion");
@@ -319,7 +319,7 @@ fn octeti_tensor_length_mismatch_is_recoverable_conversion() {
 }
 
 #[test]
-fn octeti_tensor_length_mismatch_recovers_with_default() {
+fn bytes_tensor_length_mismatch_recovers_with_default() {
     let recovery = MirOperand::Constant(MirConstant::Int(42));
     let value = convert(vec![0_u8; 7], F32, &[2], "Le", Some(&recovery)).expect("recovered");
     assert_eq!(value, Value::Int(42));
@@ -329,13 +329,13 @@ fn octeti_tensor_length_mismatch_recovers_with_default() {
 }
 
 #[test]
-fn octeti_tensor_empty_shape_axis_accepts_empty_bytes() {
+fn bytes_tensor_empty_shape_axis_accepts_empty_bytes() {
     let value = convert(Vec::new(), F32, &[0, 4], "Le", None).expect("empty");
     assert_eq!(tensor(value).borrow().data.len(), 0);
 }
 
 #[test]
-fn octeti_tensor_large_case_is_a_bulk_pass() {
+fn bytes_tensor_large_case_is_a_bulk_pass() {
     // token_embd-sized: 49152 x 960 f32 = 188,743,680 bytes of a byte pattern.
     let rows = 49_152_u64;
     let cols = 960_u64;
@@ -428,7 +428,7 @@ fn round_trip(
 }
 
 #[test]
-fn tensor_octeti_round_trips_bit_for_bit_for_every_element_and_order() {
+fn tensor_bytes_round_trips_bit_for_bit_for_every_element_and_order() {
     // 2 x 2 grid of every element type; the byte pattern includes f32/f64
     // NaN payload bytes, -0.0, and subnormal-shaped bit patterns.
     let elements = [
@@ -477,7 +477,7 @@ fn tensor_octeti_round_trips_bit_for_bit_for_every_element_and_order() {
 }
 
 #[test]
-fn tensor_u8_octeti_without_hint() {
+fn tensor_u8_bytes_without_hint() {
     for (width, bytes) in [
         (NumericWidth::U8, vec![0x00, 0x7f, 0xff]),
         (NumericWidth::I8, vec![0x01, 0xff, 0x80]),

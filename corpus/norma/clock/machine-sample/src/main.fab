@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-machine-sample-ok
-
 +++ faber
 # norma:machine.sample: one host snapshot. Only invariants that hold on any
 # host are asserted (non-negative counters, total at least busy per core, used
@@ -30,3 +27,6 @@ main {
     assert again.stale
     print "machine-sample-ok"
 }
+
++++ text stdout
+machine-sample-ok

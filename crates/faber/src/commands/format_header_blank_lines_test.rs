@@ -191,13 +191,13 @@ locale = \"la\"
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 
-+++ text stdout
-salve
-
 +++ faber
 incipit {
     nota \"salve\"
 }
+
++++ text stdout
+salve
 ";
     assert_eq!(format_idempotent(source), expected);
 }
@@ -236,7 +236,7 @@ fn crlf_header_line_endings_are_preserved() {
     let source = "+++ toml\r\nlocale = \"en\"\r\n\r\n\r\n[case.targets.gpu]\r\noutcome = \"not-applicable\"\r\n[case.targets.rust]\r\noutcome = \"known-fail\"\r\n+++ faber\r\nmain {\r\n    print \"hello\"\r\n}\r\n";
     // The header keeps its CRLF endings through the blank-line pass; the body
     // re-emits with LF endings as always.
-    let expected = "+++ toml\r\nlocale = \"en\"\r\n\r\n[case.targets.gpu]\r\noutcome = \"not-applicable\"\r\n\r\n[case.targets.rust]\r\noutcome = \"known-fail\"\r\n\r\n+++ faber\r\nmain {\n    print \"hello\"\n}\n";
+    let expected = "+++ toml\r\nlocale = \"en\"\r\n\r\n[case.targets.gpu]\r\noutcome = \"not-applicable\"\r\n\r\n[case.targets.rust]\r\noutcome = \"known-fail\"\r\n\n+++ faber\r\nmain {\n    print \"hello\"\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -252,6 +252,9 @@ locale = \"en\"
 [case.targets.runner]
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
++++ text stdout
+still opaque
+
 +++ faber
 main {
     let int x ← 1
@@ -269,6 +272,14 @@ outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 
 +++ faber
+main {
+    let int x ← 1
+    x ← 2
+    print x
+}
+
++++ text stdout
+still opaque
 ";
 
 #[test]
@@ -285,14 +296,15 @@ fn refused_program_still_formats_its_header() {
                 document.starts_with(REJECT_CASE_HEADER_CANONICAL),
                 "header must be canonical:\n{document}"
             );
-            // The program section's bytes stay byte-identical.
-            let program = REJECT_CASE
-                .split_once("+++ faber\n")
-                .expect("program split")
-                .1;
-            assert!(
-                document.ends_with(program),
-                "program bytes must be identical:\n{document}"
+            let original_body = radix::module::driver::split_frontmatter(REJECT_CASE)
+                .expect("original split")
+                .body;
+            let formatted_body = radix::module::driver::split_frontmatter(&document)
+                .expect("formatted split")
+                .body;
+            assert_eq!(
+                formatted_body, original_body,
+                "program bytes must be identical"
             );
         }
         FormatDoc::Full(_) => panic!("a refused program must not report a full format"),

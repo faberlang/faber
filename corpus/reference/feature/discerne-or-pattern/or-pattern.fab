@@ -9,14 +9,6 @@ syntax = "case <pattern> or <pattern> { ... }"
 related = ["discerne", "casu", "discretio", "ordo"]
 locale = "en"
 
-+++ text stdout
-ab
-ab
-c3
-d
-rg
-b
-
 +++ faber
 # =============================================================================
 # or-pattern — One case arm can list several alternatives joined by `or`.
@@ -95,3 +87,11 @@ main {
     print g(green)
     print g(blue)
 }
+
++++ text stdout
+ab
+ab
+c3
+d
+rg
+b

@@ -9,9 +9,6 @@ syntax = "valor.rotunda | pavimentum | tectum | trunca"
 related = ["fractus", "intrinseca"]
 locale = "en"
 
-+++ text stdout
--4 -4 -3 -3
-
 +++ faber
 # =============================================================================
 # fractus — Compiler-owned fractus rounding methodi
@@ -47,3 +44,6 @@ main {
     let int truncatus ← value.truncate()
     print rotundus, basis, culmen, truncatus
 }
+
++++ text stdout
+-4 -4 -3 -3

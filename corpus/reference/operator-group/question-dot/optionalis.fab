@@ -9,15 +9,6 @@ syntax = "<expression>?.<name> | <expression>?[<expression>]"
 related = ["?.", "sponte", "vel"]
 locale = "en"
 
-+++ text stdout
-Roma
-Italia
-none
-none
-a
-none
-ignota
-
 +++ faber
 # =============================================================================
 # ?. — Optional chaining for nested voluntary field access.
@@ -89,3 +80,12 @@ main {
     # "ignota"
     print defecta
 }
+
++++ text stdout
+Roma
+Italia
+none
+none
+a
+none
+ignota

@@ -753,6 +753,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                     FileExportSnapshot::Struct {
                         def_id: DefId(7),
                         ty: TypeId(8),
+                        type_params: Vec::new(),
                         fields: Vec::new(),
                         methods: Vec::new(),
                         is_json: true,
@@ -820,6 +821,7 @@ fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
                         FileExportSnapshot::Struct {
                             def_id: DefId(7),
                             ty: TypeId(8),
+                            type_params: Vec::new(),
                             fields: Vec::new(),
                             methods: vec![StructMethodSnapshot {
                                 def_id: DefId(9),
@@ -1064,6 +1066,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                     FileExportSnapshot::Struct {
                         def_id: DefId(7),
                         ty: TypeId(8),
+                        type_params: vec![genus],
                         fields: vec![StructFieldSnapshot {
                             name: limit,
                             ty: TypeId(3),
@@ -1091,11 +1094,18 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
 
     let structs = resolver.imported_file_structs();
     assert_eq!(structs[0].1[0].init, Some(init.clone()));
+    assert_eq!(structs[0].3, vec![genus]);
     let again = resolver.to_snapshot();
-    let FileExportSnapshot::Struct { fields, .. } = &again.file_interfaces[0].1.exports[0].1 else {
+    let FileExportSnapshot::Struct {
+        fields,
+        type_params,
+        ..
+    } = &again.file_interfaces[0].1.exports[0].1
+    else {
         panic!("struct export restored");
     };
     assert_eq!(fields[0].init, Some(init));
+    assert_eq!(type_params, &vec![genus]);
 }
 
 /// A-189: an imported enum's consumer-side variant rows (`imported_enum_variants`)

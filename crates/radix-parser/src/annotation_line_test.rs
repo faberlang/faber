@@ -33,7 +33,7 @@ fn rejects_same_line_marker_annotation_before_functio() {
 }
 
 #[test]
-fn rejects_same_line_conversio_marker_before_functio() {
+fn rejects_same_line_conversion_marker_before_functio() {
     assert_parse_error_matches(
         "@ conversio functio f(Source err) → Dest { redde finge From(err) }",
         ParseExpectation::Args(&[

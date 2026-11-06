@@ -9,17 +9,6 @@ syntax = "<type> <name> ← _ { … }"
 related = ["genus", "tensor"]
 locale = "en"
 
-+++ text stdout
-{"a": 1}
-{"a": 1}
-{"x": 7}
-[8]
-0.0
-[2, 3]
-0.0
-2
-[3]
-
 +++ faber
 # =============================================================================
 # genus — the inferred constructor `_ { … }` for json and the typed zero
@@ -60,3 +49,14 @@ main {
     print cells(_ {})
     print blank().shape()
 }
+
++++ text stdout
+{"a": 1}
+{"a": 1}
+{"x": 7}
+[8]
+0.0
+[2, 3]
+0.0
+2
+[3]

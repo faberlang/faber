@@ -11,9 +11,6 @@ aliases = ["yield"]
 related = ["cursor", "fiunt", "fient"]
 locale = "en"
 
-+++ text stdout
-[1, 2]
-
 +++ faber
 # =============================================================================
 # cede — Yields one value from a generator.
@@ -52,3 +49,6 @@ fn stream() generator → int {
 main {
     print stream()
 }
+
++++ text stdout
+[1, 2]

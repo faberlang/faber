@@ -9,12 +9,6 @@ syntax = "valor ↦ instans | instans<ms> [⊥ fallback]"
 related = ["↦", "⊥", "valor"]
 locale = "en"
 
-+++ text stdout
-1979-05-27T07:32:00Z
-1979-05-27T07:32:00.000Z
-1979-05-27T07:32:00Z
-1979-05-27T07:32:00Z
-
 +++ faber
 # =============================================================================
 # instans — Valor datetime carriers to instans through runtime extraction.
@@ -49,3 +43,9 @@ main {
     print normalized ↦ string
     print recovered ↦ string
 }
+
++++ text stdout
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00.000Z
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00Z

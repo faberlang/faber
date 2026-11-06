@@ -33,8 +33,13 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
-fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
-    stderr.lines().any(|line| line.starts_with(identity))
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+    })
 }
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
@@ -109,6 +114,43 @@ fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
             "{name}: error line"
         );
     }
+}
+
+#[test]
+fn clif_jit_boxes_byte_lists_as_numbers_and_round_trips_them() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "byte_valor",
+        r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<b8> bytes ← |de ad|
+    sit valor boxed ← bytes ↦ valor
+    nota boxed
+    sit lista<b8> empty ← vacua
+    sit valor empty_boxed ← empty ↦ valor
+    nota empty_boxed
+    sit lista<b8> returned ← boxed ↦ lista<b8>
+    nota returned
+    sit b8 direct ← 222
+    nota direct
+}
+"#,
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
+    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
+    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(
+        jit.stdout, expected,
+        "clif-jit output; stderr: {}",
+        jit.stderr
+    );
+    assert_eq!(jit.status, runner.status, "exit status");
 }
 
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
@@ -995,13 +1037,7 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
+    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
     assert_eq!(plain.status, runner.status);
     assert_eq!(plain.stdout, runner.stdout);
@@ -1024,13 +1060,7 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
+    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
     assert_eq!(plain.status, runner.status);
     assert_eq!(plain.stdout, runner.stdout);

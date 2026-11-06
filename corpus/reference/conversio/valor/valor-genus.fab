@@ -9,11 +9,6 @@ syntax = "<valor-expression> ↦ <genus-type> [⊥ <recovery>]"
 related = ["↦", "⊥"]
 locale = "en"
 
-+++ text stdout
-Marcus
-Roma
-1979-05-27T07:32:00Z
-
 +++ faber
 # =============================================================================
 # valor — valor ↦ genus extraction with missing-field defaults and mandatory-field failure via ⊥ recovery.
@@ -83,3 +78,8 @@ main {
     print roundtrip.regio
     print roundtrip.born ↦ string
 }
+
++++ text stdout
+Marcus
+Roma
+1979-05-27T07:32:00Z
