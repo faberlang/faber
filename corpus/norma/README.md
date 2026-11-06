@@ -45,7 +45,7 @@ Optional, all in `src/main.fab`:
 
 Every public Norma function, and every method of a public class, must be reached
 by a case or carry a recorded reason. The check is the suite's inventory gate
-(`scripta/check-norma-suite`, part of stage 1, run by
+(`scripta/check-norma-suite`, part of the static gates, run by
 `scripta/check-corpus-suite`); it fails on a case whose entry has no stdout
 golden, on an uncovered route with no record, on a record whose route a case
 already covers, and on a record that names no public route.
