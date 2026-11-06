@@ -1083,10 +1083,10 @@ static inline int64_t faber_fmod_i64(int64_t a, int64_t b) {
 /* The arena                                                                */
 /* ------------------------------------------------------------------------ */
 
-/* Chunks from `malloc`, bump allocation aligned to `max_align_t`, nothing
- * freed while the program runs. The root arena belongs to `main` and reaches
- * every function as the hidden first parameter `faber_a`; there is no global
- * current arena. */
+/* Chunks from `malloc`, bump allocation aligned for the decimal carrier
+ * (faber_i128) and max_align_t, nothing freed while the program runs.
+ * The root arena belongs to `main` and reaches every function as the hidden
+ * first parameter `faber_a`; there is no global current arena. */
 typedef struct faber_chunk {
     struct faber_chunk *next;
     size_t size;
@@ -1201,7 +1201,9 @@ static inline uint64_t faber_hash_f64_key(double value) {
 #define FABER_HASH_F64(value) faber_hash_f64_key(value)
 
 static inline void *faber_alloc(faber_arena *arena, size_t size) {
-    const size_t align = _Alignof(max_align_t);
+    const size_t max_align = _Alignof(max_align_t);
+    const size_t dec_align = _Alignof(faber_i128);
+    const size_t align = max_align > dec_align ? max_align : dec_align;
     faber_chunk *chunk = arena->head;
     size_t capacity;
     if (chunk != NULL) {
