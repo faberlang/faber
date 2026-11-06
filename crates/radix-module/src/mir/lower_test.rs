@@ -879,7 +879,7 @@ incipit {
 
 // WHY: lowers_field_projection_from_object_literal_map_shape was removed in
 // literal-family Stage 6. It tested field projection (`.x`) from anonymous
-// object literals, a retired feature now that bare `{ }` is JSON valor.
+// object literals, a retired feature now that bare `{ }` is JSON value.
 #[test]
 fn materializes_constant_int_redde_with_type() {
     let dump = dump_source("functio unum() → numerus { redde 1 }");
@@ -1146,14 +1146,14 @@ functio check(valor v) → bivalens {
 ",
     );
 
-    // est numerus must NOT approximate as v == false
+    // est number must NOT approximate as v == false
     assert!(!dump.contains("== const bool false"), "F-023: est must not lower to == false");
-    // est numerus lowers to a positive variant-tag type check
+    // est number lowers to a positive variant-tag type check
     assert!(
         dump.contains("type_check positive=true"),
         "est numerus should lower to a positive type check"
     );
-    // non est numerus lowers to a negated variant-tag type check
+    // non est number lowers to a negated variant-tag type check
     assert!(
         dump.contains("type_check positive=false"),
         "non est numerus should lower to a negated type check"
@@ -2050,10 +2050,10 @@ functio f() → numerus {
 #[test]
 fn lowers_sized_numeric_varia_zero_init_through_typed_temp() {
     // LIB-MIR fire-22 F2 regression: lock the SizedNumeric zero-init arms in
-    // type_zero_operand (radix 43c0102ba). `varia` of a sized numerus/fractus
-    // (e.g. f32, numerus<u8>) must wrap its zero in a typed temp carrying the
+    // type_zero_operand (radix 43c0102ba). `varia` of a sized number/float
+    // (e.g. f32, number<u8>) must wrap its zero in a typed temp carrying the
     // sized type via assign_temp — a bare constant carries the primitive
-    // numerus/fractus type, which the validator rejects against a sized
+    // number/float type, which the validator rejects against a sized
     // destination. Without the arms the decl falls to the unsupported
     // "type zero-init before MIR lowering completed" diagnostic.
     let dump = dump_source(
@@ -2220,7 +2220,7 @@ functio validum(textus status) → bivalens {
 
 // WHY: rejects_unsupported_map_spread_shape was removed in literal-family
 // Stage 6. It tested MIR rejection of `sparge` on anonymous objects, a retired
-// feature. JSON valor literals reject `sparge` at parse time, so the MIR-level
+// feature. JSON value literals reject `sparge` at parse time, so the MIR-level
 // rejection no longer has a producer.
 
 #[test]
@@ -2477,7 +2477,7 @@ fn lowers_cross_family_scalar_conversion_to_a_runtime_convert() {
     // Cross-family scalar changes (float -> integer, narrowing) are `↦`
     // conversions; `∷` no longer admits them (SEM016). The MIR has to carry
     // the conversion (`1.9 ↦ numerus via Trunc`, `300.0 ↦ i8 via Trunc`); a pass-through
-    // operand left the runner storing the raw float carrier in a numerus slot
+    // operand left the runner storing the raw float carrier in a number slot
     //. Same-family provable ascriptions stay pass-through and
     // keep no conversion.
     let dump = dump_source(
@@ -2496,7 +2496,7 @@ functio ascriptiones() → numerus ⇥ textus {
 
 #[test]
 // ===========================================================================
-// Section I: Collection runtime methods — lista, tabula, copia, textus, intervallum
+// Section I: Collection runtime methods — list, tabula, copia, text, intervallum
 // ===========================================================================
 
 fn lowers_collection_runtime_methods_to_intrinsics() {
@@ -2835,9 +2835,9 @@ incipit {
 
 #[test]
 fn lowers_textus_accipe_to_collection_index_intrinsic() {
-    // LIB-MIR fire-22 F2 regression: lock the Textus `accipe` registry row
+    // LIB-MIR fire-22 F2 regression: lock the Text `accipe` registry row
     // (radix 43c0102ba). Without the row, collection_method_op → lookup
-    // for (Textus, accipe, 1) → None, and the call fails with the deferred
+    // for (Text, accipe, 1) → None, and the call fails with the deferred
     // "method call before runtime/provider MIR lowering" diagnostic.
     let dump = dump_source(
         r#"
@@ -2918,7 +2918,7 @@ incipit {
 #[test]
 fn lowers_potentia_to_exponentiation_identity() {
     // `potentia` is a CodegenOnly numeric registry row (no `MirCollectionOp`
-    // surface). Fractus receivers lower to IEEE 754 `pow` (operator ruling
+    // surface). Float receivers lower to IEEE 754 `pow` (operator ruling
     // 2026-09-24) composed from existing MIR ops — special-case branches, an
     // exact squaring path, and `(y · ln(x)).exp()` — no new MIR op. Regression for the PKG001
     // "method call before runtime/provider MIR lowering" the gradus nn.fab
@@ -4826,7 +4826,7 @@ incipit {
 
 // ──────────────────────────────────────────────────────────────────────
 // Shader stage identity (MirKernelShaderStage) assigned during HIR→MIR
-// lowering. Stage 4 seam: @ nucleum → Compute, @ vertex → Vertex,
+// lowering. Stage 4 seam: @ kernel → Compute, @ vertex → Vertex,
 // @ fragment → Fragment. Conflicting annotations fail-closed to None.
 // MirDeviceRole stays compute-only (Kernel/Device) — shader stage identity
 // is a separate axis.
@@ -4956,7 +4956,7 @@ fn conflicting_shader_annotations_emit_diagnostic() {
 
 #[test]
 fn conflicting_shader_annotations_with_nucleum_emit_diagnostic() {
-    // @nucleum + @vertex must also produce a diagnostic.
+    // @kernel + @vertex must also produce a diagnostic.
     let unit = analyze("@ nucleum\n@ vertex\nfunctio conflict() → vacuum { redde }");
     let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).unwrap_err();
     assert_eq!(errors.len(), 1, "expected exactly one error for @nucleum + @vertex");
@@ -5347,7 +5347,7 @@ fn cli_fab_subcommand_records_carry_option_and_operand_binding() {
                 .is_some_and(|name| lowered.interner.resolve(name) == "greet")
         })
         .expect("greet command function");
-    // Global flag default: false. Required operand placeholder: empty textus.
+    // Global flag default: false. Required operand placeholder: empty text.
     let verbose = record_field_value(greet, "verbose", &lowered.interner).expect("greet record binds verbose");
     assert!(
         matches!(verbose, MirOperand::Constant(MirConstant::Bool(false))),

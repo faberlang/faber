@@ -210,7 +210,7 @@ pub struct Config {
     pub deny_kernel_tiers: bool,
 
     /// Explicit kernel-head normalization for the Faber re-emit: every
-    /// function carrying the nucleum marker re-emits the keyword declaration
+    /// function carrying the kernel marker re-emits the keyword declaration
     /// head (`kernel name(..) [mode] ..`) rather than preserving the authored declaration head.
     /// Off by default: ordinary `faber format` and `faber convert` preserve authored heads;
     /// `--normalize-kernel-heads` requests this policy.

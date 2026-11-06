@@ -20,7 +20,7 @@
 //! 2. Without a pack, surface-only behavior is byte-identical to today (the
 //!    en spelling keeps its miss path; no new diagnostics, no rewrite).
 //! 3. la and no-pack behavior identical to today (canonical spelling works).
-//! 4. Unknown-method calls on a textus receiver produce no surface-spelling
+//! 4. Unknown-method calls on a text receiver produce no surface-spelling
 //!    leakage: the diagnostic set is identical with and without the pack.
 //! 5. Lint and MIR lowering of an en-spelling call succeed without lint/MIR
 //!    changes (the canonical name flows through the HIR).
@@ -195,7 +195,7 @@ fn en_canonical_latin_spelling_is_compile_error() {
 }
 
 /// done_when 1 (corrected db54b442): a NON-la pack is the sole authority for
-/// intrinsic spellings. Under en, the declared en surface `append` (Lista
+/// intrinsic spellings. Under en, the declared en surface `append` (List
 /// `appende` row) resolves and rewrites to the canonical `appende`, while the
 /// canonical Latin spelling `appende` is a compile error — the task's own
 /// example (`x.append()` resolves; `x.appende()` = compile error).
@@ -242,7 +242,7 @@ fn la_and_no_pack_keep_latin_identity() {
 /// done_when 2: without a pack, surface-only behavior is unchanged — the en
 /// spelling is not resolved through any pack row, so it keeps its miss path.
 /// Since need that miss is the named `unknown_method` check error on
-/// a builtin textus receiver, not an accepted verbatim call.
+/// a builtin text receiver, not an accepted verbatim call.
 #[test]
 fn without_pack_surface_spelling_is_unchanged() {
     let diagnostics = analyze(NO_PACK_SURFACE, None).unwrap_err_or_diagnostics();
@@ -273,7 +273,7 @@ fn la_pack_keeps_canonical_spelling_and_identity() {
     );
 }
 
-/// done_when 4: an unknown method on a textus receiver produces the same
+/// done_when 4: an unknown method on a text receiver produces the same
 /// diagnostic set with and without the pack — no surface spelling leaks. The
 /// with-pack case is the `la` pack (identity surface): the Latin source
 /// parses under la authority exactly as it does with no pack, so the
@@ -301,8 +301,8 @@ fn lint_and_mir_accept_en_spelling_call() {
     assert!(mir_has_contains(&mir));
 }
 
-/// Family scoping: `append` is the en surface of the lista `appende` row; on a
-/// textus receiver it must NOT resolve (the en pack has no Textus row for it),
+/// Family scoping: `append` is the en surface of the list `appende` row; on a
+/// text receiver it must NOT resolve (the en pack has no Text row for it),
 /// so the call keeps its miss path: the named `unknown_method` check error
 ///, identical to the no-pack Latin-equivalent call.
 #[test]
@@ -325,19 +325,19 @@ fn en_surface_is_family_scoped() {
 // L4 — en-locale proof + naming-judgment callout proofs (goal done-when 2).
 // ---------------------------------------------------------------------------
 
-/// The rivus `is_ascii_alphanumeric` shape verbatim: a named textus const
+/// The rivus `is_ascii_alphanumeric` shape verbatim: a named text const
 /// `ASCII_ALNUM_CHARS` queried with `.contains(c)`. The en surface rewrites to
 /// the canonical `continet` on the HIR and lowers to the same `Contains` MIR
 /// runtime call as the canonical spelling — same intrinsic, same semantics.
 // D5.7 retired top-level `const`/`fixum`; the top-level equivalent is the
 // `static` (en) / `generis` (la) compile-time-evaluable declaration
-// (D5.8-D5.9). The literal textus initializer here is compile-time
+// (D5.8-D5.9). The literal text initializer here is compile-time
 // evaluable, so the fold pass folds it in place without changing the
 // `.contains`/`.continet` proof under test.
 const EN_ALNUM_SOURCE: &str = "const string ASCII_ALNUM_CHARS = \"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"\nfn is_ascii_alphanumeric(string c) → bool {\n    return ASCII_ALNUM_CHARS.contains(c)\n}\n";
 const EN_ALNUM_CANONICAL: &str = "const string ASCII_ALNUM_CHARS = \"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"\nfn is_ascii_alphanumeric(string c) → bool {\n    return ASCII_ALNUM_CHARS.continet(c)\n}\n";
 
-/// L4 done_when 1 — the en proof: `ASCII_ALNUM_CHARS.contains(c)` on a textus
+/// L4 done_when 1 — the en proof: `ASCII_ALNUM_CHARS.contains(c)` on a text
 /// passes faber check and lowers to the same `Contains` MIR op as canonical
 /// `continet`. Under the pack-authoritative lookup, the canonical Latin
 /// spelling `.continet(c)` is itself a compile error under en (no Latin
@@ -389,7 +389,7 @@ fn la_proof_ascii_alnum_chars_continet() {
 }
 
 /// Naming judgment callout (L2 review gate) — `inversa → "invert"` shared
-/// surface: one en spelling serves both the Lista immutable-reverse row and
+/// surface: one en spelling serves both the List immutable-reverse row and
 /// the Matrix square-inverse row. `.invert()` must resolve to the canonical
 /// `inversa` on either receiver.
 #[test]
@@ -457,7 +457,7 @@ fn en_surface_mutating_imperative_scheme_sort_sorted() {
 }
 
 // ---------------------------------------------------------------------------
-// LPT — lista `omnia`/`quilibet` reader-pack surface (all eight packs).
+// LPT — list `omnia`/`quilibet` reader-pack surface (all eight packs).
 //
 // Row ownership: LPT-1 owns the en rows (`all`/`any`); the six translated
 // packs (ar, hi, th-TH, vi, zh-Hans, zh-Hant) own their own translated rows
@@ -521,7 +521,7 @@ const TWIN_TRANSLATED_SOURCES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// done-when: the en surfaces `all`/`any` resolve both twins on a real Lista
+/// done-when: the en surfaces `all`/`any` resolve both twins on a real List
 /// call to the canonical registry spellings.
 #[test]
 fn en_twin_surfaces_resolve_to_canonical_omnia_and_quilibet() {
@@ -546,7 +546,7 @@ fn en_twin_surfaces_resolve_to_canonical_omnia_and_quilibet() {
 
 /// done-when: each translated pack owns its own rows for the twins — proven on
 /// the reverse cache (`intrinsic_canonical`) — and both twins resolve on a real
-/// localized Lista call while keeping the canonical HIR spelling. The Latin
+/// localized List call while keeping the canonical HIR spelling. The Latin
 /// canonical spelling is a miss under a translated pack, as under en.
 #[test]
 fn translated_pack_rows_resolve_both_twins_on_lista() {
@@ -614,7 +614,7 @@ fn list_find_and_regex_find_share_a_surface_and_resolve_by_receiver_family() {
 }
 
 /// The list join `extende` has its own word in every translated pack, distinct
-/// from the one-element `appende`, and each resolves back to the Lista row.
+/// from the one-element `appende`, and each resolves back to the List row.
 #[test]
 fn list_join_surface_resolves_to_extende_in_every_pack() {
     for (locale, extend_surface, append_surface) in [

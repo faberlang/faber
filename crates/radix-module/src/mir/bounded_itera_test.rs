@@ -132,8 +132,8 @@ fn kproduct(list<f32, size 4> values) → f32 {
     assert_eq!(dump.matches("tensor_lift select").count(), 8, "{dump}");
 }
 
-/// `itera de` binds the index, so a bounded lista lowers to the same
-/// runtime-length index loop an unbounded lista does, not a static split.
+/// `itera de` binds the index, so a bounded list lowers to the same
+/// runtime-length index loop an unbounded list does, not a static split.
 #[test]
 fn bounded_lista_de_lowers_to_index_loop() {
     let source = r"functio firstIndex(lista<numerus, magnitudo 8> xs) → numerus {
@@ -188,7 +188,7 @@ fn bounded_lista_de_above_ten_lowers() {
 
 #[test]
 fn bounded_lista_ex_arm_k_unrolls_only_lanes_below_k() {
-    // lista<numerus, magnitudo 3>: arm 2 must read exactly lanes 0 and 1 by constant
+    // list<number, magnitudo 3>: arm 2 must read exactly lanes 0 and 1 by constant
     // index — no dead-slot (i >= len) read anywhere in the split.
     let source = r"functio visit(lista<numerus, magnitudo 3> xs) → vacuum {
   itera ex xs sit x {
@@ -219,7 +219,7 @@ fn bounded_lista_ex_arm_k_unrolls_only_lanes_below_k() {
 }
 
 /// Above the N <= 10 split cap the `ex` value loop lowers as the plain
-/// runtime-length loop an unbounded lista uses: the bound is the carrier
+/// runtime-length loop an unbounded list uses: the bound is the carrier
 /// `len`, and there is no static split.
 #[test]
 fn bounded_lista_ex_capacity_above_ten_lowers_to_length_loop() {

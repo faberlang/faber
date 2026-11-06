@@ -1,6 +1,6 @@
 //! Runner proof for the list window `xs[lo‥hi]` (ruling B10 of need
 //! 6a13d711): a new list of the range, fully in bounds or a failure, and the
-//! existing octeti window keeps working.
+//! existing bytes window keeps working.
 
 use super::*;
 use crate::codegen::Target;

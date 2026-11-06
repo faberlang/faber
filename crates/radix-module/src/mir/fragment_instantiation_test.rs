@@ -1,4 +1,4 @@
-//! Coverage for nucleum-fragment instantiation checking and the call-legality matrix.
+//! Coverage for kernel-fragment instantiation checking and the call-legality matrix.
 
 use super::{FragmentInstantiationError, ISSUE_CONTEXT, ISSUE_THROW_CALLER, ISSUE_TYPE, check_with_metadata};
 use crate::driver::{self, AnalyzeRequest, Config, Session};
