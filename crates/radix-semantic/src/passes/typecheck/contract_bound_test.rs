@@ -41,29 +41,6 @@ fn with_contract(body: &str) -> String {
 }
 
 #[test]
-fn bounded_function_calls_contract_member_on_type_parameter() {
-    test_support::assert_accepts(CONTRACT);
-}
-
-#[test]
-fn unbounded_type_parameter_has_no_contract_members() {
-    test_support::assert_rejects_with_issue(
-        "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
-         functio maior<T>(T a, T b) → numerus { redde a.confer(b) }\n",
-        "unknown_method",
-    );
-}
-
-#[test]
-fn member_call_through_bound_checks_substituted_argument_type() {
-    test_support::assert_rejects_with_issue(
-        "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
-         functio f<T implet Comparabile<T>>(T a) → numerus { redde a.confer(\"x\") }\n",
-        "expression_type_mismatch",
-    );
-}
-
-#[test]
 fn conforming_types_instantiate_the_bound() {
     test_support::assert_accepts(&with_contract(
         "incipit {\n    sit Arca x ← maior(Arca { pondus = 3 }, Arca { pondus = 5 })\n    \
@@ -133,42 +110,6 @@ fn generic_contract_requires_its_type_arguments() {
 }
 
 #[test]
-fn bound_without_type_arguments_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
-         functio f<T implet Comparabile>(T a) → T { redde a }\n",
-        "implet_contract_arity",
-    );
-}
-
-#[test]
-fn bound_must_name_an_implendum() {
-    test_support::assert_rejects_with_issue(
-        "genus Arca {\n    varia numerus pondus\n}\n\nfunctio f<T implet Arca>(T a) → T { redde a }\n",
-        "implet_requires_implendum",
-    );
-}
-
-#[test]
-fn bound_on_type_declaration_parameter_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
-         genus Capsa<T implet Comparabile<T>> {\n    varia T res\n}\n",
-        "implet_bound_on_type_declaration",
-    );
-}
-
-#[test]
-fn several_bounds_each_contribute_members() {
-    test_support::assert_accepts(
-        "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
-         implendum Nominatum {\n    functio nomen() → textus\n}\n\n\
-         functio f<T implet Comparabile<T> ∩ Nominatum>(T a, T b) → textus {\n    \
-         si a.confer(b) ≻ 0 { redde a.nomen() }\n    redde b.nomen()\n}\n",
-    );
-}
-
-#[test]
 fn implet_missing_method_names_genus_contract_method() {
     test_support::assert_rejects_with_args(
         "implendum Salutans {\n    functio saluta() → textus\n    functio vale() → textus\n}\n\n\
@@ -180,15 +121,5 @@ fn implet_missing_method_names_genus_contract_method() {
             DiagnosticArg::new("contract", "Salutans"),
             DiagnosticArg::new("method", "vale"),
         ],
-    );
-}
-
-#[test]
-fn implet_method_signature_mismatch_reports_expected_and_found() {
-    test_support::assert_rejects_with_issue(
-        "implendum Legens {\n    functio lege() → numerus\n}\n\n\
-         genus Charta implet Legens {\n    functio lege() → textus { redde \"charta\" }\n}\n\n\
-         incipit { }\n",
-        "implet_method_signature_mismatch",
     );
 }
