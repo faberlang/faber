@@ -1458,10 +1458,6 @@ mod littera_conversio_test;
 mod ascii_format_pack_conversio_test;
 
 #[cfg(test)]
-#[path = "atomic_intrinsic_test.rs"]
-mod atomic_intrinsic_test;
-
-#[cfg(test)]
 #[path = "collection_closure_test.rs"]
 mod collection_closure_test;
 

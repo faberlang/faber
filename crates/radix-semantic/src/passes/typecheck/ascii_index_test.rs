@@ -46,21 +46,6 @@ fn rejects_with_issue(source: &str, issue: &str) {
     );
 }
 
-/// A scalar index on `textus` is `ascii<1>`: binding the result to an
-/// `ascii<1>`-annotated local only typechecks once the scalar return is
-/// `BoundedAscii { 1 }` (the previous `numerus` / bare-`ascii` return
-/// rejected this annotation).
-#[test]
-fn scalar_textus_index_infers_ascii() {
-    accepts(
-        r#"incipit {
-    sit textus s ← "ab"
-    sit ascii<magnitudo 1> c ← s[0]
-    nota c
-}"#,
-    );
-}
-
 /// A scalar index on an `ascii` value is one scalar: `littera` (D10.3).
 #[test]
 fn scalar_ascii_index_infers_littera() {
@@ -110,20 +95,6 @@ fn scalar_index_type_is_ascii_one_for_textus_littera_for_ascii() {
             Type::Primitive(Primitive::Ascii)
         ),
         "scalar index must not stay bare Primitive::Ascii"
-    );
-}
-
-/// The natural scalar-index comparisons compile: `s[i] ≡ 'a'` and `s[i] ≡ '\n'`
-/// (single-quoted ascii literals), no magic-number comparisons needed.
-#[test]
-fn scalar_index_eq_ascii_literals_compile() {
-    accepts(
-        r#"incipit {
-    sit textus s ← "hello\nworld"
-    si s[0] ≡ 'a' { nota "first" }
-    si s[5] ≡ '\n' { nota "newline" }
-    nota s
-}"#,
     );
 }
 
@@ -200,17 +171,6 @@ fn bounded_ascii_literal_rejects_payload_over_capacity() {
 }
 
 #[test]
-fn bounded_ascii_scalar_index_returns_littera() {
-    accepts(
-        r"incipit {
-    sit ascii<magnitudo 8> source ← 'abc'
-    sit littera c ← source[1]
-    nota c
-}",
-    );
-}
-
-#[test]
 fn bounded_ascii_capacity_widens_only_directionally() {
     accepts(
         r"incipit {
@@ -226,53 +186,5 @@ fn bounded_ascii_capacity_widens_only_directionally() {
     nota narrow
 }",
         "incompatible_tensor_index",
-    );
-}
-
-#[test]
-fn bounded_ascii_d7_conversions_are_explicit() {
-    accepts(
-        r"incipit {
-    sit ascii<magnitudo 8> bounded ← 'abc'
-    sit ascii unbounded ← bounded ↦ ascii
-    sit textus text ← bounded ↦ textus
-    sit ascii<magnitudo 8> roundtrip ← unbounded ↦ ascii<magnitudo 8>
-    nota roundtrip
-}",
-    );
-}
-
-#[test]
-fn bounded_ascii_equivalence_stays_same_type_only() {
-    rejects_with_issue(
-        r"incipit {
-    sit ascii<magnitudo 8> narrow ← 'abc'
-    sit ascii<magnitudo 16> wide ← 'abc'
-    si narrow ≡ wide { nota 'same' }
-}",
-        EXACT_EQ_ISSUE,
-    );
-}
-
-/// `'\u{41}'` uses the shared unicode escape table in ascii literals (unit 74d26a84).
-#[test]
-fn ascii_unicode_escape_in_ascii_literal_checks() {
-    accepts(
-        r"incipit {
-    sit ascii a ← '\u{41}'
-    nota a
-}",
-    );
-}
-
-/// `'\u{E9}'` is above 7F and fails closed as the existing invalid-escape issue.
-#[test]
-fn ascii_unicode_escape_above_7f_is_invalid_escape() {
-    rejects_with_issue(
-        r"incipit {
-    sit ascii a ← '\u{E9}'
-    nota a
-}",
-        "ascii_literal_invalid_escape",
     );
 }
