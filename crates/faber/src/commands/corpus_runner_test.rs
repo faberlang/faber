@@ -747,6 +747,18 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
     assert!(super::load_suite(&suite, "runner").map(|_| ()).is_err());
 }
 
+#[test]
+fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");
+    fs::create_dir(repo.join(".git")).expect("repository marker");
+    let suite = repo.join("corpus").join("behavior");
+    fs::create_dir_all(&suite).expect("suite dir");
+    let workspace = super::suite_workspace(&suite);
+    assert_eq!(workspace, repo.join("target/corpus/corpus/behavior"));
+    assert!(!workspace.starts_with(&suite));
+}
+
 #[cfg(unix)]
 #[test]
 fn section_goldens_are_judged_under_the_section_whitespace_rule() {

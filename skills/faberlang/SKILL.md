@@ -156,9 +156,9 @@ execution. Those belong to `faber`.
   `vi`, `zh-Hans`, `zh-Hant`. `en` and `la` change together in one change; the
   other packs follow as proposals. Library member rows live beside the library
   (`lib/norma/locale/{en,la}`).
-- Norma is `lib/norma/src/`, with exempla in `lib/norma/exempla/` and proofs in
-  `lib/norma/proof/`. Imports are flat `norma:*` modules with English names in
-  every locale (`norma:fs`, `norma:console`, `norma:json`, …), resolved from the
+- Norma is `lib/norma/src/`, with exempla in `lib/norma/exempla/`; its proof
+  packages are test programs and live in `corpus/norma/`. Imports are flat
+  `norma:*` modules with English names in every locale (`norma:fs`, `norma:console`, `norma:json`, …), resolved from the
   library embedded in the `faber` binary, so no sibling checkout or library-home
   setting is needed. The native I/O behind them is the shared crate
   `crates/faber-leaf`; there is no Rust crate for Norma. Compiler-owned
