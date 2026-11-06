@@ -22,7 +22,7 @@ fn nonnumerus_registry_row_is_tokenless_literal_context() {
 }
 
 // =============================================================================
-// SFR-2 (summa-filum-reduction): `filum` registry pin
+// SFR-2 (sum-thread reduction): `filum` registry pin
 //
 // `filum` now has a tokenless contextual row, so it remains a plain identifier
 // outside the parser-owned expression slot.
@@ -74,7 +74,7 @@ fn thread_word_lexes_as_plain_identifier_in_every_position() {
 
 #[test]
 fn thread_word_substring_law_keeps_containing_identifiers_plain() {
-    // Identifiers that merely contain "filum" as a substring stay identifiers;
+    // Identifiers that merely contain `filum` as a substring stay identifiers;
     // the contextual keyword claim is exact-spelling only.
     for spelling in ["filum_x", "x_filum", "profilum", "filumensis"] {
         let result = crate::lex(spelling);
@@ -88,7 +88,7 @@ fn thread_word_substring_law_keeps_containing_identifiers_plain() {
 }
 
 // =============================================================================
-// K3-1 (reducta): op-word, head and group registry rows
+// K3-1 (`reducta`): operator word, head, and group registry rows
 //
 // Every row is tokenless and contextual: the words lex as identifiers and the
 // parser claims them by Latin key in their grammar slot only.

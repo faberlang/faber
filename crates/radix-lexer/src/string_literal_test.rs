@@ -1,4 +1,4 @@
-//! Tests for textus literal decoding (escape processing).
+//! Tests for text literal decoding (escape processing).
 //! Proves: basic escapes, `\u{…}` scalar escapes, unknown escape passthrough,
 //! boundary cases (trailing backslash, empty string).
 

@@ -83,7 +83,7 @@ fn lexes_therefore_glyph_as_therefore_token() {
             .iter()
             .any(|token| token.kind == TokenKind::Therefore)
     );
-    // 3.1c — span: numerus ident at 0..7, ∴ glyph at 10..13
+    // 3.1c — span: `numerus` identifier at 0..7, ∴ glyph at 10..13
     assert_eq!(result.tokens[0].span, crate::Span::new(0, 7));
     let therefore = result
         .tokens
