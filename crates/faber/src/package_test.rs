@@ -11354,6 +11354,7 @@ importa ex "./auxilium" auxilium
     let norma = dir.join("norma.fab");
     assert!(!manifestless_file_declares_non_kernel_import(&kernel));
     assert!(!manifestless_file_declares_non_kernel_import(&norma));
+    assert!(use_package_compiler(Target::MirClif, &entry, false));
     assert!(use_package_compiler(Target::MirClif, &latin, false));
     assert!(!use_package_compiler(Target::MirClif, &plain, false));
 
