@@ -873,10 +873,12 @@ impl Parser {
                 span: inner_span,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
+                trailing_comment: None,
             };
             let body = BlockStmt {
                 statements: vec![inner_stmt],
                 end_trivia: Vec::new(),
+                opener_comment: None,
                 span: inner_span,
             };
             Ok(StmtKind::Si(SiStmt {
@@ -927,10 +929,12 @@ impl Parser {
                 span: inner_span,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
+                trailing_comment: None,
             };
             let body = BlockStmt {
                 statements: vec![inner_stmt],
                 end_trivia: Vec::new(),
+                opener_comment: None,
                 span: inner_span,
             };
             Ok(StmtKind::Si(SiStmt {

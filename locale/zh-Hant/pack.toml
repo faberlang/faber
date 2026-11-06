@@ -358,8 +358,15 @@ message = "不接受行內註解"
 help = "將 # 註解放在其說明的程式碼上一行"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# 註解必須獨占一行；請將註解移到程式碼上方"
-help = "將 # 註解放在其說明的程式碼上一行"
+message = "# 註解可以放在結束陳述式或開啟區塊的行尾"
+help = "請將註解放在完整陳述式或左大括號之後；不要放在尚未完成的運算式中。"
+[diagnostics.CODEGEN001]
+message = "無法重新產生原始碼"
+help = "請先修復重新產生問題，再進行格式化或轉換"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format 和 convert 尚不能保留已接受的行尾註解"
+help = "在支援保留註解的重新產生之前，請保持原始碼不變"
 
 [diagnostics.PARSE000]
 message = "剖析時發生詞法分析器錯誤"

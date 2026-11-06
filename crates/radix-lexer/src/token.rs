@@ -649,9 +649,12 @@ pub enum TokenKind {
     // === Comments and trivia ===
     /// Hash-comment contents without `#` or trailing whitespace, interned raw.
     ///
-    /// The scanner admits hashes only before code on the line. Empty content is a
-    /// valid payload; its span still includes the hash and consumed trailing whitespace.
+    /// The scanner admits hashes at line start as `LineComment` and hashes after
+    /// code as `InlineLineComment`; the parser decides whether the latter is at
+    /// a legal statement or block-opener boundary.
     LineComment(Symbol), // #
+    /// Hash comment following code on the same logical line.
+    InlineLineComment(Symbol), // trailing #
     /// Line-break trivia outside literal payloads; LF, CR, and CRLF each yield one token.
     ///
     /// CRLF retains a two-byte span rather than rewriting the source. Literal-internal
@@ -675,7 +678,10 @@ impl TokenKind {
     /// Newline trivia is not a comment; payload handles are not resolved here.
     #[must_use]
     pub fn is_comment(&self) -> bool {
-        matches!(self, TokenKind::LineComment(_))
+        matches!(
+            self,
+            TokenKind::LineComment(_) | TokenKind::InlineLineComment(_)
+        )
     }
 
     /// Classify comment or newline trivia without resolving any payload.
@@ -685,7 +691,10 @@ impl TokenKind {
     /// when grammar lookahead skips it; this predicate does not attach ownership.
     #[must_use]
     pub fn is_trivia(&self) -> bool {
-        matches!(self, TokenKind::LineComment(_) | TokenKind::Newline)
+        matches!(
+            self,
+            TokenKind::LineComment(_) | TokenKind::InlineLineComment(_) | TokenKind::Newline
+        )
     }
 }
 

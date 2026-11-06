@@ -108,6 +108,11 @@ pub struct Stmt {
     pub annotations: Vec<Annotation>,
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Comments after this statement/declaration on its terminating source line.
+    ///
+    /// The parser fills this only for inline comments at a complete statement
+    /// or declaration boundary; comments elsewhere remain placement errors.
+    pub trailing_comment: Option<super::CommentLine>,
 }
 
 /// Top-level and block-level statement forms recognized by the parser.
@@ -519,6 +524,8 @@ pub struct ClassDecl {
     /// check can claim it. Syntax does not manufacture a member for this
     /// boundary.
     pub end_trivia: Vec<Trivia>,
+    /// Inline comment immediately following the genus body's opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
 }
 
 /// Member wrapper preserving presentation and annotations independently of its payload.
@@ -532,6 +539,8 @@ pub struct ClassMember {
     pub kind: ClassMemberKind,
     /// Source byte span covering this construct.
     pub span: Span,
+    /// Inline comment following this member's complete declaration, if any.
+    pub trailing_comment: Option<super::CommentLine>,
 }
 
 // WHY: `FuncDecl` carries `leading_trivia`; boxing would ripple through every match arm.
@@ -971,6 +980,9 @@ pub struct BlockStmt {
     /// boundary so the post-parse completeness check can claim it. Syntax does
     /// not manufacture a `tacet` statement for this boundary.
     pub end_trivia: Vec<Trivia>,
+
+    /// Inline comment immediately following the block's opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
 
     /// Source byte span covering this construct.
     pub span: Span,
