@@ -303,8 +303,8 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
 /// natively: a `value` map read back out, `valor` read as `json` and back, a `valor` list copied
 /// out, a text parsed into an unbounded integer, a raw 64-bit pattern read as `u64` where every
 /// derived value stays exact (the `finite` idiom: shift, mask, compare), and a bounded literal
-/// read as a byte list. Each source includes the conversion's failure paths (the `⊥` recovery
-/// and the fatal report).
+/// read as a byte list, and `wrapping<u64>` words. Each source includes the conversion's failure
+/// paths (the `⊥` recovery and the fatal report).
 fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     vec![
         (
@@ -385,6 +385,154 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
 }
 "#,
             65,
+        ),
+        (
+            "valor_as_bytes",
+            r#"fn bytes_of(value body) → list<b8> {
+    let list<b8> raw ← body ↦ list<b8> ⊥ ||
+    return raw
+}
+
+main {
+    mut list<value> good ← empty
+    good.append(104 ↦ value)
+    good.append(105 ↦ value)
+    good.append(255 ↦ value)
+    let value ok ← good ↦ value
+    print bytes_of(ok)
+    mut list<value> big ← empty
+    big.append(104 ↦ value)
+    big.append(256 ↦ value)
+    let value too_big ← big ↦ value
+    print bytes_of(too_big)
+    mut list<value> mixed ← empty
+    mixed.append("x" ↦ value)
+    let value odd ← mixed ↦ value
+    print bytes_of(odd)
+    print bytes_of("text" ↦ value)
+    mut list<value> negative ← empty
+    negative.append(-1 ↦ value)
+    let value below ← negative ↦ value
+    print bytes_of(below)
+    print "before"
+    let list<b8> fatal ← too_big ↦ list<b8>
+    print fatal
+    print "after"
+}
+"#,
+            65,
+        ),
+        (
+            "struct_as_json",
+            r#"@ json
+class Inner {
+    mut string value
+}
+
+@ json
+class Outer {
+    mut int n
+    mut float f
+    mut bool ok
+    mut string name
+    mut Inner inner
+}
+
+fn build(float f) → json ⇥ string {
+    let Outer outer ← Outer { n = 7, f = f, ok = true, name = "wide", inner = Inner { value = "deep" } }
+    return outer ↦ json
+}
+
+fn show(json doc) → void {
+    let value as_value ← doc ↦ value
+    let map<string, value> fields ← as_value ↦ map<string, value> ⊥ empty
+    print fields.length()
+    let value n ← fields.get("n")
+    print n is int
+    print n ↦ int ⊥ -1
+    let value f ← fields.get("f")
+    print f ↦ float ⊥ -1.0
+    let value ok ← fields.get("ok")
+    print ok ↦ bool ⊥ false
+    let value name ← fields.get("name")
+    print name ↦ string ⊥ "?"
+    let value inner ← fields.get("inner")
+    let map<string, value> inner_fields ← inner ↦ map<string, value> ⊥ empty
+    print inner_fields.length()
+    let value deep ← inner_fields.get("value")
+    print deep ↦ string ⊥ "?"
+}
+
+main {
+    do {
+        show(build(2.5))
+        print "rescue"
+        let json fallback ← build(0.0 / 0.0) ⊥ build(1.5)
+        show(fallback)
+    }
+    catch err {
+        print "caught " + err
+    }
+    print "before"
+    let json fatal ← Outer { n = 1, f = 0.0 / 0.0, ok = false, name = "nan", inner = Inner { value = "x" } } ↦ json
+    show(fatal)
+    print "after"
+}
+"#,
+            65,
+        ),
+        (
+            "conversion_into_an_optional_slot",
+            r#"fn parse_int(string raw) → int ∪ none {
+    do {
+        return raw ↦ int
+    }
+    catch err {
+        return null
+    }
+}
+
+fn parse_float(string raw) → float ∪ none {
+    return raw ↦ float ⊥ 0.5
+}
+
+main {
+    print parse_int("40") coalesce -1
+    print parse_int("zz") coalesce -1
+    let int ∪ none maybe ← parse_int("7")
+    print maybe coalesce -1
+    print parse_float("2.25") coalesce -1.0
+    print parse_float("x") coalesce -1.0
+}
+"#,
+            0,
+        ),
+        (
+            "conversion_failure_in_a_non_text_channel",
+            r#"enum Bad {
+    Oops
+}
+
+fn read(list<u8> bytes, int offset) → int ⇥ Bad {
+    reject offset ≺ 0 throw Bad.Oops
+    let list<b8> window ← bytes[offset‥offset + 3] ↦ list<b8>
+    return window ↦ u64 via Le ↦ int ⊥ 0
+}
+
+main {
+    let list<u8> bytes ← [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    print "start"
+    do {
+        print read(bytes, 0)
+        print "unreachable"
+    }
+    catch err {
+        print "not caught"
+    }
+    print "after"
+}
+"#,
+            70,
         ),
         (
             "text_to_inf",
@@ -556,6 +704,112 @@ main {
 }
 "#,
             0,
+        ),
+        // A `wrapping<u64>` is the full unsigned pattern in an `i64`: constants above
+        // `i64::MAX`, SplitMix-style mixing, unsigned order, division, remainder and shifts,
+        // exact conversions out (unbounded integer, a narrower word, a range-checked `int`) and
+        // wrapping conversions in (a negative `int`).
+        (
+            "wrapping_u64_words",
+            r#"const wrapping<u64> GAMMA = 11400714819323198485
+
+const wrapping<u64> MULT1 = 13787848793156543929
+
+fn mix(wrapping<u64> z0) → wrapping<u64> {
+    mut wrapping<u64> z ← z0 + GAMMA
+    z ← z ⊻ z ⇒ 30
+    z ← z * MULT1
+    z ← z ⊻ z ⇒ 27
+    return z ⊻ z ⇒ 31
+}
+
+fn wmod(wrapping<u64> h, int m) → int {
+    let inf r ← (h ↦ inf) % (m ↦ inf)
+    return r ↦ int ⊥ 0
+}
+
+fn low_byte(wrapping<u64> h) → int {
+    return (h ↦ wrapping<u8>) ↦ int
+}
+
+fn as_int(wrapping<u64> h) → int {
+    return h ↦ int ⊥ -1
+}
+
+main {
+    let wrapping<u64> t ← 5 ↦ wrapping<u64>
+    let wrapping<u64> h ← mix(t)
+    print h
+    print wmod(h, 1000)
+    print low_byte(h)
+    print h ≻ GAMMA
+    print GAMMA ≺ h
+    print h ≥ h
+    print MULT1 ≻ GAMMA
+    print GAMMA ≢ MULT1
+    let int back ← 0 - 7
+    let wrapping<u64> neg ← back ↦ wrapping<u64>
+    print neg
+    print neg ↦ inf
+    print as_int(neg)
+    print as_int(t)
+    let wrapping<u64> half ← GAMMA / 2
+    print half
+    let wrapping<u64> third ← GAMMA / 3
+    print third
+    let wrapping<u64> rest ← GAMMA % 1000
+    print rest
+    let wrapping<u64> top ← GAMMA ⇒ 60
+    print top
+    let wrapping<u64> shifted ← (GAMMA ⇒ 4) ⇐ 4
+    print shifted
+    let wrapping<u64> gone ← GAMMA ⇒ 64
+    print gone
+    let wrapping<u64> inverse ← ¬ t
+    print inverse
+    let wrapping<u64> below ← t - GAMMA
+    print below
+    let wrapping<u64> product ← GAMMA * MULT1
+    print product
+    let wrapping<u64> compound ← (GAMMA ⊻ GAMMA ⇒ 30) * MULT1
+    print compound
+    let wrapping<u64> low ← GAMMA ∧ 255
+    print low
+    let wrapping<u64> flipped ← (GAMMA ∨ 1) ⊻ GAMMA
+    print flipped
+    mut wrapping<u64> acc ← 0 ↦ wrapping<u64>
+    for range 0 ‥ 5 let k {
+        acc ← acc + GAMMA
+    }
+    print acc
+    let wrapping<u64> widest ← GAMMA ↦ wrapping<u64>
+    print widest ↦ inf
+    let wrapping<u64> narrowed ← 70000 ↦ wrapping<u64>
+    let int small ← (narrowed ↦ wrapping<u8>) ↦ int
+    print small
+    let int whole ← narrowed ↦ int
+    print whole
+    mut list<wrapping<u64>> words ← empty
+    words.append(GAMMA)
+    words.append(t)
+    print words[0] ≻ words[1]
+}
+"#,
+            0,
+        ),
+        // A difference below the exact interval is not a wrapped word until a store: the
+        // expression traps in its own right, as it does on the runner.
+        (
+            "wrapping_u64_exact_range_trap",
+            r#"const wrapping<u64> GAMMA = 11400714819323198485
+
+main {
+    let wrapping<u64> t ← 5 ↦ wrapping<u64>
+    print t
+    print t - GAMMA
+}
+"#,
+            70,
         ),
     ]
 }

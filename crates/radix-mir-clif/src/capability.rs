@@ -840,6 +840,44 @@ impl<'a> ClifCapability<'a> {
                             )
                     )
         );
+        // `valor ↦ list<b8>` reads a list of byte values into a fresh byte list; every other
+        // payload, and every element outside the byte range, is the conversion's failure.
+        let open_bytes = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Array(element)
+                            if matches!(
+                                self.types.get(self.resolve_alias(*element)),
+                                Type::Bits(BitsWidth::B8)
+                            )
+                    )
+        );
+        // A struct read as `json` becomes an object of its fields; the lowering declines a field of
+        // a kind it does not build.
+        let struct_as_json = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Json)
+                    )
+        );
         // `valor ↦ json` checks the document (object root, finite numbers) and shares its box.
         let valor_as_json = matches!(
             intrinsic,
@@ -856,7 +894,14 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json)
                     )
         );
-        open_data || open_identity || json_as_valor || valor_as_json || open_map || open_list
+        open_data
+            || open_identity
+            || json_as_valor
+            || valor_as_json
+            || open_map
+            || open_list
+            || open_bytes
+            || struct_as_json
     }
 
     /// Operation-level collection allowlist; operand-specific constraints may still decline late.
@@ -1225,8 +1270,8 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // Bridge-backed device operations: the tensor collection trio, a byte image decoded
-        // to a tensor, checked shape obligations. A route is required, and the shape-check descriptor encoding has
+        // Bridge-backed device operations: the tensor collection operations, a byte image decoded
+        // to a tensor, a tensor copied out as a list, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
         // reduction declarations are not host operations here: a whole-call wrapper is
         // itself a dispatch target (its body skipped above), and anything else keeps
@@ -1236,11 +1281,29 @@ impl MirVisitor for ClifCapability<'_> {
                 &call.intrinsic,
                 MirIntrinsic::Collection(
                     MirCollectionOp::TensorCreate
+                        | MirCollectionOp::TensorFlatten
+                        | MirCollectionOp::TensorFromFlat
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
                         | MirCollectionOp::TensorShape
                 )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::flat_tensor_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::tensor_array_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::bytes_tensor_conversion(
                         self.types,

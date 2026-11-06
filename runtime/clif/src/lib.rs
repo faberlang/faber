@@ -3178,6 +3178,48 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list(
     }
 }
 
+/// An open-data list of byte values as a fresh `b8` list, or null when the box is absent, holds
+/// another payload, or has an element that is not an integer or bit pattern in `0..=255`. This
+/// is the `valor ↦ list<b8>` extraction: the elements are open-data boxes or raw cells, and each
+/// is read by value, so the result is its own list.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
+    arena: *const Arena,
+    handle: *const Present,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let mut bytes = Vec::new();
+    for &(tag, bits) in unsafe { list_ref(present.bits as *const List) }
+        .items
+        .iter()
+    {
+        let (tag, bits) = match tag {
+            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+                Some(inner) => (inner.tag, inner.bits),
+                None => return std::ptr::null_mut(),
+            },
+            tag => (tag, bits),
+        };
+        let pattern = match tag {
+            TAG_INT => u64::try_from(bits).ok(),
+            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits as u64),
+            _ => None,
+        };
+        match pattern.and_then(|pattern| u8::try_from(pattern).ok()) {
+            Some(byte) => bytes.push((TAG_BITS, i64::from(byte))),
+            None => return std::ptr::null_mut(),
+        }
+    }
+    list_new_from(arena, &bytes)
+}
+
 /// Whether one open-data cell is a supported, finite json node. A cell is raw (a number, text,
 /// list or map payload) or a boxed `TAG_OPT` payload; an absent box is `null`, which is finite.
 fn json_cell_is_finite(tag: i32, bits: i64) -> bool {

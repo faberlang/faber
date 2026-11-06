@@ -44,8 +44,8 @@ use radix_mir_runner::{
     tensor_value_kind,
 };
 use radix_runtime_contract::tensor::{
-    ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_PONDE_INVALID_INDEX, tensor_flat_offset,
-    tensor_shape_element_count,
+    ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
+    ERR_PONDE_INVALID_INDEX, tensor_flat_offset, tensor_shape_element_count,
 };
 
 use super::clif_jit::{FailureRendering, run_image};
@@ -731,6 +731,9 @@ struct BridgeState {
     input: PathBuf,
     /// How a device failure is rendered.
     rendering: FailureRendering,
+    /// The `(expected, actual)` element counts of the latest flat list that did not fill its
+    /// tensor shape, read back by generated code to word the conversion failure.
+    flat_failure: Option<(usize, usize)>,
 }
 
 thread_local! {
@@ -755,6 +758,7 @@ pub(crate) fn install(
             report,
             input,
             rendering,
+            flat_failure: None,
         });
     });
 }
@@ -769,6 +773,13 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             device::TENSOR_FROM_BYTES.name,
             tensor_from_bytes as *const u8,
         ),
+        (device::TENSOR_FROM_FLAT.name, tensor_from_flat as *const u8),
+        (
+            device::TENSOR_FLAT_FAILURE.name,
+            tensor_flat_failure as *const u8,
+        ),
+        (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
+        (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
@@ -1044,15 +1055,7 @@ unsafe extern "C" fn tensor_from_bytes(
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let kind = kind_from_code(arena, kind);
-    // SAFETY: caller holds the shape list live for the call.
-    let shape: Vec<i64> = unsafe { list_cells(arena, shape) }
-        .into_iter()
-        .map(|(tag, bits)| match (tag == abi::TAG_INT as i32, bits) {
-            (true, dim) if dim >= 0 => dim,
-            (true, dim) => trap(arena, &format!("size lift must be non-negative: {dim}")),
-            (false, _) => trap(arena, "tensor shape element is not numerus"),
-        })
-        .collect();
+    let shape = extents_from_list(arena, shape);
     // SAFETY: caller holds the byte list live for the call.
     let image: Vec<u8> = unsafe { list_cells(arena, bytes) }
         .into_iter()
@@ -1069,6 +1072,133 @@ unsafe extern "C" fn tensor_from_bytes(
                 trap(arena, "tensor shape has unrepresentable strides")
             }
         }
+    })
+}
+
+/// Read a shape list as extents: every cell a nonnegative integer, or the run ends.
+fn extents_from_list(arena: &Arena, shape: *mut List) -> Vec<i64> {
+    // SAFETY: caller holds the shape list live for the call.
+    unsafe { list_cells(arena, shape) }
+        .into_iter()
+        .map(|(tag, bits)| match (tag == abi::TAG_INT as i32, bits) {
+            (true, dim) if dim >= 0 => dim,
+            (true, dim) => trap(arena, &format!("size lift must be non-negative: {dim}")),
+            (false, _) => trap(arena, "tensor shape element is not numerus"),
+        })
+        .collect()
+}
+
+/// Build a tensor from a flat list of cells, the bridge's `TensorFromFlat`.
+///
+/// The exact form needs the list to fill the shape: a count mismatch records the counts and
+/// returns the zero handle, which generated code routes as the conversion's recoverable failure
+/// worded by [`tensor_flat_failure`]. The padded form fills a shorter list out with the given
+/// cell and ends the run on a longer one, as the interpreter does.
+///
+/// # Safety
+///
+/// `flat` and `shape` are live runtime list handles for the call.
+unsafe extern "C" fn tensor_from_flat(
+    arena: *const Arena,
+    flat: *mut List,
+    shape: *mut List,
+    kind: i64,
+    fill_tag: i32,
+    fill_bits: i64,
+    flags: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind = kind_from_code(arena, kind);
+    let shape = extents_from_list(arena, shape);
+    // SAFETY: caller holds the flat list live for the call.
+    let cells = unsafe { list_cells(arena, flat) };
+    with_bridge(arena, move |state| {
+        collect_if_due(state, &[]);
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
+        let mut data: Vec<Value> = cells
+            .iter()
+            .map(|&(tag, bits)| cell_value(arena, state, tag, bits))
+            .collect();
+        if flags & 1 != 0 {
+            if data.len() > count {
+                trap(
+                    arena,
+                    radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG,
+                );
+            }
+            let fill = cell_value(arena, state, fill_tag, fill_bits);
+            data.resize(count, fill);
+        } else if data.len() != count {
+            state.flat_failure = Some((count, data.len()));
+            return 0;
+        }
+        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor from flat result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// A tensor's element count: the product of its extents, one for rank zero.
+unsafe extern "C" fn tensor_length(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        borrow
+            .shape
+            .iter()
+            .try_fold(1_usize, |count, extent| {
+                usize::try_from(*extent)
+                    .ok()
+                    .and_then(|extent| count.checked_mul(extent))
+            })
+            .and_then(|count| i64::try_from(count).ok())
+            .unwrap_or_else(|| trap(arena, "tensor element count overflows"))
+    })
+}
+
+/// The interpreter's wording of the latest flat-list count mismatch.
+unsafe extern "C" fn tensor_flat_failure(arena: *const Arena) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let (expected, actual) = state.flat_failure.unwrap_or_default();
+        text_cell(
+            format!("tensor conversion expected {expected} elements, got {actual}").as_bytes(),
+        )
+    })
+}
+
+/// Copy a tensor's logical cells into a fresh list tagged for its element type.
+///
+/// # Safety
+///
+/// `arena` is the run's live root arena and `handle` names a tensor in the bridge registry.
+unsafe extern "C" fn tensor_flatten(arena: *const Arena, handle: i64, tag: i32) -> *mut List {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let Some(values) = borrow.logical_values() else {
+            match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        drop(borrow);
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+        for value in &values {
+            let (_, bits) = value_cell(arena, state, value);
+            // SAFETY: fresh live list handle.
+            unsafe { push_cell(arena, list, tag, bits) };
+        }
+        list
     })
 }
 

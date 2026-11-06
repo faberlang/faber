@@ -249,11 +249,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
             MirIntrinsic::Assert => self.eval_assert(&call.args, span),
-            MirIntrinsic::Panic => self.eval_panic(&call.args, span),
+            MirIntrinsic::Panic => {
+                // The abort message is observable output: a pending device fault comes first.
+                self.flush_dispatcher()?;
+                self.eval_panic(&call.args, span)
+            }
             MirIntrinsic::ReadLine => {
                 if !call.args.is_empty() {
                     return Err(RunnerError::internal(span, "read_line runtime arity"));
                 }
+                // Reading input is a host effect: deliver pending device faults first.
+                self.flush_dispatcher()?;
                 match self.host.read_line()? {
                     Some(line) => Ok(Value::Str(line.into())),
                     None => Ok(Value::Nil),
@@ -263,6 +269,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 if !call.args.is_empty() {
                     return Err(RunnerError::internal(span, "read_all runtime arity"));
                 }
+                self.flush_dispatcher()?;
                 match self.host.read_all()? {
                     Some(text) => Ok(Value::Str(text.into())),
                     None => Ok(Value::Nil),
@@ -6220,6 +6227,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             )
             .with_provider_identity(&identity));
         }
+        // A host provider is a host effect (a write, a spawn, a sleep, a send): deliver pending
+        // device faults before it runs, so a faulted program performs no later effect.
+        self.flush_dispatcher()?;
         self.host
             .provider(provider)
             .map_err(|error| error.with_provider_identity(&identity))
