@@ -370,11 +370,7 @@ unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
 /// One text handle: `[len: i64][bytes...]` in the arena, the layout the
 /// generated literals are baked in.
 fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
-    let mut buffer = Vec::with_capacity(8 + bytes.len());
-    buffer.extend_from_slice(&i64::try_from(bytes.len()).unwrap_or(0).to_ne_bytes());
-    buffer.extend_from_slice(bytes);
-    let stored = arena.put_slice(buffer.as_slice());
-    stored.cast::<u8>()
+    arena.put_text(bytes)
 }
 
 fn text_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
