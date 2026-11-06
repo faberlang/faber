@@ -25,7 +25,6 @@ fn python_recipe_runs_one_interpreter_with_version_gate() {
     assert!(recipe.run[2].contains("path=sys.argv[1]; sys.argv=sys.argv[1:]"));
 }
 
-
 /// An embedded-cache stand-in carrying one runtime subtree (`runtime/<name>`).
 fn embedded_with(runtime: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
