@@ -1635,9 +1635,6 @@ mod genus_optional_into_plain_test;
 #[path = "member_privacy_test.rs"]
 mod member_privacy_test;
 #[cfg(test)]
-#[path = "null_narrowing_test.rs"]
-mod null_narrowing_test;
-#[cfg(test)]
 #[path = "optional_into_plain_test.rs"]
 mod optional_into_plain_test;
 

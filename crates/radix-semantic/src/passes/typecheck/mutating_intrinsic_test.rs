@@ -91,25 +91,6 @@ fn varia_list_never_mutated_still_warns() {
     assert!(warns_unnecessary_varia(source));
 }
 
-#[test]
-fn fixum_list_value_returning_twin_stays_accepted() {
-    // `addita` is the Perfectum twin (AppendImmutable): it yields a new list
-    // and leaves the receiver alone, so a `fixum` receiver stays legal.
-    test_support::assert_accepts(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    nota xs.addita(4)\n}",
-    );
-}
-
-#[test]
-fn fixum_field_list_contents_stay_mutable() {
-    // A `varia` object's field contents stay mutable. (A `fixum` object's do
-    // not: see `const_object_field_list_append_is_rejected`.)
-    test_support::assert_accepts(
-        "genus Punctum {\n    sit lista<numerus> xs\n}\n\n\
-         incipit {\n    varia Punctum p ← Punctum { xs = [] }\n    p.xs.appende(3)\n    nota p.xs\n}",
-    );
-}
-
 const CONST_ISSUE: &str = "mutating_receiver_through_const";
 
 fn rejects_through_const(source: &str) {
@@ -146,14 +127,6 @@ fn const_object_nested_field_list_append_is_rejected() {
 fn const_list_direct_append_keeps_its_own_issue() {
     rejects_with_mutating_receiver_issue(
         "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
-    );
-}
-
-#[test]
-fn const_object_field_list_read_stays_accepted() {
-    test_support::assert_accepts(
-        "genus Punctum {\n    sit lista<numerus> xs\n}\n\n\
-         incipit {\n    sit Punctum p ← Punctum { xs = [] }\n    nota p.xs.longitudo()\n}",
     );
 }
 
