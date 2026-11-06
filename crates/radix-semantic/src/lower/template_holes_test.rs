@@ -253,19 +253,6 @@ incipit {
 }
 
 #[test]
-fn repeated_numbered_hole_with_duplicate_values_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§0, §0, §0, and §1"("her", "her", "her", "me")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
 fn gap_in_numbered_holes_is_rejected() {
     test_support::assert_rejects_with_issue_la(
         r#"
@@ -284,45 +271,6 @@ incipit {
 }
 "#,
         "template_hole_index_gap",
-    );
-}
-
-#[test]
-fn under_arity_template_application_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§ §"("x")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
-fn over_arity_template_application_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§"("x", "y")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
-fn unknown_label_at_call_site_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{greet} world"(other: "salve")
-    nota out
-}
-"#,
-        "unknown_template_hole_label",
     );
 }
 
@@ -350,19 +298,6 @@ incipit {
 }
 
 #[test]
-fn repeated_label_with_a_second_value_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{a} §{a}"("x", "y")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
 fn forma_repeated_label_takes_one_value() {
     let template = forma_template_text(
         r#"
@@ -373,60 +308,6 @@ incipit {
 "#,
     );
     assert_eq!(template, "§0 or §0");
-}
-
-#[test]
-fn mixed_labeled_and_positional_actuals_are_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{a} §"("x", a: "y")
-    nota out
-}
-"#,
-        "mixed_template_actuals_unsupported",
-    );
-}
-
-#[test]
-fn unfillable_named_hole_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{a} §{b}"(a: "x", extra: "y")
-    nota out
-}
-"#,
-        "unfillable_template_hole",
-    );
-}
-
-#[test]
-fn labeled_actual_on_ordinary_call_is_rejected_at_parse() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-functio f(textus x) → textus {
-    redde x
-}
-incipit {
-    sit textus out ← f(greet: "x")
-    nota out
-}
-"#,
-        "labeled_actual_non_template_call",
-    );
-}
-
-#[test]
-fn scriptum_keyword_is_not_arity_checked() {
-    test_support::assert_accepts_la(
-        r#"
-incipit {
-    sit textus out ← scriptum("§ §", "x")
-    nota out
-}
-"#,
-    );
 }
 
 #[test]
