@@ -120,7 +120,7 @@ fn rebound_capture_is_stored_in_a_shared_cell() {
 }
 
 #[test]
-fn param_less_vacuum_closure_is_not_the_entry() {
+fn param_less_void_closure_is_not_the_entry() {
     // Entry-shaped synthetic closures (no params, `void` return) must not
     // be selected as `incipit`; only the unreferenced entry is.
     let out = run_en(

@@ -43,7 +43,7 @@ functio adMensuram(Lectio l) → Mensura ⇥ textus {
 ";
 
 #[test]
-fn infallible_conversio_function_serves_arrow() {
+fn infallible_conversion_function_serves_arrow() {
     let lines = stdout(&format!(
         "{DECLS}
 incipit {{
@@ -56,7 +56,7 @@ incipit {{
 }
 
 #[test]
-fn failable_conversio_function_takes_the_default_only_on_failure() {
+fn failable_conversion_function_takes_the_default_only_on_failure() {
     let lines = stdout(&format!(
         "{DECLS}
 incipit {{
@@ -71,7 +71,7 @@ incipit {{
 }
 
 #[test]
-fn failable_conversio_function_propagates_through_the_channel() {
+fn failable_conversion_function_propagates_through_the_channel() {
     let lines = stdout(&format!(
         "{DECLS}
 functio mensura(Lectio l) → Mensura ⇥ textus {{

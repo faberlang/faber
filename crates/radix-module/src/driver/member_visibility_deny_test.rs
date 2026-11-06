@@ -31,7 +31,7 @@ fn compile_with_policy(policy: WarnPolicy) -> CompileResult {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn member_publica_is_a_warning_by_default() {
+fn member_public_is_a_warning_by_default() {
     let result = compile_with_policy(WarnPolicy::default());
     assert!(result.success(), "{:?}", result.diagnostics);
     assert!(
@@ -45,7 +45,7 @@ fn member_publica_is_a_warning_by_default() {
 }
 
 #[test]
-fn member_publica_is_an_error_under_deny_all_warnings() {
+fn member_public_is_an_error_under_deny_all_warnings() {
     let result = compile_with_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
     assert!(!result.success(), "{:?}", result.diagnostics);
     assert!(

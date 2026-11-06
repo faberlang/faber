@@ -39,7 +39,7 @@ fn emit(target: Target) -> String {
 }
 
 #[test]
-fn rust_emits_littera_rows() {
+fn rust_emits_char_rows() {
     let code = emit(Target::HirRust);
     assert!(code.contains("faber::Ascii::new(&42.to_string())"), "{code}");
     assert!(code.contains("char::from_digit(digit, 10)"), "{code}");
@@ -50,7 +50,7 @@ fn rust_emits_littera_rows() {
 }
 
 #[test]
-fn go_emits_littera_rows() {
+fn go_emits_char_rows() {
     let code = emit(Target::HirGo);
     assert!(code.contains("fmt.Sprint(42)"), "{code}");
     assert!(code.contains("return rune('0' + v)"), "{code}");
@@ -62,7 +62,7 @@ fn go_emits_littera_rows() {
 }
 
 #[test]
-fn ts_emits_littera_rows() {
+fn ts_emits_char_rows() {
     let code = emit(Target::HirTypeScript);
     assert!(code.contains("String(42)"), "{code}");
     assert!(code.contains("v > 9) { return"), "{code}");
@@ -74,7 +74,7 @@ fn ts_emits_littera_rows() {
 }
 
 #[test]
-fn swift_emits_littera_rows() {
+fn swift_emits_char_rows() {
     let code = emit(Target::HirSwift);
     assert!(code.contains("Array(String(42).utf8)"), "{code}");
     assert!(code.contains("Unicode.Scalar(UInt8(48 + v))"), "{code}");

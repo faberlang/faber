@@ -34,7 +34,7 @@ fn parse_ok(source: &str) -> ParseResult {
 // =============================================================================
 
 #[test]
-fn conversio_vel_fallback_reports_migration_diagnostic() {
+fn conversion_coalesce_fallback_reports_migration_diagnostic() {
     let source = r#"sit _ n ← "bad" ↦ numerus vel 0"#;
     let result = parse(lex_with_locale_pack(source, &la_pack()));
     let err = result
@@ -145,7 +145,7 @@ fn postfix_array_variable_type_is_rejected() {
 // =============================================================================
 
 #[test]
-fn expression_ad_rejects_block_form() {
+fn expression_call_rejects_block_form() {
     let source = r"sit _ s ← ad 'runtime:echo' { }";
     let result = parse(lex_with_locale_pack(source, &la_pack()));
     let err = result
@@ -225,7 +225,7 @@ fn scalar_type_call_constructor_is_rejected() {
 }
 
 #[test]
-fn lista_type_call_constructor_is_rejected() {
+fn list_type_call_constructor_is_rejected() {
     assert_semantic_rejection("incipit { sit _ xs ← lista<numerus>([1, 2]) }");
 }
 
@@ -333,7 +333,7 @@ fn parser_bridge_normalizes_inline_comment_as_lex_diagnostic() {
 // =============================================================================
 
 #[test]
-fn rejects_bare_sparsa() {
+fn rejects_bare_sparse() {
     let session = crate::driver::Session::new(crate::driver::Config::default().with_latin_locale());
     let result = crate::driver::analyze_source(
         &session,

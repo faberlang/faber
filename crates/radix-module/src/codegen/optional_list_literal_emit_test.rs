@@ -42,13 +42,13 @@ fn rust_wraps_an_optional_list_literal_in_some() {
 }
 
 #[test]
-fn go_wraps_an_optional_vacua_as_a_typed_empty_list() {
+fn go_wraps_an_optional_empty_as_a_typed_empty_list() {
     let code = emit(Target::HirGo);
     assert!(code.contains("v := make([]int, 0); return &v"), "{code}");
 }
 
 #[test]
-fn rust_wraps_an_optional_vacua_in_some() {
+fn rust_wraps_an_optional_empty_in_some() {
     let code = emit(Target::HirRust);
     assert!(code.contains("Some(Vec::new())"), "{code}");
 }

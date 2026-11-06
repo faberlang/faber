@@ -60,7 +60,7 @@ struct Dtype {
     idx: String,
 }
 
-fn lista_dtypes() -> Vec<Dtype> {
+fn list_dtypes() -> Vec<Dtype> {
     vec![dtype(
         "numerus",
         "lista<numerus>",
@@ -85,7 +85,7 @@ fn numeric_dtypes() -> Vec<Dtype> {
 
 fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
     match receiver {
-        IntrinsicReceiver::Lista => lista_dtypes(),
+        IntrinsicReceiver::Lista => list_dtypes(),
         IntrinsicReceiver::Numeric => numeric_dtypes(),
         IntrinsicReceiver::Fractus => vec![dtype(
             "fractus",

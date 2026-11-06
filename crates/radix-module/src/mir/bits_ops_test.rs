@@ -135,7 +135,7 @@ fn bits_literal_arguments_run_at_the_parameter_width() {
 }
 
 #[test]
-fn bits_print_as_hex_inside_lists_tuples_genus_fields_and_templates() {
+fn bits_print_as_hex_inside_lists_tuples_class_fields_and_templates() {
     assert_eq!(ok("sit lista<b8> xs ← [0x7f, 0x01]\nnota xs"), ["[0x7f, 0x01]"]);
     assert_eq!(ok("sit b16 a ← 0x7f\nnota \"v=§\"(a)"), ["v=0x007f"]);
     let genus = "genus Reg { varia b16 value }\nincipit {\nsit Reg r ← Reg { value = 0x7f }\nnota r\n}\n";

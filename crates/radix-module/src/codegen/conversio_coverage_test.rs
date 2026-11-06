@@ -112,7 +112,7 @@ fn target_universe_is_full_hir_and_mir_lanes() {
 // --- acceptance criteria: representative pairs -------------------------------
 
 #[test]
-fn rust_instans_to_numerus_is_fallback_numerus_to_instans_is_dedicated() {
+fn rust_instant_to_integer_is_fallback_integer_to_instant_is_dedicated() {
     // `instans ↦ numerus`: semantic accepts, no Rust arm, fallback won't compile.
     assert_eq!(
         classify_conversio_coverage(
@@ -135,7 +135,7 @@ fn rust_instans_to_numerus_is_fallback_numerus_to_instans_is_dedicated() {
 }
 
 #[test]
-fn octeti_numerus_is_rejected_in_both_directions() {
+fn bytes_integer_is_rejected_in_both_directions() {
     // Byte reinterpretation is denied by the typechecker before any backend.
     assert_eq!(
         classify_conversio_coverage(
@@ -165,7 +165,7 @@ fn octeti_numerus_is_rejected_in_both_directions() {
 }
 
 #[test]
-fn rust_ascii_numerus_is_fallback() {
+fn rust_ascii_integer_is_fallback() {
     // `ascii → numerus`: no dedicated arm; fallback parse compiles via Deref.
     assert_eq!(
         classify_conversio_coverage(
@@ -191,7 +191,7 @@ fn rust_tensor_to_tensor_is_dedicated() {
 }
 
 #[test]
-fn rust_regex_to_textus_is_fallback() {
+fn rust_regex_to_text_is_fallback() {
     // Manual gap inventory: `regex → textus` via fallback `format!` (Display).
     assert_eq!(
         classify_conversio_coverage(
@@ -247,7 +247,7 @@ fn rust_cross_collection_bridges_are_dedicated() {
 }
 
 #[test]
-fn rust_valor_extraction_and_boxing_are_dedicated() {
+fn rust_value_extraction_and_boxing_are_dedicated() {
     use ConversioCoverageTarget::Rust;
     use ConversioTypeFamily::*;
     // `valor ↦ T` scalar extraction.
@@ -266,7 +266,7 @@ fn rust_valor_extraction_and_boxing_are_dedicated() {
 // --- semantic rejection (✕) categories --------------------------------------
 
 #[test]
-fn promissum_boundary_is_rejected() {
+fn promise_boundary_is_rejected() {
     use ConversioTypeFamily::*;
     // Exactly one side `promissum` is rejected; both sides accepted.
     assert_eq!(
@@ -284,7 +284,7 @@ fn promissum_boundary_is_rejected() {
 }
 
 #[test]
-fn sparsa_only_bridges_tensor_or_sparsa() {
+fn sparse_only_bridges_tensor_or_sparse() {
     use ConversioTypeFamily::*;
     assert_eq!(
         classify_conversio_coverage(Sparsa, Numerus, ConversioCoverageTarget::Rust),
@@ -356,7 +356,7 @@ fn cross_collection_outside_allow_list_is_rejected() {
 // --- wasm-text MIR column ----------------------------------------------------
 
 #[test]
-fn wasm_text_conversio_pairs_match_v1_allow_list() {
+fn wasm_text_conversion_pairs_match_v1_allow_list() {
     // wasm-text lowers a pair only when a v1 Convert-symbol row exists
     // (runtime_value_v1_symbol): text↔number plus bivalens→text. Every
     // other pair — even two scalar-representable families — fails closed as
@@ -455,7 +455,7 @@ fn wasm_binary_lane_mirrors_wasm_text_and_sexp_regex_sources_fail_closed() {
 // --- TypeScript / Go / Faber prediction arms ---------------------------------
 
 #[test]
-fn ts_blocks_modulus_words_and_go_lowers_them() {
+fn ts_blocks_wrapping_words_and_go_lowers_them() {
     // Go lowers words (the block survives on TypeScript only): a semantic-
     // accepted word cell is emitted, scalar targets through a dedicated arm.
     assert_eq!(
@@ -712,7 +712,7 @@ fn from_type_maps_collection_and_ml_families() {
 }
 
 #[test]
-fn tensor_octeti_is_dedicated_on_rust_and_declined_by_name_on_go_sexp_and_ts_encode() {
+fn tensor_bytes_is_dedicated_on_rust_and_declined_by_name_on_go_sexp_and_ts_encode() {
     use ConversioCoverageTarget::{Go, Rust, Sexp, TypeScript};
     use ConversioTypeFamily::{Octeti, Tensor};
     for (src, tgt) in [(Tensor, Octeti), (Octeti, Tensor)] {

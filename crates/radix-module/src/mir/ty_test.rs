@@ -107,7 +107,7 @@ fn place_base_ty_resolves_local() {
 }
 
 #[test]
-fn index_projection_result_ty_supports_octeti_and_lista_u8() {
+fn index_projection_result_ty_supports_bytes_and_list_u8() {
     let mut types = TypeTable::new();
     let u8 = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
     let octeti = types.primitive(Primitive::Octeti);

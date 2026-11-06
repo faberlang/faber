@@ -27,7 +27,7 @@ fn run_and_expect(name: &str, source: &str, expected: &[&str]) {
 }
 
 #[test]
-fn nega_negates_numerus_in_place() {
+fn negate_negates_integer_in_place() {
     run_and_expect(
         "nega-numerus.fab",
         r"incipit {
@@ -40,7 +40,7 @@ fn nega_negates_numerus_in_place() {
 }
 
 #[test]
-fn negativa_returns_negation_on_numerus_and_fractus() {
+fn negated_returns_negation_on_integer_and_float() {
     run_and_expect(
         "negativa-numerus.fab",
         r"incipit {
@@ -63,7 +63,7 @@ fn negativa_returns_negation_on_numerus_and_fractus() {
 }
 
 #[test]
-fn complementa_complements_numerus_in_place() {
+fn complement_complements_integer_in_place() {
     run_and_expect(
         "complementa-numerus.fab",
         r"incipit {
@@ -76,7 +76,7 @@ fn complementa_complements_numerus_in_place() {
 }
 
 #[test]
-fn complementata_returns_complement_on_numerus() {
+fn complemented_returns_complement_on_integer() {
     run_and_expect(
         "complementata-numerus.fab",
         r"incipit {
@@ -90,7 +90,7 @@ fn complementata_returns_complement_on_numerus() {
 }
 
 #[test]
-fn complement_methods_reject_fractus_at_sem011() {
+fn complement_methods_reject_float_at_sem011() {
     let session = Session::new(Config::default().with_latin_locale());
     for call in ["x.complementa()", "x.complementata()"] {
         let source = format!(

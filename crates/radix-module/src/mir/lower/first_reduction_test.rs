@@ -70,7 +70,7 @@ incipit {
 }
 
 #[test]
-fn first_no_match_yields_nihil() {
+fn first_no_match_yields_none() {
     let lines = run_stdout(
         "first_no_match.fab",
         r"functio elige(tf32[2] x) → fractus ∪ nihil {
@@ -114,7 +114,7 @@ incipit { }",
 }
 
 #[test]
-fn first_zero_extent_tensor_yields_nihil() {
+fn first_zero_extent_tensor_yields_none() {
     let lines = run_stdout(
         "first_empty.fab",
         r"functio elige_vacuum(tf32[0] x) → fractus ∪ nihil {

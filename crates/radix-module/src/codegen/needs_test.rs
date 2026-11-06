@@ -49,7 +49,7 @@ incipit {
 
 #[test]
 #[cfg(feature = "hir-rust")]
-fn rust_needs_faber_runtime_from_valor_type() {
+fn rust_needs_faber_runtime_from_value_type() {
     let (hir, types) = analyze_hir(
         r"
 incipit {

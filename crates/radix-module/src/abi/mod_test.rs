@@ -75,7 +75,7 @@ fn payload_enum_rows_match_const_declarations() {
 }
 
 #[test]
-fn payload_reports_genus_field_policy_family() {
+fn payload_reports_class_field_policy_family() {
     // The genus field-layout contract is part of the reported surface: the
     // LLVM emitter writes its codes and `render_rust` emits its type alias
     // and constants, so `radix abi` must enumerate it.

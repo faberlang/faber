@@ -105,7 +105,7 @@ fn list_result_is_an_array_literal() {
 }
 
 #[test]
-fn genus_result_is_a_typed_construction_literal() {
+fn class_result_is_a_typed_construction_literal() {
     let unit = analyze_ok(
         "genus Punctum {\n    sit numerus x\n    sit numerus y\n}\n\
          fixum Punctum P = praefixum {\n    redde Punctum { x = 2 * 3, y = 0 - 1 }\n}\n",
@@ -124,7 +124,7 @@ fn genus_result_is_a_typed_construction_literal() {
 }
 
 #[test]
-fn mori_is_a_build_error_carrying_its_message() {
+fn panic_is_a_build_error_carrying_its_message() {
     let diagnostic = rejection(
         "fixum numerus N = praefixum {\n    si 1 ≡ 1 {\n        mori \"limes excessus\"\n    }\n    redde 1\n}\n",
         "praefixum_failed",

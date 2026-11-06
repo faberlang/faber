@@ -70,7 +70,7 @@ fn swift_emits_folded_statics() {
 /// own it with `.to_vec()` like a const list.
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_emits_octeti_static_as_byte_slice() {
+fn rust_emits_bytes_static_as_byte_slice() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()

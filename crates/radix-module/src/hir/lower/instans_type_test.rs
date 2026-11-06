@@ -42,7 +42,7 @@ fn function_item(lowered: &crate::hir::LoweredProgram) -> &HirFunction {
 }
 
 #[test]
-fn lowers_bare_and_sized_instans_types() {
+fn lowers_bare_and_sized_instant_types() {
     let source = r"
         functio probe(instans secunda, instans<ms> milli, instans<us> micro, instans<ns> nano) → vacuum {
         }

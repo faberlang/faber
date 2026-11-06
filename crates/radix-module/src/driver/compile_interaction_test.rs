@@ -88,7 +88,7 @@ fn compile_en_empty_marker_and_is_empty_intrinsic() {
 }
 
 #[test]
-fn compile_en_vacua_marker_rejected() {
+fn compile_en_empty_marker_rejected() {
     // V-5: en rejects the Latin marker spelling; `vacua` is an ordinary
     // identifier and fails as unknown.
     let pack_path = crate::locale::workspace_locale_pack_path("en");
@@ -754,7 +754,7 @@ main {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_localized_est_type_check_resolves_primitive_type() {
+fn compile_localized_is_type_check_resolves_primitive_type() {
     // Regression (P2): `est <type>` with a fully localized primitive type
     // spelling. Before the fix, `peek_starts_type_name` only matched Latin
     // primitive texts, so `是 整数` fell through to the value-expression path
@@ -984,7 +984,7 @@ fn compile_reports_parse_errors() {
 }
 
 #[test]
-fn compile_rejects_itera_pro_mode() {
+fn compile_rejects_per_iteration_mode() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit _ xs ← [1, 2, 3]\n  itera pro fixum x de xs {\n    nota x\n  }\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -1014,7 +1014,7 @@ fn compile_reports_semantic_errors() {
 }
 
 #[test]
-fn compile_rejects_itera_ab_over_collection() {
+fn compile_rejects_for_range_over_collection() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit _ xs ← [1, 2, 3]\n  itera ab xs sit i {\n    nota i\n  }\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -1031,7 +1031,7 @@ fn compile_rejects_itera_ab_over_collection() {
 // ── return type / effect only ──
 
 #[test]
-fn compile_rejects_redde_without_explicit_return_type() {
+fn compile_rejects_return_without_explicit_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = "functio bad() {\n  redde 1\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -1061,7 +1061,7 @@ fn compile_accepts_effect_only_failable_function_without_return_arrow() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_rejects_nondum_interface_method_for_target() {
+fn compile_rejects_unstable_interface_method_for_target() {
     let session = test_session_la(Target::HirRust);
     let source = r#"implendum Drawable {
   @ nondum
@@ -1089,7 +1089,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_rejects_target_only_nondum_interface_method_for_target() {
+fn compile_rejects_target_only_unstable_interface_method_for_target() {
     let session = test_session_la(Target::HirRust);
     let source = r#"implendum Drawable {
   @ nondum "swift"
@@ -1122,7 +1122,7 @@ incipit {
 // ── iace / error channel ──
 
 #[test]
-fn compile_rejects_iace_without_function_error_channel() {
+fn compile_rejects_throw_without_function_error_channel() {
     let session = test_session_la(Target::HirTypeScript);
     let source = r#"functio fails() {
   iace "bad"
@@ -1141,7 +1141,7 @@ fn compile_rejects_iace_without_function_error_channel() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn incipit_argumenta_compiles_for_faber_target() {
+fn main_args_compiles_for_faber_target() {
     let source = r"incipit argumenta args {
   sit _ first ← args.accipe(0)
 }";
@@ -1153,7 +1153,7 @@ fn incipit_argumenta_compiles_for_faber_target() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn custodi_multi_guard_emits_guards_in_source_order() {
+fn guard_multi_guard_emits_guards_in_source_order() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit numerus x ← 5
@@ -1175,7 +1175,7 @@ fn custodi_multi_guard_emits_guards_in_source_order() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn structured_cape_iace_fac_custodi_compile_for_faber_target() {
+fn structured_catch_throw_do_guard_compile_for_faber_target() {
     let source = r#"functio probe(numerus n) → vacuum ⇥ textus {
   fac {
     si n ≡ 0 {
@@ -1193,7 +1193,7 @@ fn structured_cape_iace_fac_custodi_compile_for_faber_target() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn ergo_iace_mori_and_tacet_compile_for_faber_target() {
+fn then_throw_panic_and_pass_compile_for_faber_target() {
     let source = r#"functio probe(bivalens ok) → vacuum ⇥ textus {
   si ok ergo iace "nope"
   mori "end"
@@ -1208,7 +1208,7 @@ fn ergo_iace_mori_and_tacet_compile_for_faber_target() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_target_accepts_fac_cape_and_iace() {
+fn rust_target_accepts_do_catch_and_throw() {
     let session = test_session_la(Target::HirRust);
     let source = r#"functio probe(bivalens ok) → vacuum {
   fac {
@@ -1231,7 +1231,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_target_accepts_si_cape_attachments() {
+fn rust_target_accepts_if_catch_attachments() {
     let session = test_session_la(Target::HirRust);
     let source = r#"functio probe(bivalens ok) → vacuum {
   si ok {
@@ -1260,7 +1260,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_target_accepts_elige_cape_attachments() {
+fn rust_target_accepts_switch_catch_attachments() {
     let session = test_session_la(Target::HirRust);
     let source = r"functio probe(numerus x) → vacuum {
   elige x {
@@ -1283,7 +1283,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_target_accepts_lege_expression() {
+fn rust_target_accepts_read_expression() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ x ← lege
@@ -1297,7 +1297,7 @@ fn rust_target_accepts_lege_expression() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn regex_conversio_no_longer_reports_unsupported_lowering_error() {
+fn regex_conversion_no_longer_reports_unsupported_lowering_error() {
     let source = r#"incipit {
   sit _ pattern ← "(?g)\\d+" ↦ regex
   nota pattern
@@ -1351,7 +1351,7 @@ fn warning_only_semantic_diagnostics_still_emit_output() {
 
 #[ignore = "slow: spawns external toolchain smoke (cargo/go/tsc); run with --ignored"]
 #[test]
-fn compile_accepts_textus_concatenation_and_explicit_append() {
+fn compile_accepts_text_concatenation_and_explicit_append() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   varia textus s ← "salve"
@@ -1367,7 +1367,7 @@ fn compile_accepts_textus_concatenation_and_explicit_append() {
 
 #[ignore = "slow: spawns external toolchain smoke (cargo/go/tsc); run with --ignored"]
 #[test]
-fn compile_accepts_textus_explicit_append_with_ascii_operand() {
+fn compile_accepts_text_explicit_append_with_ascii_operand() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   varia textus buf ← "x-"
@@ -1388,7 +1388,7 @@ fn compile_accepts_textus_explicit_append_with_ascii_operand() {
 // ── Go target feature gating ──
 
 #[test]
-fn go_target_rejects_ad_with_explicit_policy_diagnostic() {
+fn go_target_rejects_call_with_explicit_policy_diagnostic() {
     let session = test_session_la(Target::HirGo);
     let source = r#"incipit {
   ad "fasciculus:lege" ("hello.txt") → textus response ⇥ textus {
@@ -1408,7 +1408,7 @@ fn go_target_rejects_ad_with_explicit_policy_diagnostic() {
 }
 
 #[test]
-fn go_target_rejects_externa_ignotum_binding_before_target_policy() {
+fn go_target_rejects_externa_unknown_binding_before_target_policy() {
     let session = test_session_la(Target::HirGo);
     let source = r"@ externa
 fixum ignotum process = 0
@@ -1455,7 +1455,7 @@ incipit {
 // ── retired syntax / legacy ──
 
 #[test]
-fn ab_pipeline_is_not_active_rust_syntax() {
+fn range_pipeline_is_not_active_rust_syntax() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ users ← [{ activus = verum }]
@@ -1508,7 +1508,7 @@ fn slash_block_comment_is_not_faber_syntax() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_accepts_finge_variant_construction() {
+fn compile_accepts_variant_variant_construction() {
     let session = test_session_la(Target::HirRust);
     let source = r"discretio Event {
   Click { numerus x numerus y },
@@ -1528,7 +1528,7 @@ incipit {
 }
 
 #[test]
-fn rejects_statement_level_legacy_ad_string_route() {
+fn rejects_statement_level_legacy_call_string_route() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   ad "notificatio:mitte" ("User logged in", userId)
@@ -1546,7 +1546,7 @@ fn rejects_statement_level_legacy_ad_string_route() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_accepts_array_and_ex_destructuring_bindings() {
+fn compile_accepts_array_and_from_destructuring_bindings() {
     let session = test_session_la(Target::HirRust);
     let source = r#"genus Persona { varia textus name }
 incipit {
@@ -1647,7 +1647,7 @@ incipit {
 }
 
 #[test]
-fn est_verum_and_falsum_are_rejected_as_value_targets() {
+fn is_true_and_false_are_rejected_as_value_targets() {
     // `est` tests a type (DECISIONS D23.1); the boolean literals are values,
     // so both spellings are rejected by name rather than compared.
     let session = test_session_la(Target::HirRust);
@@ -1670,7 +1670,7 @@ incipit {
 }
 
 #[test]
-fn est_value_literals_name_equality() {
+fn is_value_literals_name_equality() {
     // `est` tests types (DECISIONS D23.1); a null, number or string literal on
     // the right is a value, so each gets the one named diagnostic whose help
     // names the equality family.
@@ -1787,7 +1787,7 @@ incipit {
 }
 
 #[test]
-fn externa_ignotum_receiver_no_longer_reaches_type_inference() {
+fn externa_unknown_receiver_no_longer_reaches_type_inference() {
     let session = test_session_la(Target::HirRust);
     let source = r"@ externa
 fixum ignotum process = 0
@@ -1813,7 +1813,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ex_object_varia_bindings_accept_same_type_reassignment() {
+fn from_object_mut_bindings_accept_same_type_reassignment() {
     let session = test_session_la(Target::HirRust);
     let source = r"genus Datum { varia numerus count  varia bivalens active }
 incipit {

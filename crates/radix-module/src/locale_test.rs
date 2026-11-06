@@ -983,7 +983,7 @@ fn normalized_diagnostics_render_against_installed_pack_rows_without_prose_asser
 }
 
 #[test]
-fn scribe_callee_help_names_both_ways_out_in_every_installed_pack() {
+fn write_callee_help_names_both_ways_out_in_every_installed_pack() {
     // `print (a + b) * 2` cannot be fixed by dropping the parentheses, so the
     // help must point at the imported console function and at the `let` binding.
     for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
@@ -1558,7 +1558,7 @@ fn en_pack_spells_sparse_and_range_types() {
 }
 
 #[test]
-fn en_pack_empty_marker_rejects_vacua_alias() {
+fn en_pack_empty_marker_rejects_empty_alias() {
     // Goal en-pack-surface-fidelity V-5: en accepts only `empty` as the
     // empty-collection marker. The intrinsic row `vacua = "is_empty"` is a
     // separate concept and stays.
@@ -1681,7 +1681,7 @@ fn marker_named_bindings_warn_under_en_and_la_packs() {
 }
 
 #[test]
-fn en_vacua_spelling_does_not_claim_marker() {
+fn en_empty_spelling_does_not_claim_marker() {
     let pack = installed_pack("en");
     let result = parse(lex_with_locale_pack("mut list<int> xs ← vacua", &pack));
     assert!(
@@ -2310,7 +2310,7 @@ fn format_locale_pack_load_error_lists_validation_issues() {
 /// every installed pack owns the row and renders it with its own `cape`/`dum`
 /// spellings so the fix (handler before condition) reads in-locale.
 #[test]
-fn every_installed_pack_renders_fac_cape_after_dum() {
+fn every_installed_pack_renders_do_catch_after_while() {
     for locale in ["la", "en", "th-TH", "zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
         assert_issue_template(&owned_pack(locale), "PARSE020", "fac_cape_after_dum");
         let pack = installed_pack(locale);
@@ -2426,7 +2426,7 @@ fn installed_packs_render_frontend_review_issue_rows() {
 /// pack that deletes one of these and adds an unrelated row elsewhere; name each
 /// row here so a deletion fails by name.
 #[test]
-fn installed_packs_render_lex002_float_and_sem008_conversio_signature_rows() {
+fn installed_packs_render_lex002_float_and_sem008_conversion_signature_rows() {
     const ROWS: &[(&str, &str)] = &[
         ("LEX002", "float_overflow"),
         ("LEX002", "float_underflow"),
@@ -2709,7 +2709,7 @@ fn installed_packs_own_the_import_record_field_words() {
 /// the row name their own words. The parser passes no `keyword` argument,
 /// so the pack rows own the words.
 #[test]
-fn import_privata_removed_names_the_pack_marker_words() {
+fn import_private_removed_names_the_pack_marker_words() {
     for locale in ["en", "la", "hi", "th-TH"] {
         let pack = installed_pack(locale);
         let owned = owned_pack(locale);
@@ -2761,7 +2761,7 @@ fn import_privata_removed_names_the_pack_marker_words() {
 /// `catalog_syntax::parse_spec` maps to PARSE040 — not PARSE001. The renderer
 /// looks a row up by the diagnostic's code, so the row is owned under PARSE040.
 #[test]
-fn installed_packs_render_parse001_ratio_and_parse002_declaration_block_comma_rows() {
+fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_rows() {
     const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
         (ParseErrorKind::Expected, "PARSE001", "ratio_field_list_hole_not_sole", &[]),
         (ParseErrorKind::Expected, "PARSE001", "ratio_type_arg_label_required", &[]),
@@ -2909,7 +2909,7 @@ fn installed_packs_render_parse002_range_and_json_rows() {
 /// the same slug is owned under PARSE020, PARSE030 and PARSE040; this test
 /// names only the PARSE020 statement-area row.
 #[test]
-fn installed_packs_render_parse018_nucleum_and_depth_rows() {
+fn installed_packs_render_parse018_kernel_and_depth_rows() {
     const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
         (ParseErrorKind::AnnotationInvalid, "PARSE018", "duplicate_nucleum", &[]),
         (
@@ -3091,7 +3091,7 @@ fn assert_every_installed_pack_renders_issue(kind: ParseErrorKind, code: &str, i
 /// A comma between `discerne` subjects reports PARSE020
 /// `discerne_subject_comma_retired` and names the pack's own `et`.
 #[test]
-fn every_installed_pack_renders_discerne_subject_comma_retired() {
+fn every_installed_pack_renders_match_subject_comma_retired() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::StatementInvalid,
         "PARSE020",
@@ -3103,7 +3103,7 @@ fn every_installed_pack_renders_discerne_subject_comma_retired() {
 /// A `discerne` subject that is not a name or member path reports PARSE020
 /// `discerne_subject_not_path` in every pack.
 #[test]
-fn every_installed_pack_renders_discerne_subject_not_path() {
+fn every_installed_pack_renders_match_subject_not_path() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::StatementInvalid,
         "PARSE020",
@@ -3115,7 +3115,7 @@ fn every_installed_pack_renders_discerne_subject_not_path() {
 /// A comma between arm patterns reports PARSE023
 /// `discerne_pattern_comma_retired` and names the pack's own `et`.
 #[test]
-fn every_installed_pack_renders_discerne_pattern_comma_retired() {
+fn every_installed_pack_renders_match_pattern_comma_retired() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::PatternInvalid,
         "PARSE023",

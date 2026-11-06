@@ -120,7 +120,7 @@ functio product(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2
 }
 
 #[test]
-fn lowers_glyph_matrix_applica_to_cell_lane_mul_add() {
+fn lowers_glyph_matrix_apply_to_cell_lane_mul_add() {
     let dump = dump_source(
         r"
 functio apply(matrix<f32, [2, 2]> m, vector<f32, magnitudo 2> v) → vector<f32, magnitudo 2> {
@@ -335,7 +335,7 @@ functio elementwise(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32
 }
 
 #[test]
-fn lowers_glyph_tensor_hadamard_divide_to_tensor_div_collection_op() {
+fn lowers_glyph_tensor_hadamard_split_to_tensor_div_collection_op() {
     let dump = dump_source(
         r"
 functio elementwise(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {

@@ -30,7 +30,7 @@ fn sorted(mut lines: Vec<String>) -> Vec<String> {
 }
 
 #[test]
-fn tabula_apud_binds_key_and_value() {
+fn map_at_binds_key_and_value() {
     let lines = run(r#"
 incipit {
     varia tabula<textus, numerus> m ← vacua
@@ -44,7 +44,7 @@ incipit {
 }
 
 #[test]
-fn composite_key_tabula_looks_up_and_iterates_rank_two() {
+fn composite_key_map_looks_up_and_iterates_rank_two() {
     let lines = run(r#"
 incipit {
     varia tabula<iuncta<textus, numerus>, numerus> sales ← vacua
@@ -62,7 +62,7 @@ incipit {
 }
 
 #[test]
-fn one_part_composite_key_tabula_destructures_the_key() {
+fn one_part_composite_key_map_destructures_the_key() {
     // A-98: one `apud` name over `iuncta<textus>` binds the one key part, the
     // way the two-part arm binds each part — not the whole one-element tuple.
     let lines = run(r#"

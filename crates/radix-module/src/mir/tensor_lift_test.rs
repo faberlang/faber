@@ -76,7 +76,7 @@ fn plus_minus_and_negation_lift_against_a_scalar() {
 }
 
 #[test]
-fn times_divide_and_remainder_lift_against_a_scalar() {
+fn times_split_and_remainder_lift_against_a_scalar() {
     assert_eq!(f32_result("a * 0.5"), ["[0.5, 1.0, 1.5, 2.0]"]);
     assert_eq!(f32_result("2.0 * a"), ["[2.0, 4.0, 6.0, 8.0]"]);
     assert_eq!(f32_result("a / 2.0"), ["[0.5, 1.0, 1.5, 2.0]"]);
@@ -157,7 +157,7 @@ nota r.planata()
 }
 
 #[test]
-fn comparisons_produce_a_bivalens_tensor() {
+fn comparisons_produce_a_boolean_tensor() {
     assert_eq!(mask_result("a ≻ b"), ["[falsum, falsum, verum, verum]"]);
     assert_eq!(mask_result("a ≺ b"), ["[verum, verum, falsum, falsum]"]);
     assert_eq!(mask_result("a ≤ 2.0"), ["[verum, verum, falsum, falsum]"]);
@@ -235,7 +235,7 @@ fn extrema_lift_tensor_against_tensor_and_scalar() {
 }
 
 #[test]
-fn vel_fills_the_nihil_elements() {
+fn coalesce_fills_the_none_elements() {
     let setup = "sit lista<numerus ∪ nihil> t_data ← [1, nulla, 3, nulla]
 sit tensor<numerus ∪ nihil, [2, 2]> t ← t_data ↦ tensor<numerus ∪ nihil, [2, 2]>
 sit lista<numerus> d_data ← [10, 20, 30, 40]

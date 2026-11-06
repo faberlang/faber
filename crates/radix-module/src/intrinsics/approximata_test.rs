@@ -20,7 +20,7 @@ fn compile_rust(name: &str, source: &str) -> String {
 }
 
 #[test]
-fn approximata_is_fractus_only_in_registry() {
+fn approx_is_float_only_in_registry() {
     assert!(lookup_method(IntrinsicReceiver::Fractus, "approximata", 2).is_some());
 
     let types = TypeTable::new();
@@ -34,7 +34,7 @@ fn approximata_is_fractus_only_in_registry() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn fractus_approximata_typechecks_and_emits_abs_compare() {
+fn float_approx_typechecks_and_emits_abs_compare() {
     let session = Session::new(Config::default().with_latin_locale());
     let source = r"incipit {
     sit fractus x ← 1.5

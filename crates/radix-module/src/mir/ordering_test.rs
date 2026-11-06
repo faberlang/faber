@@ -39,7 +39,7 @@ functio maior<T implet Orderable<T>>(T a, T b) → T {
 "#;
 
 #[test]
-fn genus_glyphs_call_compare() {
+fn class_glyphs_call_compare() {
     let lines = run_lines(&format!(
         "{ORDERABLE}
 incipit {{
