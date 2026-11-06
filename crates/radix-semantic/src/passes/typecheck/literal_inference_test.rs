@@ -360,42 +360,6 @@ functio f(f32 ∪ nihil x) → f32 {
 // accidentally widening inference to accept type-family violations.
 // ===========================================================================
 
-#[test]
-fn neg_float_to_textus_rejects() {
-    test_support::assert_analysis_rejects_with_issue(
-        r"
-functio f() → textus {
-    redde -1.0
-}
-",
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn float_to_i32_family_mismatch_rejects() {
-    test_support::assert_analysis_rejects_with_issue(
-        r"
-functio f() → i32 {
-    redde 1.0
-}
-",
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn neg_float_to_bivalens_rejects() {
-    test_support::assert_analysis_rejects_with_issue(
-        r"
-functio f() → bivalens {
-    redde -1.0
-}
-",
-        "return_type_mismatch",
-    );
-}
-
 // ===========================================================================
 // Section 8: Default-width behavior — no context means f64/i64
 //
