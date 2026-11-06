@@ -58,6 +58,9 @@ pub(crate) struct Function {
     pub(crate) omissions: Vec<Omission>,
     /// `None` for a function with no result (`void`).
     pub(crate) ret: Option<Ty>,
+    /// The CLI argument-record parameter of an `@ command` function, rendered
+    /// in C (`faber_cli_args_1 l_args`); `None` for ordinary signatures.
+    pub(crate) cli_param: Option<String>,
     /// Alternate-exit payload class, or `None` for no error channel.
     /// Payloads require pointer representation because `faber_chan.value` is an unowned
     /// `const void *`; the channel itself is passed in a hidden final parameter.
@@ -395,11 +398,14 @@ impl Emitter<'_> {
         }
         let mut items = Items::default();
         let mut functions: Vec<(DefId, &HirFunction)> = Vec::new();
+        // The CLI annotations (`@ command`, `@ alias`, ...) are the surface the
+        // driver analyzed; on the CLI route they are ignorable like visibility.
+        let cli_ignores_annotations = self.cli.is_some();
         for item in &hir.items {
             if item
                 .annotations
                 .iter()
-                .any(|a| !self.ignorable_annotation(a))
+                .any(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
             {
                 return Err(unsupported("annotation"));
             }
@@ -688,9 +694,40 @@ impl Emitter<'_> {
         } else {
             None
         };
-        if function.cli_args.is_some() || function.test.is_some() {
-            return Err(unsupported("command or test function"));
+        if function.test.is_some() {
+            return Err(unsupported("test function"));
         }
+        // An `@ command` function carries its record parameter when the CLI
+        // plan registered a surface for it; any other `argumenta` parameter
+        // stays outside the C subset.
+        let cli_param = if let Some(param) = &function.cli_args {
+            let Some(plan) = &self.cli else {
+                return Err(unsupported("command function"));
+            };
+            let Some(surface) = plan
+                .commands
+                .iter()
+                .find(|command| command.def_id == def_id)
+                .and_then(|command| command.surface.as_ref())
+            else {
+                return Err(unsupported("command function"));
+            };
+            let kind = self
+                .names
+                .binding_kind(param.def_id)
+                .ok_or_else(|| unsupported("command parameter the name catalog does not classify"))?;
+            let name = format!(
+                "{}{}",
+                match kind {
+                    radix_codegen_shared::names::BindingKind::Param => "p_",
+                    radix_codegen_shared::names::BindingKind::Local => "l_",
+                },
+                self.names.resolve_symbol(param.name)
+            );
+            Some(format!("{} {name}", surface.record))
+        } else {
+            None
+        };
         if function.body.is_none() {
             return Err(unsupported("function without a body"));
         }
@@ -747,6 +784,7 @@ impl Emitter<'_> {
                 ret,
                 err,
                 receiver,
+                cli_param,
             },
         );
         Ok(())
@@ -852,6 +890,14 @@ impl Emitter<'_> {
         if function.err.is_some() {
             slots.push("faber_chan *".to_owned());
         }
+        if let Some(cli_param) = &function.cli_param {
+            slots.push(
+                cli_param
+                    .split_once(' ')
+                    .map(|(record, _)| record.to_owned())
+                    .unwrap_or_else(|| cli_param.clone()),
+            );
+        }
         let params = if slots.is_empty() {
             "void".to_owned()
         } else {
@@ -882,13 +928,14 @@ impl Emitter<'_> {
         let Some(signature) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
-        let (name, param_types, pointees, ret, err, receiver) = (
+        let (name, param_types, pointees, ret, err, receiver, cli_param) = (
             signature.name.clone(),
             signature.params.clone(),
             signature.pointee.clone(),
             signature.ret,
             signature.err,
             signature.receiver,
+            signature.cli_param.clone(),
         );
         self.scope = Namer::program_scope();
         self.loops = 0;
@@ -896,6 +943,30 @@ impl Emitter<'_> {
         self.returns = ret.map_or(Returns::Void, Returns::Value);
         let (mut params, param_names) =
             self.definition_parameters(function, &param_types, &pointees, receiver)?;
+        // A CLI command's record parameter: claim the binding name and register
+        // it so body field reads reach the parser's struct.
+        if let Some(param) = &function.cli_args
+            && let Some(cli_param) = &cli_param
+        {
+            let Some(plan) = &self.cli else {
+                return Err(unsupported("command function"));
+            };
+            let Some(surface) = plan
+                .commands
+                .iter()
+                .find(|command| command.def_id == def_id)
+                .and_then(|command| command.surface.as_ref())
+            else {
+                return Err(unsupported("command function"));
+            };
+            let Some((record, name)) = cli_param.split_once(' ') else {
+                return Err(unsupported("command parameter without a name"));
+            };
+            params.push(cli_param.clone());
+            let _ = record;
+            self.cli_bindings
+                .insert(param.def_id, (surface.index, name.to_owned()));
+        }
         if err.is_some() {
             params.push("faber_chan *faber_e".to_owned());
         }
