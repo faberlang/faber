@@ -9,12 +9,6 @@ syntax = "<lista<wrapping<W>>>.sum()"
 related = ["wrapping", "saturating", "lista"]
 locale = "en"
 
-+++ text stdout
-300
-44
-300
-255
-
 +++ faber
 # =============================================================================
 # word-list-sum — a list sum over words is exact until the store.
@@ -57,3 +51,9 @@ main {
     let saturating<u8> clamped ← ss.sum()
     print clamped
 }
+
++++ text stdout
+300
+44
+300
+255

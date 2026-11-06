@@ -9,10 +9,6 @@ syntax = "for from a at [i, j] let c { }"
 related = ["tensor", "apud", "itera", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-21.0
-36
-
 +++ faber
 # =============================================================================
 # runtime extent loop — `at [i, j]` over `tf32[2, size n]` with `n` known at run time.
@@ -46,3 +42,7 @@ main {
     print total
     print coordinates
 }
+
++++ text stdout
+21.0
+36

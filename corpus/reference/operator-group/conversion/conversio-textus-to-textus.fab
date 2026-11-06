@@ -9,9 +9,6 @@ syntax = "textus<magnitudo N> ↦ textus"
 related = ["↦", "textus"]
 locale = "en"
 
-+++ text stdout
-abcd
-
 +++ faber
 # =============================================================================
 # ↦ — bounded textus<magnitudo N> widens to unbounded textus
@@ -44,3 +41,6 @@ main {
     let string u ← t ↦ string
     print u
 }
+
++++ text stdout
+abcd

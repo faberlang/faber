@@ -10,9 +10,6 @@ aliases = ["map", "dictionary"]
 related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 
-+++ text stdout
-95 none 0 true true 1 false
-
 +++ faber
 # =============================================================================
 # tabula — Generic key/value map type.
@@ -56,3 +53,6 @@ main {
     let bool vacuaest ← puncta.is_empty()
     print aelia, absens, carus, habetbalbum, remotus, longitudo, vacuaest
 }
+
++++ text stdout
+95 none 0 true true 1 false

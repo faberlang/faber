@@ -1683,8 +1683,8 @@ fn localized_emit_round_trips_under_same_pack() {
     let config = crate::driver::Config::default().with_locale_pack(pack);
     let session = crate::driver::Session::new(config);
 
-    // Localized (Thai) source: exercises functio/fixum/textus/numerus/incipit/
-    // nota/redde keywords + the textus/numerus primitives + the scriptum builtin.
+    // Localized (Thai) source: exercises functio/fixum/`textus`/`numerus`/incipit/
+    // nota/redde keywords + the `textus`/`numerus` primitives + the scriptum builtin.
     // Spellings must match locale/th-TH/pack.toml (EBNF.th-TH glossary).
     let source = "\
 ฟังก์ชัน salve(ข้อความ name) → ข้อความ {

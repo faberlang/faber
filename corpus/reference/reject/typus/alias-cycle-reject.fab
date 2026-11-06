@@ -10,6 +10,10 @@ related = ["typus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM007:type_alias_cycle"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

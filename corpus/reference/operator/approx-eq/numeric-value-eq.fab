@@ -9,16 +9,6 @@ syntax = "<expression> ≅ <expression> | <expression> ≇ <expression>"
 related = ["≡", "≢", "↦", "adfirma"]
 locale = "en"
 
-+++ text stdout
-true
-true
-false
-true
-false
-true
-false
-false
-
 +++ faber
 # =============================================================================
 # ≅ — Numeric value equality after promotion join — not fuzzy float.
@@ -73,3 +63,13 @@ main {
     let bool int_float_honesty ← above_precision ≅ float_boundary
     print int_float_honesty
 }
+
++++ text stdout
+true
+true
+false
+true
+false
+true
+false
+false

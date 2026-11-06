@@ -9,11 +9,6 @@ syntax = "<type> <name> ← { <field> = <value>, … } ∷ <Class>"
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-true
-false
-none
-
 +++ faber
 # =============================================================================
 # genus — non-empty literal ascription
@@ -39,3 +34,8 @@ main {
     print b.flag
     print a.bonus
 }
+
++++ text stdout
+true
+false
+none

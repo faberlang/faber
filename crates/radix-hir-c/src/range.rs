@@ -259,7 +259,11 @@ impl Emitter<'_> {
                 self.line(
                     out,
                     &format!(
-                        "if (!({step_name} > 0)) {{ faber_abort(\"range step must be positive\"); }}"
+                        "if (!({step_name} > 0)) {{ {abort}; }}",
+                        abort = crate::trap::c_abort_lit(
+                            "range step must be positive",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                        ),
                     ),
                 );
                 (step_name, bound.constant)

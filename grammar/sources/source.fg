@@ -1075,9 +1075,12 @@ insere_expr    := 'insere' STRING
 # `sit`, and `varia` is the writable name. Every declaration writes its type slot
 # (`type_annotation`, `_` to infer); the type-omitted `sit x ← e` (and `varia x`,
 # `de x`, `fixum x`) is `PARSE010 binding_type_slot_required`. Binders carry no
-# type slot. A run-time `fixum`
-# declaration (`fixum T x ← e`) parses whole for recovery and is reported as
-# `PARSE010 runtime_const_retired`; the retired English spelling `var` is
+# type slot. A run-time `fixum` declaration (`fixum T x ← e`) parses whole for
+# recovery and is reported as `PARSE010 runtime_const_retired`; this includes a
+# run-time size lift (`fixum magnitudo N ← e`). A size witness is instead
+# `sit magnitudo N ← e` and needs an initializer; the static size form is
+# `fixum magnitudo N = NATURAL`. Await-directed initializers use run-time
+# `sit`/`varia`, never `fixum`. The retired English spelling `var` is
 # `PARSE010 var_retired` (the writable word is `mut`). `ref_decl` (the `de`
 # mode, en `ref`) names a place and may be re-pointed: it takes `←` only, a
 # `copy`/`own` marker is `PARSE010 ref_local_value_marker`, a pattern is
@@ -1087,9 +1090,9 @@ insere_expr    := 'insere' STRING
 # marker covers the whole cell, so the type slot is `concrete_type`; whether
 # the members are reference types is a semantic rule (`SEM008
 # scalar_access_marker`, `nested_access_marker`), not a grammar one.
-fixum_decl      := ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init) | ('varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 figendum_decl := ('figendum' | 'variandum') type_annotation IDENTIFIER '←' expression
-sit_decl      := 'sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl      := ('sit' 'magnitudo' IDENTIFIER '←' expression) | ('sit' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
 array_destruct := ('sit' | 'varia') array_pattern '←' expression
 object_destruct := ('sit' | 'varia') object_pattern '←' expression
@@ -1403,13 +1406,12 @@ arm        := (block_stmt | ergo_joint statement) cape_clause?
 else_arm    := (block_stmt | ergo_joint statement) cape_clause?
 
 dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
-# A top-level `_` in the itera binder parses as the legacy unused loop-variable
-# identifier, not a destructuring wildcard. Each source clause opens with `ex`
-# or `ab`; comma-separated clauses are nested loops, while `et` joins clauses
-# into one lockstep walk. `de` remains a single-source key iteration.
-itera_stmt  := 'itera' (itera_clause ((',' | 'et') itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
-itera_clause := ('ex' | 'ab') expression
-itera_binding := array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+# Each clause is one loop level: a comma opens the next level inward, outermost first.
+# `et` (en `and`) joins same-clause sources; `apud` coordinates and binders
+# follow clause groups. `de` remains unary; range-source joins are refused by name.
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_clause := ('ex' | 'ab') expression ('et' expression)*
+itera_binding := array_pattern | object_pattern | IDENTIFIER (('et' IDENTIFIER) | (',' IDENTIFIER))*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
 # the `iuncta` key, in addition to the tensor/matrix axis coordinates above.

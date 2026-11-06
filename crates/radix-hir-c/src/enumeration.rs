@@ -485,8 +485,10 @@ impl Emitter<'_> {
                 self.support.need_stdio();
                 Ok(format!("(strcmp({a}, {b}) == 0)"))
             }
+            Ty::Regex => Err(unsupported("equality of a union with a regex payload")),
             Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
             Ty::Tensor(_) => Err(unsupported("equality of a union with a tensor payload")),
+            Ty::Vector(..) => Err(unsupported("equality of a union with a vector payload")),
             Ty::Float
             | Ty::Float32
             | Ty::Opt(_)
@@ -494,6 +496,7 @@ impl Emitter<'_> {
             | Ty::Set(_)
             | Ty::Map(..)
             | Ty::Decimal
+            | Ty::Valor
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
@@ -583,7 +586,13 @@ impl Emitter<'_> {
                     fallback.text
                 } else {
                     self.support.need(Helper::Trap);
-                    "(faber_abort(\"no ordo member has this value\"), NULL)".to_owned()
+                    format!(
+                        "({}, NULL)",
+                        crate::trap::c_abort_lit(
+                            "no ordo member has this value",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                        )
+                    )
                 };
                 let mut def = None;
                 // Reverse folding preserves route priority: the earliest numeric match becomes

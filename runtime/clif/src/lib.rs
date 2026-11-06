@@ -370,11 +370,7 @@ unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
 /// One text handle: `[len: i64][bytes...]` in the arena, the layout the
 /// generated literals are baked in.
 fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
-    let mut buffer = Vec::with_capacity(8 + bytes.len());
-    buffer.extend_from_slice(&i64::try_from(bytes.len()).unwrap_or(0).to_ne_bytes());
-    buffer.extend_from_slice(bytes);
-    let stored = arena.put_slice(buffer.as_slice());
-    stored.cast::<u8>()
+    arena.put_text(bytes)
 }
 
 fn text_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -486,10 +482,20 @@ fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
 }
 
 /// Display one element; text elements are quoted as the runner quotes them.
-#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
 fn element_text(tag: i32, bits: i64) -> String {
+    element_text_in(tag, bits, false)
+}
+
+/// Display one element. In the typed display text is quoted; in the dynamic
+/// (`valor`/`json`) display it is bare and maps sort their keys, all the way down,
+/// as the runner's dynamic display does.
+#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
+fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
     let float = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
     match tag {
+        TAG_TEXT | TAG_CHAR if dynamic => {
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        }
         TAG_FLOAT => display_fractus(float),
         TAG_FLOAT32 => display_fractus(float as f32),
         TAG_BOOL => display_bivalens(bits != 0, tokens()).to_owned(),
@@ -506,23 +512,28 @@ fn element_text(tag: i32, bits: i64) -> String {
         TAG_INS => unsafe { ins::text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
         TAG_REGEX => regex_rt::regex_element_text(bits),
-        TAG_LIST => list_text(unsafe { list_ref(bits as *const List) }),
+        TAG_LIST => list_text_in(unsafe { list_ref(bits as *const List) }, dynamic),
         TAG_STRUCT => record_text(unsafe { &*(bits as *const Record) }),
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
-            Some(present) => element_text(present.tag, present.bits),
+            Some(present) => element_text_in(present.tag, present.bits, dynamic),
             None => tokens().none.clone(),
         },
-        TAG_MAP => map_text(unsafe { &*(bits as *const Map) }),
+        TAG_MAP => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
         tag if (TAG_BITS..TAG_BITS + 4).contains(&tag) => bits_text(bits, 8 << (tag - TAG_BITS)),
         _ => bits.to_string(),
     }
 }
 
+#[cfg(test)]
 fn list_text(list: &List) -> String {
+    list_text_in(list, false)
+}
+
+fn list_text_in(list: &List, dynamic: bool) -> String {
     let parts: Vec<String> = list
         .items
         .iter()
-        .map(|&(tag, bits)| element_text(tag, bits))
+        .map(|&(tag, bits)| element_text_in(tag, bits, dynamic))
         .collect();
     format!("[{}]", parts.join(", "))
 }
@@ -619,32 +630,41 @@ pub unsafe extern "C" fn __faber_clif_v1_duplicate(
     duplicate(arena, tag, bits)
 }
 
-fn map_text(map: &Map) -> String {
+/// A map's rows as `{"key": value, ...}`: text keys quoted, each value shown as a
+/// list element is. In the dynamic display the rows sort by key (text keys by their
+/// bytes), as the runner orders a `valor`/`json` object.
+fn map_text_in(map: &Map, dynamic: bool) -> String {
     if map.set {
         let parts: Vec<String> = map
             .entries
             .iter()
-            .map(|&(tag, bits, _, _)| element_text(tag, bits))
+            .map(|&(tag, bits, _, _)| element_text_in(tag, bits, dynamic))
             .collect();
         return format!("[{}]", parts.join(", "));
     }
-    let parts: Vec<String> = map
+    // Each row keeps its bare key for ordering beside its rendered form.
+    let mut rows: Vec<(String, String)> = map
         .entries
         .iter()
         .map(|&(kt, kb, vt, vb)| {
-            let key = if kt == TAG_TEXT {
-                format!("\"{}\"", text_str(unsafe { text_bytes(kb as *const u8) }))
+            let (key, shown) = if kt == TAG_TEXT {
+                let key = text_str(unsafe { text_bytes(kb as *const u8) }).into_owned();
+                let shown = format!("\"{key}\"");
+                (key, shown)
             } else {
-                element_text(kt, kb)
+                let key = element_text_in(kt, kb, dynamic);
+                (key.clone(), key)
             };
-            let value = if vt == TAG_TEXT {
-                text_str(unsafe { text_bytes(vb as *const u8) }).into_owned()
-            } else {
-                element_text(vt, vb)
-            };
-            format!("{key}: {value}")
+            (
+                key,
+                format!("{shown}: {}", element_text_in(vt, vb, dynamic)),
+            )
         })
         .collect();
+    if dynamic {
+        rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    }
+    let parts: Vec<String> = rows.into_iter().map(|(_, row)| row).collect();
     format!("{{{}}}", parts.join(", "))
 }
 
@@ -959,8 +979,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_map(
     _arena: *const Arena,
     stream: i32,
     map: *const Map,
+    dynamic: i32,
 ) {
-    emit(stream, &map_text(unsafe { &*map }));
+    emit(stream, &map_text_in(unsafe { &*map }, dynamic != 0));
 }
 
 /// Render a map or set as text.
@@ -972,8 +993,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_map(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_map(
     arena: *const Arena,
     map: *const Map,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, map_text(unsafe { &*map }).as_bytes())
+    text_new(
+        arena,
+        map_text_in(unsafe { &*map }, dynamic != 0).as_bytes(),
+    )
 }
 
 /// Box a present optional payload.
@@ -1035,13 +1060,13 @@ pub unsafe extern "C" fn __faber_clif_v1_opt_eq(
     }
 }
 
-fn opt_top_text(handle: *const Present) -> String {
+fn opt_top_text(handle: *const Present, dynamic: bool) -> String {
     match unsafe { handle.as_ref() } {
         None => tokens().none.clone(),
         Some(present) if present.tag == TAG_TEXT || present.tag == TAG_CHAR => {
             text_str(unsafe { text_bytes(present.bits as *const u8) }).into_owned()
         }
-        Some(present) => element_text(present.tag, present.bits),
+        Some(present) => element_text_in(present.tag, present.bits, dynamic),
     }
 }
 
@@ -1055,8 +1080,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_opt(
     _arena: *const Arena,
     stream: i32,
     handle: *const Present,
+    dynamic: i32,
 ) {
-    emit(stream, &opt_top_text(handle));
+    emit(stream, &opt_top_text(handle, dynamic != 0));
 }
 
 /// Render an optional as text.
@@ -1068,8 +1094,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_opt(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_opt(
     arena: *const Arena,
     handle: *const Present,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, opt_top_text(handle).as_bytes())
+    text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
 }
 
 /// New empty record.
@@ -1509,8 +1536,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     _arena: *const Arena,
     stream: i32,
     list: *const List,
+    dynamic: i32,
 ) {
-    emit(stream, &list_text(unsafe { list_ref(list) }));
+    emit(
+        stream,
+        &list_text_in(unsafe { list_ref(list) }, dynamic != 0),
+    );
 }
 
 /// Render a list as text.
@@ -1522,8 +1553,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_list(
     arena: *const Arena,
     list: *const List,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, list_text(unsafe { list_ref(list) }).as_bytes())
+    text_new(
+        arena,
+        list_text_in(unsafe { list_ref(list) }, dynamic != 0).as_bytes(),
+    )
 }
 
 /// Print one text line (stream 0 stdout, 1 stderr).
@@ -3095,21 +3130,17 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         },
         TAG_LIST => {
             let list = unsafe { list_ref(bits as *const List) };
-            // EDGE: a whole byte list keeps its payload. The leaf opener
-            // reads a `lista<b8>` box back as one byte argument (the runner's
-            // whole-opener rule), and display renders `b8` patterns inside a
-            // list either way, so re-boxing each byte would only lose the
-            // byte shape the opener needs.
-            if list.items.iter().all(|&(tag, _)| tag == TAG_BITS) {
-                (TAG_LIST, bits)
-            } else {
-                let items: Vec<(i32, i64)> = list
-                    .items
-                    .iter()
-                    .map(|&(tag, bits)| box_open_element(arena, tag, bits))
-                    .collect();
-                (TAG_LIST, list_new_from(arena, &items) as i64)
-            }
+            let items: Vec<(i32, i64)> = list
+                .items
+                .iter()
+                .map(|&(tag, bits)| {
+                    // A typed `lista<b8>` boxes each byte as a numerus, like the runner.
+                    // Keep scalar bits boxing unchanged; only list elements use this rule.
+                    let tag = if tag == TAG_BITS { TAG_INT } else { tag };
+                    box_open_element(arena, tag, bits)
+                })
+                .collect();
+            (TAG_LIST, list_new_from(arena, &items) as i64)
         }
         TAG_MAP => {
             let map = unsafe { &*(bits as *const Map) };
@@ -3176,6 +3207,48 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list(
         }
         _ => std::ptr::null_mut(),
     }
+}
+
+/// An open-data list of byte values as a fresh `b8` list, or null when the box is absent, holds
+/// another payload, or has an element that is not an integer or bit pattern in `0..=255`. This
+/// is the `valor ↦ list<b8>` extraction: the elements are open-data boxes or raw cells, and each
+/// is read by value, so the result is its own list.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
+    arena: *const Arena,
+    handle: *const Present,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let mut bytes = Vec::new();
+    for &(tag, bits) in unsafe { list_ref(present.bits as *const List) }
+        .items
+        .iter()
+    {
+        let (tag, bits) = match tag {
+            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+                Some(inner) => (inner.tag, inner.bits),
+                None => return std::ptr::null_mut(),
+            },
+            tag => (tag, bits),
+        };
+        let pattern = match tag {
+            TAG_INT => u64::try_from(bits).ok(),
+            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits as u64),
+            _ => None,
+        };
+        match pattern.and_then(|pattern| u8::try_from(pattern).ok()) {
+            Some(byte) => bytes.push((TAG_BITS, i64::from(byte))),
+            None => return std::ptr::null_mut(),
+        }
+    }
+    list_new_from(arena, &bytes)
 }
 
 /// Whether one open-data cell is a supported, finite json node. A cell is raw (a number, text,

@@ -504,7 +504,7 @@ fn package_mir_accepts_octeti_option_operand_and_rest_operand() {
         default: None,
         span: Span::default(),
     };
-    // A plain and a final rest octeti operand are both package-MIR operands.
+    // A plain and a final rest byte operand are both package-MIR operands.
     assert!(is_package_mir_supported_operand(&operand(false), true));
     assert!(is_package_mir_supported_operand(&operand(true), true));
     assert!(!is_package_mir_supported_operand(&operand(true), false));

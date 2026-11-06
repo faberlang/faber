@@ -9,6 +9,10 @@ related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM050:moved_name_captured_by_closure"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — own argument: captured by closure (moved_name_captured_by_closure)

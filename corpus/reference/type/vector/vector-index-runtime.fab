@@ -9,14 +9,6 @@ syntax = "<vector>[<integer expression>]"
 related = ["vector", "dot"]
 locale = "en"
 
-+++ text stdout
-6.0
-3.0
-2.0
-2.0
-4.0
-6.0
-
 +++ faber
 # =============================================================================
 # vector — run-time lane select with v[i]
@@ -68,3 +60,11 @@ main {
         j ← j + 1
     }
 }
+
++++ text stdout
+6.0
+3.0
+2.0
+2.0
+4.0
+6.0

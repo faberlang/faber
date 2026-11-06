@@ -123,11 +123,23 @@ fn optional_template_return_formats_as_textus_before_wrapping_and_validates() {
         .expect_err("the former destination type is invalid");
     let old_issue_slugs = old_errors
         .iter()
-        .map(|error| mir_lower_issue("invalid_mir", &error.message))
+        .map(|error| {
+            let detail = error
+                .issue
+                .strip_prefix("mir_validation_")
+                .unwrap_or(error.issue.as_str());
+            mir_lower_issue("invalid_mir", detail)
+        })
         .collect::<Vec<_>>();
     assert!(
+        old_errors
+            .iter()
+            .any(|error| { error.issue == "mir_validation_format_string_runtime_call_does_not_return_textus" }),
+        "the validator exposes the stable format-string result issue"
+    );
+    assert!(
         old_issue_slugs.contains(&"invalid_mir_format_string_runtime_call_does_not_return_textus".to_owned()),
-        "the former validation error maps to the recorded MIR issue slug"
+        "the stable validator issue maps to the recorded MIR issue slug"
     );
 
     let mut builder = fixture.builder();

@@ -9,8 +9,6 @@ syntax = "ad 'runtime:echo' (payload) ↦ vacuum"
 related = ["ad", "sermo", "vacuum"]
 locale = "en"
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # ad — ad sermo materialization can drain a stream as vacuum.
@@ -37,3 +35,5 @@ main {
     let void v ← call 'runtime:echo' ("salve") ↦ void
     assert true
 }
+
++++ text stdout

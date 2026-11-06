@@ -310,13 +310,18 @@ fn a_binder_the_body_assigns_loses_its_fact() {
 }
 
 #[test]
-fn a_range_product_bounds_each_binder_by_its_own_range() {
-    let source = int_fn(
-        "numerus x",
-        "    itera ab 0‥3, 1…5 sit i, j { n ← i\n        n ← j }",
+fn a_nested_range_clause_is_named_until_nested_range_facts_are_lowered() {
+    test_support::assert_rejects_with_issue(
+        r"
+functio f(numerus x) → numerus {
+    varia numerus n ← 0
+    itera ab 0‥3, ab 1…5 sit i, j { n ← i
+        n ← j }
+    redde n
+}
+",
+        "itera_nested_clause_unsupported",
     );
-    assert_eq!(reads(&source, "i"), vec![Some(within(0, 2))]);
-    assert_eq!(reads(&source, "j"), vec![Some(within(1, 5))]);
 }
 
 #[test]
@@ -385,7 +390,7 @@ fn a_list_coordinate_over_an_unnamed_source_has_a_floor_only() {
 fn a_lockstep_coordinate_is_below_the_first_sources_length() {
     let source = int_fn(
         "lista<numerus> xs, lista<numerus> ys",
-        "    itera ex xs, ys apud [i] sit a, b { n ← i }",
+        "    itera ex xs et ys apud [i] sit a et b { n ← i }",
     );
     let seen = reads(&source, "i");
     assert_eq!(lower_const(&seen[0]), Some(0));

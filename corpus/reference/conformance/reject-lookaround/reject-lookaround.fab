@@ -9,14 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-k-lookahead: lookahead
-k-neg-lookahead: lookahead
-k-lookbehind: lookbehind
-k-neg-lookbehind: lookbehind
-ok-noncapture: accepted
-ok-named-angle: accepted
-
 +++ faber
 # =============================================================================
 # reject-lookaround — regex conformance cell
@@ -66,3 +58,11 @@ main {
     print "ok-noncapture: " + verdict("(?:a)b")
     print "ok-named-angle: " + verdict("(?<n>a)b")
 }
+
++++ text stdout
+k-lookahead: lookahead
+k-neg-lookahead: lookahead
+k-lookbehind: lookbehind
+k-neg-lookbehind: lookbehind
+ok-noncapture: accepted
+ok-named-angle: accepted

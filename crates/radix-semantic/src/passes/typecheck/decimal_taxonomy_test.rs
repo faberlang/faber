@@ -24,7 +24,7 @@ fn integer_to_decimal_cross_family_rejects_at_assignment() {
 
 #[test]
 fn decimal_to_fractus_cross_family_rejects_at_assignment() {
-    // D3 owns the explicit-↦ conversio row; bare flow must reject today.
+    // D3 owns the explicit-↦ conversion row; bare flow must reject today.
     test_support::assert_rejects_with_issue_la(
         "functio c(d64 a) → f64 { redde a }",
         "return_type_mismatch",

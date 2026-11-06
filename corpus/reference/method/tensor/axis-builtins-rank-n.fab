@@ -9,16 +9,6 @@ syntax = "tensor.sum(axis n)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
-+++ text stdout
-14.0
-15.0
-60.0
-90.0
-15.0
-60.0
-3.0
-47.0
-
 +++ faber
 # axis reduction at any rank: `t.sum(axis n)` removes axis n whatever the rank.
 #
@@ -54,3 +44,13 @@ main {
     print quadFourth[[0, 0, 0]]
     print quadFourth[[1, 2, 1]]
 }
+
++++ text stdout
+14.0
+15.0
+60.0
+90.0
+15.0
+60.0
+3.0
+47.0

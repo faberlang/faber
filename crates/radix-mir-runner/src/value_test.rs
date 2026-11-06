@@ -2040,3 +2040,82 @@ fn sermo_release_keeps_a_cached_aggregate_containing_the_released_conversation()
     // copy cannot keep the conversation open past lexical cleanup.
     assert!(cached_aggregate.shares_storage(&bare));
 }
+
+#[test]
+#[ignore = "manual per-return storage teardown timing; measured on Apple M1 mini"]
+fn storage_release_per_return_timing_m1_mini() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const ITERATIONS: usize = 100_000;
+    let mut interner = radix_lexer::Interner::new();
+    let field = interner.intern("payload");
+    let started = Instant::now();
+    for _ in 0..ITERATIONS {
+        let mut fields = handroll::FxHashMap::default();
+        fields.insert(
+            field,
+            Value::Vector(Rc::new(RefCell::new(vec![Value::SharedCell(Rc::new(
+                RefCell::new(Value::Int(7)),
+            ))]))),
+        );
+        let returned = storage_list(vec![Value::Record(
+            Rc::new(RefCell::new(fields)),
+            Rc::from([]),
+        )]);
+        black_box(returned).release_storage();
+    }
+    let elapsed = started.elapsed();
+    eprintln!(
+        "Apple M1 mini storage return teardown: {ITERATIONS} iterations, {} ns/call",
+        elapsed.as_nanos() / ITERATIONS as u128
+    );
+}
+
+#[test]
+fn ledger_take_values_drains_live_entries_and_resets_index() {
+    let mut ledger = LedgerValue::new();
+    ledger.insert(MapKey::UInt(1), Value::Int(11));
+    ledger.insert(MapKey::UInt(2), Value::Int(22));
+    ledger.remove(&MapKey::UInt(1));
+    let values = ledger.take_values();
+    assert_eq!(values, vec![Value::Int(22)]);
+    assert_eq!(ledger.len(), 0);
+    assert!(ledger.is_empty());
+    assert!(ledger.get(&MapKey::UInt(2)).is_none());
+}
+
+#[test]
+fn release_storage_drains_unique_nested_storage_but_preserves_shared_alias() {
+    let shared = Rc::new(RefCell::new(vec![Value::Int(3)]));
+    let shared_root = Rc::new(RefCell::new(vec![Value::Array(shared.clone())]));
+    Value::Array(shared_root.clone()).release_storage();
+    assert_eq!(shared_root.borrow().len(), 1);
+    assert_eq!(shared.borrow().len(), 1);
+
+    let unique_nested = Rc::new(RefCell::new(vec![Value::Int(5)]));
+    let weak_nested = Rc::downgrade(&unique_nested);
+    let unique_root = Value::Array(Rc::new(RefCell::new(vec![Value::Array(unique_nested)])));
+    unique_root.release_storage();
+    assert!(weak_nested.upgrade().is_none());
+}
+
+#[test]
+fn release_storage_leaves_value_aliased_by_two_frames_intact() {
+    let cell = Rc::new(RefCell::new(vec![Value::Int(9)]));
+    let frame_one = Value::Array(cell.clone());
+    let frame_two = Value::Array(cell.clone());
+    frame_one.release_storage();
+    assert_eq!(cell.borrow().as_slice(), &[Value::Int(9)]);
+    assert_eq!(frame_two, Value::Array(cell));
+}
+
+#[test]
+fn release_storage_releases_nested_unique_ledger_values() {
+    let mut ledger = LedgerValue::new();
+    let nested = Rc::new(RefCell::new(vec![Value::Int(4)]));
+    let weak_nested = Rc::downgrade(&nested);
+    ledger.insert(MapKey::UInt(1), Value::Array(nested));
+    Value::Ledger(Rc::new(RefCell::new(ledger))).release_storage();
+    assert!(weak_nested.upgrade().is_none());
+}

@@ -1,6 +1,6 @@
-+++ text stdout
-salve Faber
-machine 6
++++ toml
+[case]
+category = "package"
 
 +++ faber
 # One aliased import carries both a function call and a contract dispatch:
@@ -18,3 +18,7 @@ main {
     let o.Machine m ← o.Machine { wheels = 6 }
     print render(m)
 }
+
++++ text stdout
+salve Faber
+machine 6

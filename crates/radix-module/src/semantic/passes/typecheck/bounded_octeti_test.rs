@@ -127,7 +127,7 @@ incipit {
     );
 }
 
-/// TypeScript carries bounded octeti as the plain byte array with the capacity
+/// TypeScript carries bounded bytes as the plain byte array with the capacity
 /// erased at the type and checked at conversions.
 #[cfg(feature = "hir-ts")]
 #[test]
@@ -155,7 +155,7 @@ incipit {
     );
 }
 
-/// Go carries bounded octeti as a plain byte slice with the capacity erased at
+/// Go carries bounded bytes as a plain byte slice with the capacity erased at
 /// the type and checked at conversions (need, sb425): it no longer
 /// declines with `go_type_unsupported`.
 #[cfg(feature = "hir-go")]
@@ -180,7 +180,7 @@ incipit {
     );
 }
 
-/// An octeti to tensor conversion whose extent is a size parameter that no
+/// An bytes to tensor conversion whose extent is a size parameter that no
 /// value binding supplies on TypeScript is declined by name, never emitted
 /// with a scalar shape. A tensor parameter whose axis names the size is the
 /// witness the entry scan binds it from, so that form emits.
@@ -188,7 +188,7 @@ incipit {
 #[test]
 fn octeti_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
     // No tensor parameter witnesses `N`, so no value binding supplies its
-    // extent: the octeti-to-tensor conversion must decline by name. (A
+    // extent: the bytes-to-tensor conversion must decline by name. (A
     // witnessing axis binds the size and the conversion emits; that case is
     // covered by the emission tests.)
     let source = r"functio decode<magnitudo N>(lista<b8> raw) → tensor<f32, [N]> ⇥ textus {

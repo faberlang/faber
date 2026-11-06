@@ -1,9 +1,9 @@
 //! F1-SET-FILTER: set predicate closure typecheck pins.
 //!
 //! `copia<T>.filtrata(pred)` / en `set<T>.filter(pred)` mirrors the live
-//! Lista predicate path: one-argument predicate over the element type,
+//! list predicate path: one-argument predicate over the element type,
 //! result is `set<T>` (set uniqueness preserved — the result stays a copia,
-//! never a lista). No new admission machinery: these rows ride the existing
+//! never a list). No new admission machinery: these rows ride the existing
 //! `Predicate` param kind and `SetInner` return kind.
 
 use crate::locale::LocalePack;
@@ -120,7 +120,7 @@ fn bad(set<int> s) → list<int> {
 
 // ── F2-SET-MAP: set image closure (set<U> result) ───────────────────────
 //
-// `copia<T>.mappata(f)` / en `set<T>.map(f)` mirrors the Lista mapper path:
+// `copia<T>.mappata(f)` / en `set<T>.map(f)` mirrors the list mapper path:
 // one-argument mapper over the element type, result is `set<U>` where `U` is
 // the mapper return type. The existing set-element admissibility relation
 // (`TypeTable::set`, total over element types — the same relation every other

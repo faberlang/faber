@@ -35,6 +35,7 @@ fn stmt(kind: StmtKind) -> Stmt {
         span: Span::default(),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     }
 }
 
@@ -147,6 +148,7 @@ fn func_with_param_type(interner: &mut Interner, ty: TypeExpr) -> Program {
         body: Some(BlockStmt {
             statements: Vec::new(),
             end_trivia: Vec::new(),
+            opener_comment: None,
             span: Span::default(),
         }),
         annotations: Vec::new(),

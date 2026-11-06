@@ -1,0 +1,357 @@
+//! Conversation (`sermo`) methods: open, sink, close and resource id, and the dying
+//! failable calls they use.
+
+#[allow(clippy::wildcard_imports)]
+use super::*;
+
+impl FunctionBuilder<'_> {
+    /// Recognize conversation handles and send/receive views by their analyzed struct identities.
+    ///
+    /// Ordinary view operations become `Sermo` intrinsics; close and resource lookup need explicit
+    /// failure branches. `None` can mean no matching identity/method or a failed child lowering.
+    pub(super) fn lower_sermo_method(
+        &mut self,
+        receiver: &HirExpression,
+        method_name: &str,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let receiver_ty = receiver.ty?;
+        let receiver_def = match self.normalized_type(receiver_ty) {
+            Type::Struct(def_id) => Some(*def_id),
+            Type::Applied(base, _) => match self.normalized_type(*base) {
+                Type::Struct(def_id) => Some(*def_id),
+                _ => None,
+            },
+            _ => None,
+        }?;
+        let op = if Some(receiver_def) == self.context.sermo_def {
+            match method_name {
+                "meus" => radix_mir::MirSermoOp::ViewMeus,
+                "tuus" => radix_mir::MirSermoOp::ViewTuus,
+                "close" if args.is_empty() => return self.lower_sermo_close(receiver, expr),
+                "resource_id" if args.len() == 1 => {
+                    return self.lower_sermo_resource_id(receiver, &args[0], expr);
+                }
+                _ => return None,
+            }
+        } else if Some(receiver_def) == self.context.meus_def {
+            match method_name {
+                "sink" => radix_mir::MirSermoOp::Send,
+                "flush" => radix_mir::MirSermoOp::Flush,
+                "fini" => radix_mir::MirSermoOp::Finish,
+                _ => return None,
+            }
+        } else if Some(receiver_def) == self.context.tuus_def {
+            match method_name {
+                "accipe" => radix_mir::MirSermoOp::Receive { frame: self.context.scrinium_def? },
+                "cursor" => radix_mir::MirSermoOp::Cursor { frame: self.context.scrinium_def? },
+                "fini" => radix_mir::MirSermoOp::Finish,
+                _ => return None,
+            }
+        } else {
+            return None;
+        };
+        let mut lowered_args = Vec::with_capacity(args.len() + 1);
+        lowered_args.push(self.lower_expr_value(receiver)?);
+        lowered_args.extend(self.lower_hir_call_args(args)?);
+        let return_ty = self.expr_ty(expr)?;
+        Some(self.runtime_call_value(MirIntrinsic::Sermo(op), lowered_args, return_ty, expr.span))
+    }
+
+    /// Lower a sink write, making failures of checked collection/contract writes panic locally.
+    ///
+    /// Send views emit `Sermo::Send`; lists/sets append; bounded/ranged lists use checked helpers.
+    /// Other sinks resolve their contract method. Operands evaluate before the local death trap,
+    /// preserving ambient error routing. Missing types/names diagnose; child failures return
+    /// `None`. Imported provider routes retain method-call behavior.
+    pub(in crate::lower) fn lower_sink_into(
+        &mut self,
+        sink: &HirExpression,
+        item: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let span = expr.span;
+        let vacuum = self.expr_ty(expr)?;
+        let Some(sink_ty) = sink.ty else {
+            self.errors
+                .push(MirError::missing_type(span, "sink-into receiver"));
+            return None;
+        };
+
+        if self
+            .context
+            .meus_def
+            .is_some_and(|meus| self.method_receiver_struct_def(sink_ty) == Some(meus))
+        {
+            let view = self.lower_expr_value(sink)?;
+            let item = self.lower_expr_value(item)?;
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Sermo(radix_mir::MirSermoOp::Send),
+                vec![view, item],
+                vacuum,
+                span,
+            ));
+        }
+
+        let payload = self
+            .types
+            .get(self.method_receiver_payload_id(sink_ty))
+            .clone();
+        match payload {
+            Type::Array(_) | Type::Set(_) | Type::RangedArray { max: None, .. } => {
+                let receiver = self.lower_expr_value(sink)?;
+                let item = self.lower_expr_value(item)?;
+                return Some(self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Append),
+                    vec![receiver, item],
+                    vacuum,
+                    span,
+                ));
+            }
+            Type::RangedArray { max: Some(max), .. } => {
+                let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
+                let item_ty = self.expr_ty(item)?;
+                let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+                let helper = self.push_ranged_list_helper(
+                    MirCollectionOp::Append,
+                    receiver_ty,
+                    Some(item_ty),
+                    max,
+                    vacuum,
+                    textus,
+                    span,
+                );
+                let receiver = self.lower_expr_value(sink)?;
+                let item = self.lower_expr_value(item)?;
+                return self.lower_dying_failable_call(
+                    MirCallee::Function(helper),
+                    vec![receiver, item],
+                    vacuum,
+                    textus,
+                    span,
+                );
+            }
+            Type::BoundedArray { .. } => {
+                let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
+                let item_ty = self.expr_ty(item)?;
+                let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+                let helper = self.push_bounded_append_helper(receiver_ty, item_ty, vacuum, textus, span);
+                let receiver = self.lower_expr_value(sink)?;
+                let item = self.lower_expr_value(item)?;
+                return self.lower_dying_failable_call(
+                    MirCallee::Function(helper),
+                    vec![receiver, item],
+                    vacuum,
+                    textus,
+                    span,
+                );
+            }
+            _ => {}
+        }
+
+        let Some(method) = self
+            .context
+            .interner
+            .and_then(|interner| interner.lookup(radix_semantic::radix_contract::SINKING_METHOD))
+        else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "sink-into before the sinking contract's method name is interned",
+            ));
+            return None;
+        };
+
+        let target = self
+            .genus_method_target(sink, method)
+            .map(|target| target.def_id)
+            .or_else(|| self.bound_method_target(sink, method))
+            .and_then(|def_id| {
+                self.context
+                    .function_errors
+                    .get(&def_id)
+                    .map(|err_ty| (def_id, *err_ty))
+            });
+        let Some((def_id, err_ty)) = target else {
+            let argument = HirCallArg { name: None, spread: false, marker: None, expr: item.clone(), span: item.span };
+            return self.lower_method_call(sink, method, &[], &[argument], None, expr);
+        };
+
+        // Do not capture failures from operand evaluation in the sink call's local death trap.
+        let receiver = self.lower_expr_value(sink)?;
+        let item = self.lower_expr_value(item)?;
+        let call_ty = self.expr_ty(expr)?;
+        self.lower_dying_failable_call(MirCallee::definition(def_id), vec![receiver, item], call_ty, err_ty, span)
+    }
+
+    /// Install a deeper raw-error trap around a call so its failure panics, not an enclosing
+    /// handler.
+    ///
+    /// Arguments must already be evaluated. Restores the trap stack and joins only reachable
+    /// success flow; returns a unit operand on success.
+    pub(super) fn lower_dying_failable_call(
+        &mut self,
+        callee: MirCallee,
+        args: Vec<MirOperand>,
+        ty: MirType,
+        err_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let error_temp = self.push_temp(err_ty, span);
+        let fail_block = self.fresh_block(span);
+        let join = self.fresh_block(span);
+        let resource_depth = self.resource_scope_depth();
+        self.capture_depth += 1;
+        self.traps.push(TrapContext {
+            destination: MirPlace::temp(error_temp),
+            join_block: fail_block,
+            error_paths: false,
+            depth: self.capture_depth,
+            carrier: TrapCarrier::RawError,
+            resource_depth,
+        });
+        self.lower_failable_call(callee, args, ty, err_ty, None, span);
+        let error_paths = self.traps.pop().is_some_and(|trap| {
+            self.drop_inner_resource_scopes(trap.resource_depth);
+            trap.error_paths
+        });
+        let call_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join), span);
+        if error_paths {
+            self.switch_to(fail_block);
+            self.die_on_failure(MirOperand::Temp(error_temp), span);
+        } else {
+            self.seal_unreachable(fail_block, span);
+        }
+        if call_reaches {
+            self.switch_to(join);
+        } else {
+            self.seal_unreachable(join, span);
+        }
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    /// End this path with a panic carrying the failure operand, followed by `Unreachable`.
+    pub(super) fn die_on_failure(&mut self, error: MirOperand, span: Span) {
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![error], return_ty: numquam },
+            },
+            span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+    }
+
+    /// Close once, inspect the close-failure flag, and route its text payload via
+    /// `fail_with_textus`.
+    ///
+    /// The success path yields the close result; failures use the innermost alternate exit or
+    /// panic.
+    pub(super) fn lower_sermo_close(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        let span = expr.span;
+        let sermo = self.lower_expr_value(receiver)?;
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let sermo_op = |op| MirIntrinsic::Sermo(op);
+        let closed =
+            self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::Close), vec![sermo.clone()], bool_ty, span);
+        let failed =
+            self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::CloseFailed), vec![sermo.clone()], bool_ty, span);
+        let fail_id = self.fresh_block(span);
+        let ok_id = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: failed, then_block: fail_id, else_block: ok_id },
+            span,
+        );
+        self.switch_to(fail_id);
+        let message = self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::CloseError), vec![sermo], textus, span);
+        self.fail_with_textus(message, span);
+        self.switch_to(ok_id);
+        Some(closed)
+    }
+
+    /// Emit resource lookup, then branch on its failure flag before exposing the returned ID.
+    ///
+    /// The failure path retrieves the lease's error text and uses `fail_with_textus`; this lowerer
+    /// does not authenticate native handles itself.
+    pub(super) fn lower_sermo_resource_id(
+        &mut self,
+        receiver: &HirExpression,
+        kind: &HirCallArg,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let span = expr.span;
+        let sermo = self.lower_expr_value(receiver)?;
+        let mut args = vec![sermo.clone()];
+        args.extend(self.lower_hir_call_args(std::slice::from_ref(kind))?);
+        let id_ty = self.expr_ty(expr)?;
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let sermo_op = |op| MirIntrinsic::Sermo(op);
+        let id = self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::ResourceId), args, id_ty, span);
+        let failed = self.runtime_call_value(
+            sermo_op(radix_mir::MirSermoOp::ResourceIdFailed),
+            vec![sermo.clone()],
+            bivalens,
+            span,
+        );
+        let fail_id = self.fresh_block(span);
+        let ok_id = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: failed, then_block: fail_id, else_block: ok_id },
+            span,
+        );
+        self.switch_to(fail_id);
+        let message =
+            self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::ResourceIdError), vec![sermo], textus, span);
+        self.fail_with_textus(message, span);
+        self.switch_to(ok_id);
+        Some(id)
+    }
+
+    /// Emit a conversation open for an interned route, optionally followed by opener assignment.
+    ///
+    /// The open is emitted before evaluating `opener`; `None` leaves the new handle unchanged. An
+    /// opener is converted to `valor` before `SermoSetOpener`. Returns the original handle operand,
+    /// or `None` on missing types/child failure; opening and conversion execute only at runtime.
+    pub(in crate::lower) fn lower_ad_expr(
+        &mut self,
+        route: Symbol,
+        opener: Option<&HirExpression>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let return_ty = self.expr_ty(expr)?;
+        let route_operand = MirOperand::Constant(MirConstant::String(route));
+        let sermo = self.runtime_call_value(MirIntrinsic::SermoOpen, vec![route_operand], return_ty, expr.span);
+        let Some(opener) = opener else {
+            return Some(sermo);
+        };
+
+        let opener_operand = self.lower_expr_value(opener)?;
+        let opener_ty = self.expr_ty(opener)?;
+        let valor_ty = self.types.primitive(Primitive::Valor);
+        let opener_valor = self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: opener_ty,
+                target_ty: MirType::semantic(valor_ty),
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![opener_operand],
+            MirType::semantic(valor_ty),
+            opener.span,
+        );
+        self.runtime_call_to_place(
+            None,
+            MirIntrinsic::SermoSetOpener,
+            vec![sermo.clone(), opener_valor],
+            MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+            expr.span,
+        );
+        Some(sermo)
+    }
+}

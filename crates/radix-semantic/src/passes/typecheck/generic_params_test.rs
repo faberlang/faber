@@ -70,7 +70,7 @@ functio legere(Cista<numerus> c) → numerus {
     }
 }",
     );
-    // The witness is real: a textus-only member access inside the arm is a
+    // The witness is real: a text-only member access inside the arm is a
     // typed error, not an open hole that defers to MIR validation.
     rejects_with_issue(
         r"discretio Cista<T> {
@@ -424,8 +424,8 @@ fn generic_method_type_params_mix_with_class_params_accepts() {
 #[test]
 fn generic_method_type_param_shadows_class_param_name() {
     // Method param A reuses the class param name and wins in the method
-    // signature. Box<numerus> would reject "x" for the class witness, so
-    // set<textus>("x") accepting proves the method's A bound the call.
+    // signature. Box<number> would reject "x" for the class witness, so
+    // set<text>("x") accepting proves the method's A bound the call.
     accepts(
         r#"genus Box<A> {
     varia A hidden
@@ -474,7 +474,7 @@ fn generic_class_type_param_in_field_type_accepts() {
 
 #[test]
 fn generic_method_on_generic_class_dual_witness_call_accepts() {
-    // Class witness A=numerus and method witness C=textus at the same call.
+    // Class witness A=number and method witness C=text at the same call.
     accepts(
         r#"genus Something<A> {
     functio run<C>(A b, C c) → A {

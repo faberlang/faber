@@ -10,6 +10,10 @@ related = ["⇜", "let", "mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM020:mutating_receiver_through_const"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Rule 6: a sink reached through `let` is read-only, just like a mutating
 # method receiver reached through that binding.

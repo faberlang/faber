@@ -9,8 +9,8 @@ syntax = "main args <name> <block>"
 related = ["argumenta", "incipit", "cli"]
 locale = "en"
 
-+++ text stdout
-["a", "b"]
+[case]
+args = ["a", "b"]
 
 +++ faber
 # =============================================================================
@@ -33,3 +33,6 @@ locale = "en"
 main args args {
     print args
 }
+
++++ text stdout
+["a", "b"]

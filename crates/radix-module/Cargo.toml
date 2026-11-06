@@ -5,6 +5,11 @@ edition = "2024"
 description = "Recursive descent compiler for Faber → Rust/Faber"
 license = "MIT OR Apache-2.0"
 
+[lints.rust]
+# Keep mir-evm known locally; changing the frozen export-wide check-cfg list
+# would alter every previously exported root manifest.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
+
 [lints.clippy]
 # Group first at lower priority so per-lint allows below win package-wide.
 pedantic = { level = "deny", priority = -1 }
@@ -12,6 +17,7 @@ pedantic = { level = "deny", priority = -1 }
 must_use_candidate = "allow"
 # (lib + tests + examples + bins).
 # Structural / intentional
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
 match_same_arms = "allow"
 struct_excessive_bools = "allow"
@@ -24,6 +30,7 @@ unnecessary_wraps = "allow"
 unused_self = "allow"
 items_after_statements = "allow"
 used_underscore_items = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
 implicit_hasher = "allow"
 too_many_arguments = "allow"
 doc_markdown = "allow"

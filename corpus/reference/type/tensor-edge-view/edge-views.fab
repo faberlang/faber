@@ -8,13 +8,6 @@ summary = "Shifted tensor views resolve edges by an explicit policy or fused coa
 related = ["tensor", "edge", "materialize"]
 locale = "en"
 
-+++ text stdout
-[2.0, 3.0, 3.0]
-[2.0, 3.0, 2.0]
-[2.0, 3.0, 1.0]
-[2.0, 3.0, 0.0]
-[2.0, 3.0, -1.0]
-
 +++ faber
 interface EdgePolicy<C> {
     fn remap(C coord) → C
@@ -49,3 +42,10 @@ main {
     print filled.flatten()
     print custom.materialize().flatten()
 }
+
++++ text stdout
+[2.0, 3.0, 3.0]
+[2.0, 3.0, 2.0]
+[2.0, 3.0, 1.0]
+[2.0, 3.0, 0.0]
+[2.0, 3.0, -1.0]

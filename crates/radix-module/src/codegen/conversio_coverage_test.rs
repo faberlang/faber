@@ -1,4 +1,4 @@
-//! Conversio coverage tier model: every (source family, target family, coverage target)
+//! Conversion coverage tier model: every (source family, target family, coverage target)
 //! triple is classified Dedicated, Fallback, Rejected, or NotEmitted. Verifies glyph
 //! identity, target universe completeness, representative pairs, and precedence invariants.
 
@@ -179,7 +179,7 @@ fn rust_ascii_numerus_is_fallback() {
 
 #[test]
 fn rust_tensor_to_tensor_is_dedicated() {
-    // Same-element tensor conversio has a dedicated `convert_elements` arm.
+    // Same-element tensor conversion has a dedicated `convert_elements` arm.
     assert_eq!(
         classify_conversio_coverage(
             ConversioTypeFamily::Tensor,
@@ -358,7 +358,7 @@ fn cross_collection_outside_allow_list_is_rejected() {
 #[test]
 fn wasm_text_conversio_pairs_match_v1_allow_list() {
     // wasm-text lowers a pair only when a v1 Convert-symbol row exists
-    // (runtime_value_v1_symbol): text↔number plus bivalens→textus. Every
+    // (runtime_value_v1_symbol): text↔number plus bivalens→text. Every
     // other pair — even two scalar-representable families — fails closed as
     // NotEmitted (mir-gap:convert_*).
     assert_eq!(

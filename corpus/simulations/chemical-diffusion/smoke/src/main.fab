@@ -1,5 +1,6 @@
-+++ text stdout
-chemical boundary exchange 0.991982,0.0020050001
++++ toml
+[case]
+category = "simulation"
 
 +++ faber
 # A self-contained, one-step boundary-crossing CPU smoke. Package import
@@ -51,3 +52,6 @@ main {
     diffuse(stage_u, stage_v, mut next_u, mut next_v)
     print "chemical boundary exchange §,§"(next_u[[1]], next_v[[1]])
 }
+
++++ text stdout
+chemical boundary exchange 0.991982,0.0020050001

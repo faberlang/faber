@@ -229,16 +229,18 @@ population result—not that partitioning increases hardware count.
 The primary package sources remain Latin. A converter-generated English-reader
 rendering of the canonical-momentum diagnostic, converted from
 [`src/canonical.fab`](src/canonical.fab), is available at
-[`english/canonical.fab`](english/canonical.fab). It is kept outside `src/` so
-the package continues to compile its Latin sources as the primary program; it
-was generated with `faber convert --from la --to en --stdout
-corpus/simulations/fusion-containment/src/canonical.fab`. The main package entry
-`src/main.fab` still cannot be converted by the current converter:
+[`english/canonical.fab`](english/canonical.fab). It was generated with
 `faber convert --from la --to en --stdout
-corpus/simulations/fusion-containment/src/main.fab` reports
-`SEM057.call_marker_on_read_only` at its mutable output arguments. No hand
-translation was substituted for that blocked conversion; this converter gap
-needs compiler-tooling follow-up, not a Faber language change.
+corpus/simulations/fusion-containment/src/canonical.fab`.
+
+The main package entry `src/main.fab` also converts with:
+`faber convert --from la --to en --stdout
+corpus/simulations/fusion-containment/src/main.fab`.
+The converter now retains mutable parameter access markers from imported
+signatures during analysis. This lets `varia` output arguments passed to
+`orbita.integra` match the callee's mutability, as in `faber check` and
+`faber run`, closing the former converter gap without changing Faber syntax.
+The Latin files in `src/` remain the package's primary program.
 
 ## Quick route smoke
 

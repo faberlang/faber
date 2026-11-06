@@ -1872,7 +1872,7 @@ impl LedgerValue {
     /// teardown. The normal ledger drop order is an implementation detail;
     /// storage cleanup needs the same direct-resource-first ordering as other
     /// aggregates.
-    fn take_values(&mut self) -> Vec<Value> {
+    pub(crate) fn take_values(&mut self) -> Vec<Value> {
         self.index.clear();
         self.live = 0;
         self.entries
@@ -2742,8 +2742,9 @@ fn display_ledger(
 
 /// Render the rows of a map-shaped value in the order given: each row as
 /// `key: value`, the whole as `{row, row}`. Text keys are enclosed in double quotes without
-/// escaping, while values use bare scalar display, not `display_element` quoting. This is
-/// deliberately a display spelling, not a document encoder.
+/// escaping, and values render as list elements do (`display_element`): typed text is quoted,
+/// while a `valor`/`json` value keeps the bare JSON-like shape. This is deliberately a display
+/// spelling, not a document encoder.
 fn render_map_rows(
     rows: &[(&MapKey, &Value)],
     interner: &Interner,
@@ -2763,7 +2764,7 @@ fn render_map_rows(
             MapKey::Tuple(parts) => display_tuple_key(parts, order.tokens),
             MapKey::Struct(..) | MapKey::Enum(..) | MapKey::Instans(..) => key.document_key(),
         };
-        let val_str = value.display_typed(interner, order, span, float_width)?;
+        let val_str = display_element(value, interner, order, span, float_width)?;
         parts.push(format!("{key_str}: {val_str}"));
     }
     Ok(format!("{{{}}}", parts.join(", ")))
@@ -4264,13 +4265,15 @@ pub fn format_template(
         &[],
         &[],
         &[],
+        &[],
         interner,
         order,
         span,
     )
 }
 
-/// Interpolate with per-argument tuple, raw-bits, and interval hints as well as numeric width.
+/// Interpolate with per-argument tuple, raw-bits, interval and dynamic hints as well as numeric
+/// width. A dynamic hint shows that argument in the `valor`/`json` display, as `print` does.
 /// Placeholder selection follows [`format_template`]. All metadata slices index `args`,
 /// not placeholder occurrences; shorter slices default to absent hints, and excess entries
 /// are ignored. Per-argument hints replace the incoming value hints, while shared field
@@ -4294,6 +4297,7 @@ pub fn format_template_shaped(
     tuples: &[Option<TupleParts>],
     bits: &[Option<radix_types::BitsWidth>],
     intervals: &[bool],
+    dynamic: &[bool],
     interner: &Interner,
     order: FieldOrder<'_>,
     span: Span,
@@ -4333,6 +4337,9 @@ pub fn format_template_shaped(
                     .with_tuple(tuple)
                     .with_bits(bits.get(arg_index).copied().flatten())
                     .with_interval(intervals.get(arg_index).copied().unwrap_or(false));
+                let order = order.with_dynamic(
+                    order.dynamic || dynamic.get(arg_index).copied().unwrap_or(false),
+                );
                 arg.display_typed(interner, order, span, width)
             })
             .transpose()?

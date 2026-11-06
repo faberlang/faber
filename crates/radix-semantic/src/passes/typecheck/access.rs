@@ -349,8 +349,8 @@ impl TypeChecker<'_> {
             }
             return self.ascii_one_type();
         }
-        // WHY: octeti[i] is one byte (`numerus<u8>`), O(1). octeti[lo‥hi] is a
-        // half-open window that stays `octeti`. Do not reuse the textus return
+        // WHY: bytes[i] is one byte (`numerus<u8>`), O(1). bytes[lo‥hi] is a
+        // half-open window that stays `octeti`. Do not reuse the text return
         // (`ascii` / substring). Bounded `octeti<N>` keeps the same live-byte
         // scalar return; spare `len..N` is not a readable index.
         if matches!(
@@ -1435,9 +1435,9 @@ impl TypeChecker<'_> {
         result
     }
 
-    /// Reject a compile-time-provable out-of-range index on an octeti literal.
+    /// Reject a compile-time-provable out-of-range index on a byte-list literal.
     ///
-    /// Requires a direct octeti literal, a decodable payload in the interner,
+    /// Requires a direct byte-list literal, a decodable payload in the interner,
     /// and literal integer endpoints recognized by `static_octeti_index_window`.
     /// Other shapes (including malformed payloads or unrepresentable positions)
     /// are silently left to other checks. A reversed or oversized recognized
@@ -1793,7 +1793,7 @@ fn applied_argument_bindings(
     (vars, shape_vars)
 }
 
-/// Exclusive `[start, end)` window for a constant octeti index, when both
+/// Exclusive `[start, end)` window for a constant bytes index, when both
 /// endpoints (or the scalar index) are integer literals.
 ///
 /// A scalar `i` is the window `[i, i+1)`. Exclusive `lo‥hi` is `[lo, hi)`.

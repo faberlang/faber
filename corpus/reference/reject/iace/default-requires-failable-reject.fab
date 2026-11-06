@@ -9,6 +9,10 @@ related = ["iace", "⊥", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:default_requires_failable"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # iace — a ⊥ default with no failable call or conversion before it

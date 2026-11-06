@@ -11,7 +11,9 @@ aliases = ["never"]
 related = ["mori", "exitus"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # numquam — Primitive never type for code paths that do not return normally.
@@ -42,3 +44,5 @@ locale = "en"
 fn fail(string message) → never {
     panic message
 }
+
++++ text stdout

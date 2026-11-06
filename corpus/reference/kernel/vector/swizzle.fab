@@ -6,7 +6,8 @@ category = "vector"
 summary = "same-width literal vector swizzle lowers for GPU text emit"
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
 
 +++ faber
 # =============================================================================
@@ -31,3 +32,5 @@ kernel vector_swizzle(f32 x) → f32 {
     let vf32[4] b ← a.swizzle("wzyx")
     return b.dot(a)
 }
+
++++ text stdout

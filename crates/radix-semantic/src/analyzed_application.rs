@@ -63,6 +63,11 @@ pub struct PackageImportIdentities {
     /// it with the matching import map; this public carrier does not prevent cross-unit reuse.
     /// An empty map means no device-bearing local import interfaces were supplied.
     pub device_interfaces: BTreeMap<String, crate::file_interface::FileInterface>,
+    /// Linked imported nominal methods, keyed by the caller's imported struct definition and
+    /// canonical method spelling. Ordinary method calls are rewritten to these synthetic
+    /// definitions before lowering; sink-into needs the same target while preserving its
+    /// operator-specific failure behavior.
+    pub method_targets: std::collections::HashMap<(radix_hir::DefId, String), radix_hir::DefId>,
 }
 
 /// Borrowed analyzed-HIR inputs for MIR lowering, including driver-owned companion facts.

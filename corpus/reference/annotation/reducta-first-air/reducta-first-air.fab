@@ -9,6 +9,10 @@ syntax = "@ radix lane \"air\"; reducta via prima ex <bounded source> sit <binde
 related = ["reducta", "nihil", "tensor"]
 locale = "la"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # reducta via prima (AIR lane) — bounded-source admission rows.

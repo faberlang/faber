@@ -9,15 +9,6 @@ syntax = "discretio <name> { <Variant> { <name> <field> } } · genus <name> { <n
 related = ["discretio", "genus", "discerne", "finge", "nihil"]
 locale = "en"
 
-+++ text stdout
-14
-(2 + (3 * 4))
--9
-6
-3
-2
-15
-
 +++ faber
 # =============================================================================
 # recursive types — a type may refer to itself in its own fields.
@@ -129,3 +120,12 @@ main {
     caput.sequens ← Nodus { valor = 14, sequens = null }
     print summa(caput)
 }
+
++++ text stdout
+14
+(2 + (3 * 4))
+-9
+6
+3
+2
+15

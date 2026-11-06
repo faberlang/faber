@@ -675,12 +675,12 @@ pub struct SsmScanPlan {
 /// the tree floor and lane-width equality, not the captured term's binders or arithmetic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributedSumPlan {
-    /// The filum declaration facts: filum metadata, term-body MIR, and coordinate binders (the
+    /// The thread declaration facts: thread metadata, term-body MIR, and coordinate binders (the
     /// module lowering's captured term body).
     pub filum: crate::MirFilumReduceOp,
     /// True flat source length `K` (the source buffer's element count).
     pub length: u64,
-    /// Workgroup lane count on `x` — equals the filum lane width `W`.
+    /// Workgroup lane count on `x` — equals the thread lane width `W`.
     pub workgroup_x: u32,
     /// Total partial-record count, one per workgroup: `ceil(length / workgroup_x)`.
     pub partials: u64,

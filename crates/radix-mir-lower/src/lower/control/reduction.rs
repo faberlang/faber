@@ -1,0 +1,900 @@
+//! Reductions: reduction expressions and axes, empty identities, folding values, and
+//! combining reduction buckets.
+
+use super::{
+    BreakableContext, DefId, FilumReduceLowering, FunctionBuilder, HirBlock, HirExpression,
+    HirExpressionLoweringVisitor, HirStatement, HirStatementKind, HirVisitor, LocalBinding, MirAggregateFields,
+    MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirError, MirFilumForm,
+    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection,
+    MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive,
+    ReductionBucket, ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index,
+    reduction_coordinate_type,
+};
+
+impl FunctionBuilder<'_> {
+    /// Lower a typed tensor/matrix reduction, choosing sequential or `filum` form.
+    ///
+    /// Absent `body` folds source elements; a body yields terms through valued
+    /// `redde`, intercepted by `stmt.rs` rather than returning from the function.
+    /// Absent `group` uses one bucket; grouping requires literal result dimensions.
+    /// Absent `identity` uses operator-specific initial/optional-result behavior.
+    /// Sequential traversal is row-major. Device lane regions build grid reductions;
+    /// ungrouped non-host-kernel `filum` sums use the declared form instead.
+    ///
+    /// # Errors
+    /// Unsupported source/rank/device placement records errors. Missing metadata,
+    /// unsupported result shapes, or failed nested lowering can return `None`.
+    /// Bindings and fold state are restored on the normal completion path only.
+    pub(in crate::lower) fn lower_reduction_expr(
+        &mut self,
+        op: radix_hir::HirReductionOp,
+        source: &HirExpression,
+        coordinates: &[(DefId, Symbol)],
+        group: Option<&HirExpression>,
+        filum: Option<&(DefId, Symbol)>,
+        binding: Option<&(DefId, Symbol)>,
+        body: Option<&HirBlock>,
+        identity: Option<&HirExpression>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        use radix_hir::HirReductionOp as Op;
+        // Device lane regions need reduction nodes; host kernels keep sequential folds.
+        // Outside grid regions, only ungrouped sums select the declared recipe.
+        if let Some(filum) = filum
+            && self.is_device_lowering()
+            && (group.is_none() || matches!(op, Op::Sum | Op::Count))
+        {
+            let form = if self.is_lane_region(expr) {
+                MirFilumForm::Grid
+            } else if self.lane_region.is_some() {
+                MirFilumForm::Nested
+            } else {
+                MirFilumForm::Declared
+            };
+            if form != MirFilumForm::Declared {
+                return self.lower_filum_reduce_expr(
+                    &FilumReduceLowering {
+                        op,
+                        form,
+                        source,
+                        group,
+                        coordinates,
+                        filum: Some(filum),
+                        binding,
+                        body,
+                        identity,
+                    },
+                    expr,
+                );
+            }
+        }
+        if self.is_device_lowering() && filum.is_some() && group.is_some() {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "grouped grid reduction must be the top-level lane region",
+            ));
+            return None;
+        }
+        if op == Op::Sum && group.is_none() {
+            // Reference execution keeps host reduction terms in an exact accumulator rather than
+            // lowering this language reduction to an ordinary rounded add loop. A flat nested form
+            // carries no authored lane binder or coordinate binders.
+            let form = if self.is_host_kernel_lowering() {
+                MirFilumForm::Nested
+            } else {
+                MirFilumForm::Declared
+            };
+            return self.lower_filum_reduce_expr(
+                &FilumReduceLowering {
+                    op,
+                    form,
+                    source,
+                    group: None,
+                    coordinates,
+                    filum,
+                    binding,
+                    body,
+                    identity: None,
+                },
+                expr,
+            );
+        }
+        let source_ty = self.types.peel_access_marker(source.ty?).1;
+        let (element, shape, matrix) = match self.normalized_type(source_ty) {
+            Type::Tensor(element, shape) => (*element, *shape, false),
+            Type::Matrix(element, shape) => (*element, *shape, true),
+            _ => {
+                self.errors.push(MirError::unsupported(
+                    source.span,
+                    "reduction source before tensor or matrix MIR lowering",
+                ));
+                return None;
+            }
+        };
+        let dimensions = i64s_from_literal_index(shape, self.types);
+        let rank = match self.types.get_index(shape) {
+            radix_types::IndexExpr::Tuple(dims) => dims.len(),
+            radix_types::IndexExpr::Literal(_)
+            | radix_types::IndexExpr::Param(_)
+            | radix_types::IndexExpr::Runtime(_)
+            | radix_types::IndexExpr::Affine { .. }
+            | radix_types::IndexExpr::Divide { .. } => 1,
+            _ => {
+                self.errors
+                    .push(MirError::unsupported(expr.span, "reducta_source_rank_unknown"));
+                return None;
+            }
+        };
+        if group.is_none() && body.is_none() {
+            let collection = match op {
+                Op::Max => Some(MirCollectionOp::TensorMax),
+                Op::Min => Some(MirCollectionOp::TensorMin),
+                _ => None,
+            };
+            if let Some(collection) = collection {
+                let mut args = vec![self.lower_expr_value(source)?];
+                if let Some(identity) = identity {
+                    args.push(self.lower_expr_value(identity)?);
+                }
+                return Some(self.runtime_call_value(
+                    MirIntrinsic::Collection(collection),
+                    args,
+                    MirType::semantic(expr.ty?),
+                    expr.span,
+                ));
+            }
+        }
+        let result_ty = MirType::semantic(expr.ty?);
+        let term = if let Some(body) = body {
+            struct TermType(Option<TypeId>);
+            impl HirVisitor for TermType {
+                fn visit_stmt(&mut self, stmt: &HirStatement) {
+                    if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+                        self.0 = value.ty;
+                    }
+                    radix_hir::visit::walk_stmt(self, stmt);
+                }
+            }
+            let mut term = TermType(None);
+            term.visit_block(body);
+            term.0?
+        } else {
+            element
+        };
+        let term_ty = MirType::semantic(term);
+        // Count/arg-extrema need the checked result width, not a default counter width.
+        let mut payload = expr.ty?;
+        loop {
+            payload = match self.types.get(payload) {
+                Type::Option(inner) | Type::Tensor(inner, _) => *inner,
+                Type::Tuple(elements) if !elements.is_empty() => elements[0],
+                _ => break,
+            };
+        }
+        let result_integer = matches!(op, Op::Count | Op::ArgMax | Op::ArgMin).then_some(payload);
+        let integer = MirType::semantic(
+            result_integer
+                .or_else(|| {
+                    coordinates
+                        .iter()
+                        .find_map(|(id, _)| reduction_coordinate_type(body, group, *id))
+                })
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+        );
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let accumulator_ty = match op {
+            Op::Sum | Op::Product if group.is_some() => match self.normalized_type(expr.ty?) {
+                Type::Tensor(element, _) => MirType::semantic(*element),
+                _ => return None,
+            },
+            Op::Sum | Op::Product => result_ty,
+            Op::Count => integer,
+            Op::All | Op::Any => boolean,
+            Op::First => MirType::semantic(element),
+            _ => term_ty,
+        };
+        let source_value = self.lower_expr_value(source)?;
+        let source_place = self.materialize_operand_place(source_value, MirType::semantic(source_ty), expr.span);
+        let identity = match identity {
+            Some(identity) => Some(self.lower_expr_value(identity)?),
+            None => None,
+        };
+        let group_dims: Vec<usize> = if group.is_some() {
+            let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
+                return None;
+            };
+            i64s_from_literal_index(*shape, self.types)?
+                .into_iter()
+                .map(|dim| usize::try_from(dim).ok())
+                .collect::<Option<_>>()?
+        } else {
+            Vec::new()
+        };
+        let bucket_count = if group.is_some() {
+            group_dims.iter().product()
+        } else {
+            1
+        };
+        let zero = match self.types.get(accumulator_ty.semantic_id()) {
+            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
+            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
+            _ => MirConstant::Int(0),
+        };
+        let initial = match op {
+            Op::Product => match zero {
+                MirConstant::Float(_) => MirConstant::Float(1.0),
+                _ => MirConstant::Int(1),
+            },
+            Op::All => MirConstant::Bool(true),
+            _ => zero.clone(),
+        };
+        let mut buckets = Vec::with_capacity(bucket_count);
+        for _ in 0..bucket_count {
+            let accumulator = self.push_temp(accumulator_ty, expr.span);
+            self.assign(
+                MirPlace::temp(accumulator),
+                MirOperand::Constant(initial.clone()),
+                accumulator_ty,
+                expr.span,
+            );
+            let score = self.push_temp(term_ty, expr.span);
+            let score_zero = match self.types.get(term) {
+                Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
+                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+                    MirConstant::Float(0.0)
+                }
+                _ => MirConstant::Int(0),
+            };
+            self.assign(MirPlace::temp(score), MirOperand::Constant(score_zero), term_ty, expr.span);
+            let seen = self.push_temp(boolean, expr.span);
+            self.assign(
+                MirPlace::temp(seen),
+                MirOperand::Constant(MirConstant::Bool(false)),
+                boolean,
+                expr.span,
+            );
+            let mut winner = Vec::new();
+            if matches!(op, Op::ArgMax | Op::ArgMin) {
+                for _ in 0..rank {
+                    let temp = self.push_temp(integer, expr.span);
+                    self.assign(
+                        MirPlace::temp(temp),
+                        MirOperand::Constant(MirConstant::Int(0)),
+                        integer,
+                        expr.span,
+                    );
+                    winner.push(temp);
+                }
+            }
+            buckets.push(ReductionBucket { accumulator, score, seen, coordinates: winner });
+        }
+        let error_tensor = if group.is_some() {
+            Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+        } else {
+            None
+        };
+        let mut coordinate_locals = Vec::new();
+        let saved_bindings = self.bindings.clone();
+        for axis in 0..rank {
+            let local = self.next_local_id();
+            self.locals.push(MirLocalDecl {
+                id: local,
+                name: coordinates.get(axis).map(|(_, name)| *name),
+                ty: integer,
+                mutable: true,
+                span: expr.span,
+            });
+            if let Some((id, _)) = coordinates.get(axis) {
+                self.bindings
+                    .insert(*id, LocalBinding { local, ty: integer });
+            }
+            coordinate_locals.push(local);
+        }
+        let element_local = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: element_local,
+            name: binding.map(|(_, name)| *name),
+            ty: MirType::semantic(element),
+            mutable: true,
+            span: expr.span,
+        });
+        if let Some((id, _)) = binding {
+            self.bindings
+                .insert(*id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
+        }
+        let bounds = self.tensor_axis_bounds(&source_place, dimensions.as_deref(), rank, expr.span)?;
+        let fold = ReductionFoldContext {
+            op,
+            term_ty,
+            accumulator_ty,
+            buckets: buckets.clone(),
+            coordinates: coordinate_locals.clone(),
+            coordinate_ty: integer,
+            group: group.cloned(),
+            group_dims: group_dims.clone(),
+            error_tensor,
+            element: Some(element_local),
+        };
+        let previous = self.reduction_fold.replace(fold);
+        let after = self.fresh_block(expr.span);
+        self.lower_reduction_axis(
+            &source_place,
+            &bounds,
+            &coordinate_locals,
+            element_local,
+            element,
+            matrix,
+            dimensions.as_deref(),
+            body,
+            0,
+            after,
+            expr.span,
+        )?;
+        self.switch_to(after);
+        self.reduction_fold = previous;
+        self.bindings = saved_bindings;
+        if group.is_some() {
+            if matches!(op, Op::Max | Op::Min) {
+                for bucket in &buckets {
+                    self.reduction_empty_identity(bucket, identity.clone()?, accumulator_ty, expr.span);
+                }
+            }
+            return self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span);
+        }
+        let bucket = &buckets[0];
+        let result = if matches!(op, Op::ArgMax | Op::ArgMin) {
+            if rank == 1 {
+                MirOperand::Temp(bucket.coordinates[0])
+            } else {
+                let inner = match self.types.get(result_ty.semantic_id()) {
+                    Type::Option(inner) => *inner,
+                    _ => result_ty.semantic_id(),
+                };
+                self.construct_temp(
+                    MirAggregateKind::Tuple,
+                    MirAggregateFields::Ordered(
+                        bucket
+                            .coordinates
+                            .iter()
+                            .map(|t| MirAggregateItem::Operand(MirOperand::Temp(*t)))
+                            .collect(),
+                    ),
+                    MirType::semantic(inner),
+                    expr.span,
+                )
+            }
+        } else {
+            MirOperand::Temp(bucket.accumulator)
+        };
+        if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::First) {
+            if op != Op::First
+                && identity.is_none()
+                && dimensions
+                    .as_ref()
+                    .is_some_and(|d| !d.is_empty() && d.iter().all(|n| *n > 0))
+            {
+                return Some(result);
+            }
+            let destination = self.push_temp(result_ty, expr.span);
+            let nonempty = self.fresh_block(expr.span);
+            let empty = self.fresh_block(expr.span);
+            let join = self.fresh_block(expr.span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(bucket.seen),
+                    then_block: nonempty,
+                    else_block: empty,
+                },
+                expr.span,
+            );
+            self.switch_to(nonempty);
+            let result = if matches!(self.types.get(result_ty.semantic_id()), Type::Option(_)) {
+                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(result)), result_ty, expr.span)
+            } else {
+                result
+            };
+            self.assign(MirPlace::temp(destination), result, result_ty, expr.span);
+            self.terminate_current(MirTerminatorKind::Goto(join), expr.span);
+            self.switch_to(empty);
+            let empty_result = identity.unwrap_or(MirOperand::Constant(MirConstant::Nil));
+            self.assign(MirPlace::temp(destination), empty_result, result_ty, expr.span);
+            self.terminate_current(MirTerminatorKind::Goto(join), expr.span);
+            self.switch_to(join);
+            return Some(MirOperand::Temp(destination));
+        }
+        Some(result)
+    }
+
+    /// Materialize bucket accumulators in row-major order with `TensorFromFlat`.
+    /// `dims` describes `result_ty`; missing element/dimension list types are errors.
+    pub(super) fn reduction_tensor(
+        &mut self,
+        buckets: &[ReductionBucket],
+        result_ty: MirType,
+        element_ty: MirType,
+        dims: &[usize],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let dimensions = dims
+            .iter()
+            .map(|dim| i64::try_from(*dim).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let flat_ty =
+            MirType::semantic(self.require_array(element_ty.semantic_id(), span, "reduction tensor element list")?);
+        let integer = self.types.primitive(Primitive::Numerus);
+        let dimensions_ty = MirType::semantic(self.require_array(integer, span, "reduction tensor dimension list")?);
+        let flat = self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(
+                buckets
+                    .iter()
+                    .map(|b| MirAggregateItem::Operand(MirOperand::Temp(b.accumulator)))
+                    .collect(),
+            ),
+            flat_ty,
+            span,
+        );
+        let dimensions = self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(
+                dimensions
+                    .into_iter()
+                    .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(dim))))
+                    .collect(),
+            ),
+            dimensions_ty,
+            span,
+        );
+        let seed = self.construct_temp(
+            MirAggregateKind::Tensor,
+            MirAggregateFields::Ordered(Vec::new()),
+            result_ty,
+            span,
+        );
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![seed, flat, dimensions],
+            result_ty,
+            span,
+        ))
+    }
+
+    /// Replace an unseen bucket's accumulator with the already-evaluated identity.
+    /// The `seen` guard preserves a real extremum even when it equals the initial zero.
+    pub(super) fn reduction_empty_identity(
+        &mut self,
+        bucket: &ReductionBucket,
+        identity: MirOperand,
+        ty: MirType,
+        span: Span,
+    ) {
+        let empty = self.fresh_block(span);
+        let join = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: MirOperand::Temp(bucket.seen), then_block: join, else_block: empty },
+            span,
+        );
+        self.switch_to(empty);
+        self.assign(MirPlace::temp(bucket.accumulator), identity, ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(join), span);
+        self.switch_to(join);
+    }
+
+    /// Build one row-major loop axis, ending at `continuation` when exhausted.
+    /// Requires matching nonzero-rank bounds/coordinate slices and an active fold.
+    /// The innermost axis reads an element, runs/folds its term, and owns break/continue.
+    /// Matrices require two literal dimensions fitting `u8`; tensor reads unwrap only
+    /// after loop bounds establish valid coordinates. Missing facts return `None`.
+    pub(super) fn lower_reduction_axis(
+        &mut self,
+        source: &MirPlace,
+        bounds: &[MirOperand],
+        coordinates: &[MirLocalId],
+        element_local: MirLocalId,
+        element: TypeId,
+        matrix: bool,
+        dimensions: Option<&[i64]>,
+        body: Option<&HirBlock>,
+        axis: usize,
+        continuation: MirBlockId,
+        span: Span,
+    ) -> Option<()> {
+        if axis >= coordinates.len() {
+            self.errors
+                .push(MirError::unsupported(span, "reducta_rank_zero_not_lowered"));
+            return None;
+        }
+        let coordinate = coordinates[axis];
+        let integer = self.locals.iter().find(|local| local.id == coordinate)?.ty;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        self.assign(
+            MirPlace::local(coordinate),
+            MirOperand::Constant(MirConstant::Int(0)),
+            integer,
+            span,
+        );
+        let condition_block = self.fresh_block(span);
+        let body_block = self.fresh_block(span);
+        let increment = self.fresh_block(span);
+        let after = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(condition_block), span);
+        self.switch_to(condition_block);
+        let condition = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(coordinate)),
+            bounds[axis].clone(),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: body_block, else_block: after },
+            span,
+        );
+        self.switch_to(body_block);
+        if axis + 1 < coordinates.len() {
+            self.lower_reduction_axis(
+                source,
+                bounds,
+                coordinates,
+                element_local,
+                element,
+                matrix,
+                dimensions,
+                body,
+                axis + 1,
+                increment,
+                span,
+            )?;
+        } else {
+            let element_ty = MirType::semantic(element);
+            if matrix {
+                let dimensions = dimensions?;
+                let columns = u8::try_from(dimensions[1]).ok()?;
+                let rows = u8::try_from(dimensions[0]).ok()?;
+                let offset = self.binary_temp(
+                    MirBinOp::Mul,
+                    MirOperand::Place(MirPlace::local(coordinates[0])),
+                    MirOperand::Constant(MirConstant::Int(i64::from(columns))),
+                    integer,
+                    span,
+                );
+                let offset = self.binary_temp(
+                    MirBinOp::Add,
+                    offset,
+                    MirOperand::Place(MirPlace::local(coordinates[1])),
+                    integer,
+                    span,
+                );
+                let ready = self.fresh_block(span);
+                let cases = (0..u16::from(rows) * u16::from(columns))
+                    .map(|offset| MirSwitchCase {
+                        value: MirConstant::Int(i64::from(offset)),
+                        target: self.fresh_block(span),
+                    })
+                    .collect::<Vec<_>>();
+                let blocks = cases.iter().map(|c| c.target).collect::<Vec<_>>();
+                self.terminate_current(MirTerminatorKind::Switch { value: offset, cases, default: increment }, span);
+                for (offset, block) in blocks.into_iter().enumerate() {
+                    self.switch_to(block);
+                    let mut cell = source.clone();
+                    cell.projections.push(MirProjection::MatrixCell {
+                        row: u8::try_from(offset / usize::from(columns)).ok()?,
+                        column: u8::try_from(offset % usize::from(columns)).ok()?,
+                    });
+                    self.assign(MirPlace::local(element_local), MirOperand::Place(cell), element_ty, span);
+                    self.terminate_current(MirTerminatorKind::Goto(ready), span);
+                }
+                self.switch_to(ready);
+            } else {
+                let indices = self.reduction_indices(
+                    coordinates
+                        .iter()
+                        .map(|c| MirOperand::Place(MirPlace::local(*c)))
+                        .collect(),
+                    integer.semantic_id(),
+                    span,
+                )?;
+                let option_ty = MirType::semantic(self.types.find_equal(&Type::Option(element))?);
+                let value = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                    vec![MirOperand::Place(source.clone()), indices],
+                    option_ty,
+                    span,
+                );
+                let value = self.assign_temp(
+                    MirValueKind::Option(MirOptionOp::Unwrap { value, mode: MirOptionUnwrapMode::Assume }),
+                    element_ty,
+                    span,
+                );
+                self.assign(MirPlace::local(element_local), value, element_ty, span);
+            }
+            self.breakables.push(BreakableContext {
+                perge_target: Some(increment),
+                rumpe_target: after,
+                rumpe_used: false,
+                resource_depth: self.resource_scopes.len(),
+            });
+            if let Some(body) = body {
+                self.visit_block(body);
+            } else {
+                self.fold_reduction_value(MirOperand::Place(MirPlace::local(element_local)), span);
+            }
+            self.breakables.pop();
+            self.terminate_open_current(MirTerminatorKind::Goto(increment), span);
+        }
+        self.switch_to(increment);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(coordinate)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            integer,
+            span,
+        );
+        self.assign(MirPlace::local(coordinate), next, integer, span);
+        self.terminate_current(MirTerminatorKind::Goto(condition_block), span);
+        self.switch_to(after);
+        self.terminate_current(MirTerminatorKind::Goto(continuation), span);
+        Some(())
+    }
+
+    /// Find the existing list type for `element` in this builder's arena.
+    /// This does not intern a type: analysis must already have supplied the row.
+    ///
+    /// # Errors
+    /// Returns `None` and appends `MirError::missing_type` at `span`, using `what`
+    /// to identify the missing lowering fact instead of silently dropping the caller.
+    pub fn require_array(&mut self, element: TypeId, span: Span, what: &str) -> Option<TypeId> {
+        let found = self.types.find_array(element);
+        if found.is_none() {
+            self.errors.push(MirError::missing_type(span, what));
+        }
+        found
+    }
+
+    /// Construct an ordered index list using the existing list-of-`integer` type.
+    pub(super) fn reduction_indices(
+        &mut self,
+        indices: Vec<MirOperand>,
+        integer: TypeId,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let ty = MirType::semantic(self.require_array(integer, span, "reduction index list")?);
+        Some(self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(indices.into_iter().map(MirAggregateItem::Operand).collect()),
+            ty,
+            span,
+        ))
+    }
+
+    /// Fold a yielded term into the active reduction; no active fold is a no-op.
+    /// Grouped keys are evaluated here and select exactly one row-major bucket.
+    /// Invalid keys use a tensor write to preserve runtime failure, then seal the path.
+    /// Does not emit the iteration continuation; `stmt.rs` supplies that edge.
+    /// Failures accumulate or return early without rolling back emitted key probes.
+    pub(in crate::lower) fn fold_reduction_value(&mut self, value: MirOperand, span: Span) {
+        let Some(fold) = self.reduction_fold.clone() else {
+            return;
+        };
+        if let Some(group) = &fold.group {
+            // Compare keys per axis: flattening unchecked keys could alias a valid bucket.
+            let mut keys = Vec::new();
+            for key_expr in radix_hir::reduction_group_keys(group) {
+                let Some(key) = self.lower_expr_value(key_expr) else {
+                    return;
+                };
+                keys.push(key);
+            }
+            let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+            let join = self.fresh_block(span);
+            for (index, bucket) in fold.buckets.iter().enumerate() {
+                let selected = self.fresh_block(span);
+                let next = self.fresh_block(span);
+                let mut remainder = index;
+                let mut coordinates = vec![0usize; keys.len()];
+                for (axis, key_dim) in fold.group_dims.iter().enumerate().take(keys.len()).rev() {
+                    coordinates[axis] = remainder % (*key_dim).max(1);
+                    remainder /= (*key_dim).max(1);
+                }
+                let mut condition: Option<MirOperand> = None;
+                for (key, coordinate) in keys.iter().zip(coordinates) {
+                    let Ok(coordinate) = i64::try_from(coordinate) else {
+                        self.errors
+                            .push(MirError::unsupported(span, "reduction coordinate exceeds integer range"));
+                        return;
+                    };
+                    let matches = self.binary_temp(
+                        MirBinOp::Eq,
+                        key.clone(),
+                        MirOperand::Constant(MirConstant::Int(coordinate)),
+                        boolean,
+                        span,
+                    );
+                    condition = Some(match condition {
+                        Some(previous) => self.binary_temp(MirBinOp::And, previous, matches, boolean, span),
+                        None => matches,
+                    });
+                }
+                let Some(condition) = condition else {
+                    return;
+                };
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition, then_block: selected, else_block: next },
+                    span,
+                );
+                self.switch_to(selected);
+                self.combine_reduction_bucket(&fold, bucket, value.clone(), span);
+                self.terminate_open_current(MirTerminatorKind::Goto(join), span);
+                self.switch_to(next);
+            }
+            let Some(key_ty) = radix_hir::reduction_group_keys(group)
+                .first()
+                .and_then(|key| key.ty)
+            else {
+                return;
+            };
+            if let (Some(tensor), Some(indices)) =
+                (fold.error_tensor.clone(), self.reduction_indices(keys, key_ty, span))
+            {
+                self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                    vec![tensor, indices, MirOperand::Constant(MirConstant::Int(0))],
+                    MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+                    span,
+                );
+            }
+            self.terminate_open_current(MirTerminatorKind::Unreachable, span);
+            self.switch_to(join);
+        } else if let Some(bucket) = fold.buckets.first() {
+            self.combine_reduction_bucket(&fold, bucket, value, span);
+        }
+    }
+
+    /// Update one bucket using the fold's term, accumulator, and coordinate types.
+    ///
+    /// Caller supplies an open frontier, a term operand of `fold.term_ty`, and a
+    /// bucket whose storage belongs to this fold and function. Extrema retain the
+    /// first tie and replace a NaN score with a numeric score. `First` stores the
+    /// source element at the first true predicate, while `Count` increments for
+    /// true terms. Logical folds do not skip term evaluation. The caller owns
+    /// iteration continuation; this helper may add internal branch joins. It does
+    /// not validate types or return a status; construction errors stay on the builder.
+    pub(in crate::lower) fn combine_reduction_bucket(
+        &mut self,
+        fold: &ReductionFoldContext,
+        bucket: &ReductionBucket,
+        value: MirOperand,
+        span: Span,
+    ) {
+        use radix_hir::HirReductionOp as Op;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        if matches!(fold.op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin) {
+            let absent = self.binary_temp(
+                MirBinOp::Eq,
+                MirOperand::Temp(bucket.seen),
+                MirOperand::Constant(MirConstant::Bool(false)),
+                boolean,
+                span,
+            );
+            let comparison = if matches!(fold.op, Op::Max | Op::ArgMax) {
+                MirBinOp::Gt
+            } else {
+                MirBinOp::Lt
+            };
+            let better = self.binary_temp(comparison, value.clone(), MirOperand::Temp(bucket.score), boolean, span);
+            let score_nan = self.binary_temp(
+                MirBinOp::NotEq,
+                MirOperand::Temp(bucket.score),
+                MirOperand::Temp(bucket.score),
+                boolean,
+                span,
+            );
+            let value_number = self.binary_temp(MirBinOp::Eq, value.clone(), value.clone(), boolean, span);
+            let replaces_nan = self.binary_temp(MirBinOp::And, score_nan, value_number, boolean, span);
+            let better = self.binary_temp(MirBinOp::Or, better, replaces_nan, boolean, span);
+            let take = self.binary_temp(MirBinOp::Or, absent, better, boolean, span);
+            let selected = self.fresh_block(span);
+            let join = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: take, then_block: selected, else_block: join },
+                span,
+            );
+            self.switch_to(selected);
+            self.assign(MirPlace::temp(bucket.score), value.clone(), fold.term_ty, span);
+            self.assign(MirPlace::temp(bucket.accumulator), value, fold.accumulator_ty, span);
+            for (winner, coordinate) in bucket.coordinates.iter().zip(&fold.coordinates) {
+                let integer = fold.coordinate_ty;
+                self.assign(
+                    MirPlace::temp(*winner),
+                    MirOperand::Place(MirPlace::local(*coordinate)),
+                    integer,
+                    span,
+                );
+            }
+            self.assign(
+                MirPlace::temp(bucket.seen),
+                MirOperand::Constant(MirConstant::Bool(true)),
+                boolean,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(join);
+            return;
+        }
+        if fold.op == Op::First {
+            let unseen = self.binary_temp(
+                MirBinOp::Eq,
+                MirOperand::Temp(bucket.seen),
+                MirOperand::Constant(MirConstant::Bool(false)),
+                boolean,
+                span,
+            );
+            let take = self.binary_temp(MirBinOp::And, value, unseen, boolean, span);
+            let selected = self.fresh_block(span);
+            let join = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: take, then_block: selected, else_block: join },
+                span,
+            );
+            self.switch_to(selected);
+            if let Some(element) = fold.element {
+                self.assign(
+                    MirPlace::temp(bucket.accumulator),
+                    MirOperand::Place(MirPlace::local(element)),
+                    fold.accumulator_ty,
+                    span,
+                );
+            }
+            self.assign(
+                MirPlace::temp(bucket.seen),
+                MirOperand::Constant(MirConstant::Bool(true)),
+                boolean,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(join);
+            return;
+        }
+        if fold.op == Op::Count {
+            let selected = self.fresh_block(span);
+            let join = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: value, then_block: selected, else_block: join },
+                span,
+            );
+            self.switch_to(selected);
+            let next = self.new_value(
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Temp(bucket.accumulator),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                fold.accumulator_ty,
+                span,
+            );
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::Assign { place: MirPlace::temp(bucket.accumulator), value: next },
+                span,
+            });
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(join);
+            return;
+        }
+        let op = match fold.op {
+            Op::Sum => MirBinOp::Add,
+            Op::Product => MirBinOp::Mul,
+            Op::All => MirBinOp::And,
+            Op::Any => MirBinOp::Or,
+            _ => return,
+        };
+        let next = self.new_value(
+            MirValueKind::Binary { op, lhs: MirOperand::Temp(bucket.accumulator), rhs: value },
+            fold.accumulator_ty,
+            span,
+        );
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::Assign { place: MirPlace::temp(bucket.accumulator), value: next },
+            span,
+        });
+    }
+}

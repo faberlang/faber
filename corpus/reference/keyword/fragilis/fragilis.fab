@@ -9,7 +9,9 @@ summary = "Rejected by faber test because flaky retries are not executed."
 syntax = "fragilis <number>"
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # fragilis — Rejected flaky test modifier
@@ -41,3 +43,5 @@ locale = "en"
 test "fragilis is rejected" flaky 1 {
     assert true
 }
+
++++ text stdout

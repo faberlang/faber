@@ -9,6 +9,10 @@ syntax = "xs ↦ tensor<T, [N]> [⊥ fill]"
 related = ["lista", "tensor", "itera", "ex"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # lista-tensor-padded — Route C padded-snapshot conversio (AEU-5).

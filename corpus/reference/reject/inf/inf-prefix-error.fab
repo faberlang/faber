@@ -10,6 +10,9 @@ related = ["inf", "numerus"]
 locale = "en"
 diagnostics = ["SEM002:unknown_type"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # inf — no prefixed sugar

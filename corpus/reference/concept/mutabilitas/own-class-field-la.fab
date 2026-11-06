@@ -8,9 +8,6 @@ syntax = "sit Holder f ← own d"
 related = ["own", "genus"]
 locale = "la"
 
-+++ text stdout
-2.0
-
 +++ faber
 # =============================================================================
 # mutabilitas — own bind of a class value (MU-3)
@@ -25,3 +22,6 @@ incipit {
     sit Holder f ← penes d
     nota f.x
 }
+
++++ text stdout
+2.0

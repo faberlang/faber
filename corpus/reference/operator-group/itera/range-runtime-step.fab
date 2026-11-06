@@ -9,10 +9,6 @@ syntax = "for range <start>…<end> step <step> let <item> { <body> }"
 related = ["intervallum-gradus", "numerus-overflow", "itera"]
 locale = "en"
 
-+++ text stdout
-8
-start
-
 +++ faber
 # =============================================================================
 # itera — range bounds are exact; the step contract lives at run time.
@@ -62,3 +58,7 @@ main {
         print i
     }
 }
+
++++ text stdout
+8
+start

@@ -10,6 +10,10 @@ related = ["tensor", "⊙", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:glyph_hadamard_shapes_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

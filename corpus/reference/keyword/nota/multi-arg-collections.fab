@@ -9,12 +9,6 @@ syntax = "print 1, [2]"
 related = ["nota", "scribe"]
 locale = "en"
 
-+++ text stdout
-1 [2]
-[1] [2]
-2 [1]
-1 [2] 3.5
-
 +++ faber
 # =============================================================================
 # nota — Multi-argument output with inline collection literals.
@@ -36,3 +30,9 @@ main {
     print 2, [1]
     print 1, [2], 3.5
 }
+
++++ text stdout
+1 [2]
+[1] [2]
+2 [1]
+1 [2] 3.5

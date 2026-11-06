@@ -2,7 +2,7 @@
 //!
 //! The ≅/≈ equality tiers mirror the ordering gate: decimal values
 //! compare exactly, decimal/integer pairs use the same scaled join,
-//! and decimal/fractus is accepted (d11-6 ruling 22).
+//! and decimal/float is accepted (d11-6 ruling 22).
 
 use crate::test_support;
 

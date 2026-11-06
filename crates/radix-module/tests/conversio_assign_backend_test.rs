@@ -118,7 +118,7 @@ fn call_occurrences(code: &str, def_prefix: &str, name: &str) -> usize {
     count_occurrences(code, &format!("{name}()")) - count_occurrences(code, &format!("{def_prefix}{name}()"))
 }
 
-// ── R1 (textus → numerus) scalar assignment on each backend ────────────────
+// ── R1 (text → number) scalar assignment on each backend ────────────────
 
 #[cfg(feature = "hir-rust")]
 #[test]

@@ -10,10 +10,6 @@ aliases = ["implements"]
 related = ["implet", "implendum", "generic"]
 locale = "en"
 
-+++ text stdout
-heavier box: 5
-heavier chest: 9
-
 +++ faber
 # =============================================================================
 # implet on a type parameter — bound a generic by a contract (D1.1, D1.2)
@@ -65,3 +61,7 @@ main {
     print "heavier box: §"(heavyBox.weight)
     print "heavier chest: §"(heavyChest.load)
 }
+
++++ text stdout
+heavier box: 5
+heavier chest: 9

@@ -9,12 +9,6 @@ syntax = "list<T, size N> ↦ tf32[N]"
 related = ["↦", "lista", "tensor"]
 locale = "en"
 
-+++ text stdout
-[8]
-36.0
-1.0
-8.0
-
 +++ faber
 # =============================================================================
 # ↦ — bounded numeric lista<T, magnitudo N> converts to a shaped tensor
@@ -54,3 +48,9 @@ main {
     print line[0]
     print line[7]
 }
+
++++ text stdout
+[8]
+36.0
+1.0
+8.0

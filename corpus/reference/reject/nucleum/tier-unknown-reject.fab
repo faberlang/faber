@@ -9,6 +9,10 @@ related = ["nucleum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE018:unknown_nucleum_tier"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nucleum — A word after @ kernel that is no tier is refused by name.

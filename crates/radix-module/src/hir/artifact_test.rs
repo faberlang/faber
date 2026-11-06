@@ -609,7 +609,7 @@ fn comptime_class_constant_survives_the_fhir_round_trip() {
 
 #[test]
 fn insere_local_static_loads() {
-    // `insere-local.fab` carries a module-level `const string SUMMA = comptime
+    // `insere-local.fab` carries a module-level `const string Sum = comptime
     // { return embed "nuntius.txt" }`. The authored body survives folding in
     // `HirStatic::authored` and holds HirIds (the `embed` site) that the loader
     // must keep resolvable; this pins the dangling `HirId` case.
@@ -766,6 +766,28 @@ fn octeti_zero_argument_type_form_survives_the_fhir_round_trip() {
     let artifact = from_analyzed(&original, "octeti", "octeti.fab");
     let bytes = postcard::to_allocvec(&artifact).expect("serialize octeti artifact");
     load_fhir(&bytes).expect("octeti artifact must load");
+}
+
+#[test]
+fn tensor_shape_witness_normalization_round_trips_record_alias() {
+    use crate::codegen::Target;
+    use crate::driver::{Config, Session, analyze_source};
+    use crate::hir::serialize::from_analyzed;
+
+    let source = concat!(
+        "type Weights = record<w: tensor<f32, [4, 2]>>\n",
+        "type Model = record<encoder: Weights, head: record<w: tensor<f64, [2, 4]>>>\n",
+    );
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirRust),
+    );
+    let original = analyze_source(&session, "tensor-alias.fab", source, AnalyzeRequest::default())
+        .expect("tensor record alias analyzes");
+    let artifact = from_analyzed(&original, "tensor-alias", "tensor-alias.fab");
+    let bytes = postcard::to_allocvec(&artifact).expect("serialize tensor alias artifact");
+    load_fhir(&bytes).expect("normalized tensor alias artifact must load");
 }
 
 #[test]

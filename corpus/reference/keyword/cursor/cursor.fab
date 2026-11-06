@@ -10,9 +10,6 @@ syntax = "@ cursor"
 related = ["fiunt", "fient", "cede"]
 locale = "en"
 
-+++ text stdout
-[1, 2]
-
 +++ faber
 # =============================================================================
 # cursor — Compatibility annotation for stream/generator posture.
@@ -53,3 +50,6 @@ fn stream() → int {
 main {
     print stream()
 }
+
++++ text stdout
+[1, 2]

@@ -233,6 +233,7 @@ fn row_loops_count_one_each() {
             coordinates: Vec::new(),
             binding: DefId(1),
             binding_name: Symbol(1),
+            binding_ty: None,
             iter: boxed(HirExpressionKind::Literal(HirLiteral::Nil)),
             body: body_block.clone(),
             mutable: false,

@@ -9,17 +9,6 @@ syntax = "<regex>.split(<textus>)"
 related = ["regex", "↦", "find", "find_all"]
 locale = "en"
 
-+++ text stdout
-["", "a", ""]
-["a", "", "b"]
-["a", "b"]
-["", "a", "b", ""]
-["", "b", "c", ""]
-["", "a", "b", "c", ""]
-["abc"]
-[""]
-["😀", "a"]
-
 +++ faber
 # =============================================================================
 # split — the pieces between regex matches, in one pass
@@ -85,3 +74,14 @@ main {
     # offsets are not involved: an emoji stays inside its piece
     print comma.split("😀,a")
 }
+
++++ text stdout
+["", "a", ""]
+["a", "", "b"]
+["a", "b"]
+["", "a", "b", ""]
+["", "b", "c", ""]
+["", "a", "b", "c", ""]
+["abc"]
+[""]
+["😀", "a"]

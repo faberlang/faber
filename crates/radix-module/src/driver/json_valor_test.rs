@@ -1,5 +1,5 @@
-//! JSON valor literal semantic validation and tabula-ascription tests.
-//! See docs/factory/inline-json-valor/contract.md.
+//! JSON value literal semantic validation and tabula-ascription tests.
+//! See docs/factory/inline-json-value/contract.md.
 
 use super::compile;
 use crate::codegen::Target;
@@ -7,7 +7,7 @@ use crate::diagnostics::DiagnosticArg;
 use crate::driver::ModuleCompileRequest;
 use crate::test_support::{assert_compile_fails_with_args, assert_compile_fails_with_issue, test_session_la};
 
-// ── JSON valor literal typecheck ──
+// ── JSON value literal typecheck ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -95,7 +95,7 @@ fn json_valor_literal_round_trips_through_faber_codegen() {
     assert!(out.code.contains("true"), "expected JSON true wire token, got:\n{}", out.code);
 }
 
-// ── JSON valor → tabula<K,V> ascribe ──
+// ── JSON value → tabula<K,V> ascribe ──
 
 #[cfg(feature = "hir-rust")]
 #[test]

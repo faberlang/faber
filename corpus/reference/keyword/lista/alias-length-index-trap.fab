@@ -9,9 +9,6 @@ syntax = "let list<T> xs ← ys; for range 0‥xs.length() let i { … xs[i] …
 related = ["lista", "itera", "alias-on-bind"]
 locale = "en"
 
-+++ text stdout
-1
-
 +++ faber
 # =============================================================================
 # alias-length-index-trap — a let alias is not a frozen length.
@@ -46,3 +43,6 @@ main {
     }
     print "unreached"
 }
+
++++ text stdout
+1

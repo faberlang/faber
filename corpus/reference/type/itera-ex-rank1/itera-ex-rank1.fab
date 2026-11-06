@@ -5,16 +5,9 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Value iteration over rank-1 literal-shaped tensors iterates all N lanes."
-syntax = "itera ex tensor<T, [N]> sit x { }"
+syntax = "itera ex tensor<T et [N]> sit x { }"
 related = ["tensor", "ex", "itera"]
 locale = "en"
-
-+++ text stdout
-1.0
-2.0
-3.0
-4.0
-10.0
 
 +++ faber
 # =============================================================================
@@ -52,3 +45,10 @@ main {
     }
     print total
 }
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0
+10.0

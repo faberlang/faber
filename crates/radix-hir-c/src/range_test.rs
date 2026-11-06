@@ -61,20 +61,30 @@ fn a_written_step_aborts_unless_positive() {
     );
     assert!(code.contains("const faber_i128 faber_s0 = l_s;"), "{code}");
     assert!(
-        code.contains("if (!(faber_s0 > 0)) { faber_abort(\"range step must be positive\"); }"),
+        code.contains(
+            "if (!(faber_s0 > 0)) { faber_abort_class(\"range step must be positive\", 70); }"
+        ),
         "{code}"
     );
     assert!(code.contains("faber_add(faber_r0, faber_s0)"), "{code}");
 }
 
 #[test]
-fn a_range_product_evaluates_every_bound_before_the_walk() {
-    let code = emitted("main {\n    for range 0‥2, 0‥3 let i, j {\n        print i, j\n    }\n}");
-    let heads = code.matches("for (int64_t faber_r").count();
-    assert_eq!(heads, 2, "{code}");
-    let second_bounds = code.find("faber_a1 =").expect("second axis bounds");
-    let first_head = code.find("for (int64_t faber_r0").expect("first head");
-    assert!(second_bounds < first_head, "{code}");
+fn nested_range_clause_is_named_until_nested_lowering_is_added() {
+    let source = "main {\n    for range 0‥2, range 0‥3 let i, j {\n        print i, j\n    }\n}";
+    let result = crate::test_support::compile_c("case.fab", &crate::test_support::inline(source));
+    assert!(
+        result.output.is_none(),
+        "nested clauses unexpectedly lowered"
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.issue() == Some("itera_nested_clause_unsupported") }),
+        "expected the named nested-clause refusal, got {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -109,10 +119,10 @@ fn a_type_alias_is_resolved_not_emitted() {
 #[test]
 fn a_lockstep_walk_is_one_index_over_every_source() {
     let code = emitted(
-        "main {\n    let list<string> labels ← [\"a\", \"b\"]\n    let list<int> values ← [1, 2]\n    for from labels, values at [i] let label, value {\n        print i, label, value\n    }\n}",
+        "main {\n    let list<string> labels ← [\"a\", \"b\"]\n    let list<int> values ← [1, 2]\n    for from labels and values at [i] let label and value {\n        print i, label, value\n    }\n}",
     );
     assert!(
-        code.contains("faber_abort(\"itera lockstep sources must have equal length\");"),
+        code.contains("faber_abort_class(\"itera lockstep sources must have equal length\", 70);"),
         "{code}"
     );
     assert!(

@@ -9,6 +9,10 @@ related = ["functio", "⇥", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:failable_call_requires_handler"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # failable call — the caller must answer the ⇥ channel
 #

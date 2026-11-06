@@ -234,8 +234,10 @@ impl Emitter<'_> {
                 Ok(format!("faber_dec_fmt(faber_a, {})", operand.text))
             }
             Value::List(elem) | Value::Set(elem) => self.show_list(&operand.text, elem),
+            Value::Regex => Ok(format!("faber_regex_display({})", operand.text)),
             Value::Map(..) => Err(unsupported("showing a map")),
             Value::Tensor(_) => Err(unsupported("showing a tensor")),
+            Value::Vector(element, width) => self.vector_show(operand, element, width),
             Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
             Value::Float => {
                 self.support.need(Helper::FloatText);
@@ -249,6 +251,7 @@ impl Emitter<'_> {
             Value::None => Ok(self.text_literal(&self.names.display_tokens().none)?),
             Value::Void => Err(unsupported("showing a call with no result")),
             Value::Func(_) => Err(unsupported("showing a function value")),
+            Value::Valor => Err(unsupported("showing valor as text")),
         }
     }
 }

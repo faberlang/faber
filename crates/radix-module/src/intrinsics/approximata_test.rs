@@ -1,5 +1,5 @@
-//! Tests for the `approximata` intrinsic (fractus only, absolute-compare).
-//! Proves: fractus-only registration; typecheck acceptance; emitted Rust
+//! Tests for the `approximata` intrinsic (float only, absolute-compare).
+//! Proves: float-only registration; typecheck acceptance; emitted Rust
 //! uses `.abs()` + `<=` not a method call.
 
 use super::{IntrinsicReceiver, lookup_method, lookup_method_for_type};

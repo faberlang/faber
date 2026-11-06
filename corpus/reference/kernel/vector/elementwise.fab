@@ -6,7 +6,8 @@ category = "vector"
 summary = "vector elementwise arithmetic lowers for GPU text emit"
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
 
 +++ faber
 # =============================================================================
@@ -56,3 +57,5 @@ kernel divida(f32 x) → f32 {
     let vf32[4] c ← a.divided(b)
     return c.dot(b)
 }
+
++++ text stdout

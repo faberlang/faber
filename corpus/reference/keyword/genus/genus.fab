@@ -11,16 +11,6 @@ aliases = ["class", "struct"]
 related = ["implendum", "implet"]
 locale = "en"
 
-+++ text stdout
-10
-20
-Marcus
-0
-true
-Julia
-25
-false
-
 +++ faber
 # =============================================================================
 # genus — Declares a concrete type with fields and methods
@@ -82,3 +72,13 @@ main {
     print julia.aetas
     print julia.activus
 }
+
++++ text stdout
+10
+20
+Marcus
+0
+true
+Julia
+25
+false

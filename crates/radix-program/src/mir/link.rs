@@ -1598,6 +1598,14 @@ pub(super) fn rewrite_analysis_namespace_calls(
     let data_member_targets = &data_member_targets;
     let namespaces = &namespaces;
 
+    // Sink-into is intentionally retained as its own HIR operation so lowering can make a
+    // failing write panic rather than expose the method's recoverable error. Carry the same
+    // linked method targets ordinary calls use into the analyzed package identity record.
+    if let Some(package_identities) = analysis.package_import_identities.as_mut() {
+        package_identities.method_targets =
+            method_targets.get(unit_path).cloned().unwrap_or_default();
+    }
+
     // Imported enum variants already have caller-side nominal identities. Resolve their value
     // paths before the general member walk so they use variant construction, not const linking.
     rewrite_namespace_variant_members(analysis);

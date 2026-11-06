@@ -1492,7 +1492,7 @@ incipit {
     );
 }
 
-// ── misc: quidlibet, conversio type params, verte_vel ──
+// ── misc: quidlibet, conversion type params, verte_vel ──
 
 #[cfg(feature = "hir-rust")]
 #[test]

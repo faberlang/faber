@@ -9,11 +9,6 @@ syntax = "<vector>.swizzle(<mask>)"
 related = ["vector", "gpu", "nucleum"]
 locale = "en"
 
-+++ text stdout
-[4.0, 3.0, 2.0, 1.0]
-20.0
-[1.0, 2.0, 3.0, 4.0]
-
 +++ faber
 fn permute(vf32[4] v) → vf32[4] {
     return v.swizzle("wzyx")
@@ -26,3 +21,8 @@ main {
     print permute(v).dot(v)
     print permute(permute(v))
 }
+
++++ text stdout
+[4.0, 3.0, 2.0, 1.0]
+20.0
+[1.0, 2.0, 3.0, 4.0]

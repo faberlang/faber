@@ -11,9 +11,6 @@ aliases = ["self", "this"]
 related = ["fixum", "genus"]
 locale = "en"
 
-+++ text stdout
-capsa: prima
-
 +++ faber
 # =============================================================================
 # ego — Refers to the current instance inside a method.
@@ -52,3 +49,6 @@ main {
     let Capsa capsa ← Capsa { titulus = "prima" }
     print capsa.narra()
 }
+
++++ text stdout
+capsa: prima

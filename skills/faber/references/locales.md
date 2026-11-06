@@ -121,8 +121,8 @@ Faber and Radix paths select packs at different layers.
 faber check --locale en <package-or-file>
 faber check --locale la <package-or-file>
 faber convert <file> --to la --stdout    # re-emit in the Latin surface
-faber convert <dir> --to zh-Hans         # in-place, every .fab under the dir
-faber convert <file> --to en --check     # report pending conversions only
+faber convert <dir> --to zh-Hans --write  # apply to every .fab under the dir (default only reports)
+faber convert <file> --to en --check     # report only (the default; --check is the explicit spelling)
 faber convert <file> --from en --to la --stdout   # force the source pack
 ```
 
@@ -208,7 +208,7 @@ blindly inheriting the consumer's code locale.
 
 The product source-reemission routes make the distinction explicit:
 
-- `faber format`: file frontmatter → package manifest → product default `en`;
+- `faber format`: file frontmatter → package manifest → product default `en`; report-only unless `--write` is given;
 - `faber convert`: `--from` → file frontmatter → package manifest → `en`;
 - `faber convert --to <id>`: one command-wide target pack, independent of the
   source pack selected for each file.

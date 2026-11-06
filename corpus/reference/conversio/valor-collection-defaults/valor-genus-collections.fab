@@ -9,11 +9,6 @@ syntax = "<valor-expression> ↦ <genus-type>"
 related = ["↦", "valor", "lista", "tabula", "copia"]
 locale = "en"
 
-+++ text stdout
-0
-0
-0
-
 +++ faber
 # valor ↦ genus — seed missing supported collection fields with empty handles
 #
@@ -34,3 +29,8 @@ main {
     print extracted.index.length()
     print extracted.keys.length()
 }
+
++++ text stdout
+0
+0
+0

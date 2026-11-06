@@ -10,8 +10,8 @@ syntax = "<mut Sink<T>> ⇜ <T>"
 related = ["⇇", "transfer"]
 locale = "en"
 
-+++ text stdout
-["method", "operator"]
+[case]
+args = ["sink"]
 
 +++ faber
 # =============================================================================
@@ -63,3 +63,6 @@ main args args {
     }
     print sink.items
 }
+
++++ text stdout
+["method", "operator"]

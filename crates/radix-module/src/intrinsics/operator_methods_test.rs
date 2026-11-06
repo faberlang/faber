@@ -1,5 +1,5 @@
 //! Tests for intrinsic operator method registration and codegen.
-//! Proves: numeric, fractus, bitwise, shift operators are registered;
+//! Proves: numeric, float, bitwise, shift operators are registered;
 //! imperativus methods reject fixum receivers and allow `in` parameters;
 //! codegen emits Rust glyph operations (not method calls).
 

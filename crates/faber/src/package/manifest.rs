@@ -788,6 +788,30 @@ pub fn resolve_cpu_threads(
     manifest_device_threads(&manifest.device, &layout.manifest_path)
 }
 
+/// Resolve emitted-host workers with the same explicit/manifest/default precedence as the CPU
+/// device, but without selecting a device-session route. `None` is intentionally retained for
+/// the generated program to resolve half of its cores at runtime.
+///
+/// # Errors
+/// Returns a diagnostic for product-manifest read/parse errors or an invalid manifest worker
+/// value. A CLI count wins without reading the manifest.
+pub fn resolve_emitted_host_threads(
+    cli: Option<u32>,
+    input_path: &Path,
+) -> Result<Option<std::num::NonZeroU32>, Box<Diagnostic>> {
+    if let Some(threads) = cli {
+        return Ok(std::num::NonZeroU32::new(threads));
+    }
+    let Ok(layout) = super::discover_build_layout(input_path) else {
+        return Ok(None);
+    };
+    if !layout.manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = read_manifest(&layout.manifest_path)?;
+    manifest_device_threads(&manifest.device, &layout.manifest_path)
+}
+
 /// Copy manifest host inputs into the device image's `f32` representation.
 ///
 /// Preserves names, ordering within each flat list, and empty lists/maps. The casts round

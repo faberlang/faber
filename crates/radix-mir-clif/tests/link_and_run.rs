@@ -284,8 +284,8 @@ fn function(
 /// a bool. Function 1 is the entry; `tail` appends statements to it.
 fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, TypeTable) {
     let types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
-    let fractus = MirType::semantic(types.primitive(Primitive::Fractus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let float = MirType::semantic(types.primitive(Primitive::Fractus));
     let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
     let n = MirLocalId(0);
@@ -295,22 +295,22 @@ fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, T
         vec![MirParam {
             local: n,
             name: None,
-            ty: numerus,
+            ty: number,
             mode: MirParamMode::Owned,
             span: span(),
         }],
         vec![MirLocal {
             id: n,
             name: None,
-            ty: numerus,
+            ty: number,
             mutable: false,
             span: span(),
         }],
         vec![
             temp(0, bivalens),
-            temp(1, numerus),
-            temp(2, numerus),
-            temp(3, numerus),
+            temp(1, number),
+            temp(2, number),
+            temp(3, number),
         ],
         vec![
             block(
@@ -342,7 +342,7 @@ fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, T
                     assign(
                         MirPlace::temp(MirTempId(1)),
                         1,
-                        numerus,
+                        number,
                         binary(
                             MirBinOp::Sub,
                             place_n(),
@@ -357,14 +357,14 @@ fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, T
                     assign(
                         MirPlace::temp(MirTempId(3)),
                         2,
-                        numerus,
+                        number,
                         binary(MirBinOp::Mul, place_n(), MirOperand::Temp(MirTempId(2))),
                     ),
                 ],
                 MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(3)))),
             ),
         ],
-        numerus,
+        number,
     );
     let mut statements = vec![
         statement(MirStatementKind::Call {
@@ -377,7 +377,7 @@ fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, T
         nota(MirOperand::Constant(MirConstant::Bool(true)), vacuum),
     ];
     statements.extend(tail);
-    let mut temps = vec![temp(0, numerus)];
+    let mut temps = vec![temp(0, number)];
     temps.extend(extra_temps);
     let incipit = function(
         1,
@@ -387,7 +387,7 @@ fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, T
         vec![block(0, statements, MirTerminatorKind::Return(None))],
         vacuum,
     );
-    let _ = fractus;
+    let _ = float;
     (
         MirProgram {
             functions: vec![fact, incipit],
@@ -412,23 +412,22 @@ fn build_and_run(
     )
     .expect("object emission succeeds");
 
-    // The scratch directory must be private to this process. The four tests in
-    // this binary differ by `name`, but every process that runs them on the
-    // host shares the same `temp_dir()`, so a fixed path lets a concurrent
-    // `cargo` pass in another checkout overwrite `program.o`, the archive
-    // snapshot or the linked `program` between the write and the execute.
-    let dir = std::env::temp_dir().join(format!("radix-mir-clif-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let object_path = dir.join("program.o");
+    // tempfile gives each concurrent test process a private scratch directory
+    // and removes the whole tree on success or when an assertion unwinds.
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("radix-mir-clif-{name}-"))
+        .tempdir()
+        .expect("temp dir");
+    let object_path = dir.path().join("program.o");
     std::fs::write(&object_path, &object.bytes).expect("write object");
-    let executable = dir.join("program");
+    let executable = dir.path().join("program");
 
     // Link a snapshot of the runtime archive, never the shared
     // `<target>/<profile>/libfaber_rt_clif.a` itself. Any concurrent `cargo`
     // pass in this target directory can replace or momentarily remove that
     // archive between `build_archive()` returning and `cc` opening it, which
     // fails the link; a private copy cannot be pulled out from under `cc`.
-    let archive = dir.join("libfaber_rt_clif.a");
+    let archive = dir.path().join("libfaber_rt_clif.a");
     snapshot_archive(&build_archive(), &archive);
 
     // The platform dead-strip flag is load-bearing (design review):
@@ -462,9 +461,9 @@ fn build_and_run(
 fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
-    let valor = MirType::semantic(types.primitive(Primitive::Valor));
-    let nested_map = MirType::semantic(types.map(text.semantic_id(), numerus.semantic_id()));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let nested_map = MirType::semantic(types.map(text.semantic_id(), number.semantic_id()));
     let outer_map = MirType::semantic(types.map(text.semantic_id(), nested_map.semantic_id()));
     let projected_maps = MirType::semantic(types.array(nested_map.semantic_id()));
     let mut interner = Interner::new();
@@ -476,7 +475,7 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
             let ty = match id {
                 0 => nested_map,
                 1 | 3 | 4 => outer_map,
-                2 => valor,
+                2 => value,
                 5 => nested_map,
                 _ => unreachable!(),
             };
@@ -490,7 +489,7 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
         })
         .collect();
     main.temps.push(temp(1, projected_maps));
-    main.temps.push(temp(2, numerus));
+    main.temps.push(temp(2, number));
     main.blocks[0].statements.extend([
         statement(MirStatementKind::Construct {
             destination: MirPlace::local(MirLocalId(0)),
@@ -521,13 +520,13 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
                     source_ty: outer_map,
-                    target_ty: valor,
+                    target_ty: value,
                     params: Vec::new(),
                     recovery: None,
                     struct_defaults: Vec::new(),
                 }),
                 args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
-                return_ty: valor,
+                return_ty: value,
             },
         }),
         statement(MirStatementKind::Construct {
@@ -544,7 +543,7 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
                 intrinsic: MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
-                    source_ty: valor,
+                    source_ty: value,
                     target_ty: outer_map,
                     params: Vec::new(),
                     recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
@@ -578,7 +577,7 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
                 args: vec![MirOperand::Place(MirPlace::local(MirLocalId(5)))],
-                return_ty: numerus,
+                return_ty: number,
             },
         }),
         nota(
@@ -612,19 +611,19 @@ fn recursive_function_links_and_prints_scalars() {
 #[test]
 fn division_by_zero_exits_one_with_a_named_trap() {
     let types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let (program, _) = fixture(
         vec![assign(
             MirPlace::temp(MirTempId(1)),
             9,
-            numerus,
+            number,
             binary(
                 MirBinOp::Div,
                 MirOperand::Constant(MirConstant::Int(7)),
                 MirOperand::Temp(MirTempId(2)),
             ),
         )],
-        vec![temp(1, numerus), temp(2, numerus)],
+        vec![temp(1, number), temp(2, number)],
     );
     // Rebuild against the fixture's own table so the type ids agree.
     let (program, table) = {
@@ -653,7 +652,7 @@ fn division_by_zero_exits_one_with_a_named_trap() {
 #[test]
 fn exact_intermediates_pass_the_i64_carrier() {
     let types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
     let (_, table) = fixture(vec![], vec![]);
     let max = || MirOperand::Constant(MirConstant::Int(i64::MAX));
@@ -663,7 +662,7 @@ fn exact_intermediates_pass_the_i64_carrier() {
         assign(
             MirPlace::temp(MirTempId(target)),
             id,
-            numerus,
+            number,
             binary(op, lhs, rhs),
         )
     };
@@ -681,7 +680,7 @@ fn exact_intermediates_pass_the_i64_carrier() {
         compute(6, 15, MirBinOp::Mul, wide(2), wide(2)),
         nota(wide(6), vacuum),
     ];
-    let temps = (1..=6).map(|id| temp(id, numerus)).collect();
+    let temps = (1..=6).map(|id| temp(id, number)).collect();
     let (program, _) = fixture(tail, temps);
     let run = build_and_run(
         "exact-intermediates",
@@ -916,7 +915,7 @@ fn decimal_methods_preserve_exact_handles() {
 }
 
 /// The public clif lane serves a native clock leaf end to end: `SermoOpen` on
-/// `tempus:monotonicum`, a materializing `numerus` conversion, then a
+/// `tempus:monotonicum`, a materializing `number` conversion, then a
 /// comparison against zero. A monotonic reading counts from the clock's first
 /// use, so it is never negative (and may be exactly 0); a faulted leaf or a
 /// missed route answers the recovery `-1` and the comparison is honestly `false`.
@@ -924,7 +923,7 @@ fn decimal_methods_preserve_exact_handles() {
 fn sermo_clock_leaf_materializes_and_prints() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
-    let numerus = MirType::semantic(table.primitive(Primitive::Numerus));
+    let number = MirType::semantic(table.primitive(Primitive::Numerus));
     let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
     let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
     let mut interner = Interner::new();
@@ -945,13 +944,13 @@ fn sermo_clock_leaf_materializes_and_prints() {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
                     source_ty: handle,
-                    target_ty: numerus,
+                    target_ty: number,
                     params: vec![],
                     recovery: Some(MirOperand::Constant(MirConstant::Int(-1))),
                     struct_defaults: vec![],
                 }),
                 args: vec![MirOperand::Temp(MirTempId(1))],
-                return_ty: numerus,
+                return_ty: number,
             },
         }),
         assign(
@@ -966,7 +965,7 @@ fn sermo_clock_leaf_materializes_and_prints() {
         ),
         nota(MirOperand::Temp(MirTempId(3)), vacuum),
     ];
-    let extra_temps = vec![temp(1, handle), temp(2, numerus), temp(3, bivalens)];
+    let extra_temps = vec![temp(1, handle), temp(2, number), temp(3, bivalens)];
     let (program, _) = fixture(tail, extra_temps);
     let run = build_and_run("sermo-clock", &program, &table, &mut interner);
     assert!(run.status.success(), "exit {:?}", run.status.code());
@@ -1151,13 +1150,13 @@ fn sermo_fault_runs_deferred_bool_recovery_region() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true\n");
 }
 
-/// The same fault under a `textus` conversion answers the recovery text:
+/// The same fault under a `text` conversion answers the recovery text:
 /// before the recovery operand crossed, the runtime answered an empty text.
 #[test]
 fn sermo_fault_answers_the_text_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
-    let textus = MirType::semantic(table.primitive(Primitive::Textus));
+    let text = MirType::semantic(table.primitive(Primitive::Textus));
     let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
@@ -1189,18 +1188,18 @@ fn sermo_fault_answers_the_text_recovery() {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
                     source_ty: handle,
-                    target_ty: textus,
+                    target_ty: text,
                     params: vec![],
                     recovery: Some(MirOperand::Constant(MirConstant::String(recovery))),
                     struct_defaults: vec![],
                 }),
                 args: vec![MirOperand::Temp(MirTempId(1))],
-                return_ty: textus,
+                return_ty: text,
             },
         }),
         nota(MirOperand::Temp(MirTempId(2)), vacuum),
     ];
-    let extra_temps = vec![temp(1, handle), temp(2, textus)];
+    let extra_temps = vec![temp(1, handle), temp(2, text)];
     let (program, _) = fixture(tail, extra_temps);
     let run = build_and_run("sermo-text-recovery", &program, &table, &mut interner);
     assert!(run.status.success(), "exit {:?}", run.status.code());

@@ -42,6 +42,7 @@ fn program_with(expr: Expr) -> Program {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),
@@ -129,6 +130,7 @@ fn incipit_with_exitus(exitus: Expr) -> Program {
         span: Span::default(),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     };
     Program {
         statements: vec![Stmt {
@@ -142,6 +144,7 @@ fn incipit_with_exitus(exitus: Expr) -> Program {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),

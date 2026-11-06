@@ -4,16 +4,73 @@ use crate::test_support::analyze_source_with_config;
 use radix_target::Target;
 
 #[test]
-fn size_decl_binds_immutable_value() {
+fn let_size_witness_is_an_annotation_literal_and_generic_call_extent() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(
         LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
     let result = analyze_source_with_config(
-        "fn main() {\n    const size H ← 3\n    print H\n}\n",
+        "fn keep_first<size M, size N>(tensor<f32, [M, N]> left, tensor<f32, [M, N]> right) → tensor<f32, [M, N]> {\n    return left\n}\n\nfn main() {\n    let int rows ← 2\n    let size R ← rows\n    let tf32[R, 2] tensor ← tf32[R, 2] {}\n    let tf32[R, 2] inferred ← keep_first(tensor, tensor)\n    print inferred.shape().get(0)\n}\n",
         config,
     );
+    assert!(
+        result.is_ok(),
+        "let size witness must flow through annotation, constructor extent, and generic call: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result
+            .result
+            .types
+            .resolved_generic_calls
+            .iter()
+            .any(|call| {
+                call.bindings
+                    .iter()
+                    .any(|binding| result.interner.resolve(binding.name) == "M")
+                    && call
+                        .bindings
+                        .iter()
+                        .any(|binding| result.interner.resolve(binding.name) == "N")
+            }),
+        "the size-generic call should infer both dimension bindings"
+    );
+}
+
+#[test]
+fn mutable_int_is_not_a_dimension_witness() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let mutable = analyze_source_with_config(
+        "fn main() {\n    mut int R ← 2\n    let tf32[R] value ← tf32[R] {}\n}\n",
+        config,
+    );
+    assert!(
+        mutable.diagnostics.iter().any(|diag| {
+            diag.issue() == Some("annotation_extent_bare_value_name")
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "R")
+        }),
+        "mutable int remains inadmissible as a dimension: {:?}",
+        mutable.diagnostics
+    );
+}
+
+#[test]
+fn size_decl_binds_immutable_value() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result =
+        analyze_source_with_config("fn main() {\n    let size H ← 3\n    print H\n}\n", config);
     assert!(
         result.is_ok(),
         "expected green, got: {:?}",
@@ -28,10 +85,8 @@ fn size_decl_rejects_negative_literal() {
         LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
-    let result = analyze_source_with_config(
-        "fn main() {\n    const size H ← -3\n    print H\n}\n",
-        config,
-    );
+    let result =
+        analyze_source_with_config("fn main() {\n    let size H ← -3\n    print H\n}\n", config);
     assert!(
         result.diagnostics.iter().any(|diag| diag
             .args
@@ -50,7 +105,7 @@ fn static_size_folds_in_tensor_shape() {
             .expect("load English locale pack"),
     );
     let result = analyze_source_with_config(
-        "fn main() {\n    const size N = 3\n    mut tf32[N, 2] values ← tf32[N, 2] {}\n}\n",
+        "fn main() {\n    const size N = 64\n    mut tf32[N, 2] values ← tf32[N, 2] {}\n}\n",
         config,
     );
     assert!(
@@ -111,7 +166,7 @@ fn runtime_size_affine_extent_checks() {
             .expect("load English locale pack"),
     );
     let result = analyze_source_with_config(
-        "fn probe(i32 h) {\n    const size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\n",
+        "fn probe(i32 h) {\n    let size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\n",
         config,
     );
     assert!(

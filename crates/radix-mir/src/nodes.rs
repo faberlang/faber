@@ -1450,7 +1450,7 @@ pub enum MirIntrinsic {
     /// Compiler-owned runtime variant-tag check (`est <type>` / `non est <type>`).
     ///
     /// Runner-dispatched type check on the runtime value's variant tag against
-    /// a concrete valor-carried target type; never attempts extraction. The
+    /// a concrete value-carried target type; never attempts extraction. The
     /// MIR runner implements the tag check; other consumers must establish
     /// their own capability rather than assuming MIR representation implies support.
     TypeCheck(MirTypeCheckOp),
@@ -1499,8 +1499,8 @@ pub enum MirIntrinsic {
     /// element type. Both operands of `And`/`Or` and all three of `Select` are evaluated.
     /// The MIR runner supplies reference behavior; consumers without it must reject the op.
     TensorLift(MirLiftOp),
-    /// IEEE 754 pow (C99 Annex F) over two fractus operands, the correctly
-    /// rounded core of fractus `potentia`/`power`. The runner evaluates the
+    /// IEEE 754 pow (C99 Annex F) over two float operands, the correctly
+    /// rounded core of float `potentia`/`power`. The runner evaluates the
     /// host libm pow; representing the operation does not establish support
     /// in another executor.
     Pow,
@@ -1889,7 +1889,7 @@ impl MirFilumForm {
     }
 }
 
-/// Filum reduction facts carried by [`MirIntrinsic::FilumReduce`]:
+/// Thread reduction facts carried by [`MirIntrinsic::FilumReduce`]:
 /// the operator, lane binder and workgroup lane width,
 /// the per-element binders, and the captured term-body MIR the per-lane
 /// inliner replays. The axis count is `coordinates.len()`.
@@ -2013,10 +2013,10 @@ pub struct MirScanGroupAxis {
     pub captures: u32,
 }
 
-/// One coordinate binder of a filum declaration.
+/// One coordinate binder of a thread declaration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirFilumCoordinate {
-    /// The coordinate's local (numerus; one per tensor axis).
+    /// The coordinate's local (integer; one per tensor axis).
     pub local: MirLocalId,
     /// Interned coordinate name, or `None` when no source/display name is retained.
     pub name: Option<Symbol>,
@@ -2035,10 +2035,10 @@ impl Eq for MirFilumCoordinate {}
 /// Type-check intrinsic payload (`est <type>` / `non est <type>`).
 ///
 /// `positive` distinguishes `est` (the runtime tag matches `ty`) from
-/// `non est` (the tag does not match). `ty` is the valor-carried concrete
+/// `non est` (the tag does not match). `ty` is the value-carried concrete
 /// target type whose runtime variant the operand must match (semantic type
 /// id, resolved like [`MirConversion::target_ty`]); inner type parameters
-/// are erased at Valor boxing time and are not checked.
+/// are erased at Value boxing time and are not checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirTypeCheckOp {
     /// `true` for a matching tag test; `false` negates the tag comparison.

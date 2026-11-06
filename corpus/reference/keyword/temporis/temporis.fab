@@ -10,7 +10,9 @@ syntax = "temporis <number>"
 related = ["metior", "repete"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # temporis — Sets a wall-clock timeout in seconds for a test modifier.
@@ -42,3 +44,5 @@ locale = "en"
 test "timed case" timeout 5 {
     assert true
 }
+
++++ text stdout

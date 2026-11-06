@@ -145,21 +145,21 @@ fn type_to_faber_prints_imported_qualified_spelling() {
 }
 
 #[test]
-fn type_to_faber_renders_primitives_lista_and_option() {
+fn type_to_faber_renders_primitives_list_and_option() {
     let mut types = TypeTable::new();
     let names = FxHashMap::default();
     let interner = Interner::new();
     let surface = LatinSurface;
 
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let lista = types.array(numerus);
-    let option = types.option(textus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let list = types.array(number);
+    let option = types.option(text);
     let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
     let codegen = FaberCodegen::new(&types, &interner);
-    assert_eq!(codegen.type_to_faber(textus, &names, &surface), "textus");
+    assert_eq!(codegen.type_to_faber(text, &names, &surface), "textus");
     assert_eq!(
-        codegen.type_to_faber(lista, &names, &surface),
+        codegen.type_to_faber(list, &names, &surface),
         "lista<numerus>"
     );
     assert_eq!(
@@ -176,12 +176,12 @@ fn type_to_faber_renders_intervallum_step() {
     let interner = Interner::new();
     let surface = LatinSurface;
 
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let step_two = types.intern_index(radix_types::IndexExpr::Literal(2));
     let step_one = types.intern_index(radix_types::IndexExpr::Literal(1));
-    let stepped = types.intervallum_with_step(numerus, step_two);
-    let bare = types.intervallum(numerus);
-    let explicit_one = types.intervallum_with_step(numerus, step_one);
+    let stepped = types.intervallum_with_step(number, step_two);
+    let bare = types.intervallum(number);
+    let explicit_one = types.intervallum_with_step(number, step_one);
     let codegen = FaberCodegen::new(&types, &interner);
 
     assert_eq!(
@@ -207,11 +207,11 @@ fn type_to_faber_emits_fn_type_param_modes() {
     let interner = Interner::new();
     let surface = LatinSurface;
 
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let vacuum = types.primitive(Primitive::Vacuum);
-    let ref_textus = types.reference(SemanticMutability::Immutable, textus);
+    let ref_textus = types.reference(SemanticMutability::Immutable, text);
 
-    // A type-position `de textus` param carries the marker on the type, so
+    // A type-position `de text` param carries the marker on the type, so
     // the underlying `Type::Ref` prints it and no separate prefix is added.
     let sig = FuncSig {
         type_params: Vec::new(),
@@ -233,7 +233,7 @@ fn type_to_faber_emits_fn_type_param_modes() {
     let owned_sig = FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: textus,
+            ty: text,
             mode: SemanticParamMode::Move,
             optional: false,
             sponte: false,
@@ -258,13 +258,13 @@ fn type_to_faber_emits_fn_type_param_modes() {
 #[test]
 fn flatten_option_strips_nested_wrappers() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let once = types.option(textus);
+    let text = types.primitive(Primitive::Textus);
+    let once = types.option(text);
     let twice = types.option(once);
     let interner = Interner::new();
     let codegen = FaberCodegen::new(&types, &interner);
-    assert_eq!(codegen.flatten_option(twice), textus);
-    assert_eq!(codegen.flatten_option(textus), textus);
+    assert_eq!(codegen.flatten_option(twice), text);
+    assert_eq!(codegen.flatten_option(text), text);
 }
 
 #[test]
@@ -659,7 +659,7 @@ fn si_with_cape_preserves_cape_keyword() {
     let name_err = interner.intern("err");
 
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let bivalens = types.primitive(Primitive::Bivalens);
 
     let then_block = HirBlock {
@@ -668,7 +668,7 @@ fn si_with_cape_preserves_cape_keyword() {
             kind: HirStatementKind::Redde(Some(HirExpression {
                 id: HirId(21),
                 kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("ok"))),
-                ty: Some(textus),
+                ty: Some(text),
                 span: span(),
             })),
             span: span(),
@@ -684,7 +684,7 @@ fn si_with_cape_preserves_cape_keyword() {
             kind: HirStatementKind::Redde(Some(HirExpression {
                 id: HirId(31),
                 kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("nope"))),
-                ty: Some(textus),
+                ty: Some(text),
                 span: span(),
             })),
             span: span(),
@@ -697,14 +697,14 @@ fn si_with_cape_preserves_cape_keyword() {
     let catch = HirCape {
         binding_def_id: DefId(100),
         binding_name: name_err,
-        binding_ty: Some(textus),
+        binding_ty: Some(text),
         body: HirBlock {
             statements: vec![HirStatement {
                 id: HirId(40),
                 kind: HirStatementKind::Redde(Some(HirExpression {
                     id: HirId(41),
                     kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("caught"))),
-                    ty: Some(textus),
+                    ty: Some(text),
                     span: span(),
                 })),
                 span: span(),
@@ -729,7 +729,7 @@ fn si_with_cape_preserves_cape_keyword() {
             then_catch: Some(Box::new(catch)),
             else_block: Some(else_block),
         },
-        ty: Some(textus),
+        ty: Some(text),
         span: span(),
     };
 
@@ -738,7 +738,7 @@ fn si_with_cape_preserves_cape_keyword() {
         name: name_f,
         type_params: Vec::new(),
         params: Vec::new(),
-        ret_ty: Some(textus),
+        ret_ty: Some(text),
         err_ty: None,
         body: Some(HirBlock {
             statements: vec![HirStatement {
@@ -794,7 +794,7 @@ fn si_cape_else_with_compact_else_preserves_cape() {
     let name_err = interner.intern("err");
 
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let bivalens = types.primitive(Primitive::Bivalens);
 
     let then_block = HirBlock {
@@ -803,7 +803,7 @@ fn si_cape_else_with_compact_else_preserves_cape() {
             kind: HirStatementKind::Redde(Some(HirExpression {
                 id: HirId(21),
                 kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("ok"))),
-                ty: Some(textus),
+                ty: Some(text),
                 span: span(),
             })),
             span: span(),
@@ -819,7 +819,7 @@ fn si_cape_else_with_compact_else_preserves_cape() {
             kind: HirStatementKind::Redde(Some(HirExpression {
                 id: HirId(31),
                 kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("nope"))),
-                ty: Some(textus),
+                ty: Some(text),
                 span: span(),
             })),
             span: span(),
@@ -832,13 +832,13 @@ fn si_cape_else_with_compact_else_preserves_cape() {
     let catch = HirCape {
         binding_def_id: DefId(100),
         binding_name: name_err,
-        binding_ty: Some(textus),
+        binding_ty: Some(text),
         body: HirBlock {
             statements: vec![],
             expr: Some(Box::new(HirExpression {
                 id: HirId(41),
                 kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("caught"))),
-                ty: Some(textus),
+                ty: Some(text),
                 span: span(),
             })),
             span: span(),
@@ -860,7 +860,7 @@ fn si_cape_else_with_compact_else_preserves_cape() {
             then_catch: Some(Box::new(catch)),
             else_block: Some(else_block),
         },
-        ty: Some(textus),
+        ty: Some(text),
         span: span(),
     };
 
@@ -869,7 +869,7 @@ fn si_cape_else_with_compact_else_preserves_cape() {
         name: name_f,
         type_params: Vec::new(),
         params: Vec::new(),
-        ret_ty: Some(textus),
+        ret_ty: Some(text),
         err_ty: None,
         body: Some(HirBlock {
             statements: vec![HirStatement {
@@ -934,7 +934,7 @@ fn fac_loop_detection_long_body() {
     let name_f = interner.intern("f");
 
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let bivalens = types.primitive(Primitive::Bivalens);
     let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
 
@@ -984,7 +984,7 @@ fn fac_loop_detection_long_body() {
                     init: Some(HirExpression {
                         id: HirId(41),
                         kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
-                        ty: Some(numerus),
+                        ty: Some(number),
                         span: span(),
                     }),
                     runtime_provided: false,
@@ -1009,7 +1009,7 @@ fn fac_loop_detection_long_body() {
     let expr = HirExpression {
         id: HirId(10),
         kind: HirExpressionKind::Loop(loop_block),
-        ty: Some(numerus),
+        ty: Some(number),
         span: span(),
     };
 
@@ -1018,7 +1018,7 @@ fn fac_loop_detection_long_body() {
         name: name_f,
         type_params: Vec::new(),
         params: Vec::new(),
-        ret_ty: Some(numerus),
+        ret_ty: Some(number),
         err_ty: None,
         body: Some(HirBlock {
             statements: vec![HirStatement {
@@ -1073,16 +1073,16 @@ fn record_type_preserves_field_names() {
     let mut interner = Interner::new();
     let surface = LatinSurface;
 
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
     let name_sym = interner.intern("name");
     let desc_sym = interner.intern("desc");
     let age_sym = interner.intern("age");
     let mut fields = FxHashMap::default();
-    fields.insert(name_sym, textus);
-    fields.insert(desc_sym, textus);
-    fields.insert(age_sym, numerus);
+    fields.insert(name_sym, text);
+    fields.insert(desc_sym, text);
+    fields.insert(age_sym, number);
     let record_id = types.intern(radix_types::Type::Record(fields));
     let codegen = FaberCodegen::new(&types, &interner);
 
@@ -1100,8 +1100,8 @@ fn record_type_renders_as_sorted_ratio() {
     let g = interner.intern("g");
     let w = interner.intern("w");
     let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let numerus = types.primitive(Primitive::Numerus);
-    let record = types.record([(w, numerus), (g, f32_ty)]);
+    let number = types.primitive(Primitive::Numerus);
+    let record = types.record([(w, number), (g, f32_ty)]);
     let codegen = FaberCodegen::new(&types, &interner);
 
     assert_eq!(
@@ -1136,9 +1136,9 @@ fn record_type_renders_the_surface_record_spelling_in_en() {
     let mut interner = Interner::new();
     let g = interner.intern("g");
     let w = interner.intern("w");
-    let fractus = types.primitive(Primitive::Fractus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let record = types.record([(w, numerus), (g, fractus)]);
+    let float = types.primitive(Primitive::Fractus);
+    let number = types.primitive(Primitive::Numerus);
+    let record = types.record([(w, number), (g, float)]);
     let codegen = FaberCodegen::new(&types, &interner);
 
     assert_eq!(
@@ -1161,8 +1161,8 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
     let w = interner.intern("w");
     let r = interner.intern("r");
     let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let numerus = types.primitive(Primitive::Numerus);
-    let record = types.record([(w, numerus), (g, f32_ty)]);
+    let number = types.primitive(Primitive::Numerus);
+    let record = types.record([(w, number), (g, f32_ty)]);
 
     let verte = HirExpression {
         id: HirId(2),
@@ -1180,7 +1180,7 @@ fn record_construction_emits_sorted_ratio_form_and_reparses() {
                     value: Some(HirExpression {
                         id: HirId(4),
                         kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
-                        ty: Some(numerus),
+                        ty: Some(number),
                         span: span(),
                     }),
                 },
@@ -1258,7 +1258,7 @@ fn closure_params_preserve_sponte_and_defaults() {
     let name_y = interner.intern("y");
 
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
     let closure = HirExpression {
         id: HirId(10),
@@ -1267,7 +1267,7 @@ fn closure_params_preserve_sponte_and_defaults() {
                 radix_hir::HirParam {
                     def_id: DefId(1),
                     name: name_x,
-                    ty: textus,
+                    ty: text,
                     mode: radix_hir::HirParamMode::Owned,
                     optional: false,
                     sponte: false,
@@ -1277,7 +1277,7 @@ fn closure_params_preserve_sponte_and_defaults() {
                 radix_hir::HirParam {
                     def_id: DefId(2),
                     name: name_y,
-                    ty: textus,
+                    ty: text,
                     mode: radix_hir::HirParamMode::Owned,
                     optional: true,
                     sponte: true,
@@ -1286,13 +1286,13 @@ fn closure_params_preserve_sponte_and_defaults() {
                         kind: HirExpressionKind::Literal(HirLiteral::String(
                             interner.intern("default"),
                         )),
-                        ty: Some(textus),
+                        ty: Some(text),
                         span: span(),
                     }),
                     span: span(),
                 },
             ],
-            Some(textus),
+            Some(text),
             None,
             Box::new(HirExpression {
                 id: HirId(30),
@@ -1301,17 +1301,17 @@ fn closure_params_preserve_sponte_and_defaults() {
                     expr: Some(Box::new(HirExpression {
                         id: HirId(31),
                         kind: HirExpressionKind::Path(DefId(1)),
-                        ty: Some(textus),
+                        ty: Some(text),
                         span: span(),
                     })),
                     span: span(),
                     ..Default::default()
                 }),
-                ty: Some(textus),
+                ty: Some(text),
                 span: span(),
             }),
         ),
-        ty: Some(textus),
+        ty: Some(text),
         span: span(),
     };
 
@@ -1320,7 +1320,7 @@ fn closure_params_preserve_sponte_and_defaults() {
         name: name_f,
         type_params: Vec::new(),
         params: Vec::new(),
-        ret_ty: Some(textus),
+        ret_ty: Some(text),
         err_ty: None,
         body: Some(HirBlock {
             statements: vec![HirStatement {
@@ -1910,7 +1910,7 @@ fn schema_publica_annotation_reemits() {
 fn constant_publica_annotation_reemits() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let number = types.primitive(radix_types::Primitive::Numerus);
     let item = HirItem {
         annotations: vec![HirAnnotation::with_fields(
             interner.intern("publica"),
@@ -1921,11 +1921,11 @@ fn constant_publica_annotation_reemits() {
         def_id: DefId(radix_types::USER_DEF_ID_BASE),
         kind: HirItemKind::Constant(HirConst {
             name: interner.intern("VALOR"),
-            ty: Some(numerus),
+            ty: Some(number),
             value: HirExpression {
                 id: HirId(1),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
-                ty: Some(numerus),
+                ty: Some(number),
                 span: span(),
             },
             mutable: false,
@@ -2234,7 +2234,7 @@ fn intrinsic_method_call_localizes_through_surface() {
     // import receivers keep the canonical symbol.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let receiver_def = DefId(5);
 
     let body = HirBlock {
@@ -2246,7 +2246,7 @@ fn intrinsic_method_call_localizes_through_surface() {
                     Box::new(HirExpression {
                         id: HirId(4),
                         kind: HirExpressionKind::Path(receiver_def),
-                        ty: Some(textus),
+                        ty: Some(text),
                         span: span(),
                     }),
                     interner.intern("divide"),
@@ -2321,19 +2321,19 @@ fn intrinsic_method_call_localizes_through_surface() {
 
 #[test]
 fn cape_handler_keeps_leading_author_local() {
-    // A `cape err { sit textus c ← …; … }` handler whose first authored
+    // A `cape err { sit text c ← …; … }` handler whose first authored
     // statement is a real local must keep it: the binding-local skip only
     // applies to the synthetic runtime-provided binding.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
     let err = interner.intern("err");
     let c = interner.intern("c");
     let catch = HirCape {
         binding_def_id: DefId(100),
         binding_name: err,
-        binding_ty: Some(textus),
+        binding_ty: Some(text),
         body: HirBlock {
             statements: vec![
                 HirStatement {
@@ -2341,13 +2341,13 @@ fn cape_handler_keeps_leading_author_local() {
                     kind: HirStatementKind::Local(HirLocal {
                         def_id: DefId(101),
                         name: c,
-                        ty: Some(textus),
+                        ty: Some(text),
                         init: Some(HirExpression {
                             id: HirId(41),
                             kind: HirExpressionKind::Literal(HirLiteral::String(
                                 interner.intern("x"),
                             )),
-                            ty: Some(textus),
+                            ty: Some(text),
                             span: span(),
                         }),
                         mutable: false,
@@ -2364,7 +2364,7 @@ fn cape_handler_keeps_leading_author_local() {
                     kind: HirStatementKind::Redde(Some(HirExpression {
                         id: HirId(43),
                         kind: HirExpressionKind::Path(DefId(101)),
-                        ty: Some(textus),
+                        ty: Some(text),
                         span: span(),
                     })),
                     span: span(),
@@ -2385,7 +2385,7 @@ fn cape_handler_keeps_leading_author_local() {
                 expr: Some(Box::new(HirExpression {
                     id: HirId(11),
                     kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern("ok"))),
-                    ty: Some(textus),
+                    ty: Some(text),
                     span: span(),
                 })),
                 span: span(),
@@ -2393,7 +2393,7 @@ fn cape_handler_keeps_leading_author_local() {
             },
             catch: Box::new(catch),
         },
-        ty: Some(textus),
+        ty: Some(text),
         span: span(),
     };
 
@@ -2402,7 +2402,7 @@ fn cape_handler_keeps_leading_author_local() {
         name: interner.intern("f"),
         type_params: Vec::new(),
         params: Vec::new(),
-        ret_ty: Some(textus),
+        ret_ty: Some(text),
         err_ty: None,
         body: Some(HirBlock {
             statements: vec![HirStatement {
@@ -2681,18 +2681,18 @@ fn bounded_types_print_via_the_surface() {
     let names = FxHashMap::default();
     let interner = Interner::new();
     let four = types.intern_index(radix_types::IndexExpr::Literal(4));
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
 
     let cases = [
         (
-            types.bounded_array(numerus, four),
+            types.bounded_array(number, four),
             "list<numerus, magnitudo 4>",
         ),
         (types.bounded_textus(four), "text<magnitudo 4>"),
         (types.bounded_ascii(four), "ascii<magnitudo 4>"),
         (types.bounded_octeti(four), "list<b8, magnitudo 4>"),
     ];
-    let latin_bounded_array = types.bounded_array(numerus, four);
+    let latin_bounded_array = types.bounded_array(number, four);
     let latin_bounded_textus = types.bounded_textus(four);
     let latin_bounded_octeti = types.bounded_octeti(four);
     let codegen = FaberCodegen::new(&types, &interner);
@@ -2720,7 +2720,7 @@ fn bounded_types_print_via_the_surface() {
 
 #[test]
 fn bare_b8_list_and_bounded_buffer_render_as_list_forms() {
-    // Ruling d477c76d retires the `octeti`/`bytes` word: a raw-bit buffer is
+    // Ruling d477c76d retires the `bytes`/`bytes` word: a raw-bit buffer is
     // a list of `b8`, bounded or not, and re-emits through the collection
     // surface.
     let mut types = TypeTable::new();
@@ -2814,11 +2814,11 @@ fn erratum_type_head_projects_through_the_pack_surface() {
     let mut interner = Interner::new();
     let surface = ErratumProbeSurface;
 
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let builtin_base = types.intern(Type::Struct(DefId(1)));
     let builtin = types.intern(Type::Applied(
         builtin_base,
-        vec![radix_types::AppliedArg::Type(numerus)],
+        vec![radix_types::AppliedArg::Type(number)],
     ));
     names.insert(DefId(1), interner.intern("erratum"));
 
@@ -2826,7 +2826,7 @@ fn erratum_type_head_projects_through_the_pack_surface() {
     let user_head = types.intern(Type::Struct(user_base));
     let user = types.intern(Type::Applied(
         user_head,
-        vec![radix_types::AppliedArg::Type(numerus)],
+        vec![radix_types::AppliedArg::Type(number)],
     ));
     names.insert(user_base, interner.intern("erratum"));
 

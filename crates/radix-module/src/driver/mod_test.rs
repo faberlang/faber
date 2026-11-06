@@ -115,6 +115,21 @@ pub(crate) fn faber_emit(name: &str, source: &str) -> crate::driver::FaberReemit
     reemit_faber(&session, &pack, name, source)
 }
 
+#[cfg(feature = "hir-faber")]
+#[test]
+fn reemit_refuses_inline_comments_it_cannot_preserve() {
+    let source = "functio f() → vacuum {\n  sit numerus x ← 1 # trailing\n}\n";
+    let result = faber_emit("inline-comment.fab", source);
+    assert!(result.output.is_none(), "inline comment must not be dropped");
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.issue() == Some("inline_comment_not_preserved"))
+        .unwrap_or_else(|| panic!("named comment-preservation refusal; diagnostics: {:?}", result.diagnostics));
+    assert_eq!(diagnostic.code, Some("CODEGEN001"));
+    assert_eq!(diagnostic.phase, crate::diagnostics::DiagnosticPhase::Codegen);
+}
+
 pub(crate) fn compile_rust_source_with_rustc(code: &str, label: &str) -> std::path::PathBuf {
     crate::backend_smoke::compile_emitted_rust_binary(code, label)
 }

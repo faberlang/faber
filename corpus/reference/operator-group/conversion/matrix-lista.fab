@@ -9,9 +9,6 @@ syntax = "<matrix> ↦ list<T>"
 related = ["↦", "matrix", "lista", "tensor"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0]
-
 +++ faber
 # =============================================================================
 # ↦ — Matrix to flat lista conversio.
@@ -37,3 +34,6 @@ main {
     let list<f32> l ← m ↦ list<f32>
     print l
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]

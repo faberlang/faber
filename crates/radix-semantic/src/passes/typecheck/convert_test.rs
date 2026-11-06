@@ -1,6 +1,6 @@
-//! Regression coverage for typecheck-level `↦` conversio and `↤` assignment.
+//! Regression coverage for typecheck-level `↦` conversion and `↤` assignment.
 //!
-//! These tests lock the conversio matrix and conversion-directed assignment
+//! These tests lock the conversion matrix and conversion-directed assignment
 //! contracts without depending on codegen emission.
 
 use crate::passes::typecheck::test_support;
@@ -770,7 +770,7 @@ fn concrete_key_array_ascription_to_map_rejects() {
 #[test]
 fn fractus_key_array_ascription_to_map_rejects() {
     // Any concrete key family is the same rejection; the rule is not a
-    // textus special case.
+    // text special case.
     test_support::assert_rejects_with_issue_la(
         "incipit { sit tabula<fractus, numerus> m ← [] ∷ tabula<fractus, numerus> }",
         "array_ascription_to_map",
@@ -779,7 +779,7 @@ fn fractus_key_array_ascription_to_map_rejects() {
 
 #[test]
 fn sized_integer_key_array_ascription_to_map_rejects() {
-    // A sized integer key is as index-keyed as bare numerus, and the ruling
+    // A sized integer key is as index-keyed as bare number, and the ruling
     // rejects the index-keyed reading itself.
     test_support::assert_rejects_with_issue_la(
         "incipit { sit tabula<u32, numerus> m ← [] ∷ tabula<u32, numerus> }",
@@ -833,8 +833,8 @@ fn empty_array_ascription_to_tensor_rejects() {
 #[test]
 fn lista_source_ascription_to_tensor_rejects() {
     // As on the map side, the rule keys on the source's container family,
-    // not on literal syntax: a typed lista identifier is a definite
-    // cross-family source (bounded lista included).
+    // not on literal syntax: a typed list identifier is a definite
+    // cross-family source (bounded list included).
     test_support::assert_rejects_with_issue_la(
         r"functio selecta(lista<fractus, magnitudo 4> src) → tensor<fractus, [4]> {
   redde src ∷ tensor<fractus, [4]>
@@ -1154,7 +1154,7 @@ functio cast(lista<f32> flat) → matrix<f32, [2, 2]> {
 #[test]
 fn matrix_conversio_materialization_accepts_runtime_lista_parametric_shape() {
     // S0-G9: dimension-neutral construction — a parametric matrix shape has
-    // no statically known extent, so a runtime lista source is the shape.
+    // no statically known extent, so a runtime list source is the shape.
     test_support::assert_accepts_la(
         r"
 functio cast<magnitudo R, magnitudo C>(lista<f32> flat) → matrix<f32, [R, C]> {
@@ -1167,7 +1167,7 @@ functio cast<magnitudo R, magnitudo C>(lista<f32> flat) → matrix<f32, [R, C]> 
 #[test]
 fn matrix_conversio_materialization_rejects_nested_lista_element_mismatch() {
     // A nested `lista<lista<f32>>` source has row-list elements, not matrix
-    // cells; the element mismatch rejects even though the source is a lista.
+    // cells; the element mismatch rejects even though the source is a list.
     test_support::assert_rejects_with_issue_la(
         r"
 functio cast(lista<lista<f32>> cells) → matrix<f32, [2, 2]> {
@@ -1243,7 +1243,7 @@ functio college<magnitudo T, magnitudo D>() → tensor<f32, [T, D]> {
     );
 }
 
-// ---- `sermo ↦ T` materialization conversio ----
+// ---- `sermo ↦ T` materialization conversion ----
 
 #[test]
 fn sermo_materialize_to_vacuum_typechecks() {
@@ -1428,7 +1428,7 @@ fn conversio_assign_accepts_recovery_before_storage() {
 #[test]
 fn conversio_assign_accepts_right_associated_chain() {
     // Inner converts to `b`'s type, then the inner result converts to `a`'s
-    // type — both textus→numerus.
+    // type — both text→number.
     test_support::assert_accepts_la(
         "incipit {\n  varia numerus a ← 0\n  varia numerus b ← 0\n  a ↤ b ↤ \"42\"\n}",
     );
@@ -2016,7 +2016,7 @@ fn inline_recovery_stays_target_typed() {
     checker.functions.insert(row_fn, row_sig);
     checker.current_error = Some(super::ErrorSink::Function(numerus));
 
-    // Target-typed recovery: `⊥ 0` (numerus) admits, despite the declared channel.
+    // Target-typed recovery: `⊥ 0` (number) admits, despite the declared channel.
     let mut source = textus_literal_expr(1);
     let mut target = HirConversioTarget::Type(numerus);
     let mut recovery = int_literal_expr(2, 0);
@@ -2036,7 +2036,7 @@ fn inline_recovery_stays_target_typed() {
     );
 
     // Channel-typed recovery would be the wrong seam: `⊥ verum` (bivalens) is
-    // rejected against the numerus target.
+    // rejected against the number target.
     let mut source = textus_literal_expr(3);
     let mut target = HirConversioTarget::Type(numerus);
     let mut recovery = bool_literal_expr(4, true);

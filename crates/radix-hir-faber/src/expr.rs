@@ -72,12 +72,25 @@ const NON_NULL_CHAIN: PostfixChainPrefixes = PostfixChainPrefixes {
     call_open: "!(",
 };
 
-/// Choose the output surface's immutable or mutable loop-binder keyword.
-///
-/// `mutable` selects canonical `varia` versus `sit`; this helper does not check
-/// which binding markers the parser permits in a particular loop header.
 fn loop_binder_keyword(mutable: bool, surface: &impl KeywordSurface) -> &str {
     surface.contextual_keyword(if mutable { "varia" } else { "sit" })
+}
+
+/// Emit immutable or mutable loop-binder markers in the selected reader surface.
+///
+/// English composes mutability as `let mut`; Latin has the single `sit` / `varia`
+/// marker pair. Other localized surfaces follow their `sit` and `varia` rows.
+fn write_loop_binder_marker(writer: &mut CodeWriter, mutable: bool, surface: &impl KeywordSurface) {
+    if mutable {
+        let immutable = surface.contextual_keyword("sit");
+        if immutable != "sit" {
+            writer.write(immutable);
+            writer.write(" ");
+        }
+        writer.write(surface.contextual_keyword("varia"));
+    } else {
+        writer.write(surface.contextual_keyword("sit"));
+    }
 }
 
 /// Borrowed tail data shared by optional and non-null chain emission.
@@ -152,7 +165,7 @@ impl super::FaberCodegen<'_> {
     /// nothing; only the first hint is used, relying on the parser's single-hint
     /// contract rather than diagnosing extra entries here. Hint symbols belong
     /// to the generator's interner and keep their spelling; only `via` localizes.
-    pub(super) fn write_conversio_assign_via(
+    pub(super) fn write_conversion_assign_via(
         &self,
         params: &[Symbol],
         surface: &impl KeywordSurface,
@@ -320,7 +333,7 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::Scan { .. }
                 if let Some((source, sugar)) = self.axis_sugar_call(expr) =>
             {
-                // Authored axis reduction (`t.summa(axis n)` /
+                // Authored axis reduction (`t.sum(axis n)` /
                 // `t.media(axis n)`): typecheck kept the authored call's id on
                 // the expansion node; print the call, not the reduction.
                 self.write_axis_sugar_call(source, &sugar, names, surface, writer);
@@ -750,11 +763,11 @@ impl super::FaberCodegen<'_> {
                 let pattern = self.destructure_run(&block.statements);
                 let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
                 if let Some((binding, _)) = pattern {
-                    writer.write(super::stmt::destructure_keyword(binding, surface));
+                    write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     self.write_destructure_pattern(&binding.pattern, surface, writer);
                 } else {
-                    writer.write(loop_binder_keyword(*mutable, surface));
+                    write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(*binding_name));
                 }
@@ -773,16 +786,16 @@ impl super::FaberCodegen<'_> {
                 mutable,
                 ..
             } => {
-                // Lockstep series: `itera ex s1, s2 [apud [i]] sit b1, b2`.
-                // The analyzed form has at most one shared coordinate; binder
-                // names retain comma separation to preserve series structure.
+                // Lockstep series use `et` for both sources and their binders.
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Ex));
                 writer.write(" ");
                 for (index, source) in sources.iter().enumerate() {
                     if index > 0 {
-                        writer.write(", ");
+                        writer.write(" ");
+                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(" ");
                     }
                     self.write_expr(source, names, surface, writer);
                 }
@@ -794,11 +807,13 @@ impl super::FaberCodegen<'_> {
                     writer.write("]");
                 }
                 writer.write(" ");
-                writer.write(loop_binder_keyword(*mutable, surface));
+                write_loop_binder_marker(writer, *mutable, surface);
                 writer.write(" ");
                 for (index, (_, binding_name)) in bindings.iter().enumerate() {
                     if index > 0 {
-                        writer.write(", ");
+                        writer.write(" ");
+                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(" ");
                     }
                     writer.write(&self.symbol_to_string(*binding_name));
                 }
@@ -809,11 +824,9 @@ impl super::FaberCodegen<'_> {
                 });
                 writer.write("}");
             }
-            // The Cartesian range product emits as the source-declared `ab`
-            // series: extents once in source order (first range outermost),
-            // binders in the same order, and no `apud` clause because this is
-            // a product rather than a zip. Locale spellings use the same
-            // keyword/contextual-keyword surface as the lockstep arm.
+            // A legacy range-product HIR node prints the equivalent explicit
+            // nested clauses; the parser and lowering no longer use an implicit
+            // comma-separated range series.
             HirExpressionKind::IteraRange {
                 ranges,
                 bindings,
@@ -823,16 +836,16 @@ impl super::FaberCodegen<'_> {
             } => {
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("ab"));
-                writer.write(" ");
                 for (index, range) in ranges.iter().enumerate() {
                     if index > 0 {
                         writer.write(", ");
                     }
+                    writer.write(surface.contextual_keyword("ab"));
+                    writer.write(" ");
                     self.write_expr(range, names, surface, writer);
                 }
                 writer.write(" ");
-                writer.write(loop_binder_keyword(*mutable, surface));
+                write_loop_binder_marker(writer, *mutable, surface);
                 writer.write(" ");
                 for (index, (_, binding_name)) in bindings.iter().enumerate() {
                     if index > 0 {
@@ -904,7 +917,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(target, 1, names, surface, writer);
                 writer.write(" ↤ ");
                 self.write_expr_prec(source, 1, names, surface, writer);
-                self.write_conversio_assign_via(params, surface, writer);
+                self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
                     self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -1051,14 +1064,14 @@ impl super::FaberCodegen<'_> {
                     // template-application shape must survive so the semantic
                     // program re-renders with only its spellings changed.
                     // The template keeps `«…»` when its text holds `"` or a
-                    // newline, exactly like a plain `textus` literal.
-                    self.write_textus_literal(template, writer);
+                    // newline, exactly like a plain `text` literal.
+                    self.write_text_literal(template, writer);
                     let refs: Vec<&HirExpression> = args.iter().collect();
                     self.write_template_actuals(&refs, authored, names, surface, writer);
                 } else {
                     writer.write(surface.contextual_keyword("scriptum"));
                     writer.write("(");
-                    self.write_textus_literal(template, writer);
+                    self.write_text_literal(template, writer);
                     for arg in args {
                         writer.write(", ");
                         self.write_expr(arg, names, surface, writer);
@@ -1484,7 +1497,7 @@ impl super::FaberCodegen<'_> {
                 // value binds tighter than the format tier.
                 self.write_expr_prec(value, 5, names, surface, writer);
                 writer.write(" ¶ ");
-                self.write_textus_literal(*spec, writer);
+                self.write_text_literal(*spec, writer);
             }
             HirExpressionKind::SinkInto { sink, item } => {
                 // `sink ⇜ item` — like `⇇`, the glyph is an operator token and
@@ -2347,7 +2360,7 @@ impl super::FaberCodegen<'_> {
                 else {
                     return None;
                 };
-                strip_conversio_wrappers(numerator)
+                strip_conversion_wrappers(numerator)
             }
             radix_hir::HirAxisMethod::Sum
             | radix_hir::HirAxisMethod::Max
@@ -2766,7 +2779,7 @@ fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
 /// Integer-element mean expansion converts the exact sum before dividing. This
 /// probe strips explicit as well as implicit `Conversio` nodes, but not `Widen`;
 /// the enclosing witness authorizes recovering the call instead of those nodes.
-fn strip_conversio_wrappers(mut expr: &HirExpression) -> &HirExpression {
+fn strip_conversion_wrappers(mut expr: &HirExpression) -> &HirExpression {
     while let HirExpressionKind::Conversio { source, .. } = &expr.kind {
         expr = source;
     }

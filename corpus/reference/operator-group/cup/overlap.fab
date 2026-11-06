@@ -9,14 +9,6 @@ syntax = "typus <name> = <genus> ∪ <genus>; <union>.<shared member>"
 related = ["typus", "genus", "discerne"]
 locale = "en"
 
-+++ text stdout
-rota: 12
-tabula: 9
-20
-13
-mensa
-16
-
 +++ faber
 # =============================================================================
 # ∪ — Union overlap access
@@ -87,3 +79,11 @@ main {
     print f.nomen
     print f.area()
 }
+
++++ text stdout
+rota: 12
+tabula: 9
+20
+13
+mensa
+16

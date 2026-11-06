@@ -9,10 +9,6 @@ syntax = "fn f<T = string, size D = 64>(...) — binding order: explicit, then i
 related = ["generic", "generic-call-type-args", "functio"]
 locale = "en"
 
-+++ text stdout
-42
-media
-
 +++ faber
 # =============================================================================
 # generic-defaults — Generic parameter defaults with the = spelling
@@ -67,3 +63,7 @@ main {
     print pick<int>(42)
     print pick("media")
 }
+
++++ text stdout
+42
+media

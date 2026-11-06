@@ -22,7 +22,7 @@ const LOCALES: &[&str] = &["la", "zh-Hans", "zh-Hant", "vi", "ar", "hi", "th-TH"
 
 /// Canonical Latin source: a small program with enough keywords to prove
 /// localization actually happened (functio, redde, fixum, nota, incipit,
-/// textus type).
+/// text type).
 const CANONICAL_SOURCE: &str = "\
 functio saluta(textus phr) → textus {
   redde phr
@@ -354,7 +354,7 @@ fn th_locale_vacua_acceptance_is_bounded_to_owned_rows() {
     // Owned row: the th-TH `vacua` gloss (`เซตว่าง`) parses as the
     // empty-collection marker. The fixture uses the declared th-TH surface
     // for its support keywords (`เริ่ม` incipit, `คงที่` fixum, `บันทึก` nota,
-    // `เทนเซอร์` tensor, `เศษ` fractus) — pack-authoritative, no Latin
+    // `เทนเซอร์` tensor, `เศษ` float) — pack-authoritative, no Latin
     // support vocabulary under the non-la pack.
     let owned = "เริ่ม {\n  กำหนด เทนเซอร์<f32, []> empty ← เซตว่าง\n  บันทึก empty\n}\n";
     let result = reemit_faber(

@@ -9,6 +9,10 @@ related = ["own"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM050:use_after_move"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — own use after move (MU-3)

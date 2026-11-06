@@ -9,9 +9,6 @@ syntax = "xs[<start>‥<end>]"
 related = ["lista", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # lista — a range index copies a window; the bounds are checked at run time.
@@ -53,3 +50,6 @@ main {
     print xs[0 ‥ n]
     print "after"
 }
+
++++ text stdout
+before

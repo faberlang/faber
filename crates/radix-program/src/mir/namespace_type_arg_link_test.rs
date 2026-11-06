@@ -651,7 +651,7 @@ kind = "bin"
 
 /// A CLI `main` whose declared `@ operand string root` is only printed must
 /// link and validate. This probe narrows whether the `Struct` operand reaches
-/// the `textus` call parameter or is already mistyped at the operand surface
+/// the `text` call parameter or is already mistyped at the operand surface
 /// (P2).
 #[test]
 fn package_mir_cli_operand_print_only_validates() {
@@ -764,16 +764,16 @@ fn package_mir_norma_fs_read_file_main_is_try_call() {
 
 /// After instantiation with `T = string`, the instantiated `norma:fs`
 /// `read_file` body must reach a conversion of its `solum:lege` result to
-/// the interned `textus` primitive, not leave a generic `Type::Param`
+/// the interned `text` primitive, not leave a generic `Type::Param`
 /// conversion target.
 ///
 /// A bare failable `sermo ↦ T` lowers through a synthetic conversion helper
 /// (so its failure row applies), so the conversion statement lives in the
 /// helper the instantiated `read_file` calls, not in its own blocks. The
 /// probe (`docs/audits/pumpfix-review1-f5-c-probe.md`) shows the one
-/// `read_file<string>` body is now substituted (`T = textus`) and its
+/// `read_file<string>` body is now substituted (`T = text`) and its
 /// `TryCall` callee carries the `Convert` whose target is the interned
-/// `textus`.
+/// `text`.
 #[test]
 fn package_mir_norma_fs_read_file_string_body_converts_to_textus() {
     let dir = crate::test_support::test_temp_dir("norma-fs-read-file-string-body");
@@ -787,7 +787,7 @@ fn package_mir_norma_fs_read_file_string_body_converts_to_textus() {
         |lowered| {
             let program = lowered.validated.program();
             let types = lowered.validated.validation().types.as_table();
-            let textus = types.primitive(Primitive::Textus);
+            let text = types.primitive(Primitive::Textus);
 
             let read_file = program
                 .functions
@@ -830,10 +830,10 @@ fn package_mir_norma_fs_read_file_string_body_converts_to_textus() {
                             if matches!(
                                 &call.intrinsic,
                                 MirIntrinsic::Convert(conversion)
-                                    if conversion.target_ty.semantic_id() == textus
+                                    if conversion.target_ty.semantic_id() == text
                             )
                     ))),
-                "instantiated read_file must convert its result to the interned textus type"
+                "instantiated read_file must convert its result to the interned text type"
             );
         },
     )

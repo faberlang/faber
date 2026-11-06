@@ -1,6 +1,6 @@
 //! Tests for the intrinsic registration table.
 //! Proves: rows are unique per (receiver, name, arity); tabula, intervallum,
-//! lista, sparsa, textus, and atomic receivers resolve correctly; higher-order
+//! list, sparsa, text, and atomic receivers resolve correctly; higher-order
 //! and collection-op classifications match.
 
 use super::{INTRINSICS, IntrinsicMirKind, IntrinsicReceiver};
@@ -437,7 +437,7 @@ fn regex_replace_and_text_escape_resolve_by_receiver() {
     let text = types.get(types.primitive(Primitive::Textus));
 
     // `muta` is one Latin name on two receivers: the regex row replaces
-    // matches, the textus row replaces a literal substring. Receiver type picks
+    // matches, the text row replaces a literal substring. Receiver type picks
     // the operation; the two never share a row.
     let regex_replace = lookup_method_for_type(regex, "muta", 2).expect("regex muta");
     assert_eq!(regex_replace.receiver, IntrinsicReceiver::Regex);

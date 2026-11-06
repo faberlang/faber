@@ -1,0 +1,62 @@
++++ toml
+term = "performance-sized-list"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "itera_stmt", "itera_clause", "itera_binding", "expression", "literal", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "assignment", "equality", "equality_tail", "additive_expr", "array_literal", "nota_stmt", "incipit_stmt"]
+category = "list"
+summary = "Contrasts dynamically growing append-built output with a statically capacity-sized list."
+syntax = "mut list<T> xs ← [] | mut list<T, size N> xs ← []"
+related = ["lista", "itera", "performance-fast-forms"]
+locale = "en"
+
++++ faber
+# Both branches append the same runtime input sequence of 200,000 values.
+# The benchmark argument repeats construction and summation 50 times; corpus
+# execution takes the default single sweep.
+fn dynamic_total(list<int> input) → int {
+    mut list<int> values ← []
+    for from input let value {
+        values.append(value)
+    }
+    mut int total ← 0
+    for from values let value {
+        total ← total + value
+    }
+    return total
+}
+
+fn sized_total(list<int> input) → int ⇥ string {
+    mut list<int, size 200000> values ← []
+    for from input let value {
+        values.append(value)
+    }
+    mut int total ← 0
+    for from values let value {
+        total ← total + value
+    }
+    return total
+}
+
+main args args {
+    mut list<int> input ← []
+    for range 0 ‥ 200000 let i {
+        input.append(i)
+    }
+    mut int repeats ← 1
+    if args.length() ≻ 1 and args[1] ≡ "benchmark" {
+        repeats ← 50
+    }
+    mut int total ← 0
+    for range 0 ‥ repeats let repeat {
+        if args.length() ≻ 0 and args[0] ≡ "dynamic" {
+            total ← total + dynamic_total(input)
+        }
+        else {
+            total ← total + (sized_total(input) ⊥ 0)
+        }
+        total ← total + 0 * repeat
+    }
+    print total
+}
+
++++ text stdout
+19999900000

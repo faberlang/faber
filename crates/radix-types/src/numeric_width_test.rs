@@ -1,5 +1,5 @@
 //! [`NumericWidth`] marker parsing (standalone and sugar-prefixed), widening
-//! lattice, tensor element policy, and bare-numerus identity with i64.
+//! lattice, tensor element policy, and bare-integer identity with i64.
 
 use crate::{
     NumericWidth, WidthError, is_ascii_format_hint, is_conversio_radix_hint,
@@ -286,7 +286,7 @@ fn ascii_format_hints_are_hex_bin_oct_only() {
         );
         assert!(is_conversio_radix_hint(marker));
     }
-    // `via Bits` retired: no longer a conversio hint.
+    // `via Bits` retired: no longer a conversion hint.
     assert!(!is_conversio_radix_hint("Bits"));
     // Lower-case spellings are accepted alongside the title-case surface form.
     assert!(is_ascii_format_hint("hex"));

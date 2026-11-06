@@ -453,7 +453,7 @@ functio ce_loss(tf32[2, 2] logits, tf32[2, 2] targets) → fractus {
 }
 
 // ---------------------------------------------------------------------------
-// ARC-1 (air-reducta-cumulata): red drivers pinning the decline paths.
+// ARC-1 (air-reduced-cumulata): red drivers pinning the decline paths.
 // Named combines must themselves target the AIR lane; closure combines
 // additionally hit the stable closure reject.
 // ---------------------------------------------------------------------------
@@ -510,7 +510,7 @@ functio loss(tf32[2, 2] x) → fractus {
 
 #[test]
 fn base_lane_cumulata_is_registered_on_lista_only() {
-    // ARC-2: the base lane now owns the lista scan row, while tensor
+    // ARC-2: the base lane now owns the list scan row, while tensor
     // admission remains reserved for ARC-3+.
     assert!(
         radix_intrinsics::lookup_method(radix_intrinsics::IntrinsicReceiver::Lista, "cumulata", 2,)
@@ -853,6 +853,7 @@ fn ar2_dum_and_itera_variants_carry_no_catch_field() {
             filum: None,
             binding: index_def,
             binding_name: index_name,
+            binding_ty: None,
             iter: source,
             body,
             mutable: false,
@@ -1056,7 +1057,7 @@ functio b(bivalens bad) → numerus {
 
 #[test]
 fn air_lane_declines_recovery_arm_type_mismatch() {
-    // Statement form: the region's normal exit is a numerus value (redde 1),
+    // Statement form: the region's normal exit is a number value (redde 1),
     // but the recovery arm exits without a value of that type.
     let handled = air_errors(
         r#"
@@ -1072,7 +1073,7 @@ functio d(bivalens bad) → numerus {
     );
     expect_air_issue(&handled, "recovery_type_mismatch");
 
-    // Per-arm form: the then arm completes with a numerus value, so the
+    // Per-arm form: the then arm completes with a number value, so the
     // recovery arm must resolve to the same value type.
     let then_catch = air_errors(
         r#"
@@ -1242,7 +1243,7 @@ functio loss(tf32[2, 2] x) → numerus {
 }
 
 // ---------------------------------------------------------------------------
-// ATH-3 (AIR Tier 0.5): recovery-arm Conversio slice. A conversion with an
+// ATH-3 (AIR Tier 0.5): recovery-arm conversion slice. A conversion with an
 // inline `⊥` default resolves its failure inside its own expression —
 // self-resolved union dataflow, admitted like a locally-resolved handler. A
 // conversion without recovery is a boundary throw and keeps the
@@ -1341,24 +1342,25 @@ functio parse_or_zero(textus s, numerus fallback) → numerus {
 }
 
 #[test]
-fn rejects_nary_range_product_loop_fail_closed() {
-    // NR-2 (nary-range-walk): the Cartesian `itera ab` product keeps the AIR
-    // fail-closed loop policy — the same `itera_loop` reject as the
-    // single-range and lockstep forms, with ranges and body still walked for
-    // nested purity facts.
-    let itera = air_errors(
+fn nested_range_clause_is_refused_before_air_checks() {
+    let diagnostics = analyze(
         r#"
 @ radix lane "air"
 functio grid(numerus m, numerus n) → numerus {
     varia numerus total ← 0
-    itera ab 0‥m, 0‥n sit i, j {
+    itera ab 0‥m, ab 0‥n sit i, j {
         total ← i
     }
     redde total
 }
 "#,
     );
-    expect_air_issue(&itera, "itera_loop");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses stay a named lowering refusal: {diagnostics:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------

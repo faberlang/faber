@@ -11,7 +11,9 @@ aliases = ["describe", "suite"]
 related = ["proba", "adfirma"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # probandum — Groups related test cases into a named suite.
@@ -59,3 +61,5 @@ describe "arithmetica" {
         }
     }
 }
+
++++ text stdout

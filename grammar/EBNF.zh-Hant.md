@@ -47,11 +47,11 @@ const_init ::= insere_expr | expression
 # [018] insere_expr
 insere_expr ::= '嵌入' STRING
 # [019] fixum_decl
-fixum_decl ::= ('定值' type_annotation IDENTIFIER '=' const_init) | ('變值' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+fixum_decl ::= ('定值' '尺寸' IDENTIFIER '=' NATURAL) | ('定值' type_annotation IDENTIFIER '=' const_init) | ('變值' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [020] figendum_decl
 figendum_decl ::= ('等定' | '等變') type_annotation IDENTIFIER '←' expression
 # [021] sit_decl
-sit_decl ::= '設為' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+sit_decl ::= ('設為' '尺寸' IDENTIFIER '←' expression) | ('設為' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 # [022] ref_decl
 ref_decl ::= '從' concrete_type IDENTIFIER '←' expression
 # [023] array_destruct
@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause ((',' | '且') itera_clause)* | '從' expression) apud_clause? filum_clause? ('設為' | '變值') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('設為' | '變值') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('取自' | '範圍') expression
+itera_clause ::= ('取自' | '範圍') expression ('且' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('且' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -1209,11 +1209,20 @@ trailing spaces or a missing final newline, which the text rule ignores.
 
 Every marker opens a section. There are no closers: a section runs to the next
 marker line or the end of the file. Each section, and each stream whatever its
-format, appears at most once, and the
-order is free, except that the header is always on line 1. Any other line that
+format, appears at most once, in any order; the parser accepts any order, except
+that the header is always on line 1. One empty line immediately before each
+marker after the first line is a separator, not section content. Any additional
+empty lines before a marker belong to the section above it. The reader removes
+exactly the one separator line and preserves the others. Any other line that
 starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
 hole or a helper.
+
+`faber format` writes the header first, then the program, then tests, then run
+fixtures ordered by stream: stdin, stdout, stderr. Fixture format does not affect
+its position, and repeated sections of the same kind keep their order. The
+formatter preserves section payload bytes while sorting and normalizing
+separators; an unknown kind stays among the same neighbours and is reported.
 
 Where the program is:
 
@@ -1233,8 +1242,8 @@ error; in particular `+++ toml` is closed by `+++ faber`, never by a bare
 
 `check`, `run`, `build` and `emit` compile only the program section and ignore
 the others; programs cannot read any section. Diagnostics point at lines of the
-original file. `format` rewrites only the program section and keeps every
-other section's bytes, and the order of the sections, unchanged. Structural
+original file. `format` rewrites the program section and writes recognized
+sections in the canonical order above, keeping their payload bytes unchanged. Structural
 errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
 `unknown_section_format`, `unknown_section_name`, `duplicate_section`,
 `toml_not_first_line`, `stray_bare_marker`, `marker_inside_legacy_header`,
@@ -1340,10 +1349,13 @@ use a top-level function.
   `_` is the explicit request to infer, and the type-omitted `設為 name ← e`
   (likewise `變值 name`, `從 name`, `定值 name`) is `PARSE010`
   `binding_type_slot_required`. It may be declared without an initializer and
-  assigned exactly once later, then frozen. `變值` (en `mut`) = writable name
+  assigned exactly once later, then frozen, except a size witness, which needs
+  its initializer immediately. `變值` (en `mut`) = writable name
   (reassignable). `定值` (en `const`) = compile-time constant only, and it goes
   with `=`: a run-time `定值 T name ← e` is `PARSE010` `runtime_const_retired`
-  (write `設為`), and the old English spelling `var` is `PARSE010` `var_retired`
+  (write `設為`); the same holds for `定值 尺寸 N ← e` (write
+  `設為 尺寸 N ← e`). `定值 尺寸 N = 64` remains a static size
+  constant. The old English spelling `var` is `PARSE010` `var_retired`
   (write `mut`).
 - `從 T name ← place` (en `ref T name ← place`) is a re-pointable name that
   reads through to a place: the name may be bound to another place, a write
@@ -1352,11 +1364,12 @@ use a top-level function.
   (`PARSE010` `ref_local_value_marker`).
 - `等定` / `等變` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
-- `↢` is the await-directed initializer for an ordinary declaration:
-  `定值 T name ↢ future`, `變值 T name ↢ future`, or `設為 _ name ↢ future`.
-  It has the same await and alternate-propagation semantics as
+- `↢` is the await-directed initializer for an ordinary run-time declaration:
+  `變值 T name ↢ future` or `設為 T name ↢ future`. It has the same await and
+  alternate-propagation semantics as `等變 T name ← future` or
   `等定 T name ← future`, but it is not a general expression operator and
-  cannot target an existing place.
+  cannot target an existing place. `定值`/`const` has no await initializer:
+  compile-time constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `變值 _ name ← value`
 - `設為 _ name ← value` is the inferred write-once local; `設為 T name ← value` is the typed one
 - `設為 _ name` (no initializer) is the inferred deferred
@@ -1371,7 +1384,12 @@ use a top-level function.
   and the other operators on scalars, module constants, earlier constants) and
   must fit `T` whatever `T`'s overflow policy: `定值 u8 d = 300` is a compile
   error even for `saturating<u8>`. `定值 _ x = 10` infers `int`. The result is
-  an ordinary immutable local of type `T`. `變值` never takes `=`
+  an ordinary immutable local of type `T`. For a size, `定值 尺寸 N = 64`
+  is its compile-time form; `設為 尺寸 N ← e` (en `let size N ← e`) is a
+  write-once run-time size witness that may appear in type dimensions. It must
+  have an initializer; deferred `設為 尺寸 N`, `變值 尺寸 N` and
+  `從 尺寸 N` are not witnesses. The retired `定值 尺寸 N ← e`
+  spelling is `PARSE010 runtime_const_retired`. `變值` never takes `=`
   (`varia_compile_time_initializer`), and a value that is not known at compile
   time is stored with `←` (`constant_initializer_not_constant`, SEM060).
 - Deferred init: `設為 numerus x` or `設為 x` declares an uninitialized immutable
@@ -1383,18 +1401,18 @@ use a top-level function.
 A plain `←` bind into a writable name shares the source value; `拷貝` and
 `擁有` are the two legal ways to detach it. Binding a shareable payload — a
 collection or a genus value, including an `Option` or alias of one — from a
-read-only source (a `定值` local or a module constant) into a writable
+read-only source (a `設為` or `定值` local, or a module constant) into a writable
 `變值` name is `SEM065` `const_shared_into_var`; scalars bind by value and
 are always legal.
 
-| Binding (target `變值 b`) | `定值` / module-constant source | `變值` source |
-| -------------------------- | -------------------------------- | -------------- |
+| Binding (target `變值 b`) | `設為` / `定值` / module-constant source | `變值` source |
+| -------------------------- | --------------------------------------- | -------------- |
 | `變值 T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
 | `變值 T b ← 拷貝 a` (en `拷貝`) | accepted — `b` is an independent value | accepted — independent value |
 | `變值 T b ← 擁有 a` (en `擁有`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
 | `取自 a 變值 x, 其餘 r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value; the `其餘` binder shares the whole source, so a shareable source is SEM065 too | accepted — each binder shares its field, `其餘` shares the whole source; the source evaluates once |
 
-- An immutable target never triggers SEM065: `定值 T b ← a` is accepted for
+- An immutable target never triggers SEM065: `設為 T b ← a` is accepted for
   every source.
 - An unmarked or `從`/`ref` parameter source is outside SEM065; the borrow
   pass tracks the alias and refuses in-place mutation through it (for example
@@ -1558,8 +1576,7 @@ rewrite the annotation form to the keyword head. A declaration carrying both
 the kernel annotation and the keyword head is a named error, never a silent
 merge.
 
-A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28,
-`docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28).
 `內核 name(...) { ... }` is the default tier.
 `內核 name(...) 寬鬆 { ... }` (en `kernel name(...) relaxed { ... }`) adds
 approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float
@@ -1793,9 +1810,8 @@ Faber-preferred for language, stdlib, host routes, or compiler-owned intrinsic A
 Prefer one word. If one word cannot carry the meaning, use snake_case only in
 rare cases. If neither shape works, the method probably does not belong in the
 core surface unless it is critical. Stdlib encode/decode uses the
-mechanical verb trio `pange` / `solve` / `tempta` across modules — see
-`docs/stdlib/stdlib-mechanical-verbs.md`. The public text library is
-`norma:chorda` — see `docs/stdlib/chorda-methods.md`.
+mechanical verb trio `pange` / `solve` / `tempta` across modules. The public
+text library is `norma:text`.
 
 ### Modules (`模組`)
 
@@ -2024,8 +2040,7 @@ happens in the ether): `(a + b) / 2` with `wrapping<u8>` 200 and 100 is
 `+ - * ⇐ ∧ ∨ ⊻ ¬` that feed a store directly, reducing once at the end equals
 reducing each step, so, for number types, a backend may keep per-operation
 modular arithmetic there, where no one can observe the difference (raw bits
-`b8`..`b64` are not numbers and act at their width, `docs/design/numeric-model.md`
-section 8); the operand of `⇒`, `/`, `%`
+`b8`..`b64` are not numbers and act at their width); the operand of `⇒`, `/`, `%`
 and a comparison is read, so it is exact. Ported hash and crypto code keeps its
 results by storing into a `wrapping<W>` slot before dividing, shifting right or
 comparing. Within one policy
@@ -2033,8 +2048,7 @@ family a store into a narrower width applies the slot's policy
 (`wrapping<u32>` into `wrapping<u8>` reduces); crossing policy families needs
 `↦` (superseded 2026-10-27 by ruling 51, ruled and not yet built: a value read
 from any cell is a number and the destination's policy applies to the exact
-value whatever the source's policy; `docs/design/numeric-model.md` section 8,
-*Store policy belongs to the destination*; until it is built the compiler still
+value whatever the source's policy; until it is built the compiler still
 refuses a store from another policy). A constant stored with `←` follows the slot's policy
 (`saturating<u8> w ← 300` is 255, `wrapping<u8> w ← -1` is 255, and a trapping
 slot's certain trap is a compile error); a constant in an `=` position
@@ -2150,8 +2164,8 @@ from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
 `u8`. Only trapping types grow. A `模數<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
-mid-expression (number types only: raw bits `b8`..`b64` act at their width,
-`docs/design/numeric-model.md` section 8). Growth stops at the 64-bit containers: past them the
+mid-expression (number types only: raw bits `b8`..`b64` act at their width).
+Growth stops at the 64-bit containers: past them the
 type keeps the sign of the range (`i64` if it can be negative, else `u64`), so
 `u64 - u64` is `i64` (operator ruling 2026-09-30: it does not become `inf`;
 write `a ↦ inf - b` for the exact difference). `_` slots take the expression's
@@ -2241,7 +2255,7 @@ width, NaN converting to `0` (the cross-tier Rust `as` status quo); integer
 `W` arithmetic traps on overflow while float→integer conversion
 clamps. Overflow policy lives in the type. For number types there are no per-operation
 checked, wrapping, or saturating method families (raw bits `b8`..`b64` act at
-their width, `docs/design/numeric-model.md` section 8). To ask "does this fit?" of untrusted
+their width). To ask "does this fit?" of untrusted
 input, convert it to the narrow type with `↦` and handle the failure through the
 error channel. The `inf` rows are in The unbounded integer `inf`.
 
@@ -2392,7 +2406,7 @@ matrix and the numeric model; this file states only the language.
 | `trapped<R, T>` | built-in discriminated union of a `陷阱` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `比對` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `捕捉` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift `int` explicitly at its checked store: `const size N ← n` captures a named size, while `size n` marks a run-time tensor extent. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `設為 尺寸 N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `定值 尺寸 N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
@@ -2408,7 +2422,7 @@ Construct multi-dimensional tensors via `structa` / `↦`, or build the typed ze
 
 Tensor index/shape intrinsic slots (`accipe`, `ponde`, `forma`, `crea`, `structa`) accept integer lists that fit the canonical `lista<numerus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
 
-Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant (see `docs/design/type-hole-union.md`). Tagged unions use `分支聯集`.
+Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant. Tagged unions use `分支聯集`.
 `copia.unio()` is a set method, not a type constructor.
 
 ### Type Sugar
@@ -2490,7 +2504,7 @@ prefer sugar. Choose per module or file.
 
 
 - `當` = while
-- `遍歷` has explicit source clauses: every clause starts with `取自` or `範圍`; comma-separated clauses mean nested loops, while `且` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `遍歷 範圍 r1, 範圍 r2 設為 i, j { … }` is nested range iteration, while `遍歷 取自 a 且 取自 b 設為 x, y { … }` walks both sources together. `遍歷 從 …` remains unary key iteration. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
+- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `且`/`and`, with one same-clause binder per source joined by `且`/`and`. An `範圍`/`range` clause is one range; joining ranges with `且` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `變值`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`且` is the source separator. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
 - In an `遍歷 ... 執行緒` lane body, `傳回 執行緒` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `傳回` stays forbidden there; `傳回 執行緒` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `繼續` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `每`).** The bounds alone pick the
@@ -3278,16 +3292,27 @@ call, never the intrinsic.
 
 ### Comments
 
-Faber accepts **line comments only**: `#` through end of line. The `#` must be the
-first non-whitespace token on the logical line (optional leading ASCII spaces or
-tabs only — other Unicode space separators are not skipped by the lexer).
-A `#` that follows any other token on the same line is a **lex error** with the
-message `# comments must start a line; move this comment above the code`.
+Faber accepts line comments from `#` through the end of the line. A line-start
+comment (after optional ASCII spaces or tabs) attaches forward as
+`leading_trivia` to the next statement or declaration. An end-of-line comment
+is also accepted after code only when the code on that same line completes a
+statement or declaration, or ends at `{` opening a block. It attaches as
+trailing trivia to the completed statement/declaration or to the block opener;
+a comment after `}` belongs to the statement or declaration that closes the
+block. A comment inside a multi-line unfinished expression, or after an
+operator that leaves the expression unfinished, is refused with
+`LEX007:inline_hash_after_code`: “# comments may end a line that ends a
+statement or opens a block.”
 
-Valid line-start comments attach forward as `leading_trivia` on the following
-statement or declaration (see comment-preservation). `#` inside string literals,
-`ascii` literals, `forma` templates, and other delimited literals is **not** a
-comment.
+Placement shorthand (comments are trivia, not grammar tokens):
+
+```ebnf
+line-comment = '#' *(non-newline)
+inline-placement = line-start | complete-statement line-comment | block-opener line-comment
+```
+
+`#` inside string literals, `ascii` literals, `forma` templates, and other
+delimited literals is **not** a comment.
 
 ---
 

@@ -11,6 +11,10 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:float_to_integer_requires_rounding"
 ruling = "ea7cfde1"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # float to integer — rejected without a rounding choice

@@ -10,6 +10,10 @@ related = ["sparsa", "tensor", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:sparsa_tensor_shape_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

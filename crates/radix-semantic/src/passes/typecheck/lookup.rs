@@ -785,7 +785,7 @@ impl TypeChecker<'_> {
                     literal_ty
                 } else if self.literal_exceeds_signed_numerus_domain(literal_ty, *value) {
                     // The lexer now carries a u64 magnitude, so the signed
-                    // numerus cap that used to be lexical lives here: magnitudes
+                    // number cap that used to be lexical lives here: magnitudes
                     // above i64::MAX need a `u64` or unbounded `inf` target.
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
@@ -1210,7 +1210,7 @@ impl TypeChecker<'_> {
         }
 
         // A declared scalar value type is not a schema for a nested JSON tree.
-        // Only valor admits composites; do not infer a recursive map value type.
+        // Only value admits composites; do not infer a recursive map value type.
         let accepts_nested = matches!(
             self.types.get(self.resolve_inferred_type(value_ty)),
             Type::Primitive(Primitive::Valor)

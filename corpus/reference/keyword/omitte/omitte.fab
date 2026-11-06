@@ -11,7 +11,9 @@ aliases = ["skip"]
 related = ["proba", "futurum"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # omitte — Marks a test case as skipped with a reason.
@@ -42,3 +44,5 @@ locale = "en"
 test "database connection" skip "blocked" {
     assert false
 }
+
++++ text stdout

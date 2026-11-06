@@ -10,6 +10,10 @@ related = ["numerus", "fractus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE040:numeric_wrapper_retired"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

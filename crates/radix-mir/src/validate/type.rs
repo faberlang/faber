@@ -523,9 +523,9 @@ impl Validator<'_, '_> {
         span: Span,
     ) -> Option<MirType> {
         if let Some((_, index_ty)) = index {
-            // A range index is a window read, not a scalar numerus key.
+            // A range index is a window read, not a scalar integer key.
             // Its bounds must still be integer-valued, and the window
-            // preserves the octeti carrier for a following conversion.
+            // preserves the bytes carrier for a following conversion.
             if let Some(range_bound) = self.intervallum_bound(index_ty) {
                 self.require_assignable(
                     MirType::semantic(range_bound),

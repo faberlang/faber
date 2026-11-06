@@ -166,7 +166,7 @@ impl AbiPayload {
     /// Selection is explicit and exhaustive over the reported surface: the
     /// ordinary symbol rows followed by the gradient-storage rows, the five
     /// enum families named below, every status code, and every diagnostic
-    /// row. Not every export of the leaf is in the payload — type tags, valor
+    /// row. Not every export of the leaf is in the payload — type tags, value
     /// classes, gradient discriminators, and trap kinds are deliberately not
     /// reported here, so a payload section cannot be treated as the complete
     /// leaf surface.

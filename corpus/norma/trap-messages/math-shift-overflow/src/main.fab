@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "numerus overflow"
+
++++ faber
+import from "norma:math" math
+
+main {
+    print math.shift_left(1, 64)
+}
+
++++ text stdout

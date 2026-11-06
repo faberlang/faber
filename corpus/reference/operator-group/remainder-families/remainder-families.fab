@@ -9,19 +9,6 @@ syntax = "<number> % <number>"
 related = ["%", "/", "numerus", "d64", "fractus"]
 locale = "en"
 
-+++ text stdout
-1
--1
-0.5
--0.5
--1.5
-1.5
-0.5
--0.5
--1.5
-1.5
-0.5
-
 +++ faber
 # =============================================================================
 # remainder-families — `%` is one operator on integers, d64 and floats
@@ -82,3 +69,16 @@ main {
     let f32 f32_pos2 ← 2.0
     print f32_neg75 % f32_pos2
 }
+
++++ text stdout
+1
+-1
+0.5
+-0.5
+-1.5
+1.5
+0.5
+-0.5
+-1.5
+1.5
+0.5

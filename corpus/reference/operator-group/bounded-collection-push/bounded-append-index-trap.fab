@@ -9,9 +9,6 @@ syntax = "rows[i].append(value)"
 related = ["list<T, size N>", "append"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # A projection does not remove the bounded list's push check.
 main {
@@ -20,3 +17,6 @@ main {
     rows[0].append(2)
     print "after"
 }
+
++++ text stdout
+before

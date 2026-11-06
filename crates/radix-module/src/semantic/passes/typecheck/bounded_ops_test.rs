@@ -45,7 +45,7 @@ incipit {
 fn bounded_ops_accipe_and_sectio_typecheck() {
     // need Q3 (operator 2026-10-17): list `sectio` (slice) reports
     // on the error channel the way `at` does, so a helper calling it needs
-    // `⇥ textus`; textus/ascii `sectio` keep trimming and need no handler.
+    // `⇥ textus`; text/ascii `sectio` keep trimming and need no handler.
     assert_accepts_la(
         r"functio probe(
     lista<numerus, magnitudo 8> xs,

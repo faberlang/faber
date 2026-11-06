@@ -126,7 +126,10 @@ functio field_store(varia tensor<f32, [4]> target, i32 at, f32 v) → vacuum {
 /// A genus whose method kernel calls a host function. Appended only where the
 /// test expects the analysis (which runs before kernel legality) to decline.
 const LEAKY: &str = r"
-functio host(f32 x) → f32 { redde x }
+functio host(f32 x) → f32 {
+    nota x
+    redde x
+}
 
 genus Leaky {
     varia tensor<f32, [4]> data
@@ -383,7 +386,7 @@ fn public_kernel_writing_elsewhere_is_rejected() {
 fn overlapping_mut_arguments_of_a_method_call_are_a_borrow_error() {
     // The call-site borrow rule checks a user-method call's arguments (need
     // 1ce9ea98 hole 1), so two `in` arguments naming one tensor are rejected
-    // there first. The filum pass still declines the same call on its own, so
+    // there first. The thread pass still declines the same call on its own, so
     // both diagnostics are present; the second owner is not leaned on.
     let result = analyze_source_la(&kernel(OVER_OUT, "s.both(varia out, varia out, i)"));
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
@@ -404,7 +407,7 @@ fn overlapping_mut_arguments_of_a_method_call_are_a_borrow_error() {
 #[test]
 fn overlapping_mut_arguments_through_the_receiver_are_declined_by_the_pass() {
     // The borrow rule compares the argument places: `out` and `s.data` are
-    // different places to it, though `s` holds `out`. Only the filum pass maps
+    // different places to it, though `s` holds `out`. Only the thread pass maps
     // the receiver's field to the storage it holds, so it is the sole owner of
     // this spelling.
     let source = kernel(OVER_OUT, "s.both(varia out, varia s.data, i)");

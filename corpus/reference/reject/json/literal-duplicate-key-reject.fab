@@ -10,6 +10,10 @@ related = ["json"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:json_duplicate_key"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # json — A JSON object literal cannot repeat a key

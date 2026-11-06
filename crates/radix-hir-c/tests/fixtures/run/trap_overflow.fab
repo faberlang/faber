@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # The width applies at the store: printing first, then the store traps.
 main {

@@ -9,6 +9,10 @@ related = ["sit", "varia"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE010:binder_fixum_retired"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — const binders are retired

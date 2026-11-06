@@ -8,9 +8,6 @@ syntax = "<expression> ↦ <type>"
 related = ["↦", "conversio"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # An explicit numeric cast beyond the target width is a conversion failure.
 # The runner and llvm-host both report exit 65.
@@ -19,3 +16,6 @@ main {
     mut int big ← 300
     print big ↦ u8
 }
+
++++ text stdout
+before

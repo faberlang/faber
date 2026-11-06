@@ -130,8 +130,8 @@ fn swift_and_haskell_never_emit_the_runner_only_list_forms() {
 fn python_lowers_the_runner_only_list_forms() {
     // The Python emitter owns the elementwise lowering (comprehensions with
     // the runner's equal-length trap), so every gated form emits instead of
-    // failing closed; the corpus files lista/lift-scalar and
-    // lista/elementwise-comparison pin the outputs end to end.
+    // failing closed; the corpus files list/lift-scalar and
+    // list/elementwise-comparison pin the outputs end to end.
     for body in RUNNER_ONLY {
         let session = Session::new(
             Config::default()

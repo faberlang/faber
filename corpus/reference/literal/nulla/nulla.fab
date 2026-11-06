@@ -10,11 +10,6 @@ syntax = "nihil"
 related = ["∪", "sponte", "nihil"]
 locale = "en"
 
-+++ text stdout
-none
-true
-true
-
 +++ faber
 # =============================================================================
 # nihil — The null value and nullable union bindings.
@@ -54,3 +49,8 @@ main {
     print nihilne
     print maybe() not is none
 }
+
++++ text stdout
+none
+true
+true

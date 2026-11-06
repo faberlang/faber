@@ -9,9 +9,6 @@ syntax = "xs.append(value)"
 related = ["list<T, size N>", "append"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # list<T, size N>.append — append past capacity aborts
@@ -25,3 +22,6 @@ main {
     xs.append(3)
     print "unreached"
 }
+
++++ text stdout
+before

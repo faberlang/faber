@@ -912,7 +912,7 @@ impl FunctionBuilder<'_> {
     ///
     /// `ty: None`, a mismatched JSON shape, or an unsupported target type is
     /// diagnosed and returns `None`; nested lowering failures propagate.
-    pub(super) fn lower_json_valor_literal(
+    pub(super) fn lower_json_value_literal(
         &mut self,
         value: &radix_syntax::JsonValue,
         ty: Option<TypeId>,

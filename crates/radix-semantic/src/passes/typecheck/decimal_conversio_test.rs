@@ -1,10 +1,10 @@
-//! decimal-widths D3: the semantic conversio/equality arms for
+//! decimal-widths D3: the semantic conversion/equality arms for
 //! `numerus<d64>` / `numerus<d64>`.
 //!
 //! Matrix: within-width `≡` is exact; cross-family `≡` rejects (no
 //! decimal-wins promotion). The `↦` rows are decimal↔integer
-//! (round-half-even), fractus→decimal (string round-trip), decimal→fractus
-//! (defined rounding), and textus→decimal (text-parse row, settled at D3 —
+//! (round-half-even), float→decimal (string round-trip), decimal→float
+//! (defined rounding), and text→decimal (text-parse row, settled at D3 —
 //! consistent with plain `textus ↦ numerus`). `d64` is the only decimal width
 //! (`d32` was removed, D11.7), so there is no decimal width conversion.
 
@@ -20,7 +20,7 @@ fn within_width_d64_equality_accepts() {
 #[test]
 fn cross_family_decimal_integer_equality_rejects() {
     // No decimal-wins promotion: a decimal value never compares bare with an
-    // integer value, even though both are numerus-family widths.
+    // integer value, even though both are number-family widths.
     test_support::assert_rejects_with_issue(
         "functio same(d64 a, numerus n) → bivalens { redde a ≡ n }",
         "equality_exact_types_required",
@@ -35,7 +35,7 @@ fn cross_family_decimal_fractus_equality_rejects() {
     );
 }
 
-// --- conversio rows: decimal ↔ integer (round-half-even) ---
+// --- conversion rows: decimal ↔ integer (round-half-even) ---
 
 #[test]
 fn decimal_to_integer_arrow_accepts() {
@@ -57,7 +57,7 @@ fn unsigned_integer_to_decimal_arrow_accepts() {
     test_support::assert_accepts("functio c(u32 a) → d64 { redde a ↦ d64 }");
 }
 
-// --- conversio rows: fractus ↔ decimal (string round-trip / defined rounding) ---
+// --- conversion rows: float ↔ decimal (string round-trip / defined rounding) ---
 
 #[test]
 fn fractus_to_decimal_arrow_accepts() {
@@ -91,7 +91,7 @@ fn float_narrowing_arrow_still_accepts() {
     test_support::assert_accepts("functio c(f64 x) → f32 { redde x ↦ f32 }");
 }
 
-// --- conversio rows: textus → decimal (settled at D3) ---
+// --- conversion rows: text → decimal (settled at D3) ---
 
 #[test]
 fn textus_to_d64_arrow_accepts() {
@@ -101,8 +101,8 @@ fn textus_to_d64_arrow_accepts() {
 // --- CTR-02: channel contract for the builtin decimal rows ---
 //
 // The `textus → numerus<d64>` text-parse row is failable and keeps the
-// builtin textus payload law: a bare `↦` with no inline recovery is admitted
-// only into a `⇥ textus` channel, and a non-textus channel retains the
+// builtin text payload law: a bare `↦` with no inline recovery is admitted
+// only into a `⇥ textus` channel, and a non-text channel retains the
 // `conversio_failure_channel_textus_required` diagnostic. The d64→d64
 // identity row is total and needs no channel. A builtin row (no conversion
 // function, hence no declared `⇥ E`) never admits failable-call propagation

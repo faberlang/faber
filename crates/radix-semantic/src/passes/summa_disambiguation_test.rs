@@ -1,4 +1,4 @@
-//! SFR-1 (summa-filum-reduction) pins: the `.summa()` tensor receiver stays
+//! SFR-1 (sum-thread-reduction) pins: the `.summa()` tensor receiver stays
 //! an ordinary intrinsic method (kernels call `a.summa()` / `medius.summa()` as
 //! a plain reduction method). K3 keeps `summa` in this ordinary-method row.
 

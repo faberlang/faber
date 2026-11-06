@@ -709,7 +709,7 @@ impl Lowerer<'_> {
         // markers (`@ kernel`, `@ kernel laxus`) stay bare. A fragment rides
         // a field, and the canonical emitter writes fields as one braced
         // record — the only fragment round trip — so every fragment-bearing
-        // nucleum (sugar, braced record, or the declaration head's mode
+        // kernel (sugar, braced record, or the declaration head's mode
         // word) lowers to the braced record.
         let braced = nucleum.braced || nucleum.is_fragment;
         let mut annotation = HirAnnotation::with_fields(family, fields, span);

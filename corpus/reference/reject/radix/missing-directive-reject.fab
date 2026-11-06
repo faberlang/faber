@@ -9,6 +9,10 @@ related = ["radix", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:missing_directive"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # radix — a directive word is required

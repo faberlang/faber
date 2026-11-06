@@ -56,7 +56,7 @@ the checked reconstruction (see PROVENANCE.md). Run from the repository root:
 
 ```sh
 target/debug/faber run corpus/simulations/h264-encoder/smoke
-target/debug/faber corpus corpus-suites/full --target runner --case sim/h264-encoder
+target/debug/faber corpus corpus/simulations --target runner --case h264-encoder/smoke
 ```
 
 The runner route is the interpreter executing the serial path; it is not the

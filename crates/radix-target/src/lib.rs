@@ -621,10 +621,24 @@ impl Target {
             | Target::MirFmir
             | Target::MirFmirBinary
             | Target::HirFaber
-            | Target::HirFhir
-            | Target::HirGo => Leaf::ALL,
+            | Target::HirFhir => Leaf::ALL,
+            Target::HirGo => &[
+                Leaf::Fs,
+                Leaf::Stdio,
+                Leaf::Process,
+                Leaf::Clock,
+                Leaf::Entropy,
+            ],
             Target::MirWasm => &[Leaf::Stdio],
-            Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
+            Target::MirClif => &[
+                Leaf::Fs,
+                Leaf::Stdio,
+                Leaf::Process,
+                Leaf::Clock,
+                Leaf::Tcp,
+                Leaf::Http,
+                Leaf::Websocket,
+            ],
             Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython

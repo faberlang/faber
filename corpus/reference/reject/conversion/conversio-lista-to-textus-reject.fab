@@ -11,6 +11,10 @@ locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:lista_to_textus_unsupported"
 ruling = "05ac0534"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # lista to textus — rejected route

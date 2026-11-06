@@ -10,6 +10,10 @@ related = ["tensor", "typus", "conversio"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:expression_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

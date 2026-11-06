@@ -8,9 +8,6 @@ syntax = "fn second(ref Shelf shelf, int i) → int { return shelf.values[i] }"
 related = ["ref", "genus", "lista"]
 locale = "en"
 
-+++ text stdout
-20
-
 +++ faber
 # Ref genus parameters preserve checked indexing on list fields.
 
@@ -26,3 +23,6 @@ main {
     let Shelf shelf ← Shelf { values = [10, 20, 30] }
     print second(ref shelf, 1)
 }
+
++++ text stdout
+20

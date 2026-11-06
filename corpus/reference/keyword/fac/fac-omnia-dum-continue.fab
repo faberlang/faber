@@ -10,12 +10,6 @@ aliases = ["do all"]
 related = ["fac", "cape", "omnia", "dum"]
 locale = "la"
 
-+++ text stdout
-ok 1
-interceptum 2
-ok 3
-finis 3
-
 +++ faber
 # =============================================================================
 # fac omnia inside dum: a caught error continues the loop
@@ -59,3 +53,9 @@ incipit {
     }
     nota "finis §"(i)
 }
+
++++ text stdout
+ok 1
+interceptum 2
+ok 3
+finis 3

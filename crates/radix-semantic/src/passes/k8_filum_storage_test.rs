@@ -123,7 +123,7 @@ fn with_out_alias(statement: &str) -> String {
 #[test]
 fn mut_param_written_at_own_coordinate_is_accepted() {
     accepted(&with_src(&format!("in {GRID} out"), "out[i] ← value + 1"));
-    // The checked store is failable unless its index is proven in range (K11); a filum binder's
+    // The checked store is failable unless its index is proven in range (K11); a thread binder's
     // range proof lives in the K8 passes, not in typecheck, so the function declares `⇥`.
     accepted(
         &with_src(&format!("in {GRID} out"), "out.ponde([i], value + 1)")
@@ -243,10 +243,9 @@ fn list_param_write_keeps_unknown_identity() {
 }
 
 #[test]
-fn call_from_the_body_stays_declined_with_param_roots() {
-    rejected(
-        &format!(
-            r"functio inner(in {GRID} out) → vacuum {{
+fn pure_ordinary_call_from_the_body_is_inlined_with_param_roots() {
+    accepted(&format!(
+        r"functio inner(in {GRID} out) → vacuum {{
 }}
 functio kernel(in {GRID} out, de {GRID} src) → vacuum {{
     itera ex src apud [i] filum lane sit value {{
@@ -256,9 +255,7 @@ functio kernel(in {GRID} out, de {GRID} src) → vacuum {{
 }}
 incipit {{
 }}"
-        ),
-        "unproved_call_effect",
-    );
+    ));
 }
 
 #[test]

@@ -408,6 +408,9 @@ pub(crate) enum ErrorSink {
     Trap(InferVar),
 }
 
+/// Main's explicit exit value is a process status and must have an integer type.
+const ISSUE_MAIN_EXIT_REQUIRES_INTEGER: &str = "main_exit_requires_integer";
+
 /// Mutable state for one HIR typecheck run.
 ///
 /// The checker is both a visitor and an inference engine. Collection tables hold
@@ -483,7 +486,7 @@ pub(crate) struct TypeChecker<'a> {
     /// markers: the call must echo `axis` on exactly those positions.
     pub axis_params: FxHashMap<DefId, Vec<bool>>,
 
-    /// Method nucleum roles keyed by (struct-or-interface def, method name).
+    /// Method kernel roles keyed by (struct-or-interface def, method name).
     pub method_nucleum_roles: FxHashMap<(DefId, Symbol), NucleumRole>,
 
     /// Source method identities keyed by (owning class, method name).
@@ -1364,7 +1367,16 @@ impl<'a> TypeChecker<'a> {
             self.current_await_context = hir.entry_is_async;
             self.current_await_return_context = false;
             self.in_main_frame = true;
-            self.check_block(entry, None);
+            let entry_ty = self.check_block(entry, None);
+            if let Some(exit_expr) = entry.expr.as_deref()
+                && !self.is_integer(entry_ty)
+            {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
+                    exit_expr.span,
+                );
+            }
             self.in_main_frame = false;
             self.current_await_context = prev_await_context;
             self.current_await_return_context = prev_await_return_context;
