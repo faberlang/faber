@@ -17,7 +17,7 @@ use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
 use radix_types::{
     AppliedArg, FuncSig, IndexExpr, NumericWidth, ParamType, Primitive, RuntimeExtentId,
-    SemanticParamMode, Type, TypeId, TypeTable,
+    SemanticMutability, SemanticParamMode, Type, TypeId, TypeTable,
 };
 
 // -----------------------------------------------------------------------
@@ -6065,17 +6065,18 @@ fn with_types_carries_struct_contracts() {
 // Ruling 2026-10-15 – matrix receivers on the tensor coordinate ops
 // -----------------------------------------------------------------------
 
-/// A `matrix<f32, [2, 2]>` receiver on `TensorGet` (return `Option<f32>`) and
-/// on `TensorSet` (return `vacuum`) validates: the coordinate read/write is
-/// admitted on the matrix path, not only on tensors.
+/// A `matrix<f32, [2, 2]>` receiver behind a mutable access marker on `TensorGet` (return
+/// `Option<f32>`) and `TensorSet` (return `vacuum`) validates. Coordinate access must classify the
+/// underlying matrix rather than rejecting its transparent reference wrapper.
 #[test]
-fn matrix_receiver_coordinate_get_and_set_validate() {
+fn matrix_receiver_coordinate_get_and_set_validate_through_mutable_alias() {
     let mut types = TypeTable::new();
     let f32_element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
-    let matrix = MirType::semantic(types.matrix_with_shape(f32_element, shape));
+    let matrix = types.matrix_with_shape(f32_element, shape);
+    let matrix_ref = MirType::semantic(types.reference(SemanticMutability::Mutable, matrix));
     let index = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
     let optional = MirType::semantic(types.option(f32_element));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
@@ -6092,7 +6093,7 @@ fn matrix_receiver_coordinate_get_and_set_validate() {
                 MirLocal {
                     id: MirLocalId(0),
                     name: None,
-                    ty: matrix,
+                    ty: matrix_ref,
                     mutable: true,
                     span: Span::default(),
                 },
