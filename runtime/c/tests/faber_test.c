@@ -54,6 +54,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    (void)faber_alloc(&arena, 1);
     if ((uintptr_t)faber_alloc(&arena, sizeof(faber_dec)) % _Alignof(faber_dec) != 0) {
         fprintf(stderr, "FAIL arena allocation alignment for faber_dec\n");
         failures++;
