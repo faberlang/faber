@@ -9,14 +9,6 @@ syntax = "for from matrix at [r, c] let cell { }"
 related = ["apud", "itera", "ex", "matrix", "tensor"]
 locale = "en"
 
-+++ text stdout
-0 0 10.0
-0 1 20.0
-0 2 30.0
-1 0 20.0
-1 1 40.0
-1 2 60.0
-
 +++ faber
 # =============================================================================
 # apud rank-2 — `at [r, c]` walks a matrix row-major with one statement.
@@ -53,3 +45,11 @@ main {
         print r, c, cell
     }
 }
+
++++ text stdout
+0 0 10.0
+0 1 20.0
+0 2 30.0
+1 0 20.0
+1 1 40.0
+1 2 60.0

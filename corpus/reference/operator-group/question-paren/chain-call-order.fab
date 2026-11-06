@@ -8,16 +8,6 @@ syntax = "<expression>?(<args>) | <expression>?[<index>]"
 related = ["?(", "?[", "?."]
 locale = "en"
 
-+++ text stdout
-none
-arg evaluated
-10
-101
-102
-none
-idx evaluated
-20
-
 +++ faber
 # =============================================================================
 # ?( — An optional call `?(` skips its arguments when the callee is absent; a named function binds into an optional function type.
@@ -67,3 +57,13 @@ main {
     let list<int> ∪ none here ← [10, 20, 30]
     print here?[idx()]
 }
+
++++ text stdout
+none
+arg evaluated
+10
+101
+102
+none
+idx evaluated
+20

@@ -1,61 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-3
-abc
-0
-
-
-abc
-5
-event: tick
-id: 7
-data: one
-data: two
-
-
-1
-tick
-one
-two
-7
-0
-true
-true
-false
-2
-text/html
-["text/html", "application/json"]
-GET
-/search
-q=a%20b&n=2
-a b
-2
-true
-text/html
-true
-true
-false
-false
-false
-false
-test
-true
-true
-true
-true
-example.com
-8080
-true
-false
-example.com:8080
-example.com
-/a/b?x=1
-/p
-0
-1
-
 +++ faber
 # http-codec: the pure HTTP surface with no socket. Chunked and SSE codecs,
 # request and response value types, header lookups and URL helpers on the
@@ -145,3 +90,58 @@ main {
     pairs.put("X-One", "1")
     print client.headers_from_map(pairs).get("x-one") coalesce "none"
 }
+
++++ text stdout
+3
+abc
+0
+
+
+abc
+5
+event: tick
+id: 7
+data: one
+data: two
+
+
+1
+tick
+one
+two
+7
+0
+true
+true
+false
+2
+text/html
+["text/html", "application/json"]
+GET
+/search
+q=a%20b&n=2
+a b
+2
+true
+text/html
+true
+true
+false
+false
+false
+false
+test
+true
+true
+true
+true
+example.com
+8080
+true
+false
+example.com:8080
+example.com
+/a/b?x=1
+/p
+0
+1

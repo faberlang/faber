@@ -10,17 +10,6 @@ aliases = ["lambda", "closure"]
 related = ["∴", "functio", "numerus"]
 locale = "en"
 
-+++ text stdout
-10
-7
-3
-2
-6
-1
-2
-true
-false
-
 +++ faber
 # =============================================================================
 # clausa — Closure and lambda expressions with inferred or annotated types.
@@ -79,3 +68,14 @@ main {
     print plus(10)
     print plus(-5)
 }
+
++++ text stdout
+10
+7
+3
+2
+6
+1
+2
+true
+false

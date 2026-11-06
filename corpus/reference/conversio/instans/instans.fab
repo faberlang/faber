@@ -9,13 +9,6 @@ syntax = "<expression> ↦ instans | instans<ms> | instans<us> | instans<ns>"
 related = ["↦", "⊥", "textus"]
 locale = "en"
 
-+++ text stdout
-1979-05-27T07:32:00Z
-1979-05-27T07:32:00.000Z
-1979-05-27T07:32:00.123456Z
-1979-05-27T07:32:00.123456000Z
-1979-05-27T07:32:00Z
-
 +++ faber
 # =============================================================================
 # instans — Conversio arms for instans precision family and textus datetime provenance.
@@ -67,3 +60,10 @@ main {
     print nanos ↦ string
     print narrowed ↦ string
 }
+
++++ text stdout
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00.000Z
+1979-05-27T07:32:00.123456Z
+1979-05-27T07:32:00.123456000Z
+1979-05-27T07:32:00Z

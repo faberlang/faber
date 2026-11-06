@@ -89,7 +89,7 @@ fn exact_integer_to_narrow_float(
 ///
 /// # Errors
 /// Returns a conversion error for any payload other than `Float` or `Int`, including `UInt`.
-pub(super) fn extract_fractus_at_width(
+pub(super) fn extract_float_at_width(
     value: Value,
     width: NumericWidth,
     span: Span,

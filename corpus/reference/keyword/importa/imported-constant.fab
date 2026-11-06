@@ -9,9 +9,6 @@ syntax = "const <type> <name> = <namespace>.<CONST> <op> <expression>"
 related = ["importa", "fixum", "publica"]
 locale = "en"
 
-+++ text stdout
-10
-
 +++ faber
 # =============================================================================
 # importa — an imported constant folds in a `=` initializer
@@ -48,3 +45,6 @@ const int D = constantia.BASE * 2
 main {
     print D
 }
+
++++ text stdout
+10

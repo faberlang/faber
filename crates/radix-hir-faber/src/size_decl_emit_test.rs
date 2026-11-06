@@ -1,9 +1,9 @@
-//! `const size` declarations survive a Faber format round trip byte-identically.
+//! `SizeDecl` declarations survive a Faber format round trip byte-identically.
 //!
 //! `SizeDecl` lowers to a `size_decl`-flagged `HirLocal`; the emitter must print
-//! the ruled modifier-first spelling (`const size` en / `const magnitudo` la)
-//! with `←` for the runtime lift and `=` for the static natural, not an
-//! inferred immutable binding.
+//! the runtime witness as `let size` en / `sit magnitudo` la, and the static
+//! natural as `const size` en / `fixum magnitudo` la, with `←` versus `=`; it is
+//! not an inferred immutable binding.
 
 use super::*;
 use crate::FaberCodegen;
@@ -32,6 +32,7 @@ impl KeywordSurface for EnSurface {
     fn contextual_keyword(&self, key: &'static str) -> &'static str {
         match key {
             "fixum" => "const",
+            "sit" => "let",
             _ => key,
         }
     }
@@ -128,7 +129,7 @@ fn size_decl_round_trips_through_faber_spelling() {
     let types = TypeTable::new();
     let hir = size_decl_module(&mut interner, "H", false);
     let code = emit_statement(&hir, &interner, &types);
-    assert_eq!(code.trim_end(), "const size H ← 3", "{code}");
+    assert_eq!(code.trim_end(), "let size H ← 3", "{code}");
 
     // Static natural uses the compile-time `=` glyph per the glyph law.
     let mut interner = Interner::new();
@@ -137,7 +138,7 @@ fn size_decl_round_trips_through_faber_spelling() {
     assert_eq!(code.trim_end(), "const size N = 3", "{code}");
 
     // The emitted spellings re-parse (en pack) as size declarations.
-    for expected in ["const size H ← 3", "const size N = 3"] {
+    for expected in ["let size H ← 3", "const size N = 3"] {
         let source = format!("{{ {expected} }}");
         let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &EnPack));
         assert!(

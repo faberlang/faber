@@ -41,6 +41,7 @@ fn program_with(expr: Expr) -> Program {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),
@@ -99,6 +100,7 @@ fn frame_member_only_in_incipit_exitus_is_a_use() {
         span: Span::default(),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     };
     let program = Program {
         statements: vec![Stmt {
@@ -112,6 +114,7 @@ fn frame_member_only_in_incipit_exitus_is_a_use() {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         span: Span::default(),
         end_trivia: Vec::new(),

@@ -9,11 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-anch-dollar-multi-crlf: n
-anch-caret-multi-cr: n
-anch-caret-multi-lsep: n
-
 +++ faber
 # =============================================================================
 # line-terminators — regex conformance cell
@@ -63,3 +58,8 @@ main {
     print "anch-caret-multi-cr: " + hits("(?m)^b", "a\rb")
     print "anch-caret-multi-lsep: " + hits("(?m)^b", "a§b"(u(8232)))
 }
+
++++ text stdout
+anch-dollar-multi-crlf: n
+anch-caret-multi-cr: n
+anch-caret-multi-lsep: n

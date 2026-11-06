@@ -10,7 +10,7 @@ fn first(tf32[4] xs) → tf32[4] {
 }
 
 main {
-    const size N ← 4
+    let size N ← 4
     let tensor<f32, [size N]> a ← tf32[size N] {}
     print first(a)
 }

@@ -134,18 +134,60 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
     }
 
+    // Emitted host programs take their worker policy to code generation, while the interpreter's
+    // device routes continue to resolve device workers below. Partitions have no emitted-device
+    // meaning and are deliberately ignored on these five host targets.
+    let emitted_workers = match args.target {
+        Some(
+            crate::cli::RunTarget::Python
+            | crate::cli::RunTarget::C
+            | crate::cli::RunTarget::Swift
+            | crate::cli::RunTarget::Go
+            | crate::cli::RunTarget::Ts,
+        ) => Some(resolve_emitted_host_workers(&args, &input_path)),
+        _ => None,
+    };
+
     // `Some` is a fallback to the interpreter that is announced before it starts; `None` is the
     // oracle (`--device reference`), or a failure the interpreter route reports without running.
     let fallback = match args.target {
         // An explicit interpreter and a default-engine decline converge here; keep their execution
         // and failure handling shared so fallback cannot acquire different semantics.
         Some(crate::cli::RunTarget::Runner) => None,
+        Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            emitted_workers.expect("emitted target has worker policy"),
+            &args.args,
+            diagnostic_mode,
+        ),
+        Some(crate::cli::RunTarget::C) => package::cmd_run_c(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            emitted_workers.expect("emitted target has worker policy"),
+            &args.args,
+            diagnostic_mode,
+        ),
+        Some(crate::cli::RunTarget::Swift) => package::cmd_run_swift(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            emitted_workers.expect("emitted target has worker policy"),
+            &args.args,
+            diagnostic_mode,
+        ),
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
+            emitted_workers.expect("emitted target has worker policy"),
             &args.args,
             diagnostic_mode,
         ),
@@ -162,6 +204,7 @@ pub(super) fn cmd_run(args: RunArgs) {
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
+            emitted_workers.expect("emitted target has worker policy"),
             &args.args,
             diagnostic_mode,
         ),
@@ -1128,6 +1171,48 @@ fn is_package_interpret_input_with_locale(path: &Path, cli_locale: Option<&str>)
 #[cfg(any(test, feature = "mir-clif"))]
 pub(super) fn is_single_fab_file(path: &Path) -> bool {
     path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("fab")
+}
+
+/// Resolve the emitted-host worker option without changing device-route policy.
+///
+/// An explicit/reference manifest selection remains incompatible with an explicit CLI
+/// `--threads`, preserving the named `E_THREADS_REQUIRES_CPU` refusal. Otherwise the emitted
+/// target uses the shared flag > manifest > runtime-default order; device partitions are ignored.
+fn resolve_emitted_host_workers(
+    args: &RunArgs,
+    input_path: &Path,
+) -> radix::module::driver::HostWorkerCount {
+    let fail = |diagnostic: Box<Diagnostic>| -> ! {
+        let status = exit_status::status_for_run_diagnostic(&diagnostic);
+        eprint_run_diagnostics(
+            std::slice::from_ref(diagnostic.as_ref()),
+            if args.no_diagnostics {
+                radix::services::DiagnosticMode::Normal
+            } else {
+                radix::services::DiagnosticMode::Diagnostics
+            },
+            None,
+            eprint_route_diagnostics,
+        );
+        std::process::exit(status);
+    };
+    let selection = match package::resolve_device_selection(args.device, input_path) {
+        Ok(selection) => selection,
+        Err(diagnostic) => fail(diagnostic),
+    };
+    if args.threads.is_some() && selection == DeviceSelection::Reference {
+        let error = package::resolve_cpu_threads(args.threads, selection, input_path)
+            .expect_err("explicit threads on reference must be refused");
+        fail(error);
+    }
+    let workers = match package::resolve_emitted_host_threads(args.threads, input_path) {
+        Ok(workers) => workers,
+        Err(diagnostic) => fail(diagnostic),
+    };
+    workers.map_or(
+        radix::module::driver::HostWorkerCount::RuntimeDefault,
+        radix::module::driver::HostWorkerCount::Fixed,
+    )
 }
 
 /// Resolve device selection, then CPU workers, then partition compatibility before launch.

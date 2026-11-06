@@ -9,16 +9,6 @@ syntax = "<expression> ⊘ <expression> | <expression> ÷ <expression>"
 related = ["tensor", "arithmetic"]
 locale = "en"
 
-+++ text stdout
-[-4, 3, 3, -4]
-[-4, 3, -4, 3]
-[1, 1, 1, 1]
-[-1, -1, -1, -1]
-[-3.5, 3.5, -3.5, 3.5]
-[-3.5, 3.5, 3.5, -3.5]
-[inf, -inf, NaN]
-[inf, -inf, NaN]
-
 +++ faber
 # =============================================================================
 # Tensor division semantics — floored integer and IEEE float division.
@@ -69,3 +59,13 @@ main {
     let tf32[3] scalar_edge ← edge / 0.0
     print scalar_edge.flatten()
 }
+
++++ text stdout
+[-4, 3, 3, -4]
+[-4, 3, -4, 3]
+[1, 1, 1, 1]
+[-1, -1, -1, -1]
+[-3.5, 3.5, -3.5, 3.5]
+[-3.5, 3.5, 3.5, -3.5]
+[inf, -inf, NaN]
+[inf, -inf, NaN]

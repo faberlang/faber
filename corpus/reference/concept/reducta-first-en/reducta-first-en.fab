@@ -9,13 +9,6 @@ summary = "First-match reduction: reduce via first returns the first element who
 syntax = "reduce via first from <tensor> [at [coords]] let <binder> { return <predicate> }"
 related = ["reduce", "none", "tensor"]
 
-+++ text stdout
-5.0
-none
-none
-2.0
-30.0
-
 +++ faber
 # =============================================================================
 # reduce via first — total first-match selection over a tensor or matrix
@@ -84,3 +77,10 @@ main {
     let tf32[4] ys ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [4]>
     print pick_past(ys, 1)
 }
+
++++ text stdout
+5.0
+none
+none
+2.0
+30.0

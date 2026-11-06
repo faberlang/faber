@@ -9,11 +9,6 @@ syntax = "<expression> ↦ <type> | functio … → T ⇥ E | fac { … } cape e
 related = ["↦", "⇥", "⊥", "fac", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
-1979-05-27T07:32:00Z
-1979-05-27T07:32:00Z
-1979-05-27T07:32:00Z
-
 +++ faber
 # =============================================================================
 # conversio-fallibilis — Three recovery postures for fallible conversio: inline ⊥ default, ⇥ propagation, and fac/cape.
@@ -86,3 +81,8 @@ main {
     print tutum(good) ↦ string
     print tutumDirect(good) ↦ string
 }
+
++++ text stdout
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00Z

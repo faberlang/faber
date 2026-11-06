@@ -73,8 +73,8 @@ fn k<size H, size W>({params}) → void {{
 @ operand int rows
 @ operand int cols
 main args args {{
-    const size R ← args.rows
-    const size C ← args.cols
+    let size R ← args.rows
+    let size C ← args.cols
     mut tensor<f32, [R, C]> src ← tf32[R, C] {{}}
     mut tensor<f32, [R, C]> other ← tf32[R, C] {{}}
     mut tensor<f32, [R, C]> dst ← tf32[R, C] {{}}
@@ -118,8 +118,8 @@ fn k<size H, size W>(tensor<vector<f32, size 4>, [H, W]> state, mut tensor<f32, 
 @ operand int rows
 @ operand int cols
 main args args {
-    const size R ← args.rows
-    const size C ← args.cols
+    let size R ← args.rows
+    let size C ← args.cols
     mut tensor<vector<f32, size 4>, [R, C]> state ← tensor<vector<f32, size 4>, [R, C]> {}
     mut tensor<f32, [R, C]> depth ← tf32[R, C] {}
     k(state, mut depth)

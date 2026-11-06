@@ -9,12 +9,6 @@ syntax = "list<b8> ↦ tensor<E, [N]> via Be|Le"
 related = ["↦", "list<b8>", "tensor", "size"]
 locale = "en"
 
-+++ text stdout
-1.0
-3.0
-[3]
-caught
-
 +++ faber
 # =============================================================================
 # ↦ — list<b8> as a tensor whose extent is a size parameter witnessed by the
@@ -88,3 +82,9 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+1.0
+3.0
+[3]
+caught

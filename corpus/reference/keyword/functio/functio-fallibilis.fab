@@ -9,10 +9,6 @@ syntax = "functio <name>(<params>) → <type> ⇥ <error-type> <block>"
 related = ["functio", "⇥", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-5
-0
-
 +++ faber
 # =============================================================================
 # functio — Failable function returns with ⇥ error channel and fac/cape recovery
@@ -66,3 +62,7 @@ main {
     print tutum(10, 2)
     print tutum(10, 0)
 }
+
++++ text stdout
+5
+0

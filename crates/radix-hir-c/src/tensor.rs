@@ -160,10 +160,14 @@ impl Emitter<'_> {
             )
         };
         let text = format!(
-            "(__extension__ ({{ {prelude}if ({guard}) faber_trap(\"tensor crea invalid shape\"); \
+            "(__extension__ ({{ {prelude}if ({guard}) {trap}; \
              faber_tensor_{}_filled_shape({}, {shape}, {fill}); }}))",
             elem.marker(),
-            dimensions.len()
+            dimensions.len(),
+            trap = crate::trap::c_trap_lit(
+                "tensor crea invalid shape",
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            ),
         );
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }

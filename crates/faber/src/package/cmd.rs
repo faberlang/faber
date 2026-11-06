@@ -280,6 +280,24 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         );
         crate::exit_status::exit_usage();
     }
+    let host_worker_count = if emitted_host_target(target) {
+        let workers = match super::resolve_emitted_host_threads(command.threads, &raw_input_path) {
+            Ok(workers) => workers,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        Some(workers.map_or(
+            radix::module::driver::HostWorkerCount::RuntimeDefault,
+            radix::module::driver::HostWorkerCount::Fixed,
+        ))
+    } else {
+        if command.threads.is_some() {
+            eprintln!(
+                "error: `build --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go` or `ts`"
+            );
+            crate::exit_status::exit_usage();
+        }
+        None
+    };
     let is_package = use_package_compiler_for_build_with_locale(
         target,
         &raw_input_path,
@@ -335,6 +353,10 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         config.with_safe_kernels()
     } else {
         config
+    };
+    let config = match host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
+        None => config,
     };
 
     if is_package && target == Target::MirScena {
@@ -1004,12 +1026,16 @@ fn single_file_rust_runtime_plan(
     })
 }
 
-/// Resolve the manifest before applying an explicit CLI target override.
+/// Whether a compiler target is named by one of the emitted-host spellings in the CLI registry.
 ///
-/// A discovered manifest supplies its declared target, or FHIR when it declares none. With no
-/// manifest, `command.target` is the fallback. Reading first ensures that a malformed manifest or
-/// unsupported declaration remains fatal even when the CLI target would otherwise override it.
-/// Availability in this binary is checked separately by the caller.
+/// The registry supplies compiler identity and user-facing names; product feature names and
+/// private target enum variants are deliberately not repeated here.
+fn emitted_host_target(target: Target) -> bool {
+    ["python", "c", "swift", "go", "ts"]
+        .into_iter()
+        .any(|name| super::target_gate::target_for_cli_spelling(name) == Some(target))
+}
+
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
     let manifest_target = match manifest_build_target_for_input(input_path) {
         Ok(target) => target,

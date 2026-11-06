@@ -1,11 +1,12 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Public metadata must not hide the meaningful JSON annotation on the same item.
 # C emission must refuse this as "annotation", not silently drop JSON behavior.
 
 @ public
-@ json
+@ json { }
 class Payload {
     mut string name = "value"
 }

@@ -10,12 +10,6 @@ aliases = ["else", "otherwise"]
 related = ["si", "sin"]
 locale = "en"
 
-+++ text stdout
-gradus: B aut minor
-commodum
-caelum mite
-C - satis
-
 +++ faber
 # =============================================================================
 # secus — Runs the fallback branch when preceding conditional branches do not
@@ -90,3 +84,9 @@ main {
         print "F - deficit"
     }
 }
+
++++ text stdout
+gradus: B aut minor
+commodum
+caelum mite
+C - satis

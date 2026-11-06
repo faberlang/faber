@@ -10,7 +10,6 @@ syntax = "@ version <string>"
 related = ["cli", "descriptio"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # versio — Attaches a version string to a CLI root.
@@ -42,3 +41,5 @@ locale = "en"
 @ description "Version metadata exemplum"
 main args args {
 }
+
++++ text stdout

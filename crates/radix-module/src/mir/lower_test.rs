@@ -499,7 +499,7 @@ locale = "en"
 +++
 main {
     mut int h ← -1
-    const size H ← h
+    let size H ← h
     print H
 }
 "#;
@@ -4541,8 +4541,8 @@ fn require_extent<size N>(ref tf32[N] value) → int {
 }
 
 main {
-    const size short ← runtime_extent(2)
-    const size long ← runtime_extent(3)
+    let size short ← runtime_extent(2)
+    let size long ← runtime_extent(3)
     let list<f32> short_flat ← [1.0, 2.0]
     let list<f32> long_flat ← [3.0, 4.0, 5.0]
     let tf32[short] short_value ← short_flat ↦ tf32[short]

@@ -37,6 +37,7 @@ fn stmt() -> Stmt {
         span: Span::new(2, 8),
         annotations: Vec::new(),
         leading_trivia: Vec::new(),
+        trailing_comment: None,
     }
 }
 

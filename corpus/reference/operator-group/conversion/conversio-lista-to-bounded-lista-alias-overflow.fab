@@ -8,10 +8,6 @@ syntax = "lista<T> ↦ lista<T, magnitudo N> ⊥ [7, 8]"
 related = ["↦", "⊥", "lista", "bounded"]
 locale = "en"
 
-+++ text stdout
-[7, 8]
-2
-
 +++ faber
 # =============================================================================
 # bounded lista alias overflow — the alias carries the capacity
@@ -33,3 +29,7 @@ main {
     print over
     print over.length()
 }
+
++++ text stdout
+[7, 8]
+2

@@ -10,9 +10,6 @@ aliases = ["type-level constant", "class const member"]
 related = ["fixum", "genus", "ego"]
 locale = "en"
 
-+++ text stdout
-ruber
-
 +++ faber
 # =============================================================================
 # class constant — a genus member that belongs to the type
@@ -58,3 +55,6 @@ main {
     let Color color ← Color {}
     print color.nomen
 }
+
++++ text stdout
+ruber

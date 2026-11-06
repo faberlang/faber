@@ -9,17 +9,6 @@ aliases = ["via clause", "convert hint"]
 related = ["↦", "⊥", "Bits", "Code", "list<b8>"]
 locale = "en"
 
-+++ text stdout
-60
-15360
-255.0
-255
--1
-65
-A
-1.0
-7
-
 +++ faber
 # =============================================================================
 # via — the convert-hint clause on ↦ (D11.9).
@@ -103,3 +92,14 @@ main {
     let int via ← 7
     print via
 }
+
++++ text stdout
+60
+15360
+255.0
+255
+-1
+65
+A
+1.0
+7

@@ -9,19 +9,6 @@ syntax = "ex <expression> <sit|varia> <field> [, ...] [ceteri <ident>]"
 related = ["de", "ut", "ceteri"]
 locale = "en"
 
-+++ text stdout
-1
-2
-3
-4
-5
-Marcus
-Julia
-Claudia
-20
-40
-60
-
 +++ faber
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
@@ -67,3 +54,16 @@ main {
         print duplex
     }
 }
+
++++ text stdout
+1
+2
+3
+4
+5
+Marcus
+Julia
+Claudia
+20
+40
+60

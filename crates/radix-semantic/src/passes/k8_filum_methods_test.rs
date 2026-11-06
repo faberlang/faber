@@ -126,7 +126,10 @@ functio field_store(varia tensor<f32, [4]> target, i32 at, f32 v) → vacuum {
 /// A genus whose method kernel calls a host function. Appended only where the
 /// test expects the analysis (which runs before kernel legality) to decline.
 const LEAKY: &str = r"
-functio host(f32 x) → f32 { redde x }
+functio host(f32 x) → f32 {
+    nota x
+    redde x
+}
 
 genus Leaky {
     varia tensor<f32, [4]> data

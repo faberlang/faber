@@ -9,11 +9,6 @@ syntax = "let channel<O, R> s ← call 'prefix:name' (o)"
 related = ["ad", "sermo", "tuus", "conversio"]
 locale = "en"
 
-+++ text stdout
-42
-salve
-10
-
 +++ faber
 # =============================================================================
 # call — a conversation with a Faber handler is typed `channel<O, R>`.
@@ -56,3 +51,8 @@ main {
     let channel loose ← t
     print loose ↦ int
 }
+
++++ text stdout
+42
+salve
+10

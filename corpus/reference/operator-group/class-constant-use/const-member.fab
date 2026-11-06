@@ -10,14 +10,6 @@ aliases = ["class const initializer"]
 related = ["fixum", "genus"]
 locale = "en"
 
-+++ text stdout
-3
-6
-14
-3
-2
-3
-
 +++ faber
 # =============================================================================
 # class constant use — const members with folded initializers
@@ -62,3 +54,11 @@ main {
     let Tab t ← Tab {}
     print t.limen()
 }
+
++++ text stdout
+3
+6
+14
+3
+2
+3

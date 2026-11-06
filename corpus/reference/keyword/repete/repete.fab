@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # repete — Runs a test N times; every run must pass.
@@ -47,3 +46,5 @@ check_only = true
 test "two passing runs" repeat 2 {
     assert true
 }
+
++++ text stdout

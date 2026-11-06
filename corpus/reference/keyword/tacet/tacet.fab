@@ -11,10 +11,6 @@ aliases = ["silent noop"]
 related = ["ergo", "redde"]
 locale = "en"
 
-+++ text stdout
-cond verum
-finis
-
 +++ faber
 # =============================================================================
 # tacet — Marks an explicit no-op statement.
@@ -63,3 +59,7 @@ main {
     }
     print "finis"
 }
+
++++ text stdout
+cond verum
+finis

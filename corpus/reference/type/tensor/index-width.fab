@@ -9,12 +9,6 @@ syntax = "tensor.get(lista<i64-fit integer>) | tensor.set(lista<i64-fit integer>
 related = ["tensor", "lista", "accipe", "ponde"]
 locale = "en"
 
-+++ text stdout
-0.0
-9.0
-9.0
-7.0
-
 +++ faber
 # =============================================================================
 # tensor — Tensor index intrinsics accept integer-width index lists.
@@ -75,3 +69,9 @@ main {
     print bound
     print elementum
 }
+
++++ text stdout
+0.0
+9.0
+9.0
+7.0

@@ -17,7 +17,7 @@ use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
 use radix_types::{
     AppliedArg, FuncSig, IndexExpr, NumericWidth, ParamType, Primitive, RuntimeExtentId,
-    SemanticParamMode, Type, TypeId, TypeTable,
+    SemanticMutability, SemanticParamMode, Type, TypeId, TypeTable,
 };
 
 // -----------------------------------------------------------------------
@@ -5471,6 +5471,31 @@ fn tensor_of_element(types: &mut TypeTable, element: TypeId) -> MirType {
 }
 
 #[test]
+fn device_view_linear_index_accepts_i32_and_rejects_non_integer_types() {
+    let mut types = TypeTable::new();
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4]));
+    let scalar = MirType::semantic(types.primitive(Primitive::Fractus));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
+    program.functions[0].locals[1].ty = i32_ty;
+    let errors = validate(&program, &types);
+    assert!(
+        errors.is_empty(),
+        "i32 tensor-view index must validate: {errors:?}"
+    );
+
+    let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
+    program.functions[0].locals[1].ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("device view index is not integer")),
+        "non-integer tensor-view index must remain rejected: {errors:?}"
+    );
+}
+
+#[test]
 fn device_view_index_on_vector_element_view_yields_the_vector_layout() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
@@ -6065,17 +6090,18 @@ fn with_types_carries_struct_contracts() {
 // Ruling 2026-10-15 – matrix receivers on the tensor coordinate ops
 // -----------------------------------------------------------------------
 
-/// A `matrix<f32, [2, 2]>` receiver on `TensorGet` (return `Option<f32>`) and
-/// on `TensorSet` (return `vacuum`) validates: the coordinate read/write is
-/// admitted on the matrix path, not only on tensors.
+/// A `matrix<f32, [2, 2]>` receiver behind a mutable access marker on `TensorGet` (return
+/// `Option<f32>`) and `TensorSet` (return `vacuum`) validates. Coordinate access must classify the
+/// underlying matrix rather than rejecting its transparent reference wrapper.
 #[test]
-fn matrix_receiver_coordinate_get_and_set_validate() {
+fn matrix_receiver_coordinate_get_and_set_validate_through_mutable_alias() {
     let mut types = TypeTable::new();
     let f32_element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
-    let matrix = MirType::semantic(types.matrix_with_shape(f32_element, shape));
+    let matrix = types.matrix_with_shape(f32_element, shape);
+    let matrix_ref = MirType::semantic(types.reference(SemanticMutability::Mutable, matrix));
     let index = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
     let optional = MirType::semantic(types.option(f32_element));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
@@ -6092,7 +6118,7 @@ fn matrix_receiver_coordinate_get_and_set_validate() {
                 MirLocal {
                     id: MirLocalId(0),
                     name: None,
-                    ty: matrix,
+                    ty: matrix_ref,
                     mutable: true,
                     span: Span::default(),
                 },

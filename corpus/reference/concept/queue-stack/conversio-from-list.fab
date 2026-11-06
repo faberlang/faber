@@ -9,12 +9,6 @@ summary = "A list fills a queue or a stack, and both convert back to a list in c
 syntax = "l ↦ queue<T> / l ↦ stack<T>"
 related = ["queue-stack", "lista", "↦"]
 
-+++ text stdout
-[1, 2, 3]
-[1, 2, 3]
-[1, 2, 3]
-[1, 2, 3]
-
 +++ faber
 # =============================================================================
 # queue / stack — conversio from a list
@@ -55,3 +49,9 @@ main {
     print q ↦ list<int>
     print s ↦ list<int>
 }
+
++++ text stdout
+[1, 2, 3]
+[1, 2, 3]
+[1, 2, 3]
+[1, 2, 3]

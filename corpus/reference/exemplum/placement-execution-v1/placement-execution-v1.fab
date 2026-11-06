@@ -7,9 +7,6 @@ summary = "Minimal exemplar: rank-1 f32 placement execution — copy-in → kern
 related = ["tensor", "placement", "gpu", "spine"]
 locale = "en"
 
-+++ text stdout
-[2.0, 4.0, 6.0, 8.0]
-
 +++ faber
 # =============================================================================
 # tensor — Minimal exemplar: rank-1 f32 placement execution — copy-in → kernel → readback.
@@ -49,3 +46,6 @@ main {
     let list<f32> result ← output.flatten()
     print result
 }
+
++++ text stdout
+[2.0, 4.0, 6.0, 8.0]

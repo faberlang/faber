@@ -8,15 +8,6 @@ syntax = "√ <float expression> | ∛ <float expression> | ∜ <float expressio
 related = ["tensor", "radical-tensor", "radical-int-reject"]
 locale = "en"
 
-+++ text stdout
-9.0
-10.0
-12.0
-2.0
--2.0
-3.0
-2.0
-
 +++ faber
 # =============================================================================
 # √ ∛ ∜ — prefix radicals over a float.
@@ -57,3 +48,12 @@ main {
     print ∜ 81.0
     print ∜ 16.0
 }
+
++++ text stdout
+9.0
+10.0
+12.0
+2.0
+-2.0
+3.0
+2.0

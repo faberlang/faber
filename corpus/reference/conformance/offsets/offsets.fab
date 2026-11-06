@@ -9,15 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-off-cp-find-all: (1,2) (3,4)
-off-cp-astral-match: (1,2)
-off-cp-text: (0,1) (1,2) (2,3)
-off-find-astral: (1,2)
-off-find-combining: (2,3)
-off-find-accent: (2,3)
-off-find-none: none
-
 +++ faber
 # =============================================================================
 # offsets — regex conformance cell
@@ -90,3 +81,12 @@ main {
     print "off-find-accent: " + first("c", "éac")
     print "off-find-none: " + first("z", "😀a")
 }
+
++++ text stdout
+off-cp-find-all: (1,2) (3,4)
+off-cp-astral-match: (1,2)
+off-cp-text: (0,1) (1,2) (2,3)
+off-find-astral: (1,2)
+off-find-combining: (2,3)
+off-find-accent: (2,3)
+off-find-none: none

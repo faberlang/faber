@@ -1210,27 +1210,22 @@ const ORDINA_CLAVIS_EXEMPLAR: &str = include_str!(concat!(
 ));
 
 fn strip_frontmatter(raw: &str) -> &str {
-    if let Some((_, program)) = raw.split_once("\n+++ faber\n") {
-        return program;
-    }
-    if let Some(rest) = raw.strip_prefix("+++")
-        && let Some(end) = rest.find("+++")
-    {
-        return &rest[end + 3..];
-    }
-    raw
+    let Some((_, faber)) = raw.split_once("+++ faber\n") else {
+        return raw;
+    };
+    faber.split("\n+++").next().unwrap_or(faber)
 }
 
 #[test]
 fn ordina_clavis_exemplar_has_no_unnecessary_varia() {
     // `personae` is only read (the in-place sort works on `per_aetatem`), so
-    // the exemplar keeps it `const`; this pins the file against a `var`
-    // regression.
+    // the exemplar keeps it `let`; this pins the file against an unnecessary
+    // mutable binding regression.
     let source = strip_frontmatter(ORDINA_CLAVIS_EXEMPLAR);
     assert_eq!(
         en_unnecessary_varia_count(source),
         0,
-        "corpus/reference/existing-home/ordina/ordina-clavis.fab must keep a `const` source binding"
+        "corpus/reference/existing-home/ordina/ordina-clavis.fab must keep a `let` source binding"
     );
 }
 

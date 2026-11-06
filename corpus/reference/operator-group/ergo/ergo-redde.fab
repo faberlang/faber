@@ -10,18 +10,6 @@ aliases = ["ergo", "therefore"]
 related = ["si", "dum", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
-+++ text stdout
-negativus
-nihil
-positivus
-5
-none
-A
-B
-F
-3
-none
-
 +++ faber
 
 # =============================================================================
@@ -110,3 +98,15 @@ main {
     print inveni(numeri, 3)
     print inveni(numeri, 9)
 }
+
++++ text stdout
+negativus
+nihil
+positivus
+5
+none
+A
+B
+F
+3
+none

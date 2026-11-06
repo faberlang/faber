@@ -73,7 +73,7 @@ pub use praefixum::{evaluate_deferred, run_linked_function};
 pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
-pub use session::{Config, DeviceMode, LocalePackLoader, Session, SessionMemos, WarnPolicy};
+pub use session::{Config, DeviceMode, HostWorkerCount, LocalePackLoader, Session, SessionMemos, WarnPolicy};
 pub use source::{
     PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, section_warning_diagnostics,
     source_load_diagnostic,
@@ -444,6 +444,7 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
         session.config.device_mode,
         session.config.emit_nvvm_device_module,
         &session.config.target_bindings,
+        session.config.host_worker_count,
         #[cfg(feature = "mir-clif")]
         &session.config.clif_engine,
     ) {
@@ -522,6 +523,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.interner,
                 cli_program,
                 analysis.display_tokens().clone(),
+                config.host_worker_count,
             ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Go(output)), diagnostics: analysis.diagnostics }
@@ -533,7 +535,13 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
             };
-            match codegen::generate_ts_cli(&analysis.hir, &analysis.types, &analysis.interner, cli_program) {
+            match codegen::generate_ts_cli(
+                &analysis.hir,
+                &analysis.types,
+                &analysis.interner,
+                cli_program,
+                config.host_worker_count,
+            ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::TypeScript(output)), diagnostics: analysis.diagnostics }
                 }
@@ -544,7 +552,13 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
             };
-            match codegen::generate_python_cli(&analysis.hir, &analysis.types, &analysis.interner, cli_program) {
+            match codegen::generate_python_cli(
+                &analysis.hir,
+                &analysis.types,
+                &analysis.interner,
+                cli_program,
+                config.host_worker_count,
+            ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Python(output)), diagnostics: analysis.diagnostics }
                 }
@@ -867,6 +881,7 @@ fn generate_output(
     device_mode: DeviceMode,
     emit_nvvm_device_module: bool,
     target_bindings: &TargetBindings,
+    host_worker_count: Option<HostWorkerCount>,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
     // Raw-bits types (b8..b64) have carriers on the Faber emitter, the MIR
@@ -1016,10 +1031,15 @@ fn generate_output(
         | Target::HirC
         | Target::HirTypeScript
         | Target::HirGo
-        | Target::HirPython => {
-            codegen::generate_from_analyzed_with_options(target, analysis, surface, output_mode, module_name)
-                .map_err(std::convert::Into::into)
-        }
+        | Target::HirPython => codegen::generate_from_analyzed_with_worker_count(
+            target,
+            analysis,
+            surface,
+            output_mode,
+            module_name,
+            host_worker_count,
+        )
+        .map_err(std::convert::Into::into),
     }
 }
 

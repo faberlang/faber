@@ -221,7 +221,12 @@ pub(crate) fn build_c_program(
     let compiler = find_compiler().map_err(tool)?;
     let include = runtime_include_dir().map_err(tool)?;
     let c_root = layout.cargo_target_dir.join("faber").join("c");
-    let options = radix::program::c::CPackageOptions::new(c_root.clone());
+    let options = match config.host_worker_count {
+        Some(count) => {
+            radix::program::c::CPackageOptions::new(c_root.clone()).with_host_worker_count(count)
+        }
+        None => radix::program::c::CPackageOptions::new(c_root.clone()),
+    };
     let build = match radix::program::c::build_package_c(
         config,
         input,
@@ -234,6 +239,7 @@ pub(crate) fn build_c_program(
             return Err(CBuildFailure::Compilation(diagnostics));
         }
     };
+    // The C emitter has already baked the worker policy into the entry translation unit.
     // The compiler has applied warning policy already. Only surviving warnings
     // reach this path; printing them here preserves diagnostics on successful builds.
     crate::postprocess::print_diagnostics(&build.diagnostics, diagnostic_mode, locale_pack);

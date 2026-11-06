@@ -64,6 +64,7 @@ mod filum_grid;
 #[cfg(test)]
 #[path = "filum_grid_test.rs"]
 mod filum_grid_tests;
+mod float_sum;
 mod host;
 /// Exact arbitrary-precision integer carriers, operations, and resource ceilings.
 pub mod inf;

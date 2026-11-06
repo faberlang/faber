@@ -9,9 +9,6 @@ syntax = "tensor<textus, [N]>"
 related = ["tensor", "textus"]
 locale = "en"
 
-+++ text stdout
-alpha
-
 +++ faber
 # =============================================================================
 # tensor — tensor<textus, [N]> as a universal container with non-numeric elements.
@@ -41,3 +38,6 @@ main {
     let string cell ← grid.get([0])
     print cell
 }
+
++++ text stdout
+alpha

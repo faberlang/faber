@@ -9,15 +9,6 @@ syntax = "<expr> is <type> | <expr> not is <type>"
 related = ["discerne", "∪"]
 locale = "en"
 
-+++ text stdout
-A1
-Bq
-int
-notint
-int
-notint
-103
-
 +++ faber
 # =============================================================================
 # est — Type tests over class unions, inline unions, generics, and loops.
@@ -85,3 +76,12 @@ main {
     print h("a")
     print tot([1, "a", 2])
 }
+
++++ text stdout
+A1
+Bq
+int
+notint
+int
+notint
+103

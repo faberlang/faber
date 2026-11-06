@@ -108,7 +108,7 @@ fn empty_tensor_with_size_generic_extent_runs() {
 
 #[test]
 fn empty_in_assignment_return_and_declared_size_positions_runs() {
-    let source = "+++\nlocale = \"en\"\n+++\nfn pick() → tf32[2] {\n    return empty\n}\nmain {\n    const size K ← 5\n    let tf32[K, 2] k ← empty\n    print k.shape()[0]\n    mut tf32[2] w ← tf32[2] {}\n    w ← empty\n    print w[[1]]\n    print pick().shape()[0]\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\nfn pick() → tf32[2] {\n    return empty\n}\nmain {\n    let size K ← 5\n    let tf32[K, 2] k ← empty\n    print k.shape()[0]\n    mut tf32[2] w ← tf32[2] {}\n    w ← empty\n    print w[[1]]\n    print pick().shape()[0]\n}\n";
     assert_eq!(stdout(source), ["5", "0.0", "2"]);
 }
 

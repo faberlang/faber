@@ -9,13 +9,6 @@ syntax = "integratio — multi-feature happy path"
 related = ["fiet", "fiunt", "cede", "incipiet"]
 locale = "en"
 
-+++ text stdout
-salve Livia
-0
-2
-4
-6
-
 +++ faber
 # =============================================================================
 # integratio — Async await-bind and stream yield in one program
@@ -68,3 +61,10 @@ async_main {
         print n
     }
 }
+
++++ text stdout
+salve Livia
+0
+2
+4
+6

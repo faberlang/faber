@@ -43,7 +43,10 @@ fn unwrap_aborts_on_none() {
     let code = emitted(
         "class Box {\n    mut int n\n}\nmain {\n    let Box ∪ none b ← null\n    print b!.n\n}",
     );
-    assert!(code.contains("faber_abort(\"unwrap of nihil\");"), "{code}");
+    assert!(
+        code.contains("faber_abort_class(\"unwrap of nihil\", 70);"),
+        "{code}"
+    );
 }
 
 #[test]

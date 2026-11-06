@@ -346,7 +346,11 @@ impl<'a> Lexer<'a> {
     /// Only explicit newline and hash-comment trivia leave line-start admission open.
     /// Error tokens count as code so recovery cannot admit a second inline comment.
     fn token_counts_as_line_code(kind: &TokenKind) -> bool {
-        *kind != TokenKind::Newline && !matches!(kind, TokenKind::LineComment(_))
+        *kind != TokenKind::Newline
+            && !matches!(
+                kind,
+                TokenKind::LineComment(_) | TokenKind::InlineLineComment(_)
+            )
     }
 
     /// Record an error over the consumed range without deciding its recovery token.
@@ -717,16 +721,10 @@ impl<'a> Lexer<'a> {
     // COMMENT SCANNERS
     // =========================================================================
 
-    /// Scan a hash comment, the only source comment form currently accepted.
-    ///
-    /// `#` must be the first non-whitespace token on the logical line. Mid-line
-    /// `#` after code is a lexical error so comments stay line-start trivia.
+    /// `#` opens a comment wherever it occurs outside a delimited literal. A
+    /// comment after code is marked inline for the parser's boundary check.
     fn scan_hash_comment(&mut self, start: u32) {
-        if self.line_has_code {
-            self.reject_inline_hash_comment(start);
-            return;
-        }
-
+        let inline = self.line_has_code;
         self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
 
         let text = self.cursor.slice(start + 1, self.cursor.pos());
@@ -734,14 +732,12 @@ impl<'a> Lexer<'a> {
         // the span still covers the entire comment for source-based presentation.
         let sym = self.interner.intern_raw(text.trim_end());
 
-        self.emit_token(TokenKind::LineComment(sym), start);
-    }
-
-    /// Quarantine an invalid comment tail as one error, leaving its newline to scan.
-    fn reject_inline_hash_comment(&mut self, start: u32) {
-        self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
-        self.emit_issue_error(LexErrorKind::InlineComment, start, INLINE_COMMENT_ISSUE);
-        self.emit_token(TokenKind::Error, start);
+        let kind = if inline {
+            TokenKind::InlineLineComment(sym)
+        } else {
+            TokenKind::LineComment(sym)
+        };
+        self.emit_token(kind, start);
     }
 
     /// Scan `/` as division, a regex body opener, or a rejected C-style comment.

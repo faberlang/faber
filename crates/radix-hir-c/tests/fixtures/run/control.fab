@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Conditionals as values, elif chains, do-while with continue and break,
 # increment and decrement, assert, and comparisons of text and booleans.
@@ -31,14 +32,18 @@ main {
     mut int n ← 0
     do {
         n ↑
-        if n ≥ 2 { continue }
+        if n ≥ 2 {
+            continue
+        }
         print n
     } while n ≺ 4
     print "done", n
     mut int m ← 0
     do {
         m ↑
-        if m ≡ 3 { break }
+        if m ≡ 3 {
+            break
+        }
     } while m ≺ 10
     print m
     mut int count ← 5

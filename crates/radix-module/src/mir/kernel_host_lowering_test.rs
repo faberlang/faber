@@ -357,7 +357,7 @@ fn amax<size N>(tensor<f32, [N]> src, mut tensor<i32, [2]> out) → void {
     out[0] ← reduce via argmax from src at [i] thread lane let v { return v } coalesce 0
 }
 main {
-    const size N ← 6
+    let size N ← 6
     mut tensor<f32, [N]> wavy ← tf32[N] {}
     for range 0‥6 let i {
         wavy[[i]] ← ((i * 7) % 13) ↦ f32

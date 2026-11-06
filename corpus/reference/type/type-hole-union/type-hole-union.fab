@@ -10,12 +10,6 @@ aliases = []
 related = ["unio", "nihil"]
 locale = "en"
 
-+++ text stdout
-3
-1
-0
-1
-
 +++ faber
 # =============================================================================
 # type-hole-union — two type holes (`_` vs `∪`) and the nullable exception
@@ -129,3 +123,9 @@ main {
     print n
     print o
 }
+
++++ text stdout
+3
+1
+0
+1

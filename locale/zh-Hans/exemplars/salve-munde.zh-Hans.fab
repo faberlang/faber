@@ -1,7 +1,7 @@
 +++ toml
 locale = "zh-Hans"
-+++ faber
 
++++ faber
 入口 {
-  显示 "你好，世界"
+    显示 "你好，世界"
 }

@@ -9,12 +9,6 @@ syntax = "∞ | -∞ | nan"
 related = ["fractus", "numerus", "nan"]
 locale = "en"
 
-+++ text stdout
-inf
-inf
--inf
-NaN
-
 +++ faber
 # =============================================================================
 # infinity — Non-finite floating-point literals.
@@ -49,3 +43,9 @@ main {
     print negative
     print quiet
 }
+
++++ text stdout
+inf
+inf
+-inf
+NaN

@@ -1,7 +1,7 @@
 +++ toml
 locale = "la"
-+++ faber
 
++++ faber
 # U-6 fixture: trivia preservation through parse → lower → FHIR → load → inspect.
 # Every comment sits at a legal attachment position:
 #   item (before the genus), member (before the field), entry (before incipit),

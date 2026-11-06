@@ -8,9 +8,6 @@ syntax = "reduce via sum from <tensor> at [i] let s { return <term> }"
 related = ["summa", "sum", "at", "tensor"]
 locale = "en"
 
-+++ text stdout
-10.0
-
 +++ faber
 # =============================================================================
 # sum without thread — the sequential English reduction form
@@ -37,3 +34,6 @@ main {
     let tensor<float, [4]> a ← flat ↦ tensor<float, [4]>
     print total(a)
 }
+
++++ text stdout
+10.0

@@ -20,6 +20,7 @@ fn case(id: &str, category: Option<&str>) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,

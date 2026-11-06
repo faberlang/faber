@@ -9,12 +9,6 @@ syntax = "fn <name>(<params>) → <type> ⇥ <error-type> <block>  |  <call> ⊥
 related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
-7
-caught insufficient
-6
--1
-
 +++ faber
 # =============================================================================
 # class method — A failable method and its two recovery forms
@@ -68,3 +62,9 @@ main {
     print a.withdraw(1) ⊥ (-1)
     print a.withdraw(99) ⊥ (-1)
 }
+
++++ text stdout
+7
+caught insufficient
+6
+-1

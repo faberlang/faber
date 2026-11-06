@@ -902,9 +902,9 @@ fn decide_device(World w, int t) → Decisions {
     let int np ← w.prey.count()
     let int nq ← w.pred.count()
     let int nf ← w.food.count()
-    const size NP ← np
-    const size NQ ← nq
-    const size NF ← nf
+    let size NP ← np
+    let size NQ ← nq
+    let size NF ← nf
     mut tensor<u32, [size NP]> pid ← tu32[size NP] {}
     mut tensor<u32, [size NQ]> qid ← tu32[size NQ] {}
     mut tensor<d64, [7, size NP]> Pk ← td64[7, size NP] {}

@@ -1,10 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-sha256=9fc6b00b90d7ebcd30655ee58aecdce9b989811ac70f783af8abd9f983989478
-missing kind=NotFound path=missing.txt
-
 +++ faber
 
 # Pin the streamed file digest and the structured missing-file fault on both
@@ -54,3 +50,7 @@ main {
 
     fs.remove_tree(run)
 }
+
++++ text stdout
+sha256=9fc6b00b90d7ebcd30655ee58aecdce9b989811ac70f783af8abd9f983989478
+missing kind=NotFound path=missing.txt

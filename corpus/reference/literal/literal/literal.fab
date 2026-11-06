@@ -9,13 +9,6 @@ syntax = "regex /<pattern>/"
 related = ["regex", "↦", "find"]
 locale = "en"
 
-+++ text stdout
-42
-HELLO
-true
-true
-true
-
 +++ faber
 # =============================================================================
 # literal — the inline regex literal
@@ -74,3 +67,10 @@ main {
     let regex slash_class ← regex /[\/]+/
     print slash_class.matches("a/b")
 }
+
++++ text stdout
+42
+HELLO
+true
+true
+true

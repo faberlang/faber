@@ -9,18 +9,6 @@ syntax = "<expr> ↦ wrapping<W>|saturating<W> [via Floor|Ceil|HalfEven|Trunc]"
 related = ["↦", "wrapping", "saturating", "numerus"]
 locale = "en"
 
-+++ text stdout
-44
-255
-251
-0
-2
-3
-2
-44
-255
-300
-
 +++ faber
 # Policy-word conversions are total: wrapping reduces modulo 2^W and saturating clamps.
 # Do not add a ⊥ default: policy-word recovery is rejected (SEM016:word_conversio_recovery_unsupported).
@@ -44,3 +32,15 @@ main {
     # A literal also takes the total policy-word path, not a failure channel.
     print 300 ↦ wrapping<u32>
 }
+
++++ text stdout
+44
+255
+251
+0
+2
+3
+2
+44
+255
+300

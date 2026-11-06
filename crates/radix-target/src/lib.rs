@@ -630,7 +630,15 @@ impl Target {
                 Leaf::Entropy,
             ],
             Target::MirWasm => &[Leaf::Stdio],
-            Target::MirClif => &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock],
+            Target::MirClif => &[
+                Leaf::Fs,
+                Leaf::Stdio,
+                Leaf::Process,
+                Leaf::Clock,
+                Leaf::Tcp,
+                Leaf::Http,
+                Leaf::Websocket,
+            ],
             Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython

@@ -9,14 +9,6 @@ syntax = "<expression> < <expression> | <expression> > <expression>"
 related = ["≅", "comparatio", "fractus", "numerus"]
 locale = "en"
 
-+++ text stdout
-true
-false
-false
-true
-true
-false
-
 +++ faber
 # =============================================================================
 # mixed-ordering-join — numerus/fractus ordering compares exact values
@@ -78,3 +70,11 @@ main {
     let bool decimal_integer_gt ← narrow_decimal ≻ integer_limit
     print decimal_integer_gt
 }
+
++++ text stdout
+true
+false
+false
+true
+true
+false

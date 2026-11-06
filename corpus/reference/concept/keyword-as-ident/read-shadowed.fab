@@ -9,9 +9,6 @@ syntax = "let string read ← \"data\"; print read"
 related = ["lege", "nota"]
 locale = "en"
 
-+++ text stdout
-data
-
 +++ faber
 # =============================================================================
 # keyword-as-ident — shadowed `read` binding
@@ -44,3 +41,6 @@ main {
     let string read ← "data"
     print read
 }
+
++++ text stdout
+data

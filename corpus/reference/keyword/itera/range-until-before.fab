@@ -9,29 +9,6 @@ syntax = "for range <a>‥<b> let <i> { }"
 related = ["ex", "de", "ab"]
 locale = "en"
 
-+++ text stdout
-5
-10
-5
-0
-0
-4
-8
-3
-4
-5
-6
-3
-4
-5
--2
--1
-0
-1
-2
-0
--2
-
 +++ faber
 # =============================================================================
 # itera — the four range forms on one runner
@@ -108,3 +85,26 @@ main {
         print i
     }
 }
+
++++ text stdout
+5
+10
+5
+0
+0
+4
+8
+3
+4
+5
+6
+3
+4
+5
+-2
+-1
+0
+1
+2
+0
+-2

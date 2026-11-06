@@ -9,9 +9,6 @@ syntax = "<failable call>  (in main, outside fac/cape)"
 related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # functio — An unhandled failure directly in main panics
@@ -54,3 +51,6 @@ main {
     print x
     print 99
 }
+
++++ text stdout
+3
