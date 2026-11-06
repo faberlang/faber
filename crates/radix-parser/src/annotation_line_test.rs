@@ -96,8 +96,12 @@ fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
     }
 
     let bare = annotation_meaning("@ futura\nfunctio f() → vacuum { }");
-    let braced = annotation_meaning("@ futura { }\nfunctio f() → vacuum { }");
-    assert_eq!(bare, braced);
+    for braced_source in [
+        "@ futura {}\nfunctio f() → vacuum { }",
+        "@ futura { }\nfunctio f() → vacuum { }",
+    ] {
+        assert_eq!(annotation_meaning(braced_source), bare);
+    }
 }
 
 #[test]
