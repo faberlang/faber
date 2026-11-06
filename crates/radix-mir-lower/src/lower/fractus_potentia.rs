@@ -1,6 +1,6 @@
 //! Expand floating `potentia` into scalar MIR arithmetic and control flow.
 //!
-//! Numeric method dispatch in `runtime.rs` selects this path for fractus-family receivers;
+//! Numeric method dispatch in `runtime.rs` selects this path for float-family receivers;
 //! integer powers are lowered there separately. Input is a typed receiver, one typed
 //! exponent argument, and the result expression, using the builder's coherent type arena.
 //! The receiver is lowered before the exponent, once each, before any special-case branch.

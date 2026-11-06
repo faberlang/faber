@@ -90,7 +90,7 @@ impl FunctionBuilder<'_> {
                         MirType::semantic(self.types.primitive(Primitive::Fractus)),
                         expr.span,
                     );
-                    // The size name reads as an int, so convert the Fractus shape-size operand
+                    // The size name reads as an int, so convert the float shape-size operand
                     // (same pattern as lower/runtime.rs rope shape arguments).
                     let numerus = self.expr_ty(expr)?;
                     return Some(self.runtime_call_value(

@@ -154,7 +154,7 @@ fn list_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness() {
 /// receiver handed in as `expression_value` — the argument form the
 /// `TensorFromFlat` collection-op shape site passes. A witnessed `size N`
 /// must never turn into a run-time `TensorShapeSize` read there: the WASM
-/// leaf has no `TensorShapeSize` row and would fail closed. (The conversio
+/// leaf has no `TensorShapeSize` row and would fail closed. (The conversion
 /// route's wrapper call — the site the ordinary `lista ↦ tensor` expression
 /// rides — is pinned by
 /// [`list_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness`]
