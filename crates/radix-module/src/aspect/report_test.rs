@@ -675,12 +675,7 @@ fn for_expr(
 #[test]
 fn hir_aspect_report_recognizes_admitted_range_route_with_lane_sequence() {
     let types = TypeTable::new();
-    let program = expr_program(vec![for_expr(
-        1,
-        HirIteraMode::Ab,
-        Vec::new(),
-        interval_expr(2, 0, 3, false),
-    )]);
+    let program = expr_program(vec![for_expr(1, HirIteraMode::Ab, Vec::new(), interval_expr(2, 0, 3, false))]);
 
     let report = report_hir_aspects(&program, &types);
 
