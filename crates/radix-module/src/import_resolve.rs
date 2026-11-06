@@ -537,6 +537,11 @@ fn library_homes() -> Vec<PathBuf> {
     if let Some(configured) = configured_library_home() {
         homes.push(configured);
     }
+    // The integration regression uses this to model an installed/relocated binary: its
+    // build-time checkout must not silently satisfy imports when the runtime home is absent.
+    if std::env::var_os("FABER_DISABLE_IN_TREE_LIBRARY_HOME").is_some() {
+        return homes;
+    }
     if let Some(in_tree) = in_tree_library_home()
         && !homes.contains(&in_tree)
     {

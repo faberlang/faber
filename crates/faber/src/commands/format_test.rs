@@ -1759,13 +1759,25 @@ locale = "en"
     .expect("write package manifest");
     fs::write(source_dir.join("main.fab"), SOURCE).expect("write package entry");
 
-    // First obtain the canonical text, then require report-only formatting to
-    // be clean as well as exercising --write and --check on that same text.
-    let single_output = Command::new(faber_binary())
-        .args(["format", "--stdout"])
-        .arg(&single)
-        .output()
-        .expect("format single file to stdout");
+    let cache = root.path().join("isolated-cache");
+    fs::create_dir_all(&cache).expect("create isolated cache");
+    let run_isolated = |cwd: Option<&Path>, args: &[&str]| {
+        let mut command = Command::new(faber_binary());
+        command
+            .args(args)
+            .env("XDG_CACHE_HOME", &cache)
+            .env("FABER_DISABLE_IN_TREE_LIBRARY_HOME", "1");
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        command.output().expect("run isolated faber")
+    };
+
+    // First obtain canonical text from the embedded runtime home.
+    let single_output = run_isolated(
+        None,
+        &["format", "--stdout", single.to_str().expect("utf8")],
+    );
     assert!(
         single_output.status.success(),
         "single-file norma:text formatting failed:\n{}",
@@ -1790,10 +1802,7 @@ locale = "en"
             single.to_str().expect("utf8 single path"),
         ],
     ] {
-        let output = Command::new(faber_binary())
-            .args(&args)
-            .output()
-            .expect("run single-file format mode");
+        let output = run_isolated(None, &args);
         assert!(
             output.status.success(),
             "{} failed for norma:text single-file input:\n{}",
@@ -1809,7 +1818,7 @@ locale = "en"
         );
     }
 
-    let package_output = run_format_in(&package, &["format", "--stdout", "src/main.fab"]);
+    let package_output = run_isolated(Some(&package), &["format", "--stdout", "src/main.fab"]);
     assert!(
         package_output.status.success(),
         "package norma:text formatting failed:\n{}",
@@ -1822,12 +1831,94 @@ locale = "en"
     );
     fs::write(source_dir.join("main.fab"), &package_formatted)
         .expect("save canonical package source");
+
+    // The previous successful invocation materialized this process's embedded home. Removing
+    // only norma:text must make every formatting mode fail, proving checkout fallback is absent.
+    let runtime_parent = cache.join("faber");
+    let runtime = fs::read_dir(&runtime_parent)
+        .expect("embedded runtime cache")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("lib/norma/src/text.fab").is_file())
+        .expect("materialized embedded norma home");
+    let module = runtime.join("lib/norma/src/text.fab");
+    let module_source = fs::read_to_string(&module).expect("read embedded text module");
+    fs::remove_file(&module).expect("remove embedded text module");
+    let single_before = fs::read(&single).expect("snapshot single source");
+    let package_entry = source_dir.join("main.fab");
+    let package_before = fs::read(&package_entry).expect("snapshot package source");
+    for (cwd, args, input, before) in [
+        (
+            None,
+            vec!["format", "--stdout", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            None,
+            vec!["format", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            None,
+            vec!["format", "--write", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            None,
+            vec!["format", "--check", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format", "--stdout", "src/main.fab"],
+            &package_entry,
+            &package_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format"],
+            &package_entry,
+            &package_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format", "--write"],
+            &package_entry,
+            &package_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format", "--check"],
+            &package_entry,
+            &package_before,
+        ),
+    ] {
+        let failed = run_isolated(cwd, &args);
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            !failed.status.success() && stderr.contains("PKG001"),
+            "{} should reject missing norma:text, got: {stderr}",
+            args.join(" ")
+        );
+        assert_eq!(
+            fs::read(input).expect("read untouched input"),
+            *before,
+            "{} modified input despite failed import",
+            args.join(" ")
+        );
+    }
+    fs::write(&module, module_source).expect("restore embedded text module");
+
     for args in [
         vec!["format"],
         vec!["format", "--write"],
         vec!["format", "--check"],
     ] {
-        let output = run_format_in(&package, &args);
+        let output = run_isolated(Some(&package), &args);
         assert!(
             output.status.success(),
             "{} failed for norma:text package input:\n{}",
