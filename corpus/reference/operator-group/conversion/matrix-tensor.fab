@@ -9,9 +9,6 @@ syntax = "<matrix> ↦ <tensor-type-with-literal-Figura>"
 related = ["↦", "matrix", "tensor", "Figura"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0]
-
 +++ faber
 # =============================================================================
 # ↦ — Matrix to tensor conversio.
@@ -38,3 +35,6 @@ main {
     let tf32[2, 2] t ← m ↦ tensor<f32, [2, 2]>
     print t.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]

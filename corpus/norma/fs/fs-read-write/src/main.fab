@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-norma/fs/fs-read-write ok
-
 +++ faber
 # fs read/write leaf routes, sync public Norma wrappers.
 #
@@ -72,3 +69,6 @@ main {
     fs.delete(bytesPath)
     print "norma/fs/fs-read-write ok"
 }
+
++++ text stdout
+norma/fs/fs-read-write ok

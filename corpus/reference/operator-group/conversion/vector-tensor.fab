@@ -9,9 +9,6 @@ syntax = "<vector> ↦ <tensor-type-with-literal-Figura>"
 related = ["↦", "vector", "tensor", "Figura"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0]
-
 +++ faber
 # =============================================================================
 # ↦ — Vector to tensor conversio.
@@ -38,3 +35,6 @@ main {
     let tf32[3] t ← v ↦ tensor<f32, [3]>
     print t.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0]

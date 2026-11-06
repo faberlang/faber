@@ -1,12 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdin
-x
-
-+++ text stdout
-stdio-tty-ok
-
 +++ faber
 # stdio-tty: the three TTY probe routes report non-interactive streams.
 #
@@ -32,3 +26,9 @@ main {
     assert err_first ≡ false
     console.write_line("stdio-tty-ok")
 }
+
++++ text stdin
+x
+
++++ text stdout
+stdio-tty-ok

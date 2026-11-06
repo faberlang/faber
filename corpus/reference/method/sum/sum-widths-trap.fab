@@ -8,10 +8,6 @@ syntax = "<list>.sum()"
 related = ["sum", "sum-widths", "trapping"]
 locale = "en"
 
-+++ text stdout
-300
-before
-
 +++ faber
 # =============================================================================
 # sum — Storing a list sum into a `trapping<u8>` slot that it does not fit aborts the run at the store.
@@ -43,3 +39,7 @@ main {
     print stored
     print "after"
 }
+
++++ text stdout
+300
+before

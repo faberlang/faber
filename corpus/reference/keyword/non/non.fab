@@ -11,9 +11,6 @@ aliases = ["!"]
 related = ["verum", "falsum"]
 locale = "en"
 
-+++ text stdout
-true
-
 +++ faber
 test "non negates falsum" {
     let bool flag ← false
@@ -60,3 +57,6 @@ main {
     let bool negated ← not flag
     print negated
 }
+
++++ text stdout
+true

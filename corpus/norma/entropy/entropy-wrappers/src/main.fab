@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-entropy-wrappers-ok
-
 +++ faber
 # norma:random wrapper routes: seed, random_float and uuid. Only properties
 # that hold for every draw are asserted (range, shape, seeded replay).
@@ -25,3 +22,6 @@ main {
     assert id ≢ random.uuid()
     print "entropy-wrappers-ok"
 }
+
++++ text stdout
+entropy-wrappers-ok

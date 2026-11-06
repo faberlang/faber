@@ -10,11 +10,6 @@ syntax = "<expression> ⊙ <expression>"
 related = ["tensor", "vector", "matrix"]
 locale = "en"
 
-+++ text stdout
-[4.0, 10.0, 18.0]
-[[16.0, 25.0], [64.0, 100.0], [144.0, 225.0]]
-[1.0, 4.0, 9.0, 16.0]
-
 +++ faber
 # =============================================================================
 # ⊙ — glyph Hadamard (identical-shape elementwise product).
@@ -64,3 +59,8 @@ main {
     let list<f32> out ← t.flatten()
     print out
 }
+
++++ text stdout
+[4.0, 10.0, 18.0]
+[[16.0, 25.0], [64.0, 100.0], [144.0, 225.0]]
+[1.0, 4.0, 9.0, 16.0]

@@ -11,22 +11,6 @@ aliases = ["array", "list"]
 related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
-+++ text stdout
-0
-5
-1
-5
-3
-Julia
-true
-true
-3
-3
-6
-5
-0
-99
-
 +++ faber
 # =============================================================================
 # lista — Generic ordered collection type.
@@ -82,3 +66,19 @@ main {
     print aucta[0]
     print aucta[4]
 }
+
++++ text stdout
+0
+5
+1
+5
+3
+Julia
+true
+true
+3
+3
+6
+5
+0
+99

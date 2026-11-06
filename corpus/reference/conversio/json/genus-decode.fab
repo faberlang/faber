@@ -9,21 +9,6 @@ syntax = "<json-expression> ↦ <genus-type>"
 related = ["↦", "json"]
 locale = "en"
 
-+++ text stdout
-ok,happy,n,2.0,100,present,1.5,2.5,4.5,3.5
-ok,unknown_keys,n,1.4,100,absent,1.5,2.5,4.5,3.5
-failed,missing_top
-failed,missing_nested
-failed,missing_in_list
-failed,missing_in_map
-failed,string_for_f64
-failed,string_in_list
-failed,bool_for_int
-failed,float_for_int
-failed,null_required
-ok,null_optional,n,1.4,100,absent,1.5,2.5,4.5,3.5
-ok,absent_optional,n,1.4,100,absent,1.5,2.5,4.5,3.5
-
 +++ faber
 # =============================================================================
 # json — json ↦ genus extraction policy at depth
@@ -107,3 +92,18 @@ main {
     attempt("null_optional", «{"name":"n","gamma":1.4,"cells":100,"note":null,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
     attempt("absent_optional", «{"name":"n","gamma":1.4,"cells":100,"leaf":{"ratio":1.5},"leaves":[{"ratio":2.5},{"ratio":3.5}],"index":{"k":{"ratio":4.5}}}»)
 }
+
++++ text stdout
+ok,happy,n,2.0,100,present,1.5,2.5,4.5,3.5
+ok,unknown_keys,n,1.4,100,absent,1.5,2.5,4.5,3.5
+failed,missing_top
+failed,missing_nested
+failed,missing_in_list
+failed,missing_in_map
+failed,string_for_f64
+failed,string_in_list
+failed,bool_for_int
+failed,float_for_int
+failed,null_required
+ok,null_optional,n,1.4,100,absent,1.5,2.5,4.5,3.5
+ok,absent_optional,n,1.4,100,absent,1.5,2.5,4.5,3.5

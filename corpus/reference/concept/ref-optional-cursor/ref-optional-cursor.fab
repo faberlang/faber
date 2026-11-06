@@ -8,10 +8,6 @@ syntax = "ref <reference type> ∪ none <name> ← <place>"
 related = ["ref", "optional", "de", "mut"]
 locale = "en"
 
-+++ text stdout
-3
-3
-
 +++ faber
 # =============================================================================
 # ref-optional-cursor — a re-pointable, read-only cursor over an optional
@@ -77,3 +73,7 @@ main {
     print last(a)
     print length(a)
 }
+
++++ text stdout
+3
+3

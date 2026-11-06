@@ -9,11 +9,6 @@ syntax = "<expression> ∈ <range>"
 related = ["‥", "…"]
 locale = "en"
 
-+++ text stdout
-exempla ∈
-aetas intra fines est
-aetas laboris
-
 +++ faber
 # =============================================================================
 # ∈ — Checks whether a value lies within a range
@@ -61,3 +56,8 @@ main {
         print "minor"
     }
 }
+
++++ text stdout
+exempla ∈
+aetas intra fines est
+aetas laboris

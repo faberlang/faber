@@ -14,13 +14,6 @@ related = ["←", "↦", "⊥", "fixum", "varia"]
 # `la` (la identity surface) — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-42
-7
-0
-42
-42
-
 +++ faber
 # =============================================================================
 # ↤ — Conversion-directed assignment (U+21A4).
@@ -67,3 +60,10 @@ incipit {
     nota a
     nota b
 }
+
++++ text stdout
+42
+7
+0
+42
+42

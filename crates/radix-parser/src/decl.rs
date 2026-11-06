@@ -231,12 +231,14 @@ impl Parser {
         };
 
         let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
         Ok(Stmt {
             id,
             kind,
             span,
             annotations: head_annotation.into_iter().collect(),
             leading_trivia,
+            trailing_comment,
         })
     }
 
@@ -322,7 +324,7 @@ impl Parser {
         };
 
         if self.check_keyword_ident(TokenKind::Magnitudo) {
-            return self.parse_size_decl(mutability);
+            return self.parse_size_decl(mutability, true);
         }
 
         let stmt = self.parse_var_decl_rest(mutability, keyword.clone(), true)?;
@@ -501,6 +503,14 @@ impl Parser {
     fn parse_ref_decl(&mut self) -> Result<StmtKind, ParseError> {
         let keyword = self.current_word();
         let keyword_span = self.current_span();
+        if self.keyword_ident_at(1) == Some(TokenKind::Magnitudo)
+            && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+        {
+            return Err(
+                ParseError::structured(ParseErrorKind::DeclarationInvalid, keyword_span)
+                    .with_arg("issue", "size_witness_requires_let"),
+            );
+        }
         let (ty, binding) = self.parse_typed_binding(keyword.clone())?;
         if !matches!(binding, BindingPattern::Ident(_)) {
             return Err(
@@ -828,9 +838,13 @@ impl Parser {
     /// Parse the size-binding tail after the immutable/writable declaration word.
     ///
     /// Requires `magnitudo`, a name, and an initializer. Writable size bindings fail before the
-    /// name is read. `is_static` records `=` versus `←`; the static path checks that the first
-    /// initializer token is an integer, then uses ordinary expression parsing for the initializer.
-    fn parse_size_decl(&mut self, mutability: AstMutability) -> Result<StmtKind, ParseError> {
+    /// name is read. `allow_static` keeps `=` exclusive to `const size`; the static path checks
+    /// that the first initializer token is an integer, then uses ordinary expression parsing.
+    fn parse_size_decl(
+        &mut self,
+        mutability: AstMutability,
+        allow_static: bool,
+    ) -> Result<StmtKind, ParseError> {
         let size_span = self.current_span();
         self.expect_keyword_ident(TokenKind::Magnitudo)?;
         if mutability == AstMutability::Mutable {
@@ -841,6 +855,13 @@ impl Parser {
         }
         let name = self.parse_ident()?;
         let is_static = if self.eat(&TokenKind::Eq) {
+            if !allow_static {
+                return Err(
+                    ParseError::structured(ParseErrorKind::DeclarationInvalid, size_span)
+                        .with_arg("issue", "size_static_requires_const")
+                        .with_arg("name", self.interner.resolve(name.name)),
+                );
+            }
             if !matches!(self.peek().kind, TokenKind::Integer(_)) {
                 return Err(ParseError::structured(
                     ParseErrorKind::DeclarationInvalid,
@@ -849,6 +870,14 @@ impl Parser {
                 .with_arg("issue", "size_static_requires_literal"));
             }
             true
+        } else if self.eat(&TokenKind::Assign) {
+            false
+        } else if !allow_static {
+            return Err(
+                ParseError::structured(ParseErrorKind::DeclarationInvalid, size_span)
+                    .with_arg("issue", "size_witness_requires_initializer")
+                    .with_arg("name", self.interner.resolve(name.name)),
+            );
         } else {
             self.expect_issue(&TokenKind::Assign, "size_declaration_assignment")?;
             false
@@ -921,6 +950,15 @@ impl Parser {
         // Destructuring head: `sit [a, b] ← e` / `sit { a, b } ← e`.
         if self.check(&TokenKind::LBracket) || self.check(&TokenKind::LBrace) {
             return self.parse_var_decl_rest(AstMutability::Immutable, keyword, false);
+        }
+
+        // An initialized `let size N ← e` is the run-time size witness form.
+        // Static `=` belongs only to `const size`; a deferred let receives a
+        // named initializer diagnostic rather than falling through as a type.
+        if self.check_keyword_ident(TokenKind::Magnitudo)
+            && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+        {
+            return self.parse_size_decl(AstMutability::Immutable, false);
         }
 
         if self.at_typed_sit_decl() {
@@ -1555,6 +1593,7 @@ impl Parser {
             ));
         }
         self.advance();
+        let opener_comment = self.parse_inline_comment();
 
         let mut members = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
@@ -1575,6 +1614,7 @@ impl Parser {
             implements,
             members,
             end_trivia,
+            opener_comment,
         }))
     }
 
@@ -1830,11 +1870,13 @@ impl Parser {
         };
 
         let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
         Ok(ClassMember {
             leading_trivia,
             annotations,
             kind,
             span,
+            trailing_comment,
         })
     }
 
@@ -4160,6 +4202,7 @@ impl Parser {
     /// Parse a block beneath the entry guard, using `start` for normal or partial-block spans.
     fn parse_block_body(&mut self, start: Span) -> Result<BlockStmt, ParseError> {
         self.expect_issue(&TokenKind::LBrace, "block_start")?;
+        let opener_comment = self.parse_inline_comment();
 
         let mut stmts = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() && !self.budget_exhausted {
@@ -4189,6 +4232,7 @@ impl Parser {
             return Ok(BlockStmt {
                 statements: stmts,
                 end_trivia: Vec::new(),
+                opener_comment,
                 span,
             });
         }
@@ -4204,6 +4248,7 @@ impl Parser {
         Ok(BlockStmt {
             statements: stmts,
             end_trivia,
+            opener_comment,
             span,
         })
     }

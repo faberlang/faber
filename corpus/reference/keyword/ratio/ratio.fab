@@ -11,17 +11,6 @@ related = ["genus", "ceteri", "iuncta"]
 aliases = ["record"]
 locale = "en"
 
-+++ text stdout
-1.0
-2
-1.0
-2
-x
-1.0
-2
-3.0
-4
-
 +++ faber
 # =============================================================================
 # ratio — Labeled ad-hoc aggregate (promoted Type::Record).
@@ -77,3 +66,14 @@ main {
     print loss
     print leftover.steps
 }
+
++++ text stdout
+1.0
+2
+1.0
+2
+x
+1.0
+2
+3.0
+4

@@ -91,6 +91,7 @@ fn lower_range_walk(
             filum: None,
             binding: BINDER,
             binding_name: ITEM,
+            binding_ty: None,
             iter: Box::new(iter),
             body,
             mutable: false,

@@ -7,12 +7,6 @@ summary = "let declares a run-time name that is written once; const is compile-t
 syntax = "let [type] <name> ← <expression>"
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-42
-10
-1
-
 +++ faber
 # `let` is the run-time, write-once name. The type is optional: `let _ x ← e`
 # infers it, `let T x ← e` states it. `const` is only for compile-time facts
@@ -44,3 +38,9 @@ main {
     print pick(true)
     print pick(false)
 }
+
++++ text stdout
+Salve, Marcus!
+42
+10
+1

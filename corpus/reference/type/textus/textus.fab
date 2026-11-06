@@ -9,12 +9,6 @@ syntax = "textus<magnitudo N>"
 related = ["longitudo", "appende", "accipe", "sectio", "vacua", "ascii"]
 locale = "en"
 
-+++ text stdout
-2
-false
-a
-1
-
 +++ faber
 # =============================================================================
 # textus<magnitudo N> — bounded Unicode buffer (BB-8R)
@@ -48,3 +42,9 @@ main {
         print 1
     }
 }
+
++++ text stdout
+2
+false
+a
+1

@@ -8,12 +8,12 @@ syntax = "mori <expression>"
 related = ["mori", "adfirma"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # Coded fault reasons keep the runner's IO-fault exit class (77).
 main {
     print "before"
     panic "ERR002 denied"
 }
+
++++ text stdout
+before

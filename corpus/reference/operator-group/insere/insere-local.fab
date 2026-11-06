@@ -10,14 +10,6 @@ aliases = ["local embed", "embed field default"]
 related = ["insere", "praefixum", "fixum"]
 locale = "en"
 
-+++ text stdout
-salve ex tabula
-6
-salve ex tabula
-6
-salve ex tabula
-15
-
 +++ faber
 # =============================================================================
 # insere = — Embeds a package file in any `=` position.
@@ -80,3 +72,11 @@ main {
     print SUMMA
     print longitudo()
 }
+
++++ text stdout
+salve ex tabula
+6
+salve ex tabula
+6
+salve ex tabula
+15

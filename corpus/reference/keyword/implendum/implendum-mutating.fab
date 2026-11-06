@@ -10,12 +10,6 @@ aliases = ["interface mutation"]
 related = ["implendum", "genus", "implet"]
 locale = "en"
 
-+++ text stdout
-3
-15
-3
-15
-
 +++ faber
 # =============================================================================
 # implendum — A mutating method through an interface value
@@ -78,3 +72,9 @@ main {
     w.grow()
     print w.get()
 }
+
++++ text stdout
+3
+15
+3
+15

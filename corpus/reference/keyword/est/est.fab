@@ -11,16 +11,6 @@ aliases = ["is"]
 related = ["non est", "≡"]
 locale = "en"
 
-+++ text stdout
-true
-true
-true
-true
-true
-nihil est
-verum est
-aliud est
-
 +++ faber
 # =============================================================================
 # est — Tests whether a value's runtime type is a given type.
@@ -115,3 +105,13 @@ main {
     assert quantitas not is string
     assert name not is int
 }
+
++++ text stdout
+true
+true
+true
+true
+true
+nihil est
+verum est
+aliud est

@@ -11,10 +11,6 @@ aliases = []
 related = ["∴", "functio", "fac", "cape", "cede"]
 locale = "en"
 
-+++ text stdout
-10
-5
-
 +++ faber
 # =============================================================================
 # clausura — Declares or explains an inline closure expression; compact ∴
@@ -51,3 +47,7 @@ main {
     let (int, int) → int summa ← (int a, int b) → int ∴ a + b
     print summa(2, 3)
 }
+
++++ text stdout
+10
+5

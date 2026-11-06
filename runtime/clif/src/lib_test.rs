@@ -33,6 +33,45 @@ fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
 }
 
 #[test]
+fn dynamic_byte_lists_box_as_numbers_and_round_trip_as_bytes() {
+    let arena = crate::test_arena_ptr();
+    let bytes = list_new_from(arena, &[(TAG_BITS, 0xde), (TAG_BITS, 0xad)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, bytes as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("valor list") };
+    assert_eq!(boxed.tag, TAG_LIST);
+    let numbers = unsafe { list_ref(boxed.bits as *const List) };
+    assert_eq!(list_text(numbers), "[222, 173]");
+    assert!(numbers.items.iter().all(|&(tag, _)| tag == TAG_OPT));
+
+    let round_trip = unsafe { __faber_clif_v1_dyn_bytes(arena, boxed) };
+    assert!(!round_trip.is_null());
+    assert_eq!(
+        unsafe { list_ref(round_trip) }.items.as_slice(),
+        &[(TAG_BITS, 0xde), (TAG_BITS, 0xad)]
+    );
+
+    // Boxing a list changes its elements, not how a scalar b8 is displayed.
+    assert_eq!(element_text(TAG_BITS, 0xde), "0xde");
+}
+
+#[test]
+fn empty_byte_lists_box_as_empty_number_lists_and_round_trip() {
+    let arena = crate::test_arena_ptr();
+    let bytes = list_new_from(arena, &[]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, bytes as i64) };
+    let boxed = unsafe { boxed.as_ref().expect("valor list") };
+    assert_eq!(boxed.tag, TAG_LIST);
+    assert_eq!(
+        list_text(unsafe { list_ref(boxed.bits as *const List) }),
+        "[]"
+    );
+
+    let round_trip = unsafe { __faber_clif_v1_dyn_bytes(arena, boxed) };
+    assert!(!round_trip.is_null());
+    assert!(unsafe { list_ref(round_trip) }.items.is_empty());
+}
+
+#[test]
 fn math_f64_code_6_is_the_real_cube_root() {
     assert_eq!(
         __faber_clif_v1_math_f64(crate::test_arena_ptr(), 6, -8.0),

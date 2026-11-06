@@ -9,9 +9,6 @@ syntax = "panic <expression>"
 related = ["mori", "cape"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # mori — A panic aborts the process: stdout before it is printed, the run exits non-zero.
@@ -35,3 +32,6 @@ main {
     panic "boom"
     print "after"
 }
+
++++ text stdout
+before

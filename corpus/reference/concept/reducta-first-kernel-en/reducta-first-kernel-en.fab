@@ -9,9 +9,6 @@ summary = "reduce via first with thread inside a kernel: checks everywhere, runs
 syntax = "reduce via first from <tensor> at [i] thread lane let <binder> { return <predicate> }"
 related = ["reduce", "thread", "kernel", "none"]
 
-+++ text stdout
-3.0
-
 +++ faber
 # =============================================================================
 # reduce via first … thread — the first-match reduction in a kernel
@@ -54,3 +51,6 @@ main {
     let tf32[4] a ← [3.0, 1.0, 4.0, 2.0] ↦ tensor<f32, [4]>
     print p_first(a)
 }
+
++++ text stdout
+3.0

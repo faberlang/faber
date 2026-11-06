@@ -10,8 +10,6 @@ syntax = "ad 'runtime:echo' (payload) ↦ textus"
 related = ["conversio"]
 locale = "en"
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # ad — ad opens a sermo endpoint and materializes the stream with an explicit
@@ -40,3 +38,5 @@ main {
     let string t ← call 'runtime:echo' ("salve, munde") ↦ string
     assert t ≡ "salve, munde"
 }
+
++++ text stdout

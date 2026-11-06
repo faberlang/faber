@@ -811,6 +811,9 @@ impl HirVisitorMut for TypeChecker<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         self.finalize_expr_type(&mut expr.ty, expr.span);
         self.finalize_empty_list_type(expr);
+        if let HirExpressionKind::Itera { binding_ty, .. } = &mut expr.kind {
+            self.resolve_optional_type(binding_ty);
+        }
         // Closure parameters may be inferred solely from an expected signature, including
         // builtin parameter types with no source name. Write those solutions into the HIR
         // parameter slots as well as the expression type consumed by lowering.

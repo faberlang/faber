@@ -8,15 +8,6 @@ summary = "Walk an intervallum value with `for range`: the stored interval is th
 related = ["for range", "‥", "…", "intervallum"]
 locale = "en"
 
-+++ text stdout
-2
-3
-4
-2
-3
-4
-5
-
 +++ faber
 # =============================================================================
 # intervallum — Walk an intervallum value with `for range`
@@ -54,3 +45,12 @@ main {
         print j
     }
 }
+
++++ text stdout
+2
+3
+4
+2
+3
+4
+5

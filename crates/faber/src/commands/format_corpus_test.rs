@@ -76,7 +76,10 @@ fn fixture_stem(path: &Path) -> &str {
 }
 
 fn is_en_source(source: &str) -> bool {
-    let Some(after_open) = source.strip_prefix("+++\n") else {
+    let Some(after_open) = source
+        .strip_prefix("+++\n")
+        .or_else(|| source.strip_prefix("+++ toml\n"))
+    else {
         return false;
     };
     let front = after_open.split("+++").next().unwrap_or("");

@@ -386,8 +386,15 @@ message = "không chấp nhận comment nội dòng"
 help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "comment # phải bắt đầu một dòng; chuyển comment này lên phía trên đoạn mã"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # có thể ở cuối dòng kết thúc một câu lệnh hoặc mở một khối"
+help = "đặt comment sau câu lệnh hoàn chỉnh hoặc dấu ngoặc nhọn mở khối; không đặt trong biểu thức chưa hoàn tất."
+[diagnostics.CODEGEN001]
+message = "không thể tái phát sinh mã nguồn"
+help = "khắc phục lỗi tái phát sinh trước khi định dạng hoặc chuyển đổi"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format và convert chưa thể giữ comment cuối dòng được chấp nhận"
+help = "giữ nguyên mã nguồn cho đến khi hỗ trợ tái phát sinh bảo toàn comment"
 
 [diagnostics.PARSE000]
 message = "lỗi lexer trong khi phân tích cú pháp"
@@ -624,6 +631,18 @@ help = "viết `{keyword} T {name} ← {marker} value`; một `{name} ← {marke
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "khai báo `{keyword}` lúc chạy đã bị loại bỏ; `{name}` là một tên lúc chạy"
 help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} _ {name} ← …` để suy ra kiểu); `{fixum}` nêu một sự thật lúc biên dịch và đi với `=`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` chỉ nhận dạng `←` kèm giá trị; dạng `=` tĩnh là `const size`"
+help = "viết `const size {name} = <natural-number literal>` cho kích thước tĩnh, hoặc `let size {name} ← <value>` cho chứng nhân lúc chạy"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` không khai báo chứng nhân kích thước"
+help = "viết `let size N ← value` cho chứng nhân lúc chạy, hoặc `const size N = literal` cho kích thước tĩnh"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "chứng nhân kích thước lúc chạy cần giá trị khởi tạo sau `let size {name}`"
+help = "viết `let size {name} ← value` để liên kết một chiều lúc chạy"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "khai báo `{keyword}` phải ghi chỗ kiểu; `{name}` chưa có kiểu"
@@ -1936,6 +1955,10 @@ help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "không khớp kiểu biểu thức"
 help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "biểu thức mã thoát của main phải có kiểu số nguyên"
+help = "dùng biểu thức số nguyên cho mã thoát của main"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "giá trị ngoại lai có kiểu không xác định ({found}) không thể lưu vào ô có kiểu {expected}"
@@ -4404,6 +4427,7 @@ help = "Đóng danh sách tọa độ bằng `]` sau các tên."
 
 [diagnostics.PARSE001.issues.expected_keyword]
 message = "cần '{keyword}'"
+help = "thêm '{keyword}' vào đây"
 
 [diagnostics.PARSE001.issues.reducta_source]
 message = "cần nguồn reduction sau toán tử reduction"
@@ -4873,3 +4897,23 @@ help = "Dùng mệnh đề khoảng {ab} hoặc chỉ dùng nguồn có thể l�
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "Mệnh đề khoảng {ab} không thể nối các nguồn bằng {et}"
 help = "Viết mỗi khoảng thành một mệnh đề riêng sau dấu phẩy"
+
+[diagnostics.ENGINE001]
+message = 'đang chạy trên trình thông dịch MIR (chậm): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'từ chối chạy trên trình thông dịch MIR (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'kernel `{kernel}` chạy trên máy thực thi lane thông dịch (chậm): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'cần `{mori}` trước thông điệp {adfirma}'
+
+help = 'viết {adfirma} cond {mori} message'
+[diagnostics.PARSE001.issues.membership_keyword_retired]
+message = "`{keyword}` là toán tử membership đã bị loại bỏ; membership được viết bằng `{glyph}`"
+help = "viết `{glyph}` (hoặc `∉` để phủ định) giữa phần tử và tập hợp hoặc khoảng"

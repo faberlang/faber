@@ -8,12 +8,6 @@ syntax = "xs ↦ list<int, size 2 ‥ 5> ⊥ [0, 0]"
 related = ["list<T, size lo ‥ hi>", "↦", "⊥", "lista"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3]
-[9, 9, 9, 9, 9]
-1
-3
-
 +++ faber
 # =============================================================================
 # list<T, size lo ‥ hi> — the length is checked where a list is converted into it
@@ -40,3 +34,9 @@ main {
     let list<int> back ← fits ↦ list<int>
     print back.length()
 }
+
++++ text stdout
+[1, 2, 3]
+[9, 9, 9, 9, 9]
+1
+3

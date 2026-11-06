@@ -8,9 +8,6 @@ syntax = "let Holder f ← own d"
 related = ["own", "genus"]
 locale = "en"
 
-+++ text stdout
-2.0
-
 +++ faber
 # =============================================================================
 # mutabilitas — own bind of a class value (MU-3)
@@ -25,3 +22,6 @@ main {
     let Holder f ← own d
     print f.x
 }
+
++++ text stdout
+2.0

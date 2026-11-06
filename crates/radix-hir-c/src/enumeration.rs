@@ -586,7 +586,13 @@ impl Emitter<'_> {
                     fallback.text
                 } else {
                     self.support.need(Helper::Trap);
-                    "(faber_abort(\"no ordo member has this value\"), NULL)".to_owned()
+                    format!(
+                        "({}, NULL)",
+                        crate::trap::c_abort_lit(
+                            "no ordo member has this value",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                        )
+                    )
                 };
                 let mut def = None;
                 // Reverse folding preserves route priority: the earliest numeric match becomes

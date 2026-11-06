@@ -9,14 +9,6 @@ syntax = "<integer-expression> ↦ <narrower-integer-type> [⊥ <default>]"
 related = ["↦", "⊥", "numerus"]
 locale = "en"
 
-+++ text stdout
-200
--128
-7
--1
-255
-0
-
 +++ faber
 # =============================================================================
 # ↦ — Explicit integer narrowing is magnitude-checked.
@@ -63,3 +55,11 @@ main {
     let u8 fromNegative ← negative ↦ u8 ⊥ 0
     print fromNegative
 }
+
++++ text stdout
+200
+-128
+7
+-1
+255
+0

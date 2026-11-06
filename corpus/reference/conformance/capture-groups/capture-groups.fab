@@ -9,15 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-grp-alternation:|b|none|b
-grp-optional:|b|none
-grp-noncapture:|ab|b
-grp-nested-alt:|ac|a|none
-grp-leftmost-first:|abcd|a|bcd|
-grp-lazy:|aaa|a|aa
-grp-count-24:|abcdefghijk|a|b|c|d|e|f|g|h|i|j|k
-
 +++ faber
 # =============================================================================
 # capture-groups — regex conformance cell
@@ -75,3 +66,12 @@ main {
     print "grp-lazy:" + groups("(a+?)(a*)", "aaa", 2)
     print "grp-count-24:" + groups("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)", "abcdefghijk", 11)
 }
+
++++ text stdout
+grp-alternation:|b|none|b
+grp-optional:|b|none
+grp-noncapture:|ab|b
+grp-nested-alt:|ac|a|none
+grp-leftmost-first:|abcd|a|bcd|
+grp-lazy:|aaa|a|aa
+grp-count-24:|abcdefghijk|a|b|c|d|e|f|g|h|i|j|k

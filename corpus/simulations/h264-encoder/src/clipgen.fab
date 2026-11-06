@@ -7,11 +7,11 @@
 
 fn mix(u32 value) → u32 {
     mut wrapping<u32> x ← value ↦ wrapping<u32>
-    x ← x ⊻ (x ⇒ 16)
+    x ← x ⊻ x ⇒ 16
     x ← x * 2146121005
-    x ← x ⊻ (x ⇒ 15)
+    x ← x ⊻ x ⇒ 15
     x ← x * 2221713035
-    x ← x ⊻ (x ⇒ 16)
+    x ← x ⊻ x ⇒ 16
     return x ↦ u32
 }
 
@@ -24,7 +24,7 @@ fn luma(int x, int y, int frame, int width, int height, int seed) → int {
     let int hy ← (sy + height / 4).minimum(height)
     let bool inside ← sx ≤ x and x ≺ hx and sy ≤ y and y ≺ hy
     let int base ← inside ✓ 48 ✗ 112
-    return (base + ((x + y + frame) ∧ 15)).minimum(235)
+    return (base + (x + y + frame ∧ 15)).minimum(235)
 }
 
 @ public
@@ -40,13 +40,13 @@ fn make_frame(mut list<b8> out, int width, int height, int frame, int seed) → 
     # fixture so chroma-plane bugs are visible.
     for range 0 ‥ ch let y {
         for range 0 ‥ cw let x {
-            let int mixed ← (mix(((seed + frame * 31 + x * 17 + y * 7) ↦ u32 ⊥ 0)) ↦ int ⊥ 0)
+            let int mixed ← mix((seed + frame * 31 + x * 17 + y * 7) ↦ u32 ⊥ 0) ↦ int ⊥ 0
             out.append(((128 + mixed % 49 - 24) ↦ u8 ⊥ 0) ↦ b8)
         }
     }
     for range 0 ‥ ch let y {
         for range 0 ‥ cw let x {
-            let int mixed ← (mix(((seed + frame * 47 + x * 11 + y * 19) ↦ u32 ⊥ 0)) ↦ int ⊥ 0)
+            let int mixed ← mix((seed + frame * 47 + x * 11 + y * 19) ↦ u32 ⊥ 0) ↦ int ⊥ 0
             out.append(((128 + mixed % 49 - 24) ↦ u8 ⊥ 0) ↦ b8)
         }
     }

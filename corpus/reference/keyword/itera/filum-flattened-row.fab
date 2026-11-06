@@ -9,9 +9,6 @@ syntax = "scratch[[base + j]] ← value"
 related = ["apud", "itera", "filum", "thread"]
 locale = "en"
 
-+++ text stdout
-[0, 10, 10, 10, 0, 20, 20, 20, 0, 30, 30, 30]
-
 +++ faber
 # A lane owns its flattened row when the serial range stays inside its stride.
 
@@ -47,3 +44,6 @@ main {
     fill_rows(mut scratch, lanes)
     print scratch
 }
+
++++ text stdout
+[0, 10, 10, 10, 0, 20, 20, 20, 0, 30, 30, 30]

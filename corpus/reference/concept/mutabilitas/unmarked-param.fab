@@ -8,9 +8,6 @@ syntax = "fn poke(mut list<int> xs)"
 related = ["lista", "cuda"]
 locale = "en"
 
-+++ text stdout
-4
-
 +++ faber
 # =============================================================================
 # mutabilitas — param mutation through an in param (D-8, narrowed by tcs1)
@@ -26,3 +23,6 @@ main {
     poke(mut a)
     print a.length()
 }
+
++++ text stdout
+4

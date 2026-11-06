@@ -11,12 +11,6 @@ aliases = ["const", "immutable"]
 related = ["varia", "sit", "←"]
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-7
-30
-300
-
 +++ faber
 # =============================================================================
 # fixum — Declares an immutable binding
@@ -93,3 +87,9 @@ main {
     print scale(true, 3)
     print scale(false, 3)
 }
+
++++ text stdout
+Salve, Marcus!
+7
+30
+300

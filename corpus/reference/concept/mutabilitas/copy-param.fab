@@ -8,12 +8,6 @@ syntax = "fn take(copy list<int> items)"
 related = ["lista"]
 locale = "en"
 
-+++ text stdout
-3
-2
-2
-1
-
 +++ faber
 # =============================================================================
 # mutabilitas — copy parameter (D-6)
@@ -55,3 +49,9 @@ main {
     print bump(copy c)
     print c.n
 }
+
++++ text stdout
+3
+2
+2
+1

@@ -1,4 +1,4 @@
-+++
++++ toml
 term = "return"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "redde_stmt"]
@@ -12,6 +12,7 @@ diagnostic = "SEM032:return_outside_function"
 
 [case.expect]
 check_only = true
-+++
+
++++ faber
 # A return value needs a function body to receive it; this file has none.
 return

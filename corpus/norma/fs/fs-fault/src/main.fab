@@ -1,10 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-fs-fault kind=NotFound path=missing.txt
-fs-fault kind=NotADirectory path=file.txt/child
-
 +++ faber
 
 # fs-fault: the fs read surface pins the fault KIND and the PATH it carries,
@@ -82,3 +78,7 @@ main {
 
     fs.remove_tree(run)
 }
+
++++ text stdout
+fs-fault kind=NotFound path=missing.txt
+fs-fault kind=NotADirectory path=file.txt/child

@@ -244,7 +244,7 @@ struct FilumTermFunction<'a> {
     op: MirReduceOp,
     form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],
-    filum: &'a (DefId, Symbol),
+    filum: Option<&'a (DefId, Symbol)>,
     /// Absent for an unnamed element parameter; a local is still allocated.
     binding: Option<&'a (DefId, Symbol)>,
     body: &'a HirBlock,
@@ -373,8 +373,8 @@ pub(super) struct FilumReduceLowering<'a> {
     pub(super) group: Option<&'a HirExpression>,
     /// Axis binders in source-coordinate order; empty means none were provided.
     pub(super) coordinates: &'a [(DefId, Symbol)],
-    /// Thread binder identity/name; the name is retained in MIR node metadata.
-    pub(super) filum: &'a (DefId, Symbol),
+    /// Thread binder identity/name; absent for a flat host reduction without an authored lane.
+    pub(super) filum: Option<&'a (DefId, Symbol)>,
     /// Optional named element binder; `None` still gives the node an internal local.
     pub(super) binding: Option<&'a (DefId, Symbol)>,
     /// Optional term block with valued `redde`; `None` uses the element directly.
@@ -1449,7 +1449,17 @@ impl FunctionBuilder<'_> {
             };
             if form != MirFilumForm::Declared {
                 return self.lower_filum_reduce_expr(
-                    &FilumReduceLowering { op, form, source, group, coordinates, filum, binding, body, identity },
+                    &FilumReduceLowering {
+                        op,
+                        form,
+                        source,
+                        group,
+                        coordinates,
+                        filum: Some(filum),
+                        binding,
+                        body,
+                        identity,
+                    },
                     expr,
                 );
             }
@@ -1461,15 +1471,19 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        if let Some(filum) = filum
-            && op == Op::Sum
-            && group.is_none()
-            && !self.is_host_kernel_lowering()
-        {
+        if op == Op::Sum && group.is_none() {
+            // Reference execution keeps host reduction terms in an exact accumulator rather than
+            // lowering this language reduction to an ordinary rounded add loop. A flat nested form
+            // carries no authored lane binder or coordinate binders.
+            let form = if self.is_host_kernel_lowering() {
+                MirFilumForm::Nested
+            } else {
+                MirFilumForm::Declared
+            };
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
                     op,
-                    form: MirFilumForm::Declared,
+                    form,
                     source,
                     group: None,
                     coordinates,
@@ -2347,7 +2361,12 @@ impl FunctionBuilder<'_> {
         let source_operand = self.materialize_operand_place(source_operand, MirType::semantic(source_ty), source.span);
         let mut args = vec![MirOperand::Place(source_operand.clone())];
         if device_form {
-            args.extend(self.lane_form_extents(&source_operand, source_ty, coordinates.len(), source.span)?);
+            if form == MirFilumForm::Nested && coordinates.is_empty() && self.is_host_kernel_lowering() {
+                // A source-level host reduction has no authored coordinate binders; the runner
+                // derives its flat traversal extent from the source tensor.
+            } else {
+                args.extend(self.lane_form_extents(&source_operand, source_ty, coordinates.len(), source.span)?);
+            }
             if let Some(identity) = identity {
                 args.push(self.lower_expr_value(identity)?);
             }
@@ -2447,7 +2466,7 @@ impl FunctionBuilder<'_> {
         let declaration = MirFilumReduceOp {
             op: reduce_op,
             form,
-            filum_binder: Some(filum.1),
+            filum_binder: filum.map(|(_, name)| *name),
             term_binder: binder_local,
             term_binder_name: binder_name,
             coordinates: coordinate_facts,
@@ -2800,7 +2819,7 @@ impl FunctionBuilder<'_> {
         let declaration = MirFilumReduceOp {
             op,
             form,
-            filum_binder: Some(filum.1),
+            filum_binder: filum.map(|(_, name)| *name),
             term_binder: binder_local,
             term_binder_name: binder_name,
             coordinates: coordinate_facts,

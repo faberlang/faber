@@ -1060,6 +1060,7 @@ impl TypeChecker<'_> {
                 coordinates: coordinate_bindings,
                 binding,
                 binding_name,
+                binding_ty,
                 iter,
                 body: block,
                 ..
@@ -1067,6 +1068,7 @@ impl TypeChecker<'_> {
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
+                binding_ty,
                 iter,
                 block,
             ),
@@ -1592,6 +1594,7 @@ impl TypeChecker<'_> {
         mode: radix_hir::HirIteraMode,
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
+        binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
     ) -> TypeId {
@@ -1723,6 +1726,7 @@ impl TypeChecker<'_> {
             _ => {}
         }
         self.check_loop_block_over(std::iter::once(&**iter), block);
+        *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
             std::iter::once(binding).chain(coordinate_bindings.iter().map(|(def_id, _)| *def_id)),
         );

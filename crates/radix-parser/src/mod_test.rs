@@ -5,8 +5,8 @@
 
 use crate::test_support::{
     ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_issue,
-    assert_parse_error_matches, has_arg, parse_ok, parse_program, span_for, symbol_name,
-    test_span_between,
+    assert_parse_error_matches, has_arg, parse_ok, parse_program, parse_program_la, span_for,
+    symbol_name, test_span_between,
 };
 use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
@@ -5671,6 +5671,7 @@ impl KeywordPack for EnSizePack {
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "mut" => Some("varia"),
+            "ref" => Some("de"),
             _ => None,
         }
     }
@@ -5700,9 +5701,29 @@ fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
         assert!(!decl.is_static);
     }
 
+    for source in ["{ let size N ← n }", "{ sit magnitudo N ← n }"] {
+        let result = if source.contains(" let ") {
+            parse(lex_with_locale_pack(source, &EnSizePack))
+        } else {
+            parse_program_la(source)
+        };
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Block(body) = &program.statements[0].kind else {
+            panic!("expected block");
+        };
+        let StmtKind::SizeDecl(decl) = &body.statements[0].kind else {
+            panic!("expected size declaration: {:?}", body.statements[0].kind);
+        };
+        assert_eq!(symbol_name(&result, decl.name.name), "N");
+        assert!(!decl.is_static);
+    }
+
     for (source, issue) in [
         ("{ size H ← 3 }", "size_requires_const"),
         ("{ mut size H ← 3 }", "size_is_write_once"),
+        ("{ let size N = 64 }", "size_static_requires_const"),
+        ("{ ref size N ← n }", "size_witness_requires_let"),
     ] {
         let result = parse(lex_with_locale_pack(source, &EnSizePack));
         assert!(
@@ -5722,6 +5743,27 @@ fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
             );
         }
     }
+
+    // Deferred `let size` is not a witness and is rejected by name before a
+    // following tensor declaration can use it as a dimension.
+    let deferred = parse(lex_with_locale_pack(
+        "{ let size N\n let tf32[N] value ← tf32[N] {} }",
+        &EnSizePack,
+    ));
+    assert!(
+        deferred.errors.iter().any(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "size_witness_requires_initializer")
+                && error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "N")
+        }),
+        "deferred size witness: {:?}",
+        deferred.errors
+    );
 
     let static_result = parse(lex_with_locale_pack("{ const size N = 3 }", &EnSizePack));
     assert!(

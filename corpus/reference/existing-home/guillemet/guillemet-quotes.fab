@@ -10,13 +10,6 @@ syntax = "«<text>»"
 related = ["string", "block-string", "textus"]
 locale = "en"
 
-+++ text stdout
-she said "hi" and it's fine
-hello, me
-line one
-line two
-tab	here
-
 +++ faber
 # =============================================================================
 # guillemet — « … » textus literals with unescaped quotes.
@@ -55,3 +48,10 @@ main {
     let string a ← «x "y" z»
     print "tab\there"
 }
+
++++ text stdout
+she said "hi" and it's fine
+hello, me
+line one
+line two
+tab	here

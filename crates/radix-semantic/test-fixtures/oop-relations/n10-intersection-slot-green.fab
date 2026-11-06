@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 interface Readable {
     fn read() → string
 }
@@ -12,9 +12,15 @@ interface Seekable {
 
 type Reversible = Readable ∩ Seekable
 
-class Doc implements Readable ∩ Seekable {
-    fn read() → string { return "r" }
-    fn seek() → string { return "s" }
+class Doc implements Readable, Seekable {
+
+    fn read() → string {
+        return "r"
+    }
+
+    fn seek() → string {
+        return "s"
+    }
 }
 
 fn probe(Reversible r) → void {

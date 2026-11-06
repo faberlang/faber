@@ -9,9 +9,6 @@ syntax = "reducta via summa ex <source> sit <binder> { redde <term> }"
 related = ["summa", "apud", "tensor"]
 locale = "la"
 
-+++ text stdout
-36.0
-
 +++ faber
 # =============================================================================
 # summa no-apud — the plain rank-1 fold without coordinate binding
@@ -44,3 +41,6 @@ incipit {
     sit tf32[8] a ← flat ↦ tensor<f32, [8]>
     nota total(a)
 }
+
++++ text stdout
+36.0

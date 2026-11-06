@@ -1091,7 +1091,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 }
                 self.decimal_mul_div(op, a, b)
             }
-            (Carrier::Int, Carrier::Int) => self.int_binary(op, a, b),
+            (Carrier::Int, Carrier::Int) => self.int_binary(op, a, b, lhs, rhs, ty),
             (x, y) if x.is_float() && y.is_float() => {
                 self.float_binary(op, (lhs, a, a_carrier), (rhs, b, b_carrier), ty)
             }
@@ -1249,10 +1249,18 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         (quotient_high_flag, quotient_low, remainder)
     }
 
-    /// Exact integer arithmetic in i64; the store boundary applies widths.
-    fn int_binary(&mut self, op: MirBinOp, a: Value, b: Value) -> Result<Scalar, String> {
-        let compare =
-            |this: &mut Self, cc: IntCC| (this.builder.ins().icmp(cc, a, b), Carrier::Bool);
+    /// Exact integer arithmetic in i64; widths apply at typed stores. Static operand types
+    /// retain the signed/unsigned distinction that the shared i64 carrier does not.
+    fn int_binary(
+        &mut self,
+        op: MirBinOp,
+        a: Value,
+        b: Value,
+        lhs: &MirOperand,
+        rhs: &MirOperand,
+        ty: MirType,
+    ) -> Result<Scalar, String> {
+        let compare = |this: &mut Self| this.integer_compare(op, a, b, lhs, rhs);
         Ok(match op {
             MirBinOp::Add => (self.builder.ins().iadd(a, b), Carrier::Int),
             MirBinOp::Sub => (self.builder.ins().isub(a, b), Carrier::Int),
@@ -1262,14 +1270,224 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirBinOp::BitAnd => (self.builder.ins().band(a, b), Carrier::Int),
             MirBinOp::BitOr => (self.builder.ins().bor(a, b), Carrier::Int),
             MirBinOp::BitXor => (self.builder.ins().bxor(a, b), Carrier::Int),
-            MirBinOp::Eq => compare(self, IntCC::Equal),
-            MirBinOp::NotEq => compare(self, IntCC::NotEqual),
-            MirBinOp::Lt => compare(self, IntCC::SignedLessThan),
-            MirBinOp::Gt => compare(self, IntCC::SignedGreaterThan),
-            MirBinOp::LtEq => compare(self, IntCC::SignedLessThanOrEqual),
-            MirBinOp::GtEq => compare(self, IntCC::SignedGreaterThanOrEqual),
+            MirBinOp::Shl | MirBinOp::Shr => {
+                return self.int_shift(op, a, b, lhs, rhs, ty);
+            }
+            MirBinOp::Eq => (self.builder.ins().icmp(IntCC::Equal, a, b), Carrier::Bool),
+            MirBinOp::NotEq => (
+                self.builder.ins().icmp(IntCC::NotEqual, a, b),
+                Carrier::Bool,
+            ),
+            MirBinOp::Lt | MirBinOp::Gt | MirBinOp::LtEq | MirBinOp::GtEq => compare(self)?,
             _ => return Err(format!("kernel body integer operation {op:?}")),
         })
+    }
+
+    /// Emit a mathematical integer ordering, including the mixed Int/UInt cases. When both
+    /// operands have the same signedness one comparison instruction suffices; a negative signed
+    /// value is always below an unsigned value, regardless of its raw i64 bit pattern.
+    fn integer_compare(
+        &mut self,
+        op: MirBinOp,
+        a: Value,
+        b: Value,
+        lhs: &MirOperand,
+        rhs: &MirOperand,
+    ) -> Result<Scalar, String> {
+        let a_unsigned = self.operand_is_unsigned(lhs);
+        let b_unsigned = self.operand_is_unsigned(rhs);
+        let (signed_cc, unsigned_cc) = match op {
+            MirBinOp::Lt => (IntCC::SignedLessThan, IntCC::UnsignedLessThan),
+            MirBinOp::Gt => (IntCC::SignedGreaterThan, IntCC::UnsignedGreaterThan),
+            MirBinOp::LtEq => (IntCC::SignedLessThanOrEqual, IntCC::UnsignedLessThanOrEqual),
+            MirBinOp::GtEq => (
+                IntCC::SignedGreaterThanOrEqual,
+                IntCC::UnsignedGreaterThanOrEqual,
+            ),
+            _ => return Err(format!("kernel integer comparison {op:?}")),
+        };
+        let value = if a_unsigned == b_unsigned {
+            self.builder
+                .ins()
+                .icmp(if a_unsigned { unsigned_cc } else { signed_cc }, a, b)
+        } else {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            if a_unsigned {
+                // An unsigned left operand is greater than every negative signed right operand.
+                let b_negative = self.builder.ins().icmp(IntCC::SignedLessThan, b, zero);
+                let compared = self.builder.ins().icmp(unsigned_cc, a, b);
+                let negative_result = matches!(op, MirBinOp::Gt | MirBinOp::GtEq);
+                let negative_result = self
+                    .builder
+                    .ins()
+                    .iconst(types::I8, i64::from(negative_result));
+                self.builder
+                    .ins()
+                    .select(b_negative, negative_result, compared)
+            } else {
+                // A negative signed left operand is less than every unsigned right operand.
+                let a_negative = self.builder.ins().icmp(IntCC::SignedLessThan, a, zero);
+                let compared = self.builder.ins().icmp(unsigned_cc, a, b);
+                let negative_result = matches!(op, MirBinOp::Lt | MirBinOp::LtEq);
+                let negative_result = self
+                    .builder
+                    .ins()
+                    .iconst(types::I8, i64::from(negative_result));
+                self.builder
+                    .ins()
+                    .select(a_negative, negative_result, compared)
+            }
+        };
+        Ok((value, Carrier::Bool))
+    }
+
+    /// Integer shifts have an unmasked, nonnegative count. Right shifts use the left operand's
+    /// signedness; oversized signed shifts extend the sign and oversized unsigned shifts yield
+    /// zero. Exact left shifts trap on a nonzero value shifted out of the [i64::MIN, u64::MAX]
+    /// runner carrier, while wrapping<u64> shifts discard those high bits.
+    fn int_shift(
+        &mut self,
+        op: MirBinOp,
+        value: Value,
+        count: Value,
+        lhs: &MirOperand,
+        rhs: &MirOperand,
+        result_ty: MirType,
+    ) -> Result<Scalar, String> {
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let count_unsigned = self.operand_is_unsigned(rhs);
+        if !count_unsigned {
+            let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
+            self.branch_if(negative, self.fatal_arithmetic);
+        }
+        let width = self.builder.ins().iconst(types::I64, 64);
+        let in_width = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, count, width);
+        let max_count = self.builder.ins().iconst(types::I64, 63);
+        let safe_count = self.builder.ins().umin(count, max_count);
+        let value_unsigned = self.operand_is_unsigned(lhs);
+        let result_is_wrapping_u64 = self.is_wrapping_u64(result_ty);
+        let shifted = if op == MirBinOp::Shl {
+            let moved = self.builder.ins().ishl(value, safe_count);
+            if !result_is_wrapping_u64 {
+                let sign = self.builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+                let arithmetic_back = self.builder.ins().sshr(moved, safe_count);
+                let logical_back = self.builder.ins().ushr(moved, safe_count);
+                let signed_back = self
+                    .builder
+                    .ins()
+                    .select(sign, arithmetic_back, logical_back);
+                let back = if value_unsigned {
+                    logical_back
+                } else {
+                    signed_back
+                };
+                let not_reversible = self.builder.ins().icmp(IntCC::NotEqual, back, value);
+                let lost_bits_in_range = self.builder.ins().band(in_width, not_reversible);
+                let past_width =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::UnsignedGreaterThanOrEqual, count, width);
+                let nonzero = self.builder.ins().icmp(IntCC::NotEqual, value, zero);
+                let nonzero_past_width = self.builder.ins().band(past_width, nonzero);
+                let failed = self
+                    .builder
+                    .ins()
+                    .bor(lost_bits_in_range, nonzero_past_width);
+                let signed_overflow = if self.is_signed_i64(result_ty) && !value_unsigned {
+                    let source_nonnegative =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThanOrEqual, value, zero);
+                    let result_negative =
+                        self.builder.ins().icmp(IntCC::SignedLessThan, moved, zero);
+                    self.builder.ins().band(source_nonnegative, result_negative)
+                } else {
+                    self.builder.ins().icmp(IntCC::NotEqual, value, value)
+                };
+                let failed = self.builder.ins().bor(failed, signed_overflow);
+                self.branch_if(failed, self.fatal_arithmetic);
+            }
+            self.builder.ins().select(in_width, moved, zero)
+        } else if value_unsigned {
+            let right = self.builder.ins().ushr(value, safe_count);
+            self.builder.ins().select(in_width, right, zero)
+        } else {
+            self.builder.ins().sshr(value, safe_count)
+        };
+        Ok((shifted, Carrier::Int))
+    }
+
+    /// Whether the static operand type carries an unsigned integer representative. UInt literals
+    /// carry this information directly; places, temps, and statement values use their declared
+    /// MIR types (including tensor element types).
+    fn operand_is_unsigned(&self, operand: &MirOperand) -> bool {
+        if let MirOperand::Constant(MirConstant::UInt(_)) = operand {
+            return true;
+        }
+        self.operand_type(operand)
+            .is_some_and(|ty| type_is_unsigned(self.types, ty))
+    }
+
+    /// Static scalar type of an operand. A tensor projection resolves to its element type.
+    fn operand_type(&self, operand: &MirOperand) -> Option<MirType> {
+        match operand {
+            MirOperand::Temp(temp) => self.function.temp_ty(*temp),
+            MirOperand::Place(place) => {
+                let ty = self.place_type(place).ok()?;
+                if place.projections.is_empty() {
+                    return Some(ty);
+                }
+                if place.projections.len() != 1
+                    || !matches!(
+                        place.projections[0],
+                        radix_mir::MirProjection::Index(_)
+                            | radix_mir::MirProjection::ProvenIndex(_)
+                    )
+                {
+                    return None;
+                }
+                let SemanticType::Tensor(element, _) = self.types.get(ty.semantic_id()) else {
+                    return None;
+                };
+                Some(MirType::semantic(*element))
+            }
+            MirOperand::Value(id) => self.function.blocks.iter().find_map(|block| {
+                block
+                    .statements
+                    .iter()
+                    .find_map(|statement| match &statement.kind {
+                        MirStatementKind::Assign { value, .. } if value.id == *id => Some(value.ty),
+                        _ => None,
+                    })
+            }),
+            MirOperand::Constant(_) => None,
+        }
+    }
+
+    fn is_wrapping_u64(&self, ty: MirType) -> bool {
+        let mut id = ty.semantic_id();
+        while let SemanticType::Alias(_, inner) = self.types.get(id) {
+            id = *inner;
+        }
+        matches!(
+            self.types.get(id),
+            SemanticType::ModularWord(NumericWidth::U64)
+        )
+    }
+
+    fn is_signed_i64(&self, ty: MirType) -> bool {
+        let mut id = ty.semantic_id();
+        while let SemanticType::Alias(_, inner) = self.types.get(id) {
+            id = *inner;
+        }
+        matches!(
+            self.types.get(id),
+            SemanticType::Primitive(Primitive::Numerus)
+                | SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
+        )
     }
 
     /// Shared divisor guard: a zero divisor or the `i64::MIN / -1` overflow
@@ -2430,11 +2648,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirConstant::Int(value) => {
                 Ok((self.builder.ins().iconst(types::I64, *value), Carrier::Int))
             }
-            MirConstant::UInt(value) => {
-                let bits =
-                    i64::try_from(*value).map_err(|_| "kernel unsigned constant".to_owned())?;
-                Ok((self.builder.ins().iconst(types::I64, bits), Carrier::Int))
-            }
+            MirConstant::UInt(value) => Ok((
+                self.builder
+                    .ins()
+                    .iconst(types::I64, i64::from_ne_bytes(value.to_ne_bytes())),
+                Carrier::Int,
+            )),
             MirConstant::Float(value) => Ok((self.builder.ins().f64const(*value), Carrier::Float)),
             MirConstant::Bool(value) => Ok((
                 self.builder.ins().iconst(types::I8, i64::from(*value)),
@@ -2846,6 +3065,19 @@ fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
             "kernel body slot carrier: {:?}",
             table.get(ty.semantic_id())
         )),
+    }
+}
+
+fn type_is_unsigned(table: &TypeTable, ty: MirType) -> bool {
+    let mut id = ty.semantic_id();
+    while let SemanticType::Alias(_, inner) = table.get(id) {
+        id = *inner;
+    }
+    match table.get(id) {
+        SemanticType::SizedNumeric(Primitive::Numerus, width)
+        | SemanticType::ModularWord(width)
+        | SemanticType::SaturatingWord(width) => width.is_unsigned_int(),
+        _ => false,
     }
 }
 

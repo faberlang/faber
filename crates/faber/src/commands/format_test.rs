@@ -821,18 +821,21 @@ fn format_write_reprepends_exact_frontmatter_slice() {
     let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let formatted = canonical_cli_pipeline(&path);
-    let split = radix::module::driver::split_frontmatter(&raw).expect("split frontmatter");
-    let body_start = split.body_byte_offset as usize;
-
+    let original_split = radix::module::driver::split_frontmatter(&raw).expect("split source");
+    let formatted_split =
+        radix::module::driver::split_frontmatter(&formatted).expect("formatted split");
     assert_eq!(
-        &formatted[..body_start],
-        &raw[..body_start],
-        "format write must preserve the exact frontmatter prefix"
+        formatted_split.frontmatter_text,
+        original_split.frontmatter_text
     );
-    assert!(formatted.starts_with("+++"));
+    assert!(formatted.starts_with("+++ toml\nterm = \"incipit\""));
+    assert!(
+        formatted.find("+++ faber").expect("program marker")
+            < formatted.find("+++ text stdout").expect("fixture marker")
+    );
     assert!(formatted.contains("term = \"incipit\""));
     assert_canonical_reparses_with(
-        &formatted[body_start..],
+        formatted_split.body,
         "formatted salve-munde body",
         Some(&english_pack()),
     )
@@ -916,7 +919,11 @@ fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     let mut checked = 0;
     for path in files {
         let raw = fs::read_to_string(&path).expect("read exemplum");
-        let split = split_frontmatter(&raw).expect("splits");
+        let Ok(split) = split_frontmatter(&raw) else {
+            // The corpus also carries standalone test harnesses with non-module wrappers.
+            // They are outside this source-preservation property.
+            continue;
+        };
         let Some(header) = split.frontmatter_text else {
             continue;
         };
@@ -953,7 +960,7 @@ fn formatted_source_for_write_keeps_sections_on_both_sides_of_the_program() {
     let result = formatted_source_for_write(path, raw, "main {\n    print 1\n}\n").expect("format");
     assert_eq!(
         result,
-        "+++ toml\r\nlocale = \"en\"\r\n\r\n+++ text stdin\r\n  in  \r\n+++ faber\nmain {\n    print 1\n}\n\n+++ text stdout\r\n1  \r\n"
+        "+++ toml\r\nlocale = \"en\"\r\n\n+++ faber\nmain {\n    print 1\n}\n\n+++ text stdin\r\n  in  \r\n\n+++ text stdout\r\n1  \r\n"
     );
     // A second pass is a fixed point.
     assert_eq!(
@@ -993,7 +1000,8 @@ fn formatted_source_for_write_round_trips_an_empty_section_before_the_program() 
     let path = Path::new("test.fab");
     let raw = "+++ toml\nlocale = \"la\"\n\n+++ text stdout\n\n+++ text stderr\n\n+++ faber\nincipit {\n}\n";
     let result = formatted_source_for_write(path, raw, "incipit {\n}\n").expect("format");
-    assert_eq!(result, raw);
+    let expected = "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {\n}\n\n+++ text stdout\n\n+++ text stderr\n";
+    assert_eq!(result, expected);
     // A second pass is a fixed point.
     assert_eq!(
         formatted_source_for_write(path, &result, "incipit {\n}\n").expect("reformat"),
@@ -1007,7 +1015,7 @@ fn converted_source_for_write_adds_a_labelled_header_to_a_sections_first_file() 
     let raw = "+++ text stdout\nverum\n+++ faber\nincipit {}\n";
     assert_eq!(
         converted_source_for_write(path, raw, "incipit {}\n", "la").expect("convert"),
-        "+++ toml\nlocale = \"la\"\n\n+++ text stdout\nverum\n+++ faber\nincipit {}\n"
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {}\n\n+++ text stdout\nverum\n"
     );
     let code_first = "main {}\n+++ text stdout\nx\n";
     assert_eq!(
@@ -2036,12 +2044,8 @@ fn format_reindents_a_program_section_and_keeps_every_other_section() {
     );
     let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &source);
     assert!(success, "{stderr}");
-    assert_eq!(
-        stdout,
-        format!(
-            "{header}+++ faber\nfunctio f(numerus x) → numerus {{\n    redde x\n}}\n\nincipit {{\n    nota f(1)\n}}\n"
-        )
-    );
+    let canonical_header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ faber\nfunctio f(numerus x) → numerus {\n    redde x\n}\n\nincipit {\n    nota f(1)\n}\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n";
+    assert_eq!(stdout, canonical_header);
     let (again, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &stdout);
     assert!(success, "{stderr}");
     assert_eq!(

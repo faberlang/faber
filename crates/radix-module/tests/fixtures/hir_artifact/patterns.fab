@@ -1,7 +1,7 @@
 +++ toml
 locale = "la"
-+++ faber
 
++++ faber
 # U4.1 fixture: patterns
 # Match expression with multiple arms — exercises HirArm, pattern lowering.
 # Uses elige (value switch) and discerne (variant pattern matching).
@@ -14,17 +14,29 @@ discretio Color {
 
 functio elige_describe(numerus x) → textus {
     elige x {
-        casu 0 { redde "zero" }
-        casu 1 { redde "one" }
-        ceterum { redde "many" }
+        casu 0 {
+            redde "zero"
+        }
+        casu 1 {
+            redde "one"
+        }
+        ceterum {
+            redde "many"
+        }
     }
 }
 
 functio discerne_describe(Color c) → textus {
     discerne c {
-        casu Rubrum { redde "red" }
-        casu Viridis { redde "green" }
-        casu Caeruleum { redde "blue" }
+        casu Rubrum {
+            redde "red"
+        }
+        casu Viridis {
+            redde "green"
+        }
+        casu Caeruleum {
+            redde "blue"
+        }
     }
 }
 

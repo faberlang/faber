@@ -8,15 +8,6 @@ syntax = "'<letter>'"
 related = ["char", "littera", "ascii"]
 locale = "en"
 
-+++ text stdout
-x
--
-q
-?
-z
-true
-false
-
 +++ faber
 # =============================================================================
 # char — A char literal is a call argument, a return value and a class field, and prints as its letter.
@@ -66,3 +57,12 @@ main {
     print is_vowel('e')
     print is_vowel('z')
 }
+
++++ text stdout
+x
+-
+q
+?
+z
+true
+false

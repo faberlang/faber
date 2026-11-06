@@ -358,8 +358,15 @@ message = "不接受 inline 注释"
 help = "把 # 注释放在它所说明的代码上一行"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# 注释必须独占一行；请把注释移到代码上方"
-help = "把 # 注释放在它所说明的代码上一行"
+message = "# 注释可以放在结束语句或开启代码块的行尾"
+help = "请将注释放在完整语句或左花括号之后；不要放在尚未完成的表达式中。"
+[diagnostics.CODEGEN001]
+message = "无法重新生成源代码"
+help = "请先修复重新生成问题，再进行格式化或转换"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format 和 convert 尚不能保留已接受的行尾注释"
+help = "在支持保留注释的重新生成之前，请保持源文件不变"
 
 [diagnostics.PARSE000]
 message = "解析时发生 lexer 错误"
@@ -640,6 +647,18 @@ help = "写成 `{keyword} T {name} ← {marker} value`；后面的 `{name} ← {
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "运行时的 `{keyword}` 声明已废弃；`{name}` 是运行时名称"
 help = "写成 `{sit} T {name} ← …`（或用 `{sit} _ {name} ← …` 推断类型）；`{fixum}` 表示编译期事实，与 `=` 搭配"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` 只接受带值的 `←` 形式；静态 `=` 形式应为 `const size`"
+help = "静态尺寸请写 `const size {name} = <natural-number literal>`，运行时见证请写 `let size {name} ← <value>`"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` 不会声明尺寸见证"
+help = "运行时见证请写 `let size N ← value`，静态尺寸请写 `const size N = literal`"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "运行时尺寸见证需要在 `let size {name}` 后提供初始值"
+help = "写成 `let size {name} ← value` 以绑定运行时维度"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "`{keyword}` 声明必须写出类型位；`{name}` 没有类型"
@@ -1952,6 +1971,10 @@ help = "使表达式类型与期望类型一致"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "表达式类型不匹配"
 help = "使表达式类型与期望类型一致"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main 退出運算式必須是整數型別"
+help = "為 main 退出碼使用整數運算式"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知类型的外部值（{found}）不能存入类型为 {expected} 的单元"
@@ -4581,3 +4604,55 @@ help = "使用范围子句 {ab}，或在 {ex} 中仅使用可迭代源"
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "范围子句 {ab} 不能用 {et} 连接源"
 help = "将每个范围写成逗号后的独立子句"
+
+[diagnostics.ENGINE001]
+message = '正在 MIR 解释器上运行（慢）：{detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = '拒绝在 MIR 解释器上运行（严格引擎模式）：{detail}'
+
+[diagnostics.ENGINE002]
+message = '内核 `{kernel}` 正在解释型 lane 引擎上运行（慢）：{detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = '拒绝在解释型 lane 引擎上运行内核 `{kernel}`（严格引擎模式）：{detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = '{adfirma} 消息前应有 `{mori}`'
+
+help = '写作 {adfirma} cond {mori} message'
+
+[diagnostics.LOCALE003]
+message = 'frontmatter 中的 reader locale `{locale_id}` 未知或无效'
+
+help = '检查 locale id 是否为标准库 reader 路径下有效的 reader locale 目录名'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'frontmatter 中的 locale `{locale_id}` 不是有效的 locale 标识符；locale ids 必须是简单目录名'
+
+help = '在配置的 reader-pack root 下使用单个目录名，而不是路径。'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter 声明了 locale `{locale_id}`，但未配置 language-pack root'
+
+help = '配置 reader-pack root，然后选择其下的 locale 目录。'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'frontmatter locale `{locale_id}` 解析到 language-pack root 之外'
+
+help = '检查 locale 目录及其符号链接；其 pack 必须解析到配置的 reader-pack root 内。'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'frontmatter 中的 reader locale `{locale_id}` 未知：{detail}'
+
+help = '检查 locale 目录是否包含可读取且有效的 `pack.toml`。'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'frontmatter 的 `locale` 键必须是字符串'
+
+help = '将 `locale` 写为带引号的字符串，例如 `locale = "en"`。'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = '此 source 的 reader locale 未能解析'
+
+help = '检查 locale id 是否为标准库 reader 路径下有效的 reader locale 目录名'
