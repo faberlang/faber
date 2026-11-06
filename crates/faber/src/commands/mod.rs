@@ -79,6 +79,7 @@ mod locale_lanes_test;
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
+mod perf;
 #[cfg(test)]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
@@ -130,6 +131,7 @@ use format::cmd_format;
 use host::cmd_host;
 use init::cmd_init;
 use model::cmd_model;
+use perf::cmd_perf;
 #[cfg(feature = "runner")]
 use run::{cmd_eval, cmd_fmir_run_image, cmd_repl, cmd_run};
 use targets::cmd_targets;
@@ -402,6 +404,7 @@ fn dispatch(command: Command) {
             );
         }
         Command::Corpus(args) => cmd_corpus(&args),
+        Command::Perf(args) => cmd_perf(&args),
         Command::Targets => cmd_targets(),
         Command::CheckLibrary(args) => cmd_check_library(args),
         Command::Doctor(_) => cmd_doctor(),

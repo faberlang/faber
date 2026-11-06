@@ -222,6 +222,9 @@ pub enum Command {
     /// Verify a corpus case or suite against the sections in its input files
     Corpus(CorpusArgs),
 
+    /// Compare a performance scenario described by its per-directory perf.toml
+    Perf(PerfArgs),
+
     /// Show supported targets and current capability notes
     Targets,
 
@@ -338,6 +341,7 @@ impl Command {
                 args.library.library_home.clone(),
                 Some(PathBuf::from(&args.input)),
             ),
+            Self::Perf(args) => (None, Some(args.directory.clone())),
             Self::Check(args) => (
                 args.library.library_home.clone(),
                 args.input.first().map(PathBuf::from),
@@ -637,6 +641,31 @@ pub struct BuildArgs {
     /// embedded home
     #[command(flatten)]
     pub library: LibraryHomeArgs,
+}
+
+/// Performance scenario runner request. The command owns manifest discovery and execution; clap
+/// validates only the selected size/repetition values, not the manifest or package paths.
+#[derive(clap::Args, Debug)]
+pub struct PerfArgs {
+    /// Scenario directory, or a parent directory containing scenarios
+    #[arg(value_name = "DIR")]
+    pub directory: PathBuf,
+
+    /// Named size from each selected scenario's manifest
+    #[arg(long, default_value = "medium")]
+    pub size: String,
+
+    /// Run only a variant with this manifest name
+    #[arg(long)]
+    pub variant: Option<String>,
+
+    /// Override each manifest's repetition count
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub reps: Option<u32>,
+
+    /// Write one JSON object per variant to this file
+    #[arg(long, value_name = "FILE")]
+    pub json: Option<PathBuf>,
 }
 
 /// Corpus verification request; target names and case selection are interpreted by the harness.
