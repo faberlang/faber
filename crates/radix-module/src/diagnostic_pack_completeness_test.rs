@@ -21,7 +21,7 @@ const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-
 const SEM008_ISSUES: &[&str] = &["callable_posture_conflict", "comment_without_owner"];
 /// SEM064 issues raised by build-time evaluation, outside the catalog `match`.
 const SEM064_ISSUES: &[&str] = &["praefixum_import_unavailable"];
-/// Defined diagnostic families; WARN020 and WARN024 have no English rows.
+/// Defined diagnostic families; every catalogued code is checked separately below.
 const REQUESTED_DIAGNOSTIC_CODES: &[&str] = &[
     "LOCALE003",
     "SEM060",
@@ -248,6 +248,27 @@ fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
             );
         }
     }
+}
+
+#[test]
+fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
+    let en = owned_installed_pack("en");
+    let missing = radix_semantic::all_diagnostic_specs()
+        .into_iter()
+        .filter(|spec| {
+            en.diagnostics
+                .get(spec.code)
+                .map(|row| row.message.as_str())
+                .is_none_or(|message| message.trim().is_empty())
+        })
+        .map(|spec| spec.code)
+        .collect::<Vec<_>>();
+
+    assert!(
+        missing.is_empty(),
+        "English pack needs nonempty base messages for diagnostic codes: {}",
+        missing.join(", ")
+    );
 }
 
 #[test]
