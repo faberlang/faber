@@ -182,6 +182,102 @@ fn cpu_device_reuse_preserves_call_order_between_independent_roots() {
     );
 }
 
+#[cfg(all(target_os = "macos", feature = "device-runtime"))]
+#[test]
+fn metal_float_bit_round_trip_preserves_signed_zero_subnormals_infinities_and_nan_payloads() {
+    const CASES: [(&str, u32); 10] = [
+        ("+0", 0x0000_0000),
+        ("-0", 0x8000_0000),
+        ("smallest subnormal", 0x0000_0001),
+        ("largest subnormal", 0x007f_ffff),
+        ("+infinity", 0x7f80_0000),
+        ("-infinity", 0xff80_0000),
+        ("quiet NaN payload 1", 0x7fc0_0001),
+        ("quiet NaN payload 2", 0x7fc1_2345),
+        ("signalling NaN payload 1", 0x7f80_0001),
+        ("signalling NaN payload 2", 0x7fa1_2345),
+    ];
+
+    let words = CASES
+        .iter()
+        .map(|(_, bits)| f32::from_bits(*bits).to_bits())
+        .collect::<Vec<_>>();
+    let input = words
+        .iter()
+        .map(|word| format!("{word} ∷ u32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let output_reads = (0..CASES.len())
+        .map(|index| format!("    print output[[{index}]]"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+@ public
+kernel reinterpret_round_trip(tensor<u32, [{count}]> input, mut tensor<u32, [{count}]> output) → void {{
+    for from input at [i] thread lane let word {{
+        let b32 encoded ← word ↦ b32
+        let f32 value ← encoded ↦ f32
+        let b32 returned ← value ↦ b32
+        output[[i]] ← returned ↦ u32
+    }}
+}}
+
+main {{
+    let list<u32> words ← [{input}]
+    let tensor<u32, [{count}]> input ← words ↦ tensor<u32, [{count}]>
+    mut tensor<u32, [{count}]> output ← tu32[{count}] {{}}
+    reinterpret_round_trip(input, mut output)
+{output_reads}
+}}
+"#,
+        count = CASES.len(),
+    );
+    let (_directory, source_path) = source_file("float-bit-round-trip", &source);
+    let metal = run_faber(&source_path, "metal", &[]);
+    let stdout = stdout(&metal);
+    let stderr = String::from_utf8_lossy(&metal.stderr);
+    if !stderr
+        .lines()
+        .any(|line| line.starts_with("device: selected backend `metal` on "))
+    {
+        assert!(
+            std::env::var_os("FABER_REQUIRE_METAL").is_none(),
+            "FABER_REQUIRE_METAL is set but no Metal device ran the bit round-trip:\n{stdout}\n{stderr}"
+        );
+        eprintln!(
+            "SKIP metal_float_bit_round_trip_preserves_signed_zero_subnormals_infinities_and_nan_payloads: no Metal device"
+        );
+        return;
+    }
+    assert!(
+        metal.status.success(),
+        "Metal bit round-trip failed:\n{stderr}"
+    );
+
+    let device_words = stdout
+        .lines()
+        .map(|line| {
+            line.parse::<u32>().unwrap_or_else(|error| {
+                panic!("device result is not a u32 ({error}): {line:?}\n{stdout}")
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        device_words.len(),
+        CASES.len(),
+        "device result count differs from the bit table:\n{stdout}"
+    );
+    eprintln!("Metal float/bit table (case, host bits, device bits):");
+    for ((name, expected), actual) in CASES.iter().zip(device_words) {
+        eprintln!("{name}: {expected:08x} {actual:08x}");
+        assert_eq!(
+            actual, *expected,
+            "{name}: host bits {expected:08x}, Metal bits {actual:08x}"
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires an available local Metal device"]
