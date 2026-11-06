@@ -92,6 +92,69 @@ fn runtime_call(
 }
 
 #[test]
+fn byte_list_to_valor_uses_the_dynamic_box_runtime() {
+    let mut types = TypeTable::new();
+    let byte = types.bits(BitsWidth::B8);
+    let bytes = MirType::semantic(types.array(byte));
+    let valor = ty(&types, Primitive::Valor);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, bytes), local(1, valor)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: bytes,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: bytes,
+                    target_ty: valor,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                valor,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("byte-list valor conversion lowers");
+    let name = b"__faber_clif_v1_dyn_box";
+    assert!(
+        object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name),
+        "byte-list conversion uses the runtime open-data boxing policy"
+    );
+}
+
+#[test]
 fn sermo_lower_open_and_set_opener_emit_runtime_calls() {
     let mut types = TypeTable::new();
     let handle = sermo_handle(&mut types);
