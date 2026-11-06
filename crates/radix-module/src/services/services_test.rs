@@ -408,10 +408,16 @@ fn rust_runner_and_go_declare_the_n2_leaves() {
         crate::codegen::Target::HirRust,
         crate::codegen::Target::MirFmir,
         crate::codegen::Target::MirFmirBinary,
-        crate::codegen::Target::HirGo,
     ] {
         assert_eq!(target_leaves(target), Leaf::ALL, "{target} must declare N2 leaves");
     }
+    // Go deliberately declares only implemented runtime families; FS joins stdio, process,
+    // clock and entropy, while TCP/HTTP/WebSocket/machine remain fail-closed.
+    assert_eq!(
+        target_leaves(crate::codegen::Target::HirGo),
+        &[Leaf::Fs, Leaf::Stdio, Leaf::Process, Leaf::Clock, Leaf::Entropy],
+        "Go must declare its implemented N2 leaf families"
+    );
 }
 
 #[test]
