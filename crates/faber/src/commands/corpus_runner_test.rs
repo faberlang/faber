@@ -701,7 +701,10 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
     let (status, reason) =
         judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\n")).expect("judged");
     assert_eq!(status, "fail");
-    assert!(reason.expect("names the token").contains("SEM010:y"));
+    assert_eq!(
+        reason.as_deref(),
+        Some("reject diagnostic token(s) missing: SEM010:y")
+    );
     // No tokens: the oracle is absent and the caller's own judge applies.
     let mut plain = case(&[]);
     plain.target.reject_tokens = Vec::new();
@@ -920,7 +923,7 @@ fn a_suite_without_target_tables_serves_every_standard_target() {
     let Err(error) = super::load_suite(suite.path(), "native") else {
         panic!("non-standard target refused");
     };
-    assert!(error.message.contains("no [targets.native] recipe"));
+    assert_eq!(error.status, super::exit_status::USAGE);
 }
 
 #[test]

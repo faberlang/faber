@@ -124,7 +124,7 @@ fn optional_template_return_formats_as_textus_before_wrapping_and_validates() {
     assert!(
         old_errors
             .iter()
-            .any(|error| { error.message == "format_string runtime call does not return textus" })
+            .any(|error| { error.issue == "mir_validation_format_string_runtime_call_does_not_return_textus" })
     );
 
     let mut builder = fixture.builder();

@@ -1292,6 +1292,7 @@ fn generate_clif_output(
     let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
         message: error.message,
         args: vec![
+            DiagnosticArg::new("issue", error.category.clone()),
             DiagnosticArg::new("category", error.category),
             DiagnosticArg::new("shape", error.shape),
             DiagnosticArg::new("detail", error.detail),
