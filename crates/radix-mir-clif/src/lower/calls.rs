@@ -697,4 +697,137 @@ impl FunctionLower<'_, '_> {
         }
         Ok(())
     }
+    /// Publish mutable slots through saved addresses before return.
+    pub(super) fn write_back_pointer_params(&mut self) -> Lowered<()> {
+        for (slot, address) in self.pointer_params.clone() {
+            let (variable, _) = self.slot(slot)?;
+            let value = self.builder.use_var(variable);
+            let address = self.builder.use_var(address);
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), value, address, 0);
+        }
+        Ok(())
+    }
+
+    /// Mutable-address flags; unknown functions give an empty vector.
+    pub(super) fn address_flags(&self, id: MirFunctionId) -> Vec<bool> {
+        let table = self.state.input.types;
+        self.state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .map(|function| {
+                (0..function.params.len())
+                    .map(|index| pointer_param(table, function, index))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Mutable reference wrappers select indirect-call address arguments.
+    pub(super) fn type_address_flags(&self, signature: &radix_types::FuncSig) -> Vec<bool> {
+        let table = self.state.input.types;
+        signature
+            .params
+            .iter()
+            .map(|param| match table.get(param.ty) {
+                Type::Ref(SemanticMutability::Mutable, inner) => {
+                    pointer_rep(table, MirType::semantic(*inner))
+                }
+                _ => false,
+            })
+            .collect()
+    }
+
+    /// Address arguments use eight-byte cells. Append coercions; return cell/index/carrier triples
+    /// for writable place/temp arguments.
+    pub(super) fn call_arguments(
+        &mut self,
+        by_address: &[bool],
+        args: &[MirOperand],
+        param_reps: &[Rep],
+        callee: Option<MirFunctionId>,
+        values: &mut Vec<Value>,
+    ) -> Lowered<Vec<(StackSlot, usize, Rep)>> {
+        let mut returns = Vec::new();
+        for (position, arg) in args.iter().enumerate() {
+            // A parameter that takes an exact `u64` as its pattern receives the pattern of the
+            // exact value, which no `i64` narrowing could carry.
+            let (value, have) = if callee.is_some_and(|id| self.state.patterns.param(id, position))
+            {
+                let (value, have) = self.scalar_wide(arg)?;
+                if have == Rep::Int {
+                    (self.u64_pattern(value)?, have)
+                } else {
+                    (value, have)
+                }
+            } else {
+                self.scalar(arg)?
+            };
+            let value = match param_reps.get(position) {
+                Some(want) => self.coerce(value, have, *want)?,
+                None => value,
+            };
+            if by_address.get(position).copied().unwrap_or(false) {
+                let rep = param_reps
+                    .get(position)
+                    .copied()
+                    .ok_or_else(|| Decline::new("reference parameter"))?;
+                let writes_back = matches!(arg, MirOperand::Place(_) | MirOperand::Temp(_));
+                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8,
+                    3,
+                ));
+                let pointer = self.state.pointer;
+                let address = self.builder.ins().stack_addr(pointer, slot, 0);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), value, address, 0);
+                values.push(address);
+                if writes_back {
+                    returns.push((slot, position, rep));
+                }
+            } else {
+                values.push(value);
+            }
+        }
+        Ok(returns)
+    }
+
+    /// Copy call cells to original places/temps, fitting wide storage.
+    pub(super) fn read_back_arguments(
+        &mut self,
+        args: &[MirOperand],
+        returns: &[(StackSlot, usize, Rep)],
+    ) -> Lowered<()> {
+        for (slot, position, rep) in returns {
+            let cl = rep
+                .cl_type()
+                .ok_or_else(|| Decline::new("unit parameter"))?;
+            let pointer = self.state.pointer;
+            let address = self.builder.ins().stack_addr(pointer, *slot, 0);
+            let value = self.builder.ins().load(cl, MemFlagsData::new(), address, 0);
+            match &args[*position] {
+                MirOperand::Place(place) if place.projections.is_empty() => {
+                    let (variable, _) = self.place_slot(place)?;
+                    let wide = self.wide_slots.contains(&Self::base_slot(place));
+                    let value = self.fit_int(value, wide && *rep == Rep::Int)?;
+                    self.builder.def_var(variable, value);
+                }
+                MirOperand::Place(place) => self.write_projected(place, value, *rep)?,
+                MirOperand::Temp(id) => {
+                    let (variable, _) = self.slot(Slot::Temp(*id))?;
+                    let wide = self.wide_slots.contains(&Slot::Temp(*id));
+                    let value = self.fit_int(value, wide && *rep == Rep::Int)?;
+                    self.builder.def_var(variable, value);
+                }
+                _ => return Err(Decline::new("reference argument")),
+            }
+        }
+        Ok(())
+    }
 }

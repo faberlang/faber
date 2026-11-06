@@ -237,4 +237,44 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("value used before definition")),
         }
     }
+    /// Allocate a tagged present box; unit payloads decline.
+    pub(super) fn wrap_some(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
+        let tag = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::element_tag(rep)?);
+        let bits = self.element_bits(value, rep);
+        self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
+            .ok_or_else(|| Decline::new("optional box result"))
+    }
+
+    /// Bridge carriers/numeric handles/optional boxes; none unwrapping traps.
+    pub(super) fn coerce(&mut self, value: Value, have: Rep, want: Rep) -> Lowered<Value> {
+        if have == want
+            || matches!(
+                (have, want),
+                (Rep::Text, Rep::Char) | (Rep::Char, Rep::Text)
+            )
+        {
+            Ok(value)
+        } else if have == Rep::Int && want == Rep::Dec {
+            self.decimal_operand(value, have, true)
+        } else if have == Rep::Int && want == Rep::Inf {
+            self.inf_operand(value, have)
+        } else if want == Rep::Opt && have != Rep::Unit {
+            self.wrap_some(value, have)
+        } else if have == Rep::Opt && want != Rep::Unit {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let absent = self.builder.ins().icmp(IntCC::Equal, value, zero);
+            self.trap_if(absent, "none where a value is required")?;
+            let bits = self
+                .call_runtime(&abi::OPT_BITS, &[value])?
+                .ok_or_else(|| Decline::new("unwrap result"))?;
+            Ok(self.element_value(bits, want))
+        } else {
+            Err(Decline::new(format!(
+                "representation mismatch {have:?} to {want:?}"
+            )))
+        }
+    }
 }

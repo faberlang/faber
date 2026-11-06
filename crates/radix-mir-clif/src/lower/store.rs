@@ -1,0 +1,573 @@
+//! Conversion entry points and store policy: `convert`, explicit conversions, optional
+//! boxing, and the integer and decimal store checks a destination applies.
+
+use super::{
+    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
+    MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
+    abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
+    rep_of, resolve, sequence_conversion, tensor_array_conversion, types, u64_to_trapping_int,
+};
+
+impl FunctionLower<'_, '_> {
+    /// Dispatch materialization/explicit conversion/store policy; only drains may omit
+    /// destinations.
+    pub(super) fn convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        conversion: &MirConversion,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        // A second operand carries the run-time extents of a byte image read as a tensor.
+        let (argument, shape) = match args {
+            [argument] => (argument, None),
+            [argument, shape] => (argument, Some(shape)),
+            _ => return Err(Decline::new("conversion arity")),
+        };
+        if conversion.store.is_none()
+            && let Some(plan) = bytes_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.bytes_to_tensor_convert(destination, conversion, plan, argument, shape);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && let Some(element) = flat_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.flat_to_tensor_convert(destination, conversion, element, argument);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && let Some(element) = tensor_array_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.tensor_to_list(destination, argument, element);
+        }
+        if shape.is_some() {
+            return Err(Decline::new("conversion shape operand"));
+        }
+        if conversion.store.is_none() && self.state.is_sermo_handle(conversion.source_ty) {
+            return self.sermo_convert(destination, conversion, argument);
+        }
+        let Some(destination) = destination else {
+            return Err(Decline::new("conversion without destination"));
+        };
+        match &conversion.store {
+            None if self.boxes_conversion(destination, conversion)? => {
+                self.convert_into_optional(destination, conversion, argument)
+            }
+            None => self.explicit_convert(destination, conversion, argument),
+            Some(site) => self.store_convert(destination, conversion, argument, site),
+        }
+    }
+
+    /// Whether a conversion's destination is an optional slot while the conversion yields a plain
+    /// value (`return raw ↦ int` in a function that returns `int ∪ none`): the value must be
+    /// boxed to be stored there. A target that is itself optional or open data already is.
+    pub(super) fn boxes_conversion(
+        &self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+    ) -> Lowered<bool> {
+        let (_, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Opt {
+            return Ok(false);
+        }
+        let target = rep_of(self.state.input.types, conversion.target_ty)?;
+        Ok(!matches!(target, Rep::Opt | Rep::Unit))
+    }
+
+    /// Lower a conversion into a scratch variable of the target's own representation, then box
+    /// the result into the optional destination.
+    ///
+    /// A conversion with a lazy recovery region stores the destination along its own path, so it
+    /// declines; the eager default and the failure return both leave the success path straight.
+    pub(super) fn convert_into_optional(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        if self.recovery_region(conversion).is_some() {
+            return Err(Decline::new(
+                "conversion with a lazy recovery into an optional",
+            ));
+        }
+        let target = rep_of(self.state.input.types, conversion.target_ty)?;
+        let Some(cl) = target.cl_type() else {
+            return Err(Decline::new("conversion into an optional"));
+        };
+        let slot = Self::base_slot(destination);
+        let (stored, stored_rep) = self.slot(slot)?;
+        let scratch = self.builder.declare_var(cl);
+        self.slots.insert(slot, (scratch, target));
+        let lowered = self.explicit_convert(destination, conversion, argument);
+        self.slots.insert(slot, (stored, stored_rep));
+        lowered?;
+        let converted = self.builder.use_var(scratch);
+        let boxed = self.wrap_some(converted, target)?;
+        self.builder.def_var(stored, boxed);
+        Ok(())
+    }
+
+    /// Box dynamic data, plan numeric/sequence conversions or render text; unsupported pairs
+    /// decline.
+    pub(super) fn explicit_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        if matches!(
+            resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+            Type::Bits(BitsWidth::B64)
+        ) && matches!(
+            resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        ) {
+            // The pattern's upper half does not fit the `i64` carrier, so the value is
+            // zero-extended into an exact slot, which only a plan-checked flow may own.
+            if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
+                return Err(Decline::new("b64 to u64 conversion"));
+            }
+            let (pattern, _) = self.scalar(argument)?;
+            let exact = self.builder.ins().uextend(types::I128, pattern);
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, exact);
+            return Ok(());
+        }
+        if bytes_u64_read(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return self.bytes_to_u64_convert(destination, conversion, argument);
+        }
+        // An exact `u64` converted to a trapping integer checks its range in full; every other
+        // integer operand narrows to the `i64` carrier as it is read.
+        let (value, rep) = self.scalar_wide(argument)?;
+        if rep == Rep::Int
+            && self.is_wide(value)
+            && let Some(to) = u64_to_trapping_int(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (variable, _) = self.place_slot(destination)?;
+            return self.wide_u64_to_int_convert(conversion, value, to, variable);
+        }
+        let value = if rep == Rep::Int {
+            self.conversion_source_int(conversion, value)?
+        } else {
+            value
+        };
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if rep == Rep::Set && slot_rep == Rep::List {
+            let keys = self
+                .call_runtime(&abi::MAP_KEYS, &[value])?
+                .ok_or_else(|| Decline::new("set keys result"))?;
+            self.builder.def_var(variable, keys);
+            return Ok(());
+        }
+        // A struct read as `json` becomes an object of its fields, not a boxed record.
+        if rep == Rep::Record
+            && slot_rep == Rep::Opt
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Struct(_)
+            )
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Primitive(Primitive::Json)
+            )
+        {
+            return self.struct_json_convert(conversion, value, variable);
+        }
+        // The operand carrier, not its declared open-data type, selects the payload tag.
+        if rep != Rep::Opt
+            && slot_rep == Rep::Opt
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Primitive(Primitive::Json | Primitive::Valor)
+            )
+        {
+            let tag = self
+                .builder
+                .ins()
+                .iconst(types::I32, Self::element_tag(rep)?);
+            let bits = self.element_bits(value, rep);
+            let boxed = self
+                .call_runtime(&abi::DYN_BOX, &[tag, bits])?
+                .ok_or_else(|| Decline::new("open data result"))?;
+            self.builder.def_var(variable, boxed);
+            return Ok(());
+        }
+        // The same box, read under the other open-data name: identity for a type onto itself,
+        // and for a json document read as `valor` (which accepts every document).
+        let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
+        let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
+        // EDGE: a struct converted onto its own type keeps its record handle, as a plain copy does.
+        if rep == Rep::Record
+            && slot_rep == Rep::Record
+            && source == target
+            && matches!(target, Type::Struct(_))
+        {
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::Opt
+            && (source == target
+                || matches!(
+                    (source, target),
+                    (
+                        Type::Primitive(Primitive::Json),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                ))
+            && matches!(target, Type::Primitive(Primitive::Json | Primitive::Valor))
+        {
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::Map
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Json | Primitive::Valor)
+            )
+        {
+            return self.open_map_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::Opt
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(target, Type::Primitive(Primitive::Json))
+        {
+            return self.open_json_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::List
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(
+                target,
+                Type::Array(element)
+                    if matches!(
+                        resolve(self.state.input.types, *element),
+                        Type::Primitive(Primitive::Valor)
+                    )
+            )
+        {
+            return self.open_list_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::List
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(
+                target,
+                Type::Array(element)
+                    if matches!(
+                        resolve(self.state.input.types, *element),
+                        Type::Bits(BitsWidth::B8)
+                    )
+            )
+        {
+            return self.open_bytes_convert(conversion, value, variable);
+        }
+        if let Some(plan) = sequence_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return self.sequence_convert(plan, conversion, value, variable);
+        }
+        if let Some(plan) = numeric_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return self.numeric_convert(plan, conversion, value, variable);
+        }
+        if slot_rep != Rep::Text || rep == Rep::Unit {
+            return Err(Decline::new("explicit conversion"));
+        }
+        self.refuse_nested_tuple_display(argument)?;
+        let narrow = self.float_narrow(argument);
+        let rendered = self.render_text_at(value, rep, narrow)?;
+        self.builder.def_var(variable, rendered);
+        Ok(())
+    }
+
+    /// Apply typed policies once, round float cells, retain matching carriers.
+    pub(super) fn store_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+        site: &radix_hir::HirStoreSite,
+    ) -> Lowered<()> {
+        let (value, rep) = self.scalar_wide(argument)?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        let (value, rep) = if rep == Rep::Int && slot_rep == Rep::Dec {
+            (self.decimal_operand(value, rep, true)?, Rep::Dec)
+        } else {
+            (value, rep)
+        };
+        if rep == Rep::Dec && slot_rep == Rep::Dec {
+            let stored = self.decimal_store(site, value)?;
+            self.builder.def_var(variable, stored);
+            return Ok(());
+        }
+        let stored = match (rep, slot_rep) {
+            (Rep::Int, Rep::Int) => self.int_store(site, conversion.target_ty, value)?,
+            (Rep::Float, Rep::Float) => {
+                // Typed stores enforce declared precision.
+                self.round_float_cell(value, conversion.target_ty)
+            }
+            (Rep::Bool, Rep::Bool)
+            | (Rep::Text, Rep::Text)
+            | (Rep::List, Rep::List)
+            | (Rep::Record, Rep::Record)
+            | (Rep::Opt, Rep::Opt)
+            | (Rep::Map, Rep::Map)
+            | (Rep::Set, Rep::Set)
+            | (Rep::Func, Rep::Func)
+            | (Rep::Tuple, Rep::Tuple) => value,
+            (Rep::Bits(from), Rep::Bits(to)) if from == to => value,
+            _ => return Err(Decline::new("conversion between representations")),
+        };
+        let stored = if rep == Rep::Int {
+            let wide = self.wide_slots.contains(&Self::base_slot(destination));
+            self.fit_int(stored, wide)?
+        } else {
+            stored
+        };
+        self.builder.def_var(variable, stored);
+        Ok(())
+    }
+
+    /// Round half-even to scale 8; null result triggers contextual overflow trap.
+    pub(super) fn decimal_store(
+        &mut self,
+        site: &radix_hir::HirStoreSite,
+        value: Value,
+    ) -> Lowered<Value> {
+        let stored = self
+            .call_runtime(&abi::DEC_STORE, &[value])?
+            .ok_or_else(|| Decline::new("decimal store result"))?;
+        let slot = site
+            .slot
+            .map(|slot| self.state.input.interner.resolve(slot).to_owned());
+        let suffix = radix_mir::store_trap::store_trap_suffix(
+            site,
+            slot.as_deref(),
+            NumericWidth::D64.rust_type(),
+            false,
+        );
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let outside = self.builder.ins().icmp(IntCC::Equal, stored, zero);
+        let trap = self.builder.create_block();
+        self.builder.set_cold_block(trap);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(outside, trap, &[], next, &[]);
+        self.builder.switch_to_block(trap);
+        let data = self.state.string_data(suffix.as_bytes())?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+        let length = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
+        let reference = self.runtime_ref(&abi::DEC_TRAP_STORE)?;
+        self.builder.ins().call(
+            reference,
+            &[
+                self.arena.expect("arena entry parameter"),
+                value,
+                pointer,
+                length,
+            ],
+        );
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(next);
+        Ok(stored)
+    }
+
+    /// Apply trap/clamp/wrap policy at declared width; `i64` limits `u64` stores.
+    pub(super) fn int_store(
+        &mut self,
+        site: &radix_hir::HirStoreSite,
+        target: MirType,
+        value: Value,
+    ) -> Lowered<Value> {
+        let table = self.state.input.types;
+        let (policy, width) = match resolve(table, target.semantic_id()) {
+            Type::Primitive(Primitive::Numerus) => (StorePolicy::Trapping, NumericWidth::I64),
+            Type::SizedNumeric(Primitive::Numerus, width) => (StorePolicy::Trapping, *width),
+            Type::ModularWord(width) => (StorePolicy::Wrapping, *width),
+            Type::SaturatingWord(width) => (StorePolicy::Saturating, *width),
+            _ => return Err(Decline::new("store into a non-integer slot")),
+        };
+        let Some((low, high)) = width.integer_range() else {
+            return Err(Decline::new("store into an unbounded integer slot"));
+        };
+        let low = i64::try_from(low).map_err(|_| Decline::new("store range"))?;
+        // The i64 carrier cannot represent the full u64 upper range.
+        let high = i64::try_from(high).unwrap_or(i64::MAX);
+        let wide = self.is_wide(value);
+        match policy {
+            StorePolicy::Trapping => {
+                if width == NumericWidth::I64 && !wide {
+                    return Ok(value);
+                }
+                let below = {
+                    let bound = self.bound_const(low, wide);
+                    self.builder.ins().icmp(IntCC::SignedLessThan, value, bound)
+                };
+                let above = {
+                    let bound = self.bound_const(high, wide);
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThan, value, bound)
+                };
+                let outside = if wide && width == NumericWidth::U64 {
+                    self.trap_if(
+                        above,
+                        "u64 value beyond 2^63 is not carried by the clif target",
+                    )?;
+                    below
+                } else {
+                    self.builder.ins().bor(below, above)
+                };
+                self.trap_store_if(outside, value, site, width)?;
+                self.narrow(value)
+            }
+            StorePolicy::Saturating => {
+                let low = self.bound_const(low, wide);
+                let high = self.bound_const(high, wide);
+                let raised = self.builder.ins().smax(value, low);
+                let clamped = self.builder.ins().smin(raised, high);
+                self.narrow(clamped)
+            }
+            StorePolicy::Wrapping => {
+                let value = if wide {
+                    self.builder.ins().ireduce(types::I64, value)
+                } else {
+                    value
+                };
+                match width {
+                    NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 => {
+                        let mask = self.builder.ins().iconst(types::I64, high);
+                        Ok(self.builder.ins().band(value, mask))
+                    }
+                    NumericWidth::I8 => Ok(self.reduce_word(value, Reduction::Sign(8))),
+                    NumericWidth::I16 => Ok(self.reduce_word(value, Reduction::Sign(16))),
+                    NumericWidth::I32 => Ok(self.reduce_word(value, Reduction::Sign(32))),
+                    NumericWidth::I64 | NumericWidth::U64 => Ok(value),
+                    _ => Err(Decline::new("wrapping store at this width")),
+                }
+            }
+        }
+    }
+
+    /// Use a bound in the compared value's integer width.
+    pub(super) fn bound_const(&mut self, bound: i64, wide: bool) -> Value {
+        if wide {
+            let low = self.builder.ins().iconst(types::I64, bound);
+            let high = self.builder.ins().iconst(types::I64, bound >> 63);
+            self.builder.ins().iconcat(low, high)
+        } else {
+            self.builder.ins().iconst(types::I64, bound)
+        }
+    }
+
+    /// Emit contextual store traps with narrow/split-wide value and signedness.
+    pub(super) fn trap_store_if(
+        &mut self,
+        flag: Value,
+        value: Value,
+        site: &radix_hir::HirStoreSite,
+        width: NumericWidth,
+    ) -> Lowered<()> {
+        let slot = site
+            .slot
+            .map(|slot| self.state.input.interner.resolve(slot).to_owned());
+        let suffix = radix_mir::store_trap::store_trap_suffix(
+            site,
+            slot.as_deref(),
+            width.rust_type(),
+            false,
+        );
+        let trap = self.builder.create_block();
+        self.builder.set_cold_block(trap);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(flag, trap, &[], next, &[]);
+        self.builder.switch_to_block(trap);
+        let data = self.state.string_data(suffix.as_bytes())?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+        let length = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
+        let unsigned = self
+            .builder
+            .ins()
+            .iconst(types::I8, i64::from(width.is_unsigned_int()));
+        if self.is_wide(value) {
+            let (low, high) = self.split_wide(value);
+            let reference = self.runtime_ref(&abi::TRAP_STORE_WIDE)?;
+            self.builder.ins().call(
+                reference,
+                &[
+                    self.arena.expect("arena entry parameter"),
+                    low,
+                    high,
+                    pointer,
+                    length,
+                    unsigned,
+                ],
+            );
+        } else {
+            let reference = self.runtime_ref(&abi::TRAP_STORE)?;
+            self.builder.ins().call(
+                reference,
+                &[
+                    self.arena.expect("arena entry parameter"),
+                    value,
+                    pointer,
+                    length,
+                    unsigned,
+                ],
+            );
+        }
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(next);
+        Ok(())
+    }
+}
