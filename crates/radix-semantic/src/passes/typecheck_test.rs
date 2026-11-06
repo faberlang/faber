@@ -69,7 +69,7 @@ fn main_exit_expression_must_be_integer() {
 
 #[test]
 fn omitted_return_effect_function_finalizes_to_vacuum() {
-    // HIR version: effect-only function (⇥ textus, no → ret) whose body
+    // HIR version: effect-only function (⇥ text, no → ret) whose body
     // throws — the return type should be inferred as vacuum.
     let unit = analyze("functio f() ⇥ textus { iace \"bad\" }");
     let item = &unit.hir.as_ref().expect("hir").items[0];
@@ -294,7 +294,7 @@ fn typechecks_iace_against_declared_alternate_exit() {
 #[test]
 fn variant_constructor_field_provides_context_for_vacua() {
     // Tagged union variant constructor with vacua in a collection-typed field
-    // Use lista<numerus> not numerus[] (postfix [] only valid in function params)
+    // Use list<number> not number[] (postfix [] only valid in function params)
     test_support::assert_accepts(
         "discretio E { V { lista<numerus> f } } incipit { sit _ e ← V(vacua) }",
     );
@@ -811,7 +811,7 @@ fn reports_initializer_type_mismatch() {
 
 #[test]
 fn condition_type_mismatch_does_not_emit_follow_on_condition_error() {
-    // si with a numerus condition → TypeMismatch, but NOT condition_must_be_bivalens
+    // si with a number condition → TypeMismatch, but NOT condition_must_be_bivalens
     let diags = compile_and_diagnostics("incipit { si 1 { } }");
     assert!(diags.iter().any(crate::SemanticError::is_error));
     assert!(
@@ -884,8 +884,8 @@ fn object_field_without_value_uses_structured_issue_arg() {
 
 #[test]
 fn array_spread_non_lista_uses_structured_issue_arg() {
-    // Spread in an array context that doesn't resolve to lista
-    // A bare array with spread → spread requires lista context
+    // Spread in an array context that doesn't resolve to list
+    // A bare array with spread → spread requires list context
     test_support::assert_rejects_with_issue(
         "incipit { sit _ a ← [sparge 1] }",
         "array_spread_requires_lista",
@@ -1455,11 +1455,11 @@ fn invalid_conversion_uses_structured_issue_arg() {
 
 #[test]
 fn json_map_key_type_mismatch_uses_structured_issue_arg() {
-    // JSON object where a key should be textus but we use a non-textus key
+    // JSON object where a key should be text but we use a non-text key
     // However, JSON literal keys are always strings in the parser, so the HIR
     // scenario (a numeric key in a JSON object) may not be reachable.
-    // Use a tabula<numerus, numerus> type with a JSON object — the JSON key
-    // must be textus.
+    // Use a tabula<number, number> type with a JSON object — the JSON key
+    // must be text.
     test_support::assert_rejects_with_issue(
         "incipit { sit tabula<numerus, numerus> m ← { \"key\": 1 } }",
         "json_map_key_must_be_textus",
@@ -1468,7 +1468,7 @@ fn json_map_key_type_mismatch_uses_structured_issue_arg() {
 
 #[test]
 fn nested_json_value_type_mismatch_uses_structured_issue_arg() {
-    // Nested JSON value that's not a valor — a nested object inside a non-valor typed map
+    // Nested JSON value that's not a value — a nested object inside a non-value typed map
     test_support::assert_rejects_with_issue(
         "incipit { sit tabula<textus, numerus> m ← { \"key\": { \"inner\": 1 } } }",
         "json_nested_value_requires_valor",
@@ -1477,7 +1477,7 @@ fn nested_json_value_type_mismatch_uses_structured_issue_arg() {
 
 #[test]
 fn json_value_type_mismatch_uses_structured_issue_arg() {
-    // JSON string value where numerus is expected
+    // JSON string value where number is expected
     test_support::assert_rejects_with_issue(
         "incipit { sit tabula<textus, numerus> m ← { \"key\": \"not_a_number\" } }",
         "json_value_type_mismatch",

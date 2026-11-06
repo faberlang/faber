@@ -230,7 +230,7 @@ fn other_non_hint_targets_still_reject_a_via_hint() {
     );
 }
 
-// --- inverse: tensor ↦ octeti via Be|Le -----------------------------------
+// --- inverse: tensor ↦ bytes via Be|Le -----------------------------------
 
 const TENSOR_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const TENSOR_ELEMENT: &str = "tensor_to_list_b8_element_unsupported";

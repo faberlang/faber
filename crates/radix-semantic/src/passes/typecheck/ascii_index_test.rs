@@ -1,10 +1,10 @@
-//! Typecheck probes for scalar textus/ascii index returning `ascii<1>` (BB-3R).
+//! Typecheck probes for scalar text/ascii index returning `ascii<1>` (BB-3R).
 //!
 //! `s[i]` / `ascii[i]` scalar index infers `BoundedAscii { 1 }` (the type of
 //! `'x'` literals); range index `s[i‥j]` stays `textus`.
 //! Comparisons `s[i] ≡ 'a'` and `s[i] ≡ '\n'` typecheck naturally; the
 //! chars-as-ints comparison `s[i] ≡ 97` remains a strict SEM010 exact-types
-//! error pointing at the `↦ numerus` conversio (see also
+//! error pointing at the `↦ numerus` conversion (see also
 //! `equality_exact_types_test.rs` for the message-pointer proof). Bare ascii
 //! literals of any length typecheck; `ascii_literal_too_long` is reserved for
 //! bounded `ascii<N>` carriers.

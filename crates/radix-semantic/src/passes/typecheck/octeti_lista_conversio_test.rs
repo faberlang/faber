@@ -134,7 +134,7 @@ fn octeti_to_lista_textus_rejects() {
 
 #[test]
 fn octeti_to_lista_unsized_numerus_rejects() {
-    // An unsized numerus element has no bit width to match: the bits row
+    // An unsized number element has no bit width to match: the bits row
     // names it (`lista<b8>` converts to a sized same-width `lista<uN>` only).
     test_support::assert_rejects_with_issue_la(
         "incipit { sit _ b ← |de ad| ↦ lista<numerus> }",

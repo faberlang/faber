@@ -715,7 +715,7 @@ fn warns_on_unnecessary_cast_through_alias() {
 
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
-    // Create an alias that resolves to Numerus — the cast should still be flagged
+    // Create an alias that resolves to number — the cast should still be flagged
     let alias = types.intern(Type::Alias(radix_hir::DefId(999), numerus));
     let program = HirModule {
         items: Vec::new(),

@@ -10,11 +10,11 @@ use crate::test_support::{
 };
 use radix_types::Type;
 
-/// `saluta(textus) → numerus`: O = textus, R = numerus.
+/// `saluta(textus) → numerus`: O = text, R = number.
 const TEXT_TO_NUM: &str = "@ ad 'x:y'\nfunctio f(textus n) → numerus { redde 1 }\n";
-/// Zero-parameter handler: O = nihil, R = textus.
+/// Zero-parameter handler: O = nihil, R = text.
 const NO_OPENER: &str = "@ ad 'x:z'\nfunctio g() → textus { redde \"a\" }\n";
-/// Cursor handler: R = numerus, many items.
+/// Cursor handler: R = number, many items.
 const CURSOR: &str =
     "@ ad 'x:c'\nfunctio h(textus n) fiunt → numerus {\n    cede 1\n    cede 2\n}\n";
 /// Vacuum handler: R = vacuum.

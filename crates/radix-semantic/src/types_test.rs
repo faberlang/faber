@@ -376,7 +376,7 @@ fn nullable_inner_resolves_option_union_and_alias() {
 #[test]
 fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
     // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Both directions
-    // must be assignable so octeti carries every `lista` method and either slot
+    // must be assignable so bytes carries every `lista` method and either slot
     // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
@@ -395,7 +395,7 @@ fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
 
 #[test]
 fn octeti_does_not_unify_with_non_u8_lista() {
-    // WHY: octeti is specifically `lista<numerus<u8>>`, not any lista. Other
+    // WHY: bytes is specifically `lista<numerus<u8>>`, not any list. Other
     // element widths and other element types must not silently cross over.
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
@@ -415,7 +415,7 @@ fn octeti_does_not_unify_with_non_u8_lista() {
 #[test]
 fn find_sized_numeric_returns_existing_intern() {
     // WHY: codegen holds `&TypeTable` (immutable) and must look up sized
-    // numeric ids without interning. Octeti method routing depends on this.
+    // numeric ids without interning. bytes method routing depends on this.
     let mut types = TypeTable::new();
     assert!(
         types

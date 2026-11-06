@@ -88,7 +88,7 @@ const ISSUE_OCTETI_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b8_to_tensor_length_m
 const ISSUE_OCTETI_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
 const ISSUE_TENSOR_TO_OCTETI_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const ISSUE_TENSOR_TO_OCTETI_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
-// The conversio `via` hints are integer-family machinery: radix text parse
+// The conversion `via` hints are integer-family machinery: radix text parse
 // (Hex/Bin/Oct) and endian unpack (Be/Le) reject decimal targets and sources
 // with these named teaching issues instead of a generic mismatch.
 const ISSUE_DECIMAL_RADIX_HINT_REJECTED: &str = "decimal_radix_hint_rejected";
@@ -251,7 +251,7 @@ fn lista_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
 
 /// Byte width an endian `via Be|Le` row reads or writes for one scalar of
 /// this type: the 2/4/8-byte integer and float widths, and nothing else (an
-/// 8-bit value has no byte order; `f16`/`bf16` and unsized numerus have no
+/// 8-bit value has no byte order; `f16`/`bf16` and unsized number have no
 /// exact row).
 fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
@@ -273,7 +273,7 @@ fn octeti_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
     }
 }
 
-/// Byte width of one numeric list element in the direct octeti bridge. Unlike
+/// Byte width of one numeric list element in the direct bytes bridge. Unlike
 /// scalar endian conversions, the one-byte integer types are included: their
 /// representation has no byte-order choice.
 fn octeti_lista_element_width_bytes(ty: &Type) -> Option<usize> {
@@ -849,13 +849,13 @@ impl TypeChecker<'_> {
             // surrounding expression typed instead of cascading mismatches.
             return target_resolved;
         };
-        // Any conversio `via` hint aimed at a decimal numerus target rejects
+        // Any conversion `via` hint aimed at a decimal number target rejects
         // here — radix text parse, endian and unpack are integer-family only.
         if let Some(issue) = self.decimal_target_hint_issue(target_resolved, params) {
             self.invalid_conversion(issue, span);
             return self.error_type;
         }
-        // Direct octeti/list numeric rows take precedence over raw-bits list
+        // Direct bytes/list numeric rows take precedence over raw-bits list
         // width diagnostics: their missing endian hint has a row-specific
         // refusal, while raw bits conversions retain their existing rules.
         if let Some(result_ty) =
@@ -1135,7 +1135,7 @@ impl TypeChecker<'_> {
 
         // `tensor ↔ vector` and `tensor ↔ matrix` are family crossings, so
         // they always need the explicit `↦` — but the crossing itself is
-        // exact. This runs before the literal-shaped lista/vector/matrix arms,
+        // exact. This runs before the literal-shaped list/vector/matrix arms,
         // which would otherwise refuse a tensor source as
         // `lista_to_vector_literal_required`.
         if let Some(result_ty) = self.check_collection_family_bridge_conversio(
@@ -1599,7 +1599,7 @@ impl TypeChecker<'_> {
         self.valor_extraction_type_needs_missing_width_runtime(target, false, &mut seen)
     }
 
-    /// `valor ↦ tabula<K, V>` needs a textus key in both directions: a
+    /// `valor ↦ tabula<K, V>` needs a text key in both directions: a
     /// conversion never parses keys, so a non-text key anywhere inside the
     /// value being extracted is the same error. The walk follows the same
     /// supported type forms as `valor_extraction_type_needs_missing_width_runtime`
@@ -1755,7 +1755,7 @@ impl TypeChecker<'_> {
         };
         // Dynamic byte-list to numeric-list conversions belong to the ordinary
         // list width checker, which owns `bits_via_clause_required`. Keep the
-        // octeti-specific unsupported refusal for nonnumeric list elements.
+        // bytes-specific unsupported refusal for nonnumeric list elements.
         if self.is_bytes_list(source_ty)
             && matches!(
                 self.primitive_conversio_family(elem),
@@ -1812,7 +1812,7 @@ impl TypeChecker<'_> {
         }
         // A dynamic numeric list targeting `lista<b8>` is a list-to-list
         // width conversion, so the bits checker owns its endian requirement
-        // and named refusal. This row handles scalar and octeti carriers.
+        // and named refusal. This row handles scalar and bytes carriers.
         if self.is_bytes_list(target_resolved)
             && matches!(
                 self.types.get(self.resolve_inferred_type(source_ty)),
@@ -1961,7 +1961,7 @@ impl TypeChecker<'_> {
     /// u32 i64 u64 f32 f64, or a fixed-layout genus (little-endian only:
     /// `Le` required, width from the layout law). The byte length
     /// must equal `product(shape) x width` exactly: checked here only when the
-    /// source length is static (an octeti literal or a constant window), every
+    /// source length is static (a byte-list literal or a constant window), every
     /// extent is a literal and the element is a scalar; otherwise it is a
     /// runtime check (a genus row's width is not known to the checker).
     fn check_octeti_to_tensor_conversio(
@@ -2091,7 +2091,7 @@ impl TypeChecker<'_> {
             self.types.get(source_resolved).clone(),
             self.types.get(target_resolved).clone(),
         ) {
-            // Register-in: exact static octeti window into a vector register.
+            // Register-in: exact static bytes window into a vector register.
             (source_kind, Type::Vector(elem, width))
                 if matches!(
                     source_kind,
@@ -2179,7 +2179,7 @@ impl TypeChecker<'_> {
     }
 
     /// Register window element widths the current rows admit: u16 and u32
-    /// numerus only.
+    /// integer only.
     fn register_element_width_bytes(&self, elem: TypeId) -> Option<u8> {
         match self.types.get(self.resolve_inferred_type(elem)) {
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => Some(2),
@@ -2203,7 +2203,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Bridge element set: numeric scalar → numeric scalar (numerus/fractus).
+    /// Bridge element set: numeric scalar → numeric scalar (number/float).
     fn register_bridge_element_allowed(&self, elem: TypeId, target_elem: TypeId) -> bool {
         let numeric = |ty: TypeId| {
             matches!(
@@ -2299,9 +2299,9 @@ impl TypeChecker<'_> {
     }
 
     /// The family-level refusals: numeric and bool sources into `octeti`
-    /// without a covering endian row, and `octeti` sources into numerus,
-    /// fractus, or bool without one. Reports the named issue and returns
-    /// `Some(error_type)`, or `None` when neither side is the octeti family
+    /// without a covering endian row, and `octeti` sources into number,
+    /// float, or bool without one. Reports the named issue and returns
+    /// `Some(error_type)`, or `None` when neither side is the bytes family
     /// or a hint row covers the pair and checking continues.
     fn check_rejected_primitive_conversio(
         &mut self,
@@ -2314,7 +2314,7 @@ impl TypeChecker<'_> {
         let target_family = self.bytes_conversio_family(target_resolved);
         // A bounded `octeti<N>` source is the read inverse of the write row
         // (`W ↦ octeti<N> via Be|Le`): route it to the endian-decode rows when
-        // the target is a numeric scalar. Every other pair (bool, textus,
+        // the target is a numeric scalar. Every other pair (bool, text,
         // ascii) keeps its ordinary family below.
         let source_family = match self.types.get(self.resolve_inferred_type(source_ty)) {
             Type::BoundedOcteti { .. }
@@ -2513,7 +2513,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Select the radix/endian refusal for a direct decimal numerus target.
+    /// Select the radix/endian refusal for a direct decimal number target.
     ///
     /// Only recognized `Hex`/`Bin`/`Oct` and `Be`/`Le` spellings are refused;
     /// other hints, an absent interner, or another target produce `None`.
@@ -2584,7 +2584,7 @@ impl TypeChecker<'_> {
                 }
 
                 // A hole is a const-folding witness, not a runtime capacity
-                // inference. A literal numerus source supplies the digit count
+                // inference. A literal number source supplies the digit count
                 // through the shared index unifier; a runtime source keeps the
                 // hole open so finalization reports the established
                 // bounded_capacity_unsolved diagnostic.
@@ -2676,7 +2676,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Compile-time window length: a whole octeti literal, or a constant
+    /// Compile-time window length: a whole byte-list literal, or a constant
     /// `lo‥hi` / `lo…hi` index. Unknown length is a runtime check.
     fn static_octeti_window_len(&self, source: &HirExpression) -> Option<usize> {
         match &source.kind {
@@ -3054,7 +3054,7 @@ impl TypeChecker<'_> {
     }
 
     /// Non-literal `lista<T, magnitudo N> ↦ vector<T, size N>` — a bounded
-    /// lista with a literal capacity that exactly matches the vector width
+    /// list with a literal capacity that exactly matches the vector width
     /// materializes into the register; unbounded `lista<T>` stays
     /// literal-only.
     fn check_bounded_lista_to_vector_conversio(
@@ -3110,7 +3110,7 @@ impl TypeChecker<'_> {
 
         let Some((rows, columns)) = crate::literal_matrix_shape(shape, self.types) else {
             // A dimension-neutral target — a parametric shape has no
-            // statically known extent, so only a runtime lista source can
+            // statically known extent, so only a runtime list source can
             // materialize; a literal source cannot be matched to unknown dims.
             if matches!(source.kind, HirExpressionKind::Array(_)) {
                 self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
@@ -3128,7 +3128,7 @@ impl TypeChecker<'_> {
         }
 
         let HirExpressionKind::Array(row_elements) = &mut source.kind else {
-            // A runtime lista source materializes into a literal shape;
+            // A runtime list source materializes into a literal shape;
             // the element type is the static contract, the extent is runtime.
             return self.check_lista_source_materializes_to_matrix(
                 source_ty,
@@ -3234,7 +3234,7 @@ impl TypeChecker<'_> {
     }
 
     /// A nested list literal into a tensor target: first type the literal
-    /// against the nested lista type the target implies (so element literals
+    /// against the nested list type the target implies (so element literals
     /// adopt the tensor element), then run the shared rectangularity
     /// analysis. `None` when the analysis accepts the literal and the caller's
     /// ordinary collection checks continue; a refusal reports the analysis's
@@ -3314,13 +3314,13 @@ impl TypeChecker<'_> {
     }
 
     /// Intern the `lista<numerus>` shape carrier the MIR flat and padded
-    /// lista→tensor rows lower through, so the type exists even when no
+    /// list→tensor rows lower through, so the type exists even when no
     /// source spelled it.
     fn register_lista_to_tensor_conversio_prereqs(&mut self) {
         ensure_lista_numerus_type(self.types);
     }
 
-    /// Report the named issue for a flat lista→tensor refusal. `None` (no
+    /// Report the named issue for a flat list→tensor refusal. `None` (no
     /// diagnostic) when the error means the pair never entered the row.
     fn reject_lista_to_tensor_conversio(
         &mut self,
@@ -3392,9 +3392,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The cross-collection pairs allowed without an explicit row: lista
+    /// The cross-collection pairs allowed without an explicit row: list
     /// against copia, tensor, or cursor with equal elements, and a tabula
-    /// into a lista of either its key or its value type. Every other family
+    /// into a list of either its key or its value type. Every other family
     /// pairing is refused.
     fn is_allowed_collection_conversio(
         &self,
@@ -3434,7 +3434,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The named refusal for a disallowed family pairing; lista into tabula
+    /// The named refusal for a disallowed family pairing; list into tabula
     /// has its own teaching issue, every other pairing shares
     /// `cross_collection_unsupported`.
     fn collection_conversio_rejection_issue(
@@ -3623,7 +3623,7 @@ impl TypeChecker<'_> {
     }
 
     /// The scalar family of a type for the refusing rows (see
-    /// `PrimitiveConversioFamily`); a byte list reads as the octeti family
+    /// `PrimitiveConversioFamily`); a byte list reads as the bytes family
     /// and everything off the scalar map is `Other`.
     fn primitive_conversio_family(&self, ty: TypeId) -> PrimitiveConversioFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
@@ -3636,7 +3636,7 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Bivalens) => PrimitiveConversioFamily::Bivalens,
             Type::Primitive(Primitive::Textus) => PrimitiveConversioFamily::Textus,
             Type::Primitive(Primitive::Ascii) => PrimitiveConversioFamily::Ascii,
-            // `'x'` is `ascii<1>`: the same conversio family as bare ascii,
+            // `'x'` is `ascii<1>`: the same conversion family as bare ascii,
             // so `'a' ↦ textus` / `s[i] ↦ numerus` stay explicit widens.
             // Multi-char `ascii<N>` converts through the bounded-string
             // bridges instead of this scalar family.
@@ -3735,7 +3735,7 @@ impl TypeChecker<'_> {
         false
     }
 
-    /// Specialized conversio rules for these types are handled earlier.
+    /// Specialized conversion rules for these types are handled earlier.
     fn is_structural_or_collection_type(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(ty),
@@ -3851,7 +3851,7 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Non-identity conversio involving `Type::Record` must reconstruct.
+    /// Non-identity conversion involving `Type::Record` must reconstruct.
     ///
     /// Identical Record↔Record `↦` stays (equals). Ratio↔genus and
     /// genus↔ratio take the structural path only when
@@ -4275,8 +4275,8 @@ impl TypeChecker<'_> {
     /// Whether a bare (recovery-less) `↦` of this pair can fail at run time
     /// and therefore needs a failure channel: `ordo` and `valor` extractions,
     /// JSON genus rows, instans parses, text/ascii into numeric or regex,
-    /// octeti into text or ascii, lista into tensor or a length-ranged lista,
-    /// and octeti into a tensor. Infallible pairs never look for a channel.
+    /// bytes into text or ascii, list into tensor or a length-ranged list,
+    /// and bytes into a tensor. Infallible pairs never look for a channel.
     fn conversio_can_propagate_failure(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
         let source = self.resolve_inferred_type(source_ty);
         let target = self.resolve_inferred_type(target_resolved);
@@ -4675,7 +4675,7 @@ impl TypeChecker<'_> {
                 | Type::RangedInt { .. }
         ) {
             // WHY: modular ascription shapes integer literals so the ordinary
-            // literal checker enforces the u32 range. Non-literal numerus
+            // literal checker enforces the u32 range. Non-literal number
             // values remain a different family and require explicit `↦`.
             self.check_expr_with_expected(source, Some(effective_target))
         } else {
@@ -5243,7 +5243,7 @@ impl TypeChecker<'_> {
     /// Element checks for `source ∷ lista<T>`: every element expression is
     /// checked (against the slot when the slot is optional or a map, exactly
     /// as a declaration cell would) and unified with `T`; a spread must be a
-    /// lista of `T`; shape holes are refused by name. A non-literal source
+    /// list of `T`; shape holes are refused by name. A non-literal source
     /// is just checked as an expression.
     fn check_verte_array_target(&mut self, source: &mut HirExpression, elem_ty: TypeId) {
         let HirExpressionKind::Array(elements) = &mut source.kind else {

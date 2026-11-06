@@ -121,7 +121,7 @@ impl Fold<'_> {
 
     /// The primitive a slot expects from an embed: `textus`, `octeti`, or a
     /// byte-list spelled `lista<b8>` (whose elements are raw bytes, so the
-    /// octeti payload fits). Outer aliases are peeled; array elements must be
+    /// bytes payload fits). Outer aliases are peeled; array elements must be
     /// directly `b8`, not an alias of it. Any primitive is returned as-is for
     /// `literal_for` to accept or reject; `None` means no primitive or byte-array
     /// representation was recognized. Access markers are not peeled here.

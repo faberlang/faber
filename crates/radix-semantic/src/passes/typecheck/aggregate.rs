@@ -824,7 +824,7 @@ impl TypeChecker<'_> {
             };
             let ty = if spread {
                 // Exact-bound literals intern as `BoundedArray`; spreading
-                // one extracts its element just like an unbounded lista
+                // one extracts its element just like an unbounded list
                 // (mirrors `check_verte_array_target`).
                 let spread_element =
                     if let Type::Array(inner) = self.types.get(self.resolve_inferred_type(ty)) {
