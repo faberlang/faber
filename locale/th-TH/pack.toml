@@ -4671,3 +4671,65 @@ help = 'เขียน `locale` เป็น string ที่ใส่เคร
 message = 'ไม่สามารถ resolve reader locale สำหรับ source นี้ได้'
 
 help = 'ตรวจสอบว่า locale id เป็นชื่อไดเรกทอรี reader locale ที่ถูกต้องใต้พาธ reader ของไลบรารีมาตรฐาน'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "ไม่พบไฟล์"
+help = "ตรวจสอบพาธและสถานะของทรัพยากร"
+
+[diagnostics.ERR002]
+message = "ไม่ได้รับอนุญาตให้ดำเนินการ"
+help = "ตรวจสอบสิทธิ์ที่ต้องใช้"
+
+[diagnostics.ERR003]
+message = "พาธไม่ใช่ไดเรกทอรี"
+help = "ใช้พาธไดเรกทอรีสำหรับการดำเนินการนี้"
+
+[diagnostics.ERR004]
+message = "พาธเป็นไดเรกทอรี ไม่ใช่ไฟล์"
+help = "ใช้พาธไฟล์แทนไดเรกทอรี"
+
+[diagnostics.ERR005]
+message = "อาร์กิวเมนต์ไม่ถูกต้อง"
+help = "ระบุอาร์กิวเมนต์ที่การดำเนินการยอมรับ"
+
+[diagnostics.ERR006]
+message = "มีรายการนี้อยู่แล้ว"
+help = "เลือกชื่อใหม่หรืออนุญาตให้แทนที่"
+
+[diagnostics.ERR007]
+message = "หมดเวลาการทำงาน"
+help = "ลองอีกครั้งหรือเพิ่มเวลารอ"
+
+[diagnostics.ERR008]
+message = "ปฏิเสธการเชื่อมต่อ"
+help = "ตรวจสอบว่าบริการทำงานและรับการเชื่อมต่อ"
+
+[diagnostics.ERR009]
+message = "การเชื่อมต่อถูกรีเซ็ต"
+help = "ลองเชื่อมต่อใหม่"
+
+[diagnostics.ERR010]
+message = "ที่อยู่นี้ถูกใช้งานแล้ว"
+help = "เลือกที่อยู่อื่นหรือปลดการใช้งานที่อยู่นี้"
+
+[diagnostics.ERR011]
+message = "การดำเนินการรับ/ส่งข้อมูลล้มเหลว"
+help = "ตรวจสอบอุปกรณ์ สตรีม หรือระบบไฟล์"
+
+[diagnostics.ERR012]
+message = "ทรัพยากรถูกปิดแล้ว"
+help = "เปิดหรือสร้างทรัพยากรก่อนใช้งาน"
+
+[diagnostics.ERR013]
+message = "ยังไม่ได้กำหนดค่า"
+help = "กำหนดค่าก่อนอ่าน"
+
+[diagnostics.ERR014]
+message = "ทรัพยากรไม่พร้อมใช้งาน"
+help = "ตรวจสอบว่าทรัพยากรพร้อมใช้งาน"
+
+[diagnostics.ERR015]
+message = "ยกเลิกการดำเนินการแล้ว"
+help = "ลองใหม่เมื่อทำซ้ำได้อย่างปลอดภัย"

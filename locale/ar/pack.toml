@@ -4769,3 +4769,65 @@ help = 'اكتب {adfirma} cond {mori} message'
 [diagnostics.PARSE001.issues.membership_keyword_retired]
 message = "`{keyword}` عامل عضوية متقاعد؛ تُكتب العضوية بالرمز `{glyph}`"
 help = "اكتب `{glyph}` (أو `∉` للنفي) بين العنصر والمجموعة أو النطاق"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "الملف غير موجود"
+help = "تحقق من وجود المسار وإمكانية الوصول إليه."
+
+[diagnostics.ERR002]
+message = "ليس لديك إذن لتنفيذ العملية"
+help = "تحقق من الأذونات المطلوبة وسياسة الوصول."
+
+[diagnostics.ERR003]
+message = "المسار ليس مجلدًا"
+help = "استخدم مسار مجلد لهذه العملية."
+
+[diagnostics.ERR004]
+message = "المسار مجلد وليس ملفًا"
+help = "استخدم مسار ملف بدلًا من مجلد."
+
+[diagnostics.ERR005]
+message = "وسيطة غير صالحة"
+help = "قدّم وسيطة تقبلها العملية."
+
+[diagnostics.ERR006]
+message = "العنصر موجود بالفعل"
+help = "اختر اسمًا جديدًا أو اسمح بالاستبدال."
+
+[diagnostics.ERR007]
+message = "انتهت مهلة العملية"
+help = "أعد المحاولة أو زد المهلة الزمنية."
+
+[diagnostics.ERR008]
+message = "رُفض الاتصال"
+help = "تحقق من أن الخدمة تعمل وتقبل الاتصالات."
+
+[diagnostics.ERR009]
+message = "أُعيد ضبط الاتصال"
+help = "أعد الاتصال؛ ربما أغلقه الطرف الآخر أو الشبكة."
+
+[diagnostics.ERR010]
+message = "العنوان مستخدم بالفعل"
+help = "اختر عنوانًا آخر أو حرر هذا العنوان."
+
+[diagnostics.ERR011]
+message = "حدث خطأ في الإدخال أو الإخراج"
+help = "تحقق من الجهاز أو التدفق أو نظام الملفات."
+
+[diagnostics.ERR012]
+message = "أُغلق المورد"
+help = "افتح المورد أو أنشئه قبل استخدامه."
+
+[diagnostics.ERR013]
+message = "لم تُحدَّد القيمة"
+help = "عيّن القيمة المطلوبة قبل قراءتها."
+
+[diagnostics.ERR014]
+message = "المورد غير متاح"
+help = "تحقق من توفر المورد على هذا النظام."
+
+[diagnostics.ERR015]
+message = "أُلغيت العملية"
+help = "لا تُعِد المحاولة إلا إذا كان تكرار العملية آمنًا."
