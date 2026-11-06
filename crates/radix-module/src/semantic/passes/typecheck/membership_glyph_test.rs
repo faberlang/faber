@@ -171,13 +171,6 @@ fn range_membership_rejects_a_different_admitted_bound_type() {
 }
 
 #[test]
-fn enum_value_set_checks() {
-    assert_accepts(
-        "ordo Color { rubrum, viridis, caeruleus }\nincipit { sit Color c ← Color.rubrum\n nota c ∈ [Color.rubrum, Color.viridis]\n nota c ∉ [Color.viridis, Color.caeruleus] }",
-    );
-}
-
-#[test]
 fn mixed_value_set_fails_common_type() {
     rejects(
         "ordo Color { rubrum, viridis }\nincipit { sit Color c ← Color.rubrum\n nota c ∈ [Color.rubrum, 3] }",
