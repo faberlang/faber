@@ -114,15 +114,6 @@ fn feature_compiled(feature: &str) -> bool {
     }
 }
 
-fn compiled_target_names() -> Vec<String> {
-    Target::ALL
-        .iter()
-        .copied()
-        .filter(|candidate| target_compiled_in(*candidate))
-        .map(|candidate| candidate.as_str().to_owned())
-        .collect()
-}
-
 fn target_refusal_message(target: Target) -> String {
     format!(
         "target `{}` is not compiled into this faber build",
@@ -133,13 +124,12 @@ fn target_refusal_message(target: Target) -> String {
 fn target_refusal_help(target: Target) -> String {
     let name = target.as_str();
     let feature = target.required_feature().unwrap_or(RUNNER_FEATURE);
-    let target_list = compiled_target_names();
-    let target_list = if target_list.is_empty() {
-        "no targets".to_owned()
-    } else {
-        target_list.join(", ")
+    let target_list = match crate::target_catalog::compiled_target_names() {
+        Ok(names) if !names.is_empty() => names.join(", "),
+        Ok(_) => "no targets".to_owned(),
+        Err(_) => "unavailable".to_owned(),
     };
-    if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
+    let guidance = if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
         format!(
             "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`. Targets compiled into this build: {target_list}"
         )
@@ -147,7 +137,8 @@ fn target_refusal_help(target: Target) -> String {
         format!(
             "target `{name}` ships in the official faber release; use the official faber release to build or emit it. Targets compiled into this build: {target_list}"
         )
-    }
+    };
+    format!("{guidance}; run `faber targets` for target details")
 }
 
 /// Construct an unavailable-target diagnostic with build guidance and structured identity.
