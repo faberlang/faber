@@ -1,0 +1,44 @@
++++ toml
+term = "d64"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "expression", "conversio_expr", "cast_expr", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "An out-of-range integer ↦ d64 conversion outside an error channel traps after printing a marker."
+syntax = "n ↦ d64"
+related = ["↦", "⇥", "int", "d64"]
+locale = "en"
+exit = 65
+no_expected = "traps-by-design"
+
++++ text stdout
+before
+
++++ text stderr
+error: textus to numerus conversion out of range
+
++++ faber
+# =============================================================================
+# d64 — integer ↦ d64 traps outside an error channel
+# =============================================================================
+#
+# What this teaches:
+#   • The out-of-range integer 92233720369 cannot be represented by the d64
+#     carrier. Without an error channel or handler, conversion traps after
+#     printing `before`; it does not wrap or produce a value.
+#   • The sibling conversio_channel.fab pins the handled side, where the same
+#     failure enters the function's error channel and prints `caught`.
+#
+# EXPECTED FAILURE:
+#   stdout: before
+#   stderr: error: textus to numerus conversion out of range
+#   exit: 65 (the runner's conversion trap class)
+#
+# See also: ↦, ⇥, int, d64
+# =============================================================================
+
+main {
+    print "before"
+    let d64 value ← 92233720369 ↦ d64
+    print value
+}
