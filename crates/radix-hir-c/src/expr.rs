@@ -85,6 +85,8 @@ pub(crate) enum Value {
     List(Elem),
     /// A flat tensor handle whose backing buffer and shape live on the C heap.
     Tensor(TensorElem),
+    /// An inline, lane-count-specific vector value copied by C struct assignment.
+    Vector(TensorElem, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -128,6 +130,7 @@ impl From<Ty> for Value {
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
+            Ty::Vector(elem, width) => Value::Vector(elem, width),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -482,12 +485,12 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Array(elements) => {
-                if expr.ty.is_some_and(|ty| {
-                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
-                }) {
-                    self.valor_array_literal(elements)
-                } else {
-                    self.list_literal(expr, elements)
+                match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
+                    Some(Ty::Vector(element, width)) => {
+                        self.vector_literal(elements, element, width)
+                    }
+                    Some(Ty::Valor) => self.valor_array_literal(elements),
+                    _ => self.list_literal(expr, elements),
                 }
             }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
@@ -501,6 +504,11 @@ impl Emitter<'_> {
                     base.ty.map(|ty| classify(self.types, ty)).transpose()?
                 {
                     return self.tensor_index_read(base, index, elem);
+                }
+                if let Some(Ty::Vector(element, width)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.vector_read(base, index, element, width);
                 }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
@@ -615,6 +623,11 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
+        if let HirExpressionKind::Array(elements) = &source.kind
+            && let Ty::Vector(element, width) = class
+        {
+            return self.vector_literal(elements, element, width);
+        }
         if Self::is_none_literal(source) {
             return self.none_of(class);
         }
@@ -1483,6 +1496,10 @@ impl Emitter<'_> {
                 self.need_class(Ty::Tensor(elem));
                 self.c_type(Ty::Tensor(elem))?
             }
+            Value::Vector(elem, width) => {
+                self.need_class(Ty::Vector(elem, width));
+                format!("{} ", self.c_type(Ty::Vector(elem, width))?)
+            }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
             Value::Float32 => "float ".to_owned(),
@@ -1981,6 +1998,9 @@ impl Emitter<'_> {
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))));
         let inner = self.expr(operand)?;
+        if matches!(inner.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         match op {
             HirUnOp::Neg if matches!(inner.value, Value::Float | Value::Float32) => {
                 Ok(Self::float_negate(&inner))
@@ -2087,6 +2107,9 @@ impl Emitter<'_> {
         }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
+        if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         // `≈` / `≉` is tolerance equality over either family, never the C `==`
         // a float operand would make it.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
@@ -2795,6 +2818,11 @@ impl Emitter<'_> {
             )
             .with_effect(value.effect)),
             (Ty::Tensor(slot), Value::Tensor(elem)) if slot == elem => Ok(value),
+            (Ty::Vector(slot, width), Value::Vector(elem, source_width))
+                if slot == elem && width == source_width =>
+            {
+                Ok(value)
+            }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
@@ -3026,6 +3054,7 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }
     }
