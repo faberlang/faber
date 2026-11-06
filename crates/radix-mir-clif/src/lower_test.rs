@@ -946,6 +946,46 @@ fn conversation_lower_text_materialization_lowers() {
 }
 
 #[test]
+fn entry_status_range_check_imports_the_logic_trap() {
+    let types = TypeTable::new();
+    let numerus = ty(&types, Primitive::Numerus);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(256)))),
+        return_ty: numerus,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("entry status check lowers");
+    assert!(
+        object
+            .bytes
+            .windows(b"__faber_clif_v1_trap".len())
+            .any(|window| { window == b"__faber_clif_v1_trap" }),
+        "logic-trap runtime import must be present"
+    );
+    assert!(
+        object
+            .bytes
+            .windows(b"main exit code outside 0..255".len())
+            .any(|window| { window == b"main exit code outside 0..255" }),
+        "status guard must carry its runtime fault text"
+    );
+}
+
+#[test]
 fn registered_call_handler_refuses_before_opening_a_native_conversation() {
     let (program, types, interner) = open_then_convert(Primitive::Numerus);
     let mut structs = StructMeta::default();

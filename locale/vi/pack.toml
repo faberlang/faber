@@ -1960,6 +1960,10 @@ help = "làm cho kiểu biểu thức khớp với kiểu mong đợi"
 message = "biểu thức mã thoát của main phải có kiểu số nguyên"
 help = "dùng biểu thức số nguyên cho mã thoát của main"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'giá trị thoát của main phải nằm trong phạm vi POSIX 0..255'
+help = 'dùng giá trị thoát main từ 0 đến 255'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "giá trị ngoại lai có kiểu không xác định ({found}) không thể lưu vào ô có kiểu {expected}"
 help = "buộc chuyển giao tin cậy bằng một phép chuyển đổi: `value ↦ {expected}`"

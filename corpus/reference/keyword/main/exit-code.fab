@@ -7,6 +7,10 @@ summary = "`main exit 3 { … }` runs its body and then ends the process with ex
 syntax = "main exit <int> { … }"
 related = ["main", "incipit", "exit"]
 locale = "en"
+exit = 3
+
+[case.expect]
+exit = 3
 
 +++ faber
 # =============================================================================

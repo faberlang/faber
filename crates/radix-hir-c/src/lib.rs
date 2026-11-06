@@ -797,8 +797,19 @@ impl Emitter<'_> {
                     if exit_value.value != crate::expr::Value::Int {
                         return Err(unsupported("entry exit value is not an integer"));
                     }
+                    self.support.need(crate::helpers::Helper::Trap);
+                    let status = format!("faber_t{}", self.temps);
+                    self.temps += 1;
+                    self.line(
+                        &mut body,
+                        &format!("int64_t {status} = ({});", exit_value.text),
+                    );
+                    self.line(
+                        &mut body,
+                        &format!("if ({status} < 0 || {status} > 255) faber_trap(\"main exit code outside 0..255\");"),
+                    );
                     self.depth += 1;
-                    self.line(&mut body, &format!("return (int)({});", exit_value.text));
+                    self.line(&mut body, &format!("return (int){status};"));
                     self.depth -= 1;
                 } else if !cli_prelude.is_empty()
                     && self.cli.as_ref().is_some_and(|plan| plan.subcommand)

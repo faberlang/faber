@@ -301,8 +301,24 @@ fn a_callable_entry_exit_returns_its_value_as_the_process_status() {
     let code = emitted(
         "fn status() → int {\n    return 3\n}\nmain exit status() {\n    print \"done\"\n}",
     );
-    assert!(code.contains("    return (int)(f_status());\n"), "{code}");
-    assert!(!code.contains("(void)f_status();"), "{code}");
+    assert!(
+        code.contains("int64_t faber_t0 = (f_status());"),
+        "exit value is evaluated once: {code}"
+    );
+    assert!(
+        code.contains(
+            "if (faber_t0 < 0 || faber_t0 > 255) faber_trap(\"main exit code outside 0..255\");"
+        ),
+        "status range guard: {code}"
+    );
+    assert!(
+        code.contains("return (int)faber_t0;"),
+        "only the checked status is narrowed: {code}"
+    );
+    assert!(
+        !code.contains("(void)f_status();"),
+        "the status call is not discarded: {code}"
+    );
 }
 
 /// C leaves argument and operand order unspecified; Faber is left to right,
