@@ -1573,6 +1573,19 @@ impl Emitter<'_> {
                         )
                     }
                     Value::Text => ("%s", value.text),
+                    Value::Valor => {
+                        self.support.need(Helper::Valor);
+                        (
+                            "%s",
+                            format!(
+                                "faber_valor_show(faber_a, {}, {}, {}, {})",
+                                value.text,
+                                yes,
+                                no,
+                                self.text_literal(&tokens.none)?
+                            ),
+                        )
+                    }
                     // The module's locale words: `true` / `false` for an `en`
                     // program, `verum` / `falsum` for a `la` one.
                     Value::Truth => ("%s", format!("({} ? {yes} : {no})", value.text)),

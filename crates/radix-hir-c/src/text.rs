@@ -250,6 +250,7 @@ impl Emitter<'_> {
             Value::None => Ok(self.text_literal(&self.names.display_tokens().none)?),
             Value::Void => Err(unsupported("showing a call with no result")),
             Value::Func(_) => Err(unsupported("showing a function value")),
+            Value::Valor => Err(unsupported("showing valor as text")),
         }
     }
 }

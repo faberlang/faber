@@ -47,6 +47,8 @@ pub(crate) enum Helper {
     Quoted,
     /// Regex carrier construction and its dialect scanner; construction allocates in the arena.
     Regex,
+    /// Tagged `valor` tree construction and display, backed by the current arena.
+    Valor,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
     /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
@@ -157,6 +159,7 @@ impl Helper {
             | Helper::AsciiPack
             | Helper::TextAlloc
             | Helper::Regex
+            | Helper::Valor
             | Helper::List(_, ListOp::New | ListOp::Of | ListOp::Push | ListOp::Show) => true,
             Helper::Types
             | Helper::Trap
