@@ -21,7 +21,7 @@ fn object(entries: &[(&str, Value)]) -> Value {
     Value::Map(Rc::new(RefCell::new(map)))
 }
 
-fn show_valor(value: &Value) -> String {
+fn show_value(value: &Value) -> String {
     let structs = StructFieldOrder::default();
     let variants = StructFieldOrder::default();
     let order = FieldOrder::new(&structs, &variants).with_dynamic(true);
@@ -31,7 +31,7 @@ fn show_valor(value: &Value) -> String {
 }
 
 #[test]
-fn a_valor_object_prints_keys_in_sorted_order() {
+fn a_value_object_prints_keys_in_sorted_order() {
     let value = object(&[
         ("z", Value::Int(1)),
         ("a", Value::Int(2)),
@@ -41,13 +41,13 @@ fn a_valor_object_prints_keys_in_sorted_order() {
         ("b", Value::Int(6)),
     ]);
     assert_eq!(
-        show_valor(&value),
+        show_value(&value),
         r#"{"a": 2, "a ": 5, "ab": 4, "b": 6, "m": 3, "z": 1}"#
     );
 }
 
 #[test]
-fn nested_valor_objects_print_sorted_at_every_depth() {
+fn nested_value_objects_print_sorted_at_every_depth() {
     let inner = object(&[("y", Value::Int(20)), ("x", Value::Int(10))]);
     let list = Value::Array(Rc::new(RefCell::new(vec![object(&[
         ("q", Value::Int(1)),
@@ -55,7 +55,7 @@ fn nested_valor_objects_print_sorted_at_every_depth() {
     ])])));
     let value = object(&[("outer", inner), ("items", list)]);
     assert_eq!(
-        show_valor(&value),
+        show_value(&value),
         r#"{"items": [{"p": 2, "q": 1}], "outer": {"x": 10, "y": 20}}"#
     );
 }

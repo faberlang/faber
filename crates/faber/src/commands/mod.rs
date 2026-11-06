@@ -471,6 +471,8 @@ fn dispatch(command: Command) {
         Command::CliIr(args) => cmd_inspect_cli_ir(&args.input),
         Command::Emit(args) => {
             reject_in_memory_engine(Some(args.target));
+            let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
+                && is_fhir_package_input(&args.input, args.package);
             let emit_command = EmitCommand {
                 input: args.input,
                 package: args.package,
@@ -491,9 +493,17 @@ fn dispatch(command: Command) {
             if !package::target_gate::target_compiled_in(emit_command.target) {
                 package::target_gate::exit_target_not_in_this_build(emit_command.target);
             }
-            if emit::is_faber_emit(args.target) {
+            if emit_command.target == radix::module::codegen::Target::HirFhir {
+                if fhir_package_input {
+                    eprintln!(
+                        "error: package FHIR emission is not supported; use `faber build -t fhir`"
+                    );
+                    exit_status::exit_usage();
+                }
+                emit::cmd_emit_fhir(emit_command);
+            } else if emit::is_faber_emit(args.target) {
                 emit::cmd_emit_faber(emit_command, args.format, args.linter);
-            } else if package::use_package_compiler_from_args(
+            } else if package::use_package_compiler_for_emit_from_args(
                 emit_command.target,
                 &emit_command.input,
                 args.package,
@@ -947,12 +957,41 @@ fn cmd_inspect_parse(input: &[String]) {
     ));
 }
 
-/// Print lowered HIR inspection JSON, not a fully typechecked analyzed module.
-/// `Some(load)` is rejected with `USAGE` before reading; this adapter takes source only.
+/// Recognize package-shaped FHIR emit inputs without treating every standalone `.fab` file as a
+/// package. A source nested below a real manifest is package input too; that route must use the
+/// package envelope writer on `faber build`.
+fn is_fhir_package_input(input: &[String], force_package: bool) -> bool {
+    if force_package {
+        return true;
+    }
+    let Some(first) = input
+        .first()
+        .filter(|value| !value.is_empty() && value.as_str() != "-")
+    else {
+        return false;
+    };
+    let path = std::path::Path::new(first);
+    if path.is_dir() || path.file_name().and_then(std::ffi::OsStr::to_str) == Some("faber.toml") {
+        return true;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    };
+    absolute
+        .ancestors()
+        .any(|ancestor| ancestor.join("faber.toml").is_file())
+}
+
+/// Print lowered HIR inspection JSON, or inspect an analyzed unit loaded from FHIR.
+///
+/// `Some(load)` reads and validates a single-unit artifact; source inspection remains the
+/// default and does not perform full semantic typechecking.
 fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
-    if load.is_some() {
-        eprintln!("error: `faber hir --load` is not supported; use `radix hir --load`");
-        exit_status::exit_usage();
+    if let Some(path) = load {
+        cmd_inspect_hir_load_fhir(path);
+        return;
     }
     let (name, source) = read_source(input);
     print_inspection(radix::services::hir_inspection_for_source_with_config(
@@ -960,6 +999,52 @@ fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
         &source,
         &single_file_locale_config(input),
     ));
+}
+
+#[cfg(feature = "hir-fhir")]
+fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("Error: cannot read '{}': {error}", path.display());
+            exit_status::exit_no_input();
+        }
+    };
+    match radix::module::hir::artifact::load_fhir(&bytes) {
+        Ok(unit) => {
+            let source_file = radix::module::driver::SourceFile::inline(
+                path.display().to_string(),
+                String::new(),
+            )
+            .unwrap_or_else(|error| {
+                eprintln!("Error: {error}");
+                exit_status::exit_software();
+            });
+            print!(
+                "{}",
+                radix::services::hir_inspection_json(
+                    &source_file,
+                    &unit.hir,
+                    Some(&unit.presentation),
+                    &unit.interner,
+                    &[],
+                )
+            );
+        }
+        Err(error) => {
+            eprintln!("Error: {error}");
+            exit_status::exit_data_error();
+        }
+    }
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
+    eprintln!(
+        "Error: cannot load '{}' because this faber build excludes FHIR artifacts; rebuild with feature `hir-fhir`",
+        path.display()
+    );
+    exit_status::exit_unavailable();
 }
 
 /// Analyze source and print a MIR dump without executing it or writing a portable image.

@@ -207,7 +207,7 @@ fn conversion_into_saturating_clamps_the_exact_value() {
 }
 
 #[test]
-fn decimal_source_rounds_like_numerus_narrowing_then_applies_the_policy() {
+fn decimal_source_rounds_like_integer_narrowing_then_applies_the_policy() {
     // d64 carriers are scaled by 10^8: 300.7 -> 301, -1.5 -> -2 (half-even).
     let d64 = integer(NumericWidth::D64);
     let wrapped = run_conversion(
@@ -236,7 +236,7 @@ fn decimal_source_rounds_like_numerus_narrowing_then_applies_the_policy() {
     assert_eq!(clamped, Value::Int(0));
 }
 
-fn fractus() -> Type {
+fn float() -> Type {
     Type::Primitive(Primitive::Fractus)
 }
 
@@ -265,7 +265,7 @@ fn wrapping_float_expectations() -> Vec<(f64, i64, i64)> {
 fn float_into_wrapping_reduces_exactly_for_any_finite_magnitude() {
     for (input, unsigned, signed) in wrapping_float_expectations() {
         let u8_result = run_conversion(
-            fractus(),
+            float(),
             wrapping(NumericWidth::U8),
             Value::Float(input),
             None,
@@ -273,7 +273,7 @@ fn float_into_wrapping_reduces_exactly_for_any_finite_magnitude() {
         .expect("a finite float cannot fail");
         assert_eq!(u8_result, Value::Int(unsigned), "wrapping<u8> of {input}");
         let i8_result = run_conversion(
-            fractus(),
+            float(),
             wrapping(NumericWidth::I8),
             Value::Float(input),
             None,
@@ -298,7 +298,7 @@ fn float_into_saturating_clamps_for_any_finite_magnitude() {
     ];
     for (input, unsigned, signed) in cases {
         let u8_result = run_conversion(
-            fractus(),
+            float(),
             saturating(NumericWidth::U8),
             Value::Float(input),
             None,
@@ -306,7 +306,7 @@ fn float_into_saturating_clamps_for_any_finite_magnitude() {
         .expect("a finite float cannot fail");
         assert_eq!(u8_result, Value::Int(unsigned), "saturating<u8> of {input}");
         let i8_result = run_conversion(
-            fractus(),
+            float(),
             saturating(NumericWidth::I8),
             Value::Float(input),
             None,
@@ -320,7 +320,7 @@ fn float_into_saturating_clamps_for_any_finite_magnitude() {
 fn float_into_wrapping_keeps_nan_and_infinity_on_the_error_channel() {
     for input in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let error = run_conversion(
-            fractus(),
+            float(),
             wrapping(NumericWidth::U8),
             Value::Float(input),
             None,
@@ -432,7 +432,7 @@ fn int_to_f32_rounds_once() {
 #[test]
 fn float_to_f32_rounds_to_binary32() {
     let f32_ty = Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32);
-    let narrowed = run_conversion(fractus(), f32_ty, Value::Float(0.1), None).expect("f64 to f32");
+    let narrowed = run_conversion(float(), f32_ty, Value::Float(0.1), None).expect("f64 to f32");
     assert_eq!(narrowed, Value::Float(f64::from(0.1_f64 as f32)));
     assert_ne!(narrowed, Value::Float(0.1));
 }
@@ -457,7 +457,7 @@ fn text_to_f32_rounds_to_binary32() {
 fn float_above_f32_max_narrows_to_infinity() {
     let f32_ty = Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32);
     assert_eq!(
-        run_conversion(fractus(), f32_ty, Value::Float(1e39), None).expect("f64 to f32"),
+        run_conversion(float(), f32_ty, Value::Float(1e39), None).expect("f64 to f32"),
         Value::Float(f64::INFINITY)
     );
 }
@@ -466,7 +466,7 @@ fn float_above_f32_max_narrows_to_infinity() {
 fn float_to_f64_keeps_the_value() {
     let f64_ty = Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64);
     assert_eq!(
-        run_conversion(fractus(), f64_ty, Value::Float(0.1), None).expect("f64 to f64"),
+        run_conversion(float(), f64_ty, Value::Float(0.1), None).expect("f64 to f64"),
         Value::Float(0.1)
     );
 }

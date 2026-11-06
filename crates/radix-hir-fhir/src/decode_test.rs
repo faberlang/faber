@@ -191,6 +191,7 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
                         implements: Vec::new(),
                         def_id: imported_def,
                         ty: struct_ty,
+                        type_params: Vec::new(),
                         fields: Vec::new(),
                         methods: Vec::new(),
                     },
@@ -252,6 +253,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                     FileExportSnapshot::Struct {
                         def_id: owner_def,
                         ty: owner_ty,
+                        type_params: Vec::new(),
                         fields: Vec::new(),
                         methods: vec![StructMethodSnapshot {
                             def_id: callback_def,

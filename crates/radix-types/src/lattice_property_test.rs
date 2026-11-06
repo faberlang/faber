@@ -210,7 +210,7 @@ enum CoercionEdge {
 /// Classify an assignable edge as a non-subtype coercion, or `None` when it
 /// is a proper subtype edge.
 fn coercion_edge(table: &TypeTable, from: TypeId, to: TypeId) -> Option<CoercionEdge> {
-    if is_octeti_u8_lista_bridge(table, from, to) {
+    if is_bytes_u8_list_bridge(table, from, to) {
         return Some(CoercionEdge::OctetiBridge);
     }
     let unboxes = matches!(table.get(from), Type::Option(_))
@@ -299,7 +299,7 @@ fn transitivity_holds_exhaustively_over_comprehensive_table() {
     assert_no_violations(&table, &violations, "exhaustive");
 }
 
-fn is_octeti_u8_lista_bridge(table: &TypeTable, from: TypeId, to: TypeId) -> bool {
+fn is_bytes_u8_list_bridge(table: &TypeTable, from: TypeId, to: TypeId) -> bool {
     let is_octeti = |id| matches!(table.get(id), Type::Primitive(Primitive::Octeti));
     let is_u8_lista = |id| {
         matches!(table.get(id), Type::Array(inner)
@@ -310,7 +310,7 @@ fn is_octeti_u8_lista_bridge(table: &TypeTable, from: TypeId, to: TypeId) -> boo
 }
 
 #[test]
-fn octeti_u8_lista_bridge_is_outside_subtype_transitivity() {
+fn bytes_u8_list_bridge_is_outside_subtype_transitivity() {
     let mut table = TypeTable::new();
     let octeti = table.primitive(Primitive::Octeti);
     let u8_type = table.sized_numeric(Primitive::Numerus, NumericWidth::U8);
@@ -328,7 +328,7 @@ fn octeti_u8_lista_bridge_is_outside_subtype_transitivity() {
 // ── Option coercion edges (non-lattice, must not falsely imply transitivity) ─
 
 #[test]
-fn option_unboxing_does_not_leak_nihil_into_concrete() {
+fn option_unboxing_does_not_leak_null_into_concrete() {
     // Nihil → Option(T) is valid, and Option(T) → T via unboxing, but Nihil → T
     // must NOT hold (null must not leak into a non-optional slot).
     let mut table = TypeTable::new();
@@ -454,7 +454,7 @@ fn numeric_widening_chain_is_transitive() {
 // ── Instans precision chain transitivity ────────────────────────────────────
 
 #[test]
-fn instans_widening_chain_is_transitive() {
+fn instant_widening_chain_is_transitive() {
     let mut table = TypeTable::new();
     let bare = table.primitive(Primitive::Instans);
     let millis = table.sized_instans(InstansPrecision::Millis);

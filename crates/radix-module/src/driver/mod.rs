@@ -2356,6 +2356,10 @@ impl CodegenAnalysis for AnalyzedModule {
         &self.gpu_builtins
     }
 
+    fn radix_lanes(&self) -> Option<&semantic::RadixLaneMetadata> {
+        Some(&self.radix_lanes)
+    }
+
     fn shape_obligations(&self) -> &semantic::ShapeObligationTable {
         &self.shape_obligations
     }

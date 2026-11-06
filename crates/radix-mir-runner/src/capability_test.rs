@@ -203,7 +203,7 @@ fn every_runtime_family_has_a_runner_ledger_status() {
 /// rejects it by target policy (its ledger status is `IntentionalReject`), so
 /// the structural verdict is a policy rejection, not a missing shape.
 #[test]
-fn filum_reduce_is_a_target_policy_rejection() {
+fn thread_reduce_is_a_target_policy_rejection() {
     let types = TypeTable::new();
     let numerus = ty(&types, Primitive::Numerus);
     let fractus = ty(&types, Primitive::Fractus);

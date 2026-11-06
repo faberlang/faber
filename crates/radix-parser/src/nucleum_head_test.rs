@@ -44,7 +44,7 @@ impl KeywordPack for EnKernelHeadPack {
 }
 
 /// The single kernel annotation riding a statement, with its parsed shape.
-fn nucleum_annotation(stmt: &Stmt) -> (bool, KernelTier) {
+fn kernel_annotation(stmt: &Stmt) -> (bool, KernelTier) {
     let [annotation] = &stmt.annotations[..] else {
         panic!(
             "expected exactly one annotation on the kernel declaration, got {}",
@@ -75,7 +75,7 @@ fn kernel_head_parses_as_function_with_synthesized_marker() {
     };
     assert_eq!(program.statements[0].annotations.len(), 1);
     assert_eq!(
-        nucleum_annotation(&program.statements[0]),
+        kernel_annotation(&program.statements[0]),
         (false, KernelTier::Default)
     );
     assert!(
@@ -89,7 +89,7 @@ fn kernel_head_mode_words_carry_tier_and_fragment() {
     let tier = |source: &str| {
         let result = single_stmt(source);
         let program = result.program.as_ref().expect("program");
-        nucleum_annotation(&program.statements[0])
+        kernel_annotation(&program.statements[0])
     };
     assert_eq!(
         tier("nucleum k(f32 x) laxus → f32 { redde x }\n"),
@@ -117,7 +117,7 @@ fn kernel_head_takes_generic_parameters_and_modifiers_before_the_mode() {
     assert_eq!(func.type_params.len(), 1);
     assert_eq!(func.modifiers.len(), 1);
     assert_eq!(
-        nucleum_annotation(&program.statements[0]),
+        kernel_annotation(&program.statements[0]),
         (false, KernelTier::Relaxed)
     );
 }

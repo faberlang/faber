@@ -14,7 +14,7 @@ use radix_mir::{
 };
 use radix_types::{Primitive, TypeId, TypeTable};
 
-fn tabula_to_lista(
+fn tabula_to_list(
     key: Primitive,
     value: Primitive,
     target_element: Primitive,
@@ -80,8 +80,8 @@ fn text_to_int() -> Vec<(MapKey, Value)> {
 }
 
 #[test]
-fn int_to_text_map_projects_keys_for_lista_int() {
-    let got = tabula_to_lista(
+fn int_to_text_map_projects_keys_for_list_int() {
+    let got = tabula_to_list(
         Primitive::Numerus,
         Primitive::Textus,
         Primitive::Numerus,
@@ -92,8 +92,8 @@ fn int_to_text_map_projects_keys_for_lista_int() {
 }
 
 #[test]
-fn int_to_text_map_projects_values_for_lista_text() {
-    let got = tabula_to_lista(
+fn int_to_text_map_projects_values_for_list_text() {
+    let got = tabula_to_list(
         Primitive::Numerus,
         Primitive::Textus,
         Primitive::Textus,
@@ -104,8 +104,8 @@ fn int_to_text_map_projects_values_for_lista_text() {
 }
 
 #[test]
-fn text_to_int_map_projects_keys_for_lista_text() {
-    let got = tabula_to_lista(
+fn text_to_int_map_projects_keys_for_list_text() {
+    let got = tabula_to_list(
         Primitive::Textus,
         Primitive::Numerus,
         Primitive::Textus,
@@ -116,8 +116,8 @@ fn text_to_int_map_projects_keys_for_lista_text() {
 }
 
 #[test]
-fn text_to_int_map_projects_values_for_lista_int() {
-    let got = tabula_to_lista(
+fn text_to_int_map_projects_values_for_list_int() {
+    let got = tabula_to_list(
         Primitive::Textus,
         Primitive::Numerus,
         Primitive::Numerus,
@@ -130,7 +130,7 @@ fn text_to_int_map_projects_values_for_lista_int() {
 #[test]
 fn same_key_and_value_type_projects_keys() {
     let entries = vec![(MapKey::Str("k".into()), Value::Str("v".into()))];
-    let got = tabula_to_lista(
+    let got = tabula_to_list(
         Primitive::Textus,
         Primitive::Textus,
         Primitive::Textus,
@@ -142,7 +142,7 @@ fn same_key_and_value_type_projects_keys() {
 
 #[test]
 fn element_matching_neither_side_fails_closed() {
-    let err = tabula_to_lista(
+    let err = tabula_to_list(
         Primitive::Numerus,
         Primitive::Textus,
         Primitive::Bivalens,

@@ -5218,6 +5218,7 @@ impl Resolver {
                             FileExportSnapshot::Struct {
                                 def_id,
                                 ty,
+                                type_params,
                                 fields,
                                 methods,
                                 is_json,
@@ -5260,10 +5261,9 @@ impl Resolver {
                                     ty,
                                     fields: imported_fields,
                                     methods: imported_methods,
-                                    // Artifact snapshots do not carry
-                                    // declaration params; applied-projection
-                                    // metadata stays degraded on this route.
-                                    type_params: Vec::new(),
+                                    // The artifact retains declaration order so generic
+                                    // applied-field projections validate after loading.
+                                    type_params,
                                 })
                             }
                         };
@@ -5412,6 +5412,7 @@ impl Resolver {
                                 implements: strukt.implements.clone(),
                                 def_id: strukt.def_id,
                                 ty: strukt.ty,
+                                type_params: strukt.type_params.clone(),
                                 fields: strukt
                                     .fields
                                     .iter()

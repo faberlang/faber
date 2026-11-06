@@ -227,6 +227,23 @@ impl RadixLaneMetadata {
             .map(|(&def_id, backward)| (def_id, backward))
     }
 
+    /// Return generated companion source names keyed by the synthesized identities.
+    ///
+    /// These names are carried in lane metadata because companions are not HIR declarations.
+    /// The supplied interner must be the one owning every `companion_name` symbol.
+    #[must_use]
+    pub fn generated_companion_spellings(&self, interner: &Interner) -> FxHashMap<DefId, String> {
+        self.backward
+            .values()
+            .map(|backward| {
+                (
+                    backward.companion_def_id,
+                    interner.resolve(backward.companion_name).to_owned(),
+                )
+            })
+            .collect()
+    }
+
     /// Whether any backward row exists, regardless of lane rows or generated-body availability.
     #[must_use]
     pub fn has_backward(&self) -> bool {

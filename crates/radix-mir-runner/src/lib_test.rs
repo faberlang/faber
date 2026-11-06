@@ -558,7 +558,7 @@ fn template_text_decodes_escapes_like_plain_strings() {
 }
 
 #[test]
-fn converts_numeric_array_to_octeti_in_one_step() {
+fn converts_numeric_array_to_bytes_in_one_step() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::MirValidationContext;
@@ -584,7 +584,7 @@ fn converts_numeric_array_to_octeti_in_one_step() {
 }
 
 #[test]
-fn rounding_ops_return_numerus_so_bound_compares_do_not_mismatch() {
+fn rounding_ops_return_integer_so_bound_compares_do_not_mismatch() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::MirValidationContext;
@@ -3783,7 +3783,7 @@ fn f083_required_variant_field_errors() {
 
 /// F-086: Octeti append on non-Place must return the modified Octeti.
 #[test]
-fn f086_octeti_append_non_place_returns_modified() {
+fn f086_bytes_append_non_place_returns_modified() {
     use crate::host::BufferHost;
     use radix_lexer::Interner;
     use radix_mir::{
@@ -6816,7 +6816,7 @@ fn measure_tensor_matmul_128() {
 /// bounded-lista snapshot to the literal shape; the fill is a real value, and a
 /// flat longer than the shape still fails the exact-count contract.
 #[test]
-fn conversio_padded_tensor_from_flat_fills_dead_slots() {
+fn conversion_padded_tensor_from_flat_fills_dead_slots() {
     use crate::host::BufferHost;
     use radix_lexer::{Interner, Span};
     use radix_mir::{
@@ -6912,7 +6912,7 @@ fn conversio_padded_tensor_from_flat_fills_dead_slots() {
 }
 
 #[test]
-fn lista_elementwise_dynamic_pair_checks_length_and_broadcasts() {
+fn list_elementwise_dynamic_pair_checks_length_and_broadcasts() {
     use crate::Value;
     use crate::host::BufferHost;
     use radix_lexer::Interner;

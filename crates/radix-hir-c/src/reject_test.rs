@@ -100,7 +100,7 @@ fn optional_elements_other_than_integer_remain_refused() {
 
 /// Optional element reads need the LG2 nullable-query implementation.
 #[test]
-fn optional_index_of_a_genus_list_is_refused() {
+fn optional_index_of_a_class_list_is_refused() {
     assert_eq!(
         rejected(
             "class P {\n    mut int x = 0\n}\nmain {\n    let list<P> ps ← [{ x = 1 }]\n    let P ∪ none first ← ps?[0]\n    print first\n}"
@@ -111,7 +111,7 @@ fn optional_index_of_a_genus_list_is_refused() {
 
 /// R7 list copy is still refused until the list family clones each genus.
 #[test]
-fn copying_a_list_of_genus_is_refused() {
+fn copying_a_list_of_class_is_refused() {
     assert_eq!(
         rejected(
             "class P {\n    mut int x = 0\n}\nmain {\n    let list<P> ps ← [{ x = 1 }]\n    let list<P> duplicate ← copy ps\n    print duplicate.length()\n}"
