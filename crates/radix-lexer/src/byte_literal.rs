@@ -1,4 +1,4 @@
-//! Hexadecimal payload decoding for pipe-delimited `octeti` literals.
+//! Hexadecimal payload decoding for pipe-delimited byte literals.
 //!
 //! The scanner in `scan.rs` matches pipes and interns their raw interior as
 //! `TokenKind::OctetiString`; this module accepts the interior without pipes
