@@ -22,7 +22,7 @@ fn a_copy_argument_deep_duplicates_before_the_call() {
 }
 
 #[test]
-fn a_copy_of_a_genus_generates_and_calls_its_clone() {
+fn a_copy_of_a_class_generates_and_calls_its_clone() {
     let code = emitted(
         "class Holder {\n    mut int n = 0\n    mut list<int> marks = []\n}\nmain {\n    let Holder a ← Holder { n = 1 }\n    mut Holder b ← copy a\n    print b.n\n}",
     );
