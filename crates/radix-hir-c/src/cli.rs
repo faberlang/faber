@@ -197,12 +197,12 @@ pub(crate) struct CliCommandPlan {
 /// The analyzed CLI program reduced to what the C emitter generates from.
 #[derive(Debug, Clone)]
 pub struct CliPlan {
-    pub name: String,
-    pub version: Option<String>,
-    pub description: Option<String>,
-    pub subcommand: bool,
-    pub entry: CliSurfacePlan,
-    pub commands: Vec<CliCommandPlan>,
+    pub(crate) name: String,
+    pub(crate) version: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) subcommand: bool,
+    pub(crate) entry: CliSurfacePlan,
+    pub(crate) commands: Vec<CliCommandPlan>,
 }
 
 impl CliPlan {

@@ -374,11 +374,6 @@ impl<'a> CCodegen<'a> {
         self.cli = Some(plan);
     }
 
-    /// The installed CLI plan, for callers threading it into an emit pass.
-    pub(crate) fn cli_plan(&self) -> Option<&cli::CliPlan> {
-        self.cli.as_ref()
-    }
-
     /// Emit a CLI entry translation unit with the arena ABI the generated
     /// parsers rely on.
     ///

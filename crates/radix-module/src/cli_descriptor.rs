@@ -483,10 +483,7 @@ pub fn build_sexp_cli_plan(
             CliType::ListaTextus => SexpCliType::ListaTextus,
             CliType::ListaNumerus => SexpCliType::ListaNumerus,
             CliType::Octeti | CliType::Ignotum => {
-                return Err(radix_mir_sexp::SexpCliPlanError::new(
-                    "sexp_cli_operand_type_unsupported",
-                    &draft.spelling,
-                ));
+                return Err(radix_mir_sexp::SexpCliPlanError::unsupported_operand_type(&draft.spelling));
             }
         };
         let default = match draft.default {
@@ -499,10 +496,7 @@ pub fn build_sexp_cli_plan(
             // value the MIR record placeholder carries.
             Some(CliDefault::Nil) => None,
             Some(CliDefault::Expr(_)) => {
-                return Err(radix_mir_sexp::SexpCliPlanError::new(
-                    "sexp_cli_operand_default_unsupported",
-                    &draft.spelling,
-                ));
+                return Err(radix_mir_sexp::SexpCliPlanError::unsupported_operand_default(&draft.spelling));
             }
         };
         Ok(SexpCliField {
@@ -563,8 +557,7 @@ pub fn build_sexp_cli_plan(
     let mut commands = Vec::with_capacity(program.commands.len());
     for (index, command) in program.commands.iter().enumerate() {
         if command.module_path.is_some() {
-            return Err(radix_mir_sexp::SexpCliPlanError::new(
-                "sexp_cli_mounted_command_unsupported",
+            return Err(radix_mir_sexp::SexpCliPlanError::unsupported_mounted_command(
                 command.function.as_str(),
             ));
         }
