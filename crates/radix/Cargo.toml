@@ -5,8 +5,16 @@ edition = "2024"
 description = "Thin complete compiler façade over radix-module and radix-program"
 license = "MIT OR Apache-2.0"
 
-[lints]
-workspace = true
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
+# Keep mir-evm known locally; adding it to the frozen export-wide list would
+# rewrite the root manifest in every previously exported commit.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
 
 [dependencies]
 radix-module = { path = "../radix-module", default-features = false }

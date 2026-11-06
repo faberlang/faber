@@ -104,5 +104,13 @@ mir-fmir = ["radix/mir-fmir"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
 runner = ["radix/runner", "dep:radix-mir-runner", "dep:proba", "proba/runner"]
 
-[lints]
-workspace = true
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
+# Keep mir-evm known locally without changing the frozen export-wide list,
+# which would rewrite every previously exported root manifest.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
