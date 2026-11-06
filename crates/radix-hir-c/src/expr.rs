@@ -1717,6 +1717,9 @@ impl Emitter<'_> {
         if matches!(list_elem, Elem::Genus(_)) {
             return Err(unsupported("membership on a list of genus"));
         }
+        if matches!(list_elem, Elem::Nested(_)) {
+            return Err(unsupported("membership on a nested list"));
+        }
         if list_elem == Elem::OptionalInt {
             return Err(unsupported("membership on a list of optionals"));
         }
