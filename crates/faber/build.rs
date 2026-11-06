@@ -147,8 +147,11 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
         panic!("repository root {}: {err}", repo_root.display());
     });
+    let clif_root = repo_root.join("runtime/clif");
+    println!("cargo:rerun-if-changed={}", clif_root.display());
+    let manifest = clif_root.join("Cargo.toml");
+    println!("cargo:rerun-if-changed={}", manifest.display());
     let target = env::var("TARGET").expect("TARGET");
-    let manifest = repo_root.join("runtime/clif/Cargo.toml");
     let target_dir = out_dir.join("clif-runtime-target");
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = std::process::Command::new(cargo)
