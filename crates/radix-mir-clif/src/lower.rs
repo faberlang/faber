@@ -1739,15 +1739,13 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Map(_, value) => Ok(MirType::semantic(*value)),
-                    Type::Tuple(elements) => match index {
-                        MirOperand::Constant(MirConstant::Int(position)) => {
-                            usize::try_from(*position)
-                                .ok()
-                                .and_then(|position| elements.get(position))
-                                .map(|element| MirType::semantic(*element))
-                                .ok_or_else(|| Decline::new("tuple index"))
-                        }
-                        _ => Err(Decline::new("tuple index")),
+                    Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
+                        index,
+                        ty,
+                        self.state.input.types,
+                    ) {
+                        Ok(Some((_, element))) => Ok(element),
+                        Ok(None) | Err(_) => Err(Decline::new("tuple index")),
                     },
                     _ => self.element_type(ty),
                 }

@@ -4903,25 +4903,24 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     };
                     field_ty.semantic_id()
                 }
-                MirProjection::Index(MirOperand::Constant(MirConstant::Int(position)))
-                | MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(position)))
-                    if let Type::Tuple(parts) = self.types.get(payload) =>
-                {
-                    let Ok(position) = usize::try_from(*position) else {
-                        return Ok(None);
-                    };
-                    let Some(part) = parts.get(position) else {
-                        return Ok(None);
-                    };
-                    *part
-                }
-                MirProjection::Index(_) | MirProjection::ProvenIndex(_) => {
-                    match radix_mir::ty::index_projection_result_ty(
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
+                    if let Some((_, projected)) = radix_mir::ty::tuple_index_projection(
+                        index,
                         MirType::semantic(payload),
                         self.types,
-                    ) {
-                        Ok(projected) => projected.semantic_id(),
-                        Err(_) => return Ok(None),
+                    )
+                    .ok()
+                    .flatten()
+                    {
+                        projected.semantic_id()
+                    } else {
+                        match radix_mir::ty::index_projection_result_ty(
+                            MirType::semantic(payload),
+                            self.types,
+                        ) {
+                            Ok(projected) => projected.semantic_id(),
+                            Err(_) => return Ok(None),
+                        }
                     }
                 }
                 MirProjection::SharedCell => payload,
