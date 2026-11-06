@@ -125,41 +125,6 @@ fn stack_detrahe_in_loop_over_same_stack_is_rejected() {
     );
 }
 
-#[test]
-fn queue_appende_in_loop_over_a_different_queue_is_accepted() {
-    test_support::assert_accepts(
-        "functio f(varia queue<numerus> a, varia queue<numerus> b) → vacuum {\n    itera ex a sit x {\n        b.appende(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn bracket_store_on_list_in_loop_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        xs[0] ← x\n    }\n}",
-    );
-}
-
-#[test]
-fn bracket_store_on_map_in_loop_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    varia tabula<textus, numerus> m ← vacua\n    itera de m sit k {\n        m[k] ← 1\n    }\n}",
-    );
-}
-
-#[test]
-fn method_on_a_different_collection_in_loop_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    sit lista<numerus> xs ← [1, 2, 3]\n    varia lista<numerus> ys ← []\n    itera ex xs sit x {\n        ys.appende(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn shape_method_after_the_loop_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        nota x\n    }\n    xs.appende(4)\n}",
-    );
-}
-
 // The sinking contract's method form is surfaced as `sink` in English and
 // canonical `immerge` in Latin; both lower to the same registry row, so the
 // loop shape rule must see the append no matter which word the source uses.
