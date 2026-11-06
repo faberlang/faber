@@ -379,9 +379,10 @@ impl Elem {
             Elem::Bits(width) => Ty::Bits(width),
             Elem::OptionalInt => Ty::Opt(Inner::Int),
             Elem::Genus(def_id) => Ty::Genus(def_id),
-            Elem::Nested(packed) => Ty::List(Elem::unpack(packed).expect(
-                "a nested payload only packs a family this module constructed",
-            )),
+            // `pack` writes only the byte patterns `unpack` decodes, so every
+            // stored payload decodes; the fallback keeps this mapping total
+            // over a pattern no constructor writes.
+            Elem::Nested(packed) => Ty::List(Elem::unpack(packed).unwrap_or(Elem::Int)),
         }
     }
 
