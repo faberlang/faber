@@ -294,7 +294,12 @@ pub fn tuple_index_projection(
         let value = match index {
             MirOperand::Constant(MirConstant::Int(n)) => n.to_string(),
             MirOperand::Constant(MirConstant::UInt(n)) => n.to_string(),
-            _ => unreachable!("nonconstant tuple index returned above"),
+            _ => {
+                return Err(MirTypeError {
+                    message: "tuple subscript requires compile-time constant index".to_owned(),
+                    issue: "mir_type_tuple_index_not_constant",
+                });
+            }
         };
         return Err(MirTypeError {
             message: format!(
