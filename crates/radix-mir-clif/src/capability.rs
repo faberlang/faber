@@ -36,9 +36,9 @@ use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirFunction, MirFunctionId, MirFunctionSignature, MirIntrinsic, MirLocal,
     MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode, MirPlace, MirProgram,
-    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind,
-    MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind,
-    ValidatedMir,
+    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirShapeExpr,
+    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
+    MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -1165,7 +1165,13 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorSet
                 )
             ) || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
-                if crate::abi::encode_shape_check(check).is_some());
+                if crate::abi::encode_shape_check(check).is_some())
+                // Size-generic tensor allocation lowers its inferred extent as this one
+                // argument-axis witness. Other shape-size expressions still decline below.
+                || matches!(
+                    &call.intrinsic,
+                    MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { .. })
+                );
             if admitted || argv {
                 radix_mir::visit::walk_runtime_call(self, call);
                 return;

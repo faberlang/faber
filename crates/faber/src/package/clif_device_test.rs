@@ -39,6 +39,103 @@ main {
 }
 "#;
 
+/// Before the extent lowering, strict device runs reported:
+/// `error[ENGINE001:refused]: refusing to run on the MIR interpreter (strict engine mode): clif-jit declined the host half of this kernel program: runtime call TensorShapeSize(TensorAxis; gaps: runtime call TensorShapeSize(TensorAxis`
+const ALLOCATING_GENERIC: &str = r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+fn scratch<size N>(tensor<f32, [N]> like) → tensor<f32, [N]> {
+    let tensor<f32, [N]> t ← tf32[N] {}
+    return t
+}
+
+main {
+    let tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← scratch(a)
+    fill(a, mut b)
+    print b[[0]]
+}
+"#;
+
+/// Before projected mutable write-back, strict device runs reported:
+/// `error[ENGINE001:refused]: refusing to run on the MIR interpreter (strict engine mode): clif-jit declined the host half of this kernel program: place projection Some(Field(Symbol(23))) in a slot; gaps: place projection Some(Field(Symbol(23))) in a slot`
+const MUTABLE_FIELD_ARGUMENT: &str = r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn run<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(d, mut s.a)
+    print run(s, d)
+}
+"#;
+
+fn emit_then_intercept(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    runtime: &[(&str, *const u8)],
+    device: &radix_mir_clif::capability::DeviceRoute,
+) -> Result<radix_mir_clif::JitProgram, radix_mir_clif::ClifError> {
+    radix_mir_clif::emit_jit_with_device(validated, interner, runtime, device)?;
+    Err(radix_mir_clif::ClifError {
+        message: "test intercepted the successfully emitted image".to_owned(),
+        category: "test".to_owned(),
+        shape: "test interception".to_owned(),
+        detail: "test interception".to_owned(),
+    })
+}
+
+fn assert_host_image_emits(source: &str) {
+    let (_dir, entry) = entry_for(source);
+    let outcome = run_clif_jit_on_device_with(
+        &config(),
+        &entry,
+        &[],
+        DeviceSelection::Cpu,
+        CpuDeviceShape::default(),
+        Route::Explicit,
+        emit_then_intercept,
+    );
+    let DeviceJitOutcome::Refused(diagnostics) = outcome else {
+        panic!("successful emission is intercepted before the entry runs");
+    };
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("test intercepted")),
+        "the emitter accepted the program before the deliberate interception: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_size_generic_allocating_host_helper_emits_with_runtime_extent() {
+    assert_host_image_emits(ALLOCATING_GENERIC);
+}
+
+#[test]
+fn a_mutable_field_place_is_accepted_as_a_kernel_call_argument() {
+    assert_host_image_emits(MUTABLE_FIELD_ARGUMENT);
+}
+
 fn config() -> Config {
     Config::default().with_target(radix::module::codegen::Target::MirFmirBinary)
 }
