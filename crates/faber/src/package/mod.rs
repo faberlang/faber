@@ -587,6 +587,13 @@ pub fn manifestless_file_is_test_only(path: &Path) -> bool {
 }
 
 pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
+    manifestless_file_declares_non_kernel_import_with_locale(path, None)
+}
+
+pub fn manifestless_file_declares_non_kernel_import_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
     }
@@ -607,7 +614,8 @@ pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
                 .and_then(toml::Value::as_str)
                 .map(str::to_owned)
         });
-    let code_pack = if let Some(locale) = locale.as_deref() {
+    let locale = locale.as_deref().or(cli_locale);
+    let code_pack = if let Some(locale) = locale {
         load_locale_pack_for_input(path, Some(locale))
             .ok()
             .flatten()
