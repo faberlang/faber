@@ -1867,9 +1867,7 @@ impl<'a> BorrowChecker<'a> {
             return Vec::new();
         }
         let (params, args) = match &call.kind {
-            HirExpressionKind::Call(callee, _, args, _) => {
-                (self.call_params(callee), args)
-            }
+            HirExpressionKind::Call(callee, _, args, _) => (self.call_params(callee), args),
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 (self.user_method_params(receiver, *method), args)
             }
