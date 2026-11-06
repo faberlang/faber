@@ -117,6 +117,20 @@ pub const ERR_MATMUL_INNER_DIMENSION: &str = "tensor matmul inner dimension mism
 /// before the two matrix dimensions) must equal the receiver's.
 pub const ERR_MATMUL_BATCH_DIMENSION: &str =
     "tensor matmul batch dimensions do not match receiver prefix";
+/// Failed conversion to a shaped tensor; the placeholders are filled with the
+/// expected and actual element counts by each target carrier.
+pub const ERR_TENSOR_CONVERSION_COUNT_MISMATCH: &str =
+    "tensor conversion expected {expected} elements, got {actual}";
+/// A bounded list has more live elements than its target tensor can hold.
+pub const ERR_TENSOR_BOUNDED_CONVERSION: &str = "bounded list to tensor conversion failed";
+/// A gather id is not a valid leading-axis row.
+pub const ERR_TENSOR_GATHER_INDEX_OUT_OF_RANGE: &str = "tensor gather index out of range";
+/// Softmax has no values to normalize.
+pub const ERR_TENSOR_SOFTMAX_EMPTY: &str = "softmax empty tensor";
+/// Softmax encountered a non-finite input element.
+pub const ERR_TENSOR_SOFTMAX_NONFINITE: &str = "softmax non-finite input";
+/// ReLU received an element that is not a numeric value.
+pub const ERR_TENSOR_RELU_ELEMENT_TYPE_MISMATCH: &str = "tensor relu element type mismatch";
 /// `transpose` is defined for matrices only.
 pub const ERR_TRANSPOSE_RANK: &str = "tensor transpose requires rank-2 tensor";
 /// `permute` axis list length differs from the tensor's rank.
