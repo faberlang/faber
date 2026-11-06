@@ -167,7 +167,7 @@ impl CliSurfacePlan {
     /// extension the build refuses.
     fn struct_text(&self) -> String {
         let mut sorted = self.fields.clone();
-        sorted.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        sorted.sort_by_key(CliField::sort_key);
         let mut out = String::from("typedef struct {\n");
         if sorted.is_empty() {
             out.push_str("    char faber_record_empty;\n");
@@ -253,8 +253,7 @@ fn plan_field(
     ty: CliType,
     flag: bool,
     default: Option<&CliDefault>,
-    short: Option<&String>,
-    long: Option<&String>,
+    (short, long): (Option<&String>, Option<&String>),
     operand: bool,
     rest: bool,
 ) -> Result<CliField, crate::CodegenError> {
@@ -301,8 +300,7 @@ pub fn build_cli_plan(
                 option.ty.clone(),
                 option.flag,
                 option.default.as_ref(),
-                option.short.as_ref(),
-                option.long.as_ref(),
+                (option.short.as_ref(), option.long.as_ref()),
                 false,
                 false,
             )?);
@@ -313,8 +311,7 @@ pub fn build_cli_plan(
                 operand.ty.clone(),
                 false,
                 operand.default.as_ref(),
-                None,
-                None,
+                (None, None),
                 true,
                 operand.rest,
             )?);
