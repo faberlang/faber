@@ -90,6 +90,7 @@ mod run_stats;
 #[cfg(all(feature = "runner", test))]
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
+mod source;
 #[cfg(all(feature = "runner", feature = "device-runtime", test))]
 mod span_a2_hw_test;
 /// Display target capabilities reported by the current binary.
@@ -134,6 +135,7 @@ use model::cmd_model;
 use perf::cmd_perf;
 #[cfg(feature = "runner")]
 use run::{cmd_eval, cmd_fmir_run_image, cmd_repl, cmd_run};
+use source::read_source;
 use targets::cmd_targets;
 #[cfg(feature = "runner")]
 use test::cmd_test;
@@ -915,26 +917,6 @@ fn refuse_test_only_source(name: &str, source: &str) {
     }
 }
 
-/// Read UTF-8 source from the first input, or all of stdin for empty input or `-`.
-///
-/// Returns diagnostic identity plus source text. Stdin uses `<stdin>`; a file keeps the caller's
-/// spelling so subsequent services can discover its package. Additional inputs are ignored here.
-/// Read/decoding failures print a diagnostic and exit with `NO_INPUT`.
-fn read_source(args: &[String]) -> (String, String) {
-    if args.is_empty() || args[0] == "-" {
-        let mut source = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut source).unwrap_or_else(|err| {
-            eprintln!("error: failed to read stdin: {err}");
-            exit_status::exit_no_input();
-        });
-        ("<stdin>".to_owned(), source)
-    } else {
-        let path = std::path::PathBuf::from(&args[0]);
-        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| eprint_io_error(&path, &e));
-        (args[0].clone(), source)
-    }
-}
-
 /// Print token inspection JSON under the shared single-file reader policy, without parsing.
 /// Input and service failures follow `read_source` and `print_inspection` respectively.
 fn cmd_inspect_lex(input: &[String]) {
@@ -1208,7 +1190,7 @@ fn cmd_verify_file(command: VerifyCommand) {
     let result = radix::services::verify_source_with_config(
         &name,
         &source,
-        None,
+        Some(radix::aspect::LeanAspectCheckerConfig::default()),
         &single_file_locale_config(&command.input),
     );
     if !result.diagnostics.is_empty() {

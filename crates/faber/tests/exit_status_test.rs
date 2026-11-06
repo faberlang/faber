@@ -205,6 +205,79 @@ fn locale_pack_that_fails_to_load_exits_78() {
 }
 
 #[test]
+fn source_reading_rejects_oversize_and_non_utf8_for_check_and_inspection() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let oversized = dir.path().join("oversized.txt");
+    fs::File::create(&oversized)
+        .expect("create sparse source")
+        .set_len(radix::program::source_files::MAX_PACKAGE_SOURCE_BYTES + 1)
+        .expect("size source beyond the limit");
+    let non_utf8 = dir.path().join("non-utf8.txt");
+    fs::write(&non_utf8, [0xff, 0xfe]).expect("write invalid UTF-8");
+
+    for command in ["check", "lex"] {
+        for path in [&oversized, &non_utf8] {
+            let (code, stderr) = faber(&[command, path.to_str().expect("utf8")]);
+            assert_eq!(code, Some(DATA_ERROR), "{command} {path:?}:\n{stderr}");
+        }
+    }
+}
+
+#[test]
+fn verify_runs_lean_checker_and_abstracts_when_toolchain_is_missing() {
+    const ASPECT_SOURCE: &str =
+        "fn unroll_admit() → void {\n    for range 0 ‥ 4 let i {\n    }\n}\n";
+    let dir = tempfile::tempdir().expect("scratch");
+    let source_path = source(dir.path(), "aspect.fab", ASPECT_SOURCE);
+    let empty_path = tempfile::tempdir().expect("empty PATH");
+
+    let without_lean = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["verify", &source_path])
+        .env("PATH", empty_path.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn faber without Lean");
+    let without_stdout = String::from_utf8_lossy(&without_lean.stdout);
+    let without_stderr = String::from_utf8_lossy(&without_lean.stderr);
+    assert_eq!(
+        without_lean.status.code(),
+        Some(DATA_ERROR),
+        "{without_stdout}\n{without_stderr}"
+    );
+    assert!(
+        without_stdout.to_lowercase().contains("abstracted"),
+        "missing Lean must be reported as Abstracted:\n{without_stdout}\n{without_stderr}"
+    );
+
+    let toolchain_available = ["lake", "lean"].iter().all(|tool| {
+        Command::new(tool)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok()
+    });
+    if toolchain_available {
+        let with_lean = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(["verify", &source_path])
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn faber with Lean");
+        let with_stdout = String::from_utf8_lossy(&with_lean.stdout);
+        let with_stderr = String::from_utf8_lossy(&with_lean.stderr);
+        assert_eq!(
+            with_lean.status.code(),
+            Some(0),
+            "a proven aspect must pass with Lean:\n{with_stdout}\n{with_stderr}"
+        );
+        assert!(
+            with_stdout.to_lowercase().contains("proven"),
+            "successful verify must report the proven aspect:\n{with_stdout}\n{with_stderr}"
+        );
+    }
+}
+
+#[test]
 fn missing_input_file_or_path_exits_66() {
     let dir = tempfile::tempdir().expect("scratch");
     let missing = dir.path().join("missing.fab");
