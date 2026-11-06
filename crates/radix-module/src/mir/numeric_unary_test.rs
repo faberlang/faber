@@ -1,7 +1,7 @@
 //! MC2 — run rows for the numeric-unary family (`nega`/`negativa`/
 //! `complementa`/`complementata`) through the MIR runner.
 //!
-//! `complement*` are numerus-only: the fractus SEM011 admission gate is
+//! `complement*` are number-only: the float SEM011 admission gate is
 //! pinned here as a NEGATIVE row (fail-closed stays law, never widened).
 
 use crate::codegen::Target;

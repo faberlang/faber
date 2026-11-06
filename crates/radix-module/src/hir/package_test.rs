@@ -177,7 +177,7 @@ fn both_codec_loaded_package_equivalence() {
     let loaded_postcard = load_package_legacy_postcard(&postcard_bytes);
 
     // LoadedHirPackage equality: envelope, module table, dependencies, and
-    // nucleum metadata all agree between the two load paths.
+    // kernel metadata all agree between the two load paths.
     assert_eq!(loaded_postcard.identity, loaded_msgpack.identity);
     assert_eq!(loaded_postcard.entry_path, loaded_msgpack.entry_path);
     assert_eq!(loaded_postcard.entry_frontmatter, loaded_msgpack.entry_frontmatter);

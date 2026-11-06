@@ -1,7 +1,7 @@
 //! D3.1–D3.3: `itera ex … apud` over indexed iterables on the MIR runner.
 //!
 //! The `apud` names are exactly what goes in the index brackets to get the
-//! element back: a lista binds its position, a tabula its key, and a
+//! element back: a list binds its position, a tabula its key, and a
 //! composite-key tabula (`tabula<iuncta<K1, K2>, V>`) each key part. Map
 //! iteration order is unspecified (D19.2), so map rows are compared sorted.
 

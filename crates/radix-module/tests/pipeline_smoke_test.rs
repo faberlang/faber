@@ -51,7 +51,7 @@ incipit {
 }
 ";
 
-/// A Faber kernel function for GPU backends (requires @ nucleum annotation).
+/// A Faber kernel function for GPU backends (requires @ kernel annotation).
 /// GPU kernels need either a single buffer parameter, or named input*/output* parameters.
 #[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
 const KERNEL_SOURCE: &str = r"

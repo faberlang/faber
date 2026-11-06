@@ -1808,7 +1808,7 @@ fn indexed_tensor_view_kernel_abi_binds_and_reflects_scalar_resources() {
     assert_eq!(launch.bind_groups[0].resource_kinds[1], MirKernelResourceKind::StorageBuffer);
     assert_eq!(launch.bind_groups[0].resource_roles[1], MirKernelResourceRole::Input);
 
-    // Bare fractus is not an explicit f64 scalar cell, even though both
+    // Bare float is not an explicit f64 scalar cell, even though both
     // resolve to the same physical layout. Aliases must preserve that refusal.
     for ty in [default_fractus, alias, alias_chain] {
         function.params[1].ty = ty;

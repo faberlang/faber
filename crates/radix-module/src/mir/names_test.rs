@@ -1,7 +1,7 @@
 // Tests for MIR naming conventions and identity construction.
 //
 // These tests lock the single-letter prefix scheme for MIR ids,
-// literal identities (text, ASCII, octeti, regex), external function
+// literal identities (text, ASCII, bytes, regex), external function
 // import names, and entry-function detection. Names are a stable
 // target-facing contract shared by text backends.
 

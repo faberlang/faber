@@ -1,4 +1,4 @@
-//! D3.1–D3.3 emission pins: `itera ex … apud` over a lista/tabula and
+//! D3.1–D3.3 emission pins: `itera ex … apud` over a list/tabula and
 //! composite `iuncta` keys on the HIR backends (Rust, Go, TypeScript) and
 //! the Faber re-emitter. Behavior is proven by the corpus goldens
 //! (`itera/apud-lista`, `itera/apud-tabula`, `tabula/composite-key`); these
