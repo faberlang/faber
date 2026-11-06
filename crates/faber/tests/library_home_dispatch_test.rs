@@ -38,7 +38,7 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
     );
     write(
         &root.join(home).join("mylib/faber.toml"),
-        "[package]\nname = \"mylib\"\n\n[library]\nprovider = \"mylib\"\n\n[paths]\nsource = \"src\"\n",
+        "[package]\nname = \"mylib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"mylib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
     );
     write(
         &root
@@ -85,7 +85,11 @@ fn convert_resolves_norma_console_import_and_rechecks_output() {
         );
         let converted = String::from_utf8(output.stdout).expect("UTF-8 conversion output");
         assert!(
-            converted.contains("import from \"norma:console\" const print"),
+            converted.contains(match locale {
+                "la" => "importa ex \"norma:console\" fixum print",
+                "zh-Hans" => "导入 取自 \"norma:console\" 常量 print",
+                _ => unreachable!("only the target locales above are tested"),
+            }),
             "conversion to {locale} must retain the built-in import:\n{converted}"
         );
         assert_eq!(fs::read_to_string(&source).expect("read source"), original);

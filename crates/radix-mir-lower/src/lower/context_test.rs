@@ -115,6 +115,7 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
         module_segments: vec!["main".to_owned()],
         imports,
         device_interfaces: BTreeMap::new(),
+        method_targets: std::collections::HashMap::new(),
     };
 
     let import_item_def_id = DefId(50);
