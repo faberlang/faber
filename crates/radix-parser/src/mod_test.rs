@@ -615,7 +615,7 @@ incipit argumenta args {}
 }
 
 #[test]
-fn omitted_optio_type_is_left_for_textus_defaulting() {
+fn omitted_optio_type_is_left_for_string_defaulting() {
     let result = parse_ok(
         r#"
 @ optio output longum "output" descriptio "Output path"
@@ -3563,7 +3563,7 @@ incipit {
 }
 
 #[test]
-fn parses_block_si_when_condition_ends_with_star_textus_literal() {
+fn parses_block_si_when_condition_ends_with_star_string_literal() {
     let result = parse_ok(
         r#"
 functio f(textus segmentum) → vacuum {
@@ -5134,7 +5134,7 @@ fn parses_posture_in_implendum_method_signature() {
 // destructuring, awaited) are asserted in the semantic cluster.
 
 #[test]
-fn conversio_assign_typed_fixum_and_varia_initializers_parse() {
+fn conversion_assign_typed_fixum_and_varia_initializers_parse() {
     let result = parse_ok("sit numerus n ↤ \"42\"\nvaria numerus count ↤ raw ⊥ 0");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
@@ -5161,7 +5161,7 @@ fn conversio_assign_typed_fixum_and_varia_initializers_parse() {
 // issue flows through the compile pipeline.
 
 #[test]
-fn conversio_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue() {
+fn conversion_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue() {
     // `fixum _` has no written type → no concrete conversion target.
     assert_parse_error_issue(
         "incipit {\n  sit _ answer ↤ \"42\"\n}",
@@ -5170,7 +5170,7 @@ fn conversio_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue()
 }
 
 #[test]
-fn conversio_assign_sit_initializer_rejects_with_concrete_type_issue() {
+fn conversion_assign_sit_initializer_rejects_with_concrete_type_issue() {
     // `sit` is an inferred binding (≡ `fixum _`) → no concrete target.
     assert_parse_error_issue(
         "incipit {\n  sit _ answer ↤ \"42\"\n}",
@@ -5179,7 +5179,7 @@ fn conversio_assign_sit_initializer_rejects_with_concrete_type_issue() {
 }
 
 #[test]
-fn conversio_assign_untyped_destructuring_initializer_rejects_with_concrete_type_issue() {
+fn conversion_assign_untyped_destructuring_initializer_rejects_with_concrete_type_issue() {
     // Untyped destructuring patterns have no concrete conversion target.
     assert_parse_error_issue(
         "incipit {\n  fixum { field } ↤ \"x\"\n}",
@@ -5188,7 +5188,7 @@ fn conversio_assign_untyped_destructuring_initializer_rejects_with_concrete_type
 }
 
 #[test]
-fn conversio_assign_awaited_binding_initializer_rejects_with_await_issue() {
+fn conversion_assign_awaited_binding_initializer_rejects_with_await_issue() {
     // `figendum`/`variandum` retain `←` (goal decision 6): implicit
     // conversion plus await ordering needs a separate language decision.
     for source in [

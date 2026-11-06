@@ -161,7 +161,7 @@ fn derived_width_pattern_bounds_parse_for_semantic_rejection() {
 }
 
 #[test]
-fn parses_ascii_and_octeti_literal_patterns() {
+fn parses_ascii_and_bytes_literal_patterns() {
     let result = parse_ok_la(
         r"
 discerne sig {
@@ -225,7 +225,7 @@ fn minus_before_a_non_number_is_not_a_pattern() {
 }
 
 #[test]
-fn nonnumerus_in_pattern_position_is_a_nan_literal_not_a_binding() {
+fn non_number_in_pattern_position_is_a_nan_literal_not_a_binding() {
     // D22.3: the NaN keyword claims the literal slot so lowering can reject
     // it, instead of silently binding a catch-all name.
     let result = parse_ok_la("discerne x {\n    casu nonnumerus { tacet }\n}");

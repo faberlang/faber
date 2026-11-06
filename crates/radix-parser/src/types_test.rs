@@ -332,7 +332,7 @@ fn atomic_extra_type_parameter_emits_structured_expected_issue() {
 }
 
 #[test]
-fn parses_lista_infer_element_hole() {
+fn parses_list_infer_element_hole() {
     let result = parse_ok_la("functio f(lista<_> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -750,7 +750,7 @@ fn rejects_tensor_sugar_angle_bracket_form() {
 }
 
 #[test]
-fn parses_lista_sugar_unsigned_width() {
+fn parses_list_sugar_unsigned_width() {
     let result = parse_ok_la("functio f(lu32 rows) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -768,7 +768,7 @@ fn parses_lista_sugar_unsigned_width() {
 }
 
 #[test]
-fn parses_lista_sugar_float_width() {
+fn parses_list_sugar_float_width() {
     let result = parse_ok_la("functio f(lf32 flat) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -785,7 +785,7 @@ fn parses_lista_sugar_float_width() {
 }
 
 #[test]
-fn parses_lista_sugar_bits_widths() {
+fn parses_list_sugar_bits_widths() {
     for marker in ["b8", "b16", "b32", "b64"] {
         let result = parse_ok_la(&format!("functio f(l{marker} rows) → vacuum {{}}"));
         let program = result.program.as_ref().expect("program");
@@ -826,7 +826,7 @@ fn bits_sugar_other_prefixes_remain_ordinary_type_names() {
 }
 
 #[test]
-fn rejects_lista_bits_sugar_arguments_and_shape() {
+fn rejects_list_bits_sugar_arguments_and_shape() {
     for name in ["lb8", "lb16", "lb32", "lb64"] {
         parse_errors_include_issue(
             &format!("functio f({name}<b8> rows) → vacuum {{}}"),
@@ -842,7 +842,7 @@ fn rejects_lista_bits_sugar_arguments_and_shape() {
 }
 
 #[test]
-fn rejects_lista_sugar_angle_bracket_form() {
+fn rejects_list_sugar_angle_bracket_form() {
     parse_errors_include_issue(
         "functio f(lu32<u32> rows) → vacuum {}",
         ParseErrorKind::TypeInvalid,
@@ -851,7 +851,7 @@ fn rejects_lista_sugar_angle_bracket_form() {
 }
 
 #[test]
-fn rejects_lista_sugar_bracket_suffix() {
+fn rejects_list_sugar_bracket_suffix() {
     parse_errors_include_issue(
         "functio f(lu32[] rows) → vacuum {}",
         ParseErrorKind::TypeInvalid,
@@ -903,7 +903,7 @@ fn parses_sparsa_with_infer_figura_hole() {
 // =============================================================================
 
 #[test]
-fn parses_iuncta_tuple_type_with_two_elements() {
+fn parses_tuple_type_with_two_elements() {
     let result = parse_ok_la("functio f(iuncta<textus, numerus> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -925,7 +925,7 @@ fn parses_iuncta_tuple_type_with_two_elements() {
 }
 
 #[test]
-fn parses_labeled_and_unlabeled_iuncta_type_arguments() {
+fn parses_labeled_and_unlabeled_tuple_type_arguments() {
     let result =
         parse_ok_la("functio f(iuncta<gx: textus, numerus, fixum: fractus> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
@@ -963,7 +963,7 @@ fn parses_labeled_and_unlabeled_iuncta_type_arguments() {
 }
 
 #[test]
-fn parses_labeled_iuncta_infer_argument() {
+fn parses_labeled_tuple_infer_argument() {
     let result = parse_ok_la("functio f(iuncta<loss: _, T> pair) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -983,7 +983,7 @@ fn parses_labeled_iuncta_infer_argument() {
 }
 
 #[test]
-fn rejects_duplicate_iuncta_labels_at_the_duplicate_label() {
+fn rejects_duplicate_tuple_labels_at_the_duplicate_label() {
     let source = "functio f(iuncta<gx: f32, gx: numerus> pair) → vacuum {}";
     let result = parse_program_la(source);
     let error = result
@@ -1004,7 +1004,7 @@ fn rejects_duplicate_iuncta_labels_at_the_duplicate_label() {
 }
 
 #[test]
-fn rejects_iuncta_label_spelling_on_call_site_type_arguments() {
+fn rejects_tuple_label_spelling_on_call_site_type_arguments() {
     let source = "incipit { sit _ x ← f<gx: numerus>(x) }";
     let result = parse_program_la(source);
     let colon = u32::try_from(source.find(':').expect("label colon")).expect("offset fits u32");
@@ -1019,7 +1019,7 @@ fn rejects_iuncta_label_spelling_on_call_site_type_arguments() {
 }
 
 #[test]
-fn unlabeled_iuncta_elements_are_not_spelled_with_an_underscore_label() {
+fn unlabeled_tuple_elements_are_not_spelled_with_an_underscore_label() {
     let result = parse_program_la("functio f(iuncta<_: f32> pair) → vacuum {}");
     assert!(!result.success());
     assert!(
@@ -1031,7 +1031,7 @@ fn unlabeled_iuncta_elements_are_not_spelled_with_an_underscore_label() {
 }
 
 #[test]
-fn labeled_iuncta_arity_cap_counts_labeled_elements() {
+fn labeled_tuple_arity_cap_counts_labeled_elements() {
     let args = (0..16)
         .map(|index| format!("e{index}: u8"))
         .collect::<Vec<_>>()
@@ -1090,7 +1090,7 @@ fn rejects_promissum_comma_alternate_type() {
 }
 
 #[test]
-fn parses_iuncta_tuple_type_with_sixteen_elements() {
+fn parses_tuple_type_with_sixteen_elements() {
     // 16 elements — maximum allowed
     let source = "functio f(iuncta<u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8> many) → vacuum {}";
     let result = parse_ok_la(source);
@@ -1106,7 +1106,7 @@ fn parses_iuncta_tuple_type_with_sixteen_elements() {
 }
 
 #[test]
-fn rejects_iuncta_with_seventeen_elements() {
+fn rejects_tuple_with_seventeen_elements() {
     parse_errors_include_issue(
         "incipit { sit iuncta<u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8> big ← vacua }",
         ParseErrorKind::TypeInvalid,
@@ -1115,7 +1115,7 @@ fn rejects_iuncta_with_seventeen_elements() {
 }
 
 #[test]
-fn parses_iuncta_with_single_element() {
+fn parses_tuple_with_single_element() {
     let result = parse_ok_la("functio f(iuncta<textus> single) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -1129,7 +1129,7 @@ fn parses_iuncta_with_single_element() {
 }
 
 #[test]
-fn parses_iuncta_with_nested_types() {
+fn parses_tuple_with_nested_types() {
     let result =
         parse_ok_la("functio f(iuncta<lista<textus>, iuncta<numerus, f32>> nested) → vacuum {}");
     let program = result.program.as_ref().expect("program");
@@ -1293,7 +1293,7 @@ fn parses_union_hole_param_type() {
 }
 
 #[test]
-fn parses_union_hole_lista_element() {
+fn parses_union_hole_list_element() {
     let result = parse_ok_la("functio f(lista<∪> values) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {

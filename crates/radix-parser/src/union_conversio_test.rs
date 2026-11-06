@@ -81,7 +81,7 @@ fn parse_la(source: &str) -> ParseResult {
 }
 
 #[test]
-fn standalone_conversio_marker_parses_in_latin_and_english_surfaces() {
+fn standalone_latin_conversion_marker_parses_in_latin_and_english_surfaces() {
     let result = parse_la("@ conversio\nfunctio f(Source err) → Dest { redde finge From(err) }");
     assert!(result.success(), "parse errors: {:?}", result.errors);
     let program = result.program.as_ref().expect("program");
@@ -109,7 +109,7 @@ fn standalone_conversio_marker_parses_in_latin_and_english_surfaces() {
 }
 
 #[test]
-fn conversio_marker_stacks_with_a_preceding_annotation() {
+fn conversion_marker_stacks_with_a_preceding_annotation() {
     let result = parse(lex(
         "@ kernel\n@ conversio\nfunctio f(Source err) → Dest { redde finge From(err) }",
     ));
@@ -134,7 +134,7 @@ fn union_arm_form_is_rejected() {
 }
 
 #[test]
-fn wrong_locale_conversio_spellings_are_parse018() {
+fn wrong_locale_conversion_spellings_are_parse018() {
     let english = parse_en("@ conversio functio f(Source err) → Dest { redde finge From(err) }");
     assert!(english.errors.iter().any(|error| {
         error

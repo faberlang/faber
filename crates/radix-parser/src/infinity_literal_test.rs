@@ -76,7 +76,7 @@ fn infinity_glyph_is_a_float_literal_in_the_primary_slot() {
 }
 
 #[test]
-fn nonnumerus_and_english_nan_claim_only_literal_slots() {
+fn non_number_and_english_nan_claim_only_literal_slots() {
     let latin = parse(lex("nonnumerus + 1.0"));
     assert!(latin.success(), "parse errors: {:?}", latin.errors);
     assert!(matches!(first_expr(&latin), ExprKind::Binary(_)));
