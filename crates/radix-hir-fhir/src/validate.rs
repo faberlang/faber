@@ -2094,18 +2094,25 @@ fn validate_authored_type_records(
 // Referential integrity validation
 // ---------------------------------------------------------------------------
 
-/// Collect the artifact's accepted definition identities, including carried providers.
+/// Collect the artifact's accepted definition identities, including carried providers
+/// and the declared identities of generated backward companions.
 ///
 /// HIR declarations, selected binding sites, library entries, and imported
 /// nominal exports supply membership. Provider definitions are added for nominal
 /// references in consumer signatures; provider node IDs are never added to the
-/// consumer's HIR registry. This set does not prove uniqueness or definition kind.
-/// Ordinary references pass if present here or if `is_builtin` accepts them;
-/// backward companions use a separate family check.
+/// consumer's HIR registry. Backward companions have no HIR item, but their lane
+/// metadata declares the identities that generated function references resolve to.
+/// This set does not prove uniqueness or definition kind. Ordinary references
+/// pass if present here or if `is_builtin` accepts them.
 fn collect_def_registry(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
     let mut registry =
         collect_def_registry_for_parts(&artifact.hir, &artifact.libraries, &artifact.resolver);
     collect_carried_provider_defs(&artifact.provider_units, &mut registry);
+    for entry in &artifact.radix_lanes {
+        if let Some(backward) = &entry.backward {
+            registry.insert(backward.companion_def_id);
+        }
+    }
     registry
 }
 
@@ -3392,10 +3399,10 @@ impl IntegrityChecks<'_> {
     }
 
     /// A backward companion identity is synthesized in the companion `DefId`
-    /// family and names a function the reverse-AD transform generates later,
-    /// so it is declared nowhere in the artifact: it must be in that family,
-    /// not in the definition registry. This checks the companion tag only, not
-    /// allocation, uniqueness, or exclusion of the invalid-definition sentinel.
+    /// family and names a function the reverse-AD transform generates later.
+    /// Its identity is carried by lane metadata rather than a HIR item; this
+    /// check enforces the reserved family. It does not check allocation,
+    /// uniqueness, or exclusion of the invalid-definition sentinel.
     fn check_companion_def(&self, def_id: radix_types::DefId) -> Result<(), HirArtifactError> {
         if def_id.is_companion() {
             return Ok(());
@@ -5797,9 +5804,10 @@ pub(crate) fn validate_referential_integrity(
     validate_generic_calls(&artifact.resolved_generic_calls, &checks)?;
 
     // Backward companions are generated later, so their reserved identity
-    // family, rather than an in-tree declaration, is the acceptance criterion.
-    // Selected parameter symbols, lane/companion compatibility, and duplicate
-    // primal rows are not checked by this loop.
+    // family, rather than an in-tree HIR declaration, is the acceptance
+    // criterion. Their declared lane metadata also makes the identity available
+    // to ordinary references. Selected parameter symbols, lane/companion
+    // compatibility, and duplicate primal rows are not checked by this loop.
     for entry in &artifact.radix_lanes {
         checks.check_def(entry.def_id)?;
         if let Some(backward) = &entry.backward {
