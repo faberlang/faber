@@ -65,6 +65,11 @@ pub struct EmitArgs {
     #[arg(long)]
     pub reflection: bool,
 
+    /// Optional NVVM kernel descriptor JSON sidecar (llvm-text only).
+    #[cfg(faber_nvvm_emit)]
+    #[arg(long = "cuda-descriptor", value_name = "FILE")]
+    pub cuda_descriptor: Option<PathBuf>,
+
     /// Optional artifact destination. `Some` requests a file instead of stdout, for both ordinary
     /// output and reflection JSON; `None` leaves the selected output on stdout.
     #[arg(short = 'o', long = "output")]
