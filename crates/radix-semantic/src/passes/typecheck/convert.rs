@@ -1764,15 +1764,8 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        // The primitive `octeti` carrier retains its historical raw-bits
-        // bridge. A `lista<b8>` source delegates bit elements to the ordinary
-        // list width-change checker below.
         if self.bits_width_of(elem).is_some() {
-            return matches!(
-                self.types.get(self.resolve_inferred_type(source_ty)),
-                Type::Primitive(Primitive::Octeti)
-            )
-            .then_some(target_resolved);
+            return self.check_bits_conversio(source_ty, target_resolved, params, span);
         }
         let Some(width) = octeti_lista_element_width_bytes(self.types.get(elem)) else {
             if matches!(
@@ -1835,6 +1828,9 @@ impl TypeChecker<'_> {
         else {
             return None;
         };
+        if self.bits_width_of(elem).is_some() {
+            return self.check_bits_conversio(source_ty, target_resolved, params, span);
+        }
         if !matches!(
             self.primitive_conversio_family(elem),
             PrimitiveConversioFamily::Numerus | PrimitiveConversioFamily::Fractus
