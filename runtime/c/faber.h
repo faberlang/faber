@@ -2158,6 +2158,17 @@ static inline int64_t faber_list_index(faber_i128 index, int64_t length) {
 FABER_LIST_FAMILY(i64, int64_t, 0)
 /* Optional signed integers retain the presence bit as part of each element. */
 FABER_LIST_FAMILY(opt_i64, faber_opt_i64, ((faber_opt_i64){0}))
+/* Optional cells are already optional values: get preserves the stored
+ * carrier and reports only whether the list index exists. */
+static inline bool faber_list_opt_i64_get(const faber_list_opt_i64 *list,
+                                          faber_i128 index,
+                                          faber_opt_i64 *out) {
+    if (index < 0 || index >= list->len) {
+        return false;
+    }
+    *out = list->items[index];
+    return true;
+}
 FABER_LIST_FAMILY(text, faber_text, faber_text_empty.s)
 FABER_LIST_FAMILY(bool, bool, false)
 FABER_LIST_FAMILY(f64, double, 0.0)
