@@ -10,6 +10,10 @@ related = ["functio", "argumentum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM013:wrong_number_of_arguments"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # functio — a call passes one argument per parameter

@@ -10,6 +10,13 @@ syntax = "@ cli <name>"
 related = ["imperium", "imperia", "optio", "operandus", "argumenta", "descriptio", "ubique", "versio", "alias"]
 locale = "en"
 no_expected = "prints-nothing"
+
+[case]
+args = ["greet", "Marcus"]
+
+[case.expect]
+check_only = true
+
 +++ faber
 @ command { name = "greet" }
 @ alias "g"

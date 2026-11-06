@@ -10,6 +10,10 @@ related = ["sparsa"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE040:wrong_locale_type"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

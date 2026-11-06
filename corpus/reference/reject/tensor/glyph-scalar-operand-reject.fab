@@ -10,6 +10,10 @@ related = ["tensor", "⊙", "⊘", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:glyph_scalar_operand"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

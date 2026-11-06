@@ -1,6 +1,9 @@
 +++ toml
 locale = "hi"
 
+[case]
+category = "locale"
+
 +++ text stdout
 नमस्ते, मित्र!
 

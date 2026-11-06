@@ -9,6 +9,10 @@ related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:own_argument_unmarked_parameter"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — own argument: unmarked parameter (own_argument_unmarked_parameter)

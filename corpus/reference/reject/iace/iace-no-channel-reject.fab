@@ -9,6 +9,10 @@ related = ["iace", "⇥", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:iace_requires_alternate_exit"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # iace — a throw needs an alternate exit
 #

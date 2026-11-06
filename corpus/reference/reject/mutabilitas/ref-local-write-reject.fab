@@ -9,6 +9,10 @@ related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM056:assign_through_ref"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — no write through a ref local

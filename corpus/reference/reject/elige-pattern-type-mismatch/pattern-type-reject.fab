@@ -10,6 +10,10 @@ related = ["elige", "casu", "ceterum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:pattern_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # elige pattern type mismatch — a case literal types against its scrutinee

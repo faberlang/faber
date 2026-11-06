@@ -6,6 +6,9 @@ category = "vector"
 summary = "vector elementwise arithmetic lowers for GPU text emit"
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 
 +++ faber

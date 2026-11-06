@@ -9,6 +9,10 @@ related = ["annotatio", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:annotatio_unknown_contract"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # annotation-sugar — an unknown braced annotation family is refused

@@ -8,6 +8,10 @@ canonical = false
 summary = "A class that implements an interface must match each method's signature."
 no_expected = "rejects"
 diagnostic = "SEM010:implet_method_signature_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `Quadratum` declares `area`

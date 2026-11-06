@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM057:copy_into_target_view"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R2: a view on the left, such as `base.slice(0, 1) ⇇ source`, is rejected for now; a sub-block write is a recorded future question.

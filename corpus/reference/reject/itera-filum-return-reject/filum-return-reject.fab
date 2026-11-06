@@ -8,6 +8,10 @@ canonical = false
 summary = "A `return` written inside a `thread` loop body is refused: lanes run independently, so it cannot end the function for the others."
 no_expected = "rejects"
 diagnostic = "SEM010:return_in_thread_body"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `return` from the enclosing

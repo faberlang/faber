@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const CASE: &str = "concept/reperta/methodi-reperta.fab";
-const CASE_ID: &str = "corpus/concept/reperta/methodi-reperta.fab";
 
 fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -19,41 +18,19 @@ fn repository() -> PathBuf {
         .expect("repository root")
 }
 
-/// Reuse the full suite's case, oracle and strict TypeScript recipe, but keep
-/// generated artifacts private to this test instead of the shared full suite.
+/// Stage the reference case alone, so the strict TypeScript lane (the harness default
+/// recipe) keeps its generated artifacts private to this test. The case has no ts known
+/// result: its own stdout section is the oracle.
 fn focused_suite(root: &Path) -> tempfile::TempDir {
-    let full = root.join("corpus-suites/full");
-    let original: toml::Table = toml::from_str(
-        &fs::read_to_string(full.join("corpus.toml")).expect("read full suite recipe"),
-    )
-    .expect("parse full suite recipe");
-    let mut config = toml::Table::new();
-    for name in ["version", "cases_dir", "domains", "expectations"] {
-        config.insert(name.to_owned(), original[name].clone());
-    }
-    let mut roots = toml::Table::new();
-    roots.insert(
-        "corpus".to_owned(),
-        toml::Value::String(root.join("corpus").display().to_string()),
-    );
-    config.insert("roots".to_owned(), toml::Value::Table(roots));
-    let mut recipe = original["targets"]["ts"].clone();
-    recipe["runtime"] = toml::Value::String(root.join("runtime/typescript").display().to_string());
-    let mut targets = toml::Table::new();
-    targets.insert("ts".to_owned(), recipe);
-    config.insert("targets".to_owned(), toml::Value::Table(targets));
-
     let temp = tempfile::tempdir().expect("temporary list-search suite");
+    let to = temp.path().join(CASE);
+    fs::create_dir_all(to.parent().expect("case parent")).expect("create focused case directory");
+    fs::copy(root.join("corpus").join("reference").join(CASE), &to).expect("copy reference case");
     fs::write(
         temp.path().join("corpus.toml"),
-        toml::to_string(&config).expect("serialize focused suite"),
+        "version = 1\ncases_dir = \".\"\n",
     )
-    .expect("write focused suite recipe");
-    let relative = Path::new("cases/language").join(CASE);
-    let from = full.join(&relative);
-    let to = temp.path().join(relative);
-    fs::create_dir_all(&to).expect("create focused case directory");
-    fs::copy(from.join("case.toml"), to.join("case.toml")).expect("copy full suite case manifest");
+    .expect("write focused suite");
     temp
 }
 
@@ -79,7 +56,7 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let suite = focused_suite(&root);
     let corpus = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["corpus", "--target", "ts", "--case", CASE_ID])
+            .args(["corpus", "--target", "ts", "--case", CASE])
             .arg(suite.path())
             .current_dir(&root),
     );
@@ -92,7 +69,7 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     assert_eq!(rows.len(), 2, "one case and one summary: {rows:?}");
     let row = &rows[0];
     assert_eq!(row["type"], "case", "{row}");
-    assert_eq!(row["case"], CASE_ID, "{row}");
+    assert_eq!(row["case"], CASE, "{row}");
     assert_eq!(row["target"], "ts", "{row}");
     assert_eq!(row["status"], "pass", "{row}");
     assert_eq!(row["phase"], "run", "{row}");
@@ -125,10 +102,10 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     )
     .expect("the corpus case carries a +++ stdout section")
     .into_bytes();
-    assert_eq!(runner.stdout, expected, "runner/full suite stdout");
+    assert_eq!(runner.stdout, expected, "runner/reference stdout");
     assert_eq!(ts.stdout, runner.stdout, "TS/runner stdout parity");
     eprintln!(
-        "{CASE_ID}: runner and strict TS/Node match all {} stdout bytes",
+        "{CASE}: runner and strict TS/Node match all {} stdout bytes",
         expected.len()
     );
 }

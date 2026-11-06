@@ -1,6 +1,9 @@
 +++ toml
 locale = "ar"
 
+[case]
+category = "locale"
+
 +++ text stdout
 مرحبا, صديق!
 

@@ -10,6 +10,10 @@ diagnostic = "SEM008:tabula_arity"
 summary = "A map type takes two type parameters: key and value."
 syntax = "map<int> — rejected"
 related = ["tabula", "map"]
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Rejects a map declaration with only one type parameter.
 # A map type must specify both its key type and its value type.

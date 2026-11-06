@@ -9,6 +9,10 @@ related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:ad_route_reserved"
+
+[case.expect]
+check_only = true
+
 +++ faber
 @ call 'runtime:echo'
 fn a() → int {

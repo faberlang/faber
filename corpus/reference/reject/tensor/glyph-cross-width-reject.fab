@@ -10,6 +10,10 @@ related = ["tensor", "×", "glyph-cross"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:glyph_cross_width_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

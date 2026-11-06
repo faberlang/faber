@@ -10,6 +10,10 @@ related = ["varia", "si", "←"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM058:possibly_uninitialized"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # varia — A deferred mut binding must be assigned on every path before a read.

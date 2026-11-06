@@ -8,6 +8,10 @@ canonical = false
 summary = "`return thread` ends one lane of a `thread` loop; written anywhere else it is refused."
 no_expected = "rejects"
 diagnostic = "SEM010:return_thread_outside_lane"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `return thread` (la `redde
