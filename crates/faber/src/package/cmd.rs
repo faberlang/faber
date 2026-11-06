@@ -298,7 +298,12 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         }
         None
     };
-    let is_package = use_package_compiler_for_build(target, &raw_input_path, command.package);
+    let is_package = use_package_compiler_for_build_with_locale(
+        target,
+        &raw_input_path,
+        command.package,
+        command.locale.as_deref(),
+    );
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -1079,6 +1084,15 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// input. The argument wrapper additionally excludes empty input and stdin. This predicate emits
 /// no diagnostics, creates no files, and does not compile the source.
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
+    use_package_compiler_with_locale(target, path, force_package, None)
+}
+
+pub fn use_package_compiler_with_locale(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+    locale: Option<&str>,
+) -> bool {
     if force_package {
         return true;
     }
@@ -1108,7 +1122,9 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         // route. The `c` target keeps its single-file emit route and its
         // named import refusal here; only `faber build` widens the rule
         // (`use_package_compiler_for_build`).
-        if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
+        if target == Target::MirClif
+            && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
+        {
             return true;
         }
     }
@@ -1135,12 +1151,21 @@ pub fn use_package_compiler_for_build(
     path: &std::path::Path,
     force_package: bool,
 ) -> bool {
-    if use_package_compiler(target, path, force_package) {
+    use_package_compiler_for_build_with_locale(target, path, force_package, None)
+}
+
+pub fn use_package_compiler_for_build_with_locale(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+    locale: Option<&str>,
+) -> bool {
+    if use_package_compiler_with_locale(target, path, force_package, locale) {
         return true;
     }
     target == Target::HirC
         && path.extension().is_some_and(|ext| ext == "fab")
-        && super::manifestless_file_declares_non_kernel_import(path)
+        && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
 }
 
 /// CLI-argument variant of [`use_package_compiler`].

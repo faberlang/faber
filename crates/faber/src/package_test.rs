@@ -11307,11 +11307,6 @@ kind = "bin"
     assert!(!object.bytes.is_empty(), "expected emitted object bytes");
 }
 
-/// A manifestless `.fab` file that imports a sibling module is package-shaped
-/// for `clif`: the single-file object carries no linked sibling code, so the
-/// imported call declines as CODEGEN001 `external definition call`, while the
-/// package-MIR emitter links the import graph and emits a runnable object.
-/// Files without such imports keep the single-file route.
 #[cfg(feature = "mir-clif")]
 #[test]
 fn clif_file_mode_links_import_declaring_fab_through_the_package_lane() {
@@ -11331,13 +11326,36 @@ main {
         "@ public\nfn saluta(string nomen) → string {\n    return \"Salve, §!\"(nomen)\n}\n\nmain {}\n",
     )
     .expect("sibling");
+    fs::write(
+        dir.join("latin.fab"),
+        r#"+++
+locale = "la"
++++
+importa ex "./auxilium" auxilium
+"#,
+    )
+    .expect("latin entry");
     fs::write(dir.join("plain.fab"), "main {\n    print 1 + 1\n}\n").expect("plain");
 
     let entry = dir.join("main.fab");
+    let latin = dir.join("latin.fab");
     let plain = dir.join("plain.fab");
-    assert!(manifestless_file_declares_non_kernel_import(&entry));
-    assert!(!manifestless_file_declares_non_kernel_import(&plain));
+    fs::write(
+        dir.join("kernel.fab"),
+        "import from \"faber:kernel\" kernel\nmain {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("norma.fab"),
+        "import from \"norma:foo\" foo\nmain {}\n",
+    )
+    .unwrap();
+    let kernel = dir.join("kernel.fab");
+    let norma = dir.join("norma.fab");
+    assert!(!manifestless_file_declares_non_kernel_import(&kernel));
+    assert!(!manifestless_file_declares_non_kernel_import(&norma));
     assert!(use_package_compiler(Target::MirClif, &entry, false));
+    assert!(use_package_compiler(Target::MirClif, &latin, false));
     assert!(!use_package_compiler(Target::MirClif, &plain, false));
 
     // The single-file route still declines the imported call by name: the

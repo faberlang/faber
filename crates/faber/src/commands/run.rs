@@ -246,7 +246,7 @@ pub(super) fn cmd_run(args: RunArgs) {
                     args.device_mode.to_compiler(),
                 )
                 .ok(),
-                package_prep_reason(&input_path).is_some(),
+                package_prep_reason(&input_path, args.locale.as_deref()).is_some(),
                 &args.args,
                 diagnostic_mode,
             );
@@ -451,7 +451,7 @@ fn default_engine_route(
             selection,
             shape: cpu_device_shape(args, workers),
             before_interpreter: &counters,
-            package_prep: package_prep_reason(input_path),
+            package_prep: package_prep_reason(input_path, args.locale.as_deref()),
             rendering: &rendering,
             stats: stats_requested,
             #[cfg(feature = "device-runtime")]
@@ -799,7 +799,7 @@ fn interpret_path(
         return;
     }
 
-    if is_package_interpret_input(path) {
+    if is_package_interpret_input_with_locale(path, locale) {
         let (config, diagnostics_locale_pack) =
             match script_package_config(path, locale, diagnostics_locale, device_mode, safe) {
                 Ok(config) => config,
@@ -1132,11 +1132,16 @@ fn input_declares_cli_entry(input_path: &Path) -> bool {
 /// needs either is prepared by the package route instead, which does both. The reason names what
 /// the interpreter would have been left to do, for builds that cannot prepare that way.
 #[cfg(feature = "mir-clif")]
-fn package_prep_reason(input_path: &Path) -> Option<faber_cli::engine_route::HostFallback> {
+fn package_prep_reason(
+    input_path: &Path,
+    cli_locale: Option<&str>,
+) -> Option<faber_cli::engine_route::HostFallback> {
     use faber_cli::engine_route::HostFallback;
     if input_declares_cli_entry(input_path) {
         Some(HostFallback::CliEntry)
-    } else if package::manifestless_file_declares_non_kernel_import(input_path) {
+    } else if package::manifestless_file_declares_non_kernel_import_with_locale(
+        input_path, cli_locale,
+    ) {
         Some(HostFallback::FileImports)
     } else {
         None
@@ -1152,8 +1157,12 @@ fn package_prep_reason(input_path: &Path) -> Option<faber_cli::engine_route::Hos
 /// `script::run_with_session` even when this is false. This does not certify a valid program or
 /// classify archives; `interpret_path` handles archives first.
 pub(super) fn is_package_interpret_input(path: &Path) -> bool {
+    is_package_interpret_input_with_locale(path, None)
+}
+
+fn is_package_interpret_input_with_locale(path: &Path, cli_locale: Option<&str>) -> bool {
     package::is_manifest_backed_or_directory_package_input(path)
-        || package::manifestless_file_declares_non_kernel_import(path)
+        || package::manifestless_file_declares_non_kernel_import_with_locale(path, cli_locale)
 }
 
 /// Whether `path` is an existing file with exactly the UTF-8 extension `fab`.
