@@ -6,8 +6,10 @@ use super::{
 };
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,6 +39,65 @@ fn case(args: &[&str]) -> Case {
         },
         timeout: Duration::from_secs(1),
     }
+}
+
+#[cfg(unix)]
+fn expected_exit_case(exit: i32, exit_nonzero: bool) -> Case {
+    let mut case = case(&[]);
+    case.expect = Some(Expected {
+        exit,
+        exit_nonzero,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    case
+}
+
+#[cfg(unix)]
+fn output_with_raw_status(raw_status: i32) -> Output {
+    Output {
+        status: ExitStatus::from_raw(raw_status),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_nonzero_exit_rule_accepts_a_nonzero_code() {
+    let case = expected_exit_case(0, true);
+
+    assert_eq!(
+        judge_pass(&case, None, None, &output_with_raw_status(7 << 8)),
+        ("pass", None)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_exact_exit_mismatch_renders_signal_number() {
+    let case = expected_exit_case(4, false);
+
+    let (status, reason) = judge_pass(&case, None, None, &output_with_raw_status(11));
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("exit mismatch: expected exit code 4, got signal 11")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
+    let case = expected_exit_case(0, false);
+
+    assert_eq!(
+        judge_pass(&case, None, None, &output_with_raw_status(0)),
+        ("pass", None)
+    );
 }
 
 #[test]
