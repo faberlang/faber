@@ -1003,3 +1003,112 @@ fn a_suite_target_table_overrides_the_harness_default_whole() {
         "no default file merged over the table"
     );
 }
+
+const SMOKE_MANIFEST: &str = "[package]\nname = \"smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+                              [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
+                              [build]\ntarget = \"rust\"\nkind = \"bin\"\n";
+
+fn write_package(dir: &Path) {
+    fs::create_dir_all(dir.join("src")).expect("package dirs");
+    fs::write(dir.join("faber.toml"), SMOKE_MANIFEST).expect("manifest");
+    fs::write(dir.join("src").join("main.fab"), "incipit {\n}\n").expect("entry");
+}
+
+#[test]
+fn known_results_pin_targets_the_case_header_leaves_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("reference");
+    fs::create_dir_all(&suite).expect("suite dir");
+    fs::write(
+        suite.join("a.fab"),
+        "+++ toml\n[case.targets.go]\noutcome = \"pass\"\n\n+++ faber\nincipit {\n}\n",
+    )
+    .expect("case");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n",
+    )
+    .expect("suite");
+    let pin = r#"{"outcome": "known-fail", "phase": "emit", "diagnostic_contains": "gap"}"#;
+    fs::write(
+        dir.path().join("known-results.json"),
+        format!(r#"{{"reference/a.fab": {{"targets": {{"go": {pin}, "ts": {pin}}}}}}}"#),
+    )
+    .expect("known results");
+    let outcome = |target: &str| {
+        let loaded = super::load_suite(&suite, target)
+            .map_err(|error| error.message)
+            .expect("loads");
+        loaded.cases[0].target.outcome
+    };
+    // The file's own go pin wins; ts takes the known result; rust has neither.
+    assert!(matches!(outcome("go"), Outcome::Pass));
+    assert!(matches!(outcome("ts"), Outcome::KnownFail));
+    assert!(matches!(outcome("rust"), Outcome::Pass));
+    // A key that names no case input is stale and fails the load.
+    fs::write(
+        dir.path().join("known-results.json"),
+        format!(r#"{{"reference/gone.fab": {{"targets": {{"ts": {pin}}}}}}}"#),
+    )
+    .expect("stale known results");
+    let error = super::load_suite(&suite, "ts")
+        .map(|_| ())
+        .expect_err("stale key refused")
+        .message;
+    assert!(error.contains("reference/gone.fab"), "{error}");
+}
+
+#[test]
+fn a_listed_case_replaces_discovery() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("simulations");
+    write_package(&suite.join("flood"));
+    write_package(&suite.join("flood").join("smoke"));
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\ncases = [\"flood/smoke\"]\n",
+    )
+    .expect("suite");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("loads");
+    let ids: Vec<&str> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(ids, ["flood/smoke"]);
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\ncases = [\"flood/missing\"]\n",
+    )
+    .expect("suite");
+    assert!(super::load_suite(&suite, "runner").is_err());
+}
+
+#[test]
+fn a_header_category_counts_only_where_the_suite_declares_domains() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("reference");
+    fs::create_dir_all(&suite).expect("suite dir");
+    fs::write(
+        suite.join("add.fab"),
+        "+++ toml\ncategory = \"arithmetic\"\n\n+++ faber\nincipit {\n}\n",
+    )
+    .expect("case");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
+    )
+    .expect("suite");
+    let plain = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("frontmatter is ignored without domains");
+    assert_eq!(plain.cases[0].category, None);
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n\n[domains]\nnumerics = [\"arithmetic\"]\n",
+    )
+    .expect("suite");
+    let tagged = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("frontmatter category is the case category");
+    assert_eq!(tagged.cases[0].category.as_deref(), Some("arithmetic"));
+    assert_eq!(tagged.cases[0].domain.as_deref(), Some("numerics"));
+}
