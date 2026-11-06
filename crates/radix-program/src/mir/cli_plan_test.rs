@@ -200,9 +200,9 @@ fn run() args args {
     assert_eq!(lines, vec!["-x".to_owned()]);
 }
 
-// ── octeti/bytes CLI values ────────────────────────────────
+// ── byte CLI values ────────────────────────────────
 //
-// A `list<b8>` (`lista<b8>` in Latin) option or rest operand arrives
+// A `list<b8>` (the Latin spelling is `lista<b8>`) option or rest operand arrives
 // on the package-MIR runner as the argument's UTF-8 byte list, not as text:
 // the option field is `lista<b8>` and the rest field is a row list of those.
 // The Rust emitter side of the same need is pinned in

@@ -393,7 +393,7 @@ fn remap_shape_expr_text_symbols(
     }
 }
 
-/// Filum declaration facts carry the lane, term, and coordinate binder names
+/// Reduction declaration facts carry the lane, term, and coordinate binder names
 /// plus the captured term body — real MIR whose own statements, and any
 /// intrinsic nested in them, hold lowering-interner symbols. Optional unnamed binders remain
 /// absent; local slot IDs and capture layout are not translated here.

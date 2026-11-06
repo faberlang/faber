@@ -172,7 +172,7 @@ pub(super) enum MissingOperandPolicy {
 /// Consume positional tokens in declaration order and produce destination-owned record fields.
 ///
 /// Callers must first check default compatibility and ensure any rest/list operand is final. Such
-/// an operand consumes all remaining tokens, including none; a single `octeti` consumes one token
+/// an operand consumes all remaining tokens, including none; a single byte operand consumes one token
 /// as bytes. Rest/list consumption bypasses defaults and the missing-value policy even on empty
 /// input. Scalars prefer argv, then a declared default, then the selected missing-value policy.
 ///
@@ -249,7 +249,7 @@ pub(super) fn cli_operand_consumes_many(operand: &CliOperand) -> bool {
 /// Typed stand-in for an operand whose argv value only exists at run time.
 ///
 /// A text-shaped scalar takes the `__fmir_runtime_arg__` sentinel; numeric and boolean scalars use
-/// zero and false. Rest/list/`octeti` operands use an empty array of their record type. The
+/// zero and false. Rest/list/byte operands use an empty array of their record type. The
 /// sentinel has no special execution semantics here: check planning must not be confused with a
 /// parsed run. Extends the unit's type table/interner. All current CLI types return `Some`; empty
 /// arrays still carry their semantic type, including the nested-list type for rest bytes.
@@ -341,7 +341,7 @@ pub(super) fn cli_operand_value(
 
 /// Encode a byte operand as the argument's raw UTF-8 bytes, without text-literal escaping.
 ///
-/// The array uses the unit's `lista<b8>` semantic type. Unsigned integer constants carry each byte
+/// The array uses the unit's list-of-bytes semantic type. Unsigned integer constants carry each byte
 /// pattern; the aggregate type supplies the element interpretation. Empty text yields an empty
 /// list.
 fn cli_octeti_operand_value(unit: &mut AnalyzedProgramNode, value: &str) -> MirRuntimeRecordValue {
@@ -808,8 +808,8 @@ pub(super) fn is_package_mir_supported_operand(operand: &CliOperand, is_final: b
 /// inspect the operand's rest bit: a scalar default on a rest declaration can pass here, but list
 /// consumption never uses it. Positional-layout validation is a separate check.
 pub(super) fn is_package_mir_supported_operand_default(operand: &CliOperand) -> bool {
-    // `is_package_mir_scalar_default` already rejects `octeti` and the list
-    // types, so no separate list/octeti exclusion is needed here.
+    // `is_package_mir_scalar_default` already rejects byte operands and the list
+    // types, so no separate list/byte exclusion is needed here.
     operand
         .default
         .as_ref()
@@ -876,7 +876,7 @@ pub(super) fn is_package_mir_scalar_option(option: &CliOption) -> bool {
 
 /// Allocate the semantic field type for a CLI value in the supplied analysis arena.
 ///
-/// Unknown is text; scalar rest operands become arrays. Bytes are `lista<b8>`, with one more array
+/// Unknown is text; scalar rest operands become arrays. Bytes are represented as a byte list, with one more array
 /// layer for rest bytes. Explicit text/integer lists already are arrays, so `rest` adds no further
 /// layer for those kinds. This returns the non-nullable value type; option wrapping is the caller's
 /// responsibility. The type table may grow; no interner, layout, or diagnostic is involved.
