@@ -10,6 +10,10 @@ summary = "Rejected route: a failable narrowing outside main needs a ⊥ default
 syntax = "<int> ↦ <narrower integer> inside a plain fn — rejected without ⊥ / do-catch / ⇥ E"
 related = ["↦", "⊥", "⇥", "do", "catch"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # failable conversio with no handler — a helper must handle its own failure

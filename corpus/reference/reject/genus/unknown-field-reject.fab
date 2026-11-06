@@ -10,6 +10,10 @@ related = ["genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:unknown_field"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # genus — a construction literal names a field the genus does not declare

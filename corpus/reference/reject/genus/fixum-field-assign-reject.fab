@@ -10,6 +10,10 @@ summary = "A let genus field is set only in a construction literal."
 syntax = "p.x ← 5"
 related = ["genus", "mutabilitas"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 class Punctum {
     let int x

@@ -9,6 +9,10 @@ syntax = "let ti8[n] s ← a + a — traps when the sum is outside the declared 
 related = ["tensor", "store-rule-midexpr", "lift-arith"]
 locale = "en"
 no_expected = "traps-by-design"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # store rule — Q-X3 (operator ruling 2026-10-15, need): the store half.

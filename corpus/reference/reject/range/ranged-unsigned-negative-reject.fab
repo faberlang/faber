@@ -10,6 +10,10 @@ related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:ranged_policy_unsigned_negative_bound"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ‥ — an unsigned width has no negative values

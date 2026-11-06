@@ -10,6 +10,10 @@ related = ["≢", "≡"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:neq_glyph_retired"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ≢ — The glyph ≠ is retired; ≢ is the one negation of ≡.

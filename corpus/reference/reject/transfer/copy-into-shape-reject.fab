@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM010:incompatible_tensor_index"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R1: both sides have the same shape; a static shape mismatch is a compile error. Extents known only at run time are a recoverable runtime error value instead.

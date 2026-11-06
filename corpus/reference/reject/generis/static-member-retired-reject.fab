@@ -9,6 +9,10 @@ related = ["fixum", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE010:static_member_retired"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # generis — the static member word is retired

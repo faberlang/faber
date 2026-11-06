@@ -10,6 +10,9 @@ related = ["numerus", "d64"]
 locale = "en"
 diagnostics = ["SEM008:removed_decimal_width_d32"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

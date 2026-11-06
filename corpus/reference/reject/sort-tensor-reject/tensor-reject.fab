@@ -8,6 +8,10 @@ canonical = false
 summary = "A tensor cannot be the source of a sort expression."
 no_expected = "rejects"
 diagnostic = "SEM010:sort_tensor_unsupported"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: a tensor source is refused.

@@ -10,6 +10,10 @@ diagnostic = "SEM010:map_index_type_mismatch"
 summary = "A map read is indexed by the declared key type, not by an integer."
 syntax = "m[1] on map<string, int> — rejected"
 related = ["tabula", "index"]
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Map index-type rejection
 # Map reads require an index matching the map's declared key type.

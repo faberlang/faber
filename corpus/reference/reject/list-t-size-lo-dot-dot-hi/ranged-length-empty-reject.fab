@@ -10,6 +10,10 @@ related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:ranged_list_length_out_of_range"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # list<T, size lo ‥ hi> — empty has length zero

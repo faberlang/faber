@@ -11,6 +11,10 @@ locale = "en"
 canonical = false
 no_expected = "rejects"
 diagnostic = "PARSE030:format_spec_not_literal"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ¶ — the format spec is a literal, never a computed value

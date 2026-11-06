@@ -10,6 +10,10 @@ related = ["vocatio", "call_expr"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM012:callee_not_callable"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # vocatio — calling a non-callable value is refused

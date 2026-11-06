@@ -10,6 +10,10 @@ related = ["≡", "≅", "textus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:numeric_value_equality_operands_required"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ≈ — tolerance equality wants numbers, not text

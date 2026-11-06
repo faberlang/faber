@@ -6,6 +6,9 @@ locale = "en"
 grammar = ["fab_file"]
 no_expected = "declaration-only"
 
+[case.expect]
+check_only = true
+
 +++ faber
 # Text helpers shared by the quote service.
 #

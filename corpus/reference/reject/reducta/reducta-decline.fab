@@ -9,6 +9,9 @@ related = ["reducta", "filum", "nucleum", "tensor", "vel"]
 locale = "la"
 diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_filum_requires_body", "SEM010:reducta_identity_not_applicable"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 functio filum_outside_kernel(tensor<f32, [32]> values) → f32 {

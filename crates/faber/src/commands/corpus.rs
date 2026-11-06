@@ -135,6 +135,9 @@ struct SuiteManifest {
     cases: Vec<PathBuf>,
     /// Shared known-results file, relative to the suite root (see `KnownResults`).
     known_results: Option<PathBuf>,
+    /// Expectation group of the suite's self-describing cases whose header names none, so the
+    /// suite's `[expectations.<group>]` rows apply to them.
+    group: Option<String>,
     /// True when the `rust` and `canonical` lanes must run against the runtime
     /// embedded in this binary rather than a path the suite configures; the
     /// suite then must not set those targets' `runtime` at all.
@@ -1269,6 +1272,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
             .map(|path| KnownResults::load(&root.join(path)))
             .transpose()?,
         frontmatter_categories: !suite.domains.is_empty(),
+        group: suite.group.clone(),
     };
     let mut cases = case_paths
         .iter()
@@ -1609,17 +1613,21 @@ fn package_case_spec(package: &Path, cases_root: &Path) -> Result<CaseSpec, Suit
 }
 
 /// What a suite lays over its self-describing cases (single files and packages) before a pin is
-/// chosen: its shared known results, and the input header's own `category` when the suite declares
-/// `[domains]`. A `case.toml` case carries its own pins and category and is not touched.
+/// chosen: its default expectation group, its shared known results, and the input header's own
+/// `category` when the suite declares `[domains]`. A `case.toml` case carries its own pins and category and is not touched.
 struct CaseOverlay {
     known: Option<KnownResults>,
     frontmatter_categories: bool,
+    group: Option<String>,
 }
 
 impl CaseOverlay {
     /// Fill `spec` from the overlay. A known pin applies only to a target the case's header does
     /// not pin itself (`[case.targets.<name>]` wins).
     fn apply(&self, spec: &mut CaseSpec) -> Result<(), String> {
+        if spec.group.is_none() {
+            spec.group.clone_from(&self.group);
+        }
         if self.frontmatter_categories && spec.category.is_none() {
             spec.category = spec.frontmatter_category.take();
         }

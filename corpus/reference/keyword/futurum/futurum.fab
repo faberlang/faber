@@ -11,6 +11,9 @@ aliases = ["todo", "pending"]
 related = ["proba", "omitte"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

@@ -10,6 +10,10 @@ related = ["lista", "spread"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:array_spread_requires_lista"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # A spread source must be a list.
 # `[spread 1]` is refused because an integer is not a list.

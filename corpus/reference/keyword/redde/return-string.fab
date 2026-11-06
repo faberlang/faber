@@ -10,6 +10,10 @@ aliases = ["return"]
 related = ["textus", "functio"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # redde — Function returning a string literal via redde "textus".

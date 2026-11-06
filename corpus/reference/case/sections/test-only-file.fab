@@ -6,6 +6,9 @@ locale = "en"
 grammar = ["fab_file"]
 diagnostics = ["PKG001:test_only_source"]
 
+[case.expect]
+check_only = true
+
 +++ faber test
 # A test-only file: its only Faber section is the tests, so there is no
 # program to build, run, or import. `faber test` runs it; `faber run`,

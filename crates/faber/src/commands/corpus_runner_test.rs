@@ -1045,6 +1045,16 @@ fn known_results_pin_targets_the_case_header_leaves_open() {
     assert!(matches!(outcome("go"), Outcome::Pass));
     assert!(matches!(outcome("ts"), Outcome::KnownFail));
     assert!(matches!(outcome("rust"), Outcome::Pass));
+    // The suite's default group supplies a target neither the file nor the known results pin.
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n\
+         group = \"language\"\n\n[expectations.language.gpu]\noutcome = \"not-applicable\"\n\
+         reason = \"not a device workload\"\n",
+    )
+    .expect("suite with a group");
+    assert!(matches!(outcome("gpu"), Outcome::NotApplicable));
+    assert!(matches!(outcome("ts"), Outcome::KnownFail));
     // A key that names no case input is stale and fails the load.
     fs::write(
         dir.path().join("known-results.json"),

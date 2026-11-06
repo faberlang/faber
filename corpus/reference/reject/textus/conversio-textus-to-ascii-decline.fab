@@ -9,6 +9,9 @@ related = ["↦", "textus", "ascii"]
 locale = "en"
 diagnostics = ["SEM016:unsupported_conversio"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

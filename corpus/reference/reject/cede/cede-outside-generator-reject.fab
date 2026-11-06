@@ -9,6 +9,10 @@ related = ["cede", "cursor", "fiunt", "fient"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:cede_requires_generator"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # cede — yielding outside a generator body is a check error

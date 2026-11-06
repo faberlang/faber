@@ -10,6 +10,10 @@ related = ["⇜"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:sink_into_item_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Rule 3: the item must be exactly the type parameter in Sink<T>; ⇜ never
 # inserts an implicit conversion.

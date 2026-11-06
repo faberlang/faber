@@ -10,6 +10,9 @@ syntax = "functio <name>(...) optiones <ident> → <type>"
 related = ["argumenta", "ad"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

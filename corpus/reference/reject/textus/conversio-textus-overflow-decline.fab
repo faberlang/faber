@@ -10,6 +10,9 @@ related = ["↦", "textus"]
 locale = "en"
 diagnostics = ["SEM011:textus_literal_too_long"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================
