@@ -1,6 +1,9 @@
 +++ toml
 locale = "zh-Hant"
 
+[case]
+category = "locale"
+
 +++ text stdout
 歡迎光臨,朋友!
 

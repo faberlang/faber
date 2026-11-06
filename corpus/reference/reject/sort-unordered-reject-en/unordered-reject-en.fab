@@ -8,6 +8,10 @@ canonical = false
 summary = "A source with no natural order needs a body that returns a key."
 no_expected = "rejects"
 diagnostic = "SEM010:sort_source_unordered"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: Person has no natural order

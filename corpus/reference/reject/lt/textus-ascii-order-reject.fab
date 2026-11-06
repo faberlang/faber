@@ -10,6 +10,10 @@ related = ["comparatio", "littera", "textus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:numeric_operands_required"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # textus-ascii-order-reject — mixed carrier ordering is refused

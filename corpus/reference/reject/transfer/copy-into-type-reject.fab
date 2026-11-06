@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM010:copy_into_type_mismatch"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R1: both sides have the same element type; an `f32` source cannot be copied into an `f64` target without an explicit conversion first.

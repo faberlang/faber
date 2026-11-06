@@ -7,6 +7,9 @@ canonical = false
 summary = "A target-native import's none bridges into a nullable scalar cell as it is, with no boundary coercion."
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "import_target", "named_import", "incipit_stmt", "block_stmt", "fixum_decl", "type_annotation", "concrete_type", "intersection_type", "owned_type", "base_type", "qualified_type", "nota_stmt", "member_suffix", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
 
+[case]
+args = ["bbb"]
+
 +++ text stdout
 none
 

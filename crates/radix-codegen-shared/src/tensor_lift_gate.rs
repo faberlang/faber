@@ -7,9 +7,9 @@
 //!
 //! Scalar operator syntax on a shaped carrier can otherwise silently emit the wrong computation.
 //! Same-element tensor `+ -` and Hadamard products are retained; other tensor lifts and register
-//! forms follow the classifiers below. Rust and Python are emitter-owned for local shaped and
-//! register admission; Rust also owns list-lift emission. TypeScript is emitter-owned for shaped
-//! admission. Faber re-emission bypasses all checks.
+//! forms follow the classifiers below. Rust, Python, TypeScript and Go are emitter-owned for local
+//! shaped and register admission; Rust also owns list-lift emission. Faber re-emission bypasses
+//! all checks.
 //!
 //! List-lift admission (except on Rust) and then list-window admission run before this module's
 //! shaped-expression walk, so their errors take precedence. Success is not full target validation
@@ -42,7 +42,7 @@ pub const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
 fn emitter_owns_shaped_lift_policy(target: Target) -> bool {
     matches!(
         target,
-        Target::HirRust | Target::HirPython | Target::HirTypeScript
+        Target::HirRust | Target::HirPython | Target::HirTypeScript | Target::HirGo
     )
 }
 
@@ -110,21 +110,12 @@ pub fn reject_tensor_lift(
                 .filter(|_| !emitter_owns_shaped_lift_policy(self.target))
                 .map(|(family, label)| (family, label, Operands::Scalar))
                 .or_else(|| {
-                    // Rust and Python classify and refuse their own register forms in
-                    // their emitters, so the shared register check does not decide for them.
+                    // Rust, Python, TypeScript and Go classify and refuse their own register forms
+                    // in their emitters, so the shared register check does not decide for them.
                     if emitter_owns_shaped_lift_policy(self.target) {
                         return None;
                     }
                     register_form(self.types, self.interner, expr)
-                })
-                // The Go carrier spells the tensor elementwise rows (the
-                // `rt.Addita` family, the `Crea` broadcast, `Negata`), whole
-                // tensor equality (`Aequa`), and the vector register rows for
-                // pair, scalar and unary arithmetic; the rest of the register
-                // surface (comparisons, logic, select, extrema) and every
-                // matrix form stay gated.
-                .filter(|(family, label, _)| {
-                    !matches!(self.target, Target::HirGo) || !go_lift_supported(family, label)
                 });
             if self.found.is_none() {
                 walk_expr(self, expr);
@@ -197,37 +188,6 @@ pub fn reject_tensor_lift(
     }
 }
 
-/// Whether the Go emitter spells the classified lift: the tensor elementwise
-/// arithmetic rows, whole-tensor equality, and the vector register rows for
-/// pair, scalar and unary arithmetic. Every other family and label stays
-/// gated (the register comparisons, logic, select and extrema; every matrix
-/// form).
-fn go_lift_supported(family: &Family, label: &str) -> bool {
-    match family {
-        Family::Tensor | Family::TensorEquality => {
-            matches!(
-                label,
-                "+" | "-"
-                    | "*"
-                    | "/"
-                    | "÷"
-                    | "%"
-                    | "≡"
-                    | "≢"
-                    | "<"
-                    | ">"
-                    | "≤"
-                    | "≥"
-                    | "≅"
-                    | "≇"
-                    | "⤒ ⤓"
-            )
-        }
-        Family::Vector => matches!(label, "+" | "-" | "*" | "/" | "÷" | "%" | "⤒ ⤓"),
-        Family::Matrix => false,
-    }
-}
-
 /// Follow aliases only; valid IDs and an acyclic alias chain are required.
 fn peel_aliases(types: &TypeTable, mut ty: TypeId) -> TypeId {
     while let Type::Alias(_, inner) = types.get(ty) {
@@ -235,6 +195,10 @@ fn peel_aliases(types: &TypeTable, mut ty: TypeId) -> TypeId {
     }
     ty
 }
+
+#[cfg(test)]
+#[path = "tensor_lift_gate_test.rs"]
+mod tests;
 
 /// Follow aliases and at most one access-marker reference through `TypeTable`'s shared rule.
 fn peeled(types: &TypeTable, ty: TypeId) -> TypeId {

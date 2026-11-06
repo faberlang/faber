@@ -1465,6 +1465,7 @@ fn package_import_identities_for_file(
         module_segments: file.module_segments.clone(),
         imports,
         device_interfaces,
+        method_targets: std::collections::HashMap::new(),
     }
 }
 

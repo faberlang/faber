@@ -74,23 +74,25 @@ main {
 
 ### Loops and reductions
 
-Ranges pick their direction from their bounds, a comma walks a Cartesian
-product or lists in lockstep, and a reduction is an expression with an optional
-body.
+Range bounds pick their direction. Nested `for range` clauses compose by comma:
+each comma opens the next loop inward, outermost first. `and` joins sources in
+a single lockstep `from` clause (`for from a and b let x and y`); commas never
+join sources. `at [...]` coordinates follow clause order, outer first. A
+reduction is an expression with an optional body.
 
 ```fab
 main {
     for range 10‥0 step 4 let i {
         print i
     }
-    for range 1…2, 1…3 let row, col {
+    for range 1…2, range 1…3 let row, col {
         print row * col
     }
 
     let list<int> price ← [4, 9, 2]
     let list<int> count ← [3, 1, 5]
     mut int bill ← 0
-    for from price, count let p, n {
+    for from price and count let p and n {
         bill ← bill + p * n
     }
     print bill
@@ -389,7 +391,7 @@ Cranelift declines the program. The choice is made before anything runs, so a
 program is never run twice.
 
 <!-- target-maturity:begin -->
-How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in `corpus-suites/full` (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
+How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in the corpus suites (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
 
 | Target | `-t` | Output | Evidence | Source |
 | --- | --- | --- | --- | --- |
@@ -478,7 +480,7 @@ This repository is the open-source core of Faber:
 - **The grammar** (`grammar/`) and **the locale packs** (`locale/`).
 - **The corpus** (`corpus/`): about 1,200 small programs, each with its
   expected output or the refusal it must produce, that document and test the
-  language, and the suites that run them (`corpus-suites/`).
+  language, and the suites that run them (each `corpus/<suite>/corpus.toml`).
 - **The simulations** (`corpus/simulations/`): four complete programs (fusion
   containment, drone missions, a decimal swarm and an H.264 encoder), each with
   a README, a small smoke and its provenance. Device routes and the native Rust
@@ -545,7 +547,7 @@ cargo build --release -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
 target/release/faber format program.fab
-target/release/faber corpus corpus-suites/public --target runner
+target/release/faber corpus corpus/reference --target runner
 ```
 
 ## Status

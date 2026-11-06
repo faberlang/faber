@@ -333,6 +333,10 @@ impl FunctionLower<'_, '_> {
         rep: Rep,
     ) -> Lowered<()> {
         match (op, rep) {
+            (MirCollectionOp::Length, Rep::Tensor) => {
+                let count = self.call_runtime(&abi::device::TENSOR_LENGTH, &[handle])?;
+                self.finish_collection(destination, (count, Rep::Int))
+            }
             (
                 MirCollectionOp::Absolute
                 | MirCollectionOp::Signum
@@ -1943,5 +1947,44 @@ impl FunctionLower<'_, '_> {
         let result = { (self.call_runtime(&abi::LIST_SORTED, &[handle])?, Rep::List) };
 
         self.finish_collection(destination, result)
+    }
+
+    /// The dense kind code a flat list and a tensor of `element` exchange cells under, or a named
+    /// decline. A `u64` element can exceed the integer cell, so it stays declined.
+    pub(super) fn flat_kind(&self, element: TypeId, what: &'static str) -> Lowered<i64> {
+        match dense_kind_code(self.state.input.types, element) {
+            Some(kind) if kind != abi::device::DENSE_KIND_U64 => Ok(kind),
+            _ => Err(Decline::new(format!("{what} element"))),
+        }
+    }
+
+    /// Copy the cells of a tensor operand into a fresh list of `element`, defining `destination`.
+    pub(super) fn tensor_to_list(
+        &mut self,
+        destination: &MirPlace,
+        tensor: &MirOperand,
+        element: TypeId,
+    ) -> Lowered<()> {
+        self.flat_kind(element, "tensor flatten")?;
+        let (handle, handle_rep) = self.scalar(tensor)?;
+        if handle_rep != Rep::Tensor {
+            return Err(Decline::new("tensor flatten receiver"));
+        }
+        let element_ty = MirType::semantic(element);
+        let rep = rep_of(self.state.input.types, element_ty)?;
+        let tag = self.cell_tag_value(rep, element_ty)?;
+        let list = self
+            .call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, tag])?
+            .ok_or_else(|| Decline::new("tensor flatten result"))?;
+        self.define_result(destination, Some(list), Rep::List)
+    }
+
+    /// The element type of a tensor-typed operand's storage, or a named decline.
+    pub(super) fn tensor_element_type(&self, operand: &MirOperand) -> Lowered<TypeId> {
+        let ty = self.operand_type(operand)?;
+        match self.state.input.types.get(ty.semantic_id()) {
+            Type::Tensor(element, _) => Ok(*element),
+            _ => Err(Decline::new("tensor operand type")),
+        }
     }
 }

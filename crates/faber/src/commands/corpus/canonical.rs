@@ -11,7 +11,7 @@
 //! policy. Each surviving member's `canonical_case_NNNN` name maps Cargo target messages to the
 //! original case index. Rows remain in input order even though verdicts arrive in different phases.
 //!
-//! Workspace files live under `<suite>/target/corpus/canonical`, with the configured Rust runtime
+//! Workspace files live under the suite workspace's `canonical/` (`suite_workspace`), with the configured Rust runtime
 //! as dependency `faber`. Unchanged source/manifests retain their mtimes; old member directories
 //! are not removed, but the new workspace member list contains only this run's lint candidates.
 //! Emission and formatting use case setup bounds; the single Cargo invocation uses the shared
@@ -87,7 +87,7 @@ pub(super) fn execute(
     discover_ms: f64,
     started: Instant,
 ) {
-    let workspace = suite.join("target/corpus/canonical");
+    let workspace = super::suite_workspace(suite).join("canonical");
     fs::create_dir_all(&workspace).unwrap_or_else(|error| {
         super::fail_cant_create(&format!("cannot create canonical workspace: {error}"))
     });

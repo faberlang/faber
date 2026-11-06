@@ -1,0 +1,441 @@
+//! Fixed-lane value carriers for the numeric vector subset.
+//!
+//! Each concrete `(element carrier, lane count)` is emitted as a small C struct with an inline
+//! lane array. Struct assignment, parameter passing, and return therefore copy all lanes; no
+//! arena allocation or pointer identity is involved. Register arithmetic and matrix operations
+//! remain outside this module.
+
+use crate::Emitter;
+use crate::error::unsupported;
+use crate::expr::{Operand, Value, wrap};
+use crate::helpers::{Helper, ListOp};
+use crate::ty::{Elem, TensorElem, Ty, classify};
+use radix_codegen_shared::CodegenError;
+use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
+use radix_types::{IndexExpr, Type, TypeId};
+use std::fmt::Write as _;
+
+pub(crate) fn carrier_name(element: TensorElem, width: u8) -> String {
+    format!("faber_vector_{}x{width}", element.marker())
+}
+
+pub(crate) fn list_element(element: TensorElem) -> Elem {
+    match element {
+        TensorElem::Int => Elem::Int,
+        TensorElem::Float => Elem::Float,
+        TensorElem::Float32 => Elem::Float32,
+        TensorElem::Sized(width) => Elem::Sized(width),
+        TensorElem::Modular(width) => Elem::Modular(width),
+        TensorElem::Bits(width) => Elem::Bits(width),
+    }
+}
+
+fn is_bridge(source: TensorElem, target: TensorElem) -> bool {
+    matches!(
+        (source, target),
+        (
+            TensorElem::Sized(crate::ty::IntWidth::U32),
+            TensorElem::Float32
+        ) | (TensorElem::Float32, TensorElem::Float)
+    )
+}
+
+impl Emitter<'_> {
+    /// Emit deterministic value-struct declarations and only the display helpers that are used.
+    pub(crate) fn vector_declarations(&self) -> String {
+        let mut out = String::new();
+        for &(element, width) in &self.vectors {
+            let name = carrier_name(element, width);
+            writeln!(
+                out,
+                "typedef struct {name} {{ {} lanes[{width}]; }} {name};",
+                element.c_type()
+            )
+            .ok();
+        }
+        for &(element, width) in &self.vector_shows {
+            let name = carrier_name(element, width);
+            let (formatter, buffer_size) = match element {
+                TensorElem::Float => ("faber_f64_text", "FABER_F64_TEXT"),
+                TensorElem::Float32 => ("faber_f32_text", "FABER_F32_TEXT"),
+                _ => ("faber_i128_text", "41"),
+            };
+            writeln!(
+                out,
+                "FABER_VECTOR_SHOW({}, {width}, {formatter}, {buffer_size})",
+                name.trim_start_matches("faber_vector_")
+            )
+            .ok();
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Lower an array literal in a known fixed-lane vector context.
+    pub(crate) fn vector_literal(
+        &mut self,
+        elements: &[HirArrayElement],
+        element: TensorElem,
+        width: u8,
+    ) -> Result<Operand, CodegenError> {
+        if elements.len() != usize::from(width) {
+            return Err(unsupported("vector literal with a lane count mismatch"));
+        }
+        let mut operands = Vec::with_capacity(elements.len());
+        for entry in elements {
+            let HirArrayElement::Expr(expr) = entry else {
+                return Err(unsupported(
+                    "vector literal with spread or inferred elements",
+                ));
+            };
+            let value = self.expr(expr)?;
+            let value = self.settle(value, element.ty())?;
+            if value.value != Value::from(element.ty()) {
+                return Err(unsupported("vector lane stored without a store check"));
+            }
+            operands.push(value);
+        }
+        let prelude = self.sequence(&mut operands)?;
+        let lanes = operands
+            .iter()
+            .map(|operand| operand.text.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let name = carrier_name(element, width);
+        Ok(Operand::new(
+            wrap(&prelude, &format!("({name}){{ .lanes = {{{lanes}}} }}")),
+            Value::Vector(element, width),
+        ))
+    }
+
+    /// Read a statically selected, in-range lane. Dynamic/out-of-range accesses are named
+    /// refusals because vector bounds traps are deliberately not part of this carrier subset.
+    pub(crate) fn vector_read(
+        &mut self,
+        base: &HirExpression,
+        index: &HirExpression,
+        element: TensorElem,
+        width: u8,
+    ) -> Result<Operand, CodegenError> {
+        let vector = self.expr(base)?;
+        if vector.value != Value::Vector(element, width) {
+            return Err(unsupported("vector lane read from another carrier"));
+        }
+        let position = self.expr(index)?;
+        if position.effect {
+            return Err(unsupported("vector lane index with effects"));
+        }
+        let Some(lane) = position.constant.and_then(|n| u8::try_from(n).ok()) else {
+            return Err(unsupported(
+                "vector lane read requiring a runtime bounds trap",
+            ));
+        };
+        if lane >= width {
+            return Err(unsupported("vector lane read outside the fixed carrier"));
+        }
+        let effect = vector.effect || position.effect;
+        let mut operands = [vector, position];
+        let prelude = self.sequence(&mut operands)?;
+        let [vector, _position] = operands;
+        let text = format!("({}).lanes[{lane}]", vector.text);
+        let value = match element {
+            TensorElem::Sized(crate::ty::IntWidth::U64)
+            | TensorElem::Modular(crate::ty::IntWidth::U64)
+            | TensorElem::Bits(radix_types::BitsWidth::B64) => {
+                format!("((faber_i128){text})")
+            }
+            TensorElem::Int
+            | TensorElem::Sized(_)
+            | TensorElem::Modular(_)
+            | TensorElem::Bits(_) => format!("((int64_t){text})"),
+            TensorElem::Float => text.clone(),
+            TensorElem::Float32 => text.clone(),
+        };
+        Ok(Operand::new(wrap(&prelude, &value), Value::from(element.ty())).with_effect(effect))
+    }
+
+    /// Replace a statically selected vector lane, preserving its element store rule.
+    pub(crate) fn vector_write(
+        &mut self,
+        base: &HirExpression,
+        index: &HirExpression,
+        value: &HirExpression,
+        element: TensorElem,
+        width: u8,
+    ) -> Result<String, CodegenError> {
+        let vector = self.expr(base)?;
+        if vector.value != Value::Vector(element, width) {
+            return Err(unsupported("vector lane assignment to another carrier"));
+        }
+        let position = self.expr(index)?;
+        if position.effect {
+            return Err(unsupported("vector lane index with effects"));
+        }
+        let Some(lane) = position.constant.and_then(|n| u8::try_from(n).ok()) else {
+            return Err(unsupported(
+                "vector lane assignment requiring a runtime bounds trap",
+            ));
+        };
+        if lane >= width {
+            return Err(unsupported(
+                "vector lane assignment outside the fixed carrier",
+            ));
+        }
+        let value = self.expr(value)?;
+        let value = self.settle(value, element.ty())?;
+        if value.value != Value::from(element.ty()) {
+            return Err(unsupported("vector lane stored without a store check"));
+        }
+        if [&position, &value]
+            .iter()
+            .filter(|operand| operand.effect)
+            .count()
+            > 1
+        {
+            return Err(unsupported(
+                "vector lane assignment with calls on multiple sides",
+            ));
+        }
+        Ok(format!("({}).lanes[{lane}] = {};", vector.text, value.text))
+    }
+
+    /// Convert a fixed-lane value to a fresh growable list, preserving lane order.
+    pub(crate) fn vector_to_list(
+        &mut self,
+        source: &HirExpression,
+        element: TensorElem,
+        width: u8,
+    ) -> Result<Operand, CodegenError> {
+        let vector = self.expr(source)?;
+        if vector.value != Value::Vector(element, width) {
+            return Err(unsupported("vector to list with a different element class"));
+        }
+        let elem = list_element(element);
+        self.support.need(Helper::List(elem, ListOp::Of));
+        Ok(Operand::new(
+            format!(
+                "faber_list_{}_of(faber_a, {width}, ({}).lanes)",
+                self.elem_suffix(elem)?,
+                vector.text
+            ),
+            Value::List(elem),
+        )
+        .with_effect(vector.effect))
+    }
+
+    /// Convert an exactly-capacity-matched bounded list into the inline lane array.
+    /// Bounded-list spare cells are initialized to the element zero, so the conversion copies the
+    /// full capacity, not just the live prefix.
+    pub(crate) fn bounded_list_to_vector(
+        &mut self,
+        source: &HirExpression,
+        target: (TensorElem, u8),
+        source_ty: TypeId,
+    ) -> Result<Operand, CodegenError> {
+        let (element, width) = target;
+        let Type::BoundedArray {
+            element: source_element,
+            capacity,
+        } = peeled_type(self.types, source_ty)
+        else {
+            return Err(unsupported(
+                "bounded list to vector requires a bounded list",
+            ));
+        };
+        let Some(source_capacity) = literal_capacity(self.types, *capacity) else {
+            return Err(unsupported(
+                "bounded list to vector with an unresolved capacity",
+            ));
+        };
+        if source_capacity != u64::from(width) {
+            return Err(unsupported(
+                "bounded list capacity does not match vector width",
+            ));
+        }
+        if classify(self.types, *source_element)? != element.ty() {
+            return Err(unsupported(
+                "bounded list element does not match vector element",
+            ));
+        }
+        let mut list = self.expr(source)?;
+        let expected = list_element(element);
+        if list.value != Value::List(expected) {
+            return Err(unsupported(
+                "bounded list element does not match vector element",
+            ));
+        }
+        let declaration = self.bind(&mut list)?;
+        let name = carrier_name(element, width);
+        let result = format!("faber_v{}", self.temps);
+        self.temps += 1;
+        let text = format!(
+            "(__extension__ ({{ {declaration}{name} {result}; memcpy({result}.lanes, ({})->items, sizeof {result}.lanes); {result}; }}))",
+            list.text
+        );
+        Ok(Operand::new(text, Value::Vector(element, width)).with_effect(list.effect))
+    }
+
+    /// Convert between the two explicitly admitted vector bridge pairs, lane by lane.
+    pub(crate) fn vector_bridge(
+        &mut self,
+        source: &HirExpression,
+        source_element: TensorElem,
+        target_element: TensorElem,
+        width: u8,
+    ) -> Result<Operand, CodegenError> {
+        if !is_bridge(source_element, target_element) {
+            return Err(unsupported(
+                "vector bridge element pair outside the C subset",
+            ));
+        }
+        let mut vector = self.expr(source)?;
+        if vector.value != Value::Vector(source_element, width) {
+            return Err(unsupported("vector bridge source carrier mismatch"));
+        }
+        let declaration = self.bind(&mut vector)?;
+        let target = carrier_name(target_element, width);
+        let lanes = (0..width)
+            .map(|lane| {
+                format!(
+                    "(({}){} .lanes[{lane}])",
+                    target_element.c_type(),
+                    vector.text
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(Operand::new(
+            wrap(
+                &declaration,
+                &format!("({target}){{ .lanes = {{{lanes}}} }}"),
+            ),
+            Value::Vector(target_element, width),
+        )
+        .with_effect(vector.effect))
+    }
+
+    /// Decode an endian-tagged byte list into exactly WIDTH fixed lanes. The C runtime's
+    /// byte decoder handles width divisibility; this path additionally checks that the decoded
+    /// lane count is the vector's static width before copying the inline array.
+    fn byte_list_to_vector(
+        &mut self,
+        source: &HirExpression,
+        target: (TensorElem, u8),
+        params: &[radix_lexer::Symbol],
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        if recovery.is_some() {
+            return Err(unsupported("octeti to vector conversion with recovery"));
+        }
+        let Some(be) = self.endian_hint(params) else {
+            return Err(unsupported(
+                "octeti to vector conversion without endian hint",
+            ));
+        };
+        let (element, width) = target;
+        let list_elem = match element {
+            TensorElem::Sized(
+                crate::ty::IntWidth::U16 | crate::ty::IntWidth::U32 | crate::ty::IntWidth::U64,
+            )
+            | TensorElem::Bits(
+                radix_types::BitsWidth::B16
+                | radix_types::BitsWidth::B32
+                | radix_types::BitsWidth::B64,
+            ) => list_element(element),
+            _ => {
+                return Err(unsupported(
+                    "octeti to vector element outside the byte decoder",
+                ));
+            }
+        };
+        let mut bytes = self.expr(source)?;
+        if bytes.value != Value::List(Elem::Bits(radix_types::BitsWidth::B8)) {
+            return Err(unsupported("octeti to vector source is not a byte list"));
+        }
+        let declaration = self.bind(&mut bytes)?;
+        let suffix = self.elem_suffix(list_elem)?;
+        let decoded = format!("faber_v{}", self.temps);
+        self.temps += 1;
+        let result = format!("faber_v{}", self.temps);
+        self.temps += 1;
+        let carrier = carrier_name(element, width);
+        self.support.need(Helper::List(list_elem, ListOp::New));
+        self.support.need(Helper::Trap);
+        let be = if be { "true" } else { "false" };
+        let text = format!(
+            "(__extension__ ({{ {declaration} faber_list_{suffix} *{decoded} = faber_bytes_to_{suffix}(faber_a, {bytes}, {be}); if ({decoded}->len != {width}) faber_trap(\"octeti to vector width mismatch\"); {carrier} {result}; memcpy({result}.lanes, {decoded}->items, sizeof {result}.lanes); {result}; }}))",
+            bytes = bytes.text,
+        );
+        Ok(Operand::new(text, Value::Vector(element, width)).with_effect(true))
+    }
+
+    /// Lower vector displays with the fixed-size runtime formatter and runner's bracket text.
+    pub(crate) fn vector_show(
+        &mut self,
+        value: &Operand,
+        element: TensorElem,
+        width: u8,
+    ) -> Result<String, CodegenError> {
+        self.vector_shows.insert((element.family(), width));
+        let lane_buffer = match element {
+            TensorElem::Float => 400usize,
+            TensorElem::Float32 => 64,
+            _ => 41,
+        };
+        let capacity = (lane_buffer + 2) * usize::from(width) + 3;
+        Ok(format!(
+            "faber_vector_{}x{width}_text({}, (char[{capacity}]){{0}})",
+            element.marker(),
+            value.text
+        ))
+    }
+
+    /// Convert the supported vector conversion family or return a named refusal.
+    pub(crate) fn vector_conversion(
+        &mut self,
+        source: &HirExpression,
+        target: (TensorElem, u8),
+        params: &[radix_lexer::Symbol],
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let (target_element, target_width) = target;
+        if let HirExpressionKind::Array(elements) = &source.kind {
+            return self.vector_literal(elements, target_element, target_width);
+        }
+        let Some(source_ty) = source.ty else {
+            return Err(unsupported("vector conversion without a source type"));
+        };
+        let source_class = classify(self.types, source_ty)?;
+        match source_class {
+            Ty::Vector(source_element, source_width) if source_width == target_width => {
+                if source_element == target_element {
+                    self.expr(source)
+                } else {
+                    self.vector_bridge(source, source_element, target_element, target_width)
+                }
+            }
+            Ty::Vector(_, _) => Err(unsupported("vector bridge width mismatch")),
+            Ty::List(Elem::Bits(radix_types::BitsWidth::B8)) => {
+                self.byte_list_to_vector(source, target, params, recovery)
+            }
+            Ty::List(_) => self.bounded_list_to_vector(source, target, source_ty),
+            _ => Err(unsupported("conversion to vector from this value")),
+        }
+    }
+}
+
+fn peeled_type(types: &radix_types::TypeTable, ty: TypeId) -> &Type {
+    match types.get(ty) {
+        Type::Alias(_, inner) => peeled_type(types, *inner),
+        other => other,
+    }
+}
+
+fn literal_capacity(types: &radix_types::TypeTable, capacity: radix_types::IndexId) -> Option<u64> {
+    match types.get_index(capacity) {
+        IndexExpr::Literal(value) => Some(*value),
+        _ => None,
+    }
+}

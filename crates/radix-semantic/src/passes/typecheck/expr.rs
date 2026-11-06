@@ -1615,6 +1615,9 @@ impl TypeChecker<'_> {
         } else {
             self.check_expr(iter)
         };
+        if matches!(mode, radix_hir::HirIteraMode::Ab) {
+            super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
+        }
         // A collection field read through an immutable `ref` root
         // is a read-only view of the carrier collection. Use that
         // carrier for iterable-shape dispatch; field projections

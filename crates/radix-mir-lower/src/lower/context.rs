@@ -810,6 +810,7 @@ impl<'a> LoweringContextMaps<'a> {
         }
 
         self.record_imported_struct_contracts(unit);
+        self.record_imported_linked_method_targets(unit);
 
         // A direct single-file MIR route has no sibling body to link for an
         // imported nominal method. Preserve the typed method surface as a
@@ -832,6 +833,69 @@ impl<'a> LoweringContextMaps<'a> {
                             .insert((def_id, method.name), target.clone());
                         self.imported_method_providers
                             .insert((def_id, method.surface_name), target);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Register the package linker’s synthetic targets for imported nominal methods.
+    ///
+    /// Ordinary calls are rewritten into synthetic definition calls before MIR lowering. A
+    /// `SinkInto` node remains an operator so lowering can make its error channel fatal; it needs
+    /// the same direct target in order to avoid reverting to an unavailable provider call. The
+    /// optional identity metadata is absent for plain single-file analysis, and generic imported
+    /// methods remain on the existing provider/instantiation path.
+    fn record_imported_linked_method_targets(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
+        let Some(package_identities) = unit.package_import_identities else {
+            return;
+        };
+        if package_identities.method_targets.is_empty() {
+            return;
+        }
+
+        for item in &unit.hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            for import_item in &import.items {
+                let binding = import_item.alias.unwrap_or(import_item.name);
+                for (owner_def, _, methods, type_params) in unit.resolver.imported_file_structs_for_namespace(binding) {
+                    if !type_params.is_empty() {
+                        continue;
+                    }
+                    let Some(receiver_ty) = self.validation.types.find_struct(owner_def) else {
+                        continue;
+                    };
+                    for method in &methods {
+                        let name = self.interner.resolve(method.name).to_owned();
+                        let Some(target_def) = package_identities
+                            .method_targets
+                            .get(&(owner_def, name))
+                            .copied()
+                        else {
+                            continue;
+                        };
+                        let target = MethodTarget { def_id: target_def };
+                        self.method_targets.insert((owner_def, method.name), target);
+                        self.method_targets
+                            .insert((owner_def, method.surface_name), target);
+                        if let Some(err_ty) = method.sig.err {
+                            self.function_errors
+                                .insert(target_def, MirType::semantic(err_ty));
+                        }
+                        self.validation.method_defs.insert(target_def);
+                        let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false })
+                            .chain(
+                                method
+                                    .sig
+                                    .params
+                                    .iter()
+                                    .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
+                            );
+                        self.validation
+                            .functions
+                            .insert(target_def, function_signature(params, method.sig.ret, method.sig.err));
                     }
                 }
             }

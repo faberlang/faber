@@ -10,6 +10,10 @@ aliases = ["return"]
 related = ["vacuum", "functio"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # redde — Function returning an integer literal via redde 42.

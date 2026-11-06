@@ -25,7 +25,8 @@
 use crate::error::unsupported;
 use radix_codegen_shared::CodegenError;
 use radix_types::{
-    BitsWidth, DefId, FuncSig, NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable,
+    BitsWidth, DefId, FuncSig, IndexExpr, NumericWidth, Primitive, SemanticMutability, Type,
+    TypeId, TypeTable,
 };
 
 /// Integer storage widths other than the signed 64-bit `Ty::Int` cell.
@@ -173,6 +174,7 @@ impl Inner {
             | Ty::Decimal
             | Ty::Valor
             | Ty::Tensor(_)
+            | Ty::Vector(..)
             | Ty::Set(_)
             | Ty::Func(_) => None,
         }
@@ -254,6 +256,8 @@ pub(crate) enum Ty {
     List(Elem),
     /// A flat, shape-carrying tensor handle with an element-specific heap family.
     Tensor(TensorElem),
+    /// A by-value fixed-lane vector struct; the width is part of its C carrier.
+    Vector(TensorElem, u8),
     /// Set semantics over list-family storage (`add` unique, `delete` by value).
     /// Only the element classes accepted by the `Type::Set` classification apply.
     Set(Elem),
@@ -379,7 +383,7 @@ impl Ty {
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
             // Raw bits live in the unsigned C cell of their own width.
             Ty::Bits(width) => Some(int_width_of_bits(width).c_type()),
-            Ty::Tensor(_) => None,
+            Ty::Tensor(_) | Ty::Vector(..) => None,
             Ty::Opt(Inner::Genus(_)) | Ty::Genus(_) | Ty::Func(_) | Ty::List(_) | Ty::Set(_) => {
                 None
             }
@@ -586,6 +590,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Set(_) => Err(unsupported("list of sets")),
                 Ty::Map(..) => Err(unsupported("list of maps")),
                 Ty::Tensor(_) => Err(unsupported("list of tensors")),
+                Ty::Vector(..) => Err(unsupported("list of vectors")),
                 Ty::Func(_) => Err(unsupported("list of function values")),
             }
         }
@@ -610,6 +615,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::None => Err(unsupported("set of none")),
             Ty::Map(..) => Err(unsupported("set of maps")),
             Ty::Tensor(_) => Err(unsupported("set of tensors")),
+            Ty::Vector(..) => Err(unsupported("set of vectors")),
             Ty::Func(_) => Err(unsupported("set of function values")),
             Ty::Valor => Err(unsupported("set of valor values")),
         },
@@ -635,7 +641,16 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 .ok_or_else(|| unsupported("tensor element type outside the C carrier family"))?;
             Ok(Ty::Tensor(element))
         }
-        Type::Vector(..) => Err(unsupported("vector type")),
+        Type::Vector(element, width) => {
+            let element = classify(types, *element)
+                .ok()
+                .and_then(tensor_elem)
+                .ok_or_else(|| unsupported("vector element type outside the C carrier family"))?;
+            let width = vector_width(types, *width)
+                .filter(|width| *width > 0)
+                .ok_or_else(|| unsupported("vector width outside the fixed C carrier family"))?;
+            Ok(Ty::Vector(element, width))
+        }
         Type::Matrix(..) => Err(unsupported("matrix type")),
         Type::Sparsa(..) => Err(unsupported("sparsa type")),
         Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
@@ -765,9 +780,20 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Float
         | Ty::Float32
         | Ty::Tensor(_)
+        | Ty::Vector(..)
         | Ty::None
         | Ty::Func(_) => false,
     }
+}
+
+fn vector_width(types: &TypeTable, index: radix_types::IndexId) -> Option<u8> {
+    let index = match types.get_index(index) {
+        IndexExpr::Tuple(dimensions) if dimensions.len() == 1 => dimensions[0],
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified => return None,
+        _ => index,
+    };
+    let width = radix_types::evaluate_index_dimension(index, types).ok()??;
+    u8::try_from(width).ok()
 }
 
 fn tensor_elem(class: Ty) -> Option<TensorElem> {

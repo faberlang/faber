@@ -9,6 +9,9 @@ related = ["reducta", "via", "maxima", "tensor"]
 locale = "la"
 diagnostics = ["PARSE010:reducta_legacy_head"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 functio maximum(tensor<numerus, [4]> values) → numerus {

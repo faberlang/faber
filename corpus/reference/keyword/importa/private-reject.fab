@@ -9,6 +9,10 @@ related = ["importa", "publica"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM006:import_module_private"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # importa — a module-private member is not reachable through the import

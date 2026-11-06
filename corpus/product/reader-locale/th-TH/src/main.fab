@@ -1,3 +1,11 @@
++++ toml
+[case]
+category = "locale"
+
+[case.expect]
+check_only = true
+
++++ faber
 ฟังก์ชัน ต้อนรับ(ข้อความ who) → ข้อความ {
     กำหนด ข้อความ line ← "ขอต้อนรับ, §!"(who)
     คืน line

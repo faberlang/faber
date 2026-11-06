@@ -9,6 +9,10 @@ syntax = "de <expression>"
 related = ["ex", "in"]
 locale = "en"
 no_expected = "nondeterministic-by-design"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # de — Introduces borrowed iteration or borrowed parameters.

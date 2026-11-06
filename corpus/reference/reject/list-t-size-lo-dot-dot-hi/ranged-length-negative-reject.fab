@@ -10,6 +10,10 @@ related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:ranged_list_bound_negative"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # list<T, size lo ‥ hi> — a negative end

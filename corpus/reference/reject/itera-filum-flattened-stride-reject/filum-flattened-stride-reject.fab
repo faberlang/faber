@@ -7,6 +7,10 @@ canonical = false
 summary = "A flattened lane address is refused when its stride is smaller than the serial offset range."
 no_expected = "rejects"
 diagnostic = "SEM010:filum_independence_unproven"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # Every address is in bounds, but adjacent lanes' four-element ranges overlap:

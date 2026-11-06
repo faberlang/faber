@@ -10,6 +10,9 @@ syntax = "<mut Sink<T>> ⇜ <T>"
 related = ["⇇", "transfer"]
 locale = "en"
 
+[case]
+args = ["sink"]
+
 +++ text stdout
 ["method", "operator"]
 

@@ -10,6 +10,10 @@ related = ["lista", "methodi"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:unknown_method"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # lista — Calling a method a list does not have is refused by name.

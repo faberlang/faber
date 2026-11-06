@@ -5,10 +5,13 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "Range product declines: source/binder arity, extent/binder shadowing, and a mixed range/plain series fail closed."
-syntax = "for range <a>‥<b>, <c>‥<d> let <i>, <j> { }"
+syntax = "for range <a>‥<b>, range <c>‥<d> let <i>, <j> { }"
 related = ["ex", "itera", "apud"]
 locale = "en"
 diagnostics = ["SEM010:itera_range_source_binder_arity_mismatch", "SEM010:itera_range_extent_binder_shadowing", "SEM010:itera_range_mixed_source"]
+
+[case.expect]
+check_only = true
 
 +++ faber
 
@@ -42,19 +45,19 @@ diagnostics = ["SEM010:itera_range_source_binder_arity_mismatch", "SEM010:itera_
 # law, and the every-member-is-a-range law for the Cartesian series.
 
 fn counts(int m, int n) → void {
-    for range 0‥m, 0‥n let i {
+    for range 0‥m, range 0‥n let i {
         print i
     }
 }
 
 fn shadows(int k) → void {
-    for range 0‥k, 1‥2 let k, j {
+    for range 0‥k, range 1‥2 let k, j {
         print k
     }
 }
 
 fn mixes(int m, int n) → void {
-    for range 0‥m, n let i, j {
+    for range 0‥m, range n let i, j {
         print i
     }
 }

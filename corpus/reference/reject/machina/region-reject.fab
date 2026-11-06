@@ -9,6 +9,10 @@ related = ["machina", "fac", "nucleum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:fac_machina_nested"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # do device — the region rejects what it cannot keep on the device
