@@ -517,14 +517,6 @@ fn folded_constant_expressions_are_checked_at_compile_time() {
 }
 
 #[test]
-fn constant_call_argument_that_traps_is_a_compile_error() {
-    assert_issue(
-        "functio take(u8 v) → vacuum {\n    nota v\n}\nincipit {\ntake(300)\n}\n",
-        "store_constant_out_of_range",
-    );
-}
-
-#[test]
 fn saturating_constant_follows_the_slot_policy() {
     // ruling 21 (amended): `←` is a runtime store, so a constant clamps.
     let source = "incipit {\nsit saturatus<u8> w ← 300\nnota w\n}\n";

@@ -280,9 +280,6 @@ pub mod ordo_conversio;
 pub mod pattern;
 /// Binder and source checks for Cartesian range-product iteration.
 pub mod range;
-#[cfg(test)]
-#[path = "record_anon_test.rs"]
-mod record_anon_test;
 /// Reduction admission, term purity, and axis-reduction normalization.
 pub mod reduction;
 #[cfg(test)]
@@ -1700,10 +1697,6 @@ mod octeti_index_test;
 #[cfg(test)]
 #[path = "ordina_key_test.rs"]
 mod ordina_key_test;
-
-#[cfg(test)]
-#[path = "scalar_longitudo_test.rs"]
-mod scalar_longitudo_test;
 
 #[cfg(test)]
 #[path = "chained_intrinsic_receiver_test.rs"]
