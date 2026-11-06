@@ -2094,7 +2094,13 @@ fn package_identity_facts_for_parsed_file(
         }
         imports.insert(binding.clone(), module_segments_relative_to(&package_root, &target));
     }
-    Some(crate::driver::PackageImportIdentities { product, module_segments, imports, device_interfaces })
+    Some(crate::driver::PackageImportIdentities {
+        product,
+        module_segments,
+        imports,
+        device_interfaces,
+        method_targets: std::collections::HashMap::new(),
+    })
 }
 
 /// Anchor a relative origin to the process CWD for package lookup, without canonicalizing it.
