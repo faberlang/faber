@@ -24,7 +24,7 @@ use crate::{Host, Runner, RunnerError};
 use radix_codegen_shared::hints::{self, EndianHint};
 use radix_lexer::{Span, Symbol};
 use radix_mir::MirOperand;
-use radix_mir::lista_tensor_conversio::literal_tensor_dims;
+use radix_mir::list_tensor_conversion::literal_tensor_dims;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{NumericWidth, Type, TypeId, effective_width};
 use std::cell::RefCell;

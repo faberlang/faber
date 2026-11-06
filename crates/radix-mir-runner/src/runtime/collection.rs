@@ -503,7 +503,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             Some(expected) if expected == actual => Ok(()),
             Some(expected)
                 if message
-                    == radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG =>
+                    == radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG =>
             {
                 // A failed list-to-tensor conversion needs the recoverable code, not an internal
                 // reshape error.

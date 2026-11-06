@@ -349,7 +349,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         // Generic lowering may retain unresolved shape operands; prefer instantiated literal
         // dimensions.
-        let static_shape = radix_mir::lista_tensor_conversio::literal_tensor_dims(
+        let static_shape = radix_mir::list_tensor_conversion::literal_tensor_dims(
             return_ty.semantic_id(),
             self.types,
         );
@@ -369,7 +369,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         if flat.len() > count {
             return Err(RunnerError::internal(
                 span,
-                radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG,
+                radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
             ));
         }
         let fill = self.eval_operand(fill, span)?;
@@ -396,7 +396,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             &shape,
             flat.len(),
             span,
-            radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG,
+            radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
         )?;
         let element = self.tensor_element_type(return_ty);
         tensor_value_typed(self.types, flat, element, shape, span)

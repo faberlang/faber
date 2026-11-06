@@ -614,8 +614,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let data = items.borrow().clone();
-        if let Some(ListaToTensorShape::Literal(dims)) =
-            resolve_lista_to_tensor_shape(target_ty, self.types)
+        if let Some(ListToTensorShape::Literal(dims)) =
+            resolve_list_to_tensor_shape(target_ty, self.types)
         {
             let expected = dims.iter().try_fold(1usize, |count, dim| {
                 usize::try_from(*dim)
@@ -651,8 +651,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let data = self.convert_array_elements(cells, source_ty, element, struct_defaults, span)?;
-        if let Some(ListaToTensorShape::Literal(dims)) =
-            resolve_lista_to_tensor_shape(target_ty, self.types)
+        if let Some(ListToTensorShape::Literal(dims)) =
+            resolve_list_to_tensor_shape(target_ty, self.types)
         {
             let expected = dims.iter().try_fold(1usize, |count, dim| {
                 usize::try_from(*dim)
@@ -1358,9 +1358,9 @@ fn bits_pattern_fits_width(pattern: u64, width: radix_types::BitsWidth) -> bool 
 /// This does not validate count agreement. Static list/register entry points check it separately;
 /// dynamic extraction does not. Sparse targets are not recognized by the shared shape resolver.
 fn lista_to_tensor_shape(target_ty: TypeId, types: &TypeTable, flat_len: usize) -> Vec<i64> {
-    match resolve_lista_to_tensor_shape(target_ty, types) {
-        Some(ListaToTensorShape::Literal(dims)) => dims,
-        Some(ListaToTensorShape::InferOneD) | None => vec![flat_len as i64],
+    match resolve_list_to_tensor_shape(target_ty, types) {
+        Some(ListToTensorShape::Literal(dims)) => dims,
+        Some(ListToTensorShape::InferOneD) | None => vec![flat_len as i64],
     }
 }
 
