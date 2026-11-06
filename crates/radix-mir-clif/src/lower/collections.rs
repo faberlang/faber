@@ -7,7 +7,17 @@ impl FunctionLower<'_, '_> {
         destination: &MirPlace,
         aggregate: &MirAggregate,
     ) -> Lowered<()> {
-        let element = self.element_type(aggregate.ty)?;
+        // EDGE: a list literal in a `valor` slot (a leaf opener such as `[port ↦ valor]`) is
+        // typed `valor` itself. Its items are already `valor`; the built list is boxed as one.
+        let open_literal = matches!(
+            resolve(self.state.input.types, aggregate.ty.semantic_id()),
+            Type::Primitive(Primitive::Valor)
+        );
+        let element = if open_literal {
+            aggregate.ty
+        } else {
+            self.element_type(aggregate.ty)?
+        };
         let element_rep = rep_of(self.state.input.types, element)?;
         let MirAggregateFields::Ordered(items) = &aggregate.fields else {
             return Err(Decline::new("list fields"));
@@ -33,6 +43,17 @@ impl FunctionLower<'_, '_> {
             }
         }
         let (variable, slot_rep) = self.place_slot(destination)?;
+        if open_literal {
+            if slot_rep != Rep::Opt {
+                return Err(Decline::new("open list destination representation"));
+            }
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+            let boxed = self
+                .call_runtime(&abi::DYN_BOX, &[tag, list])?
+                .ok_or_else(|| Decline::new("open list box result"))?;
+            self.builder.def_var(variable, boxed);
+            return Ok(());
+        }
         if slot_rep != Rep::List {
             return Err(Decline::new("list destination representation"));
         }
