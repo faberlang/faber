@@ -1755,6 +1755,40 @@ pub fn generate_python_cli(
     }
 }
 
+/// Emit Swift product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form; unavailable declarations are removed. It returns source only and does not
+/// invoke the target runtime.
+///
+/// # Errors
+///
+/// Returns `CodegenError` if `hir-swift` is disabled, shared type/leaf checks
+/// reject the input, or emission rejects a surface beyond the Swift narrow slice.
+pub fn generate_swift_cli(
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] hir: &HirModule,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] types: &TypeTable,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] interner: &Interner,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+) -> Result<crate::SwiftOutput, CodegenError> {
+    #[cfg(feature = "hir-swift")]
+    {
+        radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_unlowered_value_types(types, Target::HirSwift)?;
+        reject_leaf_routes_in_hir(hir, interner, Target::HirSwift)?;
+        let ir = cli_ir::to_cli_ir(cli_program);
+        let hir = hir.without_unavailable_declarations(interner);
+        let generator = swift::SwiftCodegen::new(&hir, types, interner);
+        let output = generator.generate_cli(&hir, types, interner, &ir)?;
+        Ok(crate::SwiftOutput { code: output.code })
+    }
+    #[cfg(not(feature = "hir-swift"))]
+    {
+        Err(unavailable_target_error(Target::HirSwift))
+    }
+}
+
 /// Reject unsupported native leaf routes across an analyzed module and its providers.
 ///
 /// Collects local `ad` routes, imported handler routes from the resolver, and routes

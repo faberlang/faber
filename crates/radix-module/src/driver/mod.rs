@@ -565,6 +565,22 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 Err(err) => compile_codegen_error(analysis, name, source, err.into()),
             }
         }
+        Target::HirSwift => {
+            let Some(cli_program) = analysis.cli_program.as_ref() else {
+                return missing_cli_program(analysis, name);
+            };
+            match codegen::generate_swift_cli(
+                &analysis.hir,
+                &analysis.types,
+                &analysis.interner,
+                cli_program,
+            ) {
+                Ok(output) => {
+                    CompileResult { output: Some(crate::Output::Swift(output)), diagnostics: analysis.diagnostics }
+                }
+                Err(err) => compile_codegen_error(analysis, name, source, err.into()),
+            }
+        }
         // The s-expression target routes CLI programs through its ordinary
         // MIR lowering (which already carries the record and exit shapes) and
         // emits the argv surface around them from the target's plan.
@@ -628,8 +644,9 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
         // TypeScript lowers the narrow CLI slice inside its own emitter; a
         // surface beyond the slice fails closed there with a stable issue.
         // An unsupported `exitus` expression is reported early here so the
-        // diagnostic is identical to the Rust arm's CODEGEN004.
-        Target::HirTypeScript => {
+        // diagnostic is identical to the Rust arm's CODEGEN004. Swift shares
+        // the same early refusal for its own narrow slice.
+        Target::HirTypeScript | Target::HirSwift => {
             if matches!(cli_program.exit, Some(crate::cli::CliExit::Unsupported)) {
                 return Some(codegen_diagnostic(
                     name,

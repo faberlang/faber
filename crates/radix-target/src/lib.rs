@@ -579,7 +579,6 @@ impl Target {
             | Target::MirWasm
             | Target::MirClif => true,
             Target::MirStepper
-            | Target::HirSwift
             | Target::HirHaskell
             | Target::HirPascal
             | Target::HirCobol
@@ -601,6 +600,9 @@ impl Target {
             // The s-expression target emits a runnable Racket entry around the
             // MIR record/exit shapes its ordinary lowering already carries.
             Target::MirSexp => true,
+            // The Swift target emits the hand-written argv surface around its
+            // ordinary module body, mirroring the TypeScript narrow slice.
+            Target::HirSwift => true,
         }
     }
 
