@@ -790,7 +790,11 @@ fn explicit_conversion(source_ty: MirType, target_ty: MirType) -> MirIntrinsic {
     })
 }
 
-fn conversation_materialization_program(handle: MirType, target: MirType, vacuum: MirType) -> MirProgram {
+fn conversation_materialization_program(
+    handle: MirType,
+    target: MirType,
+    vacuum: MirType,
+) -> MirProgram {
     single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, handle), local(1, target)],
