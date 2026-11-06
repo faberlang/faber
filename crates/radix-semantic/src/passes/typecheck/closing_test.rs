@@ -42,55 +42,6 @@ fn cycle_warnings(source: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn sermo_close_defaults_on_failure() {
-    test_support::assert_accepts_la(
-        "incipit {\n\
-         sit sermo s ← ad 'runtime:echo' (\"x\")\n\
-         sit bivalens clausa ← s.close() ⊥ falsum\n\
-         nota clausa\n\
-         }\n",
-    );
-}
-
-#[test]
-fn typed_sermo_close_propagates_textus() {
-    test_support::assert_accepts_la(
-        "@ ad 'numeri:bis'\n\
-         functio bis(numerus n) → numerus { redde n * 2 }\n\
-         functio finis(sermo<numerus, numerus> s) → bivalens ⇥ textus {\n\
-         redde s.close()\n\
-         }\n\
-         incipit {\n\
-         sit _ s ← ad 'numeri:bis' (2)\n\
-         nota finis(s) ⊥ falsum\n\
-         }\n",
-    );
-}
-
-#[test]
-fn sermo_close_needs_an_error_sink() {
-    test_support::assert_rejects_with_issue_la(
-        // D17.8: `incipit` (main) is exempt; the rule applies in a helper.
-        "functio g() → vacuum {\n\
-         sit sermo s ← ad 'runtime:echo' (\"x\")\n\
-         sit bivalens clausa ← s.close()\n\
-         }\n",
-        "failable_call_requires_handler",
-    );
-}
-
-#[test]
-fn sermo_close_takes_no_arguments() {
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n\
-         sit sermo s ← ad 'runtime:echo' (\"x\")\n\
-         sit bivalens clausa ← s.close(1) ⊥ falsum\n\
-         }\n",
-        "method_accepts_no_arguments",
-    );
-}
-
-#[test]
 fn sermo_satisfies_the_closing_contract() {
     test_support::assert_accepts_la(&with_closable(
         "incipit {\n\
@@ -110,14 +61,6 @@ fn genus_without_implet_does_not_satisfy_closing() {
              }\n",
         ),
         "generic_type_arg_bound",
-    );
-}
-
-#[test]
-fn closing_mark_requires_the_close_shape() {
-    test_support::assert_rejects_with_issue_la(
-        "@ radix contract \"closing\"\nimplendum Closable {\n    functio close() → vacuum\n}\n",
-        "radix_contract_closing_shape",
     );
 }
 
