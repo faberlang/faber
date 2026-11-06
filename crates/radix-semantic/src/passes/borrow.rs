@@ -1134,13 +1134,7 @@ impl<'a> BorrowChecker<'a> {
             // They have no local function declaration to index, and may have no
             // expression type, so recover the remapped contract from the resolver.
             HirExpressionKind::Field(namespace, member) => {
-                let HirExpressionKind::Path(namespace_def) = namespace.kind else {
-                    return None;
-                };
-                let namespace = self.resolver.get_symbol(namespace_def)?.name;
-                self.resolver
-                    .namespace_file_function_canonical(namespace, *member)
-                    .map(|sig| sig.params.clone())
+                self.namespace_function_params(namespace, *member)
             }
             _ => None,
         }
@@ -1181,6 +1175,23 @@ impl<'a> BorrowChecker<'a> {
             return Some(params.clone());
         }
         self.imported_method_params.get(&(class, method)).cloned()
+    }
+
+    /// Resolve an imported namespace function's signature using the canonical
+    /// resolver query also used by the call checker. Namespace calls lower to
+    /// `MethodCall`, not `Call`, so they do not pass through `call_params`.
+    fn namespace_function_params(
+        &self,
+        namespace: &HirExpression,
+        member: radix_lexer::Symbol,
+    ) -> Option<Vec<ParamType>> {
+        let HirExpressionKind::Path(namespace_def) = &namespace.kind else {
+            return None;
+        };
+        let namespace_name = self.resolver.get_symbol(*namespace_def)?.name;
+        self.resolver
+            .namespace_file_function_canonical(namespace_name, member)
+            .map(|sig| sig.params.clone())
     }
 
     /// Definition a receiver type names for method lookup: the genus behind
@@ -3596,7 +3607,10 @@ impl HirVisitor for BorrowChecker<'_> {
                 }
                 // A declared class method is held to its parameter modes like
                 // a named function: a `mut` argument may not overlap another.
-                if let Some(params) = self.user_method_params(receiver, *method) {
+                if let Some(params) = self
+                    .user_method_params(receiver, *method)
+                    .or_else(|| self.namespace_function_params(receiver, *method))
+                {
                     self.check_args_against(&params, false, args);
                 } else {
                     for arg in args {

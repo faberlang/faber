@@ -189,6 +189,10 @@ mod borrow_test;
 mod borrow_alias_test;
 
 #[cfg(test)]
+#[path = "borrow_imported_mut_forward_test.rs"]
+mod borrow_imported_mut_forward_test;
+
+#[cfg(test)]
 #[path = "borrow_nonmut_tensor_write_test.rs"]
 mod borrow_nonmut_tensor_write_test;
 
