@@ -57,6 +57,13 @@ const ISSUE_CONVERSIO_ASSIGN_ROUTE_UNSUPPORTED: &str = "conversio_assign_route_u
 const ISSUE_CONVERSIO_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
     "conversio_assign_inference_hole_destination";
 
+/// Result of combining queue/stack bounds: conflict, unbounded, or a bound.
+enum QueueStackCapacity {
+    Conflict,
+    Unbounded,
+    Bounded(radix_types::IndexId),
+}
+
 impl TypeChecker<'_> {
     /// Test the checker error sentinel after following substitutions and aliases.
     fn is_error(&self, ty: TypeId) -> bool {
@@ -326,9 +333,12 @@ impl TypeChecker<'_> {
                 if !self.numeric_shapes_match(lhs.element, rhs.element) {
                     return Some(law_error(self, lhs.kind.spelling()));
                 }
-                let Some(capacity) = self.queue_stack_min_capacity(lhs.capacity, rhs.capacity)
-                else {
-                    return Some(law_error(self, lhs.kind.spelling()));
+                let capacity = match self.queue_stack_min_capacity(lhs.capacity, rhs.capacity) {
+                    QueueStackCapacity::Conflict => {
+                        return Some(law_error(self, lhs.kind.spelling()));
+                    }
+                    QueueStackCapacity::Unbounded => None,
+                    QueueStackCapacity::Bounded(capacity) => Some(capacity),
                 };
                 (lhs.kind, lhs.element, capacity)
             }
@@ -396,32 +406,32 @@ impl TypeChecker<'_> {
     }
 
     /// Derive the bound for positional pairing, interning a literal minimum if needed.
-    ///
-    /// An input `None` is unbounded. `Some(None)` is an unbounded result;
-    /// `Some(Some(bound))` is a bounded result. Outer `None` rejects unequal bounds
-    /// that are not both literals: this helper does not synthesize a symbolic minimum.
     /// Equal symbolic bounds are retained without requiring literal evaluation. These
     /// are type-level capacity ceilings, not current lengths: a shared result bound
     /// does not establish equal live lengths for the operands.
-    #[allow(clippy::option_option)]
     fn queue_stack_min_capacity(
         &mut self,
         lhs: Option<radix_types::IndexId>,
         rhs: Option<radix_types::IndexId>,
-    ) -> Option<Option<radix_types::IndexId>> {
+    ) -> QueueStackCapacity {
         match (lhs, rhs) {
-            (None, None) => Some(None),
-            (Some(capacity), None) | (None, Some(capacity)) => Some(Some(capacity)),
-            (Some(lhs), Some(rhs)) if self.types.index_equals(lhs, rhs) => Some(Some(lhs)),
+            (None, None) => QueueStackCapacity::Unbounded,
+            (Some(capacity), None) | (None, Some(capacity)) => {
+                QueueStackCapacity::Bounded(capacity)
+            }
+            (Some(lhs), Some(rhs)) if self.types.index_equals(lhs, rhs) => {
+                QueueStackCapacity::Bounded(lhs)
+            }
             (Some(lhs), Some(rhs)) => {
                 let (radix_types::IndexExpr::Literal(lhs), radix_types::IndexExpr::Literal(rhs)) =
                     (self.types.get_index(lhs), self.types.get_index(rhs))
                 else {
-                    return None;
+                    return QueueStackCapacity::Conflict;
                 };
-                Some(Some(self.types.intern_index(
-                    radix_types::IndexExpr::Literal((*lhs).min(*rhs)),
-                )))
+                QueueStackCapacity::Bounded(
+                    self.types
+                        .intern_index(radix_types::IndexExpr::Literal((*lhs).min(*rhs))),
+                )
             }
         }
     }
