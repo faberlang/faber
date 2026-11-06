@@ -14,7 +14,7 @@ no_expected = "prints-nothing"
 check_only = true
 
 +++ faber
-functio value() → numerus {
-    sit numerus answer ← 1 # preserved trailing comment
-    redde answer
+fn value() → int {
+    let int answer ← 1 # preserved trailing comment
+    return answer
 }
