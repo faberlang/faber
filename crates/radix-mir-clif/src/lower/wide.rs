@@ -238,11 +238,10 @@ pub(super) fn bit_pattern_flow(
                     // Comparisons consume the exact value and produce a boolean.
                     MirValueKind::Binary { op, .. } if is_comparison(*op) => false,
                     MirValueKind::Binary { op, .. } if arithmetic(*op) => true,
-                    MirValueKind::Unary { op, .. }
-                        if matches!(op, MirUnOp::Neg | MirUnOp::BitNot) =>
-                    {
-                        true
-                    }
+                    MirValueKind::Unary {
+                        op: MirUnOp::Neg | MirUnOp::BitNot,
+                        ..
+                    } => true,
                     MirValueKind::Operand(MirOperand::Temp(_) | MirOperand::Value(_)) => true,
                     MirValueKind::Operand(MirOperand::Place(source))
                         if source.projections.is_empty() =>
