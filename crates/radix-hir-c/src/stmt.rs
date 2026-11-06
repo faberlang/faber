@@ -1391,6 +1391,13 @@ impl Emitter<'_> {
                 self.line(out, &line);
                 return Ok(());
             }
+            if let Some(Ty::Vector(element, width)) =
+                base.ty.map(|ty| classify(self.types, ty)).transpose()?
+            {
+                let line = self.vector_write(base, index, value, element, width)?;
+                self.line(out, &line);
+                return Ok(());
+            }
             let line = match crate::map::map_class(self.types, base.ty) {
                 Some((k, v)) => self.map_write(base, index, value, k, v)?,
                 None => self.list_write(base, index, value)?,
@@ -1582,6 +1589,9 @@ impl Emitter<'_> {
                     Value::Map(..) => return Err(unsupported("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
                     Value::Tensor(_) => return Err(unsupported("printing a tensor")),
+                    Value::Vector(element, width) => {
+                        ("%s", self.vector_show(&value, element, width)?)
+                    }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (

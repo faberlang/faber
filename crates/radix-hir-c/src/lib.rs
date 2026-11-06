@@ -49,6 +49,7 @@ mod set;
 mod stmt;
 mod switch;
 mod tensor;
+mod vector;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
 ///
@@ -121,6 +122,8 @@ mod tensor_test;
 mod test_support;
 #[cfg(test)]
 mod textops_test;
+#[cfg(test)]
+mod vector_test;
 
 use crate::error::unsupported;
 use crate::helpers::Support;
@@ -460,6 +463,8 @@ impl CCodegen<'_> {
             arena,
             genera: FxHashMap::default(),
             genus_list_elements: FxHashSet::default(),
+            vectors: std::collections::BTreeSet::new(),
+            vector_shows: std::collections::BTreeSet::new(),
             shows: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
@@ -546,6 +551,10 @@ pub(crate) struct Emitter<'a> {
     genera: FxHashMap<DefId, crate::genus::Genus>,
     /// The genera whose list families are required by a concrete list type.
     genus_list_elements: FxHashSet<DefId>,
+    /// The concrete fixed-lane vector struct families reached by signatures and expressions.
+    pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
+    /// Vector carrier families whose runner-style display helpers are needed.
+    pub(crate) vector_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Genera whose show function the program asked for, in request order.
     shows: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
@@ -683,7 +692,9 @@ impl Emitter<'_> {
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
+        let vector_declarations = self.vector_declarations();
         let mut out = self.support.text(self.arena);
+        out.push_str(&vector_declarations);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
         // reference with its counts already in place.
@@ -772,6 +783,15 @@ impl Emitter<'_> {
                 }
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
+                }
+            }
+            Ty::Vector(elem, width) => {
+                self.vectors.insert((elem.family(), width));
+                match elem {
+                    crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32 => {
+                        self.support.need(crate::helpers::Helper::Float);
+                    }
+                    _ => self.support.need_ints(),
                 }
             }
             Ty::Tensor(elem) => {

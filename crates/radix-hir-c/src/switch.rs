@@ -118,6 +118,9 @@ impl Emitter<'_> {
                 Value::Tensor(_) => {
                     return Err(unsupported("switch over a tensor value"));
                 }
+                Value::Vector(_, _) => {
+                    return Err(unsupported("switch over a vector value"));
+                }
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }
