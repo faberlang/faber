@@ -2,6 +2,30 @@ use super::standard_targets::{default_recipe_in, has_default};
 use std::fs;
 use std::path::PathBuf;
 
+#[test]
+fn parses_and_compares_python_versions() {
+    fn parse(version: &str) -> (u32, u32) {
+        let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap());
+        (parts.next().unwrap(), parts.next().unwrap())
+    }
+    let required = parse("3.9");
+    assert!(parse("3.8") < required);
+    assert_eq!(parse("3.9"), required);
+    assert!(parse("3.14") > required);
+}
+
+#[test]
+fn python_recipe_runs_one_interpreter_with_version_gate() {
+    let recipe = default_recipe_in("python", None, None)
+        .expect("python default")
+        .expect("python recipe");
+    assert_eq!(recipe.run[0], "python3");
+    assert_eq!(recipe.run[1], "-c");
+    assert!(recipe.run[2].contains("requires Python %d.%d or newer; found %d.%d"));
+    assert!(recipe.run[2].contains("path=sys.argv[1]; sys.argv=sys.argv[1:]"));
+}
+
+
 /// An embedded-cache stand-in carrying one runtime subtree (`runtime/<name>`).
 fn embedded_with(runtime: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");

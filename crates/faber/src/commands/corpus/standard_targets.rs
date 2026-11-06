@@ -286,7 +286,12 @@ fn python_recipe() -> SuiteTarget {
     let mut recipe = shell(None);
     recipe.emit = Some("python".to_owned());
     recipe.extension = Some("py".to_owned());
-    recipe.run = args(&["python3", "{source}"]);
+    // `list[str]` annotations emitted by the Python CLI backend require Python 3.9.
+    const MINIMUM_PYTHON: &str = "3.9";
+    let check_and_run = format!(
+        "import runpy,sys; required=tuple(map(int, {MINIMUM_PYTHON:?}.split('.'))); found=sys.version_info[:2]; exec(\"if found < required:\\n print('faber python target requires Python %d.%d or newer; found %d.%d' % (required[0],required[1],found[0],found[1]), file=sys.stderr); sys.exit(1)\"); path=sys.argv[1]; sys.argv=sys.argv[1:]; runpy.run_path(path, run_name='__main__')"
+    );
+    recipe.run = vec!["python3".to_owned(), "-c".to_owned(), check_and_run, "{source}".to_owned()];
     recipe
 }
 
