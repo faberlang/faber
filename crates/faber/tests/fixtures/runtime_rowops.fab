@@ -1,0 +1,83 @@
++++
+locale = "en"
++++
+# Source-level runtime row recipes. Each kernel is called again with a new
+# shape in the same process; the last call returns to an odd, small width.
+
+@ kernel
+@ public
+fn softmax_rows<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R, C]> {
+    return x.softmax()
+}
+
+@ kernel
+@ public
+fn rms_rows<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> weight) → tensor<f32, [R, C]> {
+    return x.norm_rms(axis 1, 0.00001, weight)
+}
+
+@ kernel
+@ public
+fn layer_rows<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> weight, tensor<f32, [C]> bias) → tensor<f32, [R, C]> {
+    return x.norm_layer(axis 1, 0.00001, weight, bias)
+}
+
+fn exercise(int rows, int cols) → void {
+    const size R ← rows
+    const size C ← cols
+    mut tensor<f32, [size R, size C]> x ← tf32[size R, size C] {}
+    mut tensor<f32, [size C]> weight ← tf32[size C] {}
+    mut tensor<f32, [size C]> bias ← tf32[size C] {}
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            x[[i, j]] ← (((i * cols + j) * 37 % 101) ↦ f32) / 37.0 - 1.0
+        }
+    }
+    for range 0 ‥ cols let j {
+        weight[j] ← 0.8 + ((j % 11) ↦ f32) * 0.02
+        bias[j] ← ((j % 7) ↦ f32) * 0.03 - 0.09
+    }
+
+    let tensor<f32, [size R, size C]> probabilities ← softmax_rows(x)
+    print "softmax"
+    print rows
+    print cols
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            print probabilities[[i, j]]
+        }
+    }
+
+    let tensor<f32, [size R, size C]> rms ← rms_rows(x, weight)
+    print "norm_rms"
+    print rows
+    print cols
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            print rms[[i, j]]
+        }
+    }
+
+    let tensor<f32, [size R, size C]> layer ← layer_rows(x, weight, bias)
+    print "norm_layer"
+    print rows
+    print cols
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            print layer[[i, j]]
+        }
+    }
+}
+
+@ cli "runtime-rowops"
+@ operand int odd
+@ operand int medium
+@ operand int wide
+@ operand int vocabulary
+main args args {
+    exercise(3, args.odd)
+    exercise(2, args.medium)
+    exercise(2, args.wide)
+    exercise(1, args.vocabulary)
+    exercise(5, args.odd)
+}
