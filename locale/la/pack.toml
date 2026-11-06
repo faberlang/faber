@@ -2421,6 +2421,10 @@ help = "make the expression type match the expected type"
 message = "expression type mismatch"
 help = "make the expression type match the expected type"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main exit expression must have an integer type"
+help = "use an integer expression for the main exit code"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "valor peregrinus ignoti generis ({found}) in cellam {expected} reponi non potest"
 help = "translationem fidei per conversionem coge: `valor ↦ {expected}`"

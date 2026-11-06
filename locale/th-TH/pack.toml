@@ -1924,6 +1924,10 @@ help = "ทำให้ชนิดของ expression ตรงกับชน
 message = "ชนิดของ expression ไม่ตรงกัน"
 help = "ทำให้ชนิดของ expression ตรงกับชนิดที่คาดไว้"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "นิพจน์รหัสออกของ main ต้องมีชนิดเป็นจำนวนเต็ม"
+help = "ใช้นิพจน์จำนวนเต็มสำหรับรหัสออกของ main"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "ค่าแปลกปลอมที่ไม่ทราบชนิด ({found}) ไม่สามารถเก็บลงในเซลล์ชนิด {expected} ได้"
 help = "บังคับการถ่ายโอนความไว้วางใจด้วยการแปลง: `value ↦ {expected}`"

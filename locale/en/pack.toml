@@ -2771,6 +2771,10 @@ help = "use `{itera} {ex}` to iterate cursor items; cursors have no `{de}` key i
 message = "expression type mismatch"
 help = "provide a value of the required type, or convert it with `↦` when supported"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main exit expression must have an integer type"
+help = "use an integer expression for the main exit code"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "a foreign value of unknown type ({found}) cannot be stored in a cell of {expected}"
 help = "convert the imported value explicitly before storing it: `value ↦ {expected}`"
