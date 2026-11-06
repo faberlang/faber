@@ -1015,7 +1015,6 @@ impl<'a> BorrowChecker<'a> {
             }
             return;
         };
-        let params = params;
         if matches!(&callee.kind, HirExpressionKind::Path(def_id)
             if self.kernel_fns.contains(def_id))
         {
