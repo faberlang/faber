@@ -7,7 +7,7 @@ use radix_mir::{
 };
 use radix_types::{NumericWidth, Primitive, TypeId, TypeTable};
 
-fn eval_octeti_to_lista(
+fn eval_bytes_to_list(
     bytes: Vec<u8>,
     element_width: Option<NumericWidth>,
 ) -> Result<Value, RunnerError> {
@@ -50,8 +50,8 @@ fn eval_octeti_to_lista(
 }
 
 #[test]
-fn octeti_to_lista_u8_copies_bytes_in_one_pass() {
-    let result = eval_octeti_to_lista(vec![0xde, 0xad, 0xbe, 0xef], Some(NumericWidth::U8))
+fn bytes_to_list_u8_copies_bytes_in_one_pass() {
+    let result = eval_bytes_to_list(vec![0xde, 0xad, 0xbe, 0xef], Some(NumericWidth::U8))
         .expect("octeti to lista<u8>");
     let Value::Array(items) = result else {
         panic!("expected lista, got {result:?}");
@@ -68,8 +68,8 @@ fn octeti_to_lista_u8_copies_bytes_in_one_pass() {
 }
 
 #[test]
-fn empty_octeti_to_lista_u8_is_empty() {
-    let result = eval_octeti_to_lista(vec![], Some(NumericWidth::U8)).expect("empty octeti");
+fn empty_bytes_to_list_u8_is_empty() {
+    let result = eval_bytes_to_list(vec![], Some(NumericWidth::U8)).expect("empty octeti");
     let Value::Array(items) = result else {
         panic!("expected lista, got {result:?}");
     };
@@ -77,8 +77,8 @@ fn empty_octeti_to_lista_u8_is_empty() {
 }
 
 #[test]
-fn octeti_to_lista_unsized_numerus_fails_closed() {
-    let err = eval_octeti_to_lista(vec![0xde], None).expect_err("unsized lista must fail");
+fn bytes_to_list_unsized_integer_fails_closed() {
+    let err = eval_bytes_to_list(vec![0xde], None).expect_err("unsized lista must fail");
     assert_eq!(
         err.issue, "runner_list_b8_to_lista_conversion_requires_lista_u8",
         "expected u8-only reject, got: {err:?}"

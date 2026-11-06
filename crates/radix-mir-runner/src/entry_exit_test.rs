@@ -40,7 +40,7 @@ fn single_block_program(return_ty: MirType, terminator: MirTerminatorKind) -> Mi
 }
 
 #[test]
-fn numerus_entry_return_becomes_the_process_exit_status() {
+fn integer_entry_return_becomes_the_process_exit_status() {
     let types = TypeTable::new();
     let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = single_block_program(

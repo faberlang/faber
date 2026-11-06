@@ -518,7 +518,7 @@ mod born_typed {
     }
 
     #[test]
-    fn lista_f32_to_tensor_is_born_f32_with_the_old_reads() {
+    fn list_f32_to_tensor_is_born_f32_with_the_old_reads() {
         // 0.5 .. 3.5 are f32-exact, so the typed reads equal the boxed reads.
         let flat = floats(&[0.5, 1.5, 2.5, 3.5]);
         let tensor = from_flat(

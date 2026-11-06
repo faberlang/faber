@@ -155,7 +155,7 @@ fn out_of_range_and_wrong_rank_keep_the_error_text_and_code() {
 }
 
 #[test]
-fn negative_and_non_numerus_index_elements_keep_their_errors() {
+fn negative_and_non_integer_index_elements_keep_their_errors() {
     let value = tensor(dense(6, &[2, 3]));
     let error = get(&value, &[-1, 0]).unwrap_err();
     assert_eq!(error.issue, INVALID_INDEX_ISSUE);
