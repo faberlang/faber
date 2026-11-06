@@ -165,7 +165,7 @@ fn sink_into_lowers_to_die_call() {
 }
 
 #[test]
-fn sink_into_send_view_lowers_to_sermo_send() {
+fn sink_into_send_view_lowers_to_send_runtime_call() {
     let fixture = Fixture::new();
     let mut builder = fixture.builder(fixture.view, true);
     let sink = fixture.receiver(fixture.view);

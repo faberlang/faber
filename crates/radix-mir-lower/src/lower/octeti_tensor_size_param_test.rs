@@ -129,7 +129,7 @@ fn unwitnessed_size_param_extent_stays_symbolic() {
 /// witness read would leak an unfinalizable `TensorShapeSize` into the pin's
 /// shape operand (the linked `[T, D]` pin bakes `[3, 4]`).
 #[test]
-fn lista_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness() {
+fn list_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness() {
     let fixture = Fixture::new();
     let mut builder = fixture.builder(true);
 
@@ -157,10 +157,10 @@ fn lista_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness() {
 /// leaf has no `TensorShapeSize` row and would fail closed. (The conversio
 /// route's wrapper call — the site the ordinary `lista ↦ tensor` expression
 /// rides — is pinned by
-/// [`lista_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness`]
+/// [`list_source_conversion_keeps_the_symbolic_shape_terms_despite_a_witness`]
 /// above; a wrapper-flag flip fails that test.)
 #[test]
-fn lista_source_expression_site_keeps_the_symbolic_shape_terms_despite_a_witness() {
+fn list_source_expression_site_keeps_the_symbolic_shape_terms_despite_a_witness() {
     let fixture = Fixture::new();
     let mut builder = fixture.builder(true);
 
@@ -193,7 +193,7 @@ fn lista_source_expression_site_keeps_the_symbolic_shape_terms_despite_a_witness
 /// parameters stay symbolic. The witness flag must gate parameters only,
 /// never the run-time extents themselves.
 #[test]
-fn runtime_extent_axis_lowers_the_runtime_shape_operand_on_the_lista_source_path() {
+fn runtime_extent_axis_lowers_the_runtime_shape_operand_on_the_list_source_path() {
     let mut types = TypeTable::new();
     types.ensure_array(types.primitive(Primitive::Numerus));
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
