@@ -1199,10 +1199,102 @@ fn collect_gather_runtime_reads(
     }
 }
 
-/// The operand axes a run-time-extent matmul consumes: every axis whose dim is
-/// `Runtime`, left operand first (M = left axis 0, K = left axis 1), then the
-/// right operand (K = right axis 0, N = right axis 1; a rank-1 right operand
-/// has only axis 0). Literal axes need no resource.
+/// Recover a matmul operand's runtime axis resources. A resident transpose on
+/// the right maps logical `[K, N]` axes onto physical `[N, K]` input axes.
+fn matmul_runtime_operand_axes(
+    function: &MirFunction,
+    operand: &MirOperand,
+    validation: &MirValidationContext<'_>,
+    allow_transpose_view: bool,
+) -> Option<(MirLocalId, Vec<u32>)> {
+    let ty = crate::local_ty::operand_ty(function, operand)?;
+    let dims = crate::tensor_type::tensor_dims(ty, validation).ok()?;
+    let local_and_transposed = match operand {
+        MirOperand::Place(place)
+            if place.projections.is_empty() && matches!(place.base, MirPlaceBase::Local(_)) =>
+        {
+            let MirPlaceBase::Local(local) = place.base else {
+                return None;
+            };
+            (local, false)
+        }
+        MirOperand::Temp(temp) if allow_transpose_view => {
+            let source = function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|statement| {
+                    let MirStatementKind::RuntimeCall {
+                        destination: Some(destination),
+                        call:
+                            crate::MirRuntimeCall {
+                                intrinsic:
+                                    crate::MirIntrinsic::Collection(
+                                        crate::MirCollectionOp::TensorTranspose,
+                                    ),
+                                args,
+                                ..
+                            },
+                        ..
+                    } = &statement.kind
+                    else {
+                        return None;
+                    };
+                    if destination.base != MirPlaceBase::Temp(*temp)
+                        || !destination.projections.is_empty()
+                    {
+                        return None;
+                    }
+                    let [MirOperand::Place(source)] = args.as_slice() else {
+                        return None;
+                    };
+                    if !source.projections.is_empty() {
+                        return None;
+                    }
+                    match source.base {
+                        MirPlaceBase::Local(local) => Some(local),
+                        MirPlaceBase::Temp(_) => None,
+                    }
+                })?;
+            if dims.len() != 2 {
+                return None;
+            }
+            (source, true)
+        }
+        MirOperand::Place(place)
+            if allow_transpose_view
+                && place.projections.is_empty()
+                && matches!(place.base, MirPlaceBase::Temp(_)) =>
+        {
+            let MirPlaceBase::Temp(temp) = place.base else {
+                return None;
+            };
+            return matmul_runtime_operand_axes(
+                function,
+                &MirOperand::Temp(temp),
+                validation,
+                allow_transpose_view,
+            );
+        }
+        _ => return None,
+    };
+    let axes = dims
+        .iter()
+        .enumerate()
+        .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
+        .map(|(axis, _)| {
+            let physical_axis = if local_and_transposed.1 {
+                1 - axis
+            } else {
+                axis
+            };
+            u32::try_from(physical_axis).ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((local_and_transposed.0, axes))
+}
+
+/// Runtime axes of the two matmul operands. Literal axes need no resource.
 fn matmul_runtime_axes(
     left: &[crate::tensor_type::Dim],
     right: &[crate::tensor_type::Dim],
@@ -1280,26 +1372,16 @@ fn collect_matmul_runtime_reads(
             let [left, right] = call.args.as_slice() else {
                 continue;
             };
-            let operand = |arg: &MirOperand| match arg {
-                MirOperand::Place(place)
-                    if place.projections.is_empty()
-                        && matches!(place.base, MirPlaceBase::Local(_)) =>
-                {
-                    let MirPlaceBase::Local(local) = place.base else {
-                        return None;
-                    };
-                    let ty = crate::local_ty::operand_ty(function, arg)?;
-                    let dims = crate::tensor_type::tensor_dims(ty, validation).ok()?;
-                    Some((local, dims))
-                }
-                _ => None,
-            };
-            let (Some((left_local, left_dims)), Some((right_local, right_dims))) =
-                (operand(left), operand(right))
+            let Some((left_local, left_axes)) =
+                matmul_runtime_operand_axes(function, left, validation, false)
             else {
                 continue;
             };
-            let (left_axes, right_axes) = matmul_runtime_axes(&left_dims, &right_dims);
+            let Some((right_local, right_axes)) =
+                matmul_runtime_operand_axes(function, right, validation, true)
+            else {
+                continue;
+            };
             reads.extend(left_axes.into_iter().map(|axis| (left_local, axis)));
             reads.extend(right_axes.into_iter().map(|axis| (right_local, axis)));
         }
