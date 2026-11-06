@@ -214,7 +214,11 @@ impl Emitter<'_> {
                 continue;
             };
             writeln!(out, "typedef {inner_pointer} faber_elem_{suffix};").ok();
-            writeln!(out, "FABER_LIST_FAMILY({suffix}, faber_elem_{suffix}, NULL)").ok();
+            writeln!(
+                out,
+                "FABER_LIST_FAMILY({suffix}, faber_elem_{suffix}, NULL)"
+            )
+            .ok();
         }
         if !out.is_empty() {
             out.push('\n');
@@ -733,7 +737,10 @@ impl Emitter<'_> {
                 .iter()
                 .find(|field| field.binding == field_name)
                 .ok_or_else(|| unsupported("field the CLI record does not declare"))?;
-            return Ok(Self::cell_read(&format!("{var}.{}", field.c_name), field.class));
+            return Ok(Self::cell_read(
+                &format!("{var}.{}", field.c_name),
+                field.class,
+            ));
         }
         // A type-level constant has its own storage. Resolve it before interpreting the genus
         // path as an instance, which would try to read storage that a type name does not own.

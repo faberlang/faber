@@ -584,12 +584,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
             };
-            match codegen::generate_swift_cli(
-                &analysis.hir,
-                &analysis.types,
-                &analysis.interner,
-                cli_program,
-            ) {
+            match codegen::generate_swift_cli(&analysis.hir, &analysis.types, &analysis.interner, cli_program) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Swift(output)), diagnostics: analysis.diagnostics }
                 }
@@ -1573,22 +1568,20 @@ fn generate_sexp_cli_output(
     device_mode: DeviceMode,
     cli_program: &crate::cli::CliProgram,
 ) -> Result<crate::Output, SpannedCodegenError> {
-    let plan = crate::cli_descriptor::build_sexp_cli_plan(cli_program, &analysis.interner)
-        .map_err(|error| SpannedCodegenError {
-            message: error.message,
-            args: vec![DiagnosticArg::new("issue", error.issue)],
-            span: None,
-        })?;
+    let plan = crate::cli_descriptor::build_sexp_cli_plan(cli_program, &analysis.interner).map_err(|error| {
+        SpannedCodegenError { message: error.message, args: vec![DiagnosticArg::new("issue", error.issue)], span: None }
+    })?;
     prepare_mir_lowering_interner(analysis);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    let code = crate::mir::emit_sexp_text_with_cli(&mir.validated, &mir.interner, Some(&plan))
-        .map_err(|error| codegen::CodegenError {
+    let code = crate::mir::emit_sexp_text_with_cli(&mir.validated, &mir.interner, Some(&plan)).map_err(|error| {
+        codegen::CodegenError {
             message: error.message,
             args: vec![
                 DiagnosticArg::new("category", error.category),
                 DiagnosticArg::new("shape", error.shape),
             ],
-        })?;
+        }
+    })?;
     Ok(crate::Output::Sexp(crate::SexpOutput { code }))
 }
 

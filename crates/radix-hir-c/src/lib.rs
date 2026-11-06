@@ -54,7 +54,7 @@ mod tensor;
 mod valor;
 mod vector;
 
-pub use cli::{build_cli_plan, CliPlan};
+pub use cli::{CliPlan, build_cli_plan};
 pub use host_worker_count::with_host_worker_count;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
@@ -679,9 +679,7 @@ impl Emitter<'_> {
     /// uses even though helper requirements are discovered while writing bodies. Unsupported input
     /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
-        if hir.entry_is_async
-            || (!hir.entry_annotations.is_empty() && self.cli.is_none())
-        {
+        if hir.entry_is_async || (!hir.entry_annotations.is_empty() && self.cli.is_none()) {
             return Err(unsupported("async entry or entry annotations"));
         }
         // Every imported function's C symbol is a file-scope name of this
@@ -711,8 +709,10 @@ impl Emitter<'_> {
         for class in &cli_classes {
             self.need_class(*class);
             if let Ty::List(elem) = *class {
-                self.support
-                    .need(crate::helpers::Helper::List(elem, crate::helpers::ListOp::Push));
+                self.support.need(crate::helpers::Helper::List(
+                    elem,
+                    crate::helpers::ListOp::Push,
+                ));
             }
         }
         let mut items = self.items(hir)?;
@@ -741,7 +741,9 @@ impl Emitter<'_> {
                         cli::cli_structs(plan),
                         cli::cli_prototypes(plan),
                         cli::generate_cli_support(plan, &|def_id| {
-                            self.functions.get(&def_id).map(|function| function.name.clone())
+                            self.functions
+                                .get(&def_id)
+                                .map(|function| function.name.clone())
                         })?,
                         "    faber_cli_dispatch(faber_a, argc, argv);\n".to_owned(),
                     )
@@ -763,7 +765,9 @@ impl Emitter<'_> {
                         cli::cli_structs(plan),
                         cli::cli_prototypes(plan),
                         cli::generate_cli_support(plan, &|def_id| {
-                            self.functions.get(&def_id).map(|function| function.name.clone())
+                            self.functions
+                                .get(&def_id)
+                                .map(|function| function.name.clone())
                         })?,
                         parse,
                     )

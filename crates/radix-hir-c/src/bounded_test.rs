@@ -53,9 +53,8 @@ fn an_empty_bounded_list_has_its_capacity() {
 
 #[test]
 fn a_nested_list_instantiates_its_own_family() {
-    let code = emitted(
-        "main {\n    let list<list<int>> grid ← [[1], [2]]\n    print grid[1][0]\n}",
-    );
+    let code =
+        emitted("main {\n    let list<list<int>> grid ← [[1], [2]]\n    print grid[1][0]\n}");
     // A nested cell stores the inner family's pointer behind its cell
     // typedef, and the outer family is one more template instantiation.
     assert!(
@@ -74,9 +73,8 @@ fn a_nested_list_instantiates_its_own_family() {
 
 #[test]
 fn a_bounded_append_through_an_index_projection_keeps_the_capacity_trap() {
-    let code = emitted(
-        "main {\n    mut list<list<int, size 1>> rows ← [[1]]\n    rows[0].append(2)\n}",
-    );
+    let code =
+        emitted("main {\n    mut list<list<int, size 1>> rows ← [[1]]\n    rows[0].append(2)\n}");
     assert!(
         code.contains("faber_list_i64_of_fixed_capacity(faber_a, 1, (int64_t[]){INT64_C(1)}, 1)"),
         "the inner list is fixed, so a later push has the capacity the type names:\n{code}"

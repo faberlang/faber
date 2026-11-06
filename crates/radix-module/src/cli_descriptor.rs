@@ -471,13 +471,10 @@ pub fn build_sexp_cli_plan(
     program: &CliProgram,
     interner: &radix_lexer::Interner,
 ) -> Result<radix_mir_sexp::SexpCliPlan, radix_mir_sexp::SexpCliPlanError> {
-    use radix_mir_sexp::{
-        SexpCliCommand, SexpCliDefault, SexpCliField, SexpCliSurface, SexpCliType,
-    };
+    use radix_mir_sexp::{SexpCliCommand, SexpCliDefault, SexpCliField, SexpCliSurface, SexpCliType};
 
     let spelling = |symbol: radix_lexer::Symbol| interner.resolve(symbol).to_owned();
-    let plan_field = |draft: &SexpFieldDraft<'_>|
-     -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
+    let plan_field = |draft: &SexpFieldDraft<'_>| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
         let ty = match draft.ty {
             CliType::Textus => SexpCliType::Textus,
             CliType::Numerus => SexpCliType::Numerus,
@@ -522,38 +519,36 @@ pub fn build_sexp_cli_plan(
             rest: draft.rest,
         })
     };
-    let option_field =
-        |option: &CliOption| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
-            plan_field(&SexpFieldDraft {
-                binding: option.binding_symbol,
-                spelling: spelling(option.binding_symbol),
-                ty: &option.ty,
-                flag: option.flag,
-                default: option.default.as_ref(),
-                short: option.short.as_deref(),
-                long: option.long.as_deref(),
-                description: option.description.as_deref(),
-                global: option.global,
-                operand: false,
-                rest: false,
-            })
-        };
-    let operand_field =
-        |operand: &CliOperand| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
-            plan_field(&SexpFieldDraft {
-                binding: operand.binding_symbol,
-                spelling: spelling(operand.binding_symbol),
-                ty: &operand.ty,
-                flag: false,
-                default: operand.default.as_ref(),
-                short: None,
-                long: None,
-                description: operand.description.as_deref(),
-                global: operand.global,
-                operand: true,
-                rest: operand.rest,
-            })
-        };
+    let option_field = |option: &CliOption| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
+        plan_field(&SexpFieldDraft {
+            binding: option.binding_symbol,
+            spelling: spelling(option.binding_symbol),
+            ty: &option.ty,
+            flag: option.flag,
+            default: option.default.as_ref(),
+            short: option.short.as_deref(),
+            long: option.long.as_deref(),
+            description: option.description.as_deref(),
+            global: option.global,
+            operand: false,
+            rest: false,
+        })
+    };
+    let operand_field = |operand: &CliOperand| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
+        plan_field(&SexpFieldDraft {
+            binding: operand.binding_symbol,
+            spelling: spelling(operand.binding_symbol),
+            ty: &operand.ty,
+            flag: false,
+            default: operand.default.as_ref(),
+            short: None,
+            long: None,
+            description: operand.description.as_deref(),
+            global: operand.global,
+            operand: true,
+            rest: operand.rest,
+        })
+    };
     let mut entry_fields = Vec::new();
     for option in program.global_options.iter().chain(program.options.iter()) {
         entry_fields.push(option_field(option)?);
@@ -602,10 +597,7 @@ pub fn build_sexp_cli_plan(
         version: program.version.clone(),
         description: program.description.clone(),
         subcommand: program.mode == CliMode::Subcommand,
-        entry: SexpCliSurface {
-            index: 0,
-            fields: entry_fields,
-        },
+        entry: SexpCliSurface { index: 0, fields: entry_fields },
         commands,
     })
 }

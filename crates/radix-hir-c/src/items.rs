@@ -712,10 +712,9 @@ impl Emitter<'_> {
             else {
                 return Err(unsupported("command function"));
             };
-            let kind = self
-                .names
-                .binding_kind(param.def_id)
-                .ok_or_else(|| unsupported("command parameter the name catalog does not classify"))?;
+            let kind = self.names.binding_kind(param.def_id).ok_or_else(|| {
+                unsupported("command parameter the name catalog does not classify")
+            })?;
             let name = format!(
                 "{}{}",
                 match kind {

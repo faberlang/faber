@@ -15,7 +15,9 @@
 //! binding reads the parser's struct. Beyond the slice the builder fails
 //! closed with a stable `issue` slug.
 
-use radix_codegen_shared::cli_ir::{CliCommand, CliDefault, CliExit, CliMode, CliOption, CliProgram, CliType};
+use radix_codegen_shared::cli_ir::{
+    CliCommand, CliDefault, CliExit, CliMode, CliOption, CliProgram, CliType,
+};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::DefId;
 
@@ -218,10 +220,12 @@ impl CliPlan {
     /// some command surface (the descriptor's `ubique` posture).
     fn is_global(&self, field: &CliField) -> bool {
         self.commands.iter().any(|command| {
-            command
-                .surface
-                .as_ref()
-                .is_some_and(|surface| surface.fields.iter().any(|other| other.binding == field.binding && !other.operand))
+            command.surface.as_ref().is_some_and(|surface| {
+                surface
+                    .fields
+                    .iter()
+                    .any(|other| other.binding == field.binding && !other.operand)
+            })
         })
     }
 
@@ -336,17 +340,13 @@ pub fn build_cli_plan(
         // Only a command with an `argumenta` binding carries a record surface;
         // dispatch-only commands are called bare.
         let fields = surface_fields(&command_options, &command_operands)?;
-        let surface = command
-            .args_binding
-            .is_some()
-            .then_some(CliSurfacePlan {
-                index: index + 1,
-                record: format!("faber_cli_args_{}", index + 1),
-                fields,
-            });
+        let surface = command.args_binding.is_some().then_some(CliSurfacePlan {
+            index: index + 1,
+            record: format!("faber_cli_args_{}", index + 1),
+            fields,
+        });
         commands.push(CliCommandPlan {
-            def_id: command_def(command)
-                .ok_or_else(|| unsupported(ISSUE_MOUNTED))?,
+            def_id: command_def(command).ok_or_else(|| unsupported(ISSUE_MOUNTED))?,
             path: command.path.clone(),
             aliases: command.aliases.clone(),
             index: index + 1,
@@ -382,7 +382,11 @@ fn sanitize_field_name(name: &str) -> String {
             out.push('_');
         }
     }
-    if out.chars().next().is_some_and(|first| first.is_ascii_digit()) {
+    if out
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_digit())
+    {
         out.insert(0, 'f');
     }
     out
@@ -423,7 +427,11 @@ fn c_string(text: &str) -> String {
 fn padded_label(label: &str, description: Option<&str>) -> String {
     let width = label.chars().count();
     let padding = if width < 24 { 24 - width } else { 1 };
-    format!("  {label}{}{}", " ".repeat(padding), description.unwrap_or_default())
+    format!(
+        "  {label}{}{}",
+        " ".repeat(padding),
+        description.unwrap_or_default()
+    )
 }
 
 /// The struct typedefs for every record surface, in surface order.
@@ -445,9 +453,7 @@ fn cli_helpers(plan: &CliPlan) -> String {
         "__attribute__((noreturn)) static void faber_cli_error(const char *first, const char *second, const char *third) {\n    \
          fprintf(stderr, \"error: %s%s%s\\n\", first, second, third);\n    exit(2);\n}\n\n",
     );
-    if plan.any_value_field_of(|ty| {
-        matches!(ty, CliType::Numerus | CliType::ListaNumerus)
-    }) {
+    if plan.any_value_field_of(|ty| matches!(ty, CliType::Numerus | CliType::ListaNumerus)) {
         out.push_str(
             "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw) {\n    \
              const char *at = raw;\n    \
@@ -517,14 +523,19 @@ fn emit_help(
             suffix.push_str(&format!(" <{}>", operand.binding));
         }
     }
-    out.push_str(&format!("__attribute__((unused)) static void {name}(void) {{\n"));
+    out.push_str(&format!(
+        "__attribute__((unused)) static void {name}(void) {{\n"
+    ));
     out.push_str(&format!(
         "    printf(\"%s\\n\", {});\n",
         c_string(&format!("Usage: {usage}{suffix}"))
     ));
     if root && let Some(description) = &plan.description {
         out.push_str("    printf(\"%s\\n\", \"\");\n");
-        out.push_str(&format!("    printf(\"%s\\n\", {});\n", c_string(description)));
+        out.push_str(&format!(
+            "    printf(\"%s\\n\", {});\n",
+            c_string(description)
+        ));
     }
     if !options.is_empty() {
         out.push_str("    printf(\"%s\\n\", \"\");\n");
@@ -584,7 +595,11 @@ fn emit_parser(plan: &CliPlan, surface: &CliSurfacePlan, command: bool, out: &mu
         .iter()
         .filter(|field| !field.operand)
         .collect();
-    let operands: Vec<&CliField> = surface.fields.iter().filter(|field| field.operand).collect();
+    let operands: Vec<&CliField> = surface
+        .fields
+        .iter()
+        .filter(|field| field.operand)
+        .collect();
     let mut signature = format!(
         "__attribute__((unused)) static {} faber_cli_parse_{index}(faber_arena *faber_a",
         surface.record
@@ -635,9 +650,13 @@ fn emit_parser(plan: &CliPlan, surface: &CliSurfacePlan, command: bool, out: &mu
         ));
     }
     if command {
-        out.push_str("    const char **faber_rest = input;\n    int64_t faber_rest_len = input_len;\n");
+        out.push_str(
+            "    const char **faber_rest = input;\n    int64_t faber_rest_len = input_len;\n",
+        );
     } else {
-        out.push_str("    char **faber_rest = argv + 1;\n    int64_t faber_rest_len = (int64_t)argc - 1;\n");
+        out.push_str(
+            "    char **faber_rest = argv + 1;\n    int64_t faber_rest_len = (int64_t)argc - 1;\n",
+        );
     }
     out.push_str(
         "    const char **faber_pos = (const char **)faber_alloc(faber_a, sizeof(char *) * (size_t)(faber_rest_len > 0 ? faber_rest_len : 1));\n    \
@@ -729,7 +748,13 @@ fn default_text(default: &CliDefault, class: Ty) -> String {
         CliDefault::Text(value) => format!("faber_cli_text(faber_a, {})", c_string(value)),
         CliDefault::Integer(value) => format!("INT64_C({value})"),
         CliDefault::Float(value) => format!("{value}"),
-        CliDefault::Bool(value) => if *value { "true".to_owned() } else { "false".to_owned() },
+        CliDefault::Bool(value) => {
+            if *value {
+                "true".to_owned()
+            } else {
+                "false".to_owned()
+            }
+        }
         CliDefault::Nil | CliDefault::Expr(_) => match class {
             Ty::Text => "faber_text_make(faber_a, \"\", 0, 0)".to_owned(),
             Ty::List(elem) => format!("faber_list_{}_new(faber_a, 0)", elem_suffix(elem)),
@@ -793,9 +818,7 @@ fn emit_option_scan(prefix: &str, options: &[&CliField], out: &mut String) {
             option.parse_expression("faber_raw"),
         ));
     }
-    out.push_str(
-        "            faber_cli_error(\"unknown option '\", arg, \"'\");\n        }\n",
-    );
+    out.push_str("            faber_cli_error(\"unknown option '\", arg, \"'\");\n        }\n");
 }
 
 /// The whole C CLI support: helpers, help functions, per-surface parsers, and
@@ -813,7 +836,14 @@ pub(crate) fn generate_cli_support(
          return faber_text_copy(faber_a, raw, strlen(raw));\n}\n\n",
     );
     out.push_str(&cli_helpers(plan));
-    emit_help(plan, "faber_cli_help", &plan.name, &plan.entry.fields, true, &mut out);
+    emit_help(
+        plan,
+        "faber_cli_help",
+        &plan.name,
+        &plan.entry.fields,
+        true,
+        &mut out,
+    );
     emit_parser(plan, &plan.entry, false, &mut out);
     for command in &plan.commands {
         let usage = format!("{} {}", plan.name, command.path.join(" "));
@@ -847,10 +877,10 @@ pub(crate) fn cli_prototypes(plan: &CliPlan) -> String {
     out.push_str(
         "__attribute__((noreturn)) static void faber_cli_error(const char *first, const char *second, const char *third);\n",
     );
-    if plan.any_value_field_of(|ty| {
-        matches!(ty, CliType::Numerus | CliType::ListaNumerus)
-    }) {
-        out.push_str("__attribute__((unused)) static int64_t faber_cli_integer(const char *raw);\n");
+    if plan.any_value_field_of(|ty| matches!(ty, CliType::Numerus | CliType::ListaNumerus)) {
+        out.push_str(
+            "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw);\n",
+        );
     }
     if plan.any_value_field_of(|ty| ty == CliType::Fractus) {
         out.push_str("__attribute__((unused)) static double faber_cli_float(const char *raw);\n");
@@ -949,8 +979,7 @@ fn emit_dispatcher(
          if (faber_words_len == 0) { faber_cli_help(); exit(2); }\n",
     );
     for command in &commands {
-        let symbol = command_symbol(command.def_id)
-            .ok_or_else(|| unsupported(ISSUE_MOUNTED))?;
+        let symbol = command_symbol(command.def_id).ok_or_else(|| unsupported(ISSUE_MOUNTED))?;
         let mut paths = vec![command.path.clone()];
         for alias in &command.aliases {
             paths.push(
@@ -991,9 +1020,7 @@ fn emit_dispatcher(
                     surface.record, command.index, call_arguments
                 ));
             } else {
-                out.push_str(&format!(
-                    "        {symbol}(faber_a);\n        exit(0);\n"
-                ));
+                out.push_str(&format!("        {symbol}(faber_a);\n        exit(0);\n"));
             }
             out.push_str("    }\n");
         }
