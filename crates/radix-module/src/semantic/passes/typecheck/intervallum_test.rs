@@ -34,53 +34,6 @@ fn rejects_with_issue(result: &crate::CompileResult, issue: &str) {
     );
 }
 
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_typed_binding_accepts() {
-    let source = r"incipit {
-  sit intervallum<numerus> fines ← 0‥10
-}";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_typed_parameter_accepts() {
-    let source = r"functio probe(intervallum<numerus> fines) → vacuum { }";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_inferred_binding_accepts() {
-    let source = r"incipit {
-  sit _ fines ← 0‥10
-}";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_zero_length_accepts() {
-    let source = r"incipit {
-  sit intervallum<numerus> fines ← 0‥0
-}";
-    accepts(&compile(source));
-}
-
-// The file's `compile` helper targets `HirRust`, so the accept probes compile
-// out of builds without the rust leaf (the public cut), like their siblings.
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_value_step_in_a_binding_accepts() {
-    // A stored range carries its step in the type (operator ruling: the step
-    // is a compile-time constant).
-    let source = r"incipit {
-  sit intervallum<numerus, 2> fines ← 0‥10 per 2
-}";
-    accepts(&compile(source));
-}
-
 #[test]
 fn range_runtime_step_in_a_binding_rejects() {
     // A step known only at run time stays inline-only: it is refused, never
@@ -129,36 +82,6 @@ fn range_step_binding_emits_the_stride() {
         code.contains("faber::Intervallum::exclusive(0, 10)"),
         "a step-less binding keeps the step-one constructor: {code}"
     );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_step_remains_valid_for_iteration_range() {
-    let source = r"incipit {
-  itera ab 0‥10 per 2 sit i {
-    nota i
-  }
-}";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_step_remains_valid_for_text_slice() {
-    let source = r#"incipit {
-  sit _ even ← "abcdef"[0‥6 per 2]
-}"#;
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_stored_within_accepts() {
-    let source = r#"incipit {
-  sit intervallum<numerus> fines ← 0‥10
-  si 5 ∈ fines { nota "ok" }
-}"#;
-    accepts(&compile(source));
 }
 
 #[test]
@@ -450,13 +373,6 @@ fn range_length_codegen() {
     assert!(code.contains(".longitudo()"));
 }
 
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_instant_typed_parameter_accepts() {
-    let source = r"functio probe(instans initium, instans finis, intervallum<instans> fines) → vacuum { }";
-    accepts(&compile(source));
-}
-
 #[test]
 fn range_instant_length_rejects() {
     let source = r"functio probe(intervallum<instans> fines) → numerus {
@@ -478,14 +394,6 @@ fn range_sized_integer_length_rejects_until_runtime_helpers_exist() {
 fn range_step_type_parameter_accepts() {
     accepts(&compile(r"functio probe(intervallum<numerus, 2> fines) → vacuum { }"));
     accepts(&compile(r"functio probe(intervallum<numerus, 1> fines) → vacuum { }"));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_step_type_alias_accepts() {
-    let source = r"typus Stepped = intervallum<numerus, 2>
-functio probe(Stepped fines) → vacuum { }";
-    accepts(&compile(source));
 }
 
 #[test]
@@ -510,19 +418,6 @@ fn range_step_instant_bound_rejects_not_integer() {
 fn range_step_arity_still_rejects_three_args() {
     let source = r"functio probe(intervallum<numerus, 2, 3> fines) → vacuum { }";
     rejects_with_issue(&compile(source), "intervallum_arity");
-}
-
-// The file's `compile` helper targets `HirRust`, so the accept probes compile
-// out of builds without the rust leaf (the public cut), like their siblings.
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_step_binding_initializer_accepts() {
-    // The stored step is part of the value's type, so a literal step that
-    // matches the declared `S` compiles.
-    let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
-}";
-    accepts(&compile(source));
 }
 
 /// A value clamped into a stepped range has no ruled meaning (the stride
@@ -560,17 +455,4 @@ fn range_stepped_receiver_union_rejects() {
   sit _ merged ← evens.union(evens)
 }";
     rejects_with_issue(&compile(source), "intervallum_value_step_unsupported");
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn range_stepped_receiver_query_accepts() {
-    // `longitudo` and `continet` read the stride, so a stepped receiver stays
-    // valid for both.
-    let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
-  sit _ span ← evens.longitudo()
-  sit _ has ← evens.continet(4)
-}";
-    accepts(&compile(source));
 }

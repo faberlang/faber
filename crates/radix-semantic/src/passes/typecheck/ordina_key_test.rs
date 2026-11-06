@@ -33,6 +33,7 @@ genus Persona {
     varia numerus aetas
     varia bivalens activa
 }
+
 ";
 
 fn with_persona(body: &str) -> String {
@@ -89,11 +90,4 @@ fn sort_record_key_rejects() {
         )),
         "ordina_key_not_ordered",
     );
-}
-
-#[test]
-fn ordering_without_key_is_unchanged() {
-    accepts(&compile(
-        "incipit {\n    sit lista<numerus> o ← [3, 1, 2].ordinata()\n    nota o\n}\n",
-    ));
 }

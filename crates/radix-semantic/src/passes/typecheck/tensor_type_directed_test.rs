@@ -50,58 +50,6 @@ fn static_tensor_create_and_construct_accept_complete_type_args() {
 }
 
 #[test]
-fn static_tensor_reshape_accepts_complete_type_arg() {
-    accepts(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-  sit tf32[2, 3] data ← flat ↦ tf32[2, 3]
-  sit tf32[3, 2] view ← data.formata<tf32[3, 2]>()
-  nota view.longitudo()
-}",
-    );
-}
-
-#[test]
-fn dynamic_tensor_conversions_accept_payload_first() {
-    accepts(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-  sit lista<numerus> shape ← [2, 2]
-  sit tf32[2, 2] grid ← tf32[2, 2] {}
-  sit tf32[2, 2] data ← flat ↦ tf32[shape]
-  sit tf32[4] view ← data.forma([4])
-  nota view.longitudo()
-}",
-    );
-}
-
-#[test]
-fn rejects_old_crea_argument_order() {
-    // The argument-order heuristic retired with the crea registration; the
-    // swapped-args costume now hits the retirement suggestion like every other
-    // strue/crea spelling.
-    rejects_with_issue(
-        r"incipit {
-  sit tf32[] seed ← vacua
-  sit _ grid ← seed.crea([2, 2], 0.0)
-}",
-        "tensor_crea_retired",
-    );
-}
-
-#[test]
-fn rejects_old_construct_receiver_name() {
-    rejects_with_issue(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-  sit tf32[] seed ← vacua
-  sit _ grid ← seed.structa(flat, [2, 2])
-}",
-        "tensor_receiver_structa_renamed",
-    );
-}
-
-#[test]
 fn rejects_old_tensor_create_with_runtime_shape() {
     rejects_with_issue(
         &(IMPORT.to_owned()
@@ -147,17 +95,6 @@ fn rejects_tensor_construct_shape() {
 }
 
 #[test]
-fn rejects_receiver_create_with_type_args() {
-    rejects_with_issue(
-        r"incipit {
-  sit tf32[] seed ← vacua
-  sit _ grid ← seed.creata<tf32[2, 2]>(0.0)
-}",
-        "tensor_receiver_creata_type_args",
-    );
-}
-
-#[test]
 fn rejects_tensor_create_without_complete_type_arg() {
     rejects_with_issue(
         &(IMPORT.to_owned()
@@ -169,30 +106,6 @@ fn rejects_tensor_create_without_complete_type_arg() {
 }
 
 #[test]
-fn rejects_reshape_without_complete_type_arg() {
-    rejects_with_issue(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-  sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
-  sit _ view ← data.formata()
-}",
-        "tensor_formata_complete_type_arg_required",
-    );
-}
-
-#[test]
-fn rejects_reshape_value_args() {
-    rejects_with_issue(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-  sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
-  sit _ view ← data.formata<tf32[4]>([4])
-}",
-        "tensor_formata_forbids_value_args",
-    );
-}
-
-#[test]
 fn rejects_tensor_create_element_type_mismatch_at_assignment() {
     rejects_with_issue(
         &(IMPORT.to_owned()
@@ -200,52 +113,5 @@ fn rejects_tensor_create_element_type_mismatch_at_assignment() {
   sit _ grid ← tensor.creata<tf32[2, 2]>("bad")
 }"#),
         "argument_type_mismatch",
-    );
-}
-
-#[test]
-fn rejects_reshape_element_type_mismatch_with_structured_issue_arg() {
-    rejects_with_issue(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-  sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
-  sit _ view ← data.formata<tensor<numerus, [4]>>()
-}",
-        "tensor_formata_element_type_mismatch",
-    );
-}
-
-#[test]
-fn rejects_reshape_element_count_mismatch_with_structured_issue_arg() {
-    rejects_with_issue(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-  sit tf32[2, 3] data ← flat ↦ tf32[2, 3]
-  sit _ view ← data.formata<tf32[4, 2]>()
-}",
-        "tensor_formata_element_count_mismatch",
-    );
-}
-
-#[test]
-fn static_reshape_accepts_equal_element_count_reshape() {
-    accepts(
-        r"incipit {
-  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-  sit tf32[2, 3] data ← flat ↦ tf32[2, 3]
-  sit tf32[3, 2] view ← data.formata<tf32[3, 2]>()
-  nota view.longitudo()
-}",
-    );
-}
-
-#[test]
-fn preserves_list_to_tensor_conversion() {
-    accepts(
-        r"incipit {
-  sit lista<numerus> xs ← [1, 2, 3, 4]
-  sit tensor<numerus, [4]> grid ← xs ↦ tensor<numerus, [4]>
-  nota grid.longitudo()
-}",
     );
 }

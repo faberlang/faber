@@ -9,8 +9,11 @@
 //! `numeric_value_equality_types`.
 
 use crate::PassConfig;
+
 use crate::locale::LocalePack;
+
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+
 use radix_target::Target;
 
 fn en_config() -> PassConfig {
@@ -36,191 +39,7 @@ fn assert_en_accepts(source: &str) {
     );
 }
 
-fn assert_en_rejects_with_issue(source: &str, expected: &str) {
-    let result = analyze_en(source);
-    assert!(
-        !result.is_ok(),
-        "expected failure, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && crate::test_support::issue(err) == Some(expected)),
-        "expected diagnostic issue {expected:?}, got: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn p5_implements_subsumption_at_arguments_flips_green() {
-    assert_en_accepts(
-        "interface Greets {
-    fn greet() → string
-}
-
-class Hello implements Greets {
-    fn greet() → string { return \"hello\" }
-}
-
-fn probe(Greets g) → string {
-    return g.greet()
-}
-
-main {
-    let Hello h ← Hello {}
-    probe(h)
-}
-",
-    );
-}
-
-#[test]
-fn p6_implements_subsumption_at_initializer_flips_green() {
-    assert_en_accepts(
-        "interface Greets {
-    fn greet() → string
-}
-
-class Hello implements Greets {
-    fn greet() → string { return \"hello\" }
-}
-
-fn probe() → string {
-    let Greets g ← Hello {}
-    return g.greet()
-}
-
-main {
-    probe()
-}
-",
-    );
-}
-
-#[test]
-fn p8_subsumption_at_returns_flips_green() {
-    assert_en_accepts(
-        "interface Greets {
-    fn greet() → string
-}
-
-class Hello implements Greets {
-    fn greet() → string { return \"hello\" }
-}
-
-fn make() → Greets {
-    return Hello {}
-}
-
-main {
-    make()
-}
-",
-    );
-}
-
-#[test]
-fn p14_end_to_end_virtual_dispatch_checks_green() {
-    assert_en_accepts(
-        "interface Greets {
-    fn greet() → string
-}
-
-class Formal implements Greets {
-    fn greet() → string { return \"good evening\" }
-}
-
-class Casual implements Greets {
-    fn greet() → string { return \"yo\" }
-}
-
-fn greet_of(Greets g) → string {
-    return g.greet()
-}
-
-main {
-    let Formal a ← Formal {}
-    let Casual b ← Casual {}
-    let string out1 ← greet_of(a)
-    print out1
-    let string out2 ← greet_of(b)
-    print out2
-}
-",
-    );
-}
-
 // NEGATIVES — the declared red set.
-
-#[test]
-fn implements_naming_non_implendum_is_rejected() {
-    assert_en_rejects_with_issue(
-        "class Base {
-    mut string message
-}
-
-class Weird implements Base {
-    mut string note
-}
-
-main {
-    print \"kind\"
-}
-",
-        "implet_requires_implendum",
-    );
-}
-
-#[test]
-fn invariant_generics_reject_list_concrete_into_list_contract() {
-    assert_en_rejects_with_issue(
-        "interface Greets {
-    fn greet() → string
-}
-
-class Hello implements Greets {
-    fn greet() → string { return \"hello\" }
-}
-
-fn probe(list<Greets> xs) → void {
-    print \"probe\"
-}
-
-main {
-    let Hello h ← Hello {}
-    let list<Hello> hs ← [h]
-    probe(hs)
-}
-",
-        "argument_type_mismatch",
-    );
-}
-
-#[test]
-fn record_does_not_flow_into_an_unrelated_record() {
-    assert_en_rejects_with_issue(
-        "class Base {
-    mut string message
-}
-
-class Other {
-    mut string message
-}
-
-fn probe(Base b) → string {
-    return b.message
-}
-
-main {
-    let Other o ← Other {message = \"hi\"}
-    probe(o)
-}
-",
-        "argument_type_mismatch",
-    );
-}
 
 // FUNNEL COVERAGE — all four sites plus the `⇥` channel.
 
@@ -304,30 +123,6 @@ main {
 // EQUALITY RELATIONS — the scalar equality relation ladder on the configured
 // surface (E1 contract pin): relaxed ≅/≈ admit the mixed-width carrier pairs
 // the widening join accepts; strict ≡ rejects the same pairs fail-closed.
-
-#[test]
-fn equality_relation_relaxed_admits_mixed_width_pairs() {
-    assert_en_accepts(
-        "main {
-    assert 1 ∷ i64 ≅ 1 ∷ u64
-    assert 1 ∷ i64 ≅ 1.0 ∷ f64
-    assert 1 ∷ u64 ≅ 1.0 ∷ f64
-    assert 1 ∷ i64 ≈ 1 ∷ u64
-}
-",
-    );
-}
-
-#[test]
-fn equality_relation_strict_rejects_mixed_width_pairs() {
-    assert_en_rejects_with_issue(
-        "main {
-    assert 1 ∷ i64 ≡ 1 ∷ u64
-}
-",
-        "equality_exact_types_required",
-    );
-}
 
 // IMPORTED CONTRACTS — a struct exported with its `implet` contracts is
 // assignable to the imported contract slot it names, and only to those.

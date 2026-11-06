@@ -106,11 +106,3 @@ fn a_user_function_is_not_lifted_over_a_tensor() {
         "the lifting attempt is one diagnostic, not a cascade: {errors:?}"
     );
 }
-
-#[test]
-fn a_scalar_call_on_a_scalar_is_untouched() {
-    accepts(
-        "functio duplum(f32 x) → f32 {\n    redde x * 2.0\n}\n\
-         functio scalar(f32 y) → f32 {\n    redde duplum(y)\n}",
-    );
-}

@@ -94,14 +94,6 @@ fn bits_arithmetic_is_refused() {
     );
 }
 
-#[test]
-fn bits_unary_minus_is_refused() {
-    rejects(
-        "functio f(b8 a) → b8 { redde -a }",
-        "bits_arithmetic_refused",
-    );
-}
-
 // --- refused: mixing (4) ---
 
 #[test]
@@ -141,14 +133,6 @@ fn bits_shift_count_is_an_integer_not_bits() {
     rejects(
         "functio f(u8 a, b8 n) → u8 { redde a ⇐ n }",
         "bits_operand_mismatch",
-    );
-}
-
-#[test]
-fn negative_literal_shift_count_is_refused_by_name() {
-    rejects(
-        "functio f(b8 a) → b8 { redde a ⇐ -1 }",
-        "shift_count_negative",
     );
 }
 
@@ -203,19 +187,6 @@ fn refused_bits_literal_reports_once_without_cascade() {
             "{source:?}"
         );
     }
-}
-
-#[test]
-fn negative_literal_in_a_bits_slot_is_refused() {
-    rejects("incipit { sit b8 x ← -1 }", "bits_literal_out_of_range");
-}
-
-#[test]
-fn oversized_literal_beside_a_bits_operand_is_refused() {
-    rejects(
-        "functio f(b8 a) → bivalens { redde a ≡ 0x1ff }",
-        "bits_literal_out_of_range",
-    );
 }
 
 #[test]

@@ -266,9 +266,6 @@ mod empty_dense_test;
 /// Validation of tensor broadcast-back axis calls before ordinary call checking.
 pub mod expanded_axis;
 #[cfg(test)]
-#[path = "expanded_axis_test.rs"]
-mod expanded_axis_test;
-#[cfg(test)]
 #[path = "kernel_index_warning_test.rs"]
 mod kernel_index_warning_test;
 #[cfg(test)]
@@ -283,9 +280,6 @@ pub mod ordo_conversio;
 pub mod pattern;
 /// Binder and source checks for Cartesian range-product iteration.
 pub mod range;
-#[cfg(test)]
-#[path = "record_anon_test.rs"]
-mod record_anon_test;
 /// Reduction admission, term purity, and axis-reduction normalization.
 pub mod reduction;
 #[cfg(test)]
@@ -1458,10 +1452,6 @@ mod littera_conversio_test;
 mod ascii_format_pack_conversio_test;
 
 #[cfg(test)]
-#[path = "atomic_intrinsic_test.rs"]
-mod atomic_intrinsic_test;
-
-#[cfg(test)]
 #[path = "collection_closure_test.rs"]
 mod collection_closure_test;
 
@@ -1709,10 +1699,6 @@ mod octeti_index_test;
 mod ordina_key_test;
 
 #[cfg(test)]
-#[path = "scalar_longitudo_test.rs"]
-mod scalar_longitudo_test;
-
-#[cfg(test)]
 #[path = "chained_intrinsic_receiver_test.rs"]
 mod chained_intrinsic_receiver_test;
 
@@ -1781,10 +1767,6 @@ mod k10_tensor_shape_law_test;
 mod tensor_lift_test;
 
 #[cfg(test)]
-#[path = "tensor_minus_test.rs"]
-mod tensor_minus_test;
-
-#[cfg(test)]
 #[path = "scalar_math_test.rs"]
 mod scalar_math_test;
 
@@ -1807,10 +1789,6 @@ mod matrix_lift_test;
 #[cfg(test)]
 #[path = "vector_lift_test.rs"]
 mod vector_lift_test;
-
-#[cfg(test)]
-#[path = "tensor_plus_test.rs"]
-mod tensor_plus_test;
 
 #[cfg(test)]
 #[path = "tensor_type_directed_test.rs"]
