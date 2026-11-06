@@ -57,8 +57,8 @@ fn itera_lockstep_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(
-                "functio f(lista<numerus> xs, lista<numerus> ys) → vacuum {{ \
-                 itera ex xs, ys {modifier} x, y {{ nota x }} }}"
+                "functio f() → vacuum {{ \
+                 itera ex [1, 2] et [3, 4] {modifier} x et y {{ nota x }} }}"
             ),
             "IteraLockstep",
             mutable,
@@ -67,17 +67,15 @@ fn itera_lockstep_carries_binder_mutability() {
 }
 
 #[test]
-fn itera_range_carries_binder_mutability() {
-    for (modifier, mutable) in [("varia", true), ("sit", false)] {
-        assert_flag(
-            &format!(
-                "functio f(numerus m, numerus n) → vacuum {{ \
-                 itera ab 0‥m, 0‥n {modifier} i, j {{ nota i }} }}"
-            ),
-            "IteraRange",
-            mutable,
-        );
-    }
+fn itera_nested_range_clause_is_named_until_nested_lowering_is_added() {
+    crate::test_support::assert_rejects_with_issue_la(
+        r"
+functio f() {
+    itera ab 0‥2, ab 0‥3 varia i, j { nota i }
+}
+",
+        "itera_nested_clause_unsupported",
+    );
 }
 
 #[test]

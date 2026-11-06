@@ -1,36 +1,36 @@
-//! NR-2 (nary-range-walk): driver-level proofs for the Cartesian
-//! `itera ab` range product.
+//! Driver-level coverage for the grouped iteration-head AST.
 //!
-//! The semantic laws are proven in the `radix-semantic` leaf; these probes
-//! run the same statements through the full module driver so the product is
-//! checked exactly as user packages meet it — parse, lower, typecheck — and,
-//! since NR-4 (e55457166), the Rust target emits the product.
+//! Single-clause loops retain their existing lowering. Multi-clause forms
+//! parse in the parser tests but remain a named lowering refusal until the
+//! nested-loop lowering part.
 
-use super::test_support::{assert_accepts_la, assert_analysis_accepts_la, assert_analysis_rejects_with_issue_la};
+use super::test_support::{assert_analysis_accepts_la, assert_analysis_rejects_with_issue_la};
 
 #[test]
-fn n2_range_product_typechecks_through_the_driver() {
-    assert_analysis_accepts_la(
+fn n2_range_clauses_are_named_until_nested_lowering() {
+    assert_analysis_rejects_with_issue_la(
         r"
 functio grid(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n sit i, j {
+    itera ab 0‥m, ab 0‥n sit i, j {
         nota i
     }
 }
 ",
+        "itera_nested_clause_unsupported",
     );
 }
 
 #[test]
-fn n3_range_product_typechecks_through_the_driver() {
-    assert_analysis_accepts_la(
+fn n3_range_clauses_are_named_until_nested_lowering() {
+    assert_analysis_rejects_with_issue_la(
         r"
 functio cube(numerus m, numerus n, numerus k) → vacuum {
-    itera ab 0‥m, 0‥n, 0‥k sit i, j, p {
+    itera ab 0‥m, ab 0‥n, ab 0‥k sit i, j, p {
         nota p
     }
 }
 ",
+        "itera_nested_clause_unsupported",
     );
 }
 
@@ -48,69 +48,67 @@ functio line(numerus m) → vacuum {
 }
 
 #[test]
-fn driver_rejects_range_product_count_mismatch() {
+fn mismatched_binder_clause_count_keeps_its_named_refusal() {
     assert_analysis_rejects_with_issue_la(
         r"
 functio short(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n sit i {
+    itera ab 0‥m, ab 0‥n sit i {
         nota i
     }
 }
 ",
-        "itera_range_source_binder_arity_mismatch",
+        "itera_binder_clause_shape_mismatch",
     );
 }
 
 #[test]
-fn driver_rejects_range_product_extent_binder_shadowing() {
+fn multi_clause_extent_shadowing_waits_for_nested_lowering() {
     assert_analysis_rejects_with_issue_la(
         r"
 functio shadow(numerus m, numerus k) → vacuum {
-    itera ab 0‥m, 0‥k sit i, k {
+    itera ab 0‥m, ab 0‥k sit i, k {
         nota i
     }
 }
 ",
-        "itera_range_extent_binder_shadowing",
+        "itera_nested_clause_unsupported",
     );
 }
 
 #[test]
-fn driver_rejects_range_product_mixed_member() {
+fn multi_clause_mixed_range_member_waits_for_nested_lowering() {
     assert_analysis_rejects_with_issue_la(
         r"
 functio mixed(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, n sit i, j {
+    itera ab 0‥m, ab n sit i, j {
         nota i
     }
 }
 ",
-        "itera_range_mixed_source",
+        "itera_nested_clause_unsupported",
     );
 }
 
 #[test]
-fn driver_rejects_range_product_apud_clause() {
+fn multi_clause_apud_waits_for_nested_lowering() {
     assert_analysis_rejects_with_issue_la(
         r"
 functio coord(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n apud [c] sit i, j {
+    itera ab 0‥m, ab 0‥n apud [c] sit i, j {
         nota i
     }
 }
 ",
-        "itera_apud_requires_ex",
+        "itera_nested_clause_unsupported",
     );
 }
 
 #[test]
-fn driver_keeps_lockstep_laws_off_the_range_product_route() {
-    // The zip form (`ex`) keeps its own identity on the same mismatch shape:
-    // the product never reaches the for-from lockstep checker.
+fn single_clause_lockstep_laws_stay_on_the_lockstep_route() {
     assert_analysis_rejects_with_issue_la(
         r"
 functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
-    itera ex xs, ys sit x {
+    itera ex xs et ys sit x {
         nota x
     }
 }
@@ -121,19 +119,15 @@ functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_target_emits_the_range_product_through_the_driver() {
-    // NR-4 settled contract: the Rust target emits the Cartesian product as
-    // ordered nested range loops (extent/walk shape byte-pinned in the
-    // `radix-hir-rust` leaf). Through the driver that is a clean compile —
-    // codegen output present, no error diagnostics. The malformed-product
-    // laws above keep failing closed at typecheck.
-    assert_accepts_la(
+fn rust_target_sees_the_named_multi_clause_refusal() {
+    assert_analysis_rejects_with_issue_la(
         r"
 functio grid(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n sit i, j {
+    itera ab 0‥m, ab 0‥n sit i, j {
         nota i
     }
 }
 ",
+        "itera_nested_clause_unsupported",
     );
 }

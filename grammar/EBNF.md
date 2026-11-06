@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= 'itera' (itera_clause ((',' | 'et') itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('ex' | 'ab') expression
+itera_clause ::= ('ex' | 'ab') expression ('et' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('et' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -2490,7 +2490,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` has explicit source clauses: every clause starts with `ex` or `ab`; comma-separated clauses mean nested loops, while `et` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `itera ab r1, ab r2 sit i, j { … }` is nested range iteration, while `itera ex a et ex b sit x, y { … }` walks both sources together. `itera de …` remains unary key iteration. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the

@@ -187,72 +187,84 @@ impl Parser {
 
     /// Parse an `itera` loop and its ownership mode.
     ///
-    /// Grammar (canonical spellings):
-    ///
-    /// ```text
-    /// itera-stmt := `itera` source-series [apud-clause] [filum-clause]
-    ///               (`sit`|`varia`) itera-binding if-body [cape-clause]
-    /// source-series := (`ex`|`ab`) expr (`,` expr)* | `de` expr
-    /// apud-clause := `apud` `[` IDENTIFIER (`,` IDENTIFIER)* `]`
-    /// filum-clause := `filum` IDENTIFIER
-    /// itera-binding := array-pattern | object-pattern | IDENTIFIER (`,` IDENTIFIER)*
-    /// ```
-    ///
-    /// The parser records the source preposition mode; later phases validate
-    /// the semantic source shape for that mode. `ex` and `ab` admit the
-    /// comma-separated source series (`ex` lockstep zip, `ab` Cartesian range
-    /// product); `de` stays unary. Source/binder arity and range membership
-    /// are semantic laws, not parse decisions. Sources and bindings are nonempty;
-    /// omitted `apud` yields an empty vector and omitted `filum` yields `None`.
-    ///
-    /// # Errors
-    ///
-    /// Rejects a missing mode/binder/body or writable `de` binder. Retired binder words
-    /// and direct sort/reduce sources append diagnostics while preserving the loop node.
+    /// A head is a comma-separated sequence of clauses. Each clause has one
+    /// mode and one or more sources joined by `et`/`and`; binders mirror that
+    /// grouping. Parenthesized `and` remains a boolean operator in a source.
     pub(super) fn parse_itera_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Itera)?;
 
-        let mode = if self.eat_keyword_ident(TokenKind::Ex) {
-            IteraMode::Ex
-        } else if self.eat_keyword_ident(TokenKind::De) {
-            IteraMode::De
-        } else if self.eat_identifier_text("ab") {
-            IteraMode::Ab
-        } else {
-            return Err(self
-                .expected_statement_error("itera_mode")
-                .with_arg("expected", "'ex', 'de', or 'ab'"));
-        };
-
-        // The loop binder `fixum name {` is not a sort key body: bar the sort
-        // expression's body at the source's own expression depth.
-        let previous_sort_bar = self.sort_body_barred_at;
-        self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
-        let sources = self.parse_itera_sources(mode);
-        self.sort_body_barred_at = previous_sort_bar;
-        let sources = sources?;
-        // A bare sort or reduce source requires a prior name binding, so its
-        // computation is kept separate from the loop head.
-        // Parenthesised expressions stay loop sources; only the direct
-        // expression kind is refused. The loop still parses so one file
-        // reports every site.
-        for source in &sources {
-            if matches!(source.kind, ExprKind::Sort(_) | ExprKind::Reducta(_)) {
-                self.errors.push(
-                    ParseError::structured(ParseErrorKind::ExpressionInvalid, source.span)
-                        .with_arg("issue", "itera_source_sort_reduce_unbound"),
+        let mut clauses = Vec::new();
+        let de_mode = self.check_keyword_ident(TokenKind::De);
+        if de_mode {
+            self.advance();
+            let source = self.parse_itera_source()?;
+            clauses.push(IteraClause {
+                mode: IteraMode::De,
+                sources: vec![source],
+            });
+            if self.check(&TokenKind::Comma) {
+                return Err(
+                    ParseError::structured(ParseErrorKind::Expected, self.current_span())
+                        .with_arg("issue", "itera_de_comma_clause"),
                 );
             }
+        } else {
+            loop {
+                let mode = if self.eat_keyword_ident(TokenKind::Ex) {
+                    IteraMode::Ex
+                } else if self.eat_identifier_text("ab") {
+                    IteraMode::Ab
+                } else if self.check_keyword_ident(TokenKind::De) {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::Expected,
+                        self.current_span(),
+                    )
+                    .with_arg("issue", "itera_de_comma_clause"));
+                } else if clauses.is_empty() {
+                    return Err(self
+                        .expected_statement_error("itera_mode")
+                        .with_arg("expected", "'ex', 'de', or 'ab'"));
+                } else {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::Expected,
+                        self.current_span(),
+                    )
+                    .with_arg("issue", "itera_bare_comma_source"));
+                };
+                let mut sources = vec![self.parse_itera_source()?];
+                while self.eat_keyword_ident(TokenKind::Et) {
+                    sources.push(self.parse_itera_source()?);
+                }
+                clauses.push(IteraClause { mode, sources });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
         }
-        let apud = if self.eat_keyword_ident(TokenKind::Apud) {
+
+        // Sort/reduction bodies cannot steal the loop's mutability marker and
+        // binder. The source barrier itself is installed one expression at a
+        // time by `parse_itera_source`.
+        let sort_scope = self.sort_body_barred_at;
+        self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
+        let apud_flat = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {
             Vec::new()
         };
-        // The lane-binder clause rides the shared itera head, in the same
-        // position as `summa`'s. Registry identity, rather than raw spelling,
-        // keeps this contextual claim locale-aware. The parser records the
-        // name; semantic lowering owns the binding's meaning.
+        self.sort_body_barred_at = sort_scope;
+        let apud = if clauses.len() <= 1 {
+            vec![apud_flat]
+        } else if apud_flat.len() == clauses.len() {
+            apud_flat.into_iter().map(|name| vec![name]).collect()
+        } else if apud_flat.is_empty() {
+            vec![Vec::new(); clauses.len()]
+        } else {
+            let mut groups = vec![Vec::new(); clauses.len()];
+            groups[0] = apud_flat;
+            groups
+        };
+        // Lane identity remains locale-aware; semantic lowering owns its meaning.
         let filum = if matches!(
             self.peek().kind,
             TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
@@ -265,60 +277,83 @@ impl Parser {
 
         let mutability_span = self.current_span();
         let mutability = self.parse_binder_mutability()?;
-        // HIR's itera node does not retain the source mutability marker, so
-        // reject this mode conflict while the parser still has that fact.
-        if matches!(mode, IteraMode::De) && matches!(mutability, AstMutability::Mutable) {
+        // English spells the mutable form as `let mut`; consume the second
+        // particle only on this itera head so other binder constructs retain
+        // their established grammar.
+        let mutability = if matches!(mutability, AstMutability::Immutable)
+            && self.keyword_surface("sit") != "sit"
+            && self.eat_keyword_ident(TokenKind::Varia)
+        {
+            AstMutability::Mutable
+        } else {
+            mutability
+        };
+        if de_mode && matches!(mutability, AstMutability::Mutable) {
             return Err(
                 ParseError::structured(ParseErrorKind::Expected, mutability_span)
                     .with_arg("issue", "itera_de_requires_fixum")
                     .with_arg("expected", "the fixed form `sit`"),
             );
         }
-        // A name binder may continue through commas (`itera_binding`'s
-        // IDENTIFIER series); pattern binders and the legacy `_` loop
-        // variable close the head. The token decides before parsing.
-        let binder_is_name = matches!(self.peek().kind, TokenKind::Ident(_));
-        // A top-level `_` in an itera binder is the legacy unused loop
-        // variable, not a destructuring wildcard. Keep it as an identifier;
-        // wildcard patterns remain available inside array/object binders.
-        let binding = if matches!(self.peek().kind, TokenKind::Underscore(_)) {
-            BindingPattern::Ident(self.parse_ident()?)
-        } else {
-            self.parse_binding_pattern()?
-        };
-        let mut bindings = vec![binding];
-        if binder_is_name {
-            while self.eat(&TokenKind::Comma) {
-                bindings.push(BindingPattern::Ident(self.parse_ident()?));
+
+        let mut binder_groups = Vec::new();
+        loop {
+            let mut group = vec![self.parse_itera_binding()?];
+            while self.eat_keyword_ident(TokenKind::Et) {
+                group.push(self.parse_itera_binding()?);
+            }
+            binder_groups.push(group);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let bindings = binder_groups;
+
+        for clause in &clauses {
+            for source in &clause.sources {
+                if matches!(source.kind, ExprKind::Sort(_) | ExprKind::Reducta(_)) {
+                    self.errors.push(
+                        ParseError::structured(ParseErrorKind::ExpressionInvalid, source.span)
+                            .with_arg("issue", "itera_source_sort_reduce_unbound"),
+                    );
+                }
             }
         }
         let body = self.parse_ergo_body()?;
         let catch = self.try_parse_cape_stmt()?;
-
         Ok(StmtKind::Itera(IteraStmt {
-            mode,
-            sources,
+            clauses,
+            bindings,
             apud,
             filum,
             mutability,
-            bindings,
             body,
             catch,
         }))
     }
 
-    /// Parse at least one source; only `ex` and `ab` may claim further comma entries.
-    ///
-    /// The caller installs the sort-body barrier before entering and restores it even
-    /// on failure, so a loop binder cannot be consumed as a sort expression's key body.
-    fn parse_itera_sources(&mut self, mode: IteraMode) -> Result<Vec<Expr>, ParseError> {
-        let mut sources = vec![self.parse_expression()?];
-        if matches!(mode, IteraMode::Ex | IteraMode::Ab) {
-            while self.eat(&TokenKind::Comma) {
-                sources.push(self.parse_expression()?);
-            }
+    /// In itera heads a top-level `_` is the historical unused-name binder,
+    /// not a destructuring wildcard. Wildcards remain valid inside patterns.
+    fn parse_itera_binding(&mut self) -> Result<BindingPattern, ParseError> {
+        if matches!(self.peek().kind, TokenKind::Underscore(_)) {
+            Ok(BindingPattern::Ident(self.parse_ident()?))
+        } else {
+            self.parse_binding_pattern()
         }
-        Ok(sources)
+    }
+
+    /// Parse one source with `and` held for the enclosing clause. Parentheses
+    /// enter a deeper expression context, where it remains logical conjunction.
+    fn parse_itera_source(&mut self) -> Result<Expr, ParseError> {
+        let previous_and_bar = self.itera_source_and_barred_at;
+        let previous_sort_bar = self.sort_body_barred_at;
+        let barrier = self.expression_contexts.saturating_add(1);
+        self.itera_source_and_barred_at = Some(barrier);
+        self.sort_body_barred_at = Some(barrier);
+        let result = self.parse_expression();
+        self.itera_source_and_barred_at = previous_and_bar;
+        self.sort_body_barred_at = previous_sort_bar;
+        result
     }
 
     /// Parse a nonempty bracketed coordinate list after `apud` has been consumed.

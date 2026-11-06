@@ -138,8 +138,10 @@ fn scan_go_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             }
         }
         StmtKind::Itera(iter_stmt) => {
-            for source in &iter_stmt.sources {
-                scan_go_expr(source, file, diagnostics);
+            for clause in &iter_stmt.clauses {
+                for source in &clause.sources {
+                    scan_go_expr(source, file, diagnostics);
+                }
             }
             scan_go_if_body(&iter_stmt.body, file, diagnostics);
             if let Some(catch) = &iter_stmt.catch {
@@ -538,8 +540,10 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             }
         }
         StmtKind::Itera(iter_stmt) => {
-            for source in &iter_stmt.sources {
-                scan_rust_expr(source, file, diagnostics);
+            for clause in &iter_stmt.clauses {
+                for source in &clause.sources {
+                    scan_rust_expr(source, file, diagnostics);
+                }
             }
             scan_rust_if_body(&iter_stmt.body, file, diagnostics);
             if let Some(catch) = &iter_stmt.catch {

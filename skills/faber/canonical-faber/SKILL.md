@@ -27,16 +27,16 @@ Faber puts the fold into the expression itself:
 `reduce via sum from t at [i] let s { return term }` (the distributed
 `thread f` clause is admitted only inside a kernel entry;
 `corpus/reference/concept/summa/summa-en.fab`). It
-walks Cartesian coordinates in one definition:
-`for range 0 ‥ m, 0 ‥ n let i, j`. It walks aligned lists in lockstep:
-`for from a, b let x, y`. It folds through closure intrinsics, whose
-parameters are typed: `nums.reduce((int acc, int x) ∴ acc + x, 0)`. Prefer
-the construct that states the operation's shape instead of reproducing its
-imperative scaffolding.
+`for range 0 ‥ m, range 0 ‥ n let i, j` nests two loops in one definition:
+the comma opens the next loop inward, so `i` is outer and `j` inner. Aligned
+lists use lockstep `for from a and b let x and y`. It folds through closure
+intrinsics, whose parameters are typed: `nums.reduce((int acc, int x) ∴ acc + x, 0)`.
+Prefer the construct that states the operation's shape instead of reproducing
+its imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
-| counter-`while` / managed counter walks | n-ary `for range` for Cartesian walks; aligned collections use lockstep `for from a, b let x, y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
+| counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a and b let x and y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
 | accumulator variable + loop | `.reduce((int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
 | transform loop building a new list | `.map(int x ∴ expr)` |
 | predicate loop with appends | `.filter(int x ∴ pred)` |
@@ -498,7 +498,7 @@ The leftover class is correct, not missed:
 - **Byte-list walks** — `for from o` over `list<b8>` now checks and binds `u8`, but the MIR runner rejects it (`unsupported MIR lowering: itera collection before iterator MIR lowering`); a byte-list helper keeps `for range` + `get(i) coalesce 0 ∷ u8`.
 
 Aligned collections are no longer keep-class: the lockstep walk
-`for from a, b let x, y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
+`for from a and b let x and y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
 `lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) is the spelling for
 parallel-list comparisons once marked with a `legacy-L2` comment.
 Flag a hand-indexed zip over two lists whose lengths are equal by contract.
