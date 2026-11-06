@@ -1395,8 +1395,8 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
                 return (
                     "fail",
                     Some(format!(
-                        "emit exit mismatch: expected {}, got {}: {diagnostics}",
-                        expected.exit, output.status
+                        "emit exit mismatch: {}: {diagnostics}",
+                        super::render_exit_mismatch(expected, &output.status)
                     )),
                 );
             }
@@ -1457,8 +1457,8 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
         return (
             "fail",
             Some(format!(
-                "exit mismatch: expected {}, got {}: {diagnostics}",
-                expected.exit, output.status
+                "exit mismatch: {}: {diagnostics}",
+                super::render_exit_mismatch(expected, &output.status)
             )),
         );
     }
