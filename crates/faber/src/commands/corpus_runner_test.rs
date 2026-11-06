@@ -43,24 +43,15 @@ fn case(args: &[&str]) -> Case {
 fn runner_target_pins_the_reference_route() {
     assert_eq!(
         runner_run_args(&case(&[])),
-        [
-            "run",
-            "--target",
-            "runner",
-            "/d/main.fab",
-            "--device",
-            "reference"
-        ]
+        ["run", "--device", "reference", "/d/main.fab"]
     );
     assert_eq!(
         runner_run_args(&case(&["a", "b"])),
         [
             "run",
-            "--target",
-            "runner",
-            "/d/main.fab",
             "--device",
             "reference",
+            "/d/main.fab",
             "--",
             "a",
             "b"
