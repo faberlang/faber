@@ -468,9 +468,7 @@ fn collection_kind_lowers_collection_types() {
     let copia = CollectionKind::Copia.lower(&mut types, &[text]);
 
     assert!(matches!(types.get(list), Type::Array(inner) if *inner == text));
-    assert!(
-        matches!(types.get(tabula), Type::Map(key, value) if *key == text && *value == number)
-    );
+    assert!(matches!(types.get(tabula), Type::Map(key, value) if *key == text && *value == number));
     assert!(matches!(types.get(copia), Type::Set(inner) if *inner == text));
 }
 
@@ -2004,10 +2002,7 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
         "ascii<magnitudo 8> ≠ ascii<magnitudo 9>"
     );
     assert!(!types.equals(ascii, ascii64), "ascii ≠ ascii<magnitudo 64>");
-    assert!(
-        !types.equals(textus4, text),
-        "textus<magnitudo 4> ≠ textus"
-    );
+    assert!(!types.equals(textus4, text), "textus<magnitudo 4> ≠ textus");
     assert!(
         !types.equals(lista8, list),
         "lista<numerus, magnitudo 8> ≠ lista<numerus>"
