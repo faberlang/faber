@@ -28,6 +28,10 @@
 pub mod cpu_proba;
 #[cfg(feature = "runner")]
 mod manifest;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+mod registry_source;
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub use registry_source::{LazySystemRegistry, RegistrySource};
 
 #[cfg(test)]
 #[path = "mir_test.rs"]
@@ -758,12 +762,55 @@ fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
 /// failures. Recorded runtime failures retain partial receipts; unclaimed preparation failures
 /// are deliberately deferred to the caller's fallback route.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Sized>(
+pub fn run_package_on_device_session_if_kernels<
+    H: radix_mir_runner::Host + ?Sized,
+    R: RegistrySource,
+>(
     config: &Config,
     input: &Path,
-    registry: &mut radix_device_core::registry::DeviceRegistry,
+    registry: &mut R,
     host: &mut H,
     collect_stats: bool,
+) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
+    run_package_on_gpu_session_if_kernels(
+        config,
+        input,
+        DeviceSelection::Auto,
+        registry,
+        host,
+        collect_stats,
+        CpuDeviceShape::default(),
+    )
+}
+
+/// Try a GPU session for `selection` (`auto`, `metal` or `cuda`) without claiming a kernel-free
+/// package: the same single-preparation route as [`run_package_on_device_session_if_kernels`],
+/// for any GPU selection and partition shape.
+///
+/// Prepares and binds the package once; that unit decides whether kernels are declared and, if
+/// so, is the unit the device runs, so a kernel program is analyzed and lowered once however it
+/// was selected. Admission happens after preparation: a kernel-free package neither builds the
+/// registry (see [`RegistrySource`]) nor opens a device, and an unavailable explicit device is
+/// reported after preparation succeeds rather than before it. `Ok(None)` declines.
+///
+/// A preparation failure is arbitrated by the host-form probe, which an explicit GPU selection
+/// answers "claim" on when the probe itself fails (the device route reports the diagnostics) and
+/// `auto` answers "decline" (the reference route reports them).
+///
+/// # Errors
+/// As [`run_package_on_device_session_shaped`] for a claimed input.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub fn run_package_on_gpu_session_if_kernels<
+    H: radix_mir_runner::Host + ?Sized,
+    R: RegistrySource,
+>(
+    config: &Config,
+    input: &Path,
+    selection: DeviceSelection,
+    registry: &mut R,
+    host: &mut H,
+    collect_stats: bool,
+    shape: CpuDeviceShape,
 ) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
@@ -781,9 +828,9 @@ pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Siz
             }
             Ok(run_declared_kernels_on_device_session(
                 input,
-                DeviceSelection::Auto,
-                registry,
-                CpuDeviceShape::default(),
+                selection,
+                registry.registry(),
+                shape,
                 lowered,
                 validated,
                 exit_code,
@@ -795,17 +842,18 @@ pub fn run_package_on_device_session_if_kernels<H: radix_mir_runner::Host + ?Siz
     );
     // The bound preparation can fail before yielding metadata. Reprobe in host form so a
     // device-form refusal cannot make a declared-kernel package silently take reference execution.
+    let claim_on_probe_error = selection != DeviceSelection::Auto;
     match prepared {
         Ok(outcome) => outcome,
-        Err(_) if package_declares_kernels(config, input).unwrap_or(false) => {
+        Err(_) if package_declares_kernels(config, input).unwrap_or(claim_on_probe_error) => {
             run_package_on_device_session_shaped(
                 config,
                 input,
-                DeviceSelection::Auto,
-                registry,
+                selection,
+                registry.registry(),
                 host,
                 collect_stats,
-                CpuDeviceShape::default(),
+                shape,
             )
             .map(Some)
         }
@@ -861,7 +909,7 @@ pub(crate) struct AdmittedDeviceSession {
     /// Formatted discovery line without a newline; printing is controlled by the admission route.
     pub(crate) receipt: String,
     /// Time spent opening and admitting the session, in nanoseconds.
-    admit_ns: u64,
+    pub(crate) admit_ns: u64,
     /// Whether to capture kernel calls instead of applying successful entry exit handling.
     pub(crate) trace_kernels: bool,
 }
@@ -888,7 +936,7 @@ pub(crate) fn admit_device_session(
 /// backend from the admitted class; multi-partition GPU sessions need lane-range images.
 /// Admission/session failures and nanosecond overflow return diagnostics; no image is built yet.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-fn open_device_session(
+pub(crate) fn open_device_session(
     input: &Path,
     selection: DeviceSelection,
     registry: &mut radix_device_core::registry::DeviceRegistry,
@@ -1175,6 +1223,12 @@ on the CPU device",
     // The CPU lane image must resolve before the session compiles its token.
     if let Some(cpu) = &image.cpu {
         super::device::CpuLaneEngine::shared().install(cpu);
+        // A kernel the native compiler declined runs on the slower interpreted lane engine:
+        // say so once per kernel, or refuse the run under strict engine mode.
+        #[cfg(feature = "mir-clif")]
+        for (kernel, reason) in &cpu.native_declines {
+            crate::engine_route::note_lane_interpreter(kernel, reason)?;
+        }
     }
     let extents = image.extents;
     let empty_reductions = image.empty_reductions;
@@ -1310,7 +1364,51 @@ on the CPU device",
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
     input: &Path,
-    admitted: AdmittedDeviceSession,
+    mut admitted: AdmittedDeviceSession,
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    validated: &radix::module::mir::ValidatedMir<'_>,
+    exit_code: Option<i32>,
+    host: &mut H,
+    collect_stats: bool,
+    prepare_ns: u64,
+) -> Result<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
+    let admit_ns = admitted.admit_ns;
+    let trace_kernels = admitted.trace_kernels;
+    // Per-launch device timing is reported only in run statistics, and it
+    // slows every host observation point; ask for it only when it is wanted.
+    admitted.session.set_gpu_timing(collect_stats);
+    let built = session_dispatcher(input, admitted, lowered, validated)?;
+    run_dispatched_device_session(
+        input,
+        built,
+        admit_ns,
+        trace_kernels,
+        lowered,
+        validated,
+        exit_code,
+        host,
+        collect_stats,
+        prepare_ns,
+    )
+}
+
+/// Dispatch the argument-bound host entry over a dispatcher that is already built.
+///
+/// This is the second half of [`run_admitted_device_session`], split out so a caller that built
+/// the dispatcher for another purpose (the JIT host attempt, which may decline) can run the
+/// interpreter over that same prepared unit and live dispatcher instead of preparing and building
+/// again. `admit_ns` and `trace_kernels` are the admitted session's own facts; the dispatcher
+/// already owns the session, so GPU timing was fixed when it was built.
+///
+/// # Errors
+/// As [`run_admitted_device_session`], less admission and image construction, which already ran.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
+    input: &Path,
+    built: SessionDispatcher,
+    admit_ns: u64,
+    trace_kernels: bool,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     validated: &radix::module::mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
@@ -1320,14 +1418,12 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
 ) -> Result<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
     use std::time::Instant;
 
-    let admit_ns = admitted.admit_ns;
-    let trace_kernels = admitted.trace_kernels;
     let SessionDispatcher {
         dispatcher,
         image_build_ns,
         image_timing,
         module_compile_ns,
-    } = session_dispatcher(input, admitted, lowered, validated)?;
+    } = built;
     let interner = validated
         .validation()
         .interner
@@ -1630,7 +1726,7 @@ impl Default for CpuDeviceShape {
 /// Return half the available parallelism as a nonzero worker count, clamped to `u32`.
 /// A failed OS query falls back to one; this implementation always returns `Some`.
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
-fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
+pub(crate) fn default_cpu_workers() -> Option<std::num::NonZeroU32> {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     std::num::NonZeroU32::new(u32::try_from(cores / 2).unwrap_or(u32::MAX).max(1))
 }

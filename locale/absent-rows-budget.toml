@@ -19,10 +19,15 @@
 # SEM001.test_section_module_private row (message + help) added with
 # `+++ faber test` sections; hi and th-TH translate it in the same change.
 
+# 2026-11-05: +4 each (all six packs) for the new ENGINE001 and ENGINE002 rows
+# (base and `refused` issue messages for announced engine fallbacks). The `la`
+# and `en` packs carry them; the others render the producer's English message
+# until they translate the rows.
+
 [budget]
-ar = 815
-hi = 879
-"th-TH" = 879
-vi = 741
-"zh-Hans" = 887
-"zh-Hant" = 887
+ar = 819
+hi = 883
+"th-TH" = 883
+vi = 745
+"zh-Hans" = 891
+"zh-Hant" = 891
