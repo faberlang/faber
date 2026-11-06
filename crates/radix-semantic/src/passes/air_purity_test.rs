@@ -853,6 +853,7 @@ fn ar2_dum_and_itera_variants_carry_no_catch_field() {
             filum: None,
             binding: index_def,
             binding_name: index_name,
+            binding_ty: None,
             iter: source,
             body,
             mutable: false,

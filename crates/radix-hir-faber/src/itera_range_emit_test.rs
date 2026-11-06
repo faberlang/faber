@@ -304,6 +304,7 @@ fn filum_lane_binder_round_trips_on_single_source_itera() {
             filum: Some((filum_def, filum_name)),
             binding,
             binding_name,
+            binding_ty: None,
             iter: Box::new(int_range(0, 3)),
             body: HirBlock::simple(Vec::new(), None, Span::new(0, 0)),
             mutable: false,

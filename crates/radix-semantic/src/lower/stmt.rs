@@ -1199,6 +1199,7 @@ impl Lowerer<'_> {
                 filum: filum_binding,
                 binding,
                 binding_name,
+                binding_ty: None,
                 iter: Box::new(iter),
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,

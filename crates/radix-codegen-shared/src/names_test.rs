@@ -150,6 +150,7 @@ fn binding_kind_classifies_params_locals_and_declarations() {
         filum: None,
         binding: DefId(12),
         binding_name: loop_name,
+        binding_ty: None,
         iter: Box::new(expr(HirExpressionKind::Vacua)),
         body: HirBlock::simple(Vec::new(), None, span()),
         mutable: false,

@@ -366,6 +366,7 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
+                ..
             } => self.itera(
                 out,
                 coordinates,
@@ -383,6 +384,7 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
+                ..
             } if coordinates.is_empty() => {
                 self.range_loop(out, (*binding, *binding_name), iter, body, *mutable)
             }
