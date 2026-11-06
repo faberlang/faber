@@ -572,8 +572,41 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
                 .collect();
             Some(Arg::List(inner))
         }
+        super::TAG_MAP => Some(map_arg(bits)),
         _ => None,
     }
+}
+
+/// A text-keyed map as one `Arg::Map` (an HTTP header row `{name, value}`).
+///
+/// Mirrors `runtime/rust`'s `valor_to_arg`: entries keep their insertion order, and only text
+/// values cross, read through any open-data box; a non-text entry is dropped.
+fn map_arg(bits: i64) -> Arg {
+    // SAFETY: a TAG_MAP payload is null or a live runtime map the valor boxing built.
+    let entries = unsafe { (bits as *const super::Map).as_ref() }
+        .map_or(&[][..], |map| map.entries.as_slice());
+    Arg::Map(
+        entries
+            .iter()
+            .filter_map(|&(key_tag, key, value_tag, value)| {
+                if key_tag != super::TAG_TEXT {
+                    return None;
+                }
+                let (value_tag, value) = unbox_open_element(value_tag, value)?;
+                if value_tag != super::TAG_TEXT {
+                    return None;
+                }
+                // SAFETY: both cells are TAG_TEXT, so each is a live runtime text handle.
+                let (key, value) = unsafe {
+                    (
+                        super::text_str(super::text_bytes(key as *const u8)).into_owned(),
+                        super::text_str(super::text_bytes(value as *const u8)).into_owned(),
+                    )
+                };
+                Some((key, value))
+            })
+            .collect(),
+    )
 }
 
 /// The tagged elements of a runtime list payload.
