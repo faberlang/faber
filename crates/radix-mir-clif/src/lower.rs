@@ -203,7 +203,7 @@ pub struct StructMeta {
     /// Variant IDs by enum, for shared-field position checks.
     pub enum_variants: FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
     /// Optional types by function/zero-based parameter index. Absence retains the declared type;
-    /// presence currently makes signature lowering decline.
+    /// presence makes the parameter cross and live as that optional box.
     pub optional_params: FxHashMap<(MirFunctionId, usize), MirType>,
     /// MIR handler routes to refuse: native conversations cannot dispatch them.
     pub handler_routes: FxHashSet<String>,
@@ -653,12 +653,14 @@ impl ModuleState<'_> {
             if crate::capability::is_mut_union(self.input.types, param) {
                 return Err(Decline::new("mutable union parameter"));
             }
-            // Omitted-argument defaults and none-tolerant reads have no lowering here.
+            // An optional parameter crosses as its box (the override type); a by-address slot
+            // would need the caller's place to hold a box too, which no caller provides.
             if self
                 .input
                 .structs
                 .optional_params
                 .contains_key(&(function.id, index))
+                && pointer_param(self.input.types, function, index)
             {
                 return Err(Decline::new("optional parameter omission"));
             }
@@ -954,6 +956,11 @@ struct FunctionLower<'f, 'a> {
     pattern_slots: handroll::FxHashSet<Slot>,
     /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
     pattern_params: handroll::FxHashSet<MirLocalId>,
+    /// Optional-parameter locals (a bare `optional` slot some call passes none), by their
+    /// declared plain type. The slot holds an optional box; an ordinary read unwraps it.
+    optional_param_locals: FxHashMap<MirLocalId, MirType>,
+    /// While set, an optional-parameter read hands over the box itself (option operations).
+    raw_optional_read: bool,
     /// Whether this function returns an exact `u64` as its pattern.
     pattern_return: bool,
     narrow: handroll::FxHashSet<Value>,
@@ -1038,6 +1045,8 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             bit_pattern_ok: false,
             pattern_slots: handroll::FxHashSet::default(),
             pattern_params: handroll::FxHashSet::default(),
+            optional_param_locals: FxHashMap::default(),
+            raw_optional_read: false,
             pattern_return: false,
             narrow: handroll::FxHashSet::default(),
             huge: handroll::FxHashSet::default(),
@@ -1221,6 +1230,15 @@ impl FunctionLower<'_, '_> {
             if self.state.patterns.param(function.id, index) {
                 self.pattern_params.insert(param.local);
             }
+            if self
+                .state
+                .input
+                .structs
+                .optional_params
+                .contains_key(&(function.id, index))
+            {
+                self.optional_param_locals.insert(param.local, param.ty);
+            }
         }
         for local in &function.locals {
             let env_slot = environments.contains(&Slot::Local(local.id))
@@ -1252,6 +1270,28 @@ impl FunctionLower<'_, '_> {
             self.declare(slot, rep);
             self.slot_tys.insert(slot, declared);
         }
+        // EDGE: an omitted bare-optional argument is staged as `%t = const nil` in a temp typed
+        // by the parameter's plain type; that temp holds none, so it lives as an optional box.
+        let nil_staged: handroll::FxHashSet<MirTempId> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::Assign { place, value }
+                    if place.projections.is_empty()
+                        && matches!(
+                            value.kind,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil))
+                        ) =>
+                {
+                    match place.base {
+                        MirPlaceBase::Temp(id) => Some(id),
+                        MirPlaceBase::Local(_) => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
             if wide_temps.contains(&temp.id)
@@ -1268,6 +1308,8 @@ impl FunctionLower<'_, '_> {
                 Rep::List
             } else if environments.contains(&slot) {
                 Rep::Record
+            } else if nil_staged.contains(&temp.id) {
+                Rep::Opt
             } else {
                 rep_of(table, temp.ty)?
             };
@@ -2056,7 +2098,7 @@ impl FunctionLower<'_, '_> {
                 Ok((self.wrap_some(value, rep)?, Rep::Opt))
             }
             MirOptionOp::IsNil(operand) | MirOptionOp::IsNotNil(operand) => {
-                let (value, rep) = self.scalar(operand)?;
+                let (value, rep) = self.optional_scalar(operand)?;
                 if rep != Rep::Opt {
                     let never = matches!(op, MirOptionOp::IsNil(_));
                     let _ = value;
@@ -2074,7 +2116,7 @@ impl FunctionLower<'_, '_> {
                 Ok((self.builder.ins().icmp(cc, value, zero), Rep::Bool))
             }
             MirOptionOp::Unwrap { value, .. } => {
-                let (handle, rep) = self.scalar(value)?;
+                let (handle, rep) = self.optional_scalar(value)?;
                 if rep != Rep::Opt {
                     return Err(Decline::new("unwrap of a non-optional"));
                 }
@@ -2084,12 +2126,20 @@ impl FunctionLower<'_, '_> {
                 Ok((self.element_value(bits, result), result))
             }
             MirOptionOp::Coalesce { value, fallback } => {
-                let lhs = self.scalar(value)?;
+                let lhs = self.optional_scalar(value)?;
                 let rhs = self.scalar(fallback)?;
                 self.coalesce(lhs, rhs, result)
             }
             MirOptionOp::Chain { base, link } => self.option_chain(base, link),
         }
+    }
+
+    /// Read an option operation's operand: an optional parameter hands over its box.
+    fn optional_scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
+        let previous = std::mem::replace(&mut self.raw_optional_read, true);
+        let read = self.scalar(operand);
+        self.raw_optional_read = previous;
+        read
     }
 
     /// Skip links on none; flatten optional results.
@@ -2109,7 +2159,7 @@ impl FunctionLower<'_, '_> {
         ) {
             return Err(Decline::new("optional chain link"));
         }
-        let (handle, rep) = self.scalar(base)?;
+        let (handle, rep) = self.optional_scalar(base)?;
         let base_ty = self.operand_type(base)?;
         if rep != Rep::Opt {
             let wrapped = self.chain_step(handle, base_ty, link)?;
@@ -2421,7 +2471,19 @@ impl FunctionLower<'_, '_> {
                 if rep == Rep::Unit {
                     return Ok((None, Rep::Unit));
                 }
-                Ok((Some(self.builder.use_var(variable)), rep))
+                let value = self.builder.use_var(variable);
+                // EDGE: MIR types an optional parameter's local by its plain declared type and
+                // reads it as that type once narrowed; the slot holds the box, so an ordinary
+                // read unwraps it (none traps, as using none as a value does in the runner).
+                // Option operations read the box itself.
+                if let MirPlaceBase::Local(id) = place.base
+                    && !self.raw_optional_read
+                    && let Some(declared) = self.optional_param_locals.get(&id).copied()
+                {
+                    let want = rep_of(self.state.input.types, declared)?;
+                    return Ok((Some(self.coerce(value, rep, want)?), want));
+                }
+                Ok((Some(value), rep))
             }
             MirOperand::Temp(id) => {
                 let (variable, rep) = self.slot(Slot::Temp(*id))?;
@@ -5220,7 +5282,12 @@ impl FunctionLower<'_, '_> {
 
     /// Handle/wide cases precede narrow instructions and guards.
     fn unary(&mut self, op: MirUnOp, operand: &MirOperand, cap: bool) -> Lowered<(Value, Rep)> {
-        let (value, rep) = self.scalar_wide(operand)?;
+        // A none test reads an optional parameter's box, not its unwrapped value.
+        let previous = self.raw_optional_read;
+        self.raw_optional_read |= matches!(op, MirUnOp::IsNil | MirUnOp::IsNotNil);
+        let read = self.scalar_wide(operand);
+        self.raw_optional_read = previous;
+        let (value, rep) = read?;
         if rep == Rep::Inf && op == MirUnOp::Neg {
             let negated = self.call_runtime(&abi::INF_NEG, &[value])?;
             return Ok((negated.ok_or_else(|| Decline::new("inf result"))?, Rep::Inf));
