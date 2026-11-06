@@ -1281,8 +1281,8 @@ impl Parser {
             TokenKind::Ident(sym) => {
                 let name = self.interner.resolve(*sym);
                 // Resolve a localized type spelling to its latin identity
-                // before matching the conversio-type list (`string` →
-                // `textus` under the en pack), so the field-boundary guard
+                // before matching the conversion-type list (`string` →
+                // `text` under the en pack), so the field-boundary guard
                 // fires under every reader locale.
                 let latin = self
                     .reader_type_latin_keys
@@ -1729,12 +1729,12 @@ impl Parser {
     /// retired spellings get a specific diagnostic pointing at the
     /// clause: the hint as a further type argument of the scalar head
     /// (`ascii<N, Hex>`, `littera<Code>`) and the hint as a bracketed tail
-    /// after the target (`lista<b8, magnitudo 16><Le>`). The wrapped numeric spelling
+    /// after the target (`list<b8, magnitudo 16><Le>`). The wrapped numeric spelling
     /// (`int<u32, Bits>`) is rejected earlier, in type position, as a whole.
     ///
     /// WHY: only the scalar heads that ever took a hint are checked, so a
     /// user type named `Code` or `Bits` stays a legal type argument
-    /// (`↦ lista<Code>`).
+    /// (`↦ list<Code>`).
     fn reject_retired_conversio_hint(&mut self, ty: &TypeExpr) -> Result<(), ParseError> {
         if let Some(span) = self.retired_type_argument_hint(ty) {
             return Err(
@@ -1872,7 +1872,7 @@ impl Parser {
         if let TokenKind::Ident(sym) = self.peek().kind {
             let name = self.interner.resolve(sym);
             // Resolve a localized type spelling to its latin identity before
-            // the conversio-type list match (`int` → `numerus` under the en
+            // the conversion-type list match (`int` → `number` under the en
             // pack), so `↦ int` routes to an explicit type target.
             let latin = self
                 .reader_type_latin_keys
@@ -2090,7 +2090,7 @@ impl Parser {
     /// Parse `reducta via Op ex source` and its optional reduction clauses.
     ///
     /// The cursor is on the already-claimed head. `apud` clauses, group key,
-    /// `filum` name, binder/body, and identity are retained for semantic checking;
+    /// `thread` name, binder/body, and identity are retained for semantic checking;
     /// this does not evaluate the reduction or validate source shape. Absent
     /// clauses use empty vectors or `None`. With no body the mutability field is
     /// immutable and does not describe the source's actual access posture.
@@ -2142,7 +2142,7 @@ impl Parser {
         } else {
             None
         };
-        let filum = if self.is_keyword_key("filum") {
+        let thread = if self.is_keyword_key("filum") {
             self.advance();
             Some(self.parse_ident()?)
         } else {
@@ -2186,7 +2186,7 @@ impl Parser {
                 source: Box::new(source),
                 apud,
                 group,
-                filum,
+                filum: thread,
                 mutability,
                 binding,
                 body,
@@ -2196,10 +2196,10 @@ impl Parser {
         })
     }
 
-    /// Parse the ordered prefix scan, retaining a required `filum` binder/body.
+    /// Parse the ordered prefix scan, retaining a required `thread` binder/body.
     ///
     /// The cursor is on the claimed head. `via Op`, `ex source`, `apud`, and
-    /// `filum NAME sit NAME block` are required in that order, with optional
+    /// `thread NAME sit NAME block` are required in that order, with optional
     /// total, group, and order clauses in their fixed slots. Omitted total/order
     /// default to inclusive/ascending; an absent group is `None`. Unknown slot
     /// keywords return localized choice diagnostics. Unlike reduction, no
@@ -2271,7 +2271,7 @@ impl Parser {
             return Err(self.scan_expected_keyword_error(&["filum"]));
         }
         self.advance();
-        let filum = self.parse_ident()?;
+        let thread = self.parse_ident()?;
         self.expect_keyword_ident(TokenKind::Sit)?;
         let binding = self.parse_ident()?;
         let body = self.parse_block()?;
@@ -2285,7 +2285,7 @@ impl Parser {
                 apud,
                 group,
                 order,
-                filum,
+                filum: thread,
                 binding,
                 body,
             })),

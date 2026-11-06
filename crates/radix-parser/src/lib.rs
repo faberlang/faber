@@ -2155,8 +2155,8 @@ mod comma_law_test;
 mod comma_law_matrix_test;
 
 #[cfg(test)]
-#[path = "summa_disambiguation_test.rs"]
-mod summa_disambiguation_test;
+#[path = "sum_disambiguation_test.rs"]
+mod sum_disambiguation_test;
 
 #[cfg(test)]
 #[path = "reducta_test.rs"]
@@ -2201,8 +2201,8 @@ mod membership_retired_test;
 mod union_commune_test;
 
 #[cfg(test)]
-#[path = "union_conversio_test.rs"]
-mod union_conversio_test;
+#[path = "union_conversion_test.rs"]
+mod union_conversion_test;
 
 #[cfg(test)]
 #[path = "ad_annotation_test.rs"]

@@ -1846,7 +1846,7 @@ fn parses_sit_deferred_binding_without_initializer() {
 
 #[test]
 fn parses_fixum_deferred_binding_without_initializer() {
-    // TARGET: typed deferred immutable — `fixum numerus x` with no initializer.
+    // TARGET: typed deferred immutable — `fixum number x` with no initializer.
     let result = parse_ok(
         r"
 sit numerus pending
@@ -2068,7 +2068,7 @@ functio main() → numerus {
     };
     assert!(matches!(init.kind, ExprKind::Verte(_)));
 
-    // Bare { } is now a JSON valor literal (Goal Stage 2 of inline-json-valor).
+    // Bare { } is now a JSON value literal (Goal Stage 2 of inline-json-value).
     // The anonymous Faber record { key = expr } is retired.
     let StmtKind::Var(raw_object) = &body.statements[1].kind else {
         panic!("expected raw object binding");
@@ -2143,9 +2143,9 @@ functio facere(vector<f32, magnitudo 3> lanes) → Gen<3> {
 
 #[test]
 fn parses_list_hole_bracket_constructor() {
-    // `lista<_>[1, 2]` is a stated bracket constructor: the collection head
+    // `list<_>[1, 2]` is a stated bracket constructor: the collection head
     // claims the `[ … ]` element list and the array becomes the `verte`
-    // target, instead of `lista` falling back to an identifier and `<` to a
+    // target, instead of `list` falling back to an identifier and `<` to a
     // comparison.
     let result = parse_ok(
         r"

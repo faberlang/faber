@@ -64,7 +64,7 @@ fn parses_type_pattern_atoms_and_null_member() {
     assert!(matches!(stmt.arms[1].patterns[0], Pattern::Type(_, None)));
 }
 
-/// N7c: the retired `numerus<u8>` spelling re-emits as the bare marker, so a
+/// N7c: the retired `number<u8>` spelling re-emits as the bare marker, so a
 /// bare width marker (and fused sugar) must be a type pattern, not a binding.
 #[test]
 fn bare_width_markers_are_type_patterns() {
