@@ -579,9 +579,6 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // Renderer contract (CLI output mode): pins both default expanded
         // diagnostics and the `--no-diagnostics` compact rendering.
         || rel == "crates/faber/src/commands/check_test.rs"
-        // Renderer contract: subprocess `faber format` exposes diagnostics only as
-        // rendered stderr; the regression pins PKG001:unknown_library_module.
-        || rel == "crates/faber/src/commands/format_test.rs"
         // Renderer contract: `faber explain` / reference-pack resolution pins
         // the template and help text it returns.
         || rel == "crates/faber/src/diagnostic_explain_test.rs"
