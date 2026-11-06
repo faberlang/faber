@@ -18,8 +18,8 @@ target/debug/faber corpus corpus/norma --target runner --filter fs/
 target/debug/faber corpus corpus/norma --target go --filter clock/
 ```
 
-No run results are committed: there are no per-case pins or `outcomes.json`
-files. A case that fails on a target is a finding on the hub, not a row here.
+No run results are committed: there are no per-case pins or known-result
+rows. A case that fails on a target is a finding on the hub, not a row here.
 
 Two Norma package sets are kept out of this suite for now:
 `corpus/norma-integration/` (whole-stack integration packages, checked by
@@ -45,13 +45,13 @@ Optional, all in `src/main.fab`:
 
 Every public Norma function, and every method of a public class, must be reached
 by a case or carry a recorded reason. The check is the suite's inventory gate
-(`scripta/generate-corpus-suite.py --suite norma --check`, part of stage 1, run
-by `scripta/check-corpus-suite`); it fails on a case whose entry has no stdout
+(`scripta/check-norma-suite`, part of stage 1, run by
+`scripta/check-corpus-suite`); it fails on a case whose entry has no stdout
 golden, on an uncovered route with no record, on a record whose route a case
 already covers, and on a record that names no public route.
 
 ```bash
-python3 scripta/generate-corpus-suite.py --suite norma --routes   # route<TAB>covering cases, "-" if none
+scripta/check-norma-suite --routes   # route<TAB>covering cases, "-" if none
 ```
 
 A route is covered when a case's own source calls it, or calls a Norma function
