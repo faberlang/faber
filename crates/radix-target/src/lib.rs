@@ -593,12 +593,14 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
-            | Target::MirSexp
             | Target::MirEvm
             | Target::MirBasic
             | Target::MirScena
             | Target::MirFmir
             | Target::MirFmirBinary => false,
+            // The s-expression target emits a runnable Racket entry around the
+            // MIR record/exit shapes its ordinary lowering already carries.
+            Target::MirSexp => true,
         }
     }
 

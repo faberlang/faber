@@ -443,6 +443,173 @@ impl DescrWriter {
     }
 }
 
+/// One option or operand in flight, before it becomes a plan field.
+struct SexpFieldDraft<'a> {
+    binding: radix_lexer::Symbol,
+    spelling: String,
+    ty: &'a CliType,
+    flag: bool,
+    default: Option<&'a CliDefault>,
+    short: Option<&'a str>,
+    long: Option<&'a str>,
+    description: Option<&'a str>,
+    global: bool,
+    operand: bool,
+    rest: bool,
+}
+
+/// Build the s-expression target's argv plan from an admitted CLI program.
+///
+/// The plan's binding and function symbols are copied without re-interning and
+/// must belong to the same interner the MIR lowering runs through. Fields keep
+/// the descriptor record order (global-then-local options, then operands), the
+/// same order the lowered record construction lists. Surfaces beyond the
+/// slice — `octeti`/`ignotum` values, expression-valued defaults, mounted
+/// commands — refuse with the target's stable issue slugs.
+#[cfg(feature = "mir-sexp")]
+pub fn build_sexp_cli_plan(
+    program: &CliProgram,
+    interner: &radix_lexer::Interner,
+) -> Result<radix_mir_sexp::SexpCliPlan, radix_mir_sexp::SexpCliPlanError> {
+    use radix_mir_sexp::{
+        SexpCliCommand, SexpCliDefault, SexpCliField, SexpCliSurface, SexpCliType,
+    };
+
+    let spelling = |symbol: radix_lexer::Symbol| interner.resolve(symbol).to_owned();
+    let plan_field = |draft: &SexpFieldDraft<'_>|
+     -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
+        let ty = match draft.ty {
+            CliType::Textus => SexpCliType::Textus,
+            CliType::Numerus => SexpCliType::Numerus,
+            CliType::Fractus => SexpCliType::Fractus,
+            CliType::Bivalens => SexpCliType::Bivalens,
+            CliType::ListaTextus => SexpCliType::ListaTextus,
+            CliType::ListaNumerus => SexpCliType::ListaNumerus,
+            CliType::Octeti | CliType::Ignotum => {
+                return Err(radix_mir_sexp::SexpCliPlanError::new(
+                    "sexp_cli_operand_type_unsupported",
+                    &draft.spelling,
+                ));
+            }
+        };
+        let default = match draft.default {
+            None => None,
+            Some(CliDefault::Text(value)) => Some(SexpCliDefault::Text(value.clone())),
+            Some(CliDefault::Integer(value)) => Some(SexpCliDefault::Integer(*value)),
+            Some(CliDefault::Float(value)) => Some(SexpCliDefault::Float(*value)),
+            Some(CliDefault::Bool(value)) => Some(SexpCliDefault::Bool(*value)),
+            // A nil default stays absent: the seeded field reads the same zero
+            // value the MIR record placeholder carries.
+            Some(CliDefault::Nil) => None,
+            Some(CliDefault::Expr(_)) => {
+                return Err(radix_mir_sexp::SexpCliPlanError::new(
+                    "sexp_cli_operand_default_unsupported",
+                    &draft.spelling,
+                ));
+            }
+        };
+        Ok(SexpCliField {
+            binding: draft.binding,
+            spelling: draft.spelling.clone(),
+            ty,
+            flag: draft.flag,
+            global: draft.global,
+            default,
+            short: draft.short.map(str::to_owned),
+            long: draft.long.map(str::to_owned),
+            description: draft.description.map(str::to_owned),
+            operand: draft.operand,
+            rest: draft.rest,
+        })
+    };
+    let option_field =
+        |option: &CliOption| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
+            plan_field(&SexpFieldDraft {
+                binding: option.binding_symbol,
+                spelling: spelling(option.binding_symbol),
+                ty: &option.ty,
+                flag: option.flag,
+                default: option.default.as_ref(),
+                short: option.short.as_deref(),
+                long: option.long.as_deref(),
+                description: option.description.as_deref(),
+                global: option.global,
+                operand: false,
+                rest: false,
+            })
+        };
+    let operand_field =
+        |operand: &CliOperand| -> Result<SexpCliField, radix_mir_sexp::SexpCliPlanError> {
+            plan_field(&SexpFieldDraft {
+                binding: operand.binding_symbol,
+                spelling: spelling(operand.binding_symbol),
+                ty: &operand.ty,
+                flag: false,
+                default: operand.default.as_ref(),
+                short: None,
+                long: None,
+                description: operand.description.as_deref(),
+                global: operand.global,
+                operand: true,
+                rest: operand.rest,
+            })
+        };
+    let mut entry_fields = Vec::new();
+    for option in program.global_options.iter().chain(program.options.iter()) {
+        entry_fields.push(option_field(option)?);
+    }
+    for operand in program
+        .global_operands
+        .iter()
+        .chain(program.operands.iter())
+    {
+        entry_fields.push(operand_field(operand)?);
+    }
+    let mut commands = Vec::with_capacity(program.commands.len());
+    for (index, command) in program.commands.iter().enumerate() {
+        if command.module_path.is_some() {
+            return Err(radix_mir_sexp::SexpCliPlanError::new(
+                "sexp_cli_mounted_command_unsupported",
+                command.function.as_str(),
+            ));
+        }
+        let surface = if command.args_binding.is_some() {
+            let mut fields = Vec::new();
+            for option in program.global_options.iter().chain(command.options.iter()) {
+                fields.push(option_field(option)?);
+            }
+            for operand in program
+                .global_operands
+                .iter()
+                .chain(command.operands.iter())
+            {
+                fields.push(operand_field(operand)?);
+            }
+            Some(fields)
+        } else {
+            None
+        };
+        commands.push(SexpCliCommand {
+            function: command.function_symbol,
+            path: command.path.clone(),
+            aliases: command.aliases.clone(),
+            index: index + 1,
+            surface,
+        });
+    }
+    Ok(radix_mir_sexp::SexpCliPlan {
+        name: program.name.clone(),
+        version: program.version.clone(),
+        description: program.description.clone(),
+        subcommand: program.mode == CliMode::Subcommand,
+        entry: SexpCliSurface {
+            index: 0,
+            fields: entry_fields,
+        },
+        commands,
+    })
+}
+
 #[cfg(test)]
 #[path = "cli_descriptor_test.rs"]
 mod tests;

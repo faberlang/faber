@@ -565,6 +565,21 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 Err(err) => compile_codegen_error(analysis, name, source, err.into()),
             }
         }
+        // The s-expression target routes CLI programs through its ordinary
+        // MIR lowering (which already carries the record and exit shapes) and
+        // emits the argv surface around them from the target's plan.
+        #[cfg(feature = "mir-sexp")]
+        Target::MirSexp => {
+            let Some(cli_program) = analysis.cli_program.as_ref() else {
+                return missing_cli_program(analysis, name);
+            };
+            let cli_program = cli_program.clone();
+            let mut analysis = analysis;
+            match generate_sexp_cli_output(&mut analysis, no_fuse, config.device_mode, &cli_program) {
+                Ok(output) => CompileResult { output: Some(output), diagnostics: analysis.diagnostics },
+                Err(err) => compile_codegen_error(analysis, name, source, err),
+            }
+        }
         // Fail-closed backstop: a target that declares `lowers_cli_entry`
         // but has no arm above (or whose feature is disabled) is refused.
         _ => compile_error(analysis, cli_codegen_refusal(target, name)),
@@ -649,6 +664,19 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
         // shapes); the emitter fails closed on unsupported shapes itself.
         // Any other capable target reaches the `compile_cli_program`
         // backstop when it has no dispatch arm.
+        // The s-expression target shares the wasm route; its exit contract
+        // rides the MIR return, so only an unsupported exit surface refuses
+        // here, with the Rust arm's diagnostic.
+        Target::MirSexp => {
+            if matches!(cli_program.exit, Some(crate::cli::CliExit::Unsupported)) {
+                return Some(codegen_diagnostic(
+                    name,
+                    "CODEGEN004",
+                    "CLI exitus code generation supports numeric literals, bindings, and args fields in Phase 03",
+                ));
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -2095,6 +2123,36 @@ fn generate_sexp_output(
             DiagnosticArg::new("shape", error.shape),
         ],
     })?;
+    Ok(crate::Output::Sexp(crate::SexpOutput { code }))
+}
+
+/// Lower a CLI program to MIR and emit the s-expression target's runnable
+/// entry around it: the argv plan supplies the parser, record boxes, and
+/// dispatcher the seeded records read. Symbols in the plan belong to the
+/// analysis interner the lowering clones, so the emitter resolves them.
+#[cfg(feature = "mir-sexp")]
+fn generate_sexp_cli_output(
+    analysis: &mut AnalyzedModule,
+    no_fuse: bool,
+    device_mode: DeviceMode,
+    cli_program: &crate::cli::CliProgram,
+) -> Result<crate::Output, SpannedCodegenError> {
+    let plan = crate::cli_descriptor::build_sexp_cli_plan(cli_program, &analysis.interner)
+        .map_err(|error| SpannedCodegenError {
+            message: error.message,
+            args: vec![DiagnosticArg::new("issue", error.issue)],
+            span: None,
+        })?;
+    prepare_mir_lowering_interner(analysis);
+    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
+    let code = crate::mir::emit_sexp_text_with_cli(&mir.validated, &mir.interner, Some(&plan))
+        .map_err(|error| codegen::CodegenError {
+            message: error.message,
+            args: vec![
+                DiagnosticArg::new("category", error.category),
+                DiagnosticArg::new("shape", error.shape),
+            ],
+        })?;
     Ok(crate::Output::Sexp(crate::SexpOutput { code }))
 }
 
