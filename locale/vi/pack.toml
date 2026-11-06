@@ -625,6 +625,18 @@ help = "viết `{keyword} T {name} ← {marker} value`; một `{name} ← {marke
 message = "khai báo `{keyword}` lúc chạy đã bị loại bỏ; `{name}` là một tên lúc chạy"
 help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} _ {name} ← …` để suy ra kiểu); `{fixum}` nêu một sự thật lúc biên dịch và đi với `=`"
 
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` chỉ nhận dạng `←` kèm giá trị; dạng `=` tĩnh là `const size`"
+help = "viết `const size {name} = <natural-number literal>` cho kích thước tĩnh, hoặc `let size {name} ← <value>` cho chứng nhân lúc chạy"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` không khai báo chứng nhân kích thước"
+help = "viết `let size N ← value` cho chứng nhân lúc chạy, hoặc `const size N = literal` cho kích thước tĩnh"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "chứng nhân kích thước lúc chạy cần giá trị khởi tạo sau `let size {name}`"
+help = "viết `let size {name} ← value` để liên kết một chiều lúc chạy"
+
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "khai báo `{keyword}` phải ghi chỗ kiểu; `{name}` chưa có kiểu"
 help = "hãy viết `{keyword} T {name} ← …` hoặc `{keyword} _ {name} ← …` để suy ra kiểu"

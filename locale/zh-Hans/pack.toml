@@ -641,6 +641,18 @@ help = "写成 `{keyword} T {name} ← {marker} value`；后面的 `{name} ← {
 message = "运行时的 `{keyword}` 声明已废弃；`{name}` 是运行时名称"
 help = "写成 `{sit} T {name} ← …`（或用 `{sit} _ {name} ← …` 推断类型）；`{fixum}` 表示编译期事实，与 `=` 搭配"
 
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` 只接受带值的 `←` 形式；静态 `=` 形式应为 `const size`"
+help = "静态尺寸请写 `const size {name} = <natural-number literal>`，运行时见证请写 `let size {name} ← <value>`"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` 不会声明尺寸见证"
+help = "运行时见证请写 `let size N ← value`，静态尺寸请写 `const size N = literal`"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "运行时尺寸见证需要在 `let size {name}` 后提供初始值"
+help = "写成 `let size {name} ← value` 以绑定运行时维度"
+
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "`{keyword}` 声明必须写出类型位；`{name}` 没有类型"
 help = "写成 `{keyword} T {name} ← …`，或用 `{keyword} _ {name} ← …` 推断类型"

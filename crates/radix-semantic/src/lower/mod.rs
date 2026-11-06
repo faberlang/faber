@@ -221,9 +221,10 @@ pub struct Lowerer<'a> {
     parameter_ordinals: FxHashMap<radix_hir::DefId, u32>,
 
     /// Locals whose names stay admissible in extent positions: declared-size
-    /// bindings (`const size H ← h` / `const size N = 3`) are size terms, and
-    /// integer-list bindings (locals and value parameters) keep the
-    /// whole-shape value reading. Every other value binding is refused there:
+    /// bindings (`let size R ← r`, legacy `const size H ← h`, and static
+    /// `const size N = 3`) are size terms, and integer-list bindings (locals
+    /// and value parameters) keep the whole-shape value reading. Every other
+    /// value binding is refused there:
     /// a bare `tf32[2, n]` annotation is an invisible int-to-size crossing,
     /// and refusing it keeps a store and its size witness on the same page.
     figura_extent_admissible_locals: FxHashSet<radix_hir::DefId>,

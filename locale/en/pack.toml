@@ -932,6 +932,18 @@ help = "write `{fixum} T {name} = …`; a module-level constant is spelled like 
 message = "a run-time `{keyword}` declaration was retired; `{name}` is a run-time name"
 help = "write `{sit} T {name} ← …` (or `{sit} _ {name} ← …` to infer the type); `{fixum}` states a compile-time fact and goes with `=`"
 
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` accepts only `←` with a value; the static `=` form is `const size`"
+help = "write `const size {name} = <natural-number literal>` for a static size, or `let size {name} ← <value>` for a run-time witness"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` does not declare a size witness"
+help = "write `let size N ← value` for a run-time witness, or `const size N = literal` for a static size"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "a run-time size witness needs an initializer after `let size {name}`"
+help = "write `let size {name} ← value` to bind a run-time dimension"
+
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "a `{keyword}` declaration writes its type slot; `{name}` has none"
 help = "add a type before `{name}` (`_` infers it); use `{sit}` or `{varia}` with `←`, or `{fixum}` with `=` for a constant"
