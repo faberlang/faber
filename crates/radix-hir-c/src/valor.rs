@@ -1,4 +1,4 @@
-//! Arena-backed tagged `valor` construction and strict extraction for C emission.
+//! Arena-backed tagged dynamic-value construction and strict extraction for C emission.
 //!
 //! JSON literals and scalar boxing build a single recursive runtime tree. Dynamic extraction
 //! is intentionally type-directed: only a `numerus` tag supplies an integer, and aggregate

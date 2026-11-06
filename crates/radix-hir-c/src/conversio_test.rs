@@ -171,7 +171,7 @@ fn a_decimal_store_in_a_failable_function_takes_the_channel() {
 
 /// Inside a `cape` frame the failure forwards to the frame's own channel,
 /// so the handler runs. (The frame carries a failable call so the catch
-/// binding resolves; a bare conversio alone leaves it `ignotum`, which the
+/// binding resolves; a bare conversion alone leaves it `ignotum`, which the
 /// C target refuses by name.)
 #[test]
 fn a_decimal_store_in_a_handler_forwards_to_the_local_channel() {
