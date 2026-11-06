@@ -3712,28 +3712,55 @@ static inline bool faber_text_ends_with(faber_text text, faber_text suffix) {
            memcmp(text + text_length - suffix_length, suffix, suffix_length) == 0;
 }
 
-/* Case mapping is ASCII only: a byte outside ASCII would need the Unicode
- * tables, so it stops the program rather than answer differently from the
- * runner. */
+/* Case mapping covers ASCII and the one-to-one Latin-1 alphabet mappings. Other
+ * non-ASCII code points are refused rather than silently mapped differently. */
 static inline faber_text faber_text_case(faber_arena *arena, faber_text text, bool upper) {
     size_t length = (size_t)faber_text_hdr(text)->bytes;
     char *buffer = faber_alloc(arena, sizeof(faber_text_header) + length + 1);
-    char *out = buffer + sizeof(faber_text_header);
-    size_t index;
-    for (index = 0; index < length; index++) {
-        unsigned char c = (unsigned char)text[index];
-        if (c >= 0x80) {
-            faber_abort("unsupported on target c: case mapping of non-ASCII text");
+    unsigned char *out = (unsigned char *)buffer + sizeof(faber_text_header);
+    const unsigned char *p = (const unsigned char *)text;
+    size_t written = 0;
+    int64_t codepoints = 0;
+    while (*p != 0) {
+        size_t step = faber_utf8_step(p);
+        uint32_t cp = faber_utf8_decode(p, step);
+        uint32_t mapped = cp;
+        if (cp < 0x80) {
+            if (upper && cp >= 'a' && cp <= 'z') {
+                mapped = cp - 'a' + 'A';
+            } else if (!upper && cp >= 'A' && cp <= 'Z') {
+                mapped = cp - 'A' + 'a';
+            }
+        } else if (upper && cp == 0x00DF) {
+            faber_abort("unsupported on target c: expanding case mapping");
+        } else if (upper && cp == 0x00FF) {
+            faber_abort("unsupported on target c: case mapping outside Latin-1");
+        } else if (upper && ((cp >= 0x00E0 && cp <= 0x00F6) ||
+                             (cp >= 0x00F8 && cp <= 0x00FE))) {
+            mapped = cp - 0x20;
+        } else if (!upper && ((cp >= 0x00C0 && cp <= 0x00D6) ||
+                              (cp >= 0x00D8 && cp <= 0x00DE))) {
+            mapped = cp + 0x20;
+        } else if (cp >= 0x80 && cp <= 0xFF) {
+            /* No case change, but it is a supported Latin-1 code point. */
+            mapped = cp;
+        } else if (cp >= 0x80) {
+            faber_abort("unsupported on target c: case mapping outside Latin-1");
         }
-        if (upper && c >= 'a' && c <= 'z') {
-            c = (unsigned char)(c - 'a' + 'A');
-        } else if (!upper && c >= 'A' && c <= 'Z') {
-            c = (unsigned char)(c - 'A' + 'a');
+        if (mapped >= 0x80 && mapped <= 0xBF) {
+            memcpy(out + written, p, step);
+            written += step;
+        } else if (mapped < 0x80) {
+            out[written++] = (unsigned char)mapped;
+        } else {
+            out[written++] = 0xC3;
+            out[written++] = (unsigned char)(mapped - 0x40);
         }
-        out[index] = (char)c;
+        p += step;
+        codepoints++;
     }
-    out[length] = '\0';
-    return faber_text_seal(buffer, length, (int64_t)length);
+    out[written] = '\0';
+    return faber_text_seal(buffer, written, codepoints);
 }
 
 /* Unicode White_Space, which `trim` strips from both ends. */
@@ -3873,27 +3900,29 @@ enum {
     FABER_CONV_BYTES_TEXT = 6
 };
 
-static inline _Noreturn void faber_conv_fail(int kind, int why) {
+static inline const char *faber_conv_reason(int kind, int why) {
     switch (kind) {
     case FABER_CONV_TEXT_INT:
-        faber_trap_class(why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
-                                                   : "textus to numerus conversion out of range",
-                         EX_DATAERR);
+        return why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
+                                        : "textus to numerus conversion out of range";
     case FABER_CONV_TEXT_FLOAT:
-        faber_trap_class("textus to fractus conversion failed", EX_DATAERR);
+        return "textus to fractus conversion failed";
     case FABER_CONV_TEXT_BOOL:
-        faber_trap_class("text to bivalens conversion failed", EX_DATAERR);
+        return "text to bivalens conversion failed";
     case FABER_CONV_ASCII_PACK:
-        faber_trap_class(why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
-                                                   : "ascii_pack_width_overflow",
-                         EX_DATAERR);
+        return why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
+                                          : "ascii_pack_width_overflow";
     case FABER_CONV_BYTES_TEXT:
-        faber_trap_class("list<b8> to textus conversion failed", EX_DATAERR);
+        return "list<b8> to textus conversion failed";
     case FABER_CONV_INT_INT:
-        faber_trap_class("numerus to numerus conversion out of range", EX_DATAERR);
+        return "numerus to numerus conversion out of range";
     default:
-        faber_trap_class("fractus to numerus conversion out of range", EX_DATAERR);
+        return "fractus to numerus conversion out of range";
     }
+}
+
+static inline _Noreturn void faber_conv_fail(int kind, int why) {
+    faber_trap_class(faber_conv_reason(kind, why), EX_DATAERR);
 }
 
 /* `numerus ↦ ascii<N> via Hex|Bin|Oct`: the zero-padded fixed-width digits
