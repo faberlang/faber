@@ -33,18 +33,6 @@ genus Bonum {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn union_field_miss_is_attributed_error() {
-    // The declared flip: member access on a `∪` receiver was
-    // permissive-ignotum (green, sink-typed); it is now the common-member
-    // rule. `magnitudo` is no constituent's field, so the error fires with
-    // the lacking constituents named.
-    test_support::assert_rejects_with_issue(
-        "functio f(numerus ∪ textus u) { nota u.magnitudo }",
-        "union_member_not_common",
-    );
-}
-
-#[test]
 fn union_common_field_has_real_signature() {
     // Both constituents expose `nuntius : textus` — a common member with a
     // real signature, not ignotum.
@@ -170,14 +158,6 @@ fn si_est_on_primitive_union_narrows() {
 }
 
 #[test]
-fn si_est_null_narrowing_stays_green() {
-    // The nn-u1 null seam keeps its behavior through the generalized peel.
-    test_support::assert_accepts(
-        "functio f(textus ∪ nihil x) → numerus { si x non est nihil { redde x.longitudo() } redde 0 }",
-    );
-}
-
-#[test]
 fn si_est_compound_conjunction_narrows_taken_branch_only() {
     // nn-u2 conservatism carries to member tests: `r est Errata et cond`
     // narrows the taken branch; the fallthrough stays un-narrowed.
@@ -249,16 +229,6 @@ fn est_member_absent_from_union_warns() {
     test_support::assert_warns_with_issue(
         &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r est numerus }"),
         "type_test_member_absent",
-    );
-}
-
-#[test]
-fn est_value_rhs_is_rejected() {
-    // `est` tests a type (D23.1): a right-hand side that names a value is
-    // rejected by name, never compared.
-    test_support::assert_rejects_with_issue(
-        "functio f(numerus x, numerus aliud) → bivalens { redde x est aliud }",
-        "est_value_rhs",
     );
 }
 

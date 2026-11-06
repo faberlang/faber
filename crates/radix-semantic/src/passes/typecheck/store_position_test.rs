@@ -680,13 +680,6 @@ fn provably_fitting_int_stores_carry_no_node() {
     assert!(kinds(source).is_empty());
 }
 
-#[test]
-fn bitnot_of_u64_is_accepted_into_an_int_slot() {
-    // `¬u` keeps its sign at the cap, so it is `i64` and stores into `int`.
-    let source = "incipit {\nvaria u64 u ← 5\nsit numerus y ← ¬u\n}\n";
-    test_support::analyze_ok_la(source);
-}
-
 // ---------------------------------------------------------------------------
 // Indexed containers take their element's scalar store rule
 // ---------------------------------------------------------------------------

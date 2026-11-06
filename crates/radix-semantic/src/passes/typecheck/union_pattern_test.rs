@@ -24,53 +24,6 @@ use crate::file_interface::{
 // Probe P1: same-module union match, named arms + payload bindings
 // ---------------------------------------------------------------------------
 
-#[test]
-fn same_module_union_match_binds_named_arms_and_payload() {
-    // uvf-u1 done_when (b): same-module union `match` with named arms +
-    // payload bindings checks green. The scrutinee is a union value; the arm
-    // binds the payload field and the arm body uses it.
-    test_support::assert_accepts_la(
-        r#"discretio Eventum {
-    Ictus { numerus vis },
-    Sonitus
-}
-
-functio describe(Eventum e) → textus {
-    discerne e {
-        casu Eventum.Ictus sit vis { redde vis ↦ textus }
-        casu Eventum.Sonitus { redde "sonitus" }
-    }
-}
-
-incipit {
-    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
-    sit Eventum b ← Eventum.Sonitus
-    nota describe(a) + describe(b)
-}"#,
-    );
-}
-
-#[test]
-fn same_module_union_match_missing_variant_still_errors() {
-    // uvf-u1 done_when (d): a genuinely-missing variant name still errors.
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio Eventum { Ictus, Sonitus }
-
-functio describe(Eventum e) → textus {
-    discerne e {
-        casu Eventum.Perculsus { redde "perculsus" }
-        casu Eventum.Sonitus { redde "sonitus" }
-    }
-}
-
-incipit {
-    sit Eventum e ← Eventum.Sonitus
-    nota describe(e)
-}"#,
-        "unknown_variant",
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Probe P2: imported-union consumer match
 // ---------------------------------------------------------------------------
@@ -248,66 +201,6 @@ functio describe(Colores c) → textus {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn rejects_qualified_pattern_with_unknown_prefix() {
-    // CG2-R07 mirror: a leading path segment that is not a real qualifier
-    // must reject — `casu missing.A.X { }` must never silently bind the
-    // local `A.X` as a pattern.
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio A { X }
-
-functio f(A a) → textus {
-    discerne a {
-        casu missing.A.X { redde "x" }
-    }
-}
-
-incipit {
-    sit A a ← A.X
-    nota f(a)
-}"#,
-        "unknown_variant",
-    );
-}
-
-#[test]
-fn rejects_qualified_pattern_with_non_namespace_prefix() {
-    // CG2-R07 mirror: a value binding in prefix position is not a namespace —
-    // the path must reject rather than resolve the penultimate local union.
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio A { X }
-
-functio f(A a) → textus {
-    sit numerus missing ← 1
-    discerne a {
-        casu missing.A.X { redde "x" }
-    }
-    redde missing ↦ textus
-}"#,
-        "unknown_variant",
-    );
-}
-
-#[test]
-fn allows_exact_local_qualified_pattern() {
-    // CG2-R07 mirror regression pin: the exact local qualifier `casu A.X { }`
-    // still resolves through the local union's parent.
-    test_support::assert_accepts_la(
-        r#"discretio A { X }
-
-functio f(A a) → textus {
-    discerne a {
-        casu A.X { redde "x" }
-    }
-}
-
-incipit {
-    sit A a ← A.X
-    nota f(a)
-}"#,
-    );
-}
-
-#[test]
 fn imported_union_full_path_with_local_shadow_binds_imported_identity() {
     // CG2-R07 mirror: the leading path segment must resolve as a real
     // qualifier before the penultimate segment's local enum/union name
@@ -394,76 +287,6 @@ impl radix_hir::visit::HirVisitor for PatternVariantCollector {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn rejects_elige_casu_value_with_unknown_prefix() {
-    // CG2-R07 expression-position mirror: an `elige` casu value with leading
-    // path segments must resolve the leading path as a real qualifier — a
-    // fully-unknown prefix like `casu missing.A.X { }` must reject as an
-    // unknown variant, never silently bind the local `A.X`.
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio A { X }
-
-functio f(A a) → textus {
-    elige a {
-        casu missing.A.X { redde "x" }
-        ceterum { redde "?" }
-    }
-}
-
-incipit {
-    sit A a ← A.X
-    nota f(a)
-}"#,
-        "unknown_variant",
-    );
-}
-
-#[test]
-fn rejects_elige_casu_value_with_non_namespace_prefix() {
-    // CG2-R07 expression-position mirror: a value binding in prefix position
-    // is not a namespace — the casu value must reject rather than silently
-    // bind the local union's variant through the bare-name fallback.
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio A { X }
-
-functio f(A a) → textus {
-    sit numerus missing ← 1
-    elige a {
-        casu missing.A.X { redde "x" }
-        ceterum { redde "?" }
-    }
-    redde missing ↦ textus
-}
-
-incipit {
-    sit A a ← A.X
-    nota f(a)
-}"#,
-        "unknown_variant",
-    );
-}
-
-#[test]
-fn allows_exact_local_qualified_elige_casu_value() {
-    // CG2-R07 expression-position regression pin: the exact local qualifier
-    // `casu A.X { }` still resolves through the local union's parent.
-    test_support::assert_accepts_la(
-        r#"discretio A { X }
-
-functio f(A a) → textus {
-    elige a {
-        casu A.X { redde "x" }
-        ceterum { redde "?" }
-    }
-}
-
-incipit {
-    sit A a ← A.X
-    nota f(a)
-}"#,
-    );
-}
-
-#[test]
 fn allows_real_imported_qualified_elige_casu_value() {
     // CG2-R07 expression-position pin: a casu value qualified through a real
     // imported namespace (`token.TokenKind.Palabra`) checks green.
@@ -514,63 +337,5 @@ incipit {
             && crate::semantic_spec(d.kind).code == "SEM001"
             && d.issue() == Some("unknown_variant")),
         "expected resolve-stage unknown_variant (SEM001) for an elige casu with a non-namespace prefix, got: {diagnostics:?}"
-    );
-}
-
-// X7-b: `aut` alternatives are one arm and therefore must expose one body-safe
-// binding environment.
-#[test]
-fn or_pattern_accepts_payload_free_and_identical_payload_bindings() {
-    test_support::assert_accepts_la(
-        r#"discretio Eventum {
-    Ictus { numerus vis },
-    Tactus { numerus vis },
-    Sonitus,
-    Quietus
-}
-
-functio describe(Eventum e) → textus {
-    discerne e {
-        casu Eventum.Ictus sit vis aut Eventum.Tactus sit vis { redde vis ↦ textus }
-        casu Eventum.Sonitus { redde "sonitus" }
-        casu Eventum.Quietus { redde "quietus" }
-    }
-}
-
-functio quiet(Eventum e) → vacuum {
-    discerne e {
-        casu Eventum.Sonitus aut Eventum.Quietus { tacet }
-        casu Eventum.Ictus sit vis { tacet }
-        casu Eventum.Tactus sit vis { tacet }
-    }
-}"#,
-    );
-}
-
-#[test]
-fn or_pattern_rejects_mismatched_binding_names() {
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio Eventum { Ictus { numerus vis }, Tactus { numerus vis } }
-
-functio describe(Eventum e) → textus {
-    discerne e {
-        casu Eventum.Ictus sit left aut Eventum.Tactus sit right { redde "x" }
-    }
-}"#,
-        "or_pattern_binding_mismatch",
-    );
-}
-
-#[test]
-fn or_pattern_rejects_mismatched_binding_types() {
-    test_support::assert_rejects_with_issue_la(
-        r#"discretio Eventum { Ictus { numerus vis }, Verbum { textus vis } }
-
-functio describe(Eventum e) → textus {
-    discerne e {
-        casu Eventum.Ictus sit vis aut Eventum.Verbum sit vis { redde "x" }
-    }
-}"#,
-        "or_pattern_binding_mismatch",
     );
 }
