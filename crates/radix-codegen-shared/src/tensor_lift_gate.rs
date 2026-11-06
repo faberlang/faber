@@ -8,9 +8,8 @@
 //! Scalar operator syntax on a shaped carrier can otherwise silently emit the wrong computation.
 //! Same-element tensor `+ -` and Hadamard products are retained; other tensor lifts and register
 //! forms follow the classifiers below. Rust and Python are emitter-owned for local shaped and
-//! register admission; Rust also owns list-lift emission. TypeScript has selected tensor exemptions,
-//! including whole-tensor equality, but no general register exemption. Faber re-emission bypasses
-//! all checks.
+//! register admission; Rust also owns list-lift emission. TypeScript is emitter-owned for shaped
+//! admission. Faber re-emission bypasses all checks.
 //!
 //! List-lift admission (except on Rust) and then list-window admission run before this module's
 //! shaped-expression walk, so their errors take precedence. Success is not full target validation
@@ -41,7 +40,7 @@ pub const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
 
 /// Whether the target emitter owns local shaped-lift and register admission.
 fn emitter_owns_shaped_lift_policy(target: Target) -> bool {
-    matches!(target, Target::HirRust | Target::HirPython)
+    matches!(target, Target::HirRust | Target::HirPython | Target::HirTypeScript)
 }
 
 /// How the operands of a gated register form are written.
@@ -353,7 +352,7 @@ fn is_nullable_tensor(types: &TypeTable, ty: Option<TypeId>) -> bool {
         .is_some_and(|element| matches!(types.get(peel_aliases(types, element)), Type::Option(_)))
 }
 
-/// Apply tensor target exemptions, then classify remaining lifts.
+/// Apply Rust's coalesce exemption, then classify remaining lifts.
 ///
 /// `None` means no local rejection, including explicit exemptions. The caller separately filters
 /// every result on Rust, so the narrower Rust cases here are not its complete admission policy.
@@ -374,8 +373,7 @@ fn lifted_form(
             None
         }
         // `≡ ≢` between two tensors compare whole values: one verdict, gated
-        // under its own issue. The TypeScript emitter compares shape then
-        // elements itself. Rust is also exempt here and, in the caller, from every local family.
+        // under its own issue. Rust owns all local families in the caller.
         HirExpressionKind::Binary(
             op @ (HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq),
             lhs,
@@ -383,7 +381,7 @@ fn lifted_form(
         ) => {
             tensor_element(types, lhs.ty)?;
             tensor_element(types, rhs.ty)?;
-            if matches!(target, Target::HirTypeScript | Target::HirRust) {
+            if matches!(target, Target::HirRust) {
                 return None;
             }
             let spelling = if matches!(op, HirBinOp::Eq | HirBinOp::StrictEq) {
@@ -392,63 +390,6 @@ fn lifted_form(
                 "≢"
             };
             Some((Family::TensorEquality, spelling.to_owned()))
-        }
-        // `≅ ≇ ÷ < ≤ > ≥` over a tensor and a tensor or a scalar: the
-        // TypeScript carrier lifts them with `Tensor.lift`, one JS operator per
-        // element pair, so that target is exempt from exactly these forms.
-        HirExpressionKind::Binary(
-            HirBinOp::ApproxEq
-            | HirBinOp::ApproxNotEq
-            | HirBinOp::TrueDiv
-            | HirBinOp::Lt
-            | HirBinOp::Gt
-            | HirBinOp::LtEq
-            | HirBinOp::GtEq,
-            _,
-            _,
-        ) if matches!(target, Target::HirTypeScript) => None,
-        // The TypeScript carrier also lifts `+ - * / %` between a tensor and a
-        // scalar, `et`/`aut`, and `vel` over a tensor (`Tensor.lift`), so that
-        // target is exempt from exactly those forms; two tensors of `+ - * / %`
-        // keep their gate.
-        HirExpressionKind::Binary(
-            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod,
-            lhs,
-            rhs,
-        ) if matches!(target, Target::HirTypeScript)
-            && tensor_element(types, lhs.ty).is_some()
-                != tensor_element(types, rhs.ty).is_some() =>
-        {
-            None
-        }
-        // A shifted edge view (`t.disloco(..)`) is the Rust carrier's form and
-        // has no TypeScript method, so `vel` over it stays gated.
-        HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, _)
-            if matches!(target, Target::HirTypeScript)
-                && tensor_element(types, lhs.ty).is_some()
-                && !matches!(
-                    &lhs.kind,
-                    HirExpressionKind::MethodCall(_, name, ..)
-                        if interner.resolve(*name) == "disloco"
-                ) =>
-        {
-            None
-        }
-        // `and`/`or`, unary `-` and `non`, the `✓ ✗` select and `⤒ ⤓` are
-        // per-element carrier calls (`Tensor.map`, `select`, `lift`) on
-        // TypeScript.
-        HirExpressionKind::Binary(HirBinOp::And | HirBinOp::Or, ..)
-        | HirExpressionKind::Unary(HirUnOp::Neg | HirUnOp::Not, _)
-        | HirExpressionKind::Si { .. }
-            if matches!(target, Target::HirTypeScript) =>
-        {
-            None
-        }
-        HirExpressionKind::MethodCall(_, name, _, _, _)
-            if matches!(target, Target::HirTypeScript)
-                && matches!(interner.resolve(*name), "maximus" | "minimus") =>
-        {
-            None
         }
         _ => plain_lift_label(types, interner, expr),
     }
