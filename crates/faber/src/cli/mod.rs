@@ -365,8 +365,8 @@ impl Command {
     /// Whether dispatch should install embedded Norma into an otherwise unset shared home.
     ///
     /// Standalone module-resolver routes need that setting on an installed binary; package
-    /// routes can obtain embedded fallback through their own resolver. `build` predicts its
-    /// single-file route using the explicit target, manifest target, or Rust default. This can
+    /// routes can obtain embedded fallback through their own resolver. Check and emit use the
+    /// standalone resolver; `build` predicts its single-file route from target policy. This can
     /// read the manifest, suppressing errors that the real build later reports. Other variants
     /// use only their flags; this method itself never installs or materializes anything.
     ///
@@ -376,13 +376,13 @@ impl Command {
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Emit(_)
+            Self::Check(_)
+            | Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
             | Self::Verify(_) => true,
             Self::Build(args) => build_runs_a_single_file_lane(args),
-            Self::Check(args) => args.air,
             _ => false,
         }
     }
@@ -1413,4 +1413,18 @@ pub enum ModelCommand {
 pub struct ModelInspectArgs {
     /// Path to a .safetensors model file
     pub path: PathBuf,
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn plain_file_check_installs_embedded_library_fallback() {
+        let cli = Cli::try_parse_from(["faber", "check", "source.fab"])
+            .expect("parse plain-file check");
+        let command = cli.command.expect("check command");
+        assert!(command.installs_embedded_library_fallback());
+    }
 }
