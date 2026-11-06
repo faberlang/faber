@@ -413,6 +413,46 @@ system_prompt_snippet = "emit Latin Faber"
 exemplars = ["./exemplars/salve-munde.fab"]
 "#;
 
+#[test]
+fn uncatalogued_codegen_issues_keep_the_backend_message_with_a_pack() {
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "la-test"
+fallback = ["la"]
+
+[diagnostics.CODEGEN001]
+message = "localized generic codegen failure"
+help = "localized generic help"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "localized comment-preservation refusal"
+help = "leave the source unchanged"
+
+[llm]
+system_prompt_snippet = "emit Latin Faber"
+exemplars = ["./exemplars/salve-munde.fab"]
+"#,
+    )
+    .expect("test pack should validate");
+    let backend_message = "unsupported on target c: import (library modules)";
+    let diagnostic = Diagnostic::error(backend_message)
+        .with_phase(DiagnosticPhase::Codegen)
+        .with_code("CODEGEN001")
+        .with_args(vec![DiagnosticArg::new("issue", "c_target_unsupported")]);
+    let rendered = render_expanded_with_pack(&diagnostic, &pack).expect("render backend refusal");
+    assert!(rendered.contains(backend_message), "{rendered}");
+    assert!(!rendered.contains("localized generic codegen failure"), "{rendered}");
+    assert!(!rendered.contains("locale pack missing row"), "{rendered}");
+
+    let known = Diagnostic::error("base message")
+        .with_phase(DiagnosticPhase::Codegen)
+        .with_code("CODEGEN001")
+        .with_args(vec![DiagnosticArg::new("issue", "inline_comment_not_preserved")]);
+    let known_rendered = render_expanded_with_pack(&known, &pack).expect("render known issue");
+    assert!(known_rendered.contains("localized comment-preservation refusal"));
+}
+
 /// A template placeholder the emit site did not supply must not abort the run
 ///: the base message renders with a note naming the placeholder.
 #[test]
