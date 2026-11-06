@@ -151,11 +151,10 @@ fn rust_emits_the_lifted_forms() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_python_and_haskell_reject_the_lifted_forms() {
-    for target in [Target::HirSwift, Target::HirPython, Target::HirHaskell] {
+fn swift_and_haskell_reject_the_lifted_forms() {
+    for target in [Target::HirSwift, Target::HirHaskell] {
         for body in &LIFTED[1..] {
-            // Swift and Python may stop earlier on the tensor type itself;
-            // they must still fail, never emit.
+            // Swift may stop earlier on the tensor type itself; it must still fail, never emit.
             let session = Session::new(
                 Config::default()
                     .with_latin_locale()
@@ -263,8 +262,8 @@ fn rust_emits_whole_tensor_equality() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_python_and_haskell_never_emit_whole_tensor_equality() {
-    for target in [Target::HirSwift, Target::HirPython, Target::HirHaskell] {
+fn swift_and_haskell_never_emit_whole_tensor_equality() {
+    for target in [Target::HirSwift, Target::HirHaskell] {
         for body in WHOLE_EQUALITY {
             let session = Session::new(
                 Config::default()

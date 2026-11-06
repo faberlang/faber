@@ -7,9 +7,10 @@
 //!
 //! Scalar operator syntax on a shaped carrier can otherwise silently emit the wrong computation.
 //! Same-element tensor `+ -` and Hadamard products are retained; other tensor lifts and register
-//! forms follow the classifiers below. Faber re-emission bypasses all checks. Rust bypasses the
-//! local shaped and list-lift checks but still runs list-window admission. TypeScript has selected
-//! tensor exemptions, including whole-tensor equality, but no general register exemption.
+//! forms follow the classifiers below. Rust and Python are emitter-owned for local shaped and
+//! register admission; Rust also owns list-lift emission. TypeScript has selected tensor exemptions,
+//! including whole-tensor equality, but no general register exemption. Faber re-emission bypasses
+//! all checks.
 //!
 //! List-lift admission (except on Rust) and then list-window admission run before this module's
 //! shaped-expression walk, so their errors take precedence. Success is not full target validation
@@ -25,14 +26,23 @@ use radix_lexer::Interner;
 use radix_target::Target;
 use radix_types::{Type, TypeId, TypeTable};
 
-// Diagnostic issue identities, one per rejection family. The Rust register
-// lift refuses the lane combinations it cannot spell under these same strings,
-// and tests assert them by value, so renaming one is a diagnostic-identity
-// change, not a local refactor.
-const ISSUE: &str = "tensor_lift_unsupported_on_target";
-const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target";
-const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
-const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
+/// Diagnostic identity for unsupported tensor elementwise lifts.
+/// Emitters that own this policy must refuse under this exact string.
+pub const ISSUE: &str = "tensor_lift_unsupported_on_target";
+/// Diagnostic identity for unsupported vector register lifts.
+/// Emitters that own this policy must refuse under this exact string.
+pub const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target";
+/// Diagnostic identity for unsupported matrix register lifts.
+/// Emitters that own this policy must refuse under this exact string.
+pub const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
+/// Diagnostic identity for unsupported whole-tensor equality.
+/// Emitters that own this policy must refuse under this exact string.
+pub const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
+
+/// Whether the target emitter owns local shaped-lift and register admission.
+fn emitter_owns_shaped_lift_policy(target: Target) -> bool {
+    matches!(target, Target::HirRust | Target::HirPython)
+}
 
 /// How the operands of a gated register form are written.
 #[derive(Clone, Copy)]
@@ -95,15 +105,12 @@ pub fn reject_tensor_lift(
                 return;
             }
             self.found = lifted_form(self.types, self.interner, self.target, expr)
-                // Rust spells every locally classified lift in its own emitter,
-                // so a match here is dropped rather than diagnosed here.
-                .filter(|_| !matches!(self.target, Target::HirRust))
+                .filter(|_| !emitter_owns_shaped_lift_policy(self.target))
                 .map(|(family, label)| (family, label, Operands::Scalar))
                 .or_else(|| {
-                    // The Rust emitter lifts the register forms itself and
-                    // refuses a lane combination it cannot spell by the same
-                    // named issues.
-                    if matches!(self.target, Target::HirRust) {
+                    // Rust and Python classify and refuse their own register forms in
+                    // their emitters, so the shared register check does not decide for them.
+                    if emitter_owns_shaped_lift_policy(self.target) {
                         return None;
                     }
                     register_form(self.types, self.interner, expr)
