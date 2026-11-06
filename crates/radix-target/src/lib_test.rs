@@ -252,11 +252,12 @@ fn output_mode_variants_are_distinct() {
     assert_ne!(OutputMode::Application, OutputMode::Library);
 }
 
-/// The CLI-entry capability is exactly Rust, TypeScript, Python, Go, wasm
-/// text, and the CLIF object emitter: the driver gate refuses every other target by name with
+/// The CLI-entry capability is exactly Rust, TypeScript, Python, Go, Swift,
+/// C, wasm text, the CLIF object emitter, and the s-expression text emitter:
+/// the driver gate refuses every other target by name with
 /// `cli_codegen_rust_only`.
 #[test]
-fn lowers_cli_entry_is_exactly_rust_ts_py_go_wasm_clif() {
+fn lowers_cli_entry_is_exactly_rust_ts_py_go_swift_c_wasm_clif_sexp() {
     let capable: Vec<Target> = Target::ALL
         .iter()
         .copied()
@@ -268,9 +269,12 @@ fn lowers_cli_entry_is_exactly_rust_ts_py_go_wasm_clif() {
             Target::HirRust,
             Target::HirTypeScript,
             Target::HirGo,
+            Target::HirSwift,
             Target::HirPython,
+            Target::HirC,
             Target::MirWasm,
-            Target::MirClif
+            Target::MirClif,
+            Target::MirSexp
         ]
     );
 }

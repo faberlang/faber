@@ -309,6 +309,15 @@ pub(crate) enum Elem {
     OptionalInt,
     /// A concrete genus is stored as a pointer to its existing arena object.
     Genus(DefId),
+    /// A nested list cell stores a pointer to the inner list family
+    /// (`faber_list_<inner> *`); the outer family is a fresh instantiation of
+    /// the same template over that pointer. The scalar families live in the
+    /// runtime header, and a deeper nested family instantiates alongside this
+    /// one. The payload packs the inner family (`Elem::pack`), so the cell
+    /// fits the Copy storage classes (`Value`, `Helper`, `Inner`, `Ty`) that
+    /// ride on `Elem`; one nesting level spends one payload byte, so the
+    /// deepest instantiated carrier nests three lists over a base element.
+    Nested(u32),
 }
 
 impl PartialOrd for Elem {
@@ -336,6 +345,12 @@ impl Ord for Elem {
             Self::Bits(_) => 7,
             Self::OptionalInt => 8,
             Self::Genus(_) => 9,
+            // A nested family sorts after every base family, and two nested
+            // families order by their packed payloads: the sort key must stay
+            // distinct from a base tag even when the payload is zero, or a
+            // `Nested` row would compare equal to the base family it nests
+            // and a helper set would deduplicate it away.
+            Self::Nested(packed) => Self::NESTED_BYTE.saturating_add(*packed),
         };
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
@@ -364,6 +379,125 @@ impl Elem {
             Elem::Bits(width) => Ty::Bits(width),
             Elem::OptionalInt => Ty::Opt(Inner::Int),
             Elem::Genus(def_id) => Ty::Genus(def_id),
+            // `pack` writes only the byte patterns `unpack` decodes, so every
+            // stored payload decodes; the fallback keeps this mapping total
+            // over a pattern no constructor writes.
+            Elem::Nested(packed) => Ty::List(Elem::unpack(packed).unwrap_or(Elem::Int)),
+        }
+    }
+
+    /// The byte each nesting level contributes to a packed `Nested` payload.
+    const NESTED_BYTE: u32 = 0xA0;
+
+    /// The low-byte family tag of the packed encoding.
+    fn tag(&self) -> u32 {
+        match self {
+            Self::Int => 0,
+            Self::Text => 1,
+            Self::Bool => 2,
+            Self::Float => 3,
+            Self::Float32 => 4,
+            Self::Sized(_) => 5,
+            Self::Modular(_) => 6,
+            Self::Bits(_) => 7,
+            Self::OptionalInt => 8,
+            Self::Genus(_) => 9,
+            Self::Nested(_) => Self::NESTED_BYTE,
+        }
+    }
+
+    /// The payload bits above the tag byte.
+    fn payload(&self) -> u32 {
+        match self {
+            Self::Sized(width) | Self::Modular(width) => u32::from(*width as u8),
+            Self::Bits(width) => u32::from(*width as u8),
+            Self::Genus(def_id) => def_id.0,
+            _ => 0,
+        }
+    }
+
+    /// Pack an element family into a nested cell's payload: the innermost
+    /// base tag in the low byte with its payload above it, one `NESTED_BYTE`
+    /// per nesting level above that. `None` when another nesting level has no
+    /// byte left or a payload does not fit under the nesting bytes — `classify`
+    /// turns that into a named rejection.
+    fn pack(self) -> Option<u32> {
+        match self {
+            Self::Nested(packed) => {
+                if packed >> 24 != 0 {
+                    return None;
+                }
+                Some((Self::NESTED_BYTE << 24) | packed)
+            }
+            base => {
+                let payload = base.payload();
+                if payload >> 24 != 0 {
+                    return None;
+                }
+                Some(base.tag() | (payload << 8))
+            }
+        }
+    }
+
+    /// Wrap a base (or already nested) family into one more nesting level,
+    /// as `classify` does when it reads a list of lists.
+    ///
+    /// # Errors
+    /// Rejects a family whose packed form has no nesting byte left, naming
+    /// the depth the C carrier instantiates.
+    pub(crate) fn nested(elem: Elem) -> Result<Elem, CodegenError> {
+        match elem.pack() {
+            Some(packed) => Ok(Elem::Nested(packed)),
+            None => Err(unsupported(
+                "nested list type deeper than the C carrier instantiates",
+            )),
+        }
+    }
+
+    /// Unpack a payload [`Elem::pack`] produced. `None` on a byte pattern no
+    /// constructor in this module writes.
+    pub(crate) fn unpack(raw: u32) -> Option<Elem> {
+        let (top, rest) = (raw >> 24, raw & 0x00FF_FFFF);
+        if top == Self::NESTED_BYTE {
+            return Some(Elem::Nested(rest));
+        }
+        let payload = rest >> 8;
+        let base = match rest & 0xFF {
+            0 => Elem::Int,
+            1 => Elem::Text,
+            2 => Elem::Bool,
+            3 => Elem::Float,
+            4 => Elem::Float32,
+            5 => Elem::Sized(Self::width_from(payload)?),
+            6 => Elem::Modular(Self::width_from(payload)?),
+            7 => Elem::Bits(Self::bits_from(payload)?),
+            8 => Elem::OptionalInt,
+            9 => Elem::Genus(DefId(payload)),
+            _ => return None,
+        };
+        Some(base)
+    }
+
+    fn width_from(raw: u32) -> Option<IntWidth> {
+        match raw {
+            0 => Some(IntWidth::I8),
+            1 => Some(IntWidth::I16),
+            2 => Some(IntWidth::I32),
+            3 => Some(IntWidth::U8),
+            4 => Some(IntWidth::U16),
+            5 => Some(IntWidth::U32),
+            6 => Some(IntWidth::U64),
+            _ => None,
+        }
+    }
+
+    fn bits_from(raw: u32) -> Option<BitsWidth> {
+        match raw {
+            0 => Some(BitsWidth::B8),
+            1 => Some(BitsWidth::B16),
+            2 => Some(BitsWidth::B32),
+            3 => Some(BitsWidth::B64),
+            _ => None,
         }
     }
 }
@@ -577,7 +711,10 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
-                Ty::List(_) => Err(unsupported("nested list type")),
+                // A list of lists stores the inner family's pointer; the
+                // inner list keeps its own carrier (a bounded inner list is
+                // fixed, so its push traps at capacity).
+                Ty::List(elem) => Ok(Ty::List(Elem::nested(elem)?)),
                 Ty::Genus(def_id) => Ok(Ty::List(Elem::Genus(def_id))),
                 // A sized element keeps its store rule: every element store
                 // is the range-checked sized store, never a widened element.
@@ -765,8 +902,8 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
     match class {
         Ty::Genus(_) => true,
         Ty::Opt(inner) => mentions_genus(inner.ty()),
-        Ty::List(elem) | Ty::Set(elem) => matches!(elem, Elem::Genus(_)),
-        Ty::Map(key, value) => matches!(key, Elem::Genus(_)) || matches!(value, Elem::Genus(_)),
+        Ty::List(elem) | Ty::Set(elem) => elem_mentions_genus(elem),
+        Ty::Map(key, value) => elem_mentions_genus(key) || elem_mentions_genus(value),
         Ty::Int
         | Ty::Decimal
         | Ty::Sized(_)
@@ -783,6 +920,17 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Vector(..)
         | Ty::None
         | Ty::Func(_) => false,
+    }
+}
+
+/// Whether an element class names a genus anywhere in its payload: a nested
+/// list cell carries the inner family's pointer, so a genus beneath the
+/// nesting still names a struct this translation unit must declare.
+fn elem_mentions_genus(elem: Elem) -> bool {
+    match elem {
+        Elem::Genus(_) => true,
+        Elem::Nested(packed) => Elem::unpack(packed).is_some_and(elem_mentions_genus),
+        _ => false,
     }
 }
 
