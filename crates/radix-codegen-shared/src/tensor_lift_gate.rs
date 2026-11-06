@@ -40,7 +40,10 @@ pub const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
 
 /// Whether the target emitter owns local shaped-lift and register admission.
 fn emitter_owns_shaped_lift_policy(target: Target) -> bool {
-    matches!(target, Target::HirRust | Target::HirPython | Target::HirTypeScript)
+    matches!(
+        target,
+        Target::HirRust | Target::HirPython | Target::HirTypeScript
+    )
 }
 
 /// How the operands of a gated register form are written.
