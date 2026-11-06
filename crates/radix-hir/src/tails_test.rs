@@ -55,7 +55,10 @@ fn block_yields_its_tail_only() {
 
 #[test]
 fn if_expression_yields_then_and_else_tails() {
-    assert_eq!(ids(&branch_tails(&if_expression(1, 2, Some(3)))), vec![2, 3]);
+    assert_eq!(
+        ids(&branch_tails(&if_expression(1, 2, Some(3)))),
+        vec![2, 3]
+    );
 }
 
 #[test]
@@ -83,7 +86,10 @@ fn match_expression_yields_every_arm_body() {
 
 #[test]
 fn nesting_is_one_level_deep() {
-    let nested = expr(1, HirExpressionKind::Block(block(Some(if_expression(2, 3, Some(4))))));
+    let nested = expr(
+        1,
+        HirExpressionKind::Block(block(Some(if_expression(2, 3, Some(4))))),
+    );
     let outer = branch_tails(&nested);
     assert_eq!(ids(&outer), vec![2]);
     assert_eq!(ids(&branch_tails(outer[0])), vec![3, 4]);
