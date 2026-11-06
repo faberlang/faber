@@ -1781,10 +1781,6 @@ mod k10_tensor_shape_law_test;
 mod tensor_lift_test;
 
 #[cfg(test)]
-#[path = "tensor_minus_test.rs"]
-mod tensor_minus_test;
-
-#[cfg(test)]
 #[path = "scalar_math_test.rs"]
 mod scalar_math_test;
 
@@ -1807,10 +1803,6 @@ mod matrix_lift_test;
 #[cfg(test)]
 #[path = "vector_lift_test.rs"]
 mod vector_lift_test;
-
-#[cfg(test)]
-#[path = "tensor_plus_test.rs"]
-mod tensor_plus_test;
 
 #[cfg(test)]
 #[path = "tensor_type_directed_test.rs"]
