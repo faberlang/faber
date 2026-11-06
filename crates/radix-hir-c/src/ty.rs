@@ -171,6 +171,7 @@ impl Inner {
             | Ty::Opt(_)
             | Ty::None
             | Ty::Decimal
+            | Ty::Valor
             | Ty::Tensor(_)
             | Ty::Set(_)
             | Ty::Func(_) => None,
@@ -237,6 +238,8 @@ pub(crate) enum Ty {
     /// count header immediately before them. Text literals containing NUL are
     /// rejected by `c_string` in `expr.rs`. This is not an arbitrary C string.
     Text,
+    /// `valor`: a pointer to an arena-allocated dynamically tagged value tree.
+    Valor,
     /// `regex`: a pointer to an arena-owned pattern-and-flags carrier.
     Regex,
     /// `bool`: C `bool` from `<stdbool.h>`.
@@ -384,6 +387,7 @@ impl Ty {
                 .scalar_struct()
                 .or_else(|| inner.ty().builtin_c_type()),
             Ty::Text => Some("const char *"),
+            Ty::Valor => Some("faber_valor *"),
             Ty::Regex => Some("faber_regex *"),
             Ty::Bool => Some("bool"),
             Ty::Float => Some("double"),
@@ -539,6 +543,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             None => Err(unsupported(describe(types.get(ty)))),
         },
         Type::Bits(width) => Ok(Ty::Bits(*width)),
+        Type::Primitive(Primitive::Valor) => Ok(Ty::Valor),
         Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
         Type::Primitive(Primitive::Match) => Err(unsupported("regex match type")),
         // Capacity and ASCII restrictions do not select a different C cell;
@@ -555,10 +560,12 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
         // A bounded list is a list whose value carries its capacity at run
-        // time (`fixed`), so it is the same class.
+        // time (`fixed`), so it is the same class. A list with `valor` elements
+        // uses the tagged-tree carrier rather than a typed list family.
         Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
+                Ty::Valor => Ok(Ty::Valor),
                 Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
@@ -604,15 +611,22 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Map(..) => Err(unsupported("set of maps")),
             Ty::Tensor(_) => Err(unsupported("set of tensors")),
             Ty::Func(_) => Err(unsupported("set of function values")),
+            Ty::Valor => Err(unsupported("set of valor values")),
         },
-        // The runtime map families use parallel lists and implement only these
-        // key/value classes; accepting other `Elem`s would leave no C spelling.
+        // Text-keyed tables with dynamic values are represented by the tagged
+        // tree itself; the static map families below continue to support int/text.
         Type::Map(key, value) => {
-            let k = map_elem(classify(types, *key)?)
-                .ok_or_else(|| unsupported("map with a key class outside int/text"))?;
-            let v = map_elem(classify(types, *value)?)
-                .ok_or_else(|| unsupported("map with a value class outside int/text"))?;
-            Ok(Ty::Map(k, v))
+            let key_class = classify(types, *key)?;
+            let value_class = classify(types, *value)?;
+            if key_class == Ty::Text && value_class == Ty::Valor {
+                Ok(Ty::Valor)
+            } else {
+                let k = map_elem(key_class)
+                    .ok_or_else(|| unsupported("map with a key class outside int/text"))?;
+                let v = map_elem(value_class)
+                    .ok_or_else(|| unsupported("map with a value class outside int/text"))?;
+                Ok(Ty::Map(k, v))
+            }
         }
         Type::Tensor(element, _) => {
             let element = classify(types, *element)
@@ -745,6 +759,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Saturating(_)
         | Ty::Bits(_)
         | Ty::Text
+        | Ty::Valor
         | Ty::Regex
         | Ty::Bool
         | Ty::Float
