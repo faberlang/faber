@@ -775,7 +775,7 @@ fn package_mir_norma_fs_read_file_main_is_try_call() {
 /// `TryCall` callee carries the `Convert` whose target is the interned
 /// `text`.
 #[test]
-fn package_mir_norma_fs_read_file_string_body_converts_to_textus() {
+fn package_mir_norma_fs_read_file_string_body_converts_to_text() {
     let dir = crate::test_support::test_temp_dir("norma-fs-read-file-string-body");
     let entry = write_norma_fs_read_file_package(dir.as_ref());
     let config = Config::default();

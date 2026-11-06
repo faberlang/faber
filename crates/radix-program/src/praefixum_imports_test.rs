@@ -197,7 +197,7 @@ fn sibling_constant_value_is_pure() {
 }
 
 #[test]
-fn praefixum_imports_library_without_bodies_is_unavailable() {
+fn prefix_imports_library_without_bodies_is_unavailable() {
     let dir = test_temp_dir("imports-library");
     let dir = dir.as_ref();
     write(
@@ -210,7 +210,7 @@ fn praefixum_imports_library_without_bodies_is_unavailable() {
 }
 
 #[test]
-fn praefixum_imports_library_pure_callee_is_pure() {
+fn prefix_imports_library_pure_callee_is_pure() {
     let dir = test_temp_dir("imports-library-pure");
     let dir = dir.as_ref();
     write(dir, "main.fab", MAIN_CALLS_MATH_ADD);
@@ -222,7 +222,7 @@ fn praefixum_imports_library_pure_callee_is_pure() {
 }
 
 #[test]
-fn praefixum_imports_library_printing_callee_names_the_library_hop() {
+fn prefix_imports_library_printing_callee_names_the_library_hop() {
     let dir = test_temp_dir("imports-library-effect");
     let dir = dir.as_ref();
     write(
@@ -253,7 +253,7 @@ fn praefixum_imports_library_printing_callee_names_the_library_hop() {
 }
 
 #[test]
-fn praefixum_imports_library_unknown_member_is_unavailable() {
+fn prefix_imports_library_unknown_member_is_unavailable() {
     let dir = test_temp_dir("imports-library-unknown");
     let dir = dir.as_ref();
     write(dir, "main.fab", MAIN_CALLS_MATH_ADD);
@@ -283,7 +283,7 @@ fn praefixum_imports_library_unknown_member_is_unavailable() {
 }
 
 #[test]
-fn praefixum_imports_method_pure_on_sibling_genus_is_pure() {
+fn prefix_imports_method_pure_on_sibling_type_is_pure() {
     let dir = test_temp_dir("imports-method-pure");
     let dir = dir.as_ref();
     write(dir, "consts.fab", SIBLING_GENUS);
@@ -293,7 +293,7 @@ fn praefixum_imports_method_pure_on_sibling_genus_is_pure() {
 }
 
 #[test]
-fn praefixum_imports_method_printing_body_names_the_method_hop() {
+fn prefix_imports_method_printing_body_names_the_method_hop() {
     let dir = test_temp_dir("imports-method-effect");
     let dir = dir.as_ref();
     write(
@@ -324,7 +324,7 @@ fn praefixum_imports_method_printing_body_names_the_method_hop() {
 }
 
 #[test]
-fn praefixum_imports_method_homonym_genus_resolves_to_qualified_home() {
+fn prefix_imports_method_homonym_type_resolves_to_qualified_home() {
     let dir = test_temp_dir("imports-method-homonym");
     let dir = dir.as_ref();
     write(dir, "consts.fab", SIBLING_GENUS);
@@ -342,7 +342,7 @@ fn praefixum_imports_method_homonym_genus_resolves_to_qualified_home() {
 /// names, so a homonym genus in the other sibling cannot lend its effects to
 /// the qualified one.
 #[test]
-fn praefixum_imports_method_homonym_genus_effect_stays_with_its_own_module() {
+fn prefix_imports_method_homonym_type_effect_stays_with_its_own_module() {
     let pure_dir = test_temp_dir("imports-method-homonym-pure");
     let pure_dir = pure_dir.as_ref();
     let loud_dir = test_temp_dir("imports-method-homonym-loud");
