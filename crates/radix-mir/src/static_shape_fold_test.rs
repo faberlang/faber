@@ -113,7 +113,7 @@ fn collection_statement(
     }
 }
 
-/// A construct statement (tensor vacua, shape lista, or the result tuple).
+/// A construct statement (tensor vacua, shape list, or the result tuple).
 fn construct_statement(
     destination: u32,
     ty: MirType,

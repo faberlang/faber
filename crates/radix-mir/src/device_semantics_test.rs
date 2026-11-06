@@ -1157,7 +1157,7 @@ fn cpu_host_ad_runs_unchanged_while_device_ad_rejects_same_ladder() {
 fn device_abi_stays_separate_from_the_cpu_host_effect_abi() {
     // Contract §Host/device partition and callsite identity rule 2/3 +
     // reconciliation §3.2: the direct device ABI is separate from the CPU
-    // host-effect ABI and carries NO Sermo/route/Valor/backend-tag/kernel-
+    // host-effect ABI and carries NO Sermo/route/`Valor`/backend-tag/kernel-
     // name machinery on the hot path. The legality record is the ONLY
     // Sermo/effect surface in the carrier; a valid device program carries
     // no device-hostile facts, and the gate admits it — the direct device
