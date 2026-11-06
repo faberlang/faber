@@ -54,6 +54,11 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    if ((uintptr_t)faber_alloc(&arena, sizeof(faber_dec)) % _Alignof(faber_dec) != 0) {
+        fprintf(stderr, "FAIL arena allocation alignment for faber_dec\n");
+        failures++;
+    }
+
     /* Floor division and remainder take the divisor's sign. */
     check_int("div -7/2", faber_div(-7, 2), -4);
     check_int("rem -7%2", faber_rem(-7, 2), 1);

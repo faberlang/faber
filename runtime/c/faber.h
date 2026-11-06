@@ -1091,6 +1091,7 @@ typedef struct faber_chunk {
     struct faber_chunk *next;
     size_t size;
     size_t used;
+    max_align_t alignment;
     unsigned char data[];
 } faber_chunk;
 
