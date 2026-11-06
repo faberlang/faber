@@ -143,6 +143,15 @@ pub struct ManifestLibrary {
 }
 
 /// `[build]` metadata accepted by the package command surface.
+///
+/// `kind` defaults to `bin`; it is validated as `bin` or `lib` and drives binary
+/// entry-vs-library provider/target requirements. The target is optional: build and
+/// package execution use it as a fallback when no target is explicitly selected,
+/// while an explicit `--target` wins. `faber check` uses an explicit target for
+/// analysis, but only a declared target (or flag) triggers its backend-refusal
+/// probe. Dispatch providers additionally require the literal declared target
+/// `rust`, independently of CLI override. See manifest validation and the package
+/// command target resolvers for these checks.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestBuild {
