@@ -1949,6 +1949,10 @@ help = "使運算式型別符合預期型別"
 message = "運算式型別不相符"
 help = "使運算式型別符合預期型別"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main 結束運算式必須是整數型別"
+help = "為 main 結束碼使用整數運算式"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知型別的外部值（{found}）不能存入型別為 {expected} 的儲存格"
 help = "用轉換強制完成信任轉移：`value ↦ {expected}`"

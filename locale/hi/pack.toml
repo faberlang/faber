@@ -1924,6 +1924,10 @@ help = "अभिव्यक्ति के प्रकार को अप�
 message = "अभिव्यक्ति प्रकार असंगति"
 help = "अभिव्यक्ति के प्रकार को अपेक्षित प्रकार से मिलाएँ"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main निकास अभिव्यक्ति का प्रकार पूर्णांक होना चाहिए"
+help = "main निकास कोड के लिए पूर्णांक अभिव्यक्ति लिखें"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "अज्ञात प्रकार का विदेशी मान ({found}) {expected} प्रकार के सेल में संग्रहीत नहीं किया जा सकता"
 help = "रूपांतरण के साथ विश्वास हस्तांतरण बाध्य करें: `value ↦ {expected}`"

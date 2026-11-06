@@ -1909,6 +1909,10 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 message = "عدم تطابق في expression type"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "يجب أن يكون تعبير رمز خروج main من نوع عدد صحيح"
+help = "استخدم تعبيرا من نوع عدد صحيح لرمز خروج main"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "لا يمكن تخزين قيمة أجنبية من نوع غير معروف ({found}) في خلية من النوع {expected}"
 help = "افرض نقل الثقة بتحويل: `value ↦ {expected}`"

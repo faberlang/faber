@@ -1953,6 +1953,10 @@ help = "使表达式类型与期望类型一致"
 message = "表达式类型不匹配"
 help = "使表达式类型与期望类型一致"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main 退出運算式必須是整數型別"
+help = "為 main 退出碼使用整數運算式"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知类型的外部值（{found}）不能存入类型为 {expected} 的单元"
 help = "用转换强制完成信任转移：`value ↦ {expected}`"
