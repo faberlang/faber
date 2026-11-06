@@ -71,7 +71,7 @@ mod scalar_octeti;
 pub(crate) enum MissingFieldPolicy {
     /// Supply zero/empty values for the defaultable types listed by `missing_struct_field_default`.
     Valor,
-    /// Require a declared default, except that absent nihil/nullable fields may become nil.
+    /// Require a declared default, except that absent nil/nullable fields may become nil.
     Json,
 }
 
@@ -214,7 +214,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             // `valor` field policy. The stricter JSON missing-field policy is
             // owned by a JSON source, never by a target: `valor ↦ json` takes
             // `require_json_value`, which consults no policy, and a `json`
-            // source reaches its genus extraction through `convert_to_struct`,
+            // source reaches its struct extraction through `convert_to_struct`,
             // which selects the JSON policy from the source type.
             return match self.extract_dynamic_value_for_type(
                 value,
@@ -286,7 +286,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Primitive(Primitive::Vacuum) => self.convert_to_vacuum(value, span),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
                 // The declared width controls range checks; the shared i64 carrier alone
-                // cannot distinguish a narrow slot. Unsized numerus uses i64.
+                // cannot distinguish a narrow slot. Unsized integer uses i64.
                 // Character carriers need digit/code-point conversion, not string parsing.
                 // Multi-letter ASCII remains a string and takes the whole-string parse row.
                 if matches!(
@@ -614,7 +614,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
-    /// Recognize direct valor/ignotum types; source aliases are not peeled by this predicate.
+    /// Recognize direct value/ignotum types; source aliases are not peeled by this predicate.
     fn is_dynamic_source(&self, source_ty: TypeId) -> bool {
         matches!(
             self.types.get(source_ty),

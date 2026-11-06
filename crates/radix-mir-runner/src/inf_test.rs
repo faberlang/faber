@@ -1280,7 +1280,7 @@ fn nullable_value_to_inf_reads_its_payload_by_the_value_law() {
             convert_ty(build, beyond.clone(), &[], None).expect("beyond-64-bit payload"),
             beyond
         );
-        // Both fractional and integral floats fail by the same valor law;
+        // Both fractional and integral floats fail by the same value law;
         // neither nullable carrier may truncate or change the fault's facts.
         for value in [Value::Float(1.5), Value::Float(3.0)] {
             let nullable = convert_ty(build, value.clone(), &[], None).expect_err("float payload");

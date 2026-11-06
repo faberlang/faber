@@ -3370,7 +3370,7 @@ fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
 
 /// Shape the alternate-exit payload for a runtime failure.
 ///
-/// Only an ignotum or valor channel receives structured leaf/database records; a textus channel
+/// Only an ignotum or value channel receives structured leaf/database records; a text channel
 /// receives the failure text. Database facts take precedence when both structured forms exist.
 /// Every failure without a recognized record retains its text payload.
 fn failure_channel_value(

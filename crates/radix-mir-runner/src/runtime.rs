@@ -618,7 +618,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             ));
                         }
                         bytes.push(byte_from_value(&item, span)?);
-                        // Octeti owns its bytes, so place receivers need write-back for mutation to
+                        // bytes owns its bytes, so place receivers need write-back for mutation to
                         // persist.
                         if let MirOperand::Place(place) = receiver_operand {
                             self.write_place(place, Value::Octeti(bytes), span)?;
@@ -1267,7 +1267,7 @@ fn require_rank1_extent(
 }
 
 /// Test integer carrier tags, not bounded-width ranges. Inf targets accept Int, `UInt`, and Magnus;
-/// bounded Numerus targets accept Int and `UInt` fitting i64, with target widths erased. Noninteger
+/// bounded integer targets accept Int and `UInt` fitting i64, with target widths erased. Noninteger
 /// values/targets return false; aliases must already be resolved by the caller.
 pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
     let unbounded = matches!(

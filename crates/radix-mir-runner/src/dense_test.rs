@@ -565,7 +565,7 @@ mod born_typed {
             u8_tensor.borrow().logical_values(),
             Some(ints(&[0, 7, 200, 255]))
         );
-        // Bare numerus and fractus are I64 and F64.
+        // Bare integer and float are I64 and F64.
         let bare = from_flat(Type::Primitive(Primitive::Numerus), ints(&[1, 2, 3, 4]));
         assert_eq!(bare.borrow().data.kind(), Some(DenseKind::I64));
         let bare = from_flat(Type::Primitive(Primitive::Fractus), floats(&[1.0; 4]));
@@ -660,7 +660,7 @@ fn zero_of(kind: DenseKind) -> Value {
     }
 }
 
-/// A one-field genus row layout (one i32, 4 bytes a row). Returns the layout
+/// A one-field struct row layout (one i32, 4 bytes a row). Returns the layout
 /// and the interned field name.
 fn one_i32_row_layout() -> (
     std::sync::Arc<crate::dense::RecordLayout>,
@@ -909,7 +909,7 @@ fn deferred_record_zeros_read_and_materialize_like_record_zeros() {
     assert_eq!(rows.len(), 12);
     assert!(rows.iter().all(|byte| *byte == 0));
     assert_eq!(fresh.backing_bytes(), 0, "row reads materialize nothing");
-    // A row stores as its genus struct value (the record layout encodes it).
+    // A row stores as its struct value (the record layout encodes it).
     let mut fields = handroll::FxHashMap::default();
     fields.insert(name, Value::Int(-2));
     let row = Value::Struct(

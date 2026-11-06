@@ -1,6 +1,6 @@
 //! Runner pins for `tabula<K, V> ↦ lista<T>` (rn-tab).
 //!
-//! The law (conversio-collection-coverage goal, Tier 1; Rust, TS and LLVM
+//! The law (conversion-collection-coverage goal, Tier 1; Rust, TS and LLVM
 //! agree): the target element type picks the projection. `lista<K>` is the
 //! keys, `lista<V>` is the values. When `K` and `V` are the same type the keys
 //! win (both Rust and LLVM test the key type first). Order is unspecified, so

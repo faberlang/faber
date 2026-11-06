@@ -24,7 +24,7 @@ impl KernelDispatcher for Recorder {
         _span: Span,
     ) -> Result<Option<Value>, RunnerError> {
         self.calls.push((function, args.to_vec()));
-        // Replace the scalar `mut` argument and mutate the shared lista
+        // Replace the scalar `mut` argument and mutate the shared list
         // argument in place.
         if let Some(first) = args.first_mut() {
             *first = Value::Int(42);
@@ -195,7 +195,7 @@ fn kernel_dispatch_reaches_the_dispatcher_and_writes_back() {
         // (3) the stub's returned value is the call's value.
         assert!(matches!(outcome, CallOutcome::Ok(Value::Int(7))));
         // (2) the `mut` scalar replaced by the stub is visible to the caller,
-        // the `in` argument is untouched, and the in-place lista mutation shows.
+        // the `in` argument is untouched, and the in-place list mutation shows.
         assert_eq!(
             runner
                 .read_local(MirLocalId(0), Span::default())
