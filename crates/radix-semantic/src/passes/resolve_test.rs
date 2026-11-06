@@ -1533,6 +1533,39 @@ fn rejects_qualified_variant_expression_from_other_enum() {
 }
 
 #[test]
+fn cross_union_same_name_variants_declare_and_resolve_qualified() {
+    // uvn-u2: two unions sharing a variant name declare cleanly and `A.X` /
+    // `B.X` are distinct identities; qualified values and qualified elige
+    // casu patterns compile.
+    let result = compile_ok(
+        "discretio A { X }\ndiscretio B { X }\n\
+         incipit {\n  sit _ ax ← A.X\n  sit _ bx ← B.X\n\
+         \x20 elige ax { casu A.X { nota \"a\" } }\n\
+         \x20 elige bx { casu B.X { nota \"b\" } }\n}",
+    );
+    assert!(
+        result.is_ok(),
+        "cross-union same-name variants should compile: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn qualified_enum_variant_type_tests_disambiguate_same_named_cases() {
+    let result = compile_ok(
+        "discretio A { X, Other }\ndiscretio B { X, Other }\n\
+         functio a(A value) → bivalens { redde value est A.X }\n\
+         functio b(B value) → bivalens { redde value est B.X }\n\
+         incipit {\n  nota a(A.X)\n  nota b(B.X)\n }",
+    );
+    assert!(
+        result.is_ok(),
+        "qualified enum variant type tests should resolve distinct cases: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn same_union_duplicate_variant_still_sem005() {
     compile_and_expect("discretio A { X, X }", "SEM005", "duplicate_definition");
 }

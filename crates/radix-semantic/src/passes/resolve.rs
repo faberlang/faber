@@ -1960,18 +1960,30 @@ fn record_shadowed_marker(
 /// An `est`/`non est` target denotes a type, not an ordinary value path. A
 /// variant can denote its member type without appearing in the nominal type
 /// namespace. Resolution and HIR lowering share this classification: a bare
-/// name must identify one variant, and a qualified path must be recognized by
-/// `Resolver::qualified_variant_path`. Type arguments or any other type-expression
-/// shape yield `None`, as do missing, ambiguous, or unrecognized variant paths.
-/// This only classifies the target; it does not check the tested value's type, inspect
-/// the outer access/nullable flags, or record a namespace-use mark. The returned identity
-/// belongs to the resolver's variant index, not to an interned type arena.
+/// name must identify one variant, a two-segment path can name a local enum
+/// member, and a longer qualified path must resolve through an imported module.
+/// Type arguments or any other type-expression shape yield `None`, as do
+/// missing, ambiguous, or unrecognized variant paths. This only classifies the
+/// target; it does not check the tested value's type, inspect the outer access/
+/// nullable flags, or record a namespace-use mark. The returned identity belongs
+/// to the resolver's variant index, not to an interned type arena.
 pub(crate) fn est_target_variant(resolver: &Resolver, ty: &TypeExpr) -> Option<DefId> {
     match &ty.kind {
         TypeExprKind::Named(name, params) if params.is_empty() => {
             resolver.lookup_variant_bare(name.name).def_id()
         }
-        TypeExprKind::Qualified(path, params) if path.len() >= 2 && params.is_empty() => {
+        TypeExprKind::Qualified(path, params) if params.is_empty() && path.len() == 2 => {
+            let parent = resolver.lookup(path[0].name)?;
+            if resolver
+                .get_symbol(parent)
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
+            {
+                resolver.variant_child(parent, path[1].name)
+            } else {
+                None
+            }
+        }
+        TypeExprKind::Qualified(path, params) if path.len() >= 3 && params.is_empty() => {
             match resolver
                 .qualified_variant_path(&path.iter().map(|ident| ident.name).collect::<Vec<_>>())
             {
