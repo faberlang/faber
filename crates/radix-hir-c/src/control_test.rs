@@ -20,7 +20,7 @@ fn handled_block_runs_its_catch_arm() {
 }
 
 #[test]
-fn handled_block_carries_a_genus_error() {
+fn handled_block_carries_a_class_error() {
     let code = crate::test_support::emitted(
         "union Fault { Missing { string path } }\nfn risky() → int ⇥ Fault {\n    return 1\n}\nmain {\n    do { print risky() } catch err { print \"caught\" }\n}",
     );
