@@ -4,6 +4,7 @@
  * with what the MIR runner prints for the same operation.
  */
 #include "faber.h"
+#include "faber_regex.h"
 
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
@@ -75,6 +76,88 @@ int main(int argc, char **argv) {
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
+
+    /* Regex carrier and dialect scanner: only scanning is provided, not matching. */
+    {
+        const char *error = NULL;
+        unsigned options = 0;
+        const char *translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "^([0-9]+)$") != 0 || error != NULL) {
+            fprintf(stderr, "FAIL regex digit translation: got [%s] (%s)\n",
+                    translated == NULL ? "<rejected>" : translated,
+                    error == NULL ? "no error" : error);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)\\w+", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "[A-Za-z0-9_]+") != 0 ||
+            (options & FABER_REGEX_CASE_INSENSITIVE) == 0) {
+            fprintf(stderr, "FAIL regex inline flags: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "a.b", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "a[^\\n]b") != 0) {
+            fprintf(stderr, "FAIL regex dot translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?s:a.b).c", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "(a.b)[^\\n]c") != 0 || options != 0) {
+            fprintf(stderr, "FAIL regex scoped flag restoration: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?x)a # ignored\n .", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "a[^\\n]") != 0 ||
+            (options & FABER_REGEX_VERBOSE) == 0) {
+            fprintf(stderr, "FAIL regex verbose flag: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "[[:alpha:]\\d]", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "[[:alpha:]0-9]") != 0) {
+            fprintf(stderr, "FAIL regex class translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?=x)", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "lookahead is not supported") != 0) {
+            fprintf(stderr, "FAIL regex lookahead rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)", "ii", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "duplicate regex flag") != 0) {
+            fprintf(stderr, "FAIL regex duplicate flag rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(x", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "unclosed group") != 0) {
+            fprintf(stderr, "FAIL regex unclosed group rejection\n");
+            failures++;
+        }
+        {
+            faber_regex *literal = faber_regex_literal(&arena, "x+", "im");
+            faber_regex *flagged = faber_regex_literal(&arena, "(?i)\\d+", "");
+            faber_regex *malformed_literal = faber_regex_literal(&arena, "(", "");
+            faber_regex *dynamic = faber_regex_from_text(&arena, "\\d+");
+            faber_regex *invalid = faber_regex_from_text(&arena, "(");
+            check_text("regex literal pattern", literal->pattern, "x+");
+            check_text("regex literal flags", literal->flags, "im");
+            check_text("regex literal translated", flagged->translated, "[0-9]+");
+            check_text("regex dynamic translated", dynamic->translated, "[0-9]+");
+            check_int("regex flags carrier", literal->options,
+                      FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_MULTILINE);
+            if ((flagged->options & FABER_REGEX_CASE_INSENSITIVE) == 0 ||
+                flagged->error != NULL || malformed_literal->error == NULL ||
+                strcmp(malformed_literal->error, "unclosed group") != 0 ||
+                strcmp(malformed_literal->pattern, "(") != 0 || malformed_literal->translated != NULL ||
+                literal->error != NULL || dynamic->error != NULL || invalid->error == NULL ||
+                strcmp(invalid->error, "unclosed group") != 0 || invalid->translated != NULL) {
+                fprintf(stderr, "FAIL regex deferred scanner error\n");
+                failures++;
+            }
+        }
+    }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
     {

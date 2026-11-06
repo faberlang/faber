@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+main {
+    let regex literal ← regex /(?i)\d+/
+    print literal
+    let regex converted ← "\\d+" ↦ regex
+    print converted
+}

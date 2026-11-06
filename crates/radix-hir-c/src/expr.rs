@@ -70,6 +70,8 @@ pub(crate) enum Value {
     Exact,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
+    /// An arena-owned regex carrier pointer.
+    Regex,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
     /// producer-supplied parentheses; the tag does not add or validate them.
@@ -119,6 +121,7 @@ impl From<Ty> for Value {
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
+            Ty::Regex => Value::Regex,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
@@ -657,6 +660,9 @@ impl Emitter<'_> {
         }
         if let Some(Ty::Map(..)) = class {
             return self.map_method(receiver, method, args);
+        }
+        if let Some(Ty::Regex) = class {
+            return Err(unsupported("regex matching operation"));
         }
         self.list_method(expr.ty, receiver, method, args)
     }
@@ -1436,6 +1442,7 @@ impl Emitter<'_> {
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
             Value::Text => "const char *".to_owned(),
+            Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();
                 "bool ".to_owned()
@@ -1855,9 +1862,32 @@ impl Emitter<'_> {
         }
     }
 
+    /// Emit a regex literal as an arena-owned carrier. The literal retains its
+    /// source pattern and trailing flags; scanning records translated text or a
+    /// deferred diagnostic without rejecting malformed check-only literals.
+    fn regex_literal(
+        &mut self,
+        pattern: radix_lexer::Symbol,
+        flags: Option<radix_lexer::Symbol>,
+    ) -> Result<Operand, CodegenError> {
+        let pattern = self.names.resolve_symbol(pattern);
+        let flags = flags.map_or_else(String::new, |symbol| {
+            self.names.resolve_symbol(symbol).to_owned()
+        });
+        let pattern = c_string(pattern)?;
+        let flags = c_string(&flags)?;
+        self.support.need(Helper::Regex);
+        Ok(Operand::new(
+            format!("faber_regex_literal(faber_a, {pattern}, {flags})"),
+            Value::Regex,
+        )
+        .with_effect(true))
+    }
+
     /// Emit an ordinary literal after type-specific cases have been handled.
     /// Text symbols use the matching name catalog's interner; decoded text goes through
-    /// the static literal pool. Big integers, JSON values, regexes, and embedded NULs reject.
+    /// the static literal pool. Big integers and JSON values reject; regexes are
+    /// handled by `regex_literal`, and embedded NULs reject.
     fn literal(&mut self, literal: &HirLiteral) -> Result<Operand, CodegenError> {
         match literal {
             HirLiteral::Int(value) => self.int(i128::from(*value)),
@@ -1884,7 +1914,7 @@ impl Emitter<'_> {
             // stored faithfully as a fresh byte list.
             HirLiteral::Octeti(symbol) => self.octeti_literal(*symbol),
             HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
-            HirLiteral::Regex(..) => Err(unsupported("regex literal")),
+            HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
             // dummy 0 that prints as the locale's none word.
             HirLiteral::Nil => Ok(Operand::new("(0)".to_owned(), Value::None)),
@@ -2715,6 +2745,7 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
+            (Ty::Regex, Value::Regex) => Ok(value),
             (Ty::Int, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)

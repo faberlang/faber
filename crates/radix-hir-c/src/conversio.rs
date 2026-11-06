@@ -333,6 +333,24 @@ impl Emitter<'_> {
             }
         }
         let class = classify(self.types, target)?;
+        if class == Ty::Regex {
+            if recovery.is_some() {
+                return Err(unsupported("regex conversion with recovery"));
+            }
+            let value = self.expr(source)?;
+            return match value.value {
+                Value::Regex => Ok(value),
+                Value::Text => {
+                    self.support.need(Helper::Regex);
+                    Ok(Operand::new(
+                        format!("faber_regex_from_text(faber_a, {})", value.text),
+                        Value::Regex,
+                    )
+                    .with_effect(true))
+                }
+                _ => Err(unsupported("conversion to regex from this value")),
+            };
+        }
         let value = self.expr(source)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {

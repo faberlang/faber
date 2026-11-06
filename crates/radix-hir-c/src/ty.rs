@@ -105,6 +105,8 @@ pub(crate) enum Inner {
     Int,
     /// Nullable counted UTF-8 text pointer.
     Text,
+    /// Nullable regex carrier pointer.
+    Regex,
     /// Truth value in `faber_opt_bool`.
     Bool,
     /// Binary64 payload in `faber_opt_f64`.
@@ -134,6 +136,7 @@ impl Inner {
         match self {
             Inner::Int => Ty::Int,
             Inner::Text => Ty::Text,
+            Inner::Regex => Ty::Regex,
             Inner::Bool => Ty::Bool,
             Inner::Float => Ty::Float,
             Inner::Float32 => Ty::Float32,
@@ -154,6 +157,7 @@ impl Inner {
         match ty {
             Ty::Int => Some(Inner::Int),
             Ty::Text => Some(Inner::Text),
+            Ty::Regex => Some(Inner::Regex),
             Ty::Bool => Some(Inner::Bool),
             Ty::Float => Some(Inner::Float),
             Ty::Float32 => Some(Inner::Float32),
@@ -180,7 +184,7 @@ impl Inner {
     pub(crate) fn is_pointer(self) -> bool {
         matches!(
             self,
-            Inner::Text | Inner::List(_) | Inner::Genus(_) | Inner::Map(..)
+            Inner::Text | Inner::Regex | Inner::List(_) | Inner::Genus(_) | Inner::Map(..)
         )
     }
 
@@ -194,7 +198,7 @@ impl Inner {
             Inner::Int | Inner::Modular(_) | Inner::Bits(_) => Some("faber_opt_i64"),
             Inner::Bool => Some("faber_opt_bool"),
             Inner::Float | Inner::Float32 => Some("faber_opt_f64"),
-            Inner::Text | Inner::List(_) | Inner::Genus(_) | Inner::Map(..) => None,
+            Inner::Text | Inner::Regex | Inner::List(_) | Inner::Genus(_) | Inner::Map(..) => None,
         }
     }
 }
@@ -233,6 +237,8 @@ pub(crate) enum Ty {
     /// count header immediately before them. Text literals containing NUL are
     /// rejected by `c_string` in `expr.rs`. This is not an arbitrary C string.
     Text,
+    /// `regex`: a pointer to an arena-owned pattern-and-flags carrier.
+    Regex,
     /// `bool`: C `bool` from `<stdbool.h>`.
     Bool,
     /// `float` (binary64): C `double`.
@@ -378,6 +384,7 @@ impl Ty {
                 .scalar_struct()
                 .or_else(|| inner.ty().builtin_c_type()),
             Ty::Text => Some("const char *"),
+            Ty::Regex => Some("faber_regex *"),
             Ty::Bool => Some("bool"),
             Ty::Float => Some("double"),
             Ty::Float32 => Some("float"),
@@ -503,9 +510,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // instead need a pointer to a cell, handled only by `classify_ref` at
         // signature boundaries; treating them as scalar values would lose writes.
         Type::Ref(_, inner) => match classify(types, *inner)? {
-            shared @ (Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text) => {
-                Ok(shared)
-            }
+            shared @ (Ty::List(_)
+            | Ty::Genus(_)
+            | Ty::Opt(Inner::Genus(_))
+            | Ty::Text
+            | Ty::Regex) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
         Type::Primitive(Primitive::Numerus)
@@ -530,6 +539,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             None => Err(unsupported(describe(types.get(ty)))),
         },
         Type::Bits(width) => Ok(Ty::Bits(*width)),
+        Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
+        Type::Primitive(Primitive::Match) => Err(unsupported("regex match type")),
         // Capacity and ASCII restrictions do not select a different C cell;
         // conversion emission and the runtime own the checks on these texts.
         Type::Primitive(Primitive::Textus | Primitive::Ascii)
@@ -551,6 +562,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
+                Ty::Regex => Err(unsupported("list of regex values")),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
@@ -575,6 +587,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Set(inner) => match classify(types, *inner)? {
             Ty::Int => Ok(Ty::Set(Elem::Int)),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
+            Ty::Regex => Err(unsupported("set of regex values")),
             Ty::Bool => Ok(Ty::Set(Elem::Bool)),
             Ty::Float => Ok(Ty::Set(Elem::Float)),
             Ty::Float32 => Err(unsupported("set of f32")),
@@ -668,7 +681,9 @@ pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, 
         Type::Alias(_, inner) => classify_ref(types, *inner),
         Type::Ref(SemanticMutability::Copy, _) => Ok(None),
         Type::Ref(_, inner) => match classify(types, *inner)? {
-            Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text => Ok(None),
+            Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text | Ty::Regex => {
+                Ok(None)
+            }
             class => Ok(Some(class)),
         },
         _ => Ok(None),
@@ -730,6 +745,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Saturating(_)
         | Ty::Bits(_)
         | Ty::Text
+        | Ty::Regex
         | Ty::Bool
         | Ty::Float
         | Ty::Float32
@@ -828,7 +844,7 @@ fn describe(ty: &Type) -> &'static str {
             "float width other than f64"
         }
         Type::Primitive(Primitive::Vacuum) => "value-less type",
-        Type::Primitive(Primitive::Regex | Primitive::Match) => "regex type",
+        Type::Primitive(Primitive::Match) => "regex match type",
         Type::Primitive(Primitive::Ascii) => "ascii text type",
         Type::Primitive(Primitive::Littera) => "character type",
         Type::Primitive(Primitive::Octeti) => "byte buffer type",
