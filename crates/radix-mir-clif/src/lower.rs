@@ -1462,11 +1462,29 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index)
                 if current_rep == Rep::Map =>
             {
-                let (key_ty, _) = self.map_types(ty)?;
+                let (key_ty, value_ty) = self.map_types(ty)?;
                 let (key, key_rep) = self.element_operand(index, key_ty)?;
                 let tag = self.cell_tag_value(key_rep, key_ty)?;
                 let key = self.element_bits(key, key_rep);
-                self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
+                // EDGE: an open-data map built by the host (a leaf reply record) keeps its values
+                // raw-tagged, while native code stores each `valor` as a box. The open read boxes
+                // a raw entry and passes a boxed one through, so both read as the same `valor`.
+                if matches!(
+                    resolve(self.state.input.types, value_ty.semantic_id()),
+                    Type::Primitive(Primitive::Valor | Primitive::Json)
+                ) {
+                    // A present key may hold none (a null box), so membership, not the read,
+                    // decides the missing-key trap.
+                    let present = self
+                        .call_runtime(&abi::MAP_HAS, &[current, tag, key])?
+                        .ok_or_else(|| Decline::new("open map membership result"))?;
+                    let zero = self.builder.ins().iconst(types::I8, 0);
+                    let missing = self.builder.ins().icmp(IntCC::Equal, present, zero);
+                    self.trap_if(missing, trap_text::MAP_MISSING_KEY)?;
+                    self.call_runtime(&abi::MAP_GET_OPEN, &[current, tag, key])?
+                } else {
+                    self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
+                }
             }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 if current_rep != Rep::List && current_rep != Rep::Tuple {
@@ -2703,7 +2721,7 @@ impl FunctionLower<'_, '_> {
             return self.device_call(destination, id, args);
         }
         let reference = self.function_ref(id)?;
-        let params: Vec<Rep> = {
+        let (params, result_rep): (Vec<Rep>, Rep) = {
             let callee = self
                 .state
                 .input
@@ -2712,7 +2730,7 @@ impl FunctionLower<'_, '_> {
                 .iter()
                 .find(|function| function.id == id)
                 .ok_or_else(|| Decline::new("unknown callee"))?;
-            callee
+            let params = callee
                 .params
                 .iter()
                 .enumerate()
@@ -2722,7 +2740,8 @@ impl FunctionLower<'_, '_> {
                         self.state.param_type(id, index, param.ty),
                     )
                 })
-                .collect::<Lowered<_>>()?
+                .collect::<Lowered<_>>()?;
+            (params, rep_of(self.state.input.types, callee.return_ty)?)
         };
         if self
             .state
@@ -2756,8 +2775,11 @@ impl FunctionLower<'_, '_> {
         if let Some(destination) = destination
             && let Some(result) = results.first()
         {
-            let (variable, _) = self.place_slot(destination)?;
-            let result = self.pattern_result(destination, *result);
+            // WHY: MIR widens implicitly by slot type; a `T` result stored in a `T ∪ none` slot
+            // must be boxed here, as indirect and failable calls already do.
+            let (variable, slot_rep) = self.place_slot(destination)?;
+            let result = self.coerce(*result, result_rep, slot_rep)?;
+            let result = self.pattern_result(destination, result);
             self.builder.def_var(variable, result);
         }
         Ok(())
@@ -4362,6 +4384,15 @@ impl FunctionLower<'_, '_> {
         // and for a json document read as `valor` (which accepts every document).
         let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
         let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
+        // EDGE: a struct converted onto its own type keeps its record handle, as a plain copy does.
+        if rep == Rep::Record
+            && slot_rep == Rep::Record
+            && source == target
+            && matches!(target, Type::Struct(_))
+        {
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
         if rep == Rep::Opt
             && slot_rep == Rep::Opt
             && (source == target

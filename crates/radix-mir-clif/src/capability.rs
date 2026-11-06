@@ -754,7 +754,27 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion) if self.sermo_materialization(conversion)
         );
-        renders_text || sermo_materialization || numeric || sequence || type_check || set_to_list
+        // EDGE: `let T x ↤ narrowed` after a `not is none` test converts a struct onto its own
+        // type; the record handle passes through unchanged, exactly as a plain copy does.
+        let struct_identity = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && self.resolve_alias(conversion.source_ty.semantic_id())
+                        == self.resolve_alias(conversion.target_ty.semantic_id())
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
+        renders_text
+            || sermo_materialization
+            || numeric
+            || sequence
+            || type_check
+            || set_to_list
+            || struct_identity
     }
 
     /// Admit the implemented boxing/unboxing routes for open data, not every type coercion.
