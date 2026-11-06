@@ -9,9 +9,6 @@ syntax = "do { let int b ← call 'm:fail' (4) ↦ int } catch e { print \"caugh
 related = ["ad", "call", "iace", "cape"]
 locale = "en"
 
-+++ text stdout
-caught bad 4
-
 +++ faber
 # =============================================================================
 # call — a handler's alternate exit is thrown into the surrounding do/catch.
@@ -40,3 +37,6 @@ main {
         print "caught §"(e)
     }
 }
+
++++ text stdout
+caught bad 4

@@ -5,17 +5,6 @@ kind = "case"
 locale = "en"
 grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
-+++ text stdin
-10
-forty
-32
-
-+++ text stdout
-total 42
-
-+++ text stderr
-skipped: «forty»
-
 +++ faber
 main {
     mut int total ← 0
@@ -33,3 +22,14 @@ main {
     }
     print "total §"(total)
 }
+
++++ text stdin
+10
+forty
+32
+
++++ text stdout
+total 42
+
++++ text stderr
+skipped: «forty»

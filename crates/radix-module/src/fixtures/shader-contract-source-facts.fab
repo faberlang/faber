@@ -5,8 +5,8 @@ category = "library"
 canonical = true
 summary = "Triga-free source facts exercising the generic WGSL shader-contract surface."
 locale = "la"
-+++ faber
 
++++ faber
 # =============================================================================
 # shader-contract-source-facts — generic shader-contract fixture (U4-A)
 # =============================================================================
@@ -42,11 +42,7 @@ locale = "la"
 # stage-I/O role (`radix_mir::shader_contract::stage_io_role_from_code`: 1 =
 # position, 2 = color, 3 = transform, 4 = other).
 @ shader_contract "vertex_layout"
-functio vertex_layout_matches(
-    numerus geo, numerus index, textus source_name,
-    numerus location, numerus format_code, numerus offset_bytes,
-    numerus stride_bytes, numerus step_mode_code, numerus role_code
-) → bivalens {
+functio vertex_layout_matches(numerus geo, numerus index, textus source_name, numerus location, numerus format_code, numerus offset_bytes, numerus stride_bytes, numerus step_mode_code, numerus role_code) → bivalens {
     redde verum
 }
 

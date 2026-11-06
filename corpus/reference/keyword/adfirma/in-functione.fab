@@ -9,7 +9,6 @@ syntax = "adfirma <expression> [mori <expression>]"
 related = ["adfirma", "functio"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # adfirma — Asserts conditions inside function bodies.
@@ -71,3 +70,5 @@ main {
     let int abs ← absolutum(-42)
     assert abs ≡ 42
 }
+
++++ text stdout

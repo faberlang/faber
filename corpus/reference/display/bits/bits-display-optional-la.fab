@@ -9,13 +9,6 @@ syntax = "b8 ∪ nihil x | lista<b8> ∪ nihil xs | lista<lista<b8>> rows"
 related = ["bits", "bits-display", "optionalis"]
 locale = "la"
 
-+++ text stdout
-0xff
-nihil
-[0xde, 0xad]
-nihil
-[[0x01], [0x02, 0xff]]
-
 +++ faber
 # =============================================================================
 # bits — Display of optional and nested bits values
@@ -62,3 +55,10 @@ incipit {
     sit lista<lista<b8>> rows ← [[1], [2, 255]]
     nota rows
 }
+
++++ text stdout
+0xff
+nihil
+[0xde, 0xad]
+nihil
+[[0x01], [0x02, 0xff]]

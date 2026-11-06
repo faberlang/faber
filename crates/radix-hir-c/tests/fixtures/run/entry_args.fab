@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # The entry binds the arguments after the program name; with none given the
 # list is empty. A test block is not part of the program.

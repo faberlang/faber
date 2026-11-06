@@ -9,10 +9,6 @@ syntax = "list<b8> ↦ list<u8>"
 related = ["↦", "list<b8>", "lista", "numerus"]
 locale = "en"
 
-+++ text stdout
-4
-4
-
 +++ faber
 # =============================================================================
 # ↦ — Boundary bridge from list<b8> to lista<u8>.
@@ -49,3 +45,7 @@ main {
     print asList.length()
     print back.length()
 }
+
++++ text stdout
+4
+4

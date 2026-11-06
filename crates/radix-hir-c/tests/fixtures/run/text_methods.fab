@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Text methods count code points, as the runner does; case mapping is ASCII.
 main {

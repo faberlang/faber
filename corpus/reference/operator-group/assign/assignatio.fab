@@ -11,14 +11,6 @@ aliases = ["assignment", "assign"]
 related = ["=", "fixum", "varia", "↑", "↓"]
 locale = "en"
 
-+++ text stdout
-20
-25
-15
-30
-10
-salve munde
-
 +++ faber
 # =============================================================================
 # ← — Assigns a value to a binding, field, or assignable expression.
@@ -75,3 +67,11 @@ main {
     # salve munde
     print s
 }
+
++++ text stdout
+20
+25
+15
+30
+10
+salve munde

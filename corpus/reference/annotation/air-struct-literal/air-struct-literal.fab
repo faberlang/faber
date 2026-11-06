@@ -9,9 +9,6 @@ syntax = "@ radix lane \"air\"; fn make(T x) → T { return T { field = x } }"
 related = ["radix", "genus"]
 locale = "en"
 
-+++ text stdout
-42
-
 +++ faber
 # =============================================================================
 # air-struct-literal — genus construction in an AIR-lane function.
@@ -36,3 +33,6 @@ main {
     let Point point ← make(42)
     print point.x
 }
+
++++ text stdout
+42

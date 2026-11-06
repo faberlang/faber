@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 genus Punctum {
     varia numerus x
 

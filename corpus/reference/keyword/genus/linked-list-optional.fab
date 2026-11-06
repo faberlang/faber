@@ -9,11 +9,6 @@ syntax = "ref Nodus ∪ none cursor ← head; while cursor not is none { … }"
 related = ["genus", "dum", "nihil"]
 locale = "en"
 
-+++ text stdout
-1
-2
-none
-
 +++ faber
 # =============================================================================
 # genus — A recursive linked list with an optional tail
@@ -44,3 +39,8 @@ main {
     }
     print cursor
 }
+
++++ text stdout
+1
+2
+none

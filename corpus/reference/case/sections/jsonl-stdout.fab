@@ -5,13 +5,13 @@ kind = "case"
 locale = "en"
 grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
-+++ jsonl stdout
-{"id": 1, "ok": true}
-
-{"id": 2, "ok": false}
-
 +++ faber
 main {
     print «{"ok":true,"id":1}»
     print «{"ok":false,"id":2.0}»
 }
+
++++ jsonl stdout
+{"id": 1, "ok": true}
+
+{"id": 2, "ok": false}

@@ -10,11 +10,6 @@ aliases = ["do all"]
 related = ["fac", "cape", "omnia"]
 locale = "la"
 
-+++ text stdout
-1
-0
-planum
-
 +++ faber
 # =============================================================================
 # fac omnia — marks a handled attempt for deferred kernel-error delivery.
@@ -75,3 +70,8 @@ incipit {
         nota "interceptum"
     }
 }
+
++++ text stdout
+1
+0
+planum

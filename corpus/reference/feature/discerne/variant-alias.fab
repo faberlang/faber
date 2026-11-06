@@ -9,10 +9,6 @@ syntax = "case <Variant> as <alias> { ... }"
 related = ["discerne", "casu", "discretio", "ut"]
 locale = "en"
 
-+++ text stdout
-A
-B
-
 +++ faber
 # =============================================================================
 # discerne — Whole-variant aliases name the matched variant value.
@@ -79,3 +75,7 @@ main {
     print f(variant A { n = 4 } ∷ T)
     print f(variant B ∷ T)
 }
+
++++ text stdout
+A
+B

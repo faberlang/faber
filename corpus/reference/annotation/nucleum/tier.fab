@@ -9,9 +9,6 @@ syntax = "@ kernel [relaxed | unsafe]"
 related = ["nucleum", "publica"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # nucleum — the kernel safety tiers
@@ -65,3 +62,6 @@ fn tier_count() → int {
 main {
     print tier_count()
 }
+
++++ text stdout
+3

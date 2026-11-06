@@ -10,19 +10,6 @@ aliases = ["Orderable", "compare"]
 related = ["implet", "implendum", "≺"]
 locale = "en"
 
-+++ text stdout
-true
-true
-false
-older: Anna
-larger int: 9
-larger text: pear
-larger float: 2.5
-true
-false
-true
-larger tuple: c
-
 +++ faber
 # =============================================================================
 # Orderable — one ordering contract (DECISIONS D1.4)
@@ -93,3 +80,16 @@ main {
     print first ≺ second
     print "larger tuple: §"(larger(first, second)[1])
 }
+
++++ text stdout
+true
+true
+false
+older: Anna
+larger int: 9
+larger text: pear
+larger float: 2.5
+true
+false
+true
+larger tuple: c

@@ -9,12 +9,6 @@ syntax = "guard { … continue|break|return … }"
 related = ["si", "redde", "perge", "rumpe"]
 locale = "en"
 
-+++ text stdout
-neg
-empty
-ok
-8
-
 +++ faber
 # =============================================================================
 # custodi — A guard block holding continue and break inside a loop.
@@ -79,3 +73,9 @@ main {
     print f(1, "x")
     print g(10)
 }
+
++++ text stdout
+neg
+empty
+ok
+8

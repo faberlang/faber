@@ -5471,6 +5471,31 @@ fn tensor_of_element(types: &mut TypeTable, element: TypeId) -> MirType {
 }
 
 #[test]
+fn device_view_linear_index_accepts_i32_and_rejects_non_integer_types() {
+    let mut types = TypeTable::new();
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4]));
+    let scalar = MirType::semantic(types.primitive(Primitive::Fractus));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
+    program.functions[0].locals[1].ty = i32_ty;
+    let errors = validate(&program, &types);
+    assert!(
+        errors.is_empty(),
+        "i32 tensor-view index must validate: {errors:?}"
+    );
+
+    let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
+    program.functions[0].locals[1].ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("device view index is not integer")),
+        "non-integer tensor-view index must remain rejected: {errors:?}"
+    );
+}
+
+#[test]
 fn device_view_index_on_vector_element_view_yields_the_vector_layout() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);

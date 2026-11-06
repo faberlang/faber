@@ -10,9 +10,6 @@ aliases = ["implements"]
 related = ["implet", "implendum", "generic"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # implet on an intersection bound — a type parameter bounded by two contracts
@@ -58,3 +55,6 @@ fn both<T implements A ∩ B>(T x) → int {
 main {
     print both(C {})
 }
+
++++ text stdout
+3

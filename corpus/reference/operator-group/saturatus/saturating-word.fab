@@ -9,32 +9,6 @@ syntax = "saturating<W>"
 related = ["numerus", "modulus<u32>"]
 locale = "en"
 
-+++ text stdout
-260
--5
-500
-125
-5
-40000
--32768
--60000
-32768
-32768
-255
-0
-200
-250
-true
-255
-0
-125
-100
-5
-250
-255
-0
-44
-
 +++ faber
 # =============================================================================
 # saturatus — Saturating integers: a store clamps at both ends of the width.
@@ -114,3 +88,29 @@ main {
     print clampedLow
     print wrapped
 }
+
++++ text stdout
+260
+-5
+500
+125
+5
+40000
+-32768
+-60000
+32768
+32768
+255
+0
+200
+250
+true
+255
+0
+125
+100
+5
+250
+255
+0
+44

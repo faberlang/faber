@@ -9,12 +9,6 @@ syntax = "list<b8>"
 related = ["lista", "bits", "numerus"]
 locale = "en"
 
-+++ text stdout
-4
-222
-5
-2
-
 +++ faber
 # =============================================================================
 # list<b8> — a byte buffer: every list method works on it, and a number needs ↦ u8.
@@ -85,3 +79,9 @@ main {
     let list<b8> crossed ← fromNumbers()
     print crossed.length()
 }
+
++++ text stdout
+4
+222
+5
+2

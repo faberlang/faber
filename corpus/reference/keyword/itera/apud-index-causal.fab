@@ -9,14 +9,6 @@ syntax = "for from m at [r, c] let cell { if r ≤ c { } }"
 related = ["apud", "itera", "ex", "matrix", "si"]
 locale = "en"
 
-+++ text stdout
-0 0 10.0
-0 1 14.0
-0 2 22.0
-1 1 21.0
-1 2 33.0
-2 2 44.0
-
 +++ faber
 # =============================================================================
 # apud causal — an index-dependent body over the upper triangle.
@@ -55,3 +47,11 @@ main {
         }
     }
 }
+
++++ text stdout
+0 0 10.0
+0 1 14.0
+0 2 22.0
+1 1 21.0
+1 2 33.0
+2 2 44.0

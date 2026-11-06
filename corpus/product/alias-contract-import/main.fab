@@ -2,10 +2,6 @@
 [case]
 category = "package"
 
-+++ text stdout
-salve Faber
-machine 6
-
 +++ faber
 # One aliased import carries both a function call and a contract dispatch:
 # `ops` binds under the alias `o`, so the package identity map, the resolver
@@ -22,3 +18,7 @@ main {
     let o.Machine m ← o.Machine { wheels = 6 }
     print render(m)
 }
+
++++ text stdout
+salve Faber
+machine 6

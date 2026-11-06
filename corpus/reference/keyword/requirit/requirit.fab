@@ -11,7 +11,6 @@ aliases = ["require"]
 related = ["adfirma", "iace", "cape", "⇥"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # requirit — Require a condition or throw a recoverable error.
@@ -71,3 +70,5 @@ main {
         assert false panic "success path must not throw"
     }
 }
+
++++ text stdout

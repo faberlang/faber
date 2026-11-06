@@ -9,9 +9,6 @@ syntax = "(<param-types>) → <type>"
 related = ["functio", "clausura", "mut"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3, 7, 7]
-
 +++ faber
 # =============================================================================
 # functio — closure capturing a local with a mut parameter
@@ -41,3 +38,6 @@ main {
     add(mut a)
     print a
 }
+
++++ text stdout
+[1, 2, 3, 7, 7]

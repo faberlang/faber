@@ -6,18 +6,6 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
 canonical = true
 
-+++ text stdout
-0
-1
-1
-1
-0
-1
-1
-1
-nihil
-7
-
 +++ faber
 functio optimum(tensor<f32, [4]> a) → numerus {
     redde reducta via argmaxima ex a
@@ -75,3 +63,15 @@ incipit {
     nota optimum_vacua()
     nota optimum_vacua_vel()
 }
+
++++ text stdout
+0
+1
+1
+1
+0
+1
+1
+1
+nihil
+7

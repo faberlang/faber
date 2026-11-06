@@ -9,14 +9,6 @@ syntax = "<expression> ↦ <collection-type>"
 related = ["↦", "lista", "copia", "tabula", "tensor"]
 locale = "en"
 
-+++ text stdout
-3
-3
-3
-2
-2
-3
-
 +++ faber
 # =============================================================================
 # ↦ — Cross-collection conversio between lista, copia, tabula, tensor, and cursor.
@@ -64,3 +56,11 @@ main {
     let list<int> materialized ← stream ↦ list<int>
     print materialized.length()
 }
+
++++ text stdout
+3
+3
+3
+2
+2
+3

@@ -9,8 +9,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # vector — nucleum kernel baseline for vector GPU emit.
@@ -32,3 +30,5 @@ check_only = true
 kernel scala(f32 x) → f32 {
     return x + 1.0
 }
+
++++ text stdout

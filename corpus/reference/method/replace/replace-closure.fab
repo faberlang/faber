@@ -9,17 +9,6 @@ syntax = "<regex>.replace(<textus>, <closure>)"
 related = ["regex", "↦", "find", "find_all", "replace", "escape"]
 locale = "en"
 
-+++ text stdout
-AB CD E
-[x=1 0-3 x=1] [yy=22 4-9 yy=22]
-a--bc
-$1 ${key}
-baanaanaa
-<0-0>b<1-4>c<5-5>
-none here
-😀é abc@3
-x x
-
 +++ faber
 # =============================================================================
 # replace (closure) — every regex match, replaced by computed text
@@ -89,3 +78,14 @@ main {
     # the literal form still works on the same name
     print word.replace("ab cd", "x")
 }
+
++++ text stdout
+AB CD E
+[x=1 0-3 x=1] [yy=22 4-9 yy=22]
+a--bc
+$1 ${key}
+baanaanaa
+<0-0>b<1-4>c<5-5>
+none here
+😀é abc@3
+x x

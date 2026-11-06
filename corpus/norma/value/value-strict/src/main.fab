@@ -1,19 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-faber
-true
-20
-true
-true
-require_strings-ok
-key not textus: n
-missing key: gone
-ConnectionRefused:127.0.0.1:1
-NotFound:/nope
-other
-
 +++ faber
 
 # Pure-module proof for the strict reads of norma:value (find_part,
@@ -72,3 +59,16 @@ main {
     let value strange ← toml.parse("kind = \"Strange\"\npath = \"x\"\n")
     print kind_word(fault.io_fault_from(strange))
 }
+
++++ text stdout
+faber
+true
+20
+true
+true
+require_strings-ok
+key not textus: n
+missing key: gone
+ConnectionRefused:127.0.0.1:1
+NotFound:/nope
+other

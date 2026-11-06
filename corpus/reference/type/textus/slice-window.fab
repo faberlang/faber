@@ -9,17 +9,6 @@ syntax = "s.slice(<start>, <end>) ⊥ <default> | do { s.slice(<start>, <end>) }
 related = ["textus", "lista", "at", "⊥", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-él
-
-héllo
-reported
-reported
-reported
-reported
-end past the length reported
-start past the end reported
-
 +++ faber
 # =============================================================================
 # textus — the slice window reports out of range
@@ -69,3 +58,14 @@ main {
         print "start past the end reported"
     }
 }
+
++++ text stdout
+él
+
+héllo
+reported
+reported
+reported
+reported
+end past the length reported
+start past the end reported

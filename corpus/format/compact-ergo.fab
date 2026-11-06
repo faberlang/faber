@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 functio signum(numerus x) → numerus {
     si x ≻ 0 ergo redde 1
     sin x ≺ 0 ergo redde 0 - 1

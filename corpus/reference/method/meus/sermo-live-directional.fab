@@ -8,12 +8,6 @@ summary = "live outbound and inbound sermo directional views"
 related = ["ad", "sermo", "tuus", "scrinium", "cursor", "accipe"]
 locale = "en"
 
-+++ text stdout
-status.done
-status.done
-salve
-status.done
-
 +++ faber
 # =============================================================================
 # meus — live outbound and inbound sermo directional views.
@@ -57,3 +51,9 @@ main {
     print got?.data
     print accipe_done
 }
+
++++ text stdout
+status.done
+status.done
+salve
+status.done

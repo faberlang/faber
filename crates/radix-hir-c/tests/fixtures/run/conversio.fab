@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Conversions between the scalar classes: parsing text, narrowing, rounding
 # hints, and recovery. Failures without a recovery have their own fixtures.
@@ -14,7 +15,7 @@ main {
     print true ↦ int
     print 0 ↦ bool, 5 ↦ bool, -3 ↦ bool
     print "42" ↦ int
-    print "x" ↦ int ⊥ -1
+    print "x" ↦ int ⊥ (-1)
     print "+7" ↦ int, "007" ↦ int, "-0" ↦ int
     print "1_000" ↦ int ⊥ 99, "0x10" ↦ int ⊥ 98, "9223372036854775808" ↦ int ⊥ 97
     print "2.5" ↦ float
@@ -29,7 +30,7 @@ main {
     let int small ← 200
     print small ↦ u8
     let float g ← 2.5
-    print g ↦ int via HalfEven, (3.5 ↦ int via HalfEven), (-2.5 ↦ int via Floor), (-2.5 ↦ int via Trunc)
+    print g ↦ int via HalfEven, 3.5 ↦ int via HalfEven, -2.5 ↦ int via Floor, -2.5 ↦ int via Trunc
     print f ↦ int via Floor, f ↦ int via Ceil, f ↦ int via Trunc, f ↦ int via HalfEven
     let int huge ← 9007199254740993
     print huge ↦ float

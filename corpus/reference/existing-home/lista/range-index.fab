@@ -9,24 +9,6 @@ syntax = "<collection>[<start>‥<end>] | [<start>…<end>] | [<start> until <en
 related = ["methodi-accessus", "reads-three-ways", "itera"]
 locale = "en"
 
-+++ text stdout
-[20, 30]
-[20, 30, 40]
-[20, 30]
-[]
-[]
-[40]
-[60]
-[10, 30, 50]
-hello
-hello world
-hlowrd
-world
-él
-80
-80
-110
-
 +++ faber
 # =============================================================================
 # Range index forms — ‥ … until before step
@@ -106,3 +88,21 @@ main {
     print cells[0].value
     print cell_window[0].value
 }
+
++++ text stdout
+[20, 30]
+[20, 30, 40]
+[20, 30]
+[]
+[]
+[40]
+[60]
+[10, 30, 50]
+hello
+hello world
+hlowrd
+world
+él
+80
+80
+110

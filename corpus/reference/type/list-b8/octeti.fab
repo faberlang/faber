@@ -9,11 +9,6 @@ syntax = "list<b8, size N>"
 related = ["longitudo", "appende", "accipe", "sectio", "vacua"]
 locale = "en"
 
-+++ text stdout
-2
-false
-1
-
 +++ faber
 # =============================================================================
 # list<b8, size N> — bounded byte buffer (BB-8R)
@@ -45,3 +40,8 @@ main {
         print 1
     }
 }
+
++++ text stdout
+2
+false
+1

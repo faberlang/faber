@@ -9,9 +9,6 @@ syntax = "@ futura { }"
 related = ["futura", "annotation-sugar"]
 locale = "en"
 
-+++ text stdout
-futura-braced
-
 +++ faber
 @ future { }
 fn f() → void {
@@ -21,3 +18,6 @@ fn f() → void {
 main {
     print "futura-braced"
 }
+
++++ text stdout
+futura-braced

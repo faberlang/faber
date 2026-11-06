@@ -10,9 +10,6 @@ syntax = "<expression> · <expression>"
 related = ["vector", "matrix", "tensor"]
 locale = "en"
 
-+++ text stdout
-32.0
-
 +++ faber
 # =============================================================================
 # · — glyph inner product (dot / matvec / matmul by rank).
@@ -47,3 +44,6 @@ main {
     let f32 d ← a · b
     print d
 }
+
++++ text stdout
+32.0

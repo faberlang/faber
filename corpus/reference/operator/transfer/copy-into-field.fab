@@ -9,9 +9,6 @@ syntax = "<writable root>.<genus field> ⇇ <tensor>"
 related = ["tensor", "⇇"]
 locale = "en"
 
-+++ text stdout
-[5.0, 6.0]
-
 +++ faber
 # =============================================================================
 # ⇇ — a genus (class) field is writable tensor storage (E17).
@@ -42,3 +39,6 @@ main {
     b.data ⇇ s
     print b.data.flatten()
 }
+
++++ text stdout
+[5.0, 6.0]

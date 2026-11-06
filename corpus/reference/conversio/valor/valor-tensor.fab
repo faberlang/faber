@@ -9,10 +9,6 @@ syntax = "<valor> ↦ lista<T> ↦ tensor<T, [N]> ↦ lista<T> ↦ valor"
 related = ["↦", "valor", "lista", "tensor"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3, 4]
-10
-
 +++ faber
 # =============================================================================
 # valor — Compose valor ↔ tensor roundtrip via lista bridges (no dedicated valor↔tensor arms).
@@ -47,3 +43,7 @@ main {
     let map<string, int> scores ← obj ↦ map<string, int>
     print scores.get("alpha") coalesce 0
 }
+
++++ text stdout
+[1, 2, 3, 4]
+10

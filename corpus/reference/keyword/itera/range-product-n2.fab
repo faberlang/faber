@@ -9,24 +9,6 @@ syntax = "for range <a>‥<b> let <i> { for range <c>‥<d> let <j> { } }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
-+++ text stdout
-0
-0
-0
-1
-1
-0
-1
-1
-3
-1
-3
-2
-4
-1
-4
-2
-
 +++ faber
 # =============================================================================
 # nested range walk N=2 — two declared numeric domains, one loop per axis.
@@ -57,3 +39,21 @@ main {
         }
     }
 }
+
++++ text stdout
+0
+0
+0
+1
+1
+0
+1
+1
+3
+1
+3
+2
+4
+1
+4
+2

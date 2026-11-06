@@ -9,12 +9,6 @@ syntax = "reduce via sum from <ti8[n]> | t.sum() | reduce via product from <ti8[
 related = ["tensor", "summa", "numerus"]
 locale = "en"
 
-+++ text stdout
-100
-100
-0
-[100]
-
 +++ faber
 # =============================================================================
 # tensor — exact i8 reductions and matmul, boundary conditions at the store
@@ -63,3 +57,9 @@ main {
     let ti8[1, 1] c ← a · b
     print c.flatten()
 }
+
++++ text stdout
+100
+100
+0
+[100]

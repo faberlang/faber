@@ -9,7 +9,6 @@ syntax = "fn get(mut list<int> xs, int i) → int { return xs[i] }"
 related = ["lista", "index-oob-trap", "reads-three-ways"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # mut-list-param-index — mutable list parameters keep checked indexing.
@@ -28,3 +27,5 @@ fn get(mut list<int> xs, int i) → int {
 
 main {
 }
+
++++ text stdout

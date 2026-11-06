@@ -8,12 +8,6 @@ syntax = "trapping<u8>"
 related = ["trapping", "store-sites", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-200
-200
-300
-before
-
 +++ faber
 # =============================================================================
 # trapping — A `trapping<u8>` parameter takes an in-range argument and aborts the run on one that does not fit.
@@ -53,3 +47,9 @@ main {
     print hold(n + 200)
     print "after"
 }
+
++++ text stdout
+200
+200
+300
+before

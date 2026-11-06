@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-norma/fs/fs-read-write-async ok
-
 +++ faber
 # fs read/write leaf routes through the async-posture Norma wrappers.
 #
@@ -56,3 +53,6 @@ async_main {
     fs.delete(bytesPath)
     print "norma/fs/fs-read-write-async ok"
 }
+
++++ text stdout
+norma/fs/fs-read-write-async ok

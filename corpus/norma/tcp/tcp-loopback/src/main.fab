@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-tcp-loopback-ok
-
 +++ faber
 # tcp-loopback: both ends of one plaintext TCP connection in a single program.
 #
@@ -153,3 +150,6 @@ main {
     assert tls_faulted
     print "tcp-loopback-ok"
 }
+
++++ text stdout
+tcp-loopback-ok

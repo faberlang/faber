@@ -10,9 +10,6 @@ aliases = ["selective imports", "importa fixum"]
 related = ["importa", "ex"]
 locale = "la"
 
-+++ text stdout
-salve
-
 +++ faber
 # =============================================================================
 # selective_import — selective value imports (EBNF rows [067] importa_sugar /
@@ -56,3 +53,6 @@ incipit {
     sit textus nomen ← "salve"
     nota nomen
 }
+
++++ text stdout
+salve

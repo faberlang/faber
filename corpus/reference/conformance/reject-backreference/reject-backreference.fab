@@ -9,13 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-k-backref-num: backreference
-k-backref-named-k: backreference
-k-backref-named-P=: backreference
-k-escape-digit-0: backreference
-k-octal: backreference
-
 +++ faber
 # =============================================================================
 # reject-backreference — regex conformance cell
@@ -62,3 +55,10 @@ main {
     print "k-escape-digit-0: " + verdict("\\0")
     print "k-octal: " + verdict("\\012")
 }
+
++++ text stdout
+k-backref-num: backreference
+k-backref-named-k: backreference
+k-backref-named-P=: backreference
+k-escape-digit-0: backreference
+k-octal: backreference

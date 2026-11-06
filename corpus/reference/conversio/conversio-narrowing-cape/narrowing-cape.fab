@@ -9,13 +9,6 @@ syntax = "<expression> ↦ <numeric-type>  inside  fac { … } cape err { … }"
 related = ["↦", "⇥", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-caught direct narrowing
-caught propagated narrowing
-caught direct float overflow
-caught propagated NaN
-2
-
 +++ faber
 # =============================================================================
 # conversio-narrowing-cape — a bare failing numeric ↦ is recoverable
@@ -79,3 +72,10 @@ main {
         print "unreachable"
     }
 }
+
++++ text stdout
+caught direct narrowing
+caught propagated narrowing
+caught direct float overflow
+caught propagated NaN
+2

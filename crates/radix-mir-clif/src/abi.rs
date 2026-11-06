@@ -1156,9 +1156,9 @@ pub const DEC_TO_INT: RuntimeSymbol = RuntimeSymbol {
 };
 
 /// Box a tagged list or map as open data: (tag, handle bits) -> boxed payload.
-/// Non-byte lists recursively box their elements; whole `b8` lists retain their byte
-/// payload. Maps copy entries with raw value tags intact for dynamic projection, rather
-/// than boxing every map value. Unsupported nested payload kinds trap.
+/// Lists recursively box their elements, converting byte-list elements to numeric tags;
+/// maps copy entries with raw value tags intact for dynamic projection. Unsupported nested
+/// payload kinds trap.
 pub const DYN_BOX: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_box",
     params: &[I32, I64],

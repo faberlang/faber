@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # A bare `optional` parameter is the optional of its declared type: a body
 # read narrows only where a guard proved the value present, and `coalesce`
@@ -7,9 +8,7 @@ locale = "en"
 # cell, so an omitted or value argument passes a block-scoped cell.
 
 fn pick(ref int x optional) → int {
-    if x is none {
-        return 0
-    }
+    if x is none then return 0
     return x
 }
 

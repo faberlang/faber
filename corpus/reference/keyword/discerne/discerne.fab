@@ -11,9 +11,6 @@ aliases = ["match"]
 related = ["discretio", "casu"]
 locale = "en"
 
-+++ text stdout
-discerne exempla parata
-
 +++ faber
 # =============================================================================
 # discerne — Starts an exhaustive pattern match over a value or values.
@@ -97,3 +94,6 @@ main {
     # nomina/tracta are defined for downstream exempla; smoke check only
     print "discerne exempla parata"
 }
+
++++ text stdout
+discerne exempla parata

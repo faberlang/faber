@@ -32,6 +32,22 @@ fn genus_list_corpus_pass_subset_emits_pointer_families() {
 }
 
 #[test]
+fn d64_field_and_return_store_integer_constants_as_decimal_cells() {
+    let code = emitted(
+        "class Price {\n    mut d64 value\n}\nfn five() → d64 {\n    return 5\n}\nmain {\n    let Price price ← { value = 7 }\n    print price.value\n    print five()\n}",
+    );
+
+    assert!(
+        code.contains("->m_value = faber_dec_of(INT64_C(700000000))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("return faber_dec_of(INT64_C(500000000))"),
+        "{code}"
+    );
+}
+
+#[test]
 fn genus_lists_use_pointer_families_and_preserve_object_identity() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nfn make_points() → list<Point> {\n    let Point p ← { x = 1 }\n    return [p]\n}\nmain {\n    mut list<Point> points ← make_points()\n    let Point alias ← points[0]\n    points[0] ← alias\n    for from points let point {\n        print point.x\n    }\n}",

@@ -9,15 +9,6 @@ syntax = "tensor.construct(<lista>) [⊥ <fallback>]"
 related = ["tensor", "↦", "⇥", "⊥", "fac", "cape", "Figura"]
 locale = "en"
 
-+++ text stdout
-10
--3
--3
-10
--4
-10
-32
-
 +++ faber
 # =============================================================================
 # tensor.construct — the bridge reports a wrong length on its ⇥ string channel.
@@ -76,3 +67,12 @@ main {
     print coalescedConstruct(exact)
     print coalescedConstruct(short)
 }
+
++++ text stdout
+10
+-3
+-3
+10
+-4
+10
+32
