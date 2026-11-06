@@ -13,9 +13,6 @@ locale = "en"
 [case]
 args = ["sink"]
 
-+++ text stdout
-["method", "operator"]
-
 +++ faber
 # =============================================================================
 # ⇜ — sink-into writes one item to a Sink<T>
@@ -66,3 +63,6 @@ main args args {
     }
     print sink.items
 }
+
++++ text stdout
+["method", "operator"]

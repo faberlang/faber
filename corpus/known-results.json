@@ -2921,7 +2921,7 @@
       "runner": {
         "outcome": "rejects",
         "phase": "run",
-        "diagnostic_contains": "SEM010:itera_range_source_binder_arity_mismatch"
+        "diagnostic_contains": "SEM008:itera_nested_clause_unsupported"
       }
     }
   },

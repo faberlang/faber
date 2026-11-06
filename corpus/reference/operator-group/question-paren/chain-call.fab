@@ -9,12 +9,6 @@ syntax = "<expression>?(<args>)"
 related = ["?(", "?.", "?["]
 locale = "en"
 
-+++ text stdout
-10
-none
--1
-2
-
 +++ faber
 # =============================================================================
 # ?( — A `?(` call runs only when the function value is present, and gives `none` when it is absent.
@@ -45,3 +39,9 @@ main {
     let int ∪ none found ← present?(1)
     print found
 }
+
++++ text stdout
+10
+none
+-1
+2

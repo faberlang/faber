@@ -11,18 +11,6 @@ aliases = ["nullish coalescing"]
 related = ["nihil"]
 locale = "en"
 
-+++ text stdout
-ignotus
-Marcus
-0
-
-false
-defectum
-inventum
-7
-supplementum
-9
-
 +++ faber
 test "vel supplies a fallback for nihil" {
     let string ∪ none nomen ← null
@@ -123,3 +111,15 @@ main {
     # "supplementum", then 9
     print fortasse(false) coalesce supplementum(9)
 }
+
++++ text stdout
+ignotus
+Marcus
+0
+
+false
+defectum
+inventum
+7
+supplementum
+9

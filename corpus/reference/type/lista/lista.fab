@@ -9,10 +9,6 @@ syntax = "lista<T, magnitudo N>"
 related = ["longitudo", "appende", "accipe", "sectio", "vacua"]
 locale = "en"
 
-+++ text stdout
-0
-true
-
 +++ faber
 # =============================================================================
 # lista<T, magnitudo N> — bounded array (BB-8R)
@@ -40,3 +36,7 @@ main {
     print n
     print vacant
 }
+
++++ text stdout
+0
+true

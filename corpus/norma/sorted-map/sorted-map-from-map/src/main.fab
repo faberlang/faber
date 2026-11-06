@@ -1,13 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-3
-["apple", "fig", "pear"]
-[1, 2, 3]
-2
-false
-
 +++ faber
 
 # Pure-module proof for sorted_map.from_map: the map is sorted once at
@@ -28,3 +21,10 @@ main {
     print m.get("fig")
     print m.has("kiwi")
 }
+
++++ text stdout
+3
+["apple", "fig", "pear"]
+[1, 2, 3]
+2
+false

@@ -105,6 +105,9 @@ impl fmt::Debug for LocalePackLoader {
     }
 }
 
+/// Worker-count policy for generated host programs, re-exported at the driver boundary.
+pub use crate::codegen::HostWorkerCount;
+
 /// User-facing compilation policy consumed by the driver.
 ///
 /// Fields are public for direct construction and inspection. Builders consume and return
@@ -239,6 +242,11 @@ pub struct Config {
     /// unmatched library calls can fail closed in the leaf emitter. Other targets ignore them.
     pub target_bindings: TargetBindings,
 
+    /// Whether the generated program receives an emitted-host worker-count policy.
+    /// `None` leaves source output unchanged; a policy emits a fixed count or runtime
+    /// half-core computation for Python, C, Swift, Go, and TypeScript targets.
+    pub host_worker_count: Option<HostWorkerCount>,
+
     /// How the `clif` target produces code: an object file for the linker
     /// (the default) or an in-memory image for `faber run --target clif-jit`.
     #[cfg(feature = "mir-clif")]
@@ -275,6 +283,7 @@ impl Default for Config {
             preserve_imported_param_access_markers: true,
             defer_imported_praefixum: false,
             target_bindings: TargetBindings::default(),
+            host_worker_count: None,
             #[cfg(feature = "mir-clif")]
             clif_engine: crate::ClifEngine::default(),
         }
@@ -438,6 +447,14 @@ impl Config {
     #[must_use]
     pub fn with_module_name(mut self, module_name: Option<String>) -> Self {
         self.module_name = module_name;
+        self
+    }
+
+    /// Set the emitted-host worker-count policy. This does not choose a target or enable
+    /// source emission; the consuming host-target route inserts its target-specific policy.
+    #[must_use]
+    pub fn with_host_worker_count(mut self, count: HostWorkerCount) -> Self {
+        self.host_worker_count = Some(count);
         self
     }
 

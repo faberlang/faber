@@ -25,8 +25,10 @@
 //! single-file header may also carry the corpus reject oracle `diagnostics = ["CODE:issue", ...]`
 //! (operator decision 2026-11-04): the case is then refused with every token present on any
 //! target it runs on — the same key `scripta/grammar-reject-harness` enforces on exempla — and
-//! an explicit pin still overrides it. Other header keys belong to the corpus and the compiler
-//! and are ignored. A bare input is judged the same way as a single-file case.
+//! an explicit pin still overrides it. A `runner` target pin may set `device_mode = "explicit"`
+//! or `"eligible"`; the runner forwards that choice to `--device-mode` and leaves the CLI default
+//! untouched when omitted. Other header keys belong to the corpus and the compiler and are
+//! ignored. A bare input is judged the same way as a single-file case.
 //!
 //! Target dispatch is separate from compiler target availability. `runner` executes here;
 //! feature-gated `rust`, `canonical`, `gpu`, and `clif-jit` executors live in sibling files under
@@ -113,6 +115,23 @@ const SUITE_STEP_TIMEOUT: Duration = Duration::from_secs(600);
 /// Grace for the drain threads after the process group is killed: a descendant
 /// that called `setsid` escapes the group kill and can still hold a pipe.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// Iterate diagnostics with refusals before advisory warnings, preserving source order per group.
+///
+/// Analysis can report warnings before a later target error; corpus reasons lead with the blocker
+/// while retaining the original order within each severity group.
+pub(super) fn diagnostics_error_first<'a>(
+    diagnostics: &'a [radix::Diagnostic],
+) -> impl Iterator<Item = &'a radix::Diagnostic> + 'a {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .chain(
+            diagnostics
+                .iter()
+                .filter(|diagnostic| !diagnostic.is_error()),
+        )
+}
 
 /// One suite's `corpus.toml`, read from the suite root. `deny_unknown_fields`
 /// keeps a misspelled key from silently configuring nothing: an unknown key
@@ -401,6 +420,9 @@ struct TargetExpectation {
     observed_exit: Option<i32>,
     /// Program arguments replacing the case-wide list; `Some([])` deliberately clears it.
     args: Option<Vec<String>>,
+    /// Compiler device admission for runner executions; omitted leaves faber's explicit default.
+    /// This setting is only meaningful for the in-memory runner target.
+    device_mode: Option<crate::cli::DeviceMode>,
     /// Diagnostic fragment (or rustfmt/Clippy text) naming a diagnostic failure; required for
     /// diagnostic `known-fail`/`rejects` pins and expected emit rejection on a passing case.
     /// Output/status failure kinds have their own oracles instead.
@@ -441,6 +463,7 @@ impl TargetExpectation {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -1885,6 +1908,7 @@ fn resolve_case(
                 failure_kind: None,
                 observed_exit: None,
                 args: None,
+                device_mode: None,
                 diagnostic_contains: None,
                 reason: None,
                 expect: None,
@@ -1940,6 +1964,11 @@ fn resolve_case(
         .is_some_and(|why| why.trim().is_empty())
     {
         return Err(format!("{id}: known_fail_why must not be empty"));
+    }
+    if expectation.device_mode.is_some() && target != "runner" {
+        return Err(format!(
+            "{id}: device_mode is supported only by the runner target"
+        ));
     }
     let target_expect = expectation.expect.clone();
     let expect = if rooted
@@ -2168,20 +2197,31 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// `--device reference` pins sequential MIR execution independently of host capabilities.
-/// Program arguments, when nonempty, follow `--` so they cannot become faber options.
+/// The runner forwards a case's optional `[targets.runner].device_mode` to compiler invocations;
+/// absent that setting, the CLI's explicit-mode default is left intact.
 pub(super) fn runner_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
         "reference".to_owned(),
-        case.input.display().to_string(),
     ];
+    append_device_mode_args(&mut args, case);
+    args.push(case.input.display().to_string());
     if !case.args.is_empty() {
         args.push("--".to_owned());
         args.extend(case.args.iter().cloned());
     }
     args
+}
+
+fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
+    if let Some(mode) = case.target.device_mode {
+        args.push("--device-mode".to_owned());
+        args.push(match mode {
+            crate::cli::DeviceMode::Explicit => "explicit".to_owned(),
+            crate::cli::DeviceMode::Eligible => "eligible".to_owned(),
+        });
+    }
 }
 
 /// Execute one case through a `faber run --device reference` child and judge it.
@@ -2288,11 +2328,10 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 /// Arguments after the `faber` executable for the library-shaped standard: check the
 /// program and lower it to validated MIR without executing anything.
 pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
-    vec![
-        "check".to_owned(),
-        "--lower".to_owned(),
-        case.input.display().to_string(),
-    ]
+    let mut args = vec!["check".to_owned(), "--lower".to_owned()];
+    append_device_mode_args(&mut args, case);
+    args.push(case.input.display().to_string());
+    args
 }
 
 pub(super) fn is_check_only_library_candidate(case: &Case) -> bool {

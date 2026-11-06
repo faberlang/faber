@@ -9,15 +9,6 @@ syntax = "greet(\"A\")"
 related = ["sponte", "nihil"]
 locale = "en"
 
-+++ text stdout
-Mx A
-Dr A
-1
-7
-31
-23
-6
-
 +++ faber
 # =============================================================================
 # sponte at call sites — bare `optional` and `optional coalesce N` defaults
@@ -53,3 +44,12 @@ main {
     print many(1, 2)
     print many(1, 2, 3)
 }
+
++++ text stdout
+Mx A
+Dr A
+1
+7
+31
+23
+6

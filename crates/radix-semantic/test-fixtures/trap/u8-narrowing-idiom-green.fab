@@ -1,7 +1,7 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 # u8 — the ruled idiom over a trap: annotate the tagged result and read it
 # with the variant arms. (The retired form spelled its annotation
 # `T ∪ E` and narrowed with `is`; the tagged result is not a union, so that
@@ -15,7 +15,9 @@ fn failable(bool fail) → int ⇥ string {
 }
 
 main {
-    let trapped<int, string> r ← trap { failable(false) }
+    let trapped<int, string> r ← trap {
+        failable(false)
+    }
     match r {
         case returned let value {
             print value

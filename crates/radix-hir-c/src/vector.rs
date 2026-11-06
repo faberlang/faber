@@ -365,8 +365,12 @@ impl Emitter<'_> {
         self.support.need(Helper::Trap);
         let be = if be { "true" } else { "false" };
         let text = format!(
-            "(__extension__ ({{ {declaration} faber_list_{suffix} *{decoded} = faber_bytes_to_{suffix}(faber_a, {bytes}, {be}); if ({decoded}->len != {width}) faber_trap(\"octeti to vector width mismatch\"); {carrier} {result}; memcpy({result}.lanes, {decoded}->items, sizeof {result}.lanes); {result}; }}))",
+            "(__extension__ ({{ {declaration} faber_list_{suffix} *{decoded} = faber_bytes_to_{suffix}(faber_a, {bytes}, {be}); if ({decoded}->len != {width}) {trap}; {carrier} {result}; memcpy({result}.lanes, {decoded}->items, sizeof {result}.lanes); {result}; }}))",
             bytes = bytes.text,
+            trap = crate::trap::c_trap_lit(
+                "octeti to vector width mismatch",
+                radix_runtime_contract::trap::TrapKind::Conversion,
+            ),
         );
         Ok(Operand::new(text, Value::Vector(element, width)).with_effect(true))
     }

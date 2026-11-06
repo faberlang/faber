@@ -9,19 +9,6 @@ syntax = "list<T> ∪ none <name> ← [<elements>] / empty"
 related = ["lista", "optionalis"]
 locale = "en"
 
-+++ text stdout
-2
-4
-2
-3
-1
-0
-0
-0
-0
-0
--1
-
 +++ faber
 # =============================================================================
 # lista — a list literal (or `empty`) in an optional slot
@@ -104,3 +91,16 @@ main {
     let list<int> ∪ none absent ← null
     print held(absent)
 }
+
++++ text stdout
+2
+4
+2
+3
+1
+0
+0
+0
+0
+0
+-1

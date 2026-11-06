@@ -13,6 +13,9 @@ FABER_TEXT_LITERAL(faber_LXE, "x=", 2, 2);
 FABER_TEXT_LITERAL(faber_LBANG, "!", 1, 1);
 FABER_TEXT_LITERAL(faber_LQE, "q\"\\\n\t\r\x1b" "e", 8, 8);
 
+FABER_TEXT_LITERAL(faber_LUNICODE, " Héllo ", 8, 7);
+FABER_TEXT_LITERAL(faber_LUNICODE_UPPER, " HÉLLO ", 8, 7);
+
 typedef int *faber_test_genus_pointer;
 FABER_LIST_FAMILY(test_genus_pointer, faber_test_genus_pointer, NULL)
 
@@ -49,9 +52,24 @@ int main(int argc, char **argv) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--trap-class") == 0) {
+        char *end = NULL;
+        long exit_class = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || exit_class < 64 || exit_class > 77) {
+            fprintf(stderr, "invalid trap class\n");
+            return 2;
+        }
+        faber_trap_class("runtime class test", (int)exit_class);
+    }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity]\n");
+        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    (void)faber_alloc(&arena, 1);
+    if ((uintptr_t)faber_alloc(&arena, sizeof(faber_dec)) % _Alignof(faber_dec) != 0) {
+        fprintf(stderr, "FAIL arena allocation alignment for faber_dec\n");
+        failures++;
     }
 
     /* Floor division and remainder take the divisor's sign. */
@@ -76,6 +94,8 @@ int main(int argc, char **argv) {
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
+    check_text("text uppercase latin-1", faber_text_case(&arena, faber_LUNICODE.s, true), " HÉLLO ");
+    check_text("text lowercase latin-1", faber_text_case(&arena, faber_LUNICODE_UPPER.s, false), " héllo ");
 
     /* Tagged valor nodes and strict conversions use the same arena as the program. */
     {

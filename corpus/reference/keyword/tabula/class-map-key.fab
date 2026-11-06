@@ -9,9 +9,6 @@ syntax = "map<Genus, V> and set<Genus>"
 related = ["tabula", "copia", "class"]
 locale = "en"
 
-+++ text stdout
-1
-
 +++ faber
 # Genus values are structural map keys and set elements.
 
@@ -28,3 +25,6 @@ main {
         print values.get(Key { name = "a" })
     }
 }
+
++++ text stdout
+1

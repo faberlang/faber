@@ -11,13 +11,6 @@ aliases = ["type"]
 related = ["genus", "implendum", "objectum", "∪"]
 locale = "en"
 
-+++ text stdout
-42
-Marcus
-true
-["Gaius", "Lucius", "Titus"]
-[100, 95, 87]
-
 +++ faber
 # =============================================================================
 # typus — Declares a type alias.
@@ -77,3 +70,10 @@ main {
     let Puncta puncta ← [100, 95, 87]
     print puncta
 }
+
++++ text stdout
+42
+Marcus
+true
+["Gaius", "Lucius", "Titus"]
+[100, 95, 87]

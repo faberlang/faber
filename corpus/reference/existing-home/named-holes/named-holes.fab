@@ -10,14 +10,6 @@ syntax = "\"§{label} …\"(label: value)"
 related = ["forma", "scriptum", "string", "textus", "§"]
 locale = "en"
 
-+++ text stdout
-Salve world
-Salve Mundus
-Salve world
-where id = §
-her, her, her, and me
-b then a
-
 +++ faber
 # =============================================================================
 # named-holes — Named template holes and erased positional rendering.
@@ -61,3 +53,11 @@ main {
     # The selection follows the hole number, not left-to-right order.
     print "§1 then §0"("a", "b")
 }
+
++++ text stdout
+Salve world
+Salve Mundus
+Salve world
+where id = §
+her, her, her, and me
+b then a

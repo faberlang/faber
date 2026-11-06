@@ -10,11 +10,6 @@ syntax = "reducta via summa ex <source> apud [coords] sit <binder> { redde <term
 related = ["tensor", "filum"]
 locale = "la"
 
-+++ text stdout
-36.0
-36.0
-44.0
-
 +++ faber
 # =============================================================================
 # summa — one-expression sequential sum-reduce over a tensor
@@ -64,3 +59,8 @@ incipit {
     nota plicatum
     nota summam_totam
 }
+
++++ text stdout
+36.0
+36.0
+44.0

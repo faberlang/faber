@@ -8,10 +8,6 @@ syntax = "<expression>!.<name>"
 related = ["!.", "nonnulla", "sponte"]
 locale = "en"
 
-+++ text stdout
-Marcus
-before
-
 +++ faber
 # =============================================================================
 # !. — A non-null assertion on a missing value aborts the run: stdout before it is printed, the run exits non-zero.
@@ -50,3 +46,7 @@ main {
     print gone!.nomen
     print "after"
 }
+
++++ text stdout
+Marcus
+before

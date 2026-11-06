@@ -39,7 +39,6 @@ import from "norma:http/client" client
 
 import from "norma:fault" fault
 
-
 # =========================================================================
 # HTTP CLIENT
 # =========================================================================
@@ -95,7 +94,6 @@ fn receive(client.Receive stream) → client.Chunk ⇥ fault.IoFault {
     return client.receive(stream)
 }
 
-
 # =========================================================================
 # HTTP SERVER
 # =========================================================================
@@ -149,7 +147,6 @@ fn bind_tls(int port, string cert, string key) → server.Listener ⇥ fault.IoF
 fn keep_alive(headers.Headers headers) → bool {
     return server.keep_alive(headers)
 }
-
 
 # =========================================================================
 # CONSTRUCTORS (types live in the leaves)

@@ -10,12 +10,6 @@ aliases = ["json", "object"]
 related = ["genus", "∷", "ignotum", "tabula"]
 locale = "en"
 
-+++ text stdout
-{}
-{"x": 10, "y": 20}
-{"clavis": 42}
-{"extra": {"medium": 1}}
-
 +++ faber
 # =============================================================================
 # valor — JSON-shaped dynamic value literal for open object-shaped data.
@@ -73,3 +67,9 @@ main {
     let json nidum ← { "extra": { "medium": 1 } }
     print nidum
 }
+
++++ text stdout
+{}
+{"x": 10, "y": 20}
+{"clavis": 42}
+{"extra": {"medium": 1}}

@@ -7,6 +7,7 @@ summary = "Shallow glob contract on norma:solum."
 syntax = "solum.glob"
 related = ["solum", "stdlib-nativum", "DEFER-067"]
 locale = "en"
+
 +++ faber
 
 # stdlib-nativum/solum-explora-contract — explora import smoke

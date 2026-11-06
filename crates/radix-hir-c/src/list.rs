@@ -1010,7 +1010,10 @@ impl Emitter<'_> {
         if matches!(elem, Elem::Genus(_)) {
             return Err(unsupported("optional query on a list of genus"));
         }
-        if elem == Elem::OptionalInt {
+        if elem == Elem::OptionalInt
+            && !(op == MirCollectionOp::Index
+                && entry.return_kind == IntrinsicReturnKind::OptionInner)
+        {
             return Err(unsupported("list method outside the subset"));
         }
         // Only the optional reads (an end, an indexed element, a removed
@@ -1028,8 +1031,12 @@ impl Emitter<'_> {
             && entry.return_kind == IntrinsicReturnKind::OptionInner);
         let inner = optional_read
             .then(|| {
-                Inner::from_ty(elem.ty())
-                    .ok_or_else(|| unsupported("list element without an optional form"))
+                if elem == Elem::OptionalInt {
+                    Ok(Inner::Int)
+                } else {
+                    Inner::from_ty(elem.ty())
+                        .ok_or_else(|| unsupported("list element without an optional form"))
+                }
             })
             .transpose()?;
         // An element argument or an index argument, evaluated after the list.
@@ -1294,12 +1301,18 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         self.temps += 1;
         let c_type = self.elem_c_type(elem)?;
-        let text = match inner.scalar_struct() {
-            Some(name) => format!(
-                "(__extension__ ({{ {c_type} {slot} = 0; bool {slot}h = {call}; (({name}){{{slot}h, {slot}}}); }}))"
-            ),
-            None => {
-                format!("(__extension__ ({{ {c_type} {slot} = NULL; (void){call}; {slot}; }}))")
+        let text = if elem == Elem::OptionalInt {
+            format!(
+                "(__extension__ ({{ faber_opt_i64 {slot} = {{0}}; bool {slot}h = {call}; {slot}h ? {slot} : ((faber_opt_i64){{0}}); }}))"
+            )
+        } else {
+            match inner.scalar_struct() {
+                Some(name) => format!(
+                    "(__extension__ ({{ {c_type} {slot} = 0; bool {slot}h = {call}; (({name}){{{slot}h, {slot}}}); }}))"
+                ),
+                None => {
+                    format!("(__extension__ ({{ {c_type} {slot} = NULL; (void){call}; {slot}; }}))")
+                }
             }
         };
         Ok(Operand::new(text, Value::Opt(inner)))

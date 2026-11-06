@@ -1953,7 +1953,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         let mut types = TypeTable::new();
         let target = types.intern(Type::Primitive(Primitive::Numerus));
         artifact.types = types.snapshot();
-        let conversio = HirExpression {
+        let conversion_expr = HirExpression {
             id: HirId(1),
             kind: HirExpressionKind::Conversio {
                 source: Box::new(lit(2, 0)),
@@ -1969,7 +1969,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         stub_function(&mut artifact).body = Some(HirBlock::simple(
             vec![HirStatement {
                 id: HirId(3),
-                kind: HirStatementKind::Expr(conversio),
+                kind: HirStatementKind::Expr(conversion_expr),
                 span: Span::default(),
             }],
             None,

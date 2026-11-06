@@ -9,19 +9,6 @@ syntax = "tensor > tensor | tensor ≤ scalar | mask and mask | not mask | mask 
 related = ["tensor", "vel", "✓ ✗"]
 locale = "en"
 
-+++ text stdout
-[false, false, true, true]
-[true, true, false, false]
-[false, true, false, false]
-[true, true, true, true]
-[false, false, true, true]
-[true, false, false, true]
-[false, true, false, false]
-[4.0, 3.0, 3.0, 4.0]
-[0.0, 0.0, 1.0, 1.0]
-[1, 0, 3, 0]
-[1, 20, 3, 40]
-
 +++ faber
 # =============================================================================
 # tensor — Elementwise comparison, logic, select and vel.
@@ -104,3 +91,16 @@ main {
     let list<int> filled_out ← filled.flatten()
     print filled_out
 }
+
++++ text stdout
+[false, false, true, true]
+[true, true, false, false]
+[false, true, false, false]
+[true, true, true, true]
+[false, false, true, true]
+[true, false, false, true]
+[false, true, false, false]
+[4.0, 3.0, 3.0, 4.0]
+[0.0, 0.0, 1.0, 1.0]
+[1, 0, 3, 0]
+[1, 20, 3, 40]

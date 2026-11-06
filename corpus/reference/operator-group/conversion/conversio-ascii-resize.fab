@@ -9,11 +9,6 @@ syntax = "ascii<size N> ↦ ascii<size M>"
 related = ["↦", "ascii"]
 locale = "en"
 
-+++ text stdout
-ab
-abcd
-ab
-
 +++ faber
 # =============================================================================
 # ↦ — ascii<size N> ↔ ascii<size M> resize (grow / shrink / identity)
@@ -53,3 +48,8 @@ main {
     print shrunk
     print same
 }
+
++++ text stdout
+ab
+abcd
+ab

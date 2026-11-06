@@ -9,17 +9,6 @@ syntax = "<string> ≺ <string> | <string> ≻ <string> | <string> ≤ <string> 
 related = ["≡", "≤", "≥"]
 locale = "en"
 
-+++ text stdout
-true
-true
-true
-false
-true
-true
-true
-false
-true
-
 +++ faber
 test "whole-string order is code-point order" {
     assert "abc" ≺ "abd"
@@ -52,3 +41,14 @@ main {
     print "😀" ≺ "～"
     print "é" ≻ "z"
 }
+
++++ text stdout
+true
+true
+true
+false
+true
+true
+true
+false
+true

@@ -9,11 +9,6 @@ syntax = "fn fill(int n) → list<H> { hs[1] ← build(n) }"
 related = ["genus", "lista", "functio"]
 locale = "en"
 
-+++ text stdout
-23
-3
-1
-
 +++ faber
 # A record returned by a callee is appended to a list and index-stored into it, then read
 # back. The callee's frame is gone by the time of the read, so the list must own the
@@ -47,3 +42,8 @@ main {
     print first[1].values.length()
     print second[1].values.length()
 }
+
++++ text stdout
+23
+3
+1

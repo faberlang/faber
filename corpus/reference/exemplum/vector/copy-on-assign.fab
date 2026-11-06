@@ -9,10 +9,6 @@ syntax = "mut vf32[3] b ← a"
 related = ["vector", "vector-index"]
 locale = "en"
 
-+++ text stdout
-1.0
-9.0
-
 +++ faber
 # =============================================================================
 # vector — a vector is a silent value, so `b ← a` copies
@@ -45,3 +41,7 @@ main {
     print a[0]
     print b[0]
 }
+
++++ text stdout
+1.0
+9.0

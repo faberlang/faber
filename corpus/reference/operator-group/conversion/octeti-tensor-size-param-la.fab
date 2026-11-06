@@ -9,12 +9,6 @@ syntax = "lista<b8> ↦ tensor<E, [N]> via Be|Le"
 related = ["↦", "list<b8>", "tensor", "magnitudo"]
 locale = "la"
 
-+++ text stdout
-1.0
-3.0
-[3]
-caught
-
 +++ faber
 # =============================================================================
 # ↦ — lista<b8> as a tensor whose extent is a magnitudo parameter witnessed by the
@@ -81,3 +75,9 @@ incipit {
         nota "caught"
     }
 }
+
++++ text stdout
+1.0
+3.0
+[3]
+caught

@@ -11,18 +11,6 @@ aliases = ["iterate"]
 related = ["ex", "de", "ab"]
 locale = "en"
 
-+++ text stdout
-Sync cursor iteration:
-  numerus: 0
-  numerus: 1
-  numerus: 2
-Sync collected:
-[0, 2, 4, 6, 8]
-Async cursor iteration:
-  async numerus: 0
-  async numerus: 1
-  async numerus: 2
-
 +++ faber
 # =============================================================================
 # itera — Starts a for-each iteration statement.
@@ -88,3 +76,15 @@ async_main {
         print "  async numerus: §"(n)
     }
 }
+
++++ text stdout
+Sync cursor iteration:
+  numerus: 0
+  numerus: 1
+  numerus: 2
+Sync collected:
+[0, 2, 4, 6, 8]
+Async cursor iteration:
+  async numerus: 0
+  async numerus: 1
+  async numerus: 2

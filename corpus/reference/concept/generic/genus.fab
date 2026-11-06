@@ -9,9 +9,6 @@ syntax = "discretio <name><T> { … } | implendum <name><T> { … }"
 related = ["generic", "discretio", "implendum"]
 locale = "en"
 
-+++ text stdout
-generic genus and implendum parata
-
 +++ faber
 # =============================================================================
 # generic — Generic discretio and implendum declarations
@@ -67,3 +64,6 @@ fn describe(Resultatus<int> r) → string {
 main {
     print "generic genus and implendum parata"
 }
+
++++ text stdout
+generic genus and implendum parata

@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 main {
     let regex literal ← regex /(?i)\d+/

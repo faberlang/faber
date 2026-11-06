@@ -9,14 +9,6 @@ syntax = "<name>(<args>) | <expr>.<method>(<args>) | <name>(sparge <lista>)"
 related = ["functio", "sparge", "genus"]
 locale = "en"
 
-+++ text stdout
-Salve!
-30
-30
-10
-20
-10
-
 +++ faber
 # =============================================================================
 # vocatio — Function, method, chained, and sparge spread call expressions.
@@ -108,3 +100,11 @@ main {
     # 10
     print sparse
 }
+
++++ text stdout
+Salve!
+30
+30
+10
+20
+10

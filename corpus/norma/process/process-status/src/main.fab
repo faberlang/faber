@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-process-status-ok
-
 +++ faber
 # Capture preserves stdout, stderr and nonzero status as route data. The Go
 # route tests assert those bytes and status, including EOF after child exit.
@@ -13,3 +10,6 @@ main {
     let void _ ← call 'processus:captura' (["sh", "-c", "printf out; echo err-bytes 1>&2"]) ↦ void
     print "process-status-ok"
 }
+
++++ text stdout
+process-status-ok

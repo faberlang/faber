@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-http-client-verbs-ok
-
 +++ faber
 
 # http-client-verbs: the synchronous client verbs. A verb blocks until the
@@ -106,3 +103,6 @@ main {
     let void closed ↤ call 'http:stop' (handle)
     print "http-client-verbs-ok"
 }
+
++++ text stdout
+http-client-verbs-ok

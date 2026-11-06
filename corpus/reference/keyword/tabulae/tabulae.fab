@@ -10,17 +10,6 @@ aliases = ["ledger"]
 related = ["tabula", "lista", "itera"]
 locale = "en"
 
-+++ text stdout
-z=3
-a=2
-2
-true
-a
-z
-true
-false
-{"a": 2, "z": 9}
-
 +++ faber
 # =============================================================================
 # tabulae — Insertion-ordered key/value map type.
@@ -68,3 +57,14 @@ main {
     print l ≡ swapped
     print l
 }
+
++++ text stdout
+z=3
+a=2
+2
+true
+a
+z
+true
+false
+{"a": 2, "z": 9}

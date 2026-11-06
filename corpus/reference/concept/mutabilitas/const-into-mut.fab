@@ -8,9 +8,6 @@ syntax = "fn poke(mut list<int> xs)"
 related = ["in", "lista"]
 locale = "en"
 
-+++ text stdout
-4
-
 +++ faber
 # =============================================================================
 # mutabilitas — mut into mut param (D-1; a let binding is not a writable place)
@@ -25,3 +22,6 @@ main {
     poke(mut a)
     print a.length()
 }
+
++++ text stdout
+4

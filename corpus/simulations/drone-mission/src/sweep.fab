@@ -123,7 +123,7 @@ fn aircraft_name(int a) → string {
 # Only the pass flags are read back here.
 fn probe(list<int> ac, list<float> pay, list<float> dist, tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> ocv_soc, tensor<f32, [8]> ocv_volts, tensor<f32, [8]> env) → list<int> {
     let int n ← ac.length()
-    const size N ← n
+    let size N ← n
     mut tensor<f32, [size N]> t_pay ← tf32[size N] {}
     mut tensor<f32, [size N]> t_dist ← tf32[size N] {}
     mut tensor<i32, [size N]> t_ac ← ti32[size N] {}
@@ -282,7 +282,7 @@ main args args {
 
         # The grid: for each aircraft, the payload grid at each distance, then the
         # range grid at each payload (the order of sweep_torch.grid_scenarios).
-        const size N ← 972
+        let size N ← 972
         mut tensor<f32, [size N]> pay ← tf32[size N] {}
         mut tensor<f32, [size N]> dist ← tf32[size N] {}
         mut tensor<i32, [size N]> acx ← ti32[size N] {}

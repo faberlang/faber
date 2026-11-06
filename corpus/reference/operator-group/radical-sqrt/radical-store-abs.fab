@@ -8,10 +8,6 @@ syntax = "let f32 y ← (-2.0).abs()"
 related = ["radical-store", "radical-scalar"]
 locale = "en"
 
-+++ text stdout
-2.0
-2.0
-
 +++ faber
 # =============================================================================
 # `abs` on a negated float literal, stored into an f32 binding.
@@ -35,3 +31,7 @@ main {
     print magnitude
     print chain
 }
+
++++ text stdout
+2.0
+2.0

@@ -9,7 +9,6 @@ syntax = "functio <name>((string, int) → tensor<f32, [1]> ⇥ LookupError, str
 related = ["functio", "⇥", "iace", "redde"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # functio — Failable function-value callback: (string, int) → Tensor ⇥ LookupError
@@ -69,3 +68,5 @@ main {
         warn "threw"
     }
 }
+
++++ text stdout

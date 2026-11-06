@@ -23,6 +23,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: Some("fragment".to_owned()),
             reason: None,
             expect: None,

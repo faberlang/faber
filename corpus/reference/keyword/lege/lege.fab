@@ -10,13 +10,6 @@ syntax = "lege [lineam]"
 related = ["lineam", "scribe"]
 locale = "en"
 
-+++ text stdin
-salve
-
-+++ text stdout
-(?i)\d+
-salve
-
 +++ faber
 # =============================================================================
 # lege — Reads input from the active input stream.
@@ -56,3 +49,10 @@ main {
     let string ∪ none input ← read
     print input
 }
+
++++ text stdin
+salve
+
++++ text stdout
+(?i)\d+
+salve

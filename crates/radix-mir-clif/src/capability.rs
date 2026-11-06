@@ -126,6 +126,10 @@ pub struct ClifCapability<'a> {
     signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
     /// Source identities implemented by any function in the program, even outside the filter.
     function_sources: FxHashSet<DefId>,
+    /// Functions whose signature has an omittable (`optional`) parameter. Lowering infers which
+    /// of their parameters receive none from direct calls only, so taking one as a function
+    /// value is refused.
+    omittable: FxHashSet<MirFunctionId>,
     /// `Some` filters functions to the static reachable set; `None` inspects all functions.
     /// This filter does not restrict program-wide source and conversation-type collection.
     reachable: Option<FxHashSet<MirFunctionId>>,
@@ -284,6 +288,7 @@ impl<'a> ClifCapability<'a> {
             types,
             signatures,
             function_sources: FxHashSet::default(),
+            omittable: FxHashSet::default(),
             reachable: None,
             device,
             interner,
@@ -313,6 +318,17 @@ impl<'a> ClifCapability<'a> {
             .functions
             .iter()
             .filter_map(|function| function.source)
+            .collect();
+        self.omittable = program
+            .functions
+            .iter()
+            .filter(|function| {
+                function
+                    .source
+                    .and_then(|source| self.signatures.get(&source))
+                    .is_some_and(|signature| signature.params.iter().any(|param| param.optional))
+            })
+            .map(|function| function.id)
             .collect();
         self.sermo_handles = sermo_handle_types(program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
@@ -754,7 +770,27 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion) if self.sermo_materialization(conversion)
         );
-        renders_text || sermo_materialization || numeric || sequence || type_check || set_to_list
+        // EDGE: `let T x ↤ narrowed` after a `not is none` test converts a struct onto its own
+        // type; the record handle passes through unchanged, exactly as a plain copy does.
+        let struct_identity = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && self.resolve_alias(conversion.source_ty.semantic_id())
+                        == self.resolve_alias(conversion.target_ty.semantic_id())
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
+        renders_text
+            || sermo_materialization
+            || numeric
+            || sequence
+            || type_check
+            || set_to_list
+            || struct_identity
     }
 
     /// Admit the implemented boxing/unboxing routes for open data, not every type coercion.
@@ -1077,16 +1113,10 @@ impl MirVisitor for ClifCapability<'_> {
             }
             return;
         }
-        // An `optional` parameter is lowered as a plain one whose omitted
-        // calls either inline a default (coalesce) or pass none under the
-        // parameter's own type (bare `optional`); the callee's none-tolerant
-        // reads have no native lowering, so the function declines by name.
-        if let Some(source) = function.source
-            && let Some(signature) = self.signatures.get(&source)
-            && signature.params.iter().any(|param| param.optional)
-        {
-            self.record(Gap::Subset("optional parameter omission".to_owned()));
-        }
+        // An `optional` parameter's omitted calls either inline a default (coalesce), so the
+        // slot only receives values, or pass none under the parameter's own type (bare
+        // `optional`). Lowering holds a parameter some direct call passes none-like as an
+        // optional box; only a function-value use (below) stays refused.
         if function.is_generator && function.error_ty.is_some() {
             self.record(Gap::Subset("failable generator function".to_owned()));
         }
@@ -1171,6 +1201,11 @@ impl MirVisitor for ClifCapability<'_> {
             && let Some(gap) = Self::constant_gap(constant)
         {
             self.record(gap);
+        }
+        if let MirOperand::Constant(MirConstant::Function(id)) = operand
+            && self.omittable.contains(id)
+        {
+            self.record(Gap::Subset("optional parameter omission".to_owned()));
         }
         radix_mir::visit::walk_operand(self, operand);
     }

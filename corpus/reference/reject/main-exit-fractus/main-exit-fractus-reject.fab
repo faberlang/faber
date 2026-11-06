@@ -1,0 +1,18 @@
++++ toml
+term = "main exit"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "expression", "literal"]
+category = "package"
+canonical = false
+summary = "The main exit expression must have an integer type."
+syntax = "main exit 3.5 { } — rejected"
+related = ["main", "exit"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["SEM010:main_exit_requires_integer"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main exit 3.5 { }

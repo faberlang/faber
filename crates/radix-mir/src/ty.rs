@@ -280,9 +280,9 @@ pub fn tuple_index_projection(
         }
     };
 
-    let idx = match index {
-        MirOperand::Constant(MirConstant::Int(n)) => usize::try_from(*n).ok(),
-        MirOperand::Constant(MirConstant::UInt(n)) => usize::try_from(*n).ok(),
+    let (idx, value) = match index {
+        MirOperand::Constant(MirConstant::Int(n)) => (usize::try_from(*n).ok(), n.to_string()),
+        MirOperand::Constant(MirConstant::UInt(n)) => (usize::try_from(*n).ok(), n.to_string()),
         _ => {
             return Err(MirTypeError {
                 message: "tuple subscript requires compile-time constant index".to_owned(),
@@ -291,11 +291,6 @@ pub fn tuple_index_projection(
         }
     };
     let Some(idx) = idx.filter(|idx| *idx < elements.len()) else {
-        let value = match index {
-            MirOperand::Constant(MirConstant::Int(n)) => n.to_string(),
-            MirOperand::Constant(MirConstant::UInt(n)) => n.to_string(),
-            _ => unreachable!("nonconstant tuple index returned above"),
-        };
         return Err(MirTypeError {
             message: format!(
                 "tuple index {value} out of bounds for arity {}",

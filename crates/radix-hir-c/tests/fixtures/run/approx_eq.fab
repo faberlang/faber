@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # `≈` / `≉` is the exact integer tolerance rule `10^9 · |a − b| ≤ max(|a|, |b|)`
 # (and `1e-9 · max` between floats); `≅` / `≇` is exact value equality across
@@ -7,9 +8,11 @@ locale = "en"
 fn near64(i64 a, i64 b) → bool {
     return a ≈ b
 }
+
 fn far32(i32 a, i32 b) → bool {
     return a ≉ b
 }
+
 main {
     print near64(5, -5)
     print near64(0, 0)

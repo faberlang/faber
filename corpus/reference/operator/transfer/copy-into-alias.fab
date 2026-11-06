@@ -9,10 +9,6 @@ syntax = "<tensor storage> ⇇ <tensor>"
 related = ["tensor", "⇇"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0]
-[1.0, 2.0, 3.0, 4.0]
-
 +++ faber
 # =============================================================================
 # ⇇ — copy-into preserves storage identity (EBNF row [158] transfer).
@@ -40,3 +36,7 @@ main {
     print alias.flatten()
     print target.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]
+[1.0, 2.0, 3.0, 4.0]

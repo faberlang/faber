@@ -9,23 +9,6 @@ syntax = "a ≡ b | a ≢ b | a ≅ b | reduce via all from mask"
 related = ["tensor", "reducta", "bivalens"]
 locale = "en"
 
-+++ text stdout
-true
-false
-true
-false
-[true, true, true, false]
-[false, false, false, true]
-false
-true
-3
-[NaN, 1.0, 1.0, 1.0]
-false
-true
-false
-true
-true
-
 +++ faber
 # =============================================================================
 # tensor — Whole-value equality
@@ -87,3 +70,20 @@ main {
     print short ≢ long
     print short ≡ short
 }
+
++++ text stdout
+true
+false
+true
+false
+[true, true, true, false]
+[false, false, false, true]
+false
+true
+3
+[NaN, 1.0, 1.0, 1.0]
+false
+true
+false
+true
+true

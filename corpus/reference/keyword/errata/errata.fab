@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # errata — Marks a function parameter or binding as carrying an error value.
@@ -44,3 +43,5 @@ check_only = true
 fn parse(string raw) errors string → int {
     return 0
 }
+
++++ text stdout

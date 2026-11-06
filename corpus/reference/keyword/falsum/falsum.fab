@@ -10,9 +10,6 @@ syntax = "falsum [<expression>]"
 related = ["verum", "nihil"]
 locale = "en"
 
-+++ text stdout
-false
-
 +++ faber
 test "falsum is the false literal" {
     let bool inactive ← false
@@ -51,3 +48,6 @@ main {
     let bool inactive ← false
     print inactive
 }
+
++++ text stdout
+false

@@ -9,10 +9,6 @@ syntax = "gate and (((top + 1.0) ↦ d64) ≻ top)"
 related = ["d64", "↦", "⇥", "and"]
 locale = "en"
 
-+++ text stdout
-false
-caught
-
 +++ faber
 # The first call skips the conversion. The second evaluates it and must enter
 # the handler, not panic past it. Go cannot hoist the conditional conversion
@@ -34,3 +30,7 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+false
+caught

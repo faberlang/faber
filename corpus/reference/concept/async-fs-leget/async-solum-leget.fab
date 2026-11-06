@@ -9,7 +9,6 @@ syntax = "fs.read_file_async<textus>(via)"
 related = ["ad", "fs", "futura", "sermo"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # async solum leget — async solum.read_file_async<T> uses the same solum:lege route as
@@ -44,3 +43,5 @@ async_main {
     await_const string body ← charta.read_file_async<string>(textPath)
     assert body ≡ "async fs\n"
 }
+
++++ text stdout

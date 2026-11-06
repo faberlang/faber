@@ -43,6 +43,7 @@ fn test_seams() -> EmissionSeams {
 fn never_exercised_python_emission(
     _package: &AnalyzedProgram,
     _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageModuleEmission {
     PackageModuleEmission {
         compile_result: radix_module::CompileResult {
@@ -62,6 +63,7 @@ fn never_exercised_python_emission(
 fn python_emission_with_one_sibling(
     _package: &AnalyzedProgram,
     _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageModuleEmission {
     PackageModuleEmission {
         compile_result: radix_module::CompileResult {
@@ -107,7 +109,11 @@ main { print 7 }
 }
 
 #[cfg(feature = "hir-go")]
-fn never_exercised_go_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+fn never_exercised_go_emission(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult {
     unreachable!("go emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
@@ -115,6 +121,7 @@ fn never_exercised_go_emission(_package: &AnalyzedProgram, _input: &Path) -> Pac
 fn never_exercised_ts_emission(
     _package: &AnalyzedProgram,
     _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> radix_module::CompileResult {
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
@@ -127,7 +134,11 @@ fn never_exercised_ts_emission(
 #[cfg(any(feature = "hir-go", feature = "hir-ts"))]
 fn dispatch_probe_seams() -> EmissionSeams {
     #[cfg(feature = "hir-go")]
-    fn stub_go_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+    fn stub_go_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> PackageCompileResult {
         PackageCompileResult {
             compile_result: radix_module::CompileResult {
                 output: Some(Output::Go(radix_module::GoOutput {
@@ -141,7 +152,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
     }
 
     #[cfg(feature = "hir-ts")]
-    fn stub_ts_emission(_package: &AnalyzedProgram, _input: &Path) -> radix_module::CompileResult {
+    fn stub_ts_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> radix_module::CompileResult {
         radix_module::CompileResult {
             output: Some(radix_module::Output::TypeScript(
                 radix_module::TypeScriptOutput {
@@ -153,7 +168,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
     }
 
     #[cfg(feature = "hir-python")]
-    fn stub_python_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageModuleEmission {
+    fn stub_python_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> PackageModuleEmission {
         PackageModuleEmission {
             compile_result: radix_module::CompileResult {
                 output: Some(radix_module::Output::Python(radix_module::PythonOutput {
@@ -180,7 +199,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
 /// per unit, the raw shape `radix-module` emits before product assembly wraps
 /// (or drops) the sibling files.
 #[cfg(feature = "hir-go")]
-fn go_package_test_emission(package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+fn go_package_test_emission(
+    package: &AnalyzedProgram,
+    _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult {
     let latin = radix_module::locale::latin_locale_pack();
     let surface = radix_module::locale::KeywordSurface::new(&latin);
     let mut entry_code = None;

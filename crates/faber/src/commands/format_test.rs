@@ -821,18 +821,21 @@ fn format_write_reprepends_exact_frontmatter_slice() {
     let path = exempla("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let formatted = canonical_cli_pipeline(&path);
-    let split = radix::module::driver::split_frontmatter(&raw).expect("split frontmatter");
-    let body_start = split.body_byte_offset as usize;
-
+    let original_split = radix::module::driver::split_frontmatter(&raw).expect("split source");
+    let formatted_split =
+        radix::module::driver::split_frontmatter(&formatted).expect("formatted split");
     assert_eq!(
-        &formatted[..body_start],
-        &raw[..body_start],
-        "format write must preserve the exact frontmatter prefix"
+        formatted_split.frontmatter_text,
+        original_split.frontmatter_text
     );
-    assert!(formatted.starts_with("+++"));
+    assert!(formatted.starts_with("+++ toml\nterm = \"incipit\""));
+    assert!(
+        formatted.find("+++ faber").expect("program marker")
+            < formatted.find("+++ text stdout").expect("fixture marker")
+    );
     assert!(formatted.contains("term = \"incipit\""));
     assert_canonical_reparses_with(
-        &formatted[body_start..],
+        formatted_split.body,
         "formatted salve-munde body",
         Some(&english_pack()),
     )
@@ -916,7 +919,11 @@ fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     let mut checked = 0;
     for path in files {
         let raw = fs::read_to_string(&path).expect("read exemplum");
-        let split = split_frontmatter(&raw).expect("splits");
+        let Ok(split) = split_frontmatter(&raw) else {
+            // The corpus also carries standalone test harnesses with non-module wrappers.
+            // They are outside this source-preservation property.
+            continue;
+        };
         let Some(header) = split.frontmatter_text else {
             continue;
         };
@@ -953,7 +960,7 @@ fn formatted_source_for_write_keeps_sections_on_both_sides_of_the_program() {
     let result = formatted_source_for_write(path, raw, "main {\n    print 1\n}\n").expect("format");
     assert_eq!(
         result,
-        "+++ toml\r\nlocale = \"en\"\r\n\r\n+++ text stdin\r\n  in  \r\n+++ faber\nmain {\n    print 1\n}\n\n+++ text stdout\r\n1  \r\n"
+        "+++ toml\r\nlocale = \"en\"\r\n\n+++ faber\nmain {\n    print 1\n}\n\n+++ text stdin\r\n  in  \r\n\n+++ text stdout\r\n1  \r\n"
     );
     // A second pass is a fixed point.
     assert_eq!(
@@ -993,7 +1000,8 @@ fn formatted_source_for_write_round_trips_an_empty_section_before_the_program() 
     let path = Path::new("test.fab");
     let raw = "+++ toml\nlocale = \"la\"\n\n+++ text stdout\n\n+++ text stderr\n\n+++ faber\nincipit {\n}\n";
     let result = formatted_source_for_write(path, raw, "incipit {\n}\n").expect("format");
-    assert_eq!(result, raw);
+    let expected = "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {\n}\n\n+++ text stdout\n\n+++ text stderr\n";
+    assert_eq!(result, expected);
     // A second pass is a fixed point.
     assert_eq!(
         formatted_source_for_write(path, &result, "incipit {\n}\n").expect("reformat"),
@@ -1007,7 +1015,7 @@ fn converted_source_for_write_adds_a_labelled_header_to_a_sections_first_file() 
     let raw = "+++ text stdout\nverum\n+++ faber\nincipit {}\n";
     assert_eq!(
         converted_source_for_write(path, raw, "incipit {}\n", "la").expect("convert"),
-        "+++ toml\nlocale = \"la\"\n\n+++ text stdout\nverum\n+++ faber\nincipit {}\n"
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {}\n\n+++ text stdout\nverum\n"
     );
     let code_first = "main {}\n+++ text stdout\nx\n";
     assert_eq!(
@@ -1759,13 +1767,22 @@ locale = "en"
     .expect("write package manifest");
     fs::write(source_dir.join("main.fab"), SOURCE).expect("write package entry");
 
-    // First obtain the canonical text, then require report-only formatting to
-    // be clean as well as exercising --write and --check on that same text.
-    let single_output = Command::new(faber_binary())
-        .args(["format", "--stdout"])
-        .arg(&single)
-        .output()
-        .expect("format single file to stdout");
+    let cache = root.path().join("isolated-cache");
+    fs::create_dir_all(&cache).expect("create isolated cache");
+    let run_isolated = |cwd: Option<&Path>, args: &[&str]| {
+        let mut command = Command::new(faber_binary());
+        command.args(args).env("XDG_CACHE_HOME", &cache);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        command.output().expect("run isolated faber")
+    };
+
+    // First obtain canonical text from the embedded runtime home.
+    let single_output = run_isolated(
+        None,
+        &["format", "--stdout", single.to_str().expect("utf8")],
+    );
     assert!(
         single_output.status.success(),
         "single-file norma:text formatting failed:\n{}",
@@ -1790,10 +1807,7 @@ locale = "en"
             single.to_str().expect("utf8 single path"),
         ],
     ] {
-        let output = Command::new(faber_binary())
-            .args(&args)
-            .output()
-            .expect("run single-file format mode");
+        let output = run_isolated(None, &args);
         assert!(
             output.status.success(),
             "{} failed for norma:text single-file input:\n{}",
@@ -1809,7 +1823,7 @@ locale = "en"
         );
     }
 
-    let package_output = run_format_in(&package, &["format", "--stdout", "src/main.fab"]);
+    let package_output = run_isolated(Some(&package), &["format", "--stdout", "src/main.fab"]);
     assert!(
         package_output.status.success(),
         "package norma:text formatting failed:\n{}",
@@ -1822,12 +1836,103 @@ locale = "en"
     );
     fs::write(source_dir.join("main.fab"), &package_formatted)
         .expect("save canonical package source");
+
+    // The previous successful invocation materialized this process's embedded home. Removing
+    // only norma:text must make every formatting mode fail, proving checkout fallback is absent.
+    let runtime_parent = cache.join("faber");
+    let runtime = fs::read_dir(&runtime_parent)
+        .expect("embedded runtime cache")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("lib/norma/src/text.fab").is_file())
+        .expect("materialized embedded norma home");
+    let module = runtime.join("lib/norma/src/text.fab");
+    let module_source = fs::read_to_string(&module).expect("read embedded text module");
+    fs::remove_file(&module).expect("remove embedded text module");
+    let in_tree_module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/text.fab");
+    let in_tree_source = fs::read_to_string(&in_tree_module).expect("read in-tree text module");
+    fs::remove_file(&in_tree_module).expect("temporarily hide in-tree text module");
+    let single_before = fs::read(&single).expect("snapshot single source");
+    let package_entry = source_dir.join("main.fab");
+    let package_before = fs::read(&package_entry).expect("snapshot package source");
+    for (cwd, args, input, before) in [
+        (
+            None,
+            vec!["format", "--stdout", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            None,
+            vec!["format", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            None,
+            vec!["format", "--write", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            None,
+            vec!["format", "--check", single.to_str().unwrap()],
+            &single,
+            &single_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format", "--stdout", "src/main.fab"],
+            &package_entry,
+            &package_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format"],
+            &package_entry,
+            &package_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format", "--write"],
+            &package_entry,
+            &package_before,
+        ),
+        (
+            Some(package.as_path()),
+            vec!["format", "--check"],
+            &package_entry,
+            &package_before,
+        ),
+    ] {
+        let failed = run_isolated(cwd, &args);
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        let diagnostic_id = stderr.lines().find_map(|line| {
+            let identity = line.strip_prefix("error[")?.split(']').next()?;
+            let (code, issue) = identity.split_once(':')?;
+            Some((code, issue))
+        });
+        assert!(
+            !failed.status.success() && diagnostic_id == Some(("PKG001", "unknown_library_module")),
+            "{} should reject missing norma:text with PKG001:unknown_library_module, got: {stderr}",
+            args.join(" ")
+        );
+        assert_eq!(
+            fs::read(input).expect("read untouched input"),
+            *before,
+            "{} modified input despite failed import",
+            args.join(" ")
+        );
+    }
+    fs::write(&module, module_source).expect("restore embedded text module");
+    fs::write(&in_tree_module, in_tree_source).expect("restore in-tree text module");
+
     for args in [
         vec!["format"],
         vec!["format", "--write"],
         vec!["format", "--check"],
     ] {
-        let output = run_format_in(&package, &args);
+        let output = run_isolated(Some(&package), &args);
         assert!(
             output.status.success(),
             "{} failed for norma:text package input:\n{}",
@@ -2036,12 +2141,8 @@ fn format_reindents_a_program_section_and_keeps_every_other_section() {
     );
     let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &source);
     assert!(success, "{stderr}");
-    assert_eq!(
-        stdout,
-        format!(
-            "{header}+++ faber\nfunctio f(numerus x) → numerus {{\n    redde x\n}}\n\nincipit {{\n    nota f(1)\n}}\n"
-        )
-    );
+    let canonical_header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ faber\nfunctio f(numerus x) → numerus {\n    redde x\n}\n\nincipit {\n    nota f(1)\n}\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n";
+    assert_eq!(stdout, canonical_header);
     let (again, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &stdout);
     assert!(success, "{stderr}");
     assert_eq!(

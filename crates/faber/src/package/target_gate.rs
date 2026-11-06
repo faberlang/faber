@@ -20,6 +20,14 @@ use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use std::fmt::Write as _;
 
+/// Resolve a canonical CLI spelling through the compiler's target registry.
+///
+/// The returned identity is not proof of compiled-in availability; product admission remains
+/// the caller's responsibility. No private backend variants or feature names are repeated here.
+pub(crate) fn target_for_cli_spelling(name: &str) -> Option<Target> {
+    Target::from_spelling(name)
+}
+
 /// Diagnostic issue name for an unavailable product target, carried under code `PKG001`.
 ///
 /// This stable structured argument is independent of the target-specific message and help.

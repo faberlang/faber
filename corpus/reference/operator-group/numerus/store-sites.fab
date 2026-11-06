@@ -9,16 +9,6 @@ syntax = "saturating<u8> | wrapping<u8>"
 related = ["numerus", "saturating", "wrapping"]
 locale = "en"
 
-+++ text stdout
-260
-255
-4
-255
-5
-Gauge { level = 255, tag = 4 }
-[255, 0]
-255
-
 +++ faber
 # =============================================================================
 # numerus — saturating and wrapping policies apply once at each store site.
@@ -64,3 +54,13 @@ main {
     print levels
     print levels.sum()
 }
+
++++ text stdout
+260
+255
+4
+255
+5
+Gauge { level = 255, tag = 4 }
+[255, 0]
+255

@@ -6,12 +6,6 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
 canonical = false
 
-+++ text stdout
-[10.0, 26.0, 42.0, 58.0, 74.0, 90.0]
-[10.0, 26.0, 42.0, 58.0, 74.0, 90.0]
-[15.0, 18.0, 21.0, 24.0, 51.0, 54.0, 57.0, 60.0]
-[15.0, 18.0, 21.0, 24.0, 51.0, 54.0, 57.0, 60.0]
-
 +++ faber
 # =============================================================================
 # t.sum(axis n) at rank 3 — the sugar and its explicit reduction, side by side
@@ -62,3 +56,9 @@ main {
     print middle_sugar(cube)
     print middle_explicit(cube)
 }
+
++++ text stdout
+[10.0, 26.0, 42.0, 58.0, 74.0, 90.0]
+[10.0, 26.0, 42.0, 58.0, 74.0, 90.0]
+[15.0, 18.0, 21.0, 24.0, 51.0, 54.0, 57.0, 60.0]
+[15.0, 18.0, 21.0, 24.0, 51.0, 54.0, 57.0, 60.0]

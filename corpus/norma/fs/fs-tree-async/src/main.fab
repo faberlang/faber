@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-fs-tree-async-ok
-
 +++ faber
 # fs leaf async tree routes: the async twin of every fs-tree route.
 import from "norma:fs" fs
@@ -48,3 +45,6 @@ async_main {
     assert rootGone ≢ true
     print "fs-tree-async-ok"
 }
+
++++ text stdout
+fs-tree-async-ok

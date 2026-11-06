@@ -70,6 +70,8 @@ mod go_build;
 mod go_recipe;
 #[cfg(feature = "device-runtime")]
 mod host_factory;
+#[cfg(feature = "runner")]
+mod host_run;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 #[cfg(feature = "mir-llvm")]
@@ -175,6 +177,8 @@ pub use go_build::go_program::cmd_run_go;
 #[cfg(test)]
 /// Test access to Go layout, source materialization, and builds owned by `go_build`.
 pub(crate) use go_build::{GoBuildLayout, emit_go_module, invoke_go_build_default};
+#[cfg(feature = "runner")]
+pub use host_run::{run_c as cmd_run_c, run_python as cmd_run_python, run_swift as cmd_run_swift};
 #[cfg(feature = "mir-llvm")]
 /// LLVM host toolchain discovery, runtime archives, building, and execution owned by `llvm_host`.
 pub use llvm_host::{
@@ -186,6 +190,8 @@ pub use llvm_host::{
 pub(crate) use manifest::manifest_device_inputs;
 /// Manifest reader-locale selection owned by `manifest`.
 pub(crate) use manifest::manifest_locale;
+/// Emitted-host worker resolution owned by `manifest`.
+pub use manifest::resolve_emitted_host_threads;
 /// Product manifest validation owned by `manifest`.
 pub(crate) use manifest::validate_manifest;
 /// Manifest data and product policy owned by `manifest`; the build-target helper is aliased here.
@@ -562,8 +568,9 @@ pub fn is_manifest_backed_or_directory_package_input(input: &Path) -> bool {
 /// Used to choose graph-aware compilation when runnable output needs imported
 /// definitions linked rather than left external. Despite the name, this does
 /// not check for a manifest: callers decide whether the heuristic is appropriate.
-/// Only existing `.fab` files are read, using the default `en` reader pack after
-/// frontmatter peeling; file/package locale selection is not applied here.
+/// Only existing `.fab` files are read, using the source frontmatter locale when present and
+/// otherwise the default `en` reader pack. CLI locale overrides are supplied by callers that
+/// have one. This is a routing probe, not semantic validation; failures return false.
 ///
 /// Returns false on source-read, peeling, default-pack, or absent-parse-program
 /// failure. A recovered parse can still contain an import. This is not semantic
@@ -586,6 +593,13 @@ pub fn manifestless_file_is_test_only(path: &Path) -> bool {
 }
 
 pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
+    manifestless_file_declares_non_kernel_import_with_locale(path, None)
+}
+
+pub fn manifestless_file_declares_non_kernel_import_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
     }
@@ -596,12 +610,27 @@ pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
     let Ok(peeled) = radix::module::driver::peel_raw_source(&display_name, &raw_source) else {
         return false;
     };
-    // The no-locale default is `en`; a default pack that fails to load is a
-    // failed read, not a Latin fallback.
-    let Some(code_pack) = default_config_with_locale(Target::HirTypeScript)
+    let locale = radix::module::driver::split_frontmatter(&raw_source)
         .ok()
-        .and_then(|config| config.locale_pack)
-    else {
+        .and_then(|split| split.frontmatter_text)
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|table| {
+            table
+                .get("locale")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        });
+    let locale = locale.as_deref().or(cli_locale);
+    let code_pack = if let Some(locale) = locale {
+        load_locale_pack_for_input(path, Some(locale))
+            .ok()
+            .flatten()
+    } else {
+        default_config_with_locale(Target::HirTypeScript)
+            .ok()
+            .and_then(|config| config.locale_pack)
+    };
+    let Some(code_pack) = code_pack else {
         return false;
     };
     let lex = radix::module::lexer::lex_with_locale_pack(peeled.body, &code_pack);

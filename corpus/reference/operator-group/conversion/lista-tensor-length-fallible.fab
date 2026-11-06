@@ -9,16 +9,6 @@ syntax = "<lista> ↦ <tensor-type-with-literal-Figura> [⊥ <fallback>]"
 related = ["↦", "⇥", "⊥", "fac", "cape", "tensor", "Figura"]
 locale = "en"
 
-+++ text stdout
-10
--1
--1
-10
--2
-10
-36
-36
-
 +++ faber
 # =============================================================================
 # ↦ — A lista of the wrong length is a failed tensor conversion.
@@ -83,3 +73,13 @@ main {
     print coalescedConversion(short)
     print coalescedConversion(long)
 }
+
++++ text stdout
+10
+-1
+-1
+10
+-2
+10
+36
+36

@@ -64,14 +64,7 @@ pub(super) fn emit_diagnostic_summary(diagnostic: &radix::Diagnostic) -> String 
 /// refusal. Corpus failure reports put errors first so the actionable failure is not obscured by
 /// a warning, while retaining the original order within each severity group.
 pub(super) fn emit_diagnostic_summaries(diagnostics: &[radix::Diagnostic]) -> String {
-    diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.is_error())
-        .chain(
-            diagnostics
-                .iter()
-                .filter(|diagnostic| !diagnostic.is_error()),
-        )
+    super::diagnostics_error_first(diagnostics)
         .map(emit_diagnostic_summary)
         .collect::<Vec<_>>()
         .join(" | ")

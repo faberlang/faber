@@ -37,11 +37,13 @@ use crate::locale::{KeywordSurface, LocalePack, latin_locale_pack};
 use crate::program::compile::prepare_program_module_for_name;
 use crate::{Diagnostic, FaberOutput};
 use handroll::FxHashMap;
+use radix_diagnostics::DiagnosticPhase;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_function, walk_item};
 use radix_hir::{
     HirExpression, HirExpressionKind, HirItem, HirItemKind, HirOwnerRef, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
     HirTypeSlot,
 };
+use radix_lexer::{TokenKind, lex, lex_with_locale_pack};
 use radix_syntax::TypeFormLevel;
 use radix_types::{AppliedArg, BitsWidth, Primitive, Type, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,6 +137,32 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             return FaberReemitResult { output: None, diagnostics };
         }
     };
+
+    // Until the source re-emitter retains inline-comment ownership, fail closed
+    // rather than silently dropping comments which the parser now accepts.
+    if let Ok(peeled) = peel_raw_source(name, source) {
+        let lexed = match session.config.locale_pack.as_ref() {
+            Some(pack) => lex_with_locale_pack(peeled.body, pack),
+            None => lex(peeled.body),
+        };
+        if let Some((span, comment)) = lexed.tokens.iter().find_map(|token| match token.kind {
+            TokenKind::InlineLineComment(symbol) => Some((token.span, lexed.interner.resolve(symbol).to_owned())),
+            _ => None,
+        }) {
+            let span = radix_diagnostics::Span::new(
+                peeled.body_byte_offset.saturating_add(span.start),
+                peeled.body_byte_offset.saturating_add(span.end),
+            );
+            let diagnostic = Diagnostic::error(String::new())
+                .with_phase(DiagnosticPhase::Codegen)
+                .with_code("CODEGEN001")
+                .with_arg("issue", "inline_comment_not_preserved")
+                .with_arg("comment", comment)
+                .with_source_context(name, source, span);
+            analysis.diagnostics.push(diagnostic);
+            return FaberReemitResult { output: None, diagnostics: analysis.diagnostics };
+        }
+    }
 
     // Reconcile finalized HIR witnesses before the emitter indexes authored
     // forms. This keeps direct re-emission on the same artifact contract as

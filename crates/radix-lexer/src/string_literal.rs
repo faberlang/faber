@@ -1,4 +1,4 @@
-//! Escape validation and decoding for raw `textus` and backtick-template payloads.
+//! Escape validation and decoding for raw strings and backtick-template payloads.
 //!
 //! Inputs are UTF-8 contents without opening or closing delimiters; offsets returned by
 //! validation are bytes relative to that payload, not to the source file. No interner or
@@ -204,5 +204,5 @@ pub(crate) fn unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
 }
 
 #[cfg(test)]
-#[path = "textus_literal_test.rs"]
+#[path = "string_literal_test.rs"]
 mod tests;

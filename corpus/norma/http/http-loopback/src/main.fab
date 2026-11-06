@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-http-loopback-ok
-
 +++ faber
 # http-loopback: listener lifecycle plus live GET and POST exchanges over an
 # ephemeral loopback port, one thread. Each client exchange is split
@@ -85,3 +82,6 @@ main {
     let void stopped ↤ call 'http:stop' (handle)
     print "http-loopback-ok"
 }
+
++++ text stdout
+http-loopback-ok

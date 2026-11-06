@@ -6,13 +6,6 @@ category = "sort"
 grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
-+++ text stdout
-[10, 20, 20, 30]
-[30, 20, 20, 10]
-["alpha", "beta", "delta", "gamma"]
-["gamma", "delta", "beta", "alpha"]
-4
-
 +++ faber
 # `from` sorts a map's values; `ref` sorts a map's keys.
 incipit {
@@ -27,3 +20,10 @@ incipit {
     nota ordinata via descendens de m
     nota m.longitudo()
 }
+
++++ text stdout
+[10, 20, 20, 30]
+[30, 20, 20, 10]
+["alpha", "beta", "delta", "gamma"]
+["gamma", "delta", "beta", "alpha"]
+4

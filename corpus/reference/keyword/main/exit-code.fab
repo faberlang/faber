@@ -8,11 +8,6 @@ syntax = "main exit <int> { … }"
 related = ["main", "incipit", "exit"]
 locale = "en"
 
-+++ text stdout
-start
-2
-done
-
 +++ faber
 # =============================================================================
 # main — `main exit 3 { … }` runs its body and then ends the process with exit code 3, with no `@ cli`.
@@ -41,3 +36,8 @@ main exit 3 {
     print n
     print "done"
 }
+
++++ text stdout
+start
+2
+done

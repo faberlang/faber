@@ -8,18 +8,6 @@ syntax = "b8 | b16 | b32 | b64"
 related = ["b8", "b16", "bits-display", "bits-operations"]
 locale = "en"
 
-+++ text stdout
-0xa5
-0xf0
-0x00ff
-0x7e
-0x1234
-0x00ff
-[0x01, 0x02, 0xff]
-0xff
-0x00ff
-0xff00
-
 +++ faber
 # =============================================================================
 # b8 — Raw-bit values pass through parameters, returns, fields, lists and map values at their own width.
@@ -79,3 +67,15 @@ main {
     print table["low"]
     print table["high"]
 }
+
++++ text stdout
+0xa5
+0xf0
+0x00ff
+0x7e
+0x1234
+0x00ff
+[0x01, 0x02, 0xff]
+0xff
+0x00ff
+0xff00
