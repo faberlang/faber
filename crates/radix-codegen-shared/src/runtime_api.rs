@@ -810,13 +810,63 @@ pub const SPARSA_SPARSA: RuntimeItem = RuntimeItem {
     targets: &[Target::HirGo, Target::HirTypeScript],
     ..shaped_row(Namespace::Sparsa, "Sparsa", RuntimeKind::Type)
 };
-/// `matrix.Matrix`: TypeScript matrix carrier type.
+/// `matrix.Matrix`: Matrix carrier type shared by the Go and TypeScript entries.
 pub const MATRIX_MATRIX: RuntimeItem = RuntimeItem {
     ns: Namespace::Matrix,
     name: "Matrix",
     kind: RuntimeKind::Type,
-    targets: &[Target::HirTypeScript],
+    targets: EXACT_GO_TS,
 };
+/// `matrix.New`: Go zero-filled matrix constructor.
+pub const MATRIX_NEW: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "New",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.FromList`: Go row-major matrix constructor with a checked cell count.
+pub const MATRIX_FROM_LIST: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "FromList",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.Index`: Go row/column selector used by matrix bracket ranges.
+pub const MATRIX_INDEX: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "Index",
+    kind: RuntimeKind::Type,
+    targets: EXACT_GO,
+};
+/// `matrix.IndexValue`: Go scalar coordinate selector.
+pub const MATRIX_INDEX_VALUE: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "IndexValue",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.IndexRange`: Go axis-range selector.
+pub const MATRIX_INDEX_RANGE: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "IndexRange",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.Select`: Go checked matrix coordinate/range selection.
+pub const MATRIX_SELECT: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "Select",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.ElementCount`: Go checked row/column element-count helper.
+pub const MATRIX_ELEMENT_COUNT: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "ElementCount",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+
 /// `vector.normalize`: TypeScript vector normalization free-function entry, not a prototype method.
 pub const VECTOR_NORMALIZE: RuntimeItem = RuntimeItem {
     ns: Namespace::Vector,
@@ -1489,6 +1539,13 @@ pub const TABLE: &[RuntimeItem] = &[
     ATOMIC_ATOMIC,
     TENSOR_TENSOR,
     MATRIX_MATRIX,
+    MATRIX_NEW,
+    MATRIX_FROM_LIST,
+    MATRIX_INDEX,
+    MATRIX_INDEX_VALUE,
+    MATRIX_INDEX_RANGE,
+    MATRIX_SELECT,
+    MATRIX_ELEMENT_COUNT,
     VECTOR_NORMALIZE,
     VECTOR_NORM,
     TENSOR_ELEMENT_COUNT,
