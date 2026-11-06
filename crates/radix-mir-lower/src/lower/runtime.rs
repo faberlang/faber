@@ -41,9 +41,9 @@ mod conversion;
 mod linalg;
 mod numeric;
 mod scribe;
-mod text_methods;
 mod shape;
 mod tensor_conversion;
+mod text_methods;
 
 /// Whether a shape relation belongs to the return expression identified by `expression`.
 ///
