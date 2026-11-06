@@ -3,7 +3,7 @@
 //! docs/operator/convert-command.md.
 
 use super::super::format_test::{
-    HOOK_SOURCE, code_only, exempla, faber_binary, run_faber_capture, run_faber_format_stdout,
+    HOOK_SOURCE, code_only, example_path, faber_binary, run_faber_capture, run_faber_format_stdout,
     run_faber_format_stdout_with_args as run_faber_convert_stdout_with_args,
 };
 use std::fs;
@@ -204,13 +204,13 @@ main {
 }
 
 #[test]
-fn convert_intervallum_print_revalidates_stepped_value_in_latin() {
+fn convert_interval_print_revalidates_stepped_value_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/range/print.fab");
     assert!(converted.contains("intervallum<numerus, 3> stepped"));
 }
 
 #[test]
-fn convert_intervallum_stepped_value_revalidates_in_latin() {
+fn convert_interval_stepped_value_revalidates_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/intervallum/stepped-value.fab");
     assert!(converted.contains("intervallum<numerus, 2> evens"));
 }
@@ -245,7 +245,7 @@ fn convert_corpus_fixture_to_latin(relative: &str) -> String {
 
 #[test]
 fn convert_resolves_imports_in_corpus_fixture() {
-    let fixture = exempla("reference/keyword/importa/default-minimal.fab");
+    let fixture = example_path("reference/keyword/importa/default-minimal.fab");
     let mut child = Command::new(faber_binary())
         .args(["convert", "--to", "la", "--stdout"])
         .arg(&fixture)
@@ -347,7 +347,7 @@ fn convert_thai_localizes_surface() {
 
 #[test]
 fn convert_la_emits_latin_surface() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
 
     let locale_output = run_faber_convert_stdout_with_args(&[
         "convert",
@@ -963,8 +963,8 @@ fn convert_en_to_la_refuses_inline_comments_without_overwriting_source() {
 }
 
 #[test]
-fn convert_check_passes_on_braced_futura_exempla() {
-    let path = exempla("reference/annotation/futura/futura-braced.fab");
+fn convert_check_passes_on_braced_future_annotation_example() {
+    let path = example_path("reference/annotation/futura/futura-braced.fab");
     let mut child = Command::new(faber_binary())
         .args([
             "convert",

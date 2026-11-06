@@ -154,7 +154,7 @@ test "skip" skip "later" {
 }
 
 #[test]
-fn analyze_package_for_tests_includes_proba_build_excludes() {
+fn analyze_package_for_tests_includes_test_files_but_build_excludes() {
     let dir = test_temp_dir("runner-include");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -208,7 +208,7 @@ test "math ok" {
 }
 
 #[test]
-fn analyze_package_for_tests_named_proba_does_not_load_sibling() {
+fn analyze_package_for_tests_named_test_file_does_not_load_sibling() {
     let dir = test_temp_dir("named-proba-filter");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -250,7 +250,7 @@ test "decode" {
 }
 
 #[test]
-fn package_inline_proba_runs_on_runner_after_analyze() {
+fn package_inline_test_file_runs_on_runner_after_analyze() {
     let dir = test_temp_dir("runner-pkg-inline");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -297,7 +297,7 @@ test "identity holds" {
 }
 
 #[test]
-fn entryless_package_proba_roots_link_once_and_run_with_original_ids() {
+fn entryless_package_test_files_link_once_and_run_with_original_ids() {
     let dir = test_temp_dir("runner-linked-roots");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -482,7 +482,7 @@ fn with_package_cwd(dir: &Path, f: impl FnOnce()) {
 /// empty path and discovery reported `cannot read '.'`. The English probe is
 /// parsed only because the manifest `[reader] locale` selects the en pack.
 #[test]
-fn dot_input_from_package_root_analyzes_and_runs_colocated_proba() {
+fn dot_input_from_package_root_analyzes_and_runs_colocated_test_files() {
     let dir = test_temp_dir("runner-dot-pkg");
     write_reader_locale_lib_package(dir.path());
     fs::write(
@@ -727,7 +727,7 @@ fn test_route_manifest_less_directory_is_guiding_diagnostic() {
 }
 
 #[test]
-fn single_proba_file_under_package_root_analyzes_and_links_local_import() {
+fn single_test_file_under_package_root_analyzes_and_links_local_import() {
     let dir = test_temp_dir("route-file-link");
     let proba = write_in_package_import_fixture(dir.path());
 
@@ -790,7 +790,7 @@ fn no_package_single_file_route_cannot_resolve_in_package_import() {
 
 /// One `@ kernel` function called from a `.proba` case, run through the linked
 /// package route under the given lowering config and runner policy.
-fn run_kernel_proba_package(
+fn run_kernel_test_package(
     config: &Config,
     kernel_policy: radix_mir_runner::RunnerKernelPolicy,
 ) -> proba::ProbaReport {
@@ -861,8 +861,8 @@ test "cpu" {
 }
 
 #[test]
-fn proba_case_calling_a_kernel_runs_under_host_kernels_and_execute() {
-    let report = run_kernel_proba_package(
+fn test_case_calling_a_kernel_runs_under_host_kernels_and_execute() {
+    let report = run_kernel_test_package(
         &Config::default().with_host_kernels(),
         radix_mir_runner::RunnerKernelPolicy::Execute,
     );
@@ -872,8 +872,8 @@ fn proba_case_calling_a_kernel_runs_under_host_kernels_and_execute() {
 }
 
 #[test]
-fn proba_case_calling_a_kernel_is_refused_on_the_default_route() {
-    let report = run_kernel_proba_package(
+fn test_case_calling_a_kernel_is_refused_on_the_default_route() {
+    let report = run_kernel_test_package(
         &Config::default(),
         radix_mir_runner::RunnerKernelPolicy::Refuse,
     );

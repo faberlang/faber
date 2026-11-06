@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 /// cannot pass by checking nothing.
 const REQUIRED_PACKAGES: [&str; 3] = ["crypta-sha2", "http/client-io", "http/server-io"];
 
-fn exempla_root() -> PathBuf {
+fn examples_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/exempla")
 }
 
@@ -58,8 +58,8 @@ fn check_package(package: &Path) -> (String, Option<i32>) {
 }
 
 #[test]
-fn norma_exempla_packages_pass_faber_check() {
-    let root = exempla_root();
+fn norma_example_packages_pass_faber_check() {
+    let root = examples_root();
     let packages = exemplar_packages(&root);
     for required in REQUIRED_PACKAGES {
         assert!(

@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub(crate) fn exempla(path: &str) -> PathBuf {
+pub(crate) fn example_path(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(path)
@@ -68,7 +68,7 @@ pub(crate) fn code_only(code: &str) -> String {
 
 #[test]
 fn format_canonical_output_reparses_without_errors() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);
     let body = radix::module::driver::split_frontmatter(&formatted)
         .expect("split")
@@ -78,8 +78,8 @@ fn format_canonical_output_reparses_without_errors() {
 }
 
 #[test]
-fn format_canonical_path_preserves_salve_munde_comments() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+fn format_canonical_path_preserves_hello_world_comments() {
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);
     assert!(
         formatted.contains("# incipit — canonical hello-world entry point"),
@@ -287,8 +287,8 @@ fn format_canonical_pipeline_preserves_and_reparses_comment_fixture() {
 }
 
 #[test]
-fn format_test_gate_matches_reemit_pipeline_for_salve() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+fn format_test_gate_matches_reemit_pipeline_for_greeting() {
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let source = fs::read_to_string(&path).expect("read");
     let name = path.display().to_string();
     let session = format_session(&path, None, &source).expect("session");
@@ -840,7 +840,7 @@ fn format_legacy_format_table_fails_as_unknown_table() {
 
 #[test]
 fn format_check_compare_keeps_frontmatter_in_baseline() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let compare = source_for_compare(&path, &raw);
     assert!(
@@ -851,7 +851,7 @@ fn format_check_compare_keeps_frontmatter_in_baseline() {
 
 #[test]
 fn format_write_reprepends_exact_frontmatter_slice() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let formatted = canonical_cli_pipeline(&path);
     let original_split = radix::module::driver::split_frontmatter(&raw).expect("split source");
@@ -947,7 +947,7 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
 #[test]
 fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     let mut files = Vec::new();
-    collect_fab_files(&exempla("."), &mut files);
+    collect_fab_files(&example_path("."), &mut files);
     files.sort();
     let mut checked = 0;
     for path in files {
