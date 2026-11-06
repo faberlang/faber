@@ -2101,11 +2101,17 @@ fn validate_authored_type_records(
 /// references in consumer signatures; provider node IDs are never added to the
 /// consumer's HIR registry. This set does not prove uniqueness or definition kind.
 /// Ordinary references pass if present here or if `is_builtin` accepts them;
-/// backward companions use a separate family check.
+/// companion IDs recorded in root lane metadata are also registered for host paths.
+/// The lane walk separately enforces that each recorded companion uses its family.
 fn collect_def_registry(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
     let mut registry =
         collect_def_registry_for_parts(&artifact.hir, &artifact.libraries, &artifact.resolver);
     collect_carried_provider_defs(&artifact.provider_units, &mut registry);
+    for entry in &artifact.radix_lanes {
+        if let Some(backward) = &entry.backward {
+            registry.insert(backward.companion_def_id);
+        }
+    }
     registry
 }
 

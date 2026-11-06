@@ -42,6 +42,29 @@ fn expect_structured_error<'a>(
 }
 
 #[test]
+fn backward_companion_spelling_comes_from_lane_metadata() {
+    let mut lanes = RadixLaneMetadata::default();
+    let mut interner = radix_lexer::Interner::new();
+    let companion_name = interner.intern("loss_backward");
+    lanes.insert_backward(
+        radix_hir::DefId(1),
+        super::RadixBackward {
+            companion_name,
+            companion_def_id: radix_hir::DefId(radix_types::COMPANION_DEF_ID_FLAG),
+            selected_params: None,
+        },
+    );
+
+    let spellings = lanes.generated_companion_spellings(&interner);
+    assert_eq!(
+        spellings
+            .get(&radix_hir::DefId(radix_types::COMPANION_DEF_ID_FLAG))
+            .map(String::as_str),
+        Some("loss_backward")
+    );
+}
+
+#[test]
 fn braced_radix_lane_attaches_to_function_metadata() {
     let (lanes, errors) = analyze(
         r#"
