@@ -757,7 +757,7 @@ fn emits_trivia_before_annotation_sequence() {
 
     let code = render(&hir, &presentation, &interner);
     assert!(
-        code.starts_with("# before annotation\n@ futura { }\nfunctio"),
+        code.starts_with("# before annotation\n@ futura\nfunctio"),
         "item trivia must render before the annotation sequence:\n{code}"
     );
 }

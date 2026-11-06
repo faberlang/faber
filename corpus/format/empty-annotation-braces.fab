@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public { }
+fn braced() → int {
+    return 1
+}
+
+@ public {}
+fn compact() → int {
+    return 2
+}
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn braced() → int {
+    return 1
+}
+
+@ public
+fn compact() → int {
+    return 2
+}

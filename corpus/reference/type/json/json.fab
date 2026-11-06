@@ -29,7 +29,7 @@ check_only = true
 
 import from "norma:json" json
 
-@ json { }
+@ json
 class Payload {
     @ json { name = "wire_name" }
     mut string name

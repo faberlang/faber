@@ -4,7 +4,7 @@ locale = "la"
 +++ faber
 # The same visibility metadata under the Latin reader surface.
 
-@ publica { }
+@ publica
 functio top() → numerus {
     redde 1
 }
@@ -14,7 +14,7 @@ fixum numerus BASE = 5
 
 @ publica
 genus Counter {
-    @ publica { }
+    @ publica
     varia numerus total = 0
 
     @ publica
@@ -25,7 +25,7 @@ genus Counter {
         ego.total ← ego.total + value
     }
 
-    @ publica { }
+    @ publica
     functio value() → numerus {
         redde ego.total
     }
