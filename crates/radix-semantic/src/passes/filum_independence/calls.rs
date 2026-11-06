@@ -11,10 +11,10 @@
 //! are also candidates when called from a lane body; their bodies undergo exactly the same
 //! caller-relative proof. This eligibility test does not prove kernel legality or validate an
 //! error channel. The parent coordinator runs that separate legality check later. Foreign
-//! check later. Foreign `ignotum` callees, opaque calls, runtime-dispatched methods, recursion,
-//! unsupported argument binding, and excessive inline depth produce named refusals rather than
-//! supplying missing proof evidence. Declines accumulate in `BodyProof::errors`; accesses remain
-//! in its temporary access table for the parent's storage/coordinate checks.
+//! `ignotum` callees, opaque calls, runtime-dispatched methods, recursion, unsupported argument
+//! binding, and excessive inline depth produce named refusals rather than supplying missing proof
+//! evidence. Declines accumulate in `BodyProof::errors`; accesses remain in its temporary access
+//! table for the parent's storage/coordinate checks.
 //!
 //! Methods resolve by receiver struct and method name. A method frame maps `ego` and tensor
 //! instance-field roots to the receiver and its held storage. Root overlap is checked explicitly

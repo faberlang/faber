@@ -32,7 +32,8 @@ use std::path::PathBuf;
 ///
 /// This policy permits analysis to admit variants; it does not prove that a device runtime is
 /// present or select where code executes. Clap and `Default` select `Explicit`.
-#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum)]
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum DeviceMode {
     /// Admit explicitly annotated device functions only.
     #[default]
