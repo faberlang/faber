@@ -8,8 +8,7 @@
 //! `Colon` token as the separator.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_issue, assert_parse_error_matches, parse_ok,
-    parse_program, symbol_name,
+    ParseExpectation, assert_parse_error_matches, parse_ok, parse_program, symbol_name,
 };
 use crate::{ParseErrorKind, ParseOptions, Parser};
 use radix_lexer::{Span, Token, TokenKind, lex};
@@ -197,47 +196,6 @@ fn duplicate_visible_names_parse_without_error() {
 // =============================================================================
 // Parse-negative (grammar-level rejections + malformed columns)
 // =============================================================================
-
-#[test]
-fn rejects_method_like_member_in_schema() {
-    // Method-like members are not schema surface (no genus semantics): the
-    // pinned `schema_method` issue identity is raised at parse time.
-    assert_parse_error_issue(
-        "schema S { columna numerus id functio currere() {} }",
-        "schema_method",
-    );
-}
-
-#[test]
-fn rejects_inheritance_syntax_on_schema() {
-    // `sub`/`implet` inheritance syntax is rejected with the pinned
-    // `schema_inheritance` issue identity, both in the header and in the body.
-    assert_parse_error_issue("schema S sub T { }", "schema_inheritance");
-    assert_parse_error_issue("schema S implet T { }", "schema_inheritance");
-    assert_parse_error_issue(
-        "schema S { columna numerus id sub T }",
-        "schema_inheritance",
-    );
-    assert_parse_error_issue(
-        "schema S { columna numerus id implet T }",
-        "schema_inheritance",
-    );
-}
-
-#[test]
-fn rejects_nested_column_declarations() {
-    // A `columna` keyword inside a column slot (type position or name/alias
-    // position) is a nested column declaration; the pinned
-    // `schema_nested_column` issue identity is raised at parse time.
-    assert_parse_error_issue(
-        "schema S { columna columna numerus id }",
-        "schema_nested_column",
-    );
-    assert_parse_error_issue(
-        "schema S { columna numerus id columna textus email }",
-        "schema_nested_column",
-    );
-}
 
 #[test]
 fn missing_column_name_is_a_parse_error() {

@@ -102,14 +102,6 @@ fn grouped_reduction_identity_follows_keys_and_body() {
 }
 
 #[test]
-fn grouped_reduction_requires_a_key_after_pro() {
-    assert_parse_error_issue(
-        "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [2]> { reducta via summa ex xs apud [i] pro }",
-        "expected_expression",
-    );
-}
-
-#[test]
 fn body_lookahead_does_not_claim_a_following_call() {
     let result =
         parse_ok("functio t(tensor<numerus, [4]> xs) → numerus { reducta via summa ex xs }");

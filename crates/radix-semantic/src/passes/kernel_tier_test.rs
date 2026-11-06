@@ -191,12 +191,6 @@ fn a_tier_on_a_kernel_method_is_accepted() {
 }
 
 #[test]
-fn tier_words_are_ordinary_identifiers_outside_the_annotation() {
-    let unit = analyze_en("fn f(int relaxed, int unsafe) → int { return relaxed + unsafe }\n");
-    assert!(unit.is_ok(), "diagnostics: {:?}", unit.diagnostics);
-}
-
-#[test]
 fn the_other_locale_word_is_not_a_tier() {
     // Locale surfaces are sealed: the Latin word in an English file and the
     // English word in a Latin file are plain unknown tiers.

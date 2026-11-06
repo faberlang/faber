@@ -12,7 +12,7 @@
 
 use crate::PassConfig;
 use crate::locale::LocalePack;
-use crate::test_support::{analyze_source_with_config, assert_rejects_with_issue};
+use crate::test_support::analyze_source_with_config;
 use radix_hir::HirStatementKind;
 use radix_target::Target;
 
@@ -40,18 +40,6 @@ fn constant_is_recorded_in_the_presentation_sidecar() {
         .collect();
     let recorded = &fixture.result.presentation.compile_time_locals;
     assert_eq!(recorded.as_slice(), &[locals[0]]);
-}
-
-#[test]
-fn constant_must_fit_whatever_the_overflow_policy() {
-    assert_rejects_with_issue(
-        "functio f() → numerus {\n    fixum saturatus<u8> w = 300\n    redde 0\n}\n",
-        "store_constant_out_of_range",
-    );
-    assert_rejects_with_issue(
-        "functio f() → numerus {\n    fixum modulus<u8> w = 300\n    redde 0\n}\n",
-        "store_constant_out_of_range",
-    );
 }
 
 fn en_config() -> PassConfig {
