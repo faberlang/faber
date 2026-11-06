@@ -1418,7 +1418,7 @@ pub struct HirLocal {
     #[serde(default)]
     pub size_decl: bool,
     /// Static `const size N = 3` (compile-time natural) versus the runtime
-    /// `←` lift; only meaningful when `size_decl` is set. Serde-defaulted so
+    /// `let size N ← e` lift; only meaningful when `size_decl` is set. Serde-defaulted so
     /// older interface snapshots keep loading.
     #[serde(default)]
     pub size_static: bool,

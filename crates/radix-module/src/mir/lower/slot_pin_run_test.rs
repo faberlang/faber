@@ -26,8 +26,8 @@ fn load(textus path) → tf32[_, _] {
     return t
 }
 main {
-    const size H ← 2
-    const size W ← 3
+    let size H ← 2
+    let size W ← 3
     let tf32[H, W] elev ← load("x")
     print elev.shape().get(0)
     print elev.shape().get(1)

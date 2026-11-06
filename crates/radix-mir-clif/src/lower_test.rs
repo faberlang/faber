@@ -964,12 +964,15 @@ fn registered_call_handler_refuses_before_opening_a_native_conversation() {
     assert_eq!(error.shape, "call handler conversation");
 }
 
-#[test]
-fn optional_parameter_metadata_refuses_instead_of_unwrapping_none_in_the_callee() {
-    let mut types = TypeTable::new();
+/// A callee whose parameter 0 is a plain `numerus` the metadata marks optional, plus an entry
+/// that runs `statements` with `temps`. The callee's body is empty.
+fn optional_parameter_program(
+    types: &TypeTable,
+    temps: Vec<MirTemp>,
+    statements: Vec<MirStatement>,
+) -> MirProgram {
     let numerus = types.primitive(Primitive::Numerus);
-    let optional = MirType::semantic(types.option(numerus));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(types, Primitive::Vacuum);
     let param_ty = MirType::semantic(numerus);
     let mut program = single_function(FunctionShape {
         params: vec![MirParam {
@@ -992,27 +995,95 @@ fn optional_parameter_metadata_refuses_instead_of_unwrapping_none_in_the_callee(
     entry.id = MirFunctionId(1);
     entry.params.clear();
     entry.locals.clear();
-    entry.blocks[0].statements.push(MirStatement {
-        kind: MirStatementKind::Call {
-            destination: None,
-            callee: MirCallee::Function(MirFunctionId(0)),
-            args: vec![MirOperand::Constant(MirConstant::Nil)],
-        },
-        span: sample_span(),
-    });
+    entry.temps = temps;
+    entry.blocks[0].statements = statements;
     program.functions.push(entry);
+    program
+}
+
+fn emit_with_optional_parameter(
+    program: &MirProgram,
+    types: &mut TypeTable,
+) -> Result<crate::ClifObject, crate::ClifError> {
+    let numerus = types.primitive(Primitive::Numerus);
+    let optional = MirType::semantic(types.option(numerus));
     let mut structs = StructMeta::default();
     structs
         .optional_params
         .insert((MirFunctionId(0), 0), optional);
-    let error = emit_program(
-        &program,
-        &types,
+    emit_program(
+        program,
+        types,
         &Interner::new(),
         Some(MirFunctionId(1)),
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &structs,
     )
-    .expect_err("plain optional parameter needs omission/default lowering");
-    assert_eq!(error.shape, "optional parameter omission");
+}
+
+#[test]
+fn optional_parameter_metadata_passes_none_as_the_parameter_box() {
+    let mut types = TypeTable::new();
+    let program = optional_parameter_program(
+        &types,
+        Vec::new(),
+        vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(0)),
+                args: vec![MirOperand::Constant(MirConstant::Nil)],
+            },
+            span: sample_span(),
+        }],
+    );
+    emit_with_optional_parameter(&program, &mut types)
+        .expect("an optional parameter crosses and lives as its box");
+}
+
+#[test]
+fn optional_parameter_function_value_declines() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let function_ty = MirType::semantic(types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: vec![radix_types::ParamType {
+            ty: numerus,
+            mode: radix_types::SemanticParamMode::Owned,
+            optional: true,
+            sponte: true,
+        }],
+        ret: vacuum,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    }));
+    let program = optional_parameter_program(
+        &types,
+        vec![MirTemp {
+            id: MirTempId(0),
+            ty: function_ty,
+            span: sample_span(),
+        }],
+        vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Temp(MirTempId(0)),
+                    projections: Vec::new(),
+                },
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Function(
+                        MirFunctionId(0),
+                    ))),
+                    ty: function_ty,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+    );
+    let error = emit_with_optional_parameter(&program, &mut types)
+        .expect_err("optional boxes are inferred from direct calls, not function values");
+    assert_eq!(error.shape, "function value with an optional parameter");
 }

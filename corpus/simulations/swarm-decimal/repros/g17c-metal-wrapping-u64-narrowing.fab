@@ -21,7 +21,7 @@ kernel k<size N>(tensor<u64, [N]> xs, mut tensor<d64, [N]> o) → void {
 
 main {
     let int n ← 3
-    const size N ← n
+    let size N ← n
     let list<u64> xl ← [1, 2, 99999]
     let tensor<u64, [size N]> xs ← xl ↦ tensor<u64, [size N]>
     let list<d64> ol ← [0.0, 0.0, 0.0]

@@ -46,7 +46,7 @@ fn en_config() -> PassConfig {
 /// A `main` whose body is `body`, with `t` and `z` tensors in scope.
 fn region_program(body: &str) -> String {
     format!(
-        "{PREAMBLE}\nmain {{\n    const size N ← 4\n    mut tensor<f32, [N]> t ← tf32[N] {{}}\n    \
+        "{PREAMBLE}\nmain {{\n    let size N ← 4\n    mut tensor<f32, [N]> t ← tf32[N] {{}}\n    \
          let tensor<f32, [N]> z ← tf32[N] {{}}\n{body}\n}}\n"
     )
 }
@@ -158,7 +158,7 @@ fn break_crossing_out_of_a_region_is_refused() {
 #[test]
 fn return_out_of_a_region_is_refused() {
     let unit = analyze(&format!(
-        "{PREAMBLE}\nfn run() → int {{\n    const size N ← 4\n    mut tensor<f32, [N]> t ← tf32[N] {{}}\n    \
+        "{PREAMBLE}\nfn run() → int {{\n    let size N ← 4\n    mut tensor<f32, [N]> t ← tf32[N] {{}}\n    \
          let tensor<f32, [N]> z ← tf32[N] {{}}\n    do device {{\n        bump(z, mut t, 1)\n        return 1\n    }}\n    return 0\n}}\n"
     ));
     assert!(

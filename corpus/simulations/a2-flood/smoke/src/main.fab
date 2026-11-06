@@ -27,10 +27,10 @@ main {
     let int gh ← meta.geo.height
     let int gw ← meta.geo.width
 
-    const size H ← h
-    const size W ← w
-    const size GH ← gh
-    const size GW ← gw
+    let size H ← h
+    let size W ← w
+    let size GH ← gh
+    let size GW ← gw
 
     mut list<f32> elev_list ← []
     mut list<u8> kind_list ← []

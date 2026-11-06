@@ -224,7 +224,7 @@ pub struct VarDecl {
     pub compile_time: bool,
 }
 
-/// `const size NAME ← expr` runtime lift or `const size NAME = natural` static size.
+/// `let size NAME ← expr` runtime lift or `const size NAME = natural` static size.
 #[derive(Debug)]
 pub struct SizeDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
