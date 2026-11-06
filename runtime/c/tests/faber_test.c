@@ -79,6 +79,17 @@ int main(int argc, char **argv) {
     /* The cap admits 2^64 - 1 and an intermediate beyond int64. */
     check_int("cap top", faber_add(INT64_MAX, (faber_i128)INT64_MAX + 1), (faber_i128)UINT64_MAX);
     check_text("i128 text", faber_i128_text(-((faber_i128)1 << 63), buffer), "-9223372036854775808");
+    check_int("absolute signed minimum follows runner", faber_abs(INT64_MIN), INT64_MIN);
+    {
+        bool done = false;
+        faber_i128 current = faber_range_advance((faber_i128)INT64_MIN + 1, INT64_MIN, 1,
+                                                 false, true, &done);
+        check_int("range reaches signed minimum", current, INT64_MIN);
+        check_int("range endpoint remains active", done, false);
+        current = faber_range_advance(current, INT64_MIN, 1, false, true, &done);
+        check_int("range terminal update is held", current, INT64_MIN);
+        check_int("range terminal update completes", done, true);
+    }
 
     /* The fast path flags overflow and keeps going without UB. */
     (void)faber_mul_o(INT64_MAX, 2, &overflow);

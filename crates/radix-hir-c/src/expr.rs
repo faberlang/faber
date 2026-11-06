@@ -1389,10 +1389,7 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        crate::trap::c_trap(
-            payload,
-            radix_runtime_contract::trap::TrapKind::ProgramLogic,
-        ) + ";"
+        format!("faber_abort_dynamic({payload});")
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.

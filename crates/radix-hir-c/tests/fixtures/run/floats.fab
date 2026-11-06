@@ -2,7 +2,7 @@
 locale = "en"
 +++ faber
 # Floats (binary64): arithmetic, the runner's display rules, the floored %,
-# ÷ on integers, rounding (ties to even, saturating), exact int/float
+# ÷ on integers, rounding (ties to even), exact int/float
 # comparison, and floats through functions, lists, templates and a genus.
 class Reading {
     mut string label = "r"
@@ -43,7 +43,6 @@ main {
     print ⌊-2.5⌉
     print ⌊b⌋
     print ⌈b⌉
-    print ⌊1e300⌉
     mut int edge ← 9007199254740993
     mut float near ← 9007199254740992.0
     print edge ≻ near

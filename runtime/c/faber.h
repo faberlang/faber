@@ -258,6 +258,23 @@ static inline faber_i128 faber_sub(faber_i128 a, faber_i128 b) {
     return faber_cap(a - b);
 }
 
+/* Advance an exact range counter only when the next value still satisfies its
+ * endpoint test. Avoiding a terminal, out-of-range update is observable for a
+ * range that ends at INT64_MIN or INT64_MAX: the runner checks the next loop
+ * condition without trapping on a value the body never visits. Bounds and
+ * the positive stride are already validated and lie inside the integer cap, so
+ * their distance fits safely in faber_i128. */
+static inline faber_i128 faber_range_advance(faber_i128 current, faber_i128 end,
+                                            faber_i128 step, bool ascending,
+                                            bool inclusive, bool *done) {
+    faber_i128 distance = ascending ? end - current : current - end;
+    if ((inclusive && step > distance) || (!inclusive && step >= distance)) {
+        *done = true;
+        return current;
+    }
+    return ascending ? faber_add(current, step) : faber_sub(current, step);
+}
+
 static inline faber_i128 faber_mul(faber_i128 a, faber_i128 b) {
     faber_i128 product;
     if (__builtin_mul_overflow(a, b, &product)) {
@@ -458,10 +475,11 @@ static inline bool faber_approx_int(faber_i128 a, faber_i128 b) {
     return (faber_i128)1000000000 * difference <= larger;
 }
 
-/* The two integer method twins with no operator: `absolutum` and `potentia`
- * (`faber::exact::pow`); `abs` can reach `2^63` for `i64::MIN`, still in the
- * cap. A negative exponent aborts as the runner's `pow` panics. */
 static inline faber_i128 faber_abs(faber_i128 value) {
+    /* The runner's integer method keeps i64::MIN in the signed int cell. */
+    if (value == INT64_MIN) {
+        return value;
+    }
     return value < 0 ? faber_cap(-value) : value;
 }
 
@@ -2421,6 +2439,32 @@ static inline faber_text faber_list_f32_show(faber_arena *arena, const faber_lis
     return faber_text_seal(out - sizeof(faber_text_header), at, (int64_t)at);
 }
 
+/* A lifted f32 list operation is represented by f32 lanes but the runner
+ * displays that operation's list through its promoted float carrier. */
+static inline faber_text faber_list_f32_show_as_float(faber_arena *arena,
+                                                      const faber_list_f32 *list) {
+    size_t capacity = faber_collection_size_add(
+        3, faber_collection_size_mul(faber_collection_count_size(list->len), FABER_F64_TEXT + 2));
+    char *out = (char *)faber_alloc(arena, sizeof(faber_text_header) + capacity) + sizeof(faber_text_header);
+    size_t at = 0;
+    int64_t index;
+    out[at++] = '[';
+    for (index = 0; index < list->len; index++) {
+        char buffer[FABER_F64_TEXT];
+        const char *text = faber_f64_text((double)list->items[index], buffer);
+        size_t length = strlen(text);
+        if (index > 0) {
+            out[at++] = ',';
+            out[at++] = ' ';
+        }
+        memcpy(out + at, text, length);
+        at += length;
+    }
+    out[at++] = ']';
+    out[at] = '\0';
+    return faber_text_seal(out - sizeof(faber_text_header), at, (int64_t)at);
+}
+
 /* A `list<wrapping<W>>` shows each element as its width prints: signed and
  * unsigned decimal, no arithmetic on the element (the stored value is
  * already reduced). */
@@ -3650,17 +3694,26 @@ static inline faber_text faber_bounded_ascii(faber_text text, int64_t capacity) 
     return text;
 }
 
-/* `s.slice(from, to)`: code-point positions, clamped to the text, empty when
- * `from` is not before `to`; a negative position traps as the runner does. */
+/* `s.slice(from, to)`: code-point positions. Valid windows are copied; an
+ * invalid window aborts with the runner's bounds payload instead of silently
+ * clamping the requested endpoint. */
 static inline faber_text faber_text_slice(faber_arena *arena, faber_text text, faber_i128 from,
                                           faber_i128 to) {
     const unsigned char *start = (const unsigned char *)text;
     const unsigned char *end;
     faber_i128 index = 0;
-    if (from < 0 || to < 0) {
-        faber_trap("expected non-negative numerus index");
+    int64_t length = faber_text_length(text);
+    if (from < 0 || from > to || to > length) {
+        char from_text[41];
+        char to_text[41];
+        char length_text[41];
+        char reason[160];
+        (void)snprintf(reason, sizeof reason, "slice_out_of_range %s %s %s",
+                       faber_i128_text(from, from_text), faber_i128_text(to, to_text),
+                       faber_i128_text(length, length_text));
+        faber_abort(reason);
     }
-    if (from >= to) {
+    if (from == to) {
         return faber_text_empty.s;
     }
     while (*start != 0 && index < from) {
@@ -3673,7 +3726,7 @@ static inline faber_text faber_text_slice(faber_arena *arena, faber_text text, f
         index++;
     }
     return faber_text_make(arena, (const char *)start, (size_t)(end - start),
-                           index > from ? (int64_t)(index - from) : 0);
+                           (int64_t)(index - from));
 }
 
 /* `s[i]`: the code point at `index` as text. */

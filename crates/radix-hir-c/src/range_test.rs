@@ -18,8 +18,7 @@ fn a_bounded_range_walks_an_int64_counter_from_the_bounds() {
 #[test]
 fn a_range_with_runtime_bounds_keeps_the_exact_counter() {
     // Nothing folds until the program runs, so the walk stays on the exact
-    // carrier: an inclusive walk to `i64::MAX` steps past it, and only the
-    // boundedness proof may take the plain counter away.
+    // carrier. Its completion flag prevents a final step beyond the endpoint.
     let code = emitted(
         "main {\n    mut int top ← 3\n    for range 0‥top let i {\n        print i\n    }\n}",
     );
@@ -28,7 +27,7 @@ fn a_range_with_runtime_bounds_keeps_the_exact_counter() {
         "{code}"
     );
     assert!(
-        code.contains("for (faber_i128 faber_r0 = faber_a0; faber_u0 ? faber_r0 < faber_e0 : faber_r0 > faber_e0; faber_r0 = faber_u0 ? faber_add(faber_r0, 1) : faber_sub(faber_r0, 1)) {"),
+        code.contains("for (faber_i128 faber_r0 = faber_a0; !faber_done0 && (faber_u0 ? faber_r0 < faber_e0 : faber_r0 > faber_e0); faber_r0 = faber_range_advance(faber_r0, faber_e0, 1, faber_u0, 0, &faber_done0)) {"),
         "{code}"
     );
     assert!(
@@ -48,8 +47,8 @@ fn an_inclusive_range_compares_with_the_end_included() {
 
 #[test]
 fn an_inclusive_walk_to_the_cap_keeps_the_exact_counter() {
-    // The inclusive walk to `i64::MAX` steps past it once, which no
-    // `int64_t` counter holds, so the boundedness proof refuses it.
+    // The inclusive walk no longer steps past its endpoint, even if that
+    // endpoint is the signed minimum or maximum.
     let code = emitted("main {\n    for range 0…9223372036854775807 let i {\n    }\n}");
     assert!(code.contains("for (faber_i128 faber_r0"), "{code}");
 }
@@ -66,7 +65,12 @@ fn a_written_step_aborts_unless_positive() {
         ),
         "{code}"
     );
-    assert!(code.contains("faber_add(faber_r0, faber_s0)"), "{code}");
+    assert!(
+        code.contains(
+            "faber_range_advance(faber_r0, faber_e0, faber_s0, faber_u0, 0, &faber_done0)"
+        ),
+        "{code}"
+    );
 }
 
 #[test]

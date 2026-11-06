@@ -25,7 +25,7 @@ use crate::error::unsupported;
 use crate::expr::{Operand, Value, construct_name, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::items::Returns;
-use crate::ty::{Ty, classify, int_width_of_bits};
+use crate::ty::{Elem, Ty, classify, int_width_of_bits};
 use crate::{Emitter, Local};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
@@ -1609,7 +1609,14 @@ impl Emitter<'_> {
                     // program, `verum` / `falsum` for a `la` one.
                     Value::Truth => ("%s", format!("({} ? {yes} : {no})", value.text)),
                     Value::List(elem) | Value::Set(elem) => {
-                        ("%s", self.show_list(&value.text, elem)?)
+                        let display = if elem == Elem::Float32
+                            && matches!(&arg.kind, HirExpressionKind::Binary(..))
+                        {
+                            "faber_list_f32_show_as_float(faber_a, {})".to_owned()
+                        } else {
+                            self.show_list("{}", elem)?
+                        };
+                        ("%s", display.replacen("{}", &value.text, 1))
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
