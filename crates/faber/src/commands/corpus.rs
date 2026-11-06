@@ -1224,7 +1224,9 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         return Err(format!("cases directory is missing: {}", cases_root.display()).into());
     }
     let mut case_paths = Vec::new();
-    find_cases(&cases_root, &mut case_paths)?;
+    // A suite whose `corpus.toml` sits inside its own cases (`cases_dir = "."`)
+    // holds its build workspace there too; that tree is output, never cases.
+    find_cases(&cases_root, &root.join("target"), &mut case_paths)?;
     // Directory order is filesystem order; sorting by path makes both the case
     // list and the JSONL stream deterministic across machines and runs.
     case_paths.sort();
@@ -1396,8 +1398,9 @@ fn resolve_suite_roots(
 /// Collect the case paths under `dir`: a `case.toml` is a directory case, any other `.fab` file is
 /// a single-file case. A directory holding a `case.toml` is a case and is not descended into; any
 /// other directory is recursed into. A stray `.expected` outside a case directory is an error: a
-/// sidecar the loader would otherwise silently ignore is surfaced instead.
-fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
+/// sidecar the loader would otherwise silently ignore is surfaced instead. The suite's build
+/// `workspace` is skipped wherever it falls inside `dir`.
+fn find_cases(dir: &Path, workspace: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     let marker = dir.join(CASE_MANIFEST);
     if marker.is_file() {
         cases.push(marker);
@@ -1414,7 +1417,9 @@ fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
             .map_err(|error| unreadable(format!("cannot read case type: {error}")))?;
         let path = entry.path();
         if file_type.is_dir() {
-            find_cases(&path, cases)?;
+            if path != workspace {
+                find_cases(&path, workspace, cases)?;
+            }
         } else if file_type.is_file() {
             match path.extension().and_then(|ext| ext.to_str()) {
                 Some("fab") => cases.push(path),

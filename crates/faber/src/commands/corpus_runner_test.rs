@@ -747,6 +747,24 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
     assert!(super::load_suite(&suite, "runner").map(|_| ()).is_err());
 }
 
+#[test]
+fn a_suite_inside_its_cases_skips_its_own_build_workspace() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("behavior");
+    fs::create_dir_all(suite.join("borrow-alias")).expect("case group");
+    fs::write(suite.join("borrow-alias").join("probe.fab"), "main {\n}\n").expect("case");
+    fs::write(suite.join("corpus.toml"), "version = 1\ncases_dir = \".\"\n").expect("manifest");
+    // A lane's workspace output under `<suite>/target` is never a case.
+    let workspace = suite.join("target").join("corpus").join("ts");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::write(workspace.join("copied.fab"), "main {\n}\n").expect("workspace file");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("the suite serves its own directory");
+    let ids: Vec<&str> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(ids, ["borrow-alias/probe.fab"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn section_goldens_are_judged_under_the_section_whitespace_rule() {
