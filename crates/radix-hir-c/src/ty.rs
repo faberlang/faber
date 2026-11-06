@@ -167,6 +167,7 @@ impl Inner {
             | Ty::Opt(_)
             | Ty::None
             | Ty::Decimal
+            | Ty::Tensor(_)
             | Ty::Set(_)
             | Ty::Func(_) => None,
         }
@@ -242,6 +243,8 @@ pub(crate) enum Ty {
     /// A pointer to an arena-allocated `faber_list_<elem>` family; ordinary
     /// bindings alias it. `Elem` retains the element's storage width and identity.
     List(Elem),
+    /// A flat, shape-carrying tensor handle with an element-specific heap family.
+    Tensor(TensorElem),
     /// Set semantics over list-family storage (`add` unique, `delete` by value).
     /// Only the element classes accepted by the `Type::Set` classification apply.
     Set(Elem),
@@ -367,6 +370,7 @@ impl Ty {
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
             // Raw bits live in the unsigned C cell of their own width.
             Ty::Bits(width) => Some(int_width_of_bits(width).c_type()),
+            Ty::Tensor(_) => None,
             Ty::Opt(Inner::Genus(_)) | Ty::Genus(_) | Ty::Func(_) | Ty::List(_) | Ty::Set(_) => {
                 None
             }
@@ -562,6 +566,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::None => Err(unsupported("list of none")),
                 Ty::Set(_) => Err(unsupported("list of sets")),
                 Ty::Map(..) => Err(unsupported("list of maps")),
+                Ty::Tensor(_) => Err(unsupported("list of tensors")),
                 Ty::Func(_) => Err(unsupported("list of function values")),
             }
         }
@@ -584,6 +589,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Decimal => Err(unsupported("set of decimals")),
             Ty::None => Err(unsupported("set of none")),
             Ty::Map(..) => Err(unsupported("set of maps")),
+            Ty::Tensor(_) => Err(unsupported("set of tensors")),
             Ty::Func(_) => Err(unsupported("set of function values")),
         },
         // The runtime map families use parallel lists and implement only these
@@ -595,6 +601,17 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 .ok_or_else(|| unsupported("map with a value class outside int/text"))?;
             Ok(Ty::Map(k, v))
         }
+        Type::Tensor(element, _) => {
+            let element = classify(types, *element)
+                .ok()
+                .and_then(tensor_elem)
+                .ok_or_else(|| unsupported("tensor element type outside the C carrier family"))?;
+            Ok(Ty::Tensor(element))
+        }
+        Type::Vector(..) => Err(unsupported("vector type")),
+        Type::Matrix(..) => Err(unsupported("matrix type")),
+        Type::Sparsa(..) => Err(unsupported("sparsa type")),
+        Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
         // An enumeration is a genus-shaped value: a tagged pointer.
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Genus(*def_id)),
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
@@ -716,8 +733,74 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Bool
         | Ty::Float
         | Ty::Float32
+        | Ty::Tensor(_)
         | Ty::None
         | Ty::Func(_) => false,
+    }
+}
+
+fn tensor_elem(class: Ty) -> Option<TensorElem> {
+    match class {
+        Ty::Int => Some(TensorElem::Int),
+        Ty::Float => Some(TensorElem::Float),
+        Ty::Float32 => Some(TensorElem::Float32),
+        Ty::Sized(width) => Some(TensorElem::Sized(width)),
+        Ty::Modular(width) => Some(TensorElem::Modular(width)),
+        Ty::Bits(width) => Some(TensorElem::Bits(width)),
+        _ => None,
+    }
+}
+
+/// Element classes that have a concrete C tensor carrier family.
+///
+/// This is deliberately narrower than `Elem`: tensors do not inherit text, bool, or genus
+/// collection storage merely because those types have list families.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TensorElem {
+    /// Signed 64-bit integer cell.
+    Int,
+    /// Binary64 float cell.
+    Float,
+    /// Binary32 float cell.
+    Float32,
+    /// Fixed-width checked integer cell.
+    Sized(IntWidth),
+    /// Fixed-width modular integer cell.
+    Modular(IntWidth),
+    /// Unsigned raw-bits cell.
+    Bits(BitsWidth),
+}
+
+impl TensorElem {
+    /// Canonical family identity for classes with the same C storage type and suffix.
+    /// Checked and modular words share a family; their distinct store policy is not a carrier.
+    pub(crate) fn family(self) -> Self {
+        match self {
+            Self::Modular(width) => Self::Sized(width),
+            other => other,
+        }
+    }
+
+    /// C family suffix matching the runtime's `FABER_TENSOR(NAME, ELEM)` invocation.
+    pub(crate) fn marker(self) -> &'static str {
+        match self {
+            Self::Int => "i64",
+            Self::Float => "f64",
+            Self::Float32 => "f32",
+            Self::Sized(width) | Self::Modular(width) => width.marker(),
+            Self::Bits(width) => width.faber_marker(),
+        }
+    }
+
+    /// Element C cell spelling used by the family macro.
+    pub(crate) fn c_type(self) -> &'static str {
+        match self {
+            Self::Int => "int64_t",
+            Self::Float => "double",
+            Self::Float32 => "float",
+            Self::Sized(width) | Self::Modular(width) => width.c_type(),
+            Self::Bits(width) => int_width_of_bits(width).c_type(),
+        }
     }
 }
 
@@ -749,11 +832,11 @@ fn describe(ty: &Type) -> &'static str {
             "wrapping, saturating, or policy numeric type"
         }
         Type::Map(..) | Type::Ledger(..) => "map type",
-        Type::Tensor(..)
-        | Type::Vector(..)
-        | Type::Matrix(..)
-        | Type::Sparsa(..)
-        | Type::TensorEdgePolicy(_) => "tensor type",
+        Type::Tensor(..) => "tensor type",
+        Type::Vector(..) => "vector type",
+        Type::Matrix(..) => "matrix type",
+        Type::Sparsa(..) => "sparsa type",
+        Type::TensorEdgePolicy(_) => "tensor edge policy type",
         Type::BoundedTextus { .. } | Type::BoundedAscii { .. } | Type::BoundedOcteti { .. } => {
             "bounded text or byte type"
         }

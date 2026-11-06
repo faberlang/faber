@@ -1259,6 +1259,16 @@ impl Emitter<'_> {
             return Ok(());
         }
         if let HirExpressionKind::Index(base, index) = &place.kind {
+            if base
+                .ty
+                .map(|ty| classify(self.types, ty))
+                .transpose()?
+                .is_some_and(|class| matches!(class, Ty::Tensor(_)))
+            {
+                return Err(unsupported(
+                    "tensor indexed assignment outside the C carrier subset",
+                ));
+            }
             let line = match crate::map::map_class(self.types, base.ty) {
                 Some((k, v)) => self.map_write(base, index, value, k, v)?,
                 None => self.list_write(base, index, value)?,
@@ -1448,6 +1458,7 @@ impl Emitter<'_> {
                         ("%s", self.show_list(&value.text, elem)?)
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
+                    Value::Tensor(_) => return Err(unsupported("printing a tensor")),
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (

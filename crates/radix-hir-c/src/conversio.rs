@@ -246,6 +246,15 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        let source_is_tensor = source
+            .ty
+            .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));
+        let target_is_tensor = matches!(classify(self.types, target), Ok(Ty::Tensor(_)));
+        if source_is_tensor || target_is_tensor {
+            return Err(unsupported(
+                "tensor conversion outside the C carrier subset",
+            ));
+        }
         if let Some((element, capacity)) = self.bounded_list_target(target) {
             let value = self.expr(source)?;
             let Value::List(elem) = value.value else {
@@ -289,8 +298,26 @@ impl Emitter<'_> {
             if radix_codegen_shared::list_text_conversion(self.types, source_ty, target).is_some() {
                 return Err(unsupported("list of raw bits and text"));
             }
-            if let Some((from, to)) =
-                radix_codegen_shared::list_width_change(self.types, source_ty, target)
+            let float_bits_view = source.ty.is_some_and(|source_ty| {
+                let source_elem = list_element_type(self.types, source_ty);
+                let target_elem = list_element_type(self.types, target);
+                match (source_elem, target_elem) {
+                    (Some(source_elem), Some(target_elem)) => matches!(
+                        (
+                            classify(self.types, source_elem).ok(),
+                            classify(self.types, target_elem).ok(),
+                        ),
+                        (Some(Ty::Bits(BitsWidth::B32)), Some(Ty::Float32),)
+                            | (Some(Ty::Float32), Some(Ty::Bits(BitsWidth::B32)),)
+                            | (Some(Ty::Bits(BitsWidth::B64)), Some(Ty::Float),)
+                            | (Some(Ty::Float), Some(Ty::Bits(BitsWidth::B64)),)
+                    ),
+                    _ => false,
+                }
+            });
+            if !float_bits_view
+                && let Some((from, to)) =
+                    radix_codegen_shared::list_width_change(self.types, source_ty, target)
             {
                 let Some(be) = self.endian_hint(params) else {
                     return Err(list_width_refusal(&from, &to));

@@ -38,7 +38,7 @@ use crate::error::unsupported;
 use crate::helpers::Helper;
 use crate::items::Omission;
 use crate::leaf_routes;
-use crate::ty::{Elem, Inner, IntWidth, Ty, classify, int_width_of_bits, returns};
+use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral,
@@ -79,6 +79,8 @@ pub(crate) enum Value {
     Void,
     /// A pointer to an arena-allocated list.
     List(Elem),
+    /// A flat tensor handle whose backing buffer and shape live on the C heap.
+    Tensor(TensorElem),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -119,6 +121,7 @@ impl From<Ty> for Value {
             Ty::Text => Value::Text,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
+            Ty::Tensor(elem) => Value::Tensor(elem),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -457,12 +460,21 @@ impl Emitter<'_> {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
                     Some(Ty::Set(elem)) => self.empty_set(elem),
                     Some(Ty::Map(k, v)) => self.empty_map(k, v),
+                    Some(Ty::Tensor(elem)) => self.empty_tensor(expr, elem),
                     _ => self.empty_list(expr),
                 }
             }
             HirExpressionKind::Array(elements) => self.list_literal(expr, elements),
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
+                if base
+                    .ty
+                    .map(|ty| classify(self.types, ty))
+                    .transpose()?
+                    .is_some_and(|class| matches!(class, Ty::Tensor(_)))
+                {
+                    return Err(unsupported("tensor indexing outside the C carrier subset"));
+                }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
                     None => self.list_read(base, index),
@@ -639,6 +651,9 @@ impl Emitter<'_> {
         if let (Some(Ty::Text), Some(receiver_ty)) = (class, receiver.ty) {
             let receiver = self.expr(receiver)?;
             return self.text_method(receiver, receiver_ty, method, args);
+        }
+        if let Some(Ty::Tensor(elem)) = class {
+            return self.tensor_method(receiver, method, args, elem);
         }
         if let Some(Ty::Set(_)) = class {
             return self.set_method(receiver, method, args);
@@ -1429,6 +1444,10 @@ impl Emitter<'_> {
                 "bool ".to_owned()
             }
             Value::List(elem) | Value::Set(elem) => self.elem_list_c_pointer(elem)?,
+            Value::Tensor(elem) => {
+                self.need_class(Ty::Tensor(elem));
+                self.c_type(Ty::Tensor(elem))?
+            }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
             Value::Float32 => "float ".to_owned(),
@@ -2716,6 +2735,7 @@ impl Emitter<'_> {
                 Value::Float,
             )
             .with_effect(value.effect)),
+            (Ty::Tensor(slot), Value::Tensor(elem)) if slot == elem => Ok(value),
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {

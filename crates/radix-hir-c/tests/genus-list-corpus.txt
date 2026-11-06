@@ -1,9 +1,9 @@
 # Corpus sources for the C genus-list differential regression check.
 # Paths are relative to the repository root; this is the verified pass subset,
 # not an inventory of every exemplar that uses a genus list.
-corpus/genus/callee-record-list-lifetime.fab
-corpus/genus/callee-record-list-store.fab
-corpus/genus/nested-mutation.fab
-corpus/integratio/arena-mixta.fab
-corpus/lista/mut-list-element-alias.fab
-corpus/lista/mut-list-element-alias-field.fab
+corpus/reference/keyword/genus/callee-record-list-lifetime.fab
+corpus/reference/keyword/genus/callee-record-list-store.fab
+corpus/reference/keyword/genus/nested-mutation.fab
+corpus/reference/concept/integratio/arena-mixta.fab
+corpus/reference/keyword/lista/mut-list-element-alias.fab
+corpus/reference/keyword/lista/mut-list-element-alias-field.fab
