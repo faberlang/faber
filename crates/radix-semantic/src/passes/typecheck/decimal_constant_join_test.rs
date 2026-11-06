@@ -84,7 +84,7 @@ fn constant_beside_d64_is_checked_for_range() {
 }
 
 #[test]
-fn typed_operands_beside_d64_still_need_conversio() {
+fn typed_operands_beside_d64_still_need_conversion() {
     assert_rejects_with_issue_la(
         &format!("functio f({D} d, numerus n) → {D} {{ redde d + n }}"),
         "numeric_family_crossing_requires_conversio",

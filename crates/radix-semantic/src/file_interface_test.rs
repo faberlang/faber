@@ -17,7 +17,7 @@ use radix_syntax::GenericParamKind;
 use radix_types::AppliedArg;
 
 /// One unconstrained, default-free `magnitudo` descriptor for call fixtures.
-fn magnitudo_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
+fn size_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
     GenericParamDescriptor {
         name: symbol,
         sort: GenericParamSort::Magnitudo,
@@ -152,7 +152,7 @@ fn twin_sig(types: &mut TypeTable, interner: &mut Interner) -> FuncSig {
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim_m, dim_k]));
     let tensor = types.tensor_with_shape(elem, shape);
     FuncSig {
-        type_params: vec![magnitudo_param(m), magnitudo_param(k)],
+        type_params: vec![size_param(m), size_param(k)],
         params: vec![ParamType {
             ty: tensor,
             mode: crate::SemanticParamMode::Owned,
@@ -268,7 +268,7 @@ fn twin_callable_round_trips_param_witnesses_to_consumer_tables() {
 /// the wrapper the async/generator flags declare, so the consumer's `FuncSig`
 /// matches the exporter's.
 #[test]
-fn async_callable_import_wraps_return_in_promissum_failable() {
+fn async_callable_import_wraps_return_in_promise_failable() {
     let callable = InterfaceCallable {
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
@@ -915,7 +915,7 @@ fn ranged_list_round_trips_through_the_snapshot() {
 }
 
 #[test]
-fn bounded_byte_list_round_trips_as_bounded_octeti() {
+fn bounded_byte_list_round_trips_as_bounded_bytes() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let capacity = types.intern_index(IndexExpr::Literal(16));

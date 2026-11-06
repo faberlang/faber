@@ -81,7 +81,7 @@ functio product(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2
 }
 
 #[test]
-fn matrix_applica_typechecks_matching_vector_width() {
+fn matrix_apply_typechecks_matching_vector_width() {
     accepts(
         r"
 functio apply(matrix<f32, [2, 3]> m, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 2> {
@@ -92,7 +92,7 @@ functio apply(matrix<f32, [2, 3]> m, vector<f32, magnitudo 3> v) → vector<f32,
 }
 
 #[test]
-fn matrix_applica_rejects_vector_width_mismatch() {
+fn matrix_apply_rejects_vector_width_mismatch() {
     rejects_with_issue(
         r"
 functio apply(matrix<f32, [2, 2]> m, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 2> {
@@ -104,7 +104,7 @@ functio apply(matrix<f32, [2, 2]> m, vector<f32, magnitudo 3> v) → vector<f32,
 }
 
 #[test]
-fn matrix_applica_typechecks_parametric_shape() {
+fn matrix_apply_typechecks_parametric_shape() {
     // S0-G9: dimension-neutral matvec — parametric [R, C] applies a
     // vector of width C and returns a vector of width R.
     accepts(
@@ -117,7 +117,7 @@ functio apply<magnitudo R, magnitudo C>(matrix<f32, [R, C]> m, vector<f32, magni
 }
 
 #[test]
-fn matrix_transpone_typechecks_and_swaps_literal_shape() {
+fn matrix_transpose_typechecks_and_swaps_literal_shape() {
     accepts(
         r"
 functio transpose(matrix<f32, [2, 3]> m) → matrix<f32, [3, 2]> {
@@ -128,7 +128,7 @@ functio transpose(matrix<f32, [2, 3]> m) → matrix<f32, [3, 2]> {
 }
 
 #[test]
-fn matrix_transpone_typechecks_and_swaps_parametric_shape() {
+fn matrix_transpose_typechecks_and_swaps_parametric_shape() {
     // S0-G9: dimension-neutral transpose — [R, C] → [C, R] in a generic body.
     accepts(
         r"
@@ -140,7 +140,7 @@ functio transpose<magnitudo R, magnitudo C>(matrix<f32, [R, C]> m) → matrix<f3
 }
 
 #[test]
-fn matrix_transpone_rejects_arguments() {
+fn matrix_transpose_rejects_arguments() {
     // The registry owns the zero-arity contract: an argument makes the
     // method unresolved rather than a wrong-arity call.
     rejects_with_issue(

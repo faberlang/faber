@@ -12,7 +12,7 @@ use radix_target::Target;
 // name the glyphs, as for a vector or a tensor (this reverses the earlier A1
 // list-list `*` and `/`).
 #[test]
-fn numeric_lista_multiply_and_divide_between_lists_name_the_glyphs() {
+fn numeric_list_multiply_and_divide_between_lists_name_the_glyphs() {
     assert_rejects_with_issue(
         r"functio multiplica(lista<numerus> a, lista<numerus> b) → lista<numerus> {
     redde a * b
@@ -28,7 +28,7 @@ fn numeric_lista_multiply_and_divide_between_lists_name_the_glyphs() {
 }
 
 #[test]
-fn numeric_lista_static_bounds_must_match() {
+fn numeric_list_static_bounds_must_match() {
     assert_accepts(
         r"functio same(lista<numerus, magnitudo 3> a, lista<numerus, magnitudo 3> b) → lista<numerus, magnitudo 3> {
     redde a + b
@@ -43,7 +43,7 @@ fn numeric_lista_static_bounds_must_match() {
 }
 
 #[test]
-fn numeric_lista_multiplication_is_broadcast_not_repetition() {
+fn numeric_list_multiplication_is_broadcast_not_repetition() {
     // The result remains a fresh list expression, not an integer repetition
     // count. A2 supplies the elementwise lowering; A1 only admits its type.
     let fixture = analyze_ok(
@@ -73,7 +73,7 @@ fn numeric_lista_multiplication_is_broadcast_not_repetition() {
 }
 
 #[test]
-fn numeric_lista_operator_law_is_localized_in_en_and_la() {
+fn numeric_list_operator_law_is_localized_in_en_and_la() {
     let diagnostic = Diagnostic::error("SEM011")
         .with_code("SEM011")
         .with_arg("issue", "numeric_lista_operator_law")
@@ -99,7 +99,7 @@ fn numeric_lista_operator_law_is_localized_in_en_and_la() {
 }
 
 #[test]
-fn numeric_lista_operator_law_uses_rust_semantic_pipeline() {
+fn numeric_list_operator_law_uses_rust_semantic_pipeline() {
     let result = crate::test_support::analyze_source_for_target(
         "functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> { redde a + b }",
         Target::HirRust,
@@ -110,7 +110,7 @@ fn numeric_lista_operator_law_uses_rust_semantic_pipeline() {
 // ---- 2026-10-04 aggregate operator rulings --------------------------------
 
 #[test]
-fn numeric_lista_constant_joins_by_value_like_a_tensor() {
+fn numeric_list_constant_joins_by_value_like_a_tensor() {
     // `xs + 300` cannot stay `u8`; the element joins to `u16` (F9).
     assert_accepts(
         r"functio wide(lista<u8> xs) → lista<u16> {
@@ -126,7 +126,7 @@ fn numeric_lista_constant_joins_by_value_like_a_tensor() {
 }
 
 #[test]
-fn numeric_lista_remainder_takes_a_scalar_on_either_side() {
+fn numeric_list_remainder_takes_a_scalar_on_either_side() {
     assert_accepts(
         r"functio left(lista<numerus> xs, numerus n) → lista<numerus> {
     redde xs % n
@@ -144,7 +144,7 @@ functio right(lista<numerus> xs, numerus n) → lista<numerus> {
 }
 
 #[test]
-fn numeric_lista_true_division_takes_its_width_from_ruling_23() {
+fn numeric_list_true_division_takes_its_width_from_ruling_23() {
     assert_accepts(
         r"functio ints(lista<numerus> a, lista<numerus> b) → lista<fractus> {
     redde a ÷ b
@@ -171,7 +171,7 @@ functio floats(lista<f32> a) → lista<f32> {
 }
 
 #[test]
-fn numeric_lista_unary_minus_keeps_the_list() {
+fn numeric_list_unary_minus_keeps_the_list() {
     assert_accepts(
         r"functio negated(lista<numerus> xs) → lista<numerus> {
     redde -xs
@@ -189,7 +189,7 @@ functio bounded(lista<f32, magnitudo 4> xs) → lista<f32, magnitudo 4> {
 }
 
 #[test]
-fn numeric_lista_glyphs_reject_scalars_and_mixed_elements() {
+fn numeric_list_glyphs_reject_scalars_and_mixed_elements() {
     assert_rejects_with_issue(
         r"functio scalar(lista<numerus> xs) → lista<numerus> {
     redde xs ⊙ 2
@@ -205,7 +205,7 @@ fn numeric_lista_glyphs_reject_scalars_and_mixed_elements() {
 }
 
 #[test]
-fn numeric_lista_capacity_is_part_of_the_type_for_every_pairing_form() {
+fn numeric_list_capacity_is_part_of_the_type_for_every_pairing_form() {
     assert_rejects_with_issue(
         r"functio hadamard(lista<numerus, magnitudo 4> a, lista<numerus, magnitudo 8> b) → lista<numerus, magnitudo 4> {
     redde a ⊙ b
@@ -229,7 +229,7 @@ functio scalar(lista<numerus, magnitudo 4> a) → lista<numerus, magnitudo 4> {
 }
 
 #[test]
-fn lista_arithmetic_diagnostics_are_localized_in_en_and_la() {
+fn list_arithmetic_diagnostics_are_localized_in_en_and_la() {
     let cases: [(&str, Vec<(&str, &str)>, &str, &str); 4] = [
         (
             "lista_multiply_requires_glyph",
@@ -276,7 +276,7 @@ fn lista_arithmetic_diagnostics_are_localized_in_en_and_la() {
 }
 
 #[test]
-fn lista_of_bits_orders_with_whole_value_equality_only() {
+fn list_of_bits_orders_with_whole_value_equality_only() {
     assert_rejects_with_issue(
         r"functio ordered(lista<b8> a, lista<b8> b) → lista<bivalens> {
     redde a ≺ b
@@ -291,7 +291,7 @@ fn lista_of_bits_orders_with_whole_value_equality_only() {
 }
 
 #[test]
-fn lista_bits_whole_equality_only_is_localized_in_en_and_la() {
+fn list_bits_whole_equality_only_is_localized_in_en_and_la() {
     let diagnostic = Diagnostic::error("SEM011")
         .with_code("SEM011")
         .with_arg("issue", "lista_bits_whole_equality_only");
@@ -385,7 +385,7 @@ fn bool_list_logic_refuses_non_bool_elements_by_name() {
 }
 
 #[test]
-fn numeric_lista_comparison_capacity_mismatch_adds_no_scalar_operand_diagnostic() {
+fn numeric_list_comparison_capacity_mismatch_adds_no_scalar_operand_diagnostic() {
     for glyph in ["≺", "≅"] {
         let source = format!(
             "functio mismatched(lista<numerus, magnitudo 4> a, lista<numerus, magnitudo 8> b) → lista<bivalens, magnitudo 4> {{

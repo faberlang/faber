@@ -51,7 +51,7 @@ fn rejects_with_issue(source: &str, issue: &str) {
 /// `BoundedAscii { 1 }` (the previous `numerus` / bare-`ascii` return
 /// rejected this annotation).
 #[test]
-fn scalar_textus_index_infers_ascii() {
+fn scalar_text_index_infers_ascii() {
     accepts(
         r#"incipit {
     sit textus s ← "ab"
@@ -63,7 +63,7 @@ fn scalar_textus_index_infers_ascii() {
 
 /// A scalar index on an `ascii` value is one scalar: `littera` (D10.3).
 #[test]
-fn scalar_ascii_index_infers_littera() {
+fn scalar_ascii_index_infers_character() {
     accepts(
         r"incipit {
     sit ascii s ← 'ab'
@@ -76,7 +76,7 @@ fn scalar_ascii_index_infers_littera() {
 /// Direct type pin: `s[i]` on bare `textus` is `BoundedAscii { 1 }` (F5
 /// held); on bare `ascii` it is `littera` (D10.3).
 #[test]
-fn scalar_index_type_is_ascii_one_for_textus_littera_for_ascii() {
+fn scalar_index_type_is_ascii_one_for_text_character_for_ascii() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let interner = Interner::new();
@@ -131,7 +131,7 @@ fn scalar_index_eq_ascii_literals_compile() {
 /// local, and comparing a range slice to an ascii literal is still an
 /// exact-types error (a slice is not a single character).
 #[test]
-fn range_index_still_textus() {
+fn range_index_still_text() {
     accepts(
         r#"incipit {
     sit textus s ← "hello"
@@ -151,7 +151,7 @@ fn range_index_still_textus() {
 /// `s[i] ≡ 97` stays a strict SEM010 exact-types error (live naming
 /// `SemanticErrorKind::TypeMismatch`).
 #[test]
-fn scalar_index_eq_numerus_rejects_with_sem010() {
+fn scalar_index_eq_integer_rejects_with_sem010() {
     let result = compile(
         r#"incipit {
     sit textus s ← "ab"
@@ -200,7 +200,7 @@ fn bounded_ascii_literal_rejects_payload_over_capacity() {
 }
 
 #[test]
-fn bounded_ascii_scalar_index_returns_littera() {
+fn bounded_ascii_scalar_index_returns_character() {
     accepts(
         r"incipit {
     sit ascii<magnitudo 8> source ← 'abc'

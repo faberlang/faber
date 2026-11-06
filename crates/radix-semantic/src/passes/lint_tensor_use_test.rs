@@ -93,7 +93,7 @@ fn write_through_a_plain_bind_alias_is_a_mut_param_write() {
 }
 
 #[test]
-fn mut_param_shared_into_a_varia_cell_is_not_unused() {
+fn mut_param_shared_into_a_mutable_cell_is_not_unused() {
     // Even without a write, the alias bind needs the parameter's `mut`:
     // `let` on `p` makes `mut Box b ← p` SEM065.
     let source = format!(

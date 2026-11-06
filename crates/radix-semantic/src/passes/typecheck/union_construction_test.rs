@@ -78,7 +78,7 @@ fn analyze_consumer_diagnostics(source: &str) -> Vec<crate::SemanticError> {
 }
 
 #[test]
-fn imported_union_qualified_finge_construction_checks_green() {
+fn imported_union_qualified_construct_construction_checks_green() {
     // uvf-u3 done_when (b): `finge token.Palabra { … } ∷ token.TokenKind`
     // (module-alias qualified variant + qualified cast) parses and binds to
     // the imported variant identity.
@@ -96,7 +96,7 @@ functio construct() → token.TokenKind {
 }
 
 #[test]
-fn imported_union_full_path_finge_construction_checks_green() {
+fn imported_union_full_path_construct_construction_checks_green() {
     // The three-segment form — `finge token.TokenKind.Palabra { … }` — names
     // the imported union explicitly as the penultimate segment, resolving the
     // variant through the imported enum's parent link.
@@ -178,7 +178,7 @@ functio construct() → token.TokenKind {
 }
 
 #[test]
-fn imported_union_qualified_finge_with_payload_checks_green() {
+fn imported_union_qualified_construct_with_payload_checks_green() {
     // uvf-u3 done_when (d), rivus shape: a payload-bearing variant constructs
     // through the import alias, replacing a `token_kind_*()` constructor.
     let source = r#"importa ex "./token" token

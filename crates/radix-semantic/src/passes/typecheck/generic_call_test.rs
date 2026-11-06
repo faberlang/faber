@@ -57,7 +57,7 @@ incipit {
 }
 
 #[test]
-fn explicit_generic_call_binds_ranged_lista_argument() {
+fn explicit_generic_call_binds_ranged_list_argument() {
     accepts(
         r#"functio count<T>(lista<T, magnitudo 1…∞> xs) → numerus {
     redde xs.longitudo()
@@ -127,7 +127,7 @@ incipit {
 }
 
 #[test]
-fn explicit_magnitudo_natural_args_bind_at_call_site() {
+fn explicit_size_natural_args_bind_at_call_site() {
     // gradus nn.fab: `linear_from_raw<size 2, size 2, size 2>(...)` — `size`
     // typeArguments on magnitudo params.
     accepts(
@@ -144,7 +144,7 @@ incipit {
 }
 
 #[test]
-fn generic_call_forwards_symbolic_magnitudo_args_to_generic_callee() {
+fn generic_call_forwards_symbolic_size_args_to_generic_callee() {
     // GSF-1: a generic caller must pass its own magnitudo witnesses on to a
     // generic callee (`forward<T, D>` spelling `sink<size T, size D>(x)`), not report
     // SEM008 unknown_type_name at the symbolic callee argument.
@@ -166,7 +166,7 @@ incipit {
 }
 
 #[test]
-fn generic_call_forwards_mixed_symbolic_and_natural_magnitudo_args() {
+fn generic_call_forwards_mixed_symbolic_and_natural_size_args() {
     // A forwarded witness may sit beside a natural literal in one list.
     accepts(
         r"functio sink<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
@@ -248,7 +248,7 @@ incipit { tacet }",
 }
 
 #[test]
-fn explicit_magnitudo_natural_args_reject_wrong_arity() {
+fn explicit_size_natural_args_reject_wrong_arity() {
     rejects_with_issue(
         r"functio take<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
     redde x
@@ -263,7 +263,7 @@ incipit {
 }
 
 #[test]
-fn explicit_magnitudo_natural_args_reject_wrong_kind() {
+fn explicit_size_natural_args_reject_wrong_kind() {
     rejects_with_issue(
         r"functio take<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
     redde x
@@ -292,7 +292,7 @@ incipit {
 }
 
 #[test]
-fn mixed_hole_first_param_is_bare_numerus() {
+fn mixed_hole_first_param_is_bare_integer() {
     let unit = crate::test_support::analyze_ok_la(
         r#"functio both<A, B>(A a, B b) → A {
     redde a
@@ -390,7 +390,7 @@ incipit {
 }
 
 #[test]
-fn genus_applied_hole_solves_from_field() {
+fn record_applied_hole_solves_from_field() {
     accepts(
         r"genus C<T> {
     varia T value
@@ -653,7 +653,7 @@ fn explicit_generic_call_rejects_template_application() {
 }
 
 #[test]
-fn explicit_generic_call_rejects_ignotum_callee() {
+fn explicit_generic_call_rejects_unknown_callee() {
     rejects_with_args(
         r#"functio box(ignotum v) → ignotum {
     redde v
@@ -679,7 +679,7 @@ fn explicit_generic_call_rejects_inferred_callee() {
 }
 
 #[test]
-fn explicit_generic_call_rejects_ignotum_receiver_method() {
+fn explicit_generic_call_rejects_unknown_receiver_method() {
     rejects_with_args(
         r"functio box(ignotum v) → ignotum {
     redde v
@@ -730,7 +730,7 @@ fn empty_generic_catalog_row_rejects_type_args_without_a_method_name_branch() {
 }
 
 #[test]
-fn sermo_tuus_typed_view_typechecks_in_iteration() {
+fn stream_input_typed_view_typechecks_in_iteration() {
     accepts(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -743,7 +743,7 @@ fn sermo_tuus_typed_view_typechecks_in_iteration() {
 }
 
 #[test]
-fn sermo_tuus_bare_view_defaults_to_valor_frames() {
+fn stream_input_bare_view_defaults_to_value_frames() {
     accepts(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -757,7 +757,7 @@ fn sermo_tuus_bare_view_defaults_to_valor_frames() {
 }
 
 #[test]
-fn sermo_directional_live_methods_typecheck() {
+fn stream_directional_live_methods_typecheck() {
     accepts(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -777,7 +777,7 @@ fn sermo_directional_live_methods_typecheck() {
 }
 
 #[test]
-fn sermo_tuus_rejects_more_than_one_payload_type_arg() {
+fn stream_input_rejects_more_than_one_payload_type_arg() {
     rejects_with_args(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -791,7 +791,7 @@ fn sermo_tuus_rejects_more_than_one_payload_type_arg() {
 }
 
 #[test]
-fn sermo_meus_bare_view_typechecks() {
+fn stream_output_bare_view_typechecks() {
     accepts(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -801,7 +801,7 @@ fn sermo_meus_bare_view_typechecks() {
 }
 
 #[test]
-fn sermo_meus_typed_view_typechecks() {
+fn stream_output_typed_view_typechecks() {
     accepts(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -811,7 +811,7 @@ fn sermo_meus_typed_view_typechecks() {
 }
 
 #[test]
-fn sermo_meus_rejects_more_than_one_payload_type_arg() {
+fn stream_output_rejects_more_than_one_payload_type_arg() {
     rejects_with_args(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
@@ -1033,7 +1033,7 @@ incipit {
 }
 
 #[test]
-fn imported_namespace_generic_call_binds_explicit_magnitudo_args() {
+fn imported_namespace_generic_call_binds_explicit_size_args() {
     // Control F repaired: explicit size witnesses on the imported generic
     // callee instantiate instead of tripping the dynamic-receiver rejection
     // the ignotum route produced.
@@ -1152,7 +1152,7 @@ functio _probe(tensor<f32, [4, 8]> a, tensor<f32, [4, 8]> b) → tensor<f32, [4,
 }
 
 #[test]
-fn ignotum_value_receiver_method_keeps_dynamic_route() {
+fn unknown_value_receiver_method_keeps_dynamic_route() {
     // Ordinary unknown callees stay on their existing diagnostics: an
     // ignotum-typed VALUE receiver (not an import namespace) keeps the
     // documented escape, including its explicit-type-args rejection.

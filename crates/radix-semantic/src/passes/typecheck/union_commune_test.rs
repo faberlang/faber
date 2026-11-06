@@ -105,7 +105,7 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
 }
 
 #[test]
-fn commune_union_construct_match_and_member_access_checks_green() {
+fn shared_union_construct_match_and_member_access_checks_green() {
     assert_checks_green(
         &format!(
             r#"{SHAPE_ERROR}
@@ -136,7 +136,7 @@ incipit {{
 }
 
 #[test]
-fn shared_spelling_resolves_to_the_commune_marker() {
+fn latin_and_english_shared_markers_resolve_to_one_field() {
     assert_checks_green(
         r#"discretio ShapeError {
     @ shared
@@ -159,7 +159,7 @@ incipit {
 }
 
 #[test]
-fn construction_requires_commune_fields() {
+fn construction_requires_shared_fields() {
     test_support::assert_rejects_with_issue_la(
         &format!(
             r"{SHAPE_ERROR}
@@ -174,7 +174,7 @@ incipit {{
 }
 
 #[test]
-fn commune_field_assignment_is_rejected() {
+fn shared_field_assignment_is_rejected() {
     test_support::assert_rejects_with_issue_la(
         &format!(
             r#"{SHAPE_ERROR}
@@ -205,7 +205,7 @@ functio render(shape.ShapeError e) → textus {
 }
 
 #[test]
-fn imported_union_construction_requires_commune_field() {
+fn imported_union_construction_requires_shared_field() {
     let source = r#"importa ex "./shape" shape
 
 functio boom() → shape.ShapeError {
@@ -223,7 +223,7 @@ functio boom() → shape.ShapeError {
 }
 
 #[test]
-fn imported_union_match_binds_commune_field() {
+fn imported_union_match_binds_shared_field() {
     let source = r#"importa ex "./shape" shape
 
 functio describe(shape.ShapeError e) → textus {
@@ -244,7 +244,7 @@ functio describe(shape.ShapeError e) → textus {
 }
 
 #[test]
-fn publica_stacking_on_commune_field_checks_green() {
+fn public_stacking_on_shared_field_checks_green() {
     assert_checks_green(
         r"discretio ShapeError {
     @ publica

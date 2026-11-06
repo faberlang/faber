@@ -12,7 +12,7 @@ fn accepts(result: &crate::SemanticResult) {
 }
 
 #[test]
-fn scalar_longitudo_sectio_loop_typechecks_for_non_ascii_text() {
+fn scalar_length_slice_loop_typechecks_for_non_ascii_text() {
     accepts(&compile(
         r#"incipit {
     sit textus s ← "café"

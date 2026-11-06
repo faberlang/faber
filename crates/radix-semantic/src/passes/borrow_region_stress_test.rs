@@ -129,7 +129,7 @@ incipit {
 }
 
 #[test]
-fn perge_back_edge_does_not_resurrect_released_borrow() {
+fn continue_back_edge_does_not_resurrect_released_borrow() {
     // The `perge` continue edge returns to the header; the source write sits
     // before it but after the borrow's last use, so the region stays dead.
     assert_accepted(

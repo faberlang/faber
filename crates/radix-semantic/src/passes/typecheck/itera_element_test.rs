@@ -9,7 +9,7 @@ use crate::test_support;
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
 /// Type recorded on the `itera` source expression of the first function body.
-fn itera_source_type(unit: &test_support::AnalyzedFixture) -> Option<radix_types::Type> {
+fn iteration_source_type(unit: &test_support::AnalyzedFixture) -> Option<radix_types::Type> {
     let hir = unit.hir.as_ref()?;
     let body = hir.items.iter().find_map(|item| match &item.kind {
         HirItemKind::Function(function) => function.body.as_ref(),
@@ -29,7 +29,7 @@ fn itera_source_type(unit: &test_support::AnalyzedFixture) -> Option<radix_types
 }
 
 #[test]
-fn itera_ordo_ex_members_check_and_bind_the_enum() {
+fn iteration_enum_from_members_check_and_bind_the_enum() {
     // Operator ruling 2026-10-15: an enum name in `itera ex`
     // source position iterates the enum's own members in declared order. The
     // loop checks with no error and the binder takes the enum type; the
@@ -45,7 +45,7 @@ functio f() → vacuum {
 }",
     );
     assert!(unit.is_ok(), "diagnostics: {:?}", unit.diagnostics);
-    let source_ty = itera_source_type(&unit).expect("enum iteration source type");
+    let source_ty = iteration_source_type(&unit).expect("enum iteration source type");
     assert!(
         matches!(source_ty, radix_types::Type::Enum(_)),
         "binder source dispatch type is the enum itself, got {source_ty:?}"

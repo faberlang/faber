@@ -17,7 +17,7 @@ fn only_order_rows(source: &str) -> Vec<(radix_hir::DefId, i64)> {
 }
 
 #[test]
-fn ordo_order_compare_typechecks() {
+fn enum_order_compare_typechecks() {
     let rows = only_order_rows(&format!(
         "{STATUS}incipit {{ nota Status.pendens ≺ Status.actum }}"
     ));

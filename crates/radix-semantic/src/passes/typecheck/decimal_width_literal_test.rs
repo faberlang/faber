@@ -17,7 +17,7 @@ fn d64_literal_out_of_range_rejects() {
 }
 
 #[test]
-fn bare_decimal_stays_fractus() {
+fn bare_decimal_stays_float() {
     // Ruling: bare 4.2 stays float — it must not flow into bare number.
     let fixture = analyze_source_la("incipit { sit numerus a ← 4.2 }");
     assert!(fixture.is_err(), "bare 4.2 keeps fractus inference");

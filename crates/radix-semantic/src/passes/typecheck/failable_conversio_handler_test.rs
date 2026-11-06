@@ -42,7 +42,7 @@ fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
 }
 
 #[test]
-fn every_failable_conversio_kind_is_rejected_without_a_handler() {
+fn every_failable_conversion_kind_is_rejected_without_a_handler() {
     for (param, target) in [
         ("textus", "numerus"),
         ("fractus", "numerus"),
@@ -81,13 +81,13 @@ fn registered_row_with_a_declared_channel_uses_the_same_rule() {
 // --- the three covers ----------------------------------------------------
 
 #[test]
-fn default_covers_the_conversio() {
+fn default_covers_the_conversion() {
     assert_accepts_la("functio g(numerus x) → u8 {\n    redde x ↦ u8 ⊥ 0\n}\n");
     assert_accepts_la("functio g(textus s) → numerus {\n    redde s ↦ numerus ⊥ 0\n}\n");
 }
 
 #[test]
-fn fac_cape_covers_the_conversio() {
+fn try_catch_covers_the_conversion() {
     assert_accepts_la(concat!(
         "functio g(numerus x) → numerus {\n",
         "    fac {\n        redde x ↦ u8\n    } cape err {\n        redde 0\n    }\n",
@@ -96,7 +96,7 @@ fn fac_cape_covers_the_conversio() {
 }
 
 #[test]
-fn capta_covers_the_conversio() {
+fn capture_covers_the_conversion() {
     assert_accepts_la(concat!(
         "functio g(textus s) → vacuum {\n",
         "    sit _ r ← capta { s ↦ u8 }\n    nota r\n",
@@ -191,7 +191,7 @@ fn policy_word_targets_are_exempt() {
 /// direct `fac/cape` types its catch binding `textus` (not the `ignotum`
 /// escape): the text payload is usable as text and is not a number.
 #[test]
-fn float_into_policy_word_types_the_catch_binding_as_textus() {
+fn float_into_policy_word_types_the_catch_binding_as_text() {
     for word in ["modulus<u8>", "saturatus<u8>"] {
         let program = |binding: &str| {
             format!(

@@ -186,7 +186,7 @@ fn true_division_of_inf_is_f64() {
 }
 
 #[test]
-fn summa_of_a_list_of_inf_is_inf() {
+fn sum_of_a_list_of_inf_is_inf() {
     assert_eq!(
         width_of("sit inf x ← 3\nsit lista<inf> xs ← [x, x]", "xs.summa()"),
         Some(Inf)
@@ -454,7 +454,7 @@ fn inf_packs_into_ascii_digits_through_a_radix_hint() {
 }
 
 #[test]
-fn inf_converts_to_and_from_octeti_through_an_endian_hint() {
+fn inf_converts_to_and_from_bytes_through_an_endian_hint() {
     test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via Be"));
     test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via Le"));
     test_support::assert_accepts_la(&conversion("inf a", "lista<b8>", "a ↦ lista<b8> via Be"));
@@ -475,7 +475,7 @@ fn inf_converts_to_and_from_octeti_through_an_endian_hint() {
 }
 
 #[test]
-fn inf_and_valor_convert_both_ways() {
+fn inf_and_value_convert_both_ways() {
     test_support::assert_accepts_la(&conversion("inf a", "valor", "a ↦ valor"));
     test_support::assert_accepts_la(&conversion("valor a", "inf", "a ↦ inf ⊥ 0"));
 }
@@ -606,7 +606,7 @@ fn a_big_literal_normalises_to_canonical_decimal_in_hir() {
 }
 
 #[test]
-fn a_big_literal_pattern_on_an_inf_subject_elige_is_accepted() {
+fn a_big_literal_pattern_on_an_inf_subject_match_is_accepted() {
     test_support::assert_accepts_la(&format!(
         "functio f(inf x) → numerus {{\nelige x {{\ncasu {TWO_TO_64} ergo redde 1\ncasu -{TWO_TO_64} ergo redde 2\nceterum ergo redde 0\n}}\n}}\n"
     ));

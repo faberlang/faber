@@ -107,7 +107,7 @@ fn tensor_minus_non_numeric_element_rejects() {
 }
 
 #[test]
-fn tensor_minus_textus_rejects_numeric_operands() {
+fn tensor_minus_text_rejects_numeric_operands() {
     rejects_with_issue(
         r"functio diff(tensor<f32, [2]> a, textus s) → textus {
     redde a - s

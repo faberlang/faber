@@ -11,7 +11,7 @@ use radix_target::Target;
 
 /// Direct table pin: `textus.cursor()` yields the `littera` text element (D10.1).
 #[test]
-fn textus_cursor_type_is_cursor_of_littera() {
+fn text_cursor_type_is_cursor_of_character() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let interner = Interner::new();
@@ -45,7 +45,7 @@ fn en_pack() -> LocalePack {
 }
 
 #[test]
-fn en_string_cursor_accepts_as_iterator_littera() {
+fn en_string_cursor_accepts_as_iterator_character() {
     let source = r"fn walk(string s) → iterator<char> {
     return s.cursor()
 }";

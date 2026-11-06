@@ -8,7 +8,7 @@
 use crate::test_support;
 
 #[test]
-fn ascii_scalar_index_binds_littera() {
+fn ascii_scalar_index_binds_character() {
     test_support::assert_accepts_la(
         "functio f(ascii s) → vacuum {
     sit littera c ← s[0]

@@ -56,7 +56,7 @@ functio adPositivam(Mensura m) → Positiva ⇥ textus {
 ";
 
 #[test]
-fn registered_pair_serves_explicit_conversio() {
+fn registered_pair_serves_explicit_conversion() {
     let failable = function_route_failable(&format!(
         "{TEMPERATURES}incipit {{\n    sit Fahrenheit f ← Celsius {{ gradus = 100.0 }} ↦ Fahrenheit\n    nota f.gradus\n}}"
     ));
@@ -64,7 +64,7 @@ fn registered_pair_serves_explicit_conversio() {
 }
 
 #[test]
-fn conversio_function_used_through_arrow_is_not_unused() {
+fn conversion_function_used_through_arrow_is_not_unused() {
     let result = analyze_source_la(&format!(
         "{TEMPERATURES}incipit {{\n    sit Fahrenheit f ← Celsius {{ gradus = 100.0 }} ↦ Fahrenheit\n    nota f.gradus\n}}"
     ));
@@ -80,7 +80,7 @@ fn conversio_function_used_through_arrow_is_not_unused() {
 }
 
 #[test]
-fn unused_private_conversio_still_warns() {
+fn unused_private_conversion_still_warns() {
     let result = analyze_source_la(TEMPERATURES);
     assert!(
         result

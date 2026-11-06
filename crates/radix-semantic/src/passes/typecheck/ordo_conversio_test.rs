@@ -33,7 +33,7 @@ fn routes(source: &str) -> Vec<HirConversioRoute> {
     collector.routes
 }
 
-fn only_ordo_route(source: &str) -> (HirOrdoRow, Vec<Option<i64>>) {
+fn only_enum_route(source: &str) -> (HirOrdoRow, Vec<Option<i64>>) {
     let routes = routes(source);
     assert_eq!(routes.len(), 1, "routes: {routes:?}");
     let HirConversioRoute::Ordo { row, members } = &routes[0] else {
@@ -46,8 +46,8 @@ const COLOR: &str = "ordo Color { rubrum, viridis, caeruleum }\n";
 const STATUS: &str = "ordo Status { pendens = 10, actum, finitum = -3, deletum }\n";
 
 #[test]
-fn ordo_to_numerus_records_implicit_discriminants() {
-    let (row, values) = only_ordo_route(&format!(
+fn enum_to_integer_records_implicit_discriminants() {
+    let (row, values) = only_enum_route(&format!(
         "{COLOR}incipit {{ sit numerus n ← Color.viridis ↦ numerus\n nota n }}"
     ));
     assert_eq!(row, HirOrdoRow::ToNumerus);
@@ -55,8 +55,8 @@ fn ordo_to_numerus_records_implicit_discriminants() {
 }
 
 #[test]
-fn ordo_to_numerus_continues_from_declared_discriminants() {
-    let (row, values) = only_ordo_route(&format!(
+fn enum_to_integer_continues_from_declared_discriminants() {
+    let (row, values) = only_enum_route(&format!(
         "{STATUS}incipit {{ sit numerus n ← Status.actum ↦ numerus\n nota n }}"
     ));
     assert_eq!(row, HirOrdoRow::ToNumerus);
@@ -64,7 +64,7 @@ fn ordo_to_numerus_continues_from_declared_discriminants() {
 }
 
 #[test]
-fn ordo_to_textus_records_member_names() {
+fn enum_to_text_records_member_names() {
     let routes = routes(&format!(
         "{COLOR}incipit {{ sit textus s ← Color.caeruleum ↦ textus\n nota s }}"
     ));
@@ -76,23 +76,23 @@ fn ordo_to_textus_records_member_names() {
 }
 
 #[test]
-fn numerus_to_ordo_with_default_is_accepted() {
-    let (row, _) = only_ordo_route(&format!(
+fn integer_to_enum_with_default_is_accepted() {
+    let (row, _) = only_enum_route(&format!(
         "{COLOR}incipit {{ sit Color c ← 7 ↦ Color ⊥ Color.rubrum\n nota 1 }}"
     ));
     assert_eq!(row, HirOrdoRow::FromNumerus);
 }
 
 #[test]
-fn numerus_to_ordo_propagates_through_a_textus_channel() {
-    let (row, _) = only_ordo_route(&format!(
+fn integer_to_enum_propagates_through_a_text_channel() {
+    let (row, _) = only_enum_route(&format!(
         "{COLOR}functio lege(numerus n) → Color ⇥ textus {{ redde n ↦ Color }}\nincipit {{ nota 1 }}"
     ));
     assert_eq!(row, HirOrdoRow::FromNumerus);
 }
 
 #[test]
-fn numerus_to_ordo_propagation_requires_a_textus_channel() {
+fn integer_to_enum_propagation_requires_a_text_channel() {
     assert_rejects_with_issue_la(
         &format!("{COLOR}functio lege(numerus n) → Color ⇥ numerus {{ redde n ↦ Color }}"),
         "conversio_failure_channel_textus_required",
@@ -100,7 +100,7 @@ fn numerus_to_ordo_propagation_requires_a_textus_channel() {
 }
 
 #[test]
-fn infallible_ordo_rows_reject_a_default() {
+fn infallible_enum_rows_reject_a_default() {
     assert_rejects_with_issue_la(
         &format!("{COLOR}incipit {{ sit numerus n ← Color.viridis ↦ numerus ⊥ 0\n nota n }}"),
         "ordo_conversio_recovery_unsupported",
@@ -112,7 +112,7 @@ fn infallible_ordo_rows_reject_a_default() {
 }
 
 #[test]
-fn string_valued_ordo_has_no_numeric_rows() {
+fn string_valued_enum_has_no_numeric_rows() {
     let source = "ordo Via { domus = \"home\", opus = \"work\" }\n";
     assert_rejects_with_issue_la(
         &format!("{source}incipit {{ sit numerus n ← Via.opus ↦ numerus\n nota n }}"),
@@ -122,7 +122,7 @@ fn string_valued_ordo_has_no_numeric_rows() {
         &format!("{source}incipit {{ sit Via v ← 1 ↦ Via ⊥ Via.domus\n nota 1 }}"),
         "ordo_conversio_string_member",
     );
-    let (row, values) = only_ordo_route(&format!(
+    let (row, values) = only_enum_route(&format!(
         "{source}incipit {{ sit textus s ← Via.opus ↦ textus\n nota s }}"
     ));
     assert_eq!(row, HirOrdoRow::ToTextus);
@@ -130,7 +130,7 @@ fn string_valued_ordo_has_no_numeric_rows() {
 }
 
 #[test]
-fn other_ordo_pairs_stay_unsupported() {
+fn other_enum_pairs_stay_unsupported() {
     assert_rejects_with_issue_la(
         &format!("{COLOR}incipit {{ sit fractus f ← Color.viridis ↦ fractus\n nota f }}"),
         "unsupported_conversio",
@@ -142,7 +142,7 @@ fn other_ordo_pairs_stay_unsupported() {
 }
 
 #[test]
-fn conversio_assign_through_an_ordo_row_fails_closed() {
+fn conversion_assign_through_an_enum_row_fails_closed() {
     assert_rejects_with_issue_la(
         &format!("{COLOR}incipit {{ varia numerus n ← 0\n n ↤ Color.viridis\n nota n }}"),
         "conversio_assign_route_unsupported",
@@ -150,8 +150,8 @@ fn conversio_assign_through_an_ordo_row_fails_closed() {
 }
 
 #[test]
-fn numerus_to_ordo_probes_only_the_first_member_with_a_value() {
-    let (row, values) = only_ordo_route(
+fn integer_to_enum_probes_only_the_first_member_with_a_value() {
+    let (row, values) = only_enum_route(
         "ordo Gradus { primus = 1, alter = 1, tertius }\nincipit { sit Gradus g ← 1 ↦ Gradus ⊥ Gradus.primus\n nota 1 }",
     );
     assert_eq!(row, HirOrdoRow::FromNumerus);

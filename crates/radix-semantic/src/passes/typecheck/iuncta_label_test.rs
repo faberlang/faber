@@ -35,7 +35,7 @@ fn is_constant_index(kind: &HirExpressionKind, index: u64) -> bool {
 }
 
 #[test]
-fn iuncta_label_member_access_typechecks() {
+fn tuple_label_member_access_typechecks() {
     let source = r"
 functio first(f32 a, numerus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
@@ -46,7 +46,7 @@ functio first(f32 a, numerus b) → f32 {
 }
 
 #[test]
-fn iuncta_label_member_lowers_to_the_same_index_as_bracket() {
+fn tuple_label_member_lowers_to_the_same_index_as_bracket() {
     let labeled = r"
 functio first(f32 a, numerus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
@@ -78,7 +78,7 @@ functio first(f32 a, numerus b) → f32 {
 }
 
 #[test]
-fn iuncta_label_bracket_access_stays_legal() {
+fn tuple_label_bracket_access_stays_legal() {
     let source = r"
 functio first(f32 a, numerus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
@@ -89,7 +89,7 @@ functio first(f32 a, numerus b) → f32 {
 }
 
 #[test]
-fn iuncta_labeled_and_unlabeled_types_unify() {
+fn tuple_labeled_and_unlabeled_types_unify() {
     let source = r"
 functio same(f32 a, numerus b) → bivalens {
     sit iuncta<gx: f32, numerus> labeled ← iuncta<f32, numerus> [a, b]
@@ -101,7 +101,7 @@ functio same(f32 a, numerus b) → bivalens {
 }
 
 #[test]
-fn iuncta_keyword_label_member_access_typechecks() {
+fn tuple_keyword_label_member_access_typechecks() {
     let source = r"
 functio first(f32 a) → f32 {
     sit iuncta<fixum: f32> p ← iuncta<f32> [a]
@@ -112,7 +112,7 @@ functio first(f32 a) → f32 {
 }
 
 #[test]
-fn iuncta_param_label_member_access_typechecks() {
+fn tuple_param_label_member_access_typechecks() {
     let source = r"
 functio first(iuncta<gx: f32, numerus> p) → f32 {
     redde p.gx
@@ -144,7 +144,7 @@ fn function_locals(source: &str) -> Vec<(String, HirExpressionKind)> {
 }
 
 #[test]
-fn iuncta_label_destructuring_lowers_fields_by_position() {
+fn tuple_label_destructuring_lowers_fields_by_position() {
     let locals = function_locals(
         r"
 functio split(iuncta<gx: f32, gw: numerus> pair) → f32 {
@@ -166,7 +166,7 @@ functio split(iuncta<gx: f32, gw: numerus> pair) → f32 {
 }
 
 #[test]
-fn iuncta_label_destructuring_allows_partial_binding() {
+fn tuple_label_destructuring_allows_partial_binding() {
     let _locals = function_locals(
         r"
 functio first(iuncta<gx: f32, gw: numerus> pair) → f32 {
@@ -178,7 +178,7 @@ functio first(iuncta<gx: f32, gw: numerus> pair) → f32 {
 }
 
 #[test]
-fn iuncta_label_destructuring_rest_is_the_unbound_subtuple() {
+fn tuple_label_destructuring_rest_is_the_unbound_subtuple() {
     let locals = function_locals(
         r"
 functio second(iuncta<gx: f32, gw: numerus> pair) → numerus {
@@ -203,7 +203,7 @@ functio second(iuncta<gx: f32, gw: numerus> pair) → numerus {
 }
 
 #[test]
-fn iuncta_label_destructuring_mixed_pattern_stays_rejected() {
+fn tuple_label_destructuring_mixed_pattern_stays_rejected() {
     let result = test_support::analyze_source(
         r"
 functio bad(iuncta<gx: f32, gw: numerus> pair) → f32 {

@@ -154,21 +154,21 @@ fn list_clause_on_an_eight_bit_element_is_refused() {
 }
 
 #[test]
-fn bits_list_to_textus_is_a_text_decode_at_widths_8_16_32() {
+fn bits_list_to_text_is_a_text_decode_at_widths_8_16_32() {
     test_support::assert_accepts("functio f(lista<b8> a) → textus { redde a ↦ textus ⊥ \"?\" }");
     test_support::assert_accepts("functio f(lista<b16> a) → textus { redde a ↦ textus ⊥ \"?\" }");
     test_support::assert_accepts("functio f(lista<b32> a) → textus { redde a ↦ textus ⊥ \"?\" }");
 }
 
 #[test]
-fn textus_to_bits_list_is_an_infallible_encode() {
+fn text_to_bits_list_is_an_infallible_encode() {
     test_support::assert_accepts("functio f(textus a) → lista<b8> { redde a ↦ lista<b8> }");
     test_support::assert_accepts("functio f(textus a) → lista<b16> { redde a ↦ lista<b16> }");
     test_support::assert_accepts("functio f(textus a) → lista<b32> { redde a ↦ lista<b32> }");
 }
 
 #[test]
-fn unsigned_number_list_to_textus_stays_refused() {
+fn unsigned_number_list_to_text_stays_refused() {
     test_support::assert_rejects_with_issue(
         "functio f(lista<u8> a) → textus { redde a ↦ textus ⊥ \"?\" }",
         "lista_to_textus_unsupported",

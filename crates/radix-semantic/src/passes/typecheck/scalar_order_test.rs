@@ -39,7 +39,7 @@ fn full_cord_text_order_typechecks() {
 }
 
 #[test]
-fn textus_bindings_whole_string_order_typechecks() {
+fn text_bindings_whole_string_order_typechecks() {
     accepts(&compile(
         r"
 functio prior(textus left, textus right) → bivalens {
@@ -50,7 +50,7 @@ functio prior(textus left, textus right) → bivalens {
 }
 
 #[test]
-fn textus_to_numerus_relational_rejects() {
+fn text_to_integer_relational_rejects() {
     rejects_with_issue(
         &compile("incipit { si \"abc\" ≥ 1 { nota \"bad\" } }"),
         "numeric_operands_required",
@@ -58,7 +58,7 @@ fn textus_to_numerus_relational_rejects() {
 }
 
 #[test]
-fn sectio_binding_mixed_ascii_order_rejects() {
+fn slice_binding_mixed_ascii_order_rejects() {
     // WHY: `s.sectio(0, 1)` types as a whole `textus` cord, and the runner has
     // no `textus`/`ascii` comparison row; the mixed pair is refused here rather
     // than passing the checker and aborting at run.
@@ -85,7 +85,7 @@ fn string_literal_vs_ascii_literal_order_rejects() {
 }
 
 #[test]
-fn unary_textus_predicate_closure_scalar_order_rejects_without_interval_context() {
+fn unary_text_predicate_closure_scalar_order_rejects_without_interval_context() {
     // WHY: scalar closure marking is limited to retenta/expurgata interval helpers
     // (DEFER-047), not every `(textus) → bivalens` parameter.
     rejects_with_issue(
@@ -229,7 +229,7 @@ functio go(ascii<magnitudo 8> bound) {
 }
 
 #[test]
-fn char_literal_assigns_to_textus_slot() {
+fn char_literal_assigns_to_text_slot() {
     accepts(&compile("incipit { sit textus t ← 'a' }"));
 }
 
@@ -316,7 +316,7 @@ fn char_to_single_char_string_order_rejects() {
 }
 
 #[test]
-fn numerus_to_char_relational_rejects() {
+fn integer_to_char_relational_rejects() {
     rejects_with_issue(
         &compile("incipit { si 1 ≥ 'a' { nota \"bad\" } }"),
         "numeric_operands_required",
@@ -324,7 +324,7 @@ fn numerus_to_char_relational_rejects() {
 }
 
 #[test]
-fn char_to_numerus_relational_rejects() {
+fn char_to_integer_relational_rejects() {
     rejects_with_issue(
         &compile("incipit { si 'a' ≥ 1 { nota \"bad\" } }"),
         "numeric_operands_required",

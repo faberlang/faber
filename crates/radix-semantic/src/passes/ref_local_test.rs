@@ -151,7 +151,7 @@ fn ref_over_a_non_optional_union_keeps_the_nested_marker_refusal() {
 }
 
 #[test]
-fn a_dum_test_narrows_an_optional_ref_cursor_to_its_core() {
+fn a_while_test_narrows_an_optional_ref_cursor_to_its_core() {
     // The motivating walk: reads inside the narrowed body need no `?.`, and
     // the re-point after them stays legal.
     let errors = error_issues(&format!(

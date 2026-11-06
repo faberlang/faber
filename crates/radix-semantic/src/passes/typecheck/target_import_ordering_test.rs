@@ -7,7 +7,7 @@ use crate::test_support;
 use radix_target::Target;
 
 #[test]
-fn ordering_on_ignotum_is_admitted() {
+fn ordering_on_unknown_is_admitted() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m
@@ -21,7 +21,7 @@ incipit {
 }
 
 #[test]
-fn ordering_on_ignotum_yields_ignotum_not_bivalens() {
+fn ordering_on_unknown_yields_unknown_not_boolean() {
     test_support::assert_rejects_with_issue_for_target_la(
         r#"
 importa python "math" m

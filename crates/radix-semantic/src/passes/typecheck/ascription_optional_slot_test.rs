@@ -19,7 +19,7 @@ fn rejects(result: &crate::SemanticResult) {
 }
 
 #[test]
-fn declaration_form_list_with_nihil_elements_checks() {
+fn declaration_form_list_with_null_elements_checks() {
     accepts(&compile(
         r"incipit {
   sit lista<numerus ∪ nihil> xs ← [nulla, 1, 2, nulla]
@@ -29,7 +29,7 @@ fn declaration_form_list_with_nihil_elements_checks() {
 }
 
 #[test]
-fn ascribed_list_with_nihil_elements_checks() {
+fn ascribed_list_with_null_elements_checks() {
     accepts(&compile(
         r"incipit {
   sit lista<numerus ∪ nihil> xs ← [nulla, 1, 2, nulla] ∷ lista<numerus ∪ nihil>
@@ -39,7 +39,7 @@ fn ascribed_list_with_nihil_elements_checks() {
 }
 
 #[test]
-fn ascribed_map_with_nihil_value_checks() {
+fn ascribed_map_with_null_value_checks() {
     accepts(&compile(
         r#"incipit {
   sit tabula<textus, numerus ∪ nihil> m ← {"a": null} ∷ tabula<textus, numerus ∪ nihil>
@@ -49,7 +49,7 @@ fn ascribed_map_with_nihil_value_checks() {
 }
 
 #[test]
-fn ascribed_nested_list_with_nihil_elements_checks() {
+fn ascribed_nested_list_with_null_elements_checks() {
     accepts(&compile(
         r"incipit {
   sit lista<lista<numerus ∪ nihil>> n ← [[nulla, 1], [2]] ∷ lista<lista<numerus ∪ nihil>>

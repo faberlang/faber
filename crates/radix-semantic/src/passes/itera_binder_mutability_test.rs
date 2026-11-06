@@ -40,7 +40,7 @@ fn assert_flag(source: &str, node: &'static str, mutable: bool) {
 }
 
 #[test]
-fn itera_carries_binder_mutability() {
+fn iteration_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(
@@ -53,7 +53,7 @@ fn itera_carries_binder_mutability() {
 }
 
 #[test]
-fn itera_lockstep_carries_binder_mutability() {
+fn iteration_lockstep_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(
@@ -67,7 +67,7 @@ fn itera_lockstep_carries_binder_mutability() {
 }
 
 #[test]
-fn summa_carries_binder_mutability() {
+fn sum_carries_binder_mutability() {
     for (modifier, mutable) in [("varia", true), ("sit", false)] {
         assert_flag(
             &format!(

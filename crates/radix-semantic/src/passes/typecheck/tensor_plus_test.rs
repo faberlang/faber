@@ -95,7 +95,7 @@ fn tensor_plus_non_numeric_element_rejects() {
 }
 
 #[test]
-fn tensor_plus_textus_rejects() {
+fn tensor_plus_text_rejects() {
     rejects_with_issue(
         r"functio sum(tensor<f32, [2]> a, textus s) → textus {
     redde a + s

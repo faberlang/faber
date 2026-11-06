@@ -63,7 +63,7 @@ fn format_faber_type_renders_atomic_element() {
 }
 
 #[test]
-fn format_faber_type_renders_failable_promissum_channels() {
+fn format_faber_type_renders_failable_promise_channels() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
@@ -77,7 +77,7 @@ fn format_faber_type_renders_failable_promissum_channels() {
 }
 
 #[test]
-fn format_faber_type_renders_record_as_sorted_ratio() {
+fn format_faber_type_renders_latin_record_surface_with_sorted_fields() {
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
     let w = interner.intern("w");
@@ -93,7 +93,7 @@ fn format_faber_type_renders_record_as_sorted_ratio() {
 }
 
 #[test]
-fn format_faber_type_record_render_round_trips_through_parser() {
+fn format_faber_type_latin_record_surface_round_trips_through_parser() {
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
     let w = interner.intern("w");
@@ -141,7 +141,7 @@ fn policy_float_cells_format_with_policy_word_and_width() {
 
 /// Need-2.2: an interval's compile-time step prints after the bound.
 #[test]
-fn format_faber_type_renders_intervallum_step_suffix() {
+fn format_faber_type_renders_interval_step_suffix() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
@@ -163,7 +163,7 @@ fn format_faber_type_renders_intervallum_step_suffix() {
 /// Need-2.2: only a literal step other than 1 prints; step 1 and
 /// symbolic steps keep the bare `intervallum<T>` spelling byte for byte.
 #[test]
-fn format_faber_type_renders_intervallum_step_one_stays_bare() {
+fn format_faber_type_renders_interval_step_one_stays_bare() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);

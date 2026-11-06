@@ -167,12 +167,12 @@ fn reports_undefined_variable_in_expression() {
 }
 
 #[test]
-fn scribe_family_callee_hints_bare_output_form() {
+fn write_family_callee_hints_bare_output_form() {
     compile_and_expect("incipit { sit _ x ← nota(1) }", "SEM001", "scribe_callee");
 }
 
 #[test]
-fn unknown_non_scribe_callee_stays_unknown_identifier() {
+fn unknown_non_write_callee_stays_unknown_identifier() {
     compile_and_expect(
         "incipit { sit _ x ← missing(1) }",
         "SEM001",
@@ -551,7 +551,7 @@ fn reports_alias_lowering_error_with_structured_event() {
 }
 
 #[test]
-fn resolve_test_reports_tabula_arity() {
+fn resolve_test_reports_map_arity() {
     compile_and_expect("typus Bad = tabula", "SEM008", "tabula_arity");
 }
 
@@ -571,7 +571,7 @@ fn resolve_bounded_source(source: &str) -> (TypeTable, Result<(), Vec<crate::Sem
 }
 
 #[test]
-fn resolve_test_proposed_bounded_lista_typechecks() {
+fn resolve_test_proposed_bounded_list_typechecks() {
     let (_types, resolved) = resolve_bounded_source("typus X = lista<numerus, magnitudo 8>");
     resolved.unwrap_or_else(|errors| {
         panic!("lista<numerus, magnitudo 8> must resolve, got {errors:?}")
@@ -692,7 +692,7 @@ fn reports_incomplete_tensor_type_with_structured_event() {
 }
 
 #[test]
-fn reports_non_index_figura_name_with_structured_event() {
+fn reports_non_index_function_name_with_structured_event() {
     compile_and_expect(
         "functio f<T>(tensor<numerus, T> value) → vacuum {}",
         "SEM010",
@@ -701,7 +701,7 @@ fn reports_non_index_figura_name_with_structured_event() {
 }
 
 #[test]
-fn resolves_local_runtime_value_as_figura_extent() {
+fn resolves_local_runtime_value_as_function_extent() {
     let parsed = parse(lex(
         "functio f(numerus value) → numerus {\n    sit numerus n ← value\n    sit tf32[n, 2] shaped ← value\n    redde n\n}",
     ));
@@ -1616,7 +1616,7 @@ fn reports_non_variant_pattern() {
 }
 
 #[test]
-fn reports_non_variant_finge_suffix() {
+fn reports_non_variant_construct_suffix() {
     // The `finge` path shares the enum-suffix diagnostic policy with the
     // `discerne` pattern path.
     compile_and_expect(
@@ -1725,7 +1725,7 @@ fn ambiguous_bare_variant_expression_reports_variant_ambiguous() {
 }
 
 #[test]
-fn ambiguous_bare_variant_finge_reports_variant_ambiguous() {
+fn ambiguous_bare_variant_construct_reports_variant_ambiguous() {
     compile_and_expect(
         "discretio A { X { numerus v } }\ndiscretio B { X { numerus v } }\n\
          functio f() → A { redde finge X { v = 1 } }",
@@ -1829,7 +1829,7 @@ fn reports_continue_outside_loop() {
 // (and through `cape` arms) to the enclosing loop; it never crosses a closure.
 
 #[test]
-fn accepts_perge_through_fac_cape_to_enclosing_loop() {
+fn accepts_continue_through_try_catch_to_enclosing_loop() {
     let result = compile_ok(
         r"
 incipit {
@@ -1846,7 +1846,7 @@ incipit {
 }
 
 #[test]
-fn accepts_perge_through_plain_fac_within_loop() {
+fn accepts_continue_through_plain_try_within_loop() {
     let result = compile_ok(
         r"
 incipit {
@@ -1860,7 +1860,7 @@ incipit {
 }
 
 #[test]
-fn reports_perge_in_closure_fac_body_with_loop_outside_closure() {
+fn reports_continue_in_closure_try_body_with_loop_outside_closure() {
     let source = r"
 incipit {
     itera ab 0‥3 sit i {
@@ -1872,7 +1872,7 @@ incipit {
 }
 
 #[test]
-fn accepts_perge_in_loop_nested_inside_fac() {
+fn accepts_continue_in_loop_nested_inside_try() {
     let result = compile_ok(
         r"
 incipit {
@@ -1889,7 +1889,7 @@ incipit {
 }
 
 #[test]
-fn accepts_perge_in_cape_arm_inside_loop() {
+fn accepts_continue_in_catch_arm_inside_loop() {
     let result = compile_ok(
         r#"
 incipit {
@@ -1908,7 +1908,7 @@ incipit {
 }
 
 #[test]
-fn accepts_perge_inside_fac_dum_loop() {
+fn accepts_continue_inside_try_while_loop() {
     let result = compile_ok(
         r"
 incipit {
@@ -1925,7 +1925,7 @@ incipit {
 }
 
 #[test]
-fn accepts_rumpe_inside_fac_body() {
+fn accepts_break_inside_try_body() {
     let source = r"
 functio exemplo() → numerus {
     fac {
@@ -1961,7 +1961,7 @@ functio exemplo() → numerus {
 }
 
 #[test]
-fn accepts_perge_inside_fac_body() {
+fn accepts_continue_inside_try_body() {
     let source = r"
 functio exemplo(bivalens condicio) → numerus {
     fac {
@@ -1996,7 +1996,7 @@ functio exemplo(bivalens condicio) → numerus {
 }
 
 #[test]
-fn reports_perge_inside_fac_without_dum_and_no_loop() {
+fn reports_continue_inside_try_without_while_and_no_loop() {
     // Ruling R3: a plain `fac` is not a loop, so with no loop in the function
     // `perge` is the ordinary SEM031 error.
     let source = r"
@@ -2021,7 +2021,7 @@ fn resolves_empty_program() {
 }
 
 #[test]
-fn resolves_program_with_only_incipit_and_nota() {
+fn latin_entrypoint_and_output_keywords_resolve() {
     let result = compile_ok("incipit { nota 42 }");
     assert!(
         result.is_ok(),
@@ -2211,7 +2211,7 @@ fn has_issue(result: &crate::test_support::AnalyzedFixture, code: &str, issue: &
 }
 
 #[test]
-fn shadowed_lege_binding_is_the_value_not_the_builtin() {
+fn shadowed_read_binding_is_the_value_not_the_builtin() {
     let result = compile_ok(
         r#"
 incipit {
@@ -2233,7 +2233,7 @@ incipit {
 }
 
 #[test]
-fn shadowed_lege_fn_is_callable() {
+fn shadowed_read_fn_is_callable() {
     let result = compile_ok(
         r#"
 functio lege(textus path) → textus {
@@ -2258,7 +2258,7 @@ incipit {
 }
 
 #[test]
-fn bound_vacua_is_the_value_beside_a_same_named_binding() {
+fn bound_empty_is_the_value_beside_a_same_named_binding() {
     // F1: the parser's Vacua claim is only a fallback. A live same-named
     // value binding wins in bare expression position, just as it does for
     // calls and other postfix expression bases.
@@ -2283,7 +2283,7 @@ incipit {
 }
 
 #[test]
-fn function_named_like_the_marker_does_not_shadow_bare_vacua() {
+fn function_named_like_the_marker_does_not_shadow_bare_empty() {
     // em1: a FUNCTION named `vacua` does not shadow the bare marker; the
     // marker is the empty list and `vacua()` still calls the function. No
     // SEM010 type mismatch and no WARN021 on the declaration.
@@ -2544,7 +2544,7 @@ fn probe() → string {
 }
 
 #[test]
-fn unshadowed_lege_stays_the_builtin() {
+fn unshadowed_read_stays_the_builtin() {
     let result = compile_ok(
         r"
 incipit {
@@ -2560,7 +2560,7 @@ incipit {
 }
 
 #[test]
-fn shadowed_scriptum_fn_is_callable() {
+fn shadowed_format_fn_is_callable() {
     let result = compile_ok(
         r#"
 functio scriptum(textus t) → textus {
@@ -2580,7 +2580,7 @@ incipit {
 }
 
 #[test]
-fn unshadowed_scriptum_stays_the_builtin() {
+fn unshadowed_format_stays_the_builtin() {
     let result = compile_ok(
         r#"
 incipit {
@@ -2701,7 +2701,7 @@ fn walk_exprs<'a>(program: &'a Program, visit: &mut impl FnMut(&'a Expr)) {
 }
 
 #[test]
-fn resolve_records_shadowing_for_bound_lege() {
+fn resolve_records_shadowing_for_bound_read() {
     let (program, resolver, _) = resolve_ok(
         r#"
 incipit {
@@ -2724,7 +2724,7 @@ incipit {
 }
 
 #[test]
-fn resolve_does_not_record_shadowing_for_unbound_lege() {
+fn resolve_does_not_record_shadowing_for_unbound_read() {
     let (program, resolver, _) = resolve_ok(
         r"
 incipit {
@@ -2746,7 +2746,7 @@ incipit {
 }
 
 #[test]
-fn resolve_records_shadowing_for_bound_vacua() {
+fn resolve_records_shadowing_for_bound_empty() {
     let (program, resolver, _) = resolve_ok(
         r#"
 incipit {
@@ -2769,7 +2769,7 @@ incipit {
 }
 
 #[test]
-fn resolve_records_shadowing_for_vacua_in_call_position() {
+fn resolve_records_shadowing_for_empty_in_call_position() {
     let (program, resolver, _) = resolve_ok(
         r"
 functio vacua() → numerus { redde 1 }
@@ -2917,7 +2917,7 @@ incipit {
 }
 
 #[test]
-fn en_read_binding_wins_over_lege_builtin() {
+fn en_read_binding_wins_over_read_builtin() {
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path)
         .expect("installed en pack should load");
@@ -3251,7 +3251,7 @@ fn arm_not_member_is_checked_in_each_multi_subject_position() {
 }
 
 #[test]
-fn arm_not_member_is_checked_under_omnia() {
+fn arm_not_member_is_checked_under_all() {
     let source = format!(
         "{ARM_FORMA}\nfunctio f(Forma x) → vacuum {{\n    discerne omnia x {{\n        casu Circulus sit r {{ nota r }}\n        casu Quadratum sit s {{ nota s }}\n        casu Punctm {{ nota 0 }}\n    }}\n}}"
     );
@@ -3264,7 +3264,7 @@ fn arm_not_member_is_checked_under_omnia() {
 }
 
 #[test]
-fn arm_not_member_is_checked_in_each_aut_alternative() {
+fn arm_not_member_is_checked_in_each_or_alternative() {
     let first = format!(
         "{ARM_COLOR}\nfunctio f(Color c) → vacuum {{\n    discerne c {{\n        casu Rubrum aut Viridiss {{ nota 1 }}\n        ceterum {{ nota 2 }}\n    }}\n}}"
     );
@@ -3283,7 +3283,7 @@ fn arm_not_member_is_checked_in_each_aut_alternative() {
 }
 
 #[test]
-fn arm_not_member_elige_case_naming_nothing_is_an_error() {
+fn arm_not_member_match_case_naming_nothing_is_an_error() {
     // `elige` tests values, so an unknown case name is an undefined name
     // rather than a member miss; it must stay a check error.
     compile_and_expect(
@@ -3294,7 +3294,7 @@ fn arm_not_member_elige_case_naming_nothing_is_an_error() {
 }
 
 #[test]
-fn arm_not_member_elige_misspelled_enum_case_lists_members_and_suggests() {
+fn arm_not_member_match_misspelled_enum_case_lists_members_and_suggests() {
     // Over a closed-set subject an unresolved bare `elige` case name is a
     // misspelled member: the diagnostic names the set and the nearest
     // spelling instead of the generic unknown identifier.
@@ -3318,7 +3318,7 @@ fn arm_not_member_elige_misspelled_enum_case_lists_members_and_suggests() {
 }
 
 #[test]
-fn arm_not_member_elige_misspelled_union_member_lists_members_and_suggests() {
+fn arm_not_member_match_misspelled_union_member_lists_members_and_suggests() {
     // An `elige` over a union-of-types subject: the annotation names the set,
     // so a misspelled case name carries the members and nearest spelling.
     let source = r"genus Punctum { varia numerus x }

@@ -27,7 +27,7 @@ fn rejects_with_issue(source: &str, issue: &str) {
 }
 
 #[test]
-fn textus_index_rejects_non_numeric_index_with_structured_issue_arg() {
+fn text_index_rejects_non_numeric_index_with_structured_issue_arg() {
     rejects_with_issue(
         r#"incipit {
   sit textus value ← "abc"
@@ -38,7 +38,7 @@ fn textus_index_rejects_non_numeric_index_with_structured_issue_arg() {
 }
 
 #[test]
-fn lista_index_rejects_non_numeric_index_with_structured_issue_arg() {
+fn list_index_rejects_non_numeric_index_with_structured_issue_arg() {
     rejects_with_issue(
         r#"incipit {
   sit lista<numerus> value ← [1, 2, 3]

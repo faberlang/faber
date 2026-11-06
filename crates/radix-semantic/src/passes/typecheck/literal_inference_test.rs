@@ -76,7 +76,7 @@ functio f(f32 x) → f32 {
 }
 
 #[test]
-fn pos_f32_lista_literal() {
+fn pos_f32_list_literal() {
     test_support::assert_analysis_accepts(
         r"
 functio f() → lista<f32> {
@@ -187,7 +187,7 @@ functio f(f32 x) → f32 {
 }
 
 #[test]
-fn neg_f32_lista_literal() {
+fn neg_f32_list_literal() {
     test_support::assert_analysis_accepts(
         r"
 functio f() → lista<f32> {
@@ -198,7 +198,7 @@ functio f() → lista<f32> {
 }
 
 #[test]
-fn neg_f32_lista_passed_to_param() {
+fn neg_f32_list_passed_to_param() {
     test_support::assert_analysis_accepts(
         r"
 functio g(lista<f32> xs) → f32 { redde xs[0] }
@@ -263,7 +263,7 @@ functio f(i32 x) → i64 {
 }
 
 #[test]
-fn neg_i32_lista_literal() {
+fn neg_i32_list_literal() {
     test_support::assert_analysis_accepts(
         r"
 functio f() → lista<i32> {

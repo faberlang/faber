@@ -102,7 +102,7 @@ fn union_alias_receiver_follows_member_rule() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn si_est_narrows_then_branch() {
+fn if_is_narrows_then_branch() {
     // Fails without the TypeCheck arm (nuntius is not a common member); the
     // taken branch narrows `r` to Errata.
     test_support::assert_accepts(&errata_bonum(
@@ -111,7 +111,7 @@ fn si_est_narrows_then_branch() {
 }
 
 #[test]
-fn si_est_else_branch_is_union_minus_member() {
+fn if_is_else_branch_is_union_minus_member() {
     // The fallthrough of `r est Errata` keeps every member except Errata —
     // here exactly Bonum, so the Bonum-only member is available there.
     test_support::assert_accepts(&errata_bonum(
@@ -120,7 +120,7 @@ fn si_est_else_branch_is_union_minus_member() {
 }
 
 #[test]
-fn si_non_est_mirrors() {
+fn if_non_is_mirrors() {
     // `r non est Bonum` narrows the taken branch to the union minus Bonum
     // (Errata) and the fallthrough to Bonum.
     test_support::assert_accepts(&errata_bonum(
@@ -129,7 +129,7 @@ fn si_non_est_mirrors() {
 }
 
 #[test]
-fn si_refinement_does_not_leak_past_normal_join() {
+fn if_refinement_does_not_leak_past_normal_join() {
     // Both edges continue, so a branch-only refinement must not escape the
     // `si`; the incoming union remains the only sound continuation type.
     test_support::assert_rejects_with_issue(
@@ -141,7 +141,7 @@ fn si_refinement_does_not_leak_past_normal_join() {
 }
 
 #[test]
-fn si_est_on_primitive_union_narrows() {
+fn if_is_on_primitive_union_narrows() {
     // Today's-union sanity: primitive unions narrow the same way — the taken
     // branch is `numerus`, the fallthrough `textus`.
     test_support::assert_accepts(
@@ -158,7 +158,7 @@ fn si_est_on_primitive_union_narrows() {
 }
 
 #[test]
-fn si_est_compound_conjunction_narrows_taken_branch_only() {
+fn if_is_compound_conjunction_narrows_taken_branch_only() {
     // nn-u2 conservatism carries to member tests: `r est Errata et cond`
     // narrows the taken branch; the fallthrough stays un-narrowed.
     test_support::assert_accepts(&errata_bonum(
@@ -173,7 +173,7 @@ fn si_est_compound_conjunction_narrows_taken_branch_only() {
 }
 
 #[test]
-fn varia_binding_is_not_refined() {
+fn mutable_binding_is_not_refined() {
     // Immutable-first (open row 2): a mutable binding must not narrow — its
     // cell can be reassigned inside the branch, so the refinement would lie.
     // (A `varia` local carries the union annotation; the mutable-parameter
@@ -191,7 +191,7 @@ fn varia_binding_is_not_refined() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn adfirma_est_narrows_rest_of_block() {
+fn assert_is_narrows_rest_of_block() {
     // The adopted two-line idiom: `assert r is Errata` then `r.nuntius`.
     // Provable before UT on a hand-annotated union.
     test_support::assert_accepts(&errata_bonum(
@@ -200,7 +200,7 @@ fn adfirma_est_narrows_rest_of_block() {
 }
 
 #[test]
-fn adfirma_refinement_restored_at_block_exit() {
+fn assert_refinement_restored_at_block_exit() {
     // The override lives exactly for the rest of its block; after the block,
     // `r` is the full union again.
     test_support::assert_rejects_with_issue(
@@ -212,7 +212,7 @@ fn adfirma_refinement_restored_at_block_exit() {
 }
 
 #[test]
-fn adfirma_non_est_narrows_to_union_minus_member() {
+fn assert_non_is_narrows_to_union_minus_member() {
     test_support::assert_accepts(&errata_bonum(
         "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r non est Errata\n    redde r.fructus\n}",
     ));
@@ -223,7 +223,7 @@ fn adfirma_non_est_narrows_to_union_minus_member() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn est_member_absent_from_union_warns() {
+fn is_member_absent_from_union_warns() {
     // `est M` where M is not a union member is a statically dead test — a
     // WARN, never an error, so value-equality Binary(Is) stays untouched.
     test_support::assert_warns_with_issue(

@@ -110,7 +110,7 @@ fn generic_contract_requires_its_type_arguments() {
 }
 
 #[test]
-fn implet_missing_method_names_genus_contract_method() {
+fn implements_missing_method_names_record_contract_method() {
     test_support::assert_rejects_with_args(
         "implendum Salutans {\n    functio saluta() → textus\n    functio vale() → textus\n}\n\n\
          genus Persona implet Salutans {\n    varia textus nomen\n\n    \

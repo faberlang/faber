@@ -272,7 +272,7 @@ functio i(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u16, [2]> { redde a 
 // --- comparisons -------------------------------------------------------------
 
 #[test]
-fn comparisons_produce_a_bivalens_tensor() {
+fn comparisons_produce_a_boolean_tensor() {
     // Numeric comparisons lift per element; `≡ ≢` compare whole values and are
     // pinned in `aggregate_compare_test`.
     for op in ["≺", "≻", "≤", "≥", "≅", "≇"] {
@@ -341,7 +341,7 @@ fn comparison_shapes_must_match() {
 // --- logic and select --------------------------------------------------------
 
 #[test]
-fn logic_lifts_over_bivalens_tensors() {
+fn logic_lifts_over_boolean_tensors() {
     accepts(
         r"functio f(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → tensor<bivalens, [2]> { redde a et b }
 functio g(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → tensor<bivalens, [2]> { redde a aut b }
@@ -371,7 +371,7 @@ functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓
 }
 
 #[test]
-fn select_needs_a_bivalens_mask_and_same_shape_branches() {
+fn select_needs_a_boolean_mask_and_same_shape_branches() {
     rejects(
         "functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a ✓ a ✗ a }",
         SemanticErrorKind::OperandTypesInvalid,
@@ -389,7 +389,7 @@ fn select_needs_a_bivalens_mask_and_same_shape_branches() {
 // --- vel ----------------------------------------------------------------------
 
 #[test]
-fn vel_lifts_over_nullable_elements() {
+fn fallback_lifts_over_nullable_elements() {
     accepts(
         r"functio f(tensor<numerus ∪ nihil, [2]> a, tensor<numerus, [2]> b) → tensor<numerus, [2]> { redde a vel b }
 functio g(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel 0 }
@@ -398,7 +398,7 @@ functio h(tensor<numerus ∪ nihil, [2]> a, tensor<numerus ∪ nihil, [2]> b) �
 }
 
 #[test]
-fn vel_on_a_tensor_with_non_nullable_elements_is_an_error() {
+fn fallback_on_a_tensor_with_non_nullable_elements_is_an_error() {
     rejects(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a vel b }",
         SemanticErrorKind::TypeMismatch,
@@ -408,7 +408,7 @@ fn vel_on_a_tensor_with_non_nullable_elements_is_an_error() {
 }
 
 #[test]
-fn vel_fallback_type_must_match_the_element() {
+fn fallback_type_must_match_the_element() {
     rejects(
         "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel \"x\" }",
         SemanticErrorKind::TypeMismatch,

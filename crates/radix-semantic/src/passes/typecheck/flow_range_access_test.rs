@@ -150,7 +150,7 @@ fn a_default_on_a_proven_at_is_still_accepted() {
 }
 
 #[test]
-fn a_cape_handler_on_a_proven_at_is_still_accepted() {
+fn a_catch_handler_on_a_proven_at_is_still_accepted() {
     accepted(&int_fn(
         "lista<numerus> xs",
         "    itera ab 0‥xs.longitudo() sit i {\n        fac {\n            n ← xs.apud(i)\n        } cape err {\n            n ← 9\n        }\n    }",
@@ -175,7 +175,7 @@ fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
 }
 
 #[test]
-fn appende_before_the_access_kills_the_length_fact() {
+fn append_before_the_access_kills_the_length_fact() {
     rejected(&int_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≥ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.apud(i)\n    }",
@@ -284,7 +284,7 @@ fn unknown_endpoints_keep_the_handler() {
 }
 
 #[test]
-fn a_slice_on_a_mutable_list_after_appende_keeps_the_handler() {
+fn a_slice_on_a_mutable_list_after_append_keeps_the_handler() {
     accepted(&int_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≥ 0 et i ≺ xs.longitudo() { n ← xs.sectio(i, i + 1).longitudo() }",

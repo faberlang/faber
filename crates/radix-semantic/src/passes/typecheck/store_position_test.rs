@@ -313,7 +313,7 @@ fn row_07_return_is_a_store() {
 }
 
 #[test]
-fn row_08_reddet_is_a_return_store_on_resolution() {
+fn row_08_return_is_a_store_on_resolution() {
     let source = "functio fetch() fiet → numerus {\n    redde 1\n}\n\
                   functio caller() fiet → u8 {\n    reddet fetch()\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Return]);
@@ -380,7 +380,7 @@ fn row_14_elements_with_no_declared_type_use_the_range_rule() {
 }
 
 #[test]
-fn row_15_iuncta_positions_are_stores() {
+fn row_15_tuple_positions_are_stores() {
     let source = entry("sit iuncta<u8, u8> t ← iuncta<u8, u8>[n, y]");
     assert_eq!(kinds(&source), vec![HirStoreKind::TuplePosition]);
 }
@@ -661,7 +661,7 @@ fn cap_typed_sum_into_int_is_checked_at_every_store_position() {
 }
 
 #[test]
-fn reducta_summa_is_range_typed_at_the_integer_cap() {
+fn reduce_sum_is_range_typed_at_the_integer_cap() {
     // Ruling 21: an integer sum has an unbounded term count, so its result
     // type reaches the signed or unsigned 64-bit cap before the return store.
     for term in ["i64", "i8", "u8"] {

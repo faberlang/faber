@@ -5,7 +5,7 @@
 use crate::test_support;
 
 #[test]
-fn octeti_scalar_index_accepts_as_numerus_u8() {
+fn bytes_scalar_index_accepts_as_integer_u8() {
     // The element is a `b8`; a `u8` is reached only by `↦ u8`.
     test_support::assert_accepts("functio at(lista<b8> b, numerus i) → b8 { redde b[i] }");
     test_support::assert_accepts("functio at(lista<b8> b, numerus i) → u8 { redde b[i] ↦ u8 }");

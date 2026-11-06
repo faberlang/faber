@@ -51,7 +51,7 @@ functio probe(Vector<3> a, Vector<2> b) → f32 {{
 }
 
 #[test]
-fn literal_conversio_targets_applied_alias() {
+fn literal_conversion_targets_applied_alias() {
     test_support::assert_accepts(&format!(
         "{LOCAL_ALIASES}\
 functio probe() → f32 {{
@@ -118,7 +118,7 @@ functio probe() → f32 {{
 // ---------------------------------------------------------------------------
 
 #[test]
-fn wrong_width_literal_conversio_keeps_builtin_diagnostic() {
+fn wrong_width_literal_conversion_keeps_builtin_diagnostic() {
     // Same identity as `[1.0, 2.0] ↦ vector<f32, size 3>`.
     test_support::assert_rejects_with_issue(
         &format!(

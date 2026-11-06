@@ -60,7 +60,7 @@ fn signature_return_value_name_extents_are_refused_with_did_you_mean() {
 }
 
 #[test]
-fn value_param_name_in_param_and_return_is_reported_per_figura() {
+fn value_param_name_in_param_and_return_is_reported_per_function() {
     let result = analyze("fn f(int n, tf32[n] x) → tf32[n] { return x }\nmain {}\n");
     assert!(result.is_err());
     // One refusal per figura position (the parameter term and the return

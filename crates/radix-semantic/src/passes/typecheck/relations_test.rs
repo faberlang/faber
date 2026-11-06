@@ -155,7 +155,7 @@ main {
 // NEGATIVES — the declared red set.
 
 #[test]
-fn implet_naming_non_implendum_is_rejected() {
+fn implements_naming_non_implendum_is_rejected() {
     assert_en_rejects_with_issue(
         "class Base {
     mut string message
@@ -174,7 +174,7 @@ main {
 }
 
 #[test]
-fn invariant_generics_reject_lista_concrete_into_lista_contract() {
+fn invariant_generics_reject_list_concrete_into_list_contract() {
     assert_en_rejects_with_issue(
         "interface Greets {
     fn greet() → string
@@ -199,7 +199,7 @@ main {
 }
 
 #[test]
-fn genus_does_not_flow_into_an_unrelated_genus() {
+fn record_does_not_flow_into_an_unrelated_record() {
     assert_en_rejects_with_issue(
         "class Base {
     mut string message
@@ -225,7 +225,7 @@ main {
 // FUNNEL COVERAGE — all four sites plus the `⇥` channel.
 
 #[test]
-fn channel_subsumption_resolves_iace_value_type_mismatch() {
+fn channel_subsumption_resolves_raise_value_type_mismatch() {
     assert_en_accepts(
         "interface Greets {
     fn greet() → string
@@ -282,7 +282,7 @@ main {
 }
 
 #[test]
-fn bodyless_genus_method_is_rejected() {
+fn bodyless_record_method_is_rejected() {
     // Bodyless methods belong to contracts; a genus method needs a body.
     let result = analyze_en(
         "class Concrete {
@@ -334,7 +334,7 @@ fn equality_relation_strict_rejects_mixed_width_pairs() {
 
 /// The `forma` module's file interface: contract `Figura`, and genus
 /// `Circulus` naming it in `implet` iff `circulus_implements`.
-fn forma_interface(circulus_implements: bool) -> crate::file_interface::FileInterface {
+fn shape_interface(circulus_implements: bool) -> crate::file_interface::FileInterface {
     use crate::Primitive;
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceLibraryIdentity,
@@ -391,7 +391,7 @@ fn forma_interface(circulus_implements: bool) -> crate::file_interface::FileInte
     interface
 }
 
-fn analyze_forma_consumer(circulus_implements: bool) -> AnalyzedFixture {
+fn analyze_shape_consumer(circulus_implements: bool) -> AnalyzedFixture {
     use crate::passes::visibility_annotation::VisibilityTier;
     use std::collections::BTreeMap;
     crate::test_support::analyze_source_with_import_contract(
@@ -405,19 +405,19 @@ fn analyze_forma_consumer(circulus_implements: bool) -> AnalyzedFixture {
                 ("Circulus".to_owned(), VisibilityTier::Publica),
             ]),
         )]),
-        BTreeMap::from([("forma".to_owned(), forma_interface(circulus_implements))]),
+        BTreeMap::from([("forma".to_owned(), shape_interface(circulus_implements))]),
     )
 }
 
 #[test]
 fn imported_struct_is_assignable_to_the_imported_contract_it_implements() {
-    let result = analyze_forma_consumer(true);
+    let result = analyze_shape_consumer(true);
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
 #[test]
 fn imported_struct_that_does_not_name_the_contract_stays_rejected() {
-    let result = analyze_forma_consumer(false);
+    let result = analyze_shape_consumer(false);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && crate::test_support::issue(err) == Some("argument_type_mismatch")),

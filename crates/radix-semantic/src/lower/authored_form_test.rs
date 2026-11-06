@@ -123,7 +123,7 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
 }
 
 #[test]
-fn lista_bits_forms_share_witnesses_with_long_spellings() {
+fn list_bits_forms_share_witnesses_with_long_spellings() {
     for (marker, width) in [
         ("b8", radix_types::BitsWidth::B8),
         ("b16", radix_types::BitsWidth::B16),
@@ -165,7 +165,7 @@ fn lista_bits_forms_share_witnesses_with_long_spellings() {
 }
 
 #[test]
-fn optional_union_preserves_authored_ranged_lista_form() {
+fn optional_union_preserves_authored_ranged_list_form() {
     let fixture = analyze_ok(concat!(
         "functio show(lista<numerus, magnitudo 0…3> ∪ nihil xs) → vacuum {\n",
         "    nota xs\n",
@@ -258,7 +258,7 @@ fn alias_uses_carry_named_heads_and_alias_bodies_stay_semantic() {
 /// An authored `iuncta` element label rides the labeled child form, and the
 /// by-label read records its authored label against the rewritten index node.
 #[test]
-fn iuncta_labels_ride_the_form_and_by_label_reads_record_their_label() {
+fn tuple_labels_ride_the_form_and_by_label_reads_record_their_label() {
     let fixture = analyze_ok(concat!(
         "functio probe() {\n",
         "    sit iuncta<gx: numerus, gw: numerus> par ← iuncta<numerus, numerus> [1, 2]\n",
@@ -290,7 +290,7 @@ fn iuncta_labels_ride_the_form_and_by_label_reads_record_their_label() {
 }
 
 #[test]
-fn sermo_authored_head_is_named() {
+fn stream_authored_head_is_named() {
     // The conversation word is a builtin authored head: `sermo<O, R>` names
     // the frame definition and keeps both authored child forms. Finalize
     // erases only the applied semantic witness to the bare carrier `sermo`,
@@ -369,7 +369,7 @@ fn sermo_authored_head_is_named() {
 /// wrote as authored child forms, even though the semantic witness is erased to
 /// the bare carrier.
 #[test]
-fn typed_sermo_annotation_keeps_its_authored_children() {
+fn typed_stream_annotation_keeps_its_authored_children() {
     let fixture = analyze_ok(concat!(
         "@ ad 'numeri:twice'\n",
         "functio twice(numerus n) → numerus {\n",

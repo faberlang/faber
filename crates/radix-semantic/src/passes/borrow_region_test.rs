@@ -282,7 +282,7 @@ fn statement_ids(block: &HirBlock) -> Vec<radix_hir::HirId> {
 }
 
 #[test]
-fn dum_back_edge_releases_mutable_borrow_before_source_write() {
+fn while_back_edge_releases_mutable_borrow_before_source_write() {
     // The body write is after the borrow's last use. The back-edge then
     // re-enters the condition and must not make the released loan loop-wide.
     let source = r"
@@ -302,7 +302,7 @@ incipit {
 }
 
 #[test]
-fn loop_rumpe_releases_mutable_borrow_before_source_write() {
+fn loop_break_releases_mutable_borrow_before_source_write() {
     // The explicit `rumpe` supplies the loop exit while the fall-through body
     // edge returns to the next iteration. The source write follows the borrow
     // last use in the body.
@@ -371,7 +371,7 @@ incipit {
 }
 
 #[test]
-fn dum_cfg_has_condition_body_back_edge_and_exit() {
+fn while_cfg_has_condition_body_back_edge_and_exit() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -415,7 +415,7 @@ incipit {
 }
 
 #[test]
-fn loop_cfg_has_back_edge_and_rumpe_exit() {
+fn loop_cfg_has_back_edge_and_break_exit() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -706,7 +706,7 @@ impl HirVisitor for FacDumShape {
     }
 }
 
-fn assert_perge_edges_target_dum_test(source: &str) {
+fn assert_continue_edges_target_while_test(source: &str) {
     let result = analyze_source(source);
     let hir = result.hir.as_ref().expect("HIR");
     let mut shape = FacDumShape::default();
@@ -738,8 +738,8 @@ fn assert_perge_edges_target_dum_test(source: &str) {
 }
 
 #[test]
-fn fac_dum_perge_edge_targets_condition_test() {
-    assert_perge_edges_target_dum_test(
+fn try_while_continue_edge_targets_condition_test() {
+    assert_continue_edges_target_while_test(
         r"
 incipit {
     varia numerus n ← 0
@@ -756,8 +756,8 @@ incipit {
 }
 
 #[test]
-fn fac_dum_perge_through_bare_fac_block_targets_condition_test() {
-    assert_perge_edges_target_dum_test(
+fn try_while_continue_through_bare_try_block_targets_condition_test() {
+    assert_continue_edges_target_while_test(
         r"
 incipit {
     varia numerus n ← 0
@@ -776,7 +776,7 @@ incipit {
 }
 
 #[test]
-fn fac_dum_perge_keeps_borrow_live_into_condition() {
+fn try_while_continue_keeps_borrow_live_into_condition() {
     // The only path from the write to the condition is `perge`. Under ruling
     // R3 the condition runs next and reads `view`, so the loan is live at the
     // write and SEM052 must fire.
@@ -890,7 +890,7 @@ fn tensor_receiver_view_methods_still_escape() {
 // ── A-08: `redde` nested in control flow reaches the provenance reduction ───
 
 #[test]
-fn borrow_return_only_inside_si_carries_parameter_provenance() {
+fn borrow_return_only_inside_if_carries_parameter_provenance() {
     let (_regions, table, hir) = reduced(
         r"
 functio eadem(bivalens b, de lista<numerus> xs) → de lista<numerus> {
@@ -1538,7 +1538,7 @@ incipit {
 /// belongs on the loop cycle: the capture keeps the region live around the
 /// back edge and the body write stays a conflict.
 #[test]
-fn closure_in_dum_condition_stays_live_around_the_back_edge() {
+fn closure_in_while_condition_stays_live_around_the_back_edge() {
     let result = analyze_source(
         r#"
 functio usatur(() → numerus f) → numerus {

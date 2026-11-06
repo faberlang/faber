@@ -73,7 +73,7 @@ functio target() → vacuum ⇥ Destinatio {{ redde source() }}
 }
 
 #[test]
-fn explicit_conversio_resolves_the_same_row() {
+fn explicit_conversion_resolves_the_same_row() {
     let fixture = test_support::analyze_source_la(&format!(
         "{VALID_ROW}\
 incipit {{ sit Destinatio d ← finge Failed {{}} ∷ Sourceum ↦ Destinatio }}
