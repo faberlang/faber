@@ -1872,7 +1872,7 @@ impl LedgerValue {
     /// teardown. The normal ledger drop order is an implementation detail;
     /// storage cleanup needs the same direct-resource-first ordering as other
     /// aggregates.
-    fn take_values(&mut self) -> Vec<Value> {
+    pub(crate) fn take_values(&mut self) -> Vec<Value> {
         self.index.clear();
         self.live = 0;
         self.entries
