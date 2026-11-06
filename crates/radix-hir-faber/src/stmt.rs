@@ -438,7 +438,7 @@ impl super::FaberCodegen<'_> {
     ) {
         // Only the synthetic runtime-provided binding local is skipped. A
         // `cape err { … }` handler whose first authored statement is a real
-        // local (`sit textus c ← …`) must keep it — skipping on "first
+        // local (`sit text c ← …`) must keep it — skipping on "first
         // statement is a local" alone dropped authored bindings.
         let skip_binding_local = block.statements.first().is_some_and(
             |stmt| matches!(&stmt.kind, HirStatementKind::Local(local) if local.runtime_provided),
@@ -912,7 +912,7 @@ impl super::FaberCodegen<'_> {
                 // ↤ source`.
                 writer.write(" ↤ ");
                 self.write_expr_prec(source, 1, names, surface, writer);
-                self.write_conversio_assign_via(params, surface, writer);
+                self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
                     self.write_expr_prec(recovery, 12, names, surface, writer);
