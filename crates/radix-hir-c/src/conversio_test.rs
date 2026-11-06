@@ -237,7 +237,9 @@ fn a_failable_integer_narrowing_uses_the_error_channel() {
         "fn narrow(int n) → u8 ⇥ string {\n    return n ↦ u8\n}\nmain {\n    do {\n        let u8 value ← narrow(300)\n        print value\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
     );
     assert!(
-        code.contains("*faber_e = (faber_chan){true, (const void *)(faber_conv_reason(FABER_CONV_INT_INT,"),
+        code.contains(
+            "*faber_e = (faber_chan){true, (const void *)(faber_conv_reason(FABER_CONV_INT_INT,"
+        ),
         "the conversion failure leaves through the function's declared error channel:\n{code}"
     );
     assert!(
@@ -248,7 +250,8 @@ fn a_failable_integer_narrowing_uses_the_error_channel() {
 
 #[test]
 fn a_float_to_decimal_recovery_checks_the_decimal_store() {
-    let code = emitted("main {\n    let d64 recovered ← 1e19 ↦ d64 ⊥ (-1.0)\n    print recovered\n}");
+    let code =
+        emitted("main {\n    let d64 recovered ← 1e19 ↦ d64 ⊥ (-1.0)\n    print recovered\n}");
     assert!(
         code.contains("faber_dec_try_store(faber_dec_parse("),
         "the parsed value must be range-checked before selection:\n{code}"
