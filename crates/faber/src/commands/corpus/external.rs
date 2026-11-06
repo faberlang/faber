@@ -636,6 +636,63 @@ fn run_case(
     let source = case_dir.join(format!("main.{extension}"));
     let mut artifact = case_dir.join("program");
     let emitting = Instant::now();
+    if case.input.is_file() && !case.target.reject_tokens.is_empty() {
+        // The service API and some target-specific emitters accept a test-only
+        // source as an empty program, while the CLI check path owns its PKG001
+        // refusal. Judge header oracles through that shared front-end path before
+        // entering any external target route; a clean check still proceeds to the
+        // selected backend, whose target-specific diagnostics remain observable.
+        let check_args = vec![
+            faber.display().to_string(),
+            "check".to_owned(),
+            case.input.display().to_string(),
+        ];
+        let checked = run_bounded(
+            Command::new(faber)
+                .arg("check")
+                .arg(&case.input)
+                .current_dir(&case.dir),
+            Stdio::null(),
+            case.setup_timeout(),
+        );
+        match checked {
+            Ok(output) if !output.status.success() => {
+                let check_diagnostics = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stderr),
+                    String::from_utf8_lossy(&output.stdout)
+                );
+                let (status, reason) = judge_api_emit_failure(case, &check_diagnostics);
+                let mut row = result(
+                    case,
+                    target,
+                    status,
+                    "emit",
+                    reason,
+                    Some(&check_args),
+                    started,
+                );
+                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+                row["timing_ms"]["emit"] = json!(ms(emitting));
+                return row;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let mut row = result(
+                    case,
+                    target,
+                    "fail",
+                    "emit",
+                    Some(error.describe("header diagnostics check")),
+                    Some(&check_args),
+                    started,
+                );
+                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+                row["timing_ms"]["emit"] = json!(ms(emitting));
+                return row;
+            }
+        }
+    }
     // Binary emit (the `clif` object): the API output carries bytes the text
     // channel cannot, so they travel here and replace the text on write.
     #[allow(unused_mut)]

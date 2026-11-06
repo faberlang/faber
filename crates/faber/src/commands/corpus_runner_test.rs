@@ -845,14 +845,17 @@ fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
 }
 
 #[test]
-fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
+fn a_suite_builds_under_the_configured_target_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");
     fs::create_dir(repo.join(".git")).expect("repository marker");
     let suite = repo.join("corpus").join("behavior");
     fs::create_dir_all(&suite).expect("suite dir");
     let workspace = super::suite_workspace(&suite);
-    assert_eq!(workspace, repo.join("target/corpus/corpus/behavior"));
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo.join("target"));
+    assert_eq!(workspace, target_dir.join("corpus/corpus/behavior"));
     assert!(!workspace.starts_with(&suite));
 }
 
