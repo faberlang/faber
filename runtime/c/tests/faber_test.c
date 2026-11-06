@@ -49,8 +49,17 @@ int main(int argc, char **argv) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--trap-class") == 0) {
+        char *end = NULL;
+        long exit_class = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || exit_class < 64 || exit_class > 77) {
+            fprintf(stderr, "invalid trap class\n");
+            return 2;
+        }
+        faber_trap_class("runtime class test", (int)exit_class);
+    }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity]\n");
+        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
         return 2;
     }
 

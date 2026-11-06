@@ -242,7 +242,13 @@ impl Emitter<'_> {
         } else {
             self.support.need(Helper::Trap);
             (
-                format!("{success_expr} ? {temp} : (faber_trap(\"{helper}\"), {temp})"),
+                format!(
+                    "{success_expr} ? {temp} : ({trap}, {temp})",
+                    trap = crate::trap::c_trap(
+                        &format!("{helper:?}"),
+                        radix_runtime_contract::trap::TrapKind::Conversion,
+                    ),
+                ),
                 value.effect,
             )
         };

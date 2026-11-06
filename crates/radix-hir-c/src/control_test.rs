@@ -72,11 +72,11 @@ fn panic_and_assert_abort_with_the_message() {
         "main {\n    let int x ← 1\n    assert x ≡ 1\n    assert x ≡ 1 panic \"one\"\n    panic \"boom\"\n}",
     );
     assert!(
-        code.contains("faber_abort(\"assertion failed\");"),
+        code.contains("faber_abort_dynamic(\"assertion failed\");"),
         "{code}"
     );
-    assert!(code.contains("faber_abort(\"one\");"), "{code}");
-    assert!(code.contains("faber_abort(\"boom\");"), "{code}");
+    assert!(code.contains("faber_abort_dynamic(\"one\");"), "{code}");
+    assert!(code.contains("faber_abort_dynamic(\"boom\");"), "{code}");
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_text_switch_compares_with_strcmp() {
 fn a_module_without_an_entry_fails_as_the_runner_does() {
     let code = emitted("fn f() → int {\n    return 1\n}");
     assert!(
-        code.contains("faber_trap(\"no entry function in MIR program\");"),
+        code.contains("faber_trap_class(") && code.contains(", 70);"),
         "{code}"
     );
 }

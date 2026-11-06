@@ -439,7 +439,13 @@ impl Emitter<'_> {
         let t = format!("faber_c{n}");
         let class = inner.ty();
         self.support.need(crate::helpers::Helper::Trap);
-        let abort = "faber_abort(\"unwrap of nihil\");";
+        let abort = format!(
+            "{};",
+            crate::trap::c_abort_lit(
+                "unwrap of nihil",
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            )
+        );
         let (text, form) = match inner.scalar_struct() {
             Some(name) => (
                 format!(

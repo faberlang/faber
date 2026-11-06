@@ -194,7 +194,7 @@ fn a_decimal_store_without_a_frame_traps() {
         "main {\n    let d64 top ← 92233720368.54775807\n    let bool seen ← ((top + 1.0) ↦ d64) ≻ top\n    print seen\n}",
     );
     assert!(
-        code.contains("faber_trap(\"textus to numerus conversion out of range\")"),
+        code.contains("faber_trap_class(\"textus to numerus conversion out of range\", 65)"),
         "{code}"
     );
 }
