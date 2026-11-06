@@ -130,7 +130,7 @@ fn declared_size_names_stay_admissible_in_annotations() {
     );
 
     let runtime_size = analyze(
-        "fn probe(int h) {\n    const size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\nmain {}\n",
+        "fn probe(int h) {\n    let size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\nmain {}\n",
     );
     assert!(
         runtime_size.is_ok(),

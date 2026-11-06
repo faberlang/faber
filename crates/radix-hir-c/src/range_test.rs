@@ -61,7 +61,9 @@ fn a_written_step_aborts_unless_positive() {
     );
     assert!(code.contains("const faber_i128 faber_s0 = l_s;"), "{code}");
     assert!(
-        code.contains("if (!(faber_s0 > 0)) { faber_abort(\"range step must be positive\"); }"),
+        code.contains(
+            "if (!(faber_s0 > 0)) { faber_abort_class(\"range step must be positive\", 70); }"
+        ),
         "{code}"
     );
     assert!(code.contains("faber_add(faber_r0, faber_s0)"), "{code}");
@@ -120,7 +122,7 @@ fn a_lockstep_walk_is_one_index_over_every_source() {
         "main {\n    let list<string> labels ← [\"a\", \"b\"]\n    let list<int> values ← [1, 2]\n    for from labels and values at [i] let label and value {\n        print i, label, value\n    }\n}",
     );
     assert!(
-        code.contains("faber_abort(\"itera lockstep sources must have equal length\");"),
+        code.contains("faber_abort_class(\"itera lockstep sources must have equal length\", 70);"),
         "{code}"
     );
     assert!(

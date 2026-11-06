@@ -1,6 +1,8 @@
 +++ faber test
+
 +++
 locale = "en"
+
 +++
 
 import from "norma:process" process

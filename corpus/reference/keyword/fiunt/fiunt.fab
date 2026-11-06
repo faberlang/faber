@@ -14,9 +14,6 @@ related = ["cursor", "cede", "fient"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-[1, 2]
-
 +++ faber
 # =============================================================================
 # fiunt — Synchronous stream callable posture
@@ -47,3 +44,6 @@ functio stream() fiunt → numerus {
 incipit {
     nota stream()
 }
+
++++ text stdout
+[1, 2]

@@ -9,12 +9,6 @@ syntax = "fn make_list(int seed) → list<Punctum> { return [make_punctum(seed)]
 related = ["genus", "lista", "functio"]
 locale = "en"
 
-+++ text stdout
-10
-11
-20
-21
-
 +++ faber
 # A returned record stored in a returned list remains valid after its creator exits.
 # The second call reuses the creator's stack frame, so the first list must own its
@@ -41,3 +35,9 @@ main {
     print second[0].x
     print second[0].y
 }
+
++++ text stdout
+10
+11
+20
+21

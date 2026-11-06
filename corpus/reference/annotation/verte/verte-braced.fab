@@ -9,9 +9,6 @@ syntax = "@ verte { target = rs, methodus = \"…\" }"
 related = ["verte", "annotation-sugar"]
 locale = "en"
 
-+++ text stdout
-verte-braced
-
 +++ faber
 # =============================================================================
 # verte — Braced canonical @ verte rename mapping.
@@ -37,3 +34,6 @@ fn addeExemplar() → void {
 main {
     print "verte-braced"
 }
+
++++ text stdout
+verte-braced

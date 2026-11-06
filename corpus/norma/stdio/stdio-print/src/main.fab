@@ -1,11 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-print-one
-2.0
-stdio-print-ok
-
 +++ faber
 # stdio-print — the imported `print` convenience member of norma:console.
 #
@@ -19,3 +14,8 @@ main {
     print("§"(8.0.cbrt()))
     print("stdio-print-ok")
 }
+
++++ text stdout
+print-one
+2.0
+stdio-print-ok

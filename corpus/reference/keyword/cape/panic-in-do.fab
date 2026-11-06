@@ -9,9 +9,6 @@ syntax = "do { … panic e } catch name { … }"
 related = ["cape", "mori", "fac"]
 locale = "en"
 
-+++ text stdout
-in
-
 +++ faber
 # =============================================================================
 # cape — A panic at the end of a do body is fatal and the catch cannot run.
@@ -39,3 +36,6 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+in

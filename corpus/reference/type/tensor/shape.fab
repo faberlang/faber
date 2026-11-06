@@ -9,13 +9,6 @@ syntax = "tensor.forma | accipe | ponde | reple | crea | strue | sectio | materi
 related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-6
-[2, 3]
-6
-9.0
-3
-
 +++ faber
 # =============================================================================
 # tensor — Tensor v1 intrinsic catalog: forma, accipe, ponde, reple, crea, strue, sectio, materialize, planata.
@@ -64,3 +57,10 @@ main {
     print corner
     print plana2.length()
 }
+
++++ text stdout
+6
+[2, 3]
+6
+9.0
+3

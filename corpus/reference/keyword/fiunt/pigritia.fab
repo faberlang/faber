@@ -9,15 +9,6 @@ syntax = "functio name(…) fiunt → T"
 related = ["cede", "itera", "rumpe"]
 locale = "la"
 
-+++ text stdout
-produco 1
-consumo 1
-produco 2
-consumo 2
-produco 4
-consumo 4
-finis
-
 +++ faber
 # =============================================================================
 # fiunt — Streams are lazy
@@ -58,3 +49,12 @@ incipit {
     }
     nota "finis"
 }
+
++++ text stdout
+produco 1
+consumo 1
+produco 2
+consumo 2
+produco 4
+consumo 4
+finis

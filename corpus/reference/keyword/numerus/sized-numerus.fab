@@ -9,12 +9,6 @@ syntax = "i8 … u64 | f16 f32 f64 bf16"
 related = ["numerus", "fractus", "instans"]
 locale = "en"
 
-+++ text stdout
-7
-255
-7
-1.5
-
 +++ faber
 # =============================================================================
 # numerus — Bare numerus and fractus width markers in type position.
@@ -44,3 +38,9 @@ main {
     print signed
     print single
 }
+
++++ text stdout
+7
+255
+7
+1.5

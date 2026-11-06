@@ -9,30 +9,6 @@ syntax = "<integer> ≈ <integer> | <integer> ≉ <integer>"
 related = ["≡", "≅", "inf"]
 locale = "en"
 
-+++ text stdout
-false
-false
-true
-false
-false
-false
-false
-true
-true
-false
-true
-false
-true
-false
-true
-true
-true
-false
-false
-false
-true
-false
-
 +++ faber
 # =============================================================================
 # ≈ — exact tolerance equality between integers
@@ -114,3 +90,27 @@ main {
     print far64(5, -5)
     print far64(-9223372036854775808, -9223372036854775807)
 }
+
++++ text stdout
+false
+false
+true
+false
+false
+false
+false
+true
+true
+false
+true
+false
+true
+false
+true
+true
+true
+false
+false
+false
+true
+false

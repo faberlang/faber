@@ -8,9 +8,6 @@ syntax = "let ref list<int> xs; xs.length()"
 related = ["ref", "lista"]
 locale = "en"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # mutabilitas — ref read (MU-2)
@@ -20,3 +17,6 @@ main {
     let ref list<int> xs ← [1, 2, 3]
     print xs.length()
 }
+
++++ text stdout
+3

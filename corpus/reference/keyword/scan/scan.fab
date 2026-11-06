@@ -9,10 +9,6 @@ syntax = "scan via sum [total exclusive] from xs at [i] thread lane let value { 
 related = ["sum", "thread", "tensor"]
 locale = "en"
 
-+++ text stdout
-[1.0, 3.0, 6.0, 10.0]
-[0.0, 1.0, 3.0, 6.0]
-
 +++ faber
 # A scan preserves the source shape and includes the current term by default.
 # An exclusive sum emits the identity before incorporating each current term.
@@ -49,3 +45,7 @@ main {
     print prefixes(xs)
     print prior_prefixes(xs)
 }
+
++++ text stdout
+[1.0, 3.0, 6.0, 10.0]
+[0.0, 1.0, 3.0, 6.0]

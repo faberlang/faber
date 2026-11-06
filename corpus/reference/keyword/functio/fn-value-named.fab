@@ -9,11 +9,6 @@ syntax = "(<param-types>) → <type>"
 related = ["functio", "clausura", "mut"]
 locale = "en"
 
-+++ text stdout
-3
-3
-42
-
 +++ faber
 # =============================================================================
 # functio — named function as a value
@@ -55,3 +50,8 @@ main {
     let (int) → int t ← twice
     print t(21)
 }
+
++++ text stdout
+3
+3
+42

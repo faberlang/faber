@@ -9,14 +9,6 @@ syntax = "genus <Name> { @ privata <modifier> <type> <field> … }"
 related = ["genus", "privata", "interna"]
 locale = "en"
 
-+++ text stdout
-12
-2
-gradus
-12
-2
-copia
-
 +++ faber
 # =============================================================================
 # genus — Member privacy
@@ -89,3 +81,11 @@ main {
     print copia.mensura()
     print copia.nomen
 }
+
++++ text stdout
+12
+2
+gradus
+12
+2
+copia

@@ -9,9 +9,6 @@ syntax = "if i ≺ xs.length() and shrink(mut xs) { xs[i] }"
 related = ["lista", "si", "range-index-oob", "alias-length-index-trap"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # compound-guard-mutates-index-trap — a conjunct that writes ends the guard.
@@ -48,3 +45,6 @@ main {
     print pick(mut xs, 1)
     print "unreached"
 }
+
++++ text stdout
+before

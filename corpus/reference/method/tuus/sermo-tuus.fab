@@ -8,8 +8,6 @@ summary = "typed inbound sermo stream view"
 related = ["ad", "sermo", "scrinium", "cursor"]
 locale = "en"
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # tuus — typed inbound sermo stream view.
@@ -35,3 +33,5 @@ main {
         assert frame.data ≡ "salve"
     }
 }
+
++++ text stdout

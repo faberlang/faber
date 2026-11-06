@@ -9,17 +9,6 @@ syntax = "<regex>.replace(<textus>, <textus>)"
 related = ["regex", "↦", "find_all", "split", "escape"]
 locale = "en"
 
-+++ text stdout
-cxb x
-$1 $1
-${n}-$2 ${n}-$2
-\1\2 \1\2
--b-c-
--a-b-
-none here
-ab
-😀é _ _
-
 +++ faber
 # =============================================================================
 # replace — every regex match, replaced by literal text
@@ -81,3 +70,14 @@ main {
     let regex word ← "[a-z]+" ↦ regex
     print word.replace("😀é abc d", "_")
 }
+
++++ text stdout
+cxb x
+$1 $1
+${n}-$2 ${n}-$2
+\1\2 \1\2
+-b-c-
+-a-b-
+none here
+ab
+😀é _ _

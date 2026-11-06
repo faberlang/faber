@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-norma/fs/fs-glob ok
-
 +++ faber
 # fs leaf glob route: the shallow glob contract. The pattern is split on "/",
 # a "*" segment lists its directory and joins every entry (the star matches
@@ -33,3 +30,6 @@ main {
     fs.remove_tree(root)
     print "norma/fs/fs-glob ok"
 }
+
++++ text stdout
+norma/fs/fs-glob ok

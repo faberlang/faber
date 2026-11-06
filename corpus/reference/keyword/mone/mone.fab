@@ -10,7 +10,6 @@ syntax = "mone <expression>"
 related = ["scribe", "vide"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # mone — Writes a warning message.
@@ -39,3 +38,5 @@ locale = "en"
 main {
     warn "cave"
 }
+
++++ text stdout

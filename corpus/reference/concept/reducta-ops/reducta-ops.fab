@@ -6,19 +6,6 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
 canonical = true
 
-+++ text stdout
-9.0
-18.0
-3.0
-1.0
--inf
-2
-verum
-falsum
-verum
-falsum
-13.0
-
 +++ faber
 functio summa_tot(tensor<f32, [4]> a) → f32 {
     redde reducta via summa ex a
@@ -92,3 +79,16 @@ incipit {
     nota aliquis_maximus(a)
     nota summa_corpus(a)
 }
+
++++ text stdout
+9.0
+18.0
+3.0
+1.0
+-inf
+2
+verum
+falsum
+verum
+falsum
+13.0

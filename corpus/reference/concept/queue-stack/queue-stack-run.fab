@@ -9,27 +9,6 @@ syntax = "queue<T> / stack<T> run-time receivers"
 related = ["queue", "stack", "cape"]
 locale = "en"
 
-+++ text stdout
-3
-[1, 2, 3]
-1
-2
-3
-2
-b
-a
-a
-none
-2
-3
-none
-capacity reported
-stack cap reported
-[11, 22]
-[2, 4]
-[0, 0]
-before mismatch
-
 +++ faber
 # =============================================================================
 # queue-stack — the run-time receivers, end to end
@@ -143,3 +122,24 @@ main {
     print "before mismatch"
     print a + c
 }
+
++++ text stdout
+3
+[1, 2, 3]
+1
+2
+3
+2
+b
+a
+a
+none
+2
+3
+none
+capacity reported
+stack cap reported
+[11, 22]
+[2, 4]
+[0, 0]
+before mismatch

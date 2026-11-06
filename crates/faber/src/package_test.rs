@@ -402,6 +402,7 @@ fn manifest_target_command_probe() {
                 out_dir_explicit: false,
                 package: true,
                 release: false,
+                threads: None,
                 target: Target::HirFhir,
                 target_explicit: operation.to_str() == Some("build-explicit"),
                 deny_warnings: false,

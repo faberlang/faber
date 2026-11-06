@@ -331,16 +331,16 @@ pub const MAP_VALUES: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
-/// Print a map or set line.
+/// Print a map or set line; the last argument selects the dynamic (`valor`/`json`) display.
 pub const PRINT_MAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_map",
-    params: &[I32, Ptr],
+    params: &[I32, Ptr, I32],
     ret: None,
 };
-/// Render a map or set as text.
+/// Render a map or set as text; the last argument selects the dynamic (`valor`/`json`) display.
 pub const TEXT_FROM_MAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_map",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 
@@ -369,16 +369,16 @@ pub const OPT_EQ: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(I8),
 };
-/// Print an optional line.
+/// Print an optional line; the last argument selects the dynamic (`valor`/`json`) display.
 pub const PRINT_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_opt",
-    params: &[I32, Ptr],
+    params: &[I32, Ptr, I32],
     ret: None,
 };
-/// Render an optional as text.
+/// Render an optional as text; the last argument selects the dynamic (`valor`/`json`) display.
 pub const TEXT_FROM_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_opt",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 
@@ -510,16 +510,16 @@ pub const LIST_SORTED_BY_KEYS: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(Ptr),
 };
-/// Print a list line.
+/// Print a list line; the last argument selects the dynamic (`valor`/`json`) display.
 pub const PRINT_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_list",
-    params: &[I32, Ptr],
+    params: &[I32, Ptr, I32],
     ret: None,
 };
-/// Render a list as text.
+/// Render a list as text; the last argument selects the dynamic (`valor`/`json`) display.
 pub const TEXT_FROM_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_list",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 /// One Unicode scalar of a text: (text, zero-based scalar index) -> new text handle.
@@ -1156,9 +1156,9 @@ pub const DEC_TO_INT: RuntimeSymbol = RuntimeSymbol {
 };
 
 /// Box a tagged list or map as open data: (tag, handle bits) -> boxed payload.
-/// Non-byte lists recursively box their elements; whole `b8` lists retain their byte
-/// payload. Maps copy entries with raw value tags intact for dynamic projection, rather
-/// than boxing every map value. Unsupported nested payload kinds trap.
+/// Lists recursively box their elements, converting byte-list elements to numeric tags;
+/// maps copy entries with raw value tags intact for dynamic projection. Unsupported nested
+/// payload kinds trap.
 pub const DYN_BOX: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_box",
     params: &[I32, I64],

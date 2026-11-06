@@ -9,12 +9,6 @@ syntax = "<expression>!.<name> | <expression>![<expression>] | <expression>!(<ar
 related = ["!."]
 locale = "en"
 
-+++ text stdout
-Marcus
-Roma
-a
-c
-
 +++ faber
 # =============================================================================
 # !. — Non-null assertion before member, index, or call access.
@@ -63,3 +57,9 @@ main {
     print litterae![0]
     print litterae![2]
 }
+
++++ text stdout
+Marcus
+Roma
+a
+c

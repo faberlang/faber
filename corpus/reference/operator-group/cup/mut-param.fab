@@ -10,11 +10,6 @@ aliases = ["union access parameter"]
 related = ["unio", "typus", "genus"]
 locale = "en"
 
-+++ text stdout
-3
-20
-3
-
 +++ faber
 # =============================================================================
 # ∪ — A `mut` or `ref` union parameter
@@ -72,3 +67,8 @@ main {
     print s.s
     print size(ref c)
 }
+
++++ text stdout
+3
+20
+3

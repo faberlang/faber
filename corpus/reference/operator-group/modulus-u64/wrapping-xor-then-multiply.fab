@@ -8,9 +8,6 @@ syntax = "(z ⊻ (z ⇒ 30)) * m"
 related = ["wrapping<u64>", "⊻", "⇒"]
 locale = "en"
 
-+++ text stdout
-7332134768114765045
-
 +++ faber
 main {
     let wrapping<u64> z ← 8027708234668681072
@@ -18,3 +15,6 @@ main {
     let wrapping<u64> b ← (z ⊻ z ⇒ 30) * m
     print b
 }
+
++++ text stdout
+7332134768114765045

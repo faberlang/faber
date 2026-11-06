@@ -9,22 +9,6 @@ syntax = "if <cond> { let … } elif <cond> { let … } else { let … }"
 related = ["si", "sin", "secus", "itera"]
 locale = "en"
 
-+++ text stdout
-3
-3
-3
-["B", "B", "B"]
-["A", "A", "A"]
-["other", "other", "other"]
-["one", "two", "three", "many"]
-["inner-one", "inner-two", "none"]
-["A", "A", "A"]
-["case-one", "case-two", "case-other"]
-["block", "block"]
-A
-B
-none
-
 +++ faber
 # =============================================================================
 # elif — a block-scoped binding in an elif or else arm, inside a loop
@@ -192,3 +176,19 @@ main {
     print elif_value(2)
     print elif_value(3)
 }
+
++++ text stdout
+3
+3
+3
+["B", "B", "B"]
+["A", "A", "A"]
+["other", "other", "other"]
+["one", "two", "three", "many"]
+["inner-one", "inner-two", "none"]
+["A", "A", "A"]
+["case-one", "case-two", "case-other"]
+["block", "block"]
+A
+B
+none

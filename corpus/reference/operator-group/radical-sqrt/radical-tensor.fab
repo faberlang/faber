@@ -8,12 +8,6 @@ syntax = "√ <float tensor> | ∛ <float tensor> | ∜ <float tensor>"
 related = ["tensor", "radical-scalar", "radical-int-reject"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0]
-[2.0, 3.0, 4.0]
-[-2.0, 1.0, 3.0]
-[2.0, 3.0, 4.0]
-
 +++ faber
 # =============================================================================
 # √ ∛ ∜ — prefix radicals over a float tensor.
@@ -55,3 +49,9 @@ main {
     let tensor<f32, [3]> fourth ← ∜ powers
     print fourth.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0]
+[2.0, 3.0, 4.0]
+[-2.0, 1.0, 3.0]
+[2.0, 3.0, 4.0]

@@ -9,10 +9,6 @@ syntax = "let string true - WARN021 value_literal_shadowing"
 related = ["verum", "falsum", "nulla"]
 locale = "en"
 
-+++ text stdout
-t
-f
-
 +++ faber
 # =============================================================================
 # keyword-as-ident — binding named after a value literal
@@ -45,3 +41,7 @@ main {
     print true
     print false
 }
+
++++ text stdout
+t
+f

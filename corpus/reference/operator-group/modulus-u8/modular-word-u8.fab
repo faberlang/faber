@@ -10,23 +10,6 @@ syntax = "modulus<u8>"
 related = ["numerus", "¬", "⇐", "⇒"]
 locale = "en"
 
-+++ text stdout
-0
-255
-254
-255
-255
-0
-0
-true
-0
-255
-1
-1
-0
-0
-0
-
 +++ faber
 # =============================================================================
 # modulus<u8> — Unsigned 8-bit modular-word arithmetic and bit-pattern edges.
@@ -84,3 +67,20 @@ main {
     let list<wrapping<u8>> words ← [one, max]
     print words.get(1) coalesce 0 ∷ wrapping<u8>
 }
+
++++ text stdout
+0
+255
+254
+255
+255
+0
+0
+true
+0
+255
+1
+1
+0
+0
+0

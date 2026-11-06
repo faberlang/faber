@@ -358,8 +358,15 @@ message = "ไม่รับคอมเมนต์ในบรรทัดเ
 help = "ย้ายคอมเมนต์ # ไปไว้บรรทัดของตนเองเหนือโค้ดที่อธิบาย"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "คอมเมนต์ # ต้องเริ่มต้นบรรทัด; ย้ายคอมเมนต์นี้ไปไว้เหนือโค้ด"
-help = "ย้ายคอมเมนต์ # ไปไว้บรรทัดของตนเองเหนือโค้ดที่อธิบาย"
+message = "คอมเมนต์ # อยู่ท้ายบรรทัดที่จบคำสั่งหรือเปิดบล็อกได้"
+help = "วางคอมเมนต์หลังคำสั่งที่สมบูรณ์หรือวงเล็บปีกกาเปิดบล็อก อย่าวางในนิพจน์ที่ยังไม่สมบูรณ์"
+[diagnostics.CODEGEN001]
+message = "ไม่สามารถสร้างซอร์สซ้ำได้"
+help = "แก้ปัญหาการสร้างซอร์สซ้ำก่อนจัดรูปแบบหรือแปลง"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format และ convert ยังไม่สามารถเก็บคอมเมนต์ท้ายบรรทัดที่ยอมรับได้"
+help = "คงซอร์สเดิมไว้จนกว่าจะรองรับการสร้างซ้ำที่เก็บคอมเมนต์"
 
 [diagnostics.PARSE000]
 message = "เกิดข้อผิดพลาดของ lexer ระหว่างการแยกวิเคราะห์"
@@ -595,7 +602,19 @@ help = "เขียน `{keyword} T {name} ← {marker} value`; ต่อมา
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "การประกาศ `{keyword}` ขณะรันถูกยกเลิกแล้ว; `{name}` เป็นชื่อขณะรัน"
-help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} _ {name} ← …` เพื่อให้อนุมานชนิด); `{fixum}` ระบุข้อเท็จจริงตอนคอมไพล์และใช้คู่กับ `=`"
+help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} {magnitudo} N ← value` สำหรับพยานขนาดขณะรัน); `{fixum}` รวมถึง `{fixum} {magnitudo}` ใช้ได้เฉพาะตอนคอมไพล์และต้องใช้ `=`; initializer แบบ await ใช้ `{sit}` ไม่ใช่ `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` ใช้ได้เฉพาะรูป `←` ที่มีค่า; รูป `=` แบบคงที่ต้องเป็น `const size`"
+help = "เขียน `const size {name} = <natural-number literal>` สำหรับขนาดคงที่ หรือ `let size {name} ← <value>` สำหรับพยานขนาดขณะทำงาน"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` ไม่ได้ประกาศพยานขนาด"
+help = "เขียน `let size N ← value` สำหรับพยานขณะทำงาน หรือ `const size N = literal` สำหรับขนาดคงที่"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "พยานขนาดขณะทำงานต้องมีค่าเริ่มต้นหลัง `let size {name}`"
+help = "เขียน `let size {name} ← value` เพื่อผูกมิติขณะทำงาน"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "การประกาศ `{keyword}` ต้องเขียนช่องชนิด; `{name}` ไม่มีชนิด"
@@ -1923,6 +1942,10 @@ help = "ทำให้ชนิดของ expression ตรงกับชน
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "ชนิดของ expression ไม่ตรงกัน"
 help = "ทำให้ชนิดของ expression ตรงกับชนิดที่คาดไว้"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "นิพจน์รหัสออกของ main ต้องมีชนิดเป็นจำนวนเต็ม"
+help = "ใช้นิพจน์จำนวนเต็มสำหรับรหัสออกของ main"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "ค่าแปลกปลอมที่ไม่ทราบชนิด ({found}) ไม่สามารถเก็บลงในเซลล์ชนิด {expected} ได้"
@@ -4596,3 +4619,55 @@ help = "ใช้อนุประโยคช่วง {ab} หรือใช
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "อนุประโยคช่วง {ab} ไม่สามารถเชื่อมแหล่งข้อมูลด้วย {et}"
 help = "เขียนแต่ละช่วงเป็นอนุประโยคแยกหลังจุลภาค"
+
+[diagnostics.ENGINE001]
+message = 'กำลังทำงานบนตัวแปล MIR (ช้า): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'ปฏิเสธการทำงานบนตัวแปล MIR (โหมดเอนจินเข้มงวด): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'kernel `{kernel}` ทำงานบนเอนจิน lane แบบแปลภาษา (ช้า): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'ปฏิเสธการทำงาน kernel `{kernel}` บนเอนจิน lane แบบแปลภาษา (โหมดเอนจินเข้มงวด): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'ต้องมี `{mori}` ก่อนข้อความ {adfirma}'
+
+help = 'เขียน {adfirma} cond {mori} message'
+
+[diagnostics.LOCALE003]
+message = 'reader locale `{locale_id}` ใน frontmatter ไม่รู้จักหรือไม่ถูกต้อง'
+
+help = 'ตรวจสอบว่า locale id เป็นชื่อไดเรกทอรี reader locale ที่ถูกต้องใต้พาธ reader ของไลบรารีมาตรฐาน'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'locale `{locale_id}` ใน frontmatter ไม่ใช่ตัวระบุ locale ที่ถูกต้อง; locale ids ต้องเป็นชื่อไดเรกทอรีอย่างง่าย'
+
+help = 'ใช้ชื่อไดเรกทอรีเดียว ไม่ใช่พาธ สำหรับ locale pack ใต้ reader-pack root ที่กำหนดค่าไว้'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter ระบุ locale `{locale_id}` แต่ไม่ได้กำหนด language-pack root'
+
+help = 'กำหนด reader-pack root แล้วเลือกไดเรกทอรี locale ใต้ root นั้น'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'locale `{locale_id}` ใน frontmatter resolve อยู่นอก language-pack root'
+
+help = 'ตรวจสอบไดเรกทอรี locale และ symlinks; pack ต้อง resolve อยู่ภายใน reader-pack root ที่กำหนดค่าไว้'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'ไม่รู้จัก reader locale `{locale_id}` ใน frontmatter: {detail}'
+
+help = 'ตรวจสอบว่าไดเรกทอรี locale มี `pack.toml` ที่อ่านได้และถูกต้อง'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'คีย์ `locale` ใน frontmatter ต้องเป็น string'
+
+help = 'เขียน `locale` เป็น string ที่ใส่เครื่องหมายคำพูด เช่น `locale = "en"`'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = 'ไม่สามารถ resolve reader locale สำหรับ source นี้ได้'
+
+help = 'ตรวจสอบว่า locale id เป็นชื่อไดเรกทอรี reader locale ที่ถูกต้องใต้พาธ reader ของไลบรารีมาตรฐาน'

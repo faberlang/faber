@@ -1052,7 +1052,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )),
             },
             Type::SizedNumeric(Primitive::Fractus, width) => {
-                super::scalar::extract_fractus_at_width(value, *width, span)
+                super::scalar::extract_float_at_width(value, *width, span)
             }
             Type::Primitive(Primitive::Textus) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),

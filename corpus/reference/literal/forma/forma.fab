@@ -10,16 +10,6 @@ syntax = "`template`(args)"
 related = ["scriptum", "textus"]
 locale = "en"
 
-+++ text stdout
-
-        select id, email, plan
-        from accounts
-        where tenant_id = §
-          and plan = §
-    
-where tenant_id = §0 or parent_tenant_id = §0
-select 1
-
 +++ faber
 # =============================================================================
 # forma — Captured backtick templates for bound payloads.
@@ -59,3 +49,13 @@ main {
     let forma bare ← `select 1`
     print bare.template
 }
+
++++ text stdout
+
+        select id, email, plan
+        from accounts
+        where tenant_id = §
+          and plan = §
+    
+where tenant_id = §0 or parent_tenant_id = §0
+select 1

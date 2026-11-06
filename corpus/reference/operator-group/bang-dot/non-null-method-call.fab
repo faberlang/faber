@@ -9,11 +9,6 @@ syntax = "<expression>!.<method>(<args>)"
 related = ["!."]
 locale = "en"
 
-+++ text stdout
-4
-5
-3
-
 +++ faber
 # =============================================================================
 # !. — A method call through a non-null assertion
@@ -64,3 +59,8 @@ main {
     print text!.length()
     print xs![2]
 }
+
++++ text stdout
+4
+5
+3

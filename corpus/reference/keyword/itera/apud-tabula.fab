@@ -9,11 +9,6 @@ syntax = "for from <tabula> at [k] let <value> { }"
 related = ["apud", "itera", "ex", "tabula", "ordina"]
 locale = "en"
 
-+++ text stdout
-apple=5
-fig=1
-pear=3
-
 +++ faber
 # =============================================================================
 # apud tabula — `at [k]` walks a map's keys and values together.
@@ -52,3 +47,8 @@ main {
         print row
     }
 }
+
++++ text stdout
+apple=5
+fig=1
+pear=3

@@ -9,9 +9,6 @@ summary = "In a `thread` loop `continue` skips one lane; `break` and `return` th
 syntax = "for from src at [i, j] thread lane let v { if skip then continue … }"
 related = ["apud", "itera", "filum", "thread", "perge", "rumpe"]
 
-+++ text stdout
-[3.0, 4.0, 0.0, 0.0]
-
 +++ faber
 # =============================================================================
 # thread loops — which control-flow statements a lane may use
@@ -74,3 +71,6 @@ main {
     }
     print dst
 }
+
++++ text stdout
+[3.0, 4.0, 0.0, 0.0]

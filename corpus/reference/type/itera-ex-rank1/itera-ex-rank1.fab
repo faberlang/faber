@@ -9,13 +9,6 @@ syntax = "itera ex tensor<T et [N]> sit x { }"
 related = ["tensor", "ex", "itera"]
 locale = "en"
 
-+++ text stdout
-1.0
-2.0
-3.0
-4.0
-10.0
-
 +++ faber
 # =============================================================================
 # itera-ex-rank1 — Value iteration over rank-1 literal-shaped tensors.
@@ -52,3 +45,10 @@ main {
     }
     print total
 }
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0
+10.0

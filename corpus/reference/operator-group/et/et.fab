@@ -11,9 +11,6 @@ aliases = ["and"]
 related = ["aut", "non"]
 locale = "en"
 
-+++ text stdout
-true
-
 +++ faber
 test "and requires both operands" {
     assert (true and true) ≡ true
@@ -61,3 +58,6 @@ main {
     let bool currit ← paratus and licet
     print currit
 }
+
++++ text stdout
+true

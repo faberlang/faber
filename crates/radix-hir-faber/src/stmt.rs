@@ -801,11 +801,15 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if local.size_decl {
-            // `const size H ← h` / static `const size N = 3` (la `magnitudo`):
+            // `let size H ← h` / static `const size N = 3` (la `magnitudo`):
             // the declaration spelling is the whole statement — no type
             // annotation, no generic params; the glyph law picks `=` for the
             // compile-time natural and `←` for the runtime lift.
-            writer.write(surface.contextual_keyword("fixum"));
+            writer.write(surface.contextual_keyword(if local.size_static {
+                "fixum"
+            } else {
+                "sit"
+            }));
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Magnitudo));
             writer.write(" ");

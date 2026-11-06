@@ -9,11 +9,6 @@ syntax = "for from <collection> mut <binder> { <body> }"
 related = ["ex", "fixum", "de"]
 locale = "en"
 
-+++ text stdout
-10
-20
-30
-
 +++ faber
 # =============================================================================
 # itera varia — the mutable loop binder
@@ -47,8 +42,13 @@ locale = "en"
 
 main {
     let list<int> valores ← [1, 2, 3]
-    for from valores mut v {
+    for from valores let mut v {
         v ← v * 10
         print v
     }
 }
+
++++ text stdout
+10
+20
+30

@@ -627,7 +627,9 @@ impl Validator<'_, '_> {
                             self.error(span, "filum group key operand count overflows usize");
                             return;
                         };
-                        if rank == 0
+                        let flat_nested =
+                            op.form == MirFilumForm::Nested && rank == 0 && op.group.is_none();
+                        if (!flat_nested && rank == 0)
                             || ![
                                 1 + rank + term_operands + group_operands,
                                 2 + rank + term_operands + group_operands,
@@ -2860,12 +2862,13 @@ impl Validator<'_, '_> {
                 };
                 // The coordinate read admits a `matrix<T, [R, C]>` receiver on
                 // the same element/result contract as a tensor.
-                let element = match self.type_kind(receiver_ty) {
-                    Type::Tensor(element, _) | Type::Matrix(element, _) => *element,
-                    _ => {
-                        self.error(span, "tensor get receiver is not tensor");
-                        return;
-                    }
+                // Coordinate reads and writes may be routed through an access-marker or alias
+                // wrapper (for example, a mutable tensor alias). Peel those transparent wrappers
+                // before classifying the receiver; MIR lowering already guarantees that a write
+                // came from a semantically writable place.
+                let Some(element) = self.tensor_or_matrix_element_type(receiver_ty) else {
+                    self.error(span, "tensor get receiver is not tensor");
+                    return;
                 };
                 let result_ok = match self.type_kind(call.return_ty) {
                     Type::Option(inner) => self.context.types.equals(*inner, element),
@@ -3378,28 +3381,52 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Append `message` at `span` unless the top-level semantic type is exactly `Tensor`.
+    /// Append `message` unless the semantic type, after transparent alias/access-marker wrappers,
+    /// is exactly `Tensor`.
     ///
-    /// Does not unwrap aliases or validate elements, extents, or layout; the type ID must address
-    /// the context's arena. Failure records a diagnostic without stopping the caller.
+    /// Does not validate elements, extents, or layout; the type ID must address the context's
+    /// arena. Failure records a diagnostic without stopping the caller.
     pub(crate) fn require_tensor_type(&mut self, ty: MirType, span: Span, message: &'static str) {
-        if !matches!(self.type_kind(ty), Type::Tensor(_, _)) {
+        if self.tensor_leaf_kind(ty) != Some(false) {
             self.error(span, message);
         }
     }
 
-    /// Append `message` unless the semantic type is a tensor or matrix.
-    ///
-    /// Coordinate reads/writes admit both categories. This tests only the outer type constructor,
-    /// not index rank, element compatibility, or layout, and does not unwrap aliases.
+    /// Append `message` unless the semantic type is a tensor or matrix after peeling transparent
+    /// alias/access-marker wrappers.
     pub(crate) fn require_tensor_or_matrix_type(
         &mut self,
         ty: MirType,
         span: Span,
         message: &'static str,
     ) {
-        if !matches!(self.type_kind(ty), Type::Tensor(_, _) | Type::Matrix(_, _)) {
+        if self.tensor_leaf_kind(ty).is_none() {
             self.error(span, message);
+        }
+    }
+
+    /// Return the element type of a tensor or matrix after peeling aliases and access markers.
+    fn tensor_or_matrix_element_type(&self, ty: MirType) -> Option<radix_types::TypeId> {
+        let mut ty = ty.semantic_id();
+        loop {
+            match self.context.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Tensor(element, _) | Type::Matrix(element, _) => return Some(*element),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether `ty` transparently wraps a tensor or matrix.
+    fn tensor_leaf_kind(&self, ty: MirType) -> Option<bool> {
+        let mut ty = ty.semantic_id();
+        loop {
+            match self.context.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Tensor(_, _) => return Some(false),
+                Type::Matrix(_, _) => return Some(true),
+                _ => return None,
+            }
         }
     }
 

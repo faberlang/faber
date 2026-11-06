@@ -10,10 +10,6 @@ aliases = ["interface"]
 related = ["genus", "implet"]
 locale = "en"
 
-+++ text stdout
-circulus radius: 25
-quadratum latus: 15
-
 +++ faber
 # =============================================================================
 # implendum — Dispatch through an interface-typed parameter
@@ -49,3 +45,7 @@ main {
     depinge_of(circulus)
     depinge_of(quadratum)
 }
+
++++ text stdout
+circulus radius: 25
+quadratum latus: 15

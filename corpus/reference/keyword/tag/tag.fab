@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # tag — Attaches a test tag string.
@@ -44,3 +43,5 @@ check_only = true
 test "tagged case" tag "focus" {
     assert true
 }
+
++++ text stdout

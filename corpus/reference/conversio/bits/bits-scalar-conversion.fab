@@ -9,17 +9,6 @@ syntax = "n ↦ b8 | c ↦ u8"
 related = ["bits", "↦", "u8"]
 locale = "en"
 
-+++ text stdout
-0xc8
-200
-0xffffffff
-18446744073709551615
--1
-0xff
--2147483648
-2147483648
--128
-
 +++ faber
 # =============================================================================
 # bits — Scalar conversions at the same width
@@ -82,3 +71,14 @@ main {
     let i8 t ← top ↦ i8
     print t
 }
+
++++ text stdout
+0xc8
+200
+0xffffffff
+18446744073709551615
+-1
+0xff
+-2147483648
+2147483648
+-128

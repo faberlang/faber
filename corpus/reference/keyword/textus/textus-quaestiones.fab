@@ -9,9 +9,6 @@ syntax = "s.longitudo | continet | initium | finis"
 related = ["textus", "intrinseca"]
 locale = "en"
 
-+++ text stdout
-10 true true true
-
 +++ faber
 # =============================================================================
 # textus — Compiler-owned textus query methodi
@@ -47,3 +44,6 @@ main {
     let bool finisest ← nuntius.ends_with(" ")
     print longitudo, habetroma, initiumest, finisest
 }
+
++++ text stdout
+10 true true true

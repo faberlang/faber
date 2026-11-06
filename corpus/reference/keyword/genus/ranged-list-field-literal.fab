@@ -9,10 +9,6 @@ syntax = "<Class> { <field> = [<value>, …] }"
 related = ["genus", "list"]
 locale = "en"
 
-+++ text stdout
-[9, 10]
-[1, 2, 3]
-
 +++ faber
 # =============================================================================
 # genus — list literals in length-range list fields
@@ -35,3 +31,7 @@ main {
     print window.ranged
     print window.open
 }
+
++++ text stdout
+[9, 10]
+[1, 2, 3]

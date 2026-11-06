@@ -11,10 +11,6 @@ aliases = ["«...»"]
 related = ["string", "textus"]
 locale = "en"
 
-+++ text stdout
-he said "salve"
-line one
-
 +++ faber
 # =============================================================================
 # block-string — Block textus literals with embedded quotes and newlines.
@@ -45,3 +41,7 @@ main {
 still line one»
     print multiline.slice(0, 8)
 }
+
++++ text stdout
+he said "salve"
+line one

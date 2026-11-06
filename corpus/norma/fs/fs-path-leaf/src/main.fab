@@ -1,14 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-alpha/beta/notes.txt
-alpha/beta
-notes.txt
-.txt
-0
-fs-path-leaf-ok
-
 +++ faber
 # norma:fs/path called directly: join, parent, file_name, extension, resolve,
 # home and temp_dir. Only environment-independent facts are asserted (the temp
@@ -37,3 +29,11 @@ main {
     assert path.resolve(path.resolve(tmp)) ≡ path.resolve(tmp)
     print "fs-path-leaf-ok"
 }
+
++++ text stdout
+alpha/beta/notes.txt
+alpha/beta
+notes.txt
+.txt
+0
+fs-path-leaf-ok

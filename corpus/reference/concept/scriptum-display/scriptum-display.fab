@@ -9,23 +9,6 @@ syntax = "\"<template>\"(<args>...)"
 related = ["scriptum", "scribe"]
 locale = "en"
 
-+++ text stdout
-yes=true
-no=false
-whole=2.0
-frac=2.5
-count=7
-word=hi
-computed=2.5
-negated=false
-literal=3.0
-true
-false
-2.0
-2.5
-7
-hi
-
 +++ faber
 # =============================================================================
 # scriptum-display — a `§` slot and `print` show a value the same way
@@ -77,3 +60,20 @@ main {
     print count
     print word
 }
+
++++ text stdout
+yes=true
+no=false
+whole=2.0
+frac=2.5
+count=7
+word=hi
+computed=2.5
+negated=false
+literal=3.0
+true
+false
+2.0
+2.5
+7
+hi

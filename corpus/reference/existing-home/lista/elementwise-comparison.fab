@@ -9,18 +9,6 @@ syntax = "<numeric-list> (≺ | ≻ | ≤ | ≥ | ≅ | ≇) <numeric-list> | <n
 related = ["≺", "≻", "≤", "≥", "≅", "≇", "≡"]
 locale = "en"
 
-+++ text stdout
-[true, false, false]
-[false, true, false]
-[true, false, true]
-[false, true, true]
-[false, false, true]
-[true, true, false]
-[true, false, true]
-[false, true, true]
-[false, true, true]
-false
-
 +++ faber
 # =============================================================================
 # Numeric lista comparisons — ordering and value equality lift per element.
@@ -58,3 +46,15 @@ main {
     print mask
     print xs ≡ ys
 }
+
++++ text stdout
+[true, false, false]
+[false, true, false]
+[true, false, true]
+[false, true, true]
+[false, false, true]
+[true, true, false]
+[true, false, true]
+[false, true, true]
+[false, true, true]
+false

@@ -9,11 +9,6 @@ syntax = "o.inner.v ← 7"
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-7
-11
-7
-
 +++ faber
 # =============================================================================
 # genus — Nested mutation
@@ -59,3 +54,8 @@ main {
     let In alias ← o.inner
     print alias.v
 }
+
++++ text stdout
+7
+11
+7

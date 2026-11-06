@@ -399,8 +399,15 @@ message = "inline comments are not accepted"
 help = "put the # comment on its own line above the code it documents"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments must start a line; move this comment above the code"
-help = "put the # comment on its own line above the code it documents"
+message = "Commentarium # in fine lineae poni potest, si linea sententiam finit vel corpus aperit"
+help = "Commentarium pone post sententiam perfectam vel post aperturam corporis; intra expressionem imperfectam ne ponas."
+[diagnostics.CODEGEN001]
+message = "codicis iterata scriptio defecit"
+help = "errorem iteratae scriptionis corrige antequam formam mutas aut convertis"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format et convert commentaria lineae fines accepta nondum servare possunt"
+help = "fontem immutatum relinque donec iterata scriptio commentaria servet"
 
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
@@ -696,7 +703,19 @@ help = "write `{fixum} T {name} = …`; a module-level constant is spelled like 
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "a run-time `{keyword}` declaration was retired; `{name}` is a run-time name"
-help = "write `{sit} T {name} ← …` (or `{sit} _ {name} ← …` to infer the type); `{fixum}` states a compile-time fact and goes with `=`"
+help = "scribe `{sit} T {name} ← …` (vel `{sit} {magnitudo} N ← valor` ad testimonium magnitudinis temporis currentis); `{fixum}`, etiam `{fixum} {magnitudo}`, tempus compilationis tantum significat et `=` postulat; initializerium expectatum `{sit}`, non `{fixum}`, utitur"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "forma `let size {name}` tantum `←` cum valore accipit; forma statica `=` est `const size`"
+help = "scribe `const size {name} = <litteralis naturalis>` ad magnitudinem staticam, vel `let size {name} ← <valor>` ad testimonium temporis currentis"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` testimonium magnitudinis non declarat"
+help = "scribe `let size N ← valor` ad testimonium temporis currentis, vel `const size N = litteralis` ad magnitudinem staticam"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "testimonium magnitudinis temporis currentis post `let size {name}` initium postulat"
+help = "scribe `let size {name} ← valor` ad dimensionem temporis currentis ligandam"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "a `{keyword}` declaration writes its type slot; `{name}` has none"
@@ -2420,6 +2439,10 @@ help = "make the expression type match the expected type"
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "expression type mismatch"
 help = "make the expression type match the expected type"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main exit expression must have an integer type"
+help = "use an integer expression for the main exit code"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "valor peregrinus ignoti generis ({found}) in cellam {expected} reponi non potest"
