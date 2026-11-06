@@ -1,9 +1,9 @@
 //! [`TypeTable`] semantic contract coverage: assignability, equality, snapshots,
 //! and type constructor behavior (bare, sized, instans, collection, atomic,
-//! octeti, sparsa, matrix).
+//! bytes, sparsa, matrix).
 //!
 //! Includes regression for Option→ignotum assignment (F2 regression) and
-//! bidirectional octeti↔lista<numerus<u8>> unify.
+//! bidirectional bytes↔list<integer<u8>> unify.
 
 use crate::BitsWidth;
 use crate::DefId;
@@ -299,7 +299,7 @@ fn union_member_sort_key_peels_deep_acyclic_alias_chains() {
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
 
-    // a0 -> numerus, a1 -> a0, ..., a39 -> a38 (40 alias hops, no cycle).
+    // a0 -> integer, a1 -> a0, ..., a39 -> a38 (40 alias hops, no cycle).
     let mut chain = Vec::with_capacity(40);
     let mut inner = numerus;
     for i in 0..40 {
@@ -762,7 +762,7 @@ fn nullable_inner_nihil_is_not_a_nullable_carrier() {
 #[test]
 fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
     // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Both directions
-    // must be assignable so octeti carries every `lista` method and either slot
+    // must be assignable so bytes carries every `lista` method and either slot
     // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
@@ -821,7 +821,7 @@ fn littera_widening_chain() {
 
 #[test]
 fn octeti_does_not_unify_with_non_u8_lista() {
-    // WHY: octeti is specifically `lista<numerus<u8>>`, not any lista. Other
+    // WHY: bytes is specifically `lista<numerus<u8>>`, not any list. Other
     // element widths and other element types must not silently cross over.
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
@@ -841,7 +841,7 @@ fn octeti_does_not_unify_with_non_u8_lista() {
 #[test]
 fn find_sized_numeric_returns_existing_intern() {
     // WHY: codegen holds `&TypeTable` (immutable) and must look up sized
-    // numeric ids without interning. Octeti method routing depends on this.
+    // numeric ids without interning. bytes method routing depends on this.
     let mut types = TypeTable::new();
     assert!(
         types
@@ -1029,18 +1029,18 @@ fn assignable_memo_is_rebuilt_fresh_by_snapshot_restore() {
 #[test]
 fn find_equal_uses_semantic_equality() {
     let mut types = TypeTable::new();
-    // Primitive::Numerus and SizedNumeric(Numerus, I64) are semantically equal
+    // `Primitive::Numerus` and `SizedNumeric(Numerus, I64)` are semantically equal
     // (equals returns true) but representationally distinct (derived PartialEq false).
     let numerus = types.primitive(Primitive::Numerus);
     let numerus_i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     assert!(types.equals(numerus, numerus_i64));
 
-    // Intern Array(numerus).
+    // Intern Array(`numerus`).
     let array_numerus = types.array(numerus);
 
-    // find_equal for Array(numerus_i64) must find the existing Array(numerus)
-    // because equals(numerus, numerus_i64) is true. A raw TypeId == comparison
-    // would miss this because numerus != numerus_i64 as TypeId values.
+    // find_equal for Array(numerus_i64) must find the existing Array(`numerus`)
+    // because equals(`numerus`, numerus_i64) is true. A raw TypeId == comparison
+    // would miss this because `numerus` != numerus_i64 as TypeId values.
     let found = types.find_equal(&Type::Array(numerus_i64));
     assert_eq!(
         found,
@@ -1093,8 +1093,8 @@ fn find_equal_memo_semantic_result_preserved() {
     assert!(types.equals(numerus, numerus_i64));
 
     // Arena order matters: Array(numerus_i64) is interned first, so the linear
-    // scan's first semantic match for candidate Array(numerus) is the earlier
-    // coerced entry, not the later structurally-identical Array(numerus). The
+    // scan's first semantic match for candidate Array(`numerus`) is the earlier
+    // coerced entry, not the later structurally-identical Array(`numerus`). The
     // memo must cache the scan's own result — an intern_map-style structural
     // fast path would return the later representative instead and change which
     // TypeId codegen renders.
@@ -1302,7 +1302,7 @@ fn f003_alias_wrapped_numerus_to_fractus_not_assignable() {
 
 #[test]
 fn f003_alias_wrapped_octeti_lista_unify_still_works() {
-    // Alias-wrapped Octeti and lista<numerus<u8>> must still unify bidirectionally.
+    // Alias-wrapped bytes and list<integer<u8>> must still unify bidirectionally.
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
     let u8_id = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
@@ -1730,7 +1730,7 @@ fn f066_tuple_different_length_not_assignable() {
 
 #[test]
 fn f066_applied_invariant_assignable() {
-    // Applied<Vec, [numerus]> is assignable only to itself (invariant).
+    // Applied<Vec, [`numerus`]> is assignable only to itself (invariant).
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
@@ -1738,7 +1738,7 @@ fn f066_applied_invariant_assignable() {
     let applied_numerus = types.intern(Type::Applied(base, vec![AppliedArg::Type(numerus)]));
     let applied_i64 = types.intern(Type::Applied(base, vec![AppliedArg::Type(i64)]));
 
-    // numerus == i64 via equals, so Applied should still be equal.
+    // `numerus` == i64 via equals, so Applied should still be equal.
     assert!(
         types.equals(applied_numerus, applied_i64),
         "Applied<numerus> equals Applied<i64> because numerus == i64"
@@ -1801,7 +1801,7 @@ fn intervallum_step_is_part_of_type_identity() {
 
 #[test]
 fn f066_collection_type_arguments_invariant() {
-    // lista<i32> is not a lista<i64>, in either direction: both names would
+    // list<i32> is not a list<i64>, in either direction: both names would
     // share one storage and the store policy belongs to the destination cell
     // (ruling 21 row 25, ruling 51 A7).
     let mut types = TypeTable::new();
@@ -1906,7 +1906,7 @@ fn f066_tensor_vector_matrix_sparsa_element_and_shape_invariant() {
 #[test]
 fn f066_atomic_not_assignable_across_elements() {
     // Atomic wrappers are storage-sensitive: atomic<i32> must not be assignable
-    // to atomic<i64> even though i32→i64 is widening for bare numerus (F-066
+    // to atomic<i64> even though i32→i64 is widening for bare integer (F-066
     // intentional exclusion). Same-TypeId atomic is trivially assignable via
     // the top-level `equals` fast-path in `is_assignable`.
     let mut types = TypeTable::new();
@@ -1966,7 +1966,7 @@ fn failable_promissum_assignable_checks_both_channels() {
     let a = types.promissum_failable(textus, textus);
     let b = types.promissum_failable(textus, numerus);
 
-    // Alternate channel mismatch: textus not assignable to numerus.
+    // Alternate channel mismatch: text not assignable to integer.
     assert!(
         !types.is_assignable(a, b),
         "failable promissum assignability must check both channels"
@@ -2305,7 +2305,7 @@ fn bits_types_are_not_assignable_to_or_from_numeric_types() {
             assert!(!types.is_assignable(numeric, bits), "numeric -> bits");
         }
     }
-    // The no-widening rule lives on the element: lista<b8> is not lista<u8>.
+    // The no-widening rule lives on the element: list<b8> is not list<u8>.
     let lista_b8 = types.array(b8);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let lista_u8 = types.array(u8);
