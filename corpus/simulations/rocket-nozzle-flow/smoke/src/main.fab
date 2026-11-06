@@ -51,8 +51,8 @@ fn run_smoke() → void ⇥ string {
     let int cells ← selected_cells(input_case)
     let q1d_geometry.Geometry source_geometry ← q1d_geometry.build_geometry(input_case, cells)
     let q1d_case.NormalizedCase normalized ← q1d_case.normalize_case(input_case, source_geometry)
-    const size N ← normalized.geometry.cells
-    const size F ← N + 1
+    let size N ← normalized.geometry.cells
+    let size F ← N + 1
 
     mut tensor<f32, [N]> density ← tf32[N] {}
     mut tensor<f32, [N]> momentum_x ← tf32[N] {}

@@ -962,8 +962,8 @@ fn sm<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R, C]> {
 main args args {
     let int rows ← args.rows
     let int cols ← args.cols
-    const size R ← rows
-    const size C ← cols
+    let size R ← rows
+    let size C ← cols
     mut tensor<f32, [R, C]> x ← tf32[R, C] {}
     mut tensor<f32, [R, C]> y ← sm(x)
     print y[[0, 0]]

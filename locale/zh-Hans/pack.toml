@@ -646,7 +646,7 @@ help = "写成 `{keyword} T {name} ← {marker} value`；后面的 `{name} ← {
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "运行时的 `{keyword}` 声明已废弃；`{name}` 是运行时名称"
-help = "写成 `{sit} T {name} ← …`（或用 `{sit} _ {name} ← …` 推断类型）；`{fixum}` 表示编译期事实，与 `=` 搭配"
+help = "写成 `{sit} T {name} ← …`（运行时尺寸见证写成 `{sit} {magnitudo} N ← value`）；`{fixum}`（包括 `{fixum} {magnitudo}`）仅用于编译期并使用 `=`；await 初始化使用 `{sit}`，而不是 `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` 只接受带值的 `←` 形式；静态 `=` 形式应为 `const size`"

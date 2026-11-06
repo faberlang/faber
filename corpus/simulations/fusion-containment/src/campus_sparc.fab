@@ -214,12 +214,12 @@ functio proba(lista<textus> args) → vacuum ⇥ textus {
     sit aeqdsk.Aequilibrium aequilibrium ← aeqdsk.lege(args[0])
     valida_nodorum_emissionem(petit_nodos(args), aequilibrium.nr, aequilibrium.nz)
     sit paratio_sparc.Praeparatio p ← paratio_sparc.praepara(aequilibrium)
-    fixum magnitudo NR ← p.nr
-    fixum magnitudo NZ ← p.nz
+    sit magnitudo NR ← p.nr
+    sit magnitudo NZ ← p.nz
     varia tensor<f32, [magnitudo NR, magnitudo NZ, 8]> coefficientes ← tf32[magnitudo NR, magnitudo NZ, 8] {}
     pacca<magnitudo NR, magnitudo NZ>(p, varia coefficientes)
     sit Quaestiones q ← crea_quaestiones(args, aequilibrium, p)
-    fixum magnitudo N ← q.radii.longitudo()
+    sit magnitudo N ← q.radii.longitudo()
     varia tensor<f32, [magnitudo N]> radii ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> altitudines ← tf32[magnitudo N] {}
     itera ab 0 ‥ q.radii.longitudo() sit i {
@@ -740,9 +740,9 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
     si non finitus(r_min ↦ f64) aut non finitus(z_min ↦ f64) aut non finitus(dr ↦ f64) aut non finitus(dz ↦ f64) aut r_min ≤ 0.0 aut dr ≤ 0.0 aut dz ≤ 0.0 {
         iace "SPARC field metadata must fit valid f32 coordinates"
     }
-    fixum magnitudo NR ← p.nr
-    fixum magnitudo NZ ← p.nz
-    fixum magnitudo N ← particles
+    sit magnitudo NR ← p.nr
+    sit magnitudo NZ ← p.nz
+    sit magnitudo N ← particles
     varia numerus lcfs_extent ← lcfs_vertices.longitudo()
     varia numerus wall_extent ← wall_vertices.longitudo()
     si lcfs_extent ≺ 2 {
@@ -751,8 +751,8 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
     si wall_extent ≺ 2 {
         wall_extent ← 2
     }
-    fixum magnitudo L ← lcfs_extent
-    fixum magnitudo W ← wall_extent
+    sit magnitudo L ← lcfs_extent
+    sit magnitudo W ← wall_extent
     varia tensor<f32, [magnitudo NR, magnitudo NZ, 8]> coefficientes ← tf32[magnitudo NR, magnitudo NZ, 8] {}
     itera ab 0 ‥ p.nr sit ir {
         itera ab 0 ‥ p.nz sit iz {

@@ -75,7 +75,7 @@ fn empty_accepts_tensor_with_vector_element() {
 
 #[test]
 fn empty_accepts_declared_size_and_size_generic_extents() {
-    accepts("fn main() {\n    const size K ← 5\n    let tf32[K, 2] a ← empty\n}\n");
+    accepts("fn main() {\n    let size K ← 5\n    let tf32[K, 2] a ← empty\n}\n");
     accepts("fn zeros<size N>() → tensor<f32, [N]> {\n    return empty\n}\n");
 }
 

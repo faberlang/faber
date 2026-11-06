@@ -1112,7 +1112,7 @@ decline = true
 [[cells]]
 id = "tensor-runtime-size.size-law"
 family = "tensor-runtime-size"
-cell = "const size lift at a checked store, force by plain use, size names in extents, creator with size parameters"
+cell = "let size lift at a checked store, force by plain use, size names in extents, creator with size parameters"
 status = "direct"
 exemplum = "reference/concept/size-law/size-law.fab"
 expected = true
