@@ -1,12 +1,7 @@
 //! Conversion entry points and store policy: `convert`, explicit conversions, optional
 //! boxing, and the integer and decimal store checks a destination applies.
 
-use super::{
-    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
-    MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
-    abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
-    rep_of, resolve, sequence_conversion, tensor_array_conversion, types, u64_to_trapping_int,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Dispatch materialization/explicit conversion/store policy; only drains may omit
@@ -225,6 +220,15 @@ impl FunctionLower<'_, '_> {
         // and for a json document read as `valor` (which accepts every document).
         let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
         let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
+        // EDGE: a struct converted onto its own type keeps its record handle, as a plain copy does.
+        if rep == Rep::Record
+            && slot_rep == Rep::Record
+            && source == target
+            && matches!(target, Type::Struct(_))
+        {
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
         if rep == Rep::Opt
             && slot_rep == Rep::Opt
             && (source == target

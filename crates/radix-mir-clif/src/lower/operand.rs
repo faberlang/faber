@@ -1,11 +1,7 @@
 //! Operand reads: projected and union reads, float narrowing and rounding, scalar
 //! operands, u64 bit-pattern operands and returned values.
 
-use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCaptureMode, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind, NumericWidth, Primitive, Rep,
-    Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text, types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Fit typed elements, retaining bits patterns and float rounding.
@@ -137,36 +133,6 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Read storage/constants/prior values; unit gives `None`.
-    pub(super) fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
-        match operand {
-            MirOperand::Constant(constant) => self.constant(constant),
-            MirOperand::Place(place) if !place.projections.is_empty() => {
-                let (value, rep) = self.read_projected(place)?;
-                Ok((Some(value), rep))
-            }
-            MirOperand::Place(place) => {
-                let (variable, rep) = self.place_slot(place)?;
-                if rep == Rep::Unit {
-                    return Ok((None, Rep::Unit));
-                }
-                Ok((Some(self.builder.use_var(variable)), rep))
-            }
-            MirOperand::Temp(id) => {
-                let (variable, rep) = self.slot(Slot::Temp(*id))?;
-                if rep == Rep::Unit {
-                    return Ok((None, Rep::Unit));
-                }
-                Ok((Some(self.builder.use_var(variable)), rep))
-            }
-            MirOperand::Value(id) => self
-                .values
-                .get(id)
-                .copied()
-                .ok_or_else(|| Decline::new("value used before definition")),
-        }
-    }
-
     /// The value a `return` hands over. A function that returns an exact `u64` as its pattern
     /// hands over the pattern of a tracked exact value; every other integer narrows to `i64`.
     pub(super) fn returned_value(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
@@ -263,5 +229,47 @@ impl FunctionLower<'_, '_> {
     /// exact value needs a zero extension.
     pub(super) fn u64_word_operand(&self, operand: &MirOperand) -> bool {
         self.operand_word_width(operand) == Some(NumericWidth::U64)
+    }
+
+    /// Read storage/constants/prior values; unit gives `None`.
+    pub(super) fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
+        match operand {
+            MirOperand::Constant(constant) => self.constant(constant),
+            MirOperand::Place(place) if !place.projections.is_empty() => {
+                let (value, rep) = self.read_projected(place)?;
+                Ok((Some(value), rep))
+            }
+            MirOperand::Place(place) => {
+                let (variable, rep) = self.place_slot(place)?;
+                if rep == Rep::Unit {
+                    return Ok((None, Rep::Unit));
+                }
+                let value = self.builder.use_var(variable);
+                // EDGE: MIR types an optional parameter's local by its plain declared type and
+                // reads it as that type once narrowed; the slot holds the box, so an ordinary
+                // read unwraps it (none traps, as using none as a value does in the runner).
+                // Option operations read the box itself.
+                if let MirPlaceBase::Local(id) = place.base
+                    && !self.raw_optional_read
+                    && let Some(declared) = self.optional_param_locals.get(&id).copied()
+                {
+                    let want = rep_of(self.state.input.types, declared)?;
+                    return Ok((Some(self.coerce(value, rep, want)?), want));
+                }
+                Ok((Some(value), rep))
+            }
+            MirOperand::Temp(id) => {
+                let (variable, rep) = self.slot(Slot::Temp(*id))?;
+                if rep == Rep::Unit {
+                    return Ok((None, Rep::Unit));
+                }
+                Ok((Some(self.builder.use_var(variable)), rep))
+            }
+            MirOperand::Value(id) => self
+                .values
+                .get(id)
+                .copied()
+                .ok_or_else(|| Decline::new("value used before definition")),
+        }
     }
 }

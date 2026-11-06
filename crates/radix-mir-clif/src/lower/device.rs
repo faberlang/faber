@@ -1,12 +1,7 @@
-//! Device and tensor lowering: tensor roots, device calls and fault barriers, tensor
-//! collections, and shape bridges and checks.
+//! Device and tensor lowering: roots, calls and fault barriers, tensor collections,
+//! shape bridges and checks.
 
-use super::{
-    Block, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirCollectionOp, MirFunction, MirFunctionId, MirOperand, MirParamMode,
-    MirPlace, MirRuntimeCall, MirShapeCheck, MirType, Rep, TensorRoots, Type, Value, abi, convert,
-    dense_kind_code, rep_of, types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Give a function that declares tensor slots a root frame (see [`TensorRoots`]).
@@ -107,6 +102,16 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::device::TENSOR_EMPTY, &[])?
             .expect("tensor empty returns a handle");
         self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Deliver pending device faults before a host effect, as the interpreter's delivery points
+    /// do: a program that faulted in a kernel performs no later observable effect. Only a device
+    /// route has queued work to deliver.
+    pub(super) fn device_barrier(&mut self) -> Lowered<()> {
+        if self.state.input.device.is_some() {
+            self.call_unrooted(&abi::device::DEVICE_FLUSH, &[])?;
+        }
+        Ok(())
     }
 
     /// Route one call to a dispatch target through the bridge's device-call symbol.
@@ -480,16 +485,6 @@ impl FunctionLower<'_, '_> {
         let bytes = crate::abi::encode_shape_check(check)
             .ok_or_else(|| Decline::new("field-axis shape check"))?;
         self.shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?;
-        Ok(())
-    }
-
-    /// Deliver pending device faults before a host effect, as the interpreter's delivery points
-    /// do: a program that faulted in a kernel performs no later observable effect. Only a device
-    /// route has queued work to deliver.
-    pub(super) fn device_barrier(&mut self) -> Lowered<()> {
-        if self.state.input.device.is_some() {
-            self.call_unrooted(&abi::device::DEVICE_FLUSH, &[])?;
-        }
         Ok(())
     }
 }

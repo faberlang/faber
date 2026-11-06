@@ -1,12 +1,7 @@
 //! Slots, references, constants and type facts: variable declaration, runtime and
 //! function references, literal data, runtime calls, field/variant slots, element tags and bits.
 
-use super::{
-    Decline, FuncRef, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirConstant,
-    MirFunctionId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, Primitive, Rep,
-    RuntimeSymbol, Slot, Type, TypeId, TypeTable, Value, Variable, abi, convert, resolve,
-    rounds_f32, types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Use a dummy `i8` for unit so slot lookups remain total.
@@ -255,6 +250,7 @@ impl FunctionLower<'_, '_> {
         named.sort_by(|a, b| a.0.cmp(&b.0));
         Some(named)
     }
+
     /// Find field position/type for anonymous, nominal or shared-enum fields.
     pub(super) fn field_slot(
         &self,

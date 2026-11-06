@@ -1,12 +1,7 @@
 //! Calls: direct, indirect and failable calls, argument passing with pointer write-back
 //! and read-back, pattern results, and eager generator collection.
 
-use super::{
-    AbiParam, Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirBlockId, MirCallee,
-    MirFunctionId, MirOperand, MirPlace, MirType, Rep, SemanticMutability, Slot, StackSlot,
-    StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, Value, abi, param_value_type,
-    pointer_param, pointer_rep, rep_of, resolve, types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Resolve direct/closure/unique definition or function-value calls; ordinary direct calls
@@ -51,7 +46,7 @@ impl FunctionLower<'_, '_> {
             return self.device_call(destination, id, args);
         }
         let reference = self.function_ref(id)?;
-        let params: Vec<Rep> = {
+        let (params, result_rep): (Vec<Rep>, Rep) = {
             let callee = self
                 .state
                 .input
@@ -60,7 +55,7 @@ impl FunctionLower<'_, '_> {
                 .iter()
                 .find(|function| function.id == id)
                 .ok_or_else(|| Decline::new("unknown callee"))?;
-            callee
+            let params = callee
                 .params
                 .iter()
                 .enumerate()
@@ -70,7 +65,8 @@ impl FunctionLower<'_, '_> {
                         self.state.param_type(id, index, param.ty),
                     )
                 })
-                .collect::<Lowered<_>>()?
+                .collect::<Lowered<_>>()?;
+            (params, rep_of(self.state.input.types, callee.return_ty)?)
         };
         if self
             .state
@@ -104,8 +100,11 @@ impl FunctionLower<'_, '_> {
         if let Some(destination) = destination
             && let Some(result) = results.first()
         {
-            let (variable, _) = self.place_slot(destination)?;
-            let result = self.pattern_result(destination, *result);
+            // WHY: MIR widens implicitly by slot type; a `T` result stored in a `T ∪ none` slot
+            // must be boxed here, as indirect and failable calls already do.
+            let (variable, slot_rep) = self.place_slot(destination)?;
+            let result = self.coerce(*result, result_rep, slot_rep)?;
+            let result = self.pattern_result(destination, result);
             self.builder.def_var(variable, result);
         }
         Ok(())

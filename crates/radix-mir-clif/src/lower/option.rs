@@ -1,10 +1,6 @@
 //! Optional values: wrapping, coercion, coalescing, option operations and option chains.
 
-use super::{
-    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee, MirOperand,
-    MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi, rep_of, resolve,
-    types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Allocate a tagged present box; unit payloads decline.
@@ -86,7 +82,7 @@ impl FunctionLower<'_, '_> {
                 Ok((self.wrap_some(value, rep)?, Rep::Opt))
             }
             MirOptionOp::IsNil(operand) | MirOptionOp::IsNotNil(operand) => {
-                let (value, rep) = self.scalar(operand)?;
+                let (value, rep) = self.optional_scalar(operand)?;
                 if rep != Rep::Opt {
                     let never = matches!(op, MirOptionOp::IsNil(_));
                     let _ = value;
@@ -104,7 +100,7 @@ impl FunctionLower<'_, '_> {
                 Ok((self.builder.ins().icmp(cc, value, zero), Rep::Bool))
             }
             MirOptionOp::Unwrap { value, .. } => {
-                let (handle, rep) = self.scalar(value)?;
+                let (handle, rep) = self.optional_scalar(value)?;
                 if rep != Rep::Opt {
                     return Err(Decline::new("unwrap of a non-optional"));
                 }
@@ -114,12 +110,20 @@ impl FunctionLower<'_, '_> {
                 Ok((self.element_value(bits, result), result))
             }
             MirOptionOp::Coalesce { value, fallback } => {
-                let lhs = self.scalar(value)?;
+                let lhs = self.optional_scalar(value)?;
                 let rhs = self.scalar(fallback)?;
                 self.coalesce(lhs, rhs, result)
             }
             MirOptionOp::Chain { base, link } => self.option_chain(base, link),
         }
+    }
+
+    /// Read an option operation's operand: an optional parameter hands over its box.
+    fn optional_scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
+        let previous = std::mem::replace(&mut self.raw_optional_read, true);
+        let read = self.scalar(operand);
+        self.raw_optional_read = previous;
+        read
     }
 
     /// Skip links on none; flatten optional results.
@@ -139,7 +143,7 @@ impl FunctionLower<'_, '_> {
         ) {
             return Err(Decline::new("optional chain link"));
         }
-        let (handle, rep) = self.scalar(base)?;
+        let (handle, rep) = self.optional_scalar(base)?;
         let base_ty = self.operand_type(base)?;
         if rep != Rep::Opt {
             let wrapped = self.chain_step(handle, base_ty, link)?;

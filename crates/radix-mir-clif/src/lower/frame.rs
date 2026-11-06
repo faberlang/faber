@@ -1,12 +1,7 @@
 //! Function frame setup: slot declaration, parameter binding, CFG and recovery
 //! reachability, and container/capture payload reads.
 
-use super::{
-    Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
-    MirClosureEnvironment, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase, MirProjection,
-    MirRuntimeCall, MirStatementKind, MirType, Rep, Slot, Value, abi, bit_pattern_plan, closure,
-    pointer_param, rep_of, types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Cells/environments override carriers; exact integer temps use `i128`.
@@ -41,6 +36,15 @@ impl FunctionLower<'_, '_> {
             if self.state.patterns.param(function.id, index) {
                 self.pattern_params.insert(param.local);
             }
+            if self
+                .state
+                .input
+                .structs
+                .optional_params
+                .contains_key(&(function.id, index))
+            {
+                self.optional_param_locals.insert(param.local, param.ty);
+            }
         }
         for local in &function.locals {
             let env_slot = environments.contains(&Slot::Local(local.id))
@@ -72,6 +76,28 @@ impl FunctionLower<'_, '_> {
             self.declare(slot, rep);
             self.slot_tys.insert(slot, declared);
         }
+        // EDGE: an omitted bare-optional argument is staged as `%t = const nil` in a temp typed
+        // by the parameter's plain type; that temp holds none, so it lives as an optional box.
+        let nil_staged: handroll::FxHashSet<MirTempId> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::Assign { place, value }
+                    if place.projections.is_empty()
+                        && matches!(
+                            value.kind,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil))
+                        ) =>
+                {
+                    match place.base {
+                        MirPlaceBase::Temp(id) => Some(id),
+                        MirPlaceBase::Local(_) => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
             if wide_temps.contains(&temp.id)
@@ -88,6 +114,8 @@ impl FunctionLower<'_, '_> {
                 Rep::List
             } else if environments.contains(&slot) {
                 Rep::Record
+            } else if nil_staged.contains(&temp.id) {
+                Rep::Opt
             } else {
                 rep_of(table, temp.ty)?
             };
@@ -282,11 +310,29 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index)
                 if current_rep == Rep::Map =>
             {
-                let (key_ty, _) = self.map_types(ty)?;
+                let (key_ty, value_ty) = self.map_types(ty)?;
                 let (key, key_rep) = self.element_operand(index, key_ty)?;
                 let tag = self.cell_tag_value(key_rep, key_ty)?;
                 let key = self.element_bits(key, key_rep);
-                self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
+                // EDGE: an open-data map built by the host (a leaf reply record) keeps its values
+                // raw-tagged, while native code stores each `valor` as a box. The open read boxes
+                // a raw entry and passes a boxed one through, so both read as the same `valor`.
+                if matches!(
+                    resolve(self.state.input.types, value_ty.semantic_id()),
+                    Type::Primitive(Primitive::Valor | Primitive::Json)
+                ) {
+                    // A present key may hold none (a null box), so membership, not the read,
+                    // decides the missing-key trap.
+                    let present = self
+                        .call_runtime(&abi::MAP_HAS, &[current, tag, key])?
+                        .ok_or_else(|| Decline::new("open map membership result"))?;
+                    let zero = self.builder.ins().iconst(types::I8, 0);
+                    let missing = self.builder.ins().icmp(IntCC::Equal, present, zero);
+                    self.trap_if(missing, trap_text::MAP_MISSING_KEY)?;
+                    self.call_runtime(&abi::MAP_GET_OPEN, &[current, tag, key])?
+                } else {
+                    self.call_runtime(&abi::MAP_GET, &[current, tag, key])?
+                }
             }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 if current_rep != Rep::List && current_rep != Rep::Tuple {

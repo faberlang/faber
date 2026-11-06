@@ -1,9 +1,24 @@
 //! Text rendering and output: value display, format strings, and print.
 
-use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
-    NumericWidth, Primitive, Rep, Type, Value, abi, resolve, types,
-};
+use super::*;
+
+/// Whether a type contains dynamic `valor`/`json` data through collections or options.
+fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    match resolve(types, ty) {
+        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
+        Type::Map(_, element)
+        | Type::Option(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
+        _ => false,
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Default float display width; typed sites use `render_text_at`.
@@ -60,6 +75,17 @@ impl FunctionLower<'_, '_> {
 
     /// Select display ABI/width; unit/functions/tuples decline.
     pub(super) fn render_text_at(&mut self, value: Value, rep: Rep, narrow: i64) -> Lowered<Value> {
+        self.render_text_in(value, rep, narrow, false)
+    }
+
+    /// As [`Self::render_text_at`], in the dynamic (`valor`/`json`) display when `dynamic`.
+    fn render_text_in(
+        &mut self,
+        value: Value,
+        rep: Rep,
+        narrow: i64,
+        dynamic: bool,
+    ) -> Lowered<Value> {
         let rendered = match rep {
             Rep::Text | Rep::Char => return Ok(value),
             Rep::Regex => self.call_runtime(&abi::REGEX_TEXT, &[value])?,
@@ -74,10 +100,19 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::TEXT_FROM_F64, &[value, narrow])?
             }
             Rep::Bool => self.call_runtime(&abi::TEXT_FROM_BOOL, &[value])?,
-            Rep::List => self.call_runtime(&abi::TEXT_FROM_LIST, &[value])?,
+            Rep::List => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                self.call_runtime(&abi::TEXT_FROM_LIST, &[value, mode])?
+            }
             Rep::Record => self.call_runtime(&abi::TEXT_FROM_RECORD, &[value])?,
-            Rep::Opt => self.call_runtime(&abi::TEXT_FROM_OPT, &[value])?,
-            Rep::Map | Rep::Set => self.call_runtime(&abi::TEXT_FROM_MAP, &[value])?,
+            Rep::Opt => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                self.call_runtime(&abi::TEXT_FROM_OPT, &[value, mode])?
+            }
+            Rep::Map | Rep::Set => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                self.call_runtime(&abi::TEXT_FROM_MAP, &[value, mode])?
+            }
             Rep::Bits(width) => {
                 let bits = self
                     .builder
@@ -116,7 +151,9 @@ impl FunctionLower<'_, '_> {
             let (value, rep) = self.scalar_wide(arg)?;
             self.refuse_nested_tuple_display(arg)?;
             let narrow = self.float_narrow(arg);
-            rendered.push(self.render_text_at(value, rep, narrow)?);
+            // A hole shows its argument exactly as `print` does, `valor` data included.
+            let dynamic = self.dynamic_display(arg);
+            rendered.push(self.render_text_in(value, rep, narrow, dynamic)?);
         }
         let mut parts: Vec<Part> = Vec::new();
         let mut literal = String::new();
@@ -173,6 +210,13 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Text)
     }
 
+    /// Whether a displayed operand shows in the dynamic (`valor`/`json`) display: its static
+    /// type holds `valor`/`json` data through lists, maps or options, the runner's rule.
+    pub(super) fn dynamic_display(&self, operand: &MirOperand) -> bool {
+        self.operand_type(operand)
+            .is_ok_and(|ty| holds_dynamic_data(self.state.input.types, ty.semantic_id(), 0))
+    }
+
     /// Select stream/display ABI after nested-tuple checks.
     pub(super) fn print(&mut self, kind: MirDiagnosticKind, argument: &MirOperand) -> Lowered<()> {
         self.device_barrier()?;
@@ -183,6 +227,7 @@ impl FunctionLower<'_, '_> {
         let stream = self.builder.ins().iconst(types::I32, stream);
         let (value, rep) = self.scalar_wide(argument)?;
         self.refuse_nested_tuple_display(argument)?;
+        let dynamic = self.dynamic_display(argument);
         match rep {
             Rep::Int if self.is_wide(value) => self.print_wide(stream, value)?,
             Rep::Int => {
@@ -230,10 +275,16 @@ impl FunctionLower<'_, '_> {
                 );
             }
             Rep::List => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_LIST)?;
                 self.builder.ins().call(
                     reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
+                    &[
+                        self.arena.expect("arena entry parameter"),
+                        stream,
+                        value,
+                        mode,
+                    ],
                 );
             }
             Rep::Record => {
@@ -244,17 +295,29 @@ impl FunctionLower<'_, '_> {
                 );
             }
             Rep::Opt => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_OPT)?;
                 self.builder.ins().call(
                     reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
+                    &[
+                        self.arena.expect("arena entry parameter"),
+                        stream,
+                        value,
+                        mode,
+                    ],
                 );
             }
             Rep::Map | Rep::Set => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_MAP)?;
                 self.builder.ins().call(
                     reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
+                    &[
+                        self.arena.expect("arena entry parameter"),
+                        stream,
+                        value,
+                        mode,
+                    ],
                 );
             }
             Rep::Regex | Rep::Match | Rep::Dec | Rep::Inf | Rep::Ins => {

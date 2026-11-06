@@ -2,11 +2,7 @@
 //! ops, floor division, modular-word reduction, decimal and infinite-precision operands,
 //! and approximate comparison.
 
-use super::{
-    BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirConstant,
-    MirOperand, MirType, MirUnOp, MirValue, MirValueKind, NumericWidth, Primitive, Reduction, Rep,
-    TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Ignore a single NaN operand when selecting maximum.
@@ -403,7 +399,12 @@ impl FunctionLower<'_, '_> {
         operand: &MirOperand,
         cap: bool,
     ) -> Lowered<(Value, Rep)> {
-        let (value, rep) = self.scalar_wide(operand)?;
+        // A none test reads an optional parameter's box, not its unwrapped value.
+        let previous = self.raw_optional_read;
+        self.raw_optional_read |= matches!(op, MirUnOp::IsNil | MirUnOp::IsNotNil);
+        let read = self.scalar_wide(operand);
+        self.raw_optional_read = previous;
+        let (value, rep) = read?;
         if rep == Rep::Inf && op == MirUnOp::Neg {
             let negated = self.call_runtime(&abi::INF_NEG, &[value])?;
             return Ok((negated.ok_or_else(|| Decline::new("inf result"))?, Rep::Inf));

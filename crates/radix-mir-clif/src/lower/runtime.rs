@@ -1,9 +1,6 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
-use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MirPlace, MirRuntimeCall, Rep, TrapCode, Value,
-    abi, types,
-};
+use super::*;
 
 impl FunctionLower<'_, '_> {
     /// Render messages only on failure; absence selects default text.
