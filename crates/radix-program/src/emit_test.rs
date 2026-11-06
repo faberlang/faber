@@ -495,9 +495,9 @@ entry = "main.fab"
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_octeti_body_extraction_emits_octeti_match() {
-    // Inferentia HTTP body seam: the provider delivers valor octeti; `value ↦
-    // bytes` must extract `Valor::Octeti` (not the generic FromValor lista path).
+fn value_bytes_body_extraction_emits_bytes_match() {
+    // Inferentia HTTP body seam: the provider delivers a value containing bytes; `value ↦
+    // bytes` must extract `Valor::Octeti` (not the generic FromValor list path).
     let dir = temp_dir("valor-octeti-extract");
     fs::write(
         dir.join("main.fab"),
@@ -514,7 +514,7 @@ main {
     let result = compile_package(&Config::default(), &dir.join("main.fab"), &test_seams());
     assert!(
         result.success(),
-        "expected valor ↦ octeti compile success, got {:?}",
+        "expected value ↦ bytes compile success, got {:?}",
         result
             .diagnostics
             .iter()
@@ -529,7 +529,7 @@ main {
             && output
                 .code
                 .contains("faber::Trap::Other(\"valor to list<b8> conversion failed\")"),
-        "expected valor octeti extraction, got:\n{}",
+        "expected value-to-bytes extraction, got:\n{}",
         output.code
     );
 }
