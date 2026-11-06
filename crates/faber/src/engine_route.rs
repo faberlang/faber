@@ -65,7 +65,7 @@ pub fn is_strict() -> bool {
 pub enum HostFallback {
     /// This faber build was compiled without the Cranelift JIT.
     NoJitInBuild,
-    /// `--stats` or `--stats-file`: the statistics meter is an interpreter feature.
+    /// `--stats` or `--stats-file` when the selected run route has no device-reporting path.
     Stats,
     /// `--shuffle-seed`: map and set iteration shuffling is an interpreter feature.
     ShuffleSeed,
@@ -93,7 +93,9 @@ impl HostFallback {
     pub fn detail(&self) -> String {
         match self {
             Self::NoJitInBuild => "this faber build has no Cranelift JIT".to_owned(),
-            Self::Stats => "--stats and --stats-file need the interpreter".to_owned(),
+            Self::Stats => {
+                "--stats and --stats-file need the interpreter on this run route".to_owned()
+            }
             Self::ShuffleSeed => "--shuffle-seed needs the interpreter".to_owned(),
             Self::Archive => "zip archives run as an interpreted package".to_owned(),
             Self::CliEntry => {
