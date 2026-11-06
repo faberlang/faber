@@ -48,6 +48,7 @@ mod range;
 mod set;
 mod stmt;
 mod switch;
+mod tensor;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
 ///
@@ -112,6 +113,8 @@ mod reject_test;
 mod set_test;
 #[cfg(test)]
 mod sized_test;
+#[cfg(test)]
+mod tensor_test;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -767,6 +770,10 @@ impl Emitter<'_> {
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
                 }
+            }
+            Ty::Tensor(elem) => {
+                self.support
+                    .need(crate::helpers::Helper::Tensor(elem.family()));
             }
             Ty::Map(k, v) => {
                 self.need_class(Ty::List(k));
