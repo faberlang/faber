@@ -4917,3 +4917,65 @@ help = 'viết {adfirma} cond {mori} message'
 [diagnostics.PARSE001.issues.membership_keyword_retired]
 message = "`{keyword}` là toán tử membership đã bị loại bỏ; membership được viết bằng `{glyph}`"
 help = "viết `{glyph}` (hoặc `∉` để phủ định) giữa phần tử và tập hợp hoặc khoảng"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "không tìm thấy tệp"
+help = "Kiểm tra đường dẫn và quyền truy cập."
+
+[diagnostics.ERR002]
+message = "không có quyền thực hiện thao tác"
+help = "Kiểm tra quyền cần thiết."
+
+[diagnostics.ERR003]
+message = "đường dẫn không phải thư mục"
+help = "Dùng đường dẫn thư mục cho thao tác này."
+
+[diagnostics.ERR004]
+message = "đường dẫn là thư mục, không phải tệp"
+help = "Dùng đường dẫn tệp thay vì thư mục."
+
+[diagnostics.ERR005]
+message = "đối số không hợp lệ"
+help = "Cung cấp đối số được thao tác chấp nhận."
+
+[diagnostics.ERR006]
+message = "mục đã tồn tại"
+help = "Chọn tên mới hoặc cho phép thay thế."
+
+[diagnostics.ERR007]
+message = "thao tác đã hết thời gian chờ"
+help = "Thử lại hoặc tăng thời gian chờ."
+
+[diagnostics.ERR008]
+message = "kết nối bị từ chối"
+help = "Kiểm tra dịch vụ có đang chạy và nhận kết nối."
+
+[diagnostics.ERR009]
+message = "kết nối bị đặt lại"
+help = "Thử kết nối lại."
+
+[diagnostics.ERR010]
+message = "địa chỉ đang được sử dụng"
+help = "Chọn địa chỉ khác hoặc giải phóng địa chỉ này."
+
+[diagnostics.ERR011]
+message = "thao tác nhập/xuất thất bại"
+help = "Kiểm tra thiết bị, luồng hoặc hệ thống tệp."
+
+[diagnostics.ERR012]
+message = "tài nguyên đã đóng"
+help = "Mở hoặc tạo tài nguyên trước khi dùng."
+
+[diagnostics.ERR013]
+message = "giá trị chưa được thiết lập"
+help = "Đặt giá trị trước khi đọc."
+
+[diagnostics.ERR014]
+message = "tài nguyên không khả dụng"
+help = "Kiểm tra tài nguyên có khả dụng trên hệ thống."
+
+[diagnostics.ERR015]
+message = "thao tác đã bị hủy"
+help = "Chỉ thử lại nếu thao tác an toàn khi lặp lại."
