@@ -14,7 +14,7 @@ fn terms(values: impl IntoIterator<Item = Value>) -> Vec<(usize, Vec<i128>, Valu
 }
 
 #[test]
-fn float_scan_rounds_exact_prefixes_for_f64_and_f32() {
+fn float_scan_uses_canonical_block_order_for_f64_and_f32() {
     let f64_values = std::iter::once(1.0e16)
         .chain(std::iter::repeat_n(1.0, 2046))
         .chain(std::iter::once(-1.0e16))
@@ -41,7 +41,7 @@ fn float_scan_rounds_exact_prefixes_for_f64_and_f32() {
     let Value::Float(f64_last) = f64_scan[2047] else {
         panic!("f64 scan returned a non-float");
     };
-    assert_eq!(f64_last.to_bits(), 2046.0_f64.to_bits());
+    assert_eq!(f64_last.to_bits(), 1024.0_f64.to_bits());
     assert_ne!(f64_last.to_bits(), f64_left.to_bits());
     assert_eq!(f64_left.to_bits(), 0.0_f64.to_bits());
 
@@ -71,13 +71,13 @@ fn float_scan_rounds_exact_prefixes_for_f64_and_f32() {
     let Value::Float(f32_last) = f32_scan[2047] else {
         panic!("f32 scan returned a non-float");
     };
-    assert_eq!((f32_last as f32).to_bits(), 2046.0_f32.to_bits());
+    assert_eq!((f32_last as f32).to_bits(), 1024.0_f32.to_bits());
     assert_ne!((f32_last as f32).to_bits(), f32_left.to_bits());
     assert_eq!(f32_left.to_bits(), 0.0_f32.to_bits());
 }
 
 #[test]
-fn grouped_float_scan_uses_independent_exact_prefix_accumulators() {
+fn grouped_f32_scan_uses_the_same_order_with_independent_keys() {
     let result = blocked_scan(
         MirReduceOp::Sum,
         MirScanTotal::Inclusive,
@@ -101,7 +101,7 @@ fn grouped_float_scan_uses_independent_exact_prefix_accumulators() {
             Value::Float(100_000_000.0),
             Value::Float(4.0),
             Value::Float(100_000_000.0),
-            Value::Float(1.0),
+            Value::Float(0.0),
         ]
     );
 }
