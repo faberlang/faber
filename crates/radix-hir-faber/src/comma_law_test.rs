@@ -146,7 +146,7 @@ fn cs1_every_position_has_an_emitter_pin_or_verified_note() {
 
     // These parser-only shapes are deliberately explicit rather than silently
     // omitted: binding/destructure patterns are lowered before HIR emission,
-    // while the singleton nucleum field and flattened imports have no comma
+    // while the singleton kernel field and flattened imports have no comma
     // bearing in the canonical source form.
     assert_eq!(CS1_ROWS[0].1, "verified-note");
     assert_eq!(CS1_ROWS[1].1, "verified-note");
