@@ -217,6 +217,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .iter()
                     .map(|arg| self.operand_holds_interval(arg))
                     .collect();
+                // A hole shows its argument exactly as `print` does, `valor` data included.
+                let dynamic: Vec<_> = call
+                    .args
+                    .iter()
+                    .map(|arg| self.operand_is_dynamic(arg))
+                    .collect();
                 Ok(Value::Str(
                     format_template_shaped(
                         &template_text,
@@ -226,6 +232,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         &tuples,
                         &bits,
                         &intervals,
+                        &dynamic,
                         self.interner,
                         self.field_order(),
                         span,

@@ -482,10 +482,20 @@ fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
 }
 
 /// Display one element; text elements are quoted as the runner quotes them.
-#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
 fn element_text(tag: i32, bits: i64) -> String {
+    element_text_in(tag, bits, false)
+}
+
+/// Display one element. In the typed display text is quoted; in the dynamic
+/// (`valor`/`json`) display it is bare and maps sort their keys, all the way down,
+/// as the runner's dynamic display does.
+#[allow(clippy::cast_possible_truncation)] // the f32 display narrows on purpose
+fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
     let float = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
     match tag {
+        TAG_TEXT | TAG_CHAR if dynamic => {
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        }
         TAG_FLOAT => display_fractus(float),
         TAG_FLOAT32 => display_fractus(float as f32),
         TAG_BOOL => display_bivalens(bits != 0, tokens()).to_owned(),
@@ -502,23 +512,27 @@ fn element_text(tag: i32, bits: i64) -> String {
         TAG_INS => unsafe { ins::text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
         TAG_REGEX => regex_rt::regex_element_text(bits),
-        TAG_LIST => list_text(unsafe { list_ref(bits as *const List) }),
+        TAG_LIST => list_text_in(unsafe { list_ref(bits as *const List) }, dynamic),
         TAG_STRUCT => record_text(unsafe { &*(bits as *const Record) }),
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
-            Some(present) => element_text(present.tag, present.bits),
+            Some(present) => element_text_in(present.tag, present.bits, dynamic),
             None => tokens().none.clone(),
         },
-        TAG_MAP => map_text(unsafe { &*(bits as *const Map) }),
+        TAG_MAP => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
         tag if (TAG_BITS..TAG_BITS + 4).contains(&tag) => bits_text(bits, 8 << (tag - TAG_BITS)),
         _ => bits.to_string(),
     }
 }
 
 fn list_text(list: &List) -> String {
+    list_text_in(list, false)
+}
+
+fn list_text_in(list: &List, dynamic: bool) -> String {
     let parts: Vec<String> = list
         .items
         .iter()
-        .map(|&(tag, bits)| element_text(tag, bits))
+        .map(|&(tag, bits)| element_text_in(tag, bits, dynamic))
         .collect();
     format!("[{}]", parts.join(", "))
 }
@@ -616,31 +630,44 @@ pub unsafe extern "C" fn __faber_clif_v1_duplicate(
 }
 
 fn map_text(map: &Map) -> String {
+    map_text_in(map, false)
+}
+
+/// A map's rows as `{"key": value, ...}`: text keys quoted, each value shown as a
+/// list element is. In the dynamic display the rows sort by key (text keys by their
+/// bytes), as the runner orders a `valor`/`json` object.
+fn map_text_in(map: &Map, dynamic: bool) -> String {
     if map.set {
         let parts: Vec<String> = map
             .entries
             .iter()
-            .map(|&(tag, bits, _, _)| element_text(tag, bits))
+            .map(|&(tag, bits, _, _)| element_text_in(tag, bits, dynamic))
             .collect();
         return format!("[{}]", parts.join(", "));
     }
-    let parts: Vec<String> = map
+    // Each row keeps its bare key for ordering beside its rendered form.
+    let mut rows: Vec<(String, String)> = map
         .entries
         .iter()
         .map(|&(kt, kb, vt, vb)| {
-            let key = if kt == TAG_TEXT {
-                format!("\"{}\"", text_str(unsafe { text_bytes(kb as *const u8) }))
+            let (key, shown) = if kt == TAG_TEXT {
+                let key = text_str(unsafe { text_bytes(kb as *const u8) }).into_owned();
+                let shown = format!("\"{key}\"");
+                (key, shown)
             } else {
-                element_text(kt, kb)
+                let key = element_text_in(kt, kb, dynamic);
+                (key.clone(), key)
             };
-            let value = if vt == TAG_TEXT {
-                text_str(unsafe { text_bytes(vb as *const u8) }).into_owned()
-            } else {
-                element_text(vt, vb)
-            };
-            format!("{key}: {value}")
+            (
+                key,
+                format!("{shown}: {}", element_text_in(vt, vb, dynamic)),
+            )
         })
         .collect();
+    if dynamic {
+        rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    }
+    let parts: Vec<String> = rows.into_iter().map(|(_, row)| row).collect();
     format!("{{{}}}", parts.join(", "))
 }
 
@@ -955,8 +982,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_map(
     _arena: *const Arena,
     stream: i32,
     map: *const Map,
+    dynamic: i32,
 ) {
-    emit(stream, &map_text(unsafe { &*map }));
+    emit(stream, &map_text_in(unsafe { &*map }, dynamic != 0));
 }
 
 /// Render a map or set as text.
@@ -968,8 +996,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_map(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_map(
     arena: *const Arena,
     map: *const Map,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, map_text(unsafe { &*map }).as_bytes())
+    text_new(
+        arena,
+        map_text_in(unsafe { &*map }, dynamic != 0).as_bytes(),
+    )
 }
 
 /// Box a present optional payload.
@@ -1031,13 +1063,13 @@ pub unsafe extern "C" fn __faber_clif_v1_opt_eq(
     }
 }
 
-fn opt_top_text(handle: *const Present) -> String {
+fn opt_top_text(handle: *const Present, dynamic: bool) -> String {
     match unsafe { handle.as_ref() } {
         None => tokens().none.clone(),
         Some(present) if present.tag == TAG_TEXT || present.tag == TAG_CHAR => {
             text_str(unsafe { text_bytes(present.bits as *const u8) }).into_owned()
         }
-        Some(present) => element_text(present.tag, present.bits),
+        Some(present) => element_text_in(present.tag, present.bits, dynamic),
     }
 }
 
@@ -1051,8 +1083,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_opt(
     _arena: *const Arena,
     stream: i32,
     handle: *const Present,
+    dynamic: i32,
 ) {
-    emit(stream, &opt_top_text(handle));
+    emit(stream, &opt_top_text(handle, dynamic != 0));
 }
 
 /// Render an optional as text.
@@ -1064,8 +1097,9 @@ pub unsafe extern "C" fn __faber_clif_v1_print_opt(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_opt(
     arena: *const Arena,
     handle: *const Present,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, opt_top_text(handle).as_bytes())
+    text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
 }
 
 /// New empty record.
@@ -1505,8 +1539,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     _arena: *const Arena,
     stream: i32,
     list: *const List,
+    dynamic: i32,
 ) {
-    emit(stream, &list_text(unsafe { list_ref(list) }));
+    emit(
+        stream,
+        &list_text_in(unsafe { list_ref(list) }, dynamic != 0),
+    );
 }
 
 /// Render a list as text.
@@ -1518,8 +1556,12 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
 pub unsafe extern "C" fn __faber_clif_v1_text_from_list(
     arena: *const Arena,
     list: *const List,
+    dynamic: i32,
 ) -> *const u8 {
-    text_new(arena, list_text(unsafe { list_ref(list) }).as_bytes())
+    text_new(
+        arena,
+        list_text_in(unsafe { list_ref(list) }, dynamic != 0).as_bytes(),
+    )
 }
 
 /// Print one text line (stream 0 stdout, 1 stderr).
