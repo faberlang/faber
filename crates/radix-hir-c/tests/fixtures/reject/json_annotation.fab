@@ -6,7 +6,7 @@ locale = "en"
 # C emission must refuse this as "annotation", not silently drop JSON behavior.
 
 @ public
-@ json { }
+@ json
 class Payload {
     mut string name = "value"
 }

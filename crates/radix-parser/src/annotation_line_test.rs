@@ -79,6 +79,32 @@ fn statement_payload_sugar_keeps_same_line_block() {
 }
 
 #[test]
+fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
+    fn annotation_meaning(source: &str) -> (String, bool) {
+        let result = parse_ok(source);
+        let program = result.program.as_ref().expect("program");
+        match &program.statements[0].annotations[0].kind {
+            AnnotationKind::Statement(stmt) => {
+                (symbol_name(&result, stmt.name.name).to_owned(), true)
+            }
+            AnnotationKind::Braced(braced) => (
+                symbol_name(&result, braced.name.name).to_owned(),
+                braced.fields.is_empty(),
+            ),
+            other => panic!("expected annotation, got {other:?}"),
+        }
+    }
+
+    let bare = annotation_meaning("@ futura\nfunctio f() → vacuum { }");
+    for braced_source in [
+        "@ futura {}\nfunctio f() → vacuum { }",
+        "@ futura { }\nfunctio f() → vacuum { }",
+    ] {
+        assert_eq!(annotation_meaning(braced_source), bare);
+    }
+}
+
+#[test]
 fn braced_annotation_is_exempt_from_the_line_law() {
     let _ = parse_ok("@ futura { } functio f() → vacuum { }");
 }
