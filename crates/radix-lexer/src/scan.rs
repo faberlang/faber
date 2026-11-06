@@ -678,7 +678,7 @@ impl<'a> Lexer<'a> {
             '"' => return self.scan_string(start),
             '\'' => return self.scan_ascii_string(start),
             '`' => return self.scan_backtick_string(start),
-            '|' => return self.scan_octeti_string(start),
+            '|' => return self.scan_byte_string(start),
             '«' => return self.scan_guillemet_block_string(start),
             '/' => return self.scan_slash(start),
             '0'..='9' => return self.scan_number(start, c),
@@ -949,7 +949,7 @@ impl<'a> Lexer<'a> {
     /// no special role.
     /// EOF retains a partial token alongside an error. Hex-pair validation belongs
     /// to `octeti_literal`, used by semantic analysis, rather than to tokenization.
-    fn scan_octeti_string(&mut self, start: u32) {
+    fn scan_byte_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
             match self.cursor.peek() {

@@ -204,5 +204,5 @@ pub(crate) fn unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
 }
 
 #[cfg(test)]
-#[path = "textus_literal_test.rs"]
+#[path = "string_literal_test.rs"]
 mod tests;
