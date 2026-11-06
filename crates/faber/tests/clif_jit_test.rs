@@ -111,6 +111,43 @@ fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     }
 }
 
+#[test]
+fn clif_jit_boxes_byte_lists_as_numbers_and_round_trips_them() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "byte_valor",
+        r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<b8> bytes ← |de ad|
+    sit valor boxed ← bytes ↦ valor
+    nota boxed
+    sit lista<b8> empty ← vacua
+    sit valor empty_boxed ← empty ↦ valor
+    nota empty_boxed
+    sit lista<b8> returned ← boxed ↦ lista<b8>
+    nota returned
+    sit b8 direct ← 222
+    nota direct
+}
+"#,
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
+    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
+    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(
+        jit.stdout, expected,
+        "clif-jit output; stderr: {}",
+        jit.stderr
+    );
+    assert_eq!(jit.status, runner.status, "exit status");
+}
+
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
 /// the runner's output. The file is package-shaped — a single-file object
 /// carries no linked sibling code, so the imported call would decline as
