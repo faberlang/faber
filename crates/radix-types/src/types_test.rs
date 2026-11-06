@@ -54,7 +54,7 @@ fn tensor_edge_policy_markers_keep_compiler_identity_and_are_non_value_types() {
 }
 
 /// One unconstrained, default-free `typus` descriptor for `FuncSig` tests.
-fn typus_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
+fn type_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
     GenericParamDescriptor {
         name: symbol,
         sort: GenericParamSort::Typus,
@@ -179,7 +179,7 @@ fn scalar_carriers_reject_access_markers() {
 }
 
 #[test]
-fn allows_assigning_concrete_type_to_ignotum() {
+fn allows_assigning_concrete_type_to_unknown() {
     let types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
     let ignotum = types.primitive(Primitive::Ignotum);
@@ -191,7 +191,7 @@ fn allows_assigning_concrete_type_to_ignotum() {
 // Before the fix the Option→Tuple rejection (line ~633) fired before the
 // ignotum catch-all, so Option<iuncta<...>> → ignotum was rejected.
 #[test]
-fn option_iuncta_assignable_to_ignotum() {
+fn option_tuple_assignable_to_unknown() {
     let mut types = TypeTable::new();
     let f32 = types.primitive(Primitive::Fractus);
     let pair = types.tuple(vec![f32, f32]);
@@ -204,7 +204,7 @@ fn option_iuncta_assignable_to_ignotum() {
 }
 
 #[test]
-fn rejects_assigning_ignotum_to_concrete_type() {
+fn rejects_assigning_unknown_to_concrete_type() {
     let types = TypeTable::new();
     let ignotum = types.primitive(Primitive::Ignotum);
     let textus = types.primitive(Primitive::Textus);
@@ -412,7 +412,7 @@ fn primitive_type_surface_tracks_canonical_rows_and_aliases() {
 }
 
 #[test]
-fn instans_precision_types_are_distinct_from_bare_instans() {
+fn instant_precision_types_are_distinct_from_bare_instant() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);
@@ -420,7 +420,7 @@ fn instans_precision_types_are_distinct_from_bare_instans() {
 }
 
 #[test]
-fn instans_coarse_to_fine_widening_assignable() {
+fn instant_coarse_to_fine_widening_assignable() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);
@@ -437,7 +437,7 @@ fn instans_coarse_to_fine_widening_assignable() {
 }
 
 #[test]
-fn instans_fine_to_coarse_not_assignable() {
+fn instant_fine_to_coarse_not_assignable() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);
@@ -503,7 +503,7 @@ fn collection_kind_lowers_queue_and_stack_types() {
 }
 
 #[test]
-fn collection_kind_lowers_promissum_and_cursor() {
+fn collection_kind_lowers_promise_and_cursor() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
@@ -592,7 +592,7 @@ fn tensor_family_registry_is_closed_and_disjoint_from_collections() {
 }
 
 #[test]
-fn sparsa_with_shape_and_format_roundtrip() {
+fn sparse_with_shape_and_format_roundtrip() {
     let mut types = TypeTable::new();
     let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
@@ -668,7 +668,7 @@ fn nullable_inner_option_returns_inner() {
 }
 
 #[test]
-fn nullable_inner_union_with_nihil_returns_inner() {
+fn nullable_inner_union_with_null_returns_inner() {
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
     let textus = types.primitive(Primitive::Textus);
@@ -678,7 +678,7 @@ fn nullable_inner_union_with_nihil_returns_inner() {
 }
 
 #[test]
-fn nullable_inner_union_without_nihil_returns_none() {
+fn nullable_inner_union_without_null_returns_none() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
@@ -688,7 +688,7 @@ fn nullable_inner_union_without_nihil_returns_none() {
 }
 
 #[test]
-fn nullable_inner_union_multi_arm_with_nihil_returns_none() {
+fn nullable_inner_union_multi_arm_with_null_returns_none() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let nihil = types.primitive(Primitive::Nihil);
@@ -750,7 +750,7 @@ fn nullable_inner_non_nullable_primitive_returns_none() {
 }
 
 #[test]
-fn nullable_inner_nihil_is_not_a_nullable_carrier() {
+fn nullable_inner_null_is_not_a_nullable_carrier() {
     // `nihil` is the null marker itself, not `Option<T>` / `T ∪ nihil`.
     // Payload extraction returns None (doc contract; not "unwrap to self").
     let types = TypeTable::new();
@@ -760,7 +760,7 @@ fn nullable_inner_nihil_is_not_a_nullable_carrier() {
 }
 
 #[test]
-fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
+fn bytes_unifies_bidirectionally_with_list_integer_u8() {
     // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Both directions
     // must be assignable so bytes carries every `lista` method and either slot
     // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
@@ -782,7 +782,7 @@ fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
 /// D10.4 (L2-10): `octeti` is exactly `lista<octetus>` — type identity, not
 /// mutual assignability — while interning keeps the two carriers distinct.
 #[test]
-fn octeti_is_identical_to_lista_octetus() {
+fn bytes_is_identical_to_list_bytes() {
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
@@ -800,7 +800,7 @@ fn octeti_is_identical_to_lista_octetus() {
 
 /// D10.5: `ascii<1> → littera → textus`; nothing widens the other way.
 #[test]
-fn littera_widening_chain() {
+fn character_widening_chain() {
     let mut types = TypeTable::new();
     let littera = types.primitive(Primitive::Littera);
     let textus = types.primitive(Primitive::Textus);
@@ -820,7 +820,7 @@ fn littera_widening_chain() {
 }
 
 #[test]
-fn octeti_does_not_unify_with_non_u8_lista() {
+fn bytes_does_not_unify_with_non_u8_list() {
     // WHY: bytes is specifically `lista<numerus<u8>>`, not any list. Other
     // element widths and other element types must not silently cross over.
     let mut types = TypeTable::new();
@@ -861,7 +861,7 @@ fn find_sized_numeric_returns_existing_intern() {
 }
 
 #[test]
-fn sparsa_equals_compares_element_and_shape() {
+fn sparse_equals_compares_element_and_shape() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
@@ -1254,7 +1254,7 @@ fn first_authored_bits_snapshot_round_trip() {
 }
 
 #[test]
-fn seeded_octeti_byte_list_is_not_an_authored_bits_after_restore() {
+fn seeded_byte_list_is_not_an_authored_bits_after_restore() {
     let types = TypeTable::new();
     assert_eq!(types.first_authored_bits(), None);
     let restored = TypeTable::from_snapshot(types.snapshot()).expect("snapshot");
@@ -1286,7 +1286,7 @@ fn f003_alias_wrapped_sized_numeric_widening_assignable() {
 }
 
 #[test]
-fn f003_alias_wrapped_numerus_to_fractus_not_assignable() {
+fn f003_alias_wrapped_integer_to_float_not_assignable() {
     // Alias wrapping must not reopen the integer -> float family crossing.
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
@@ -1301,7 +1301,7 @@ fn f003_alias_wrapped_numerus_to_fractus_not_assignable() {
 }
 
 #[test]
-fn f003_alias_wrapped_octeti_lista_unify_still_works() {
+fn f003_alias_wrapped_bytes_list_unify_still_works() {
     // Alias-wrapped bytes and list<integer<u8>> must still unify bidirectionally.
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
@@ -1321,7 +1321,7 @@ fn f003_alias_wrapped_octeti_lista_unify_still_works() {
 }
 
 #[test]
-fn f003_alias_wrapped_instans_carrier_assignable() {
+fn f003_alias_wrapped_instant_carrier_assignable() {
     // Alias wrapping must not block instans coarse→fine widening.
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
@@ -1352,7 +1352,7 @@ fn f004_func_sig_equals_includes_type_params() {
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let sig_t = FuncSig {
-        type_params: vec![typus_param(radix_lexer::Symbol(100))], // "T"
+        type_params: vec![type_param(radix_lexer::Symbol(100))], // "T"
         params: vec![ParamType {
             ty: numerus,
             mode: SemanticParamMode::Owned,
@@ -1365,7 +1365,7 @@ fn f004_func_sig_equals_includes_type_params() {
         is_generator: false,
     };
     let sig_u = FuncSig {
-        type_params: vec![typus_param(radix_lexer::Symbol(200))], // "U"
+        type_params: vec![type_param(radix_lexer::Symbol(200))], // "U"
         params: vec![ParamType {
             ty: numerus,
             mode: SemanticParamMode::Owned,
@@ -1399,7 +1399,7 @@ fn f004_func_sig_equal_when_type_params_match() {
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let sig_a = FuncSig {
-        type_params: vec![typus_param(radix_lexer::Symbol(42))], // "T"
+        type_params: vec![type_param(radix_lexer::Symbol(42))], // "T"
         params: vec![ParamType {
             ty: numerus,
             mode: SemanticParamMode::Owned,
@@ -1412,7 +1412,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         is_generator: false,
     };
     let sig_b = FuncSig {
-        type_params: vec![typus_param(radix_lexer::Symbol(42))], // same "T"
+        type_params: vec![type_param(radix_lexer::Symbol(42))], // same "T"
         params: vec![ParamType {
             ty: numerus,
             mode: SemanticParamMode::Owned,
@@ -1440,7 +1440,7 @@ fn f004_func_sig_equal_when_type_params_match() {
 #[test]
 fn gpd2_descriptor_equality_distinguishes_sort_and_default() {
     let name = radix_lexer::Symbol(7);
-    let typus = typus_param(name);
+    let typus = type_param(name);
     let magnitudo = GenericParamDescriptor {
         sort: GenericParamSort::Magnitudo,
         ..typus.clone()
@@ -1478,7 +1478,7 @@ fn gpd2_descriptor_hash_agrees_with_equality() {
         descriptor.hash(&mut hasher);
         hasher.finish()
     };
-    let typus = typus_param(radix_lexer::Symbol(7));
+    let typus = type_param(radix_lexer::Symbol(7));
     let magnitudo = GenericParamDescriptor {
         sort: GenericParamSort::Magnitudo,
         default: Some(SemanticGenericParamDefault::Magnitudo(64)),
@@ -1612,7 +1612,7 @@ fn f005_i64s_from_literal_index_still_accepts_i64_max_below() {
 // --- F-064: nullable_inner counts arms by TypeId not equals ---
 
 #[test]
-fn f064_nullable_inner_union_with_alias_wrapped_nihil() {
+fn f064_nullable_inner_union_with_alias_wrapped_null() {
     // Nihil wrapped behind an alias must still be recognized as the null
     // marker so the single non-null arm is extracted (F-064).
     let mut types = TypeTable::new();
@@ -1629,7 +1629,7 @@ fn f064_nullable_inner_union_with_alias_wrapped_nihil() {
 }
 
 #[test]
-fn f064_nullable_inner_alias_wrapped_union_with_aliased_nihil() {
+fn f064_nullable_inner_alias_wrapped_union_with_aliased_null() {
     // Full chain: union wrapped in alias, with alias-wrapped nihil member.
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
@@ -1646,7 +1646,7 @@ fn f064_nullable_inner_alias_wrapped_union_with_aliased_nihil() {
 }
 
 #[test]
-fn f064_nullable_inner_alias_wrapped_nihil_union_multi_arm_still_returns_none() {
+fn f064_nullable_inner_alias_wrapped_null_union_multi_arm_still_returns_none() {
     // More than one non-nihil member is still not a nullable carrier,
     // even when nihil is alias-wrapped (F-064).
     let mut types = TypeTable::new();
@@ -1754,7 +1754,7 @@ fn f066_applied_invariant_assignable() {
 }
 
 #[test]
-fn f066_intervallum_covariant_assignable() {
+fn f066_interval_covariant_assignable() {
     // Intervallum<i32> must be assignable to Intervallum<i64> (covariant bound).
     let mut types = TypeTable::new();
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -1773,7 +1773,7 @@ fn f066_intervallum_covariant_assignable() {
 }
 
 #[test]
-fn intervallum_step_is_part_of_type_identity() {
+fn interval_step_is_part_of_type_identity() {
     // `intervallum<T>` is step `Literal(1)`; an explicit step is a distinct
     // type identity, and equality never converts across steps.
     let mut types = TypeTable::new();
@@ -1855,7 +1855,7 @@ fn f066_map_type_arguments_invariant() {
 }
 
 #[test]
-fn f066_tensor_vector_matrix_sparsa_element_and_shape_invariant() {
+fn f066_tensor_vector_matrix_sparse_element_and_shape_invariant() {
     // tensor<F32, [2,3]> is not a tensor<F64, [2,3]> (element and shape both
     // invariant).
     let mut types = TypeTable::new();
@@ -1928,7 +1928,7 @@ fn f066_atomic_not_assignable_across_elements() {
 }
 
 #[test]
-fn infallible_promissum_widens_to_failable() {
+fn infallible_promise_widens_to_failable() {
     let mut types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
     let error_ty = types.primitive(Primitive::Textus);
@@ -1943,7 +1943,7 @@ fn infallible_promissum_widens_to_failable() {
 }
 
 #[test]
-fn failable_promissum_does_not_narrow_to_infallible() {
+fn failable_promise_does_not_narrow_to_infallible() {
     let mut types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
     let error_ty = types.primitive(Primitive::Textus);
@@ -1958,7 +1958,7 @@ fn failable_promissum_does_not_narrow_to_infallible() {
 }
 
 #[test]
-fn failable_promissum_assignable_checks_both_channels() {
+fn failable_promise_assignable_checks_both_channels() {
     let mut types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
     let numerus = types.primitive(Primitive::Numerus);
@@ -2032,7 +2032,7 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
 }
 
 #[test]
-fn bounded_array_of_b8_is_bounded_octeti() {
+fn bounded_array_of_b8_is_bounded_bytes() {
     // Need: `lista<b8, magnitudo N>` is the bounded byte buffer. Its element
     // is raw bits, so the bounded list lowers to `Type::BoundedOcteti`
     // rather than an element-typed bounded array.
@@ -2055,7 +2055,7 @@ fn bounded_array_of_b8_is_bounded_octeti() {
 }
 
 #[test]
-fn lista_accepts_one_or_two_applied_arguments() {
+fn list_accepts_one_or_two_applied_arguments() {
     assert_eq!(CollectionKind::Lista.arity(), 1);
     assert!(CollectionKind::Lista.accepts_arity(1));
     assert!(CollectionKind::Lista.accepts_arity(2));
@@ -2082,7 +2082,7 @@ fn bounded_ascii_one_is_not_bare_ascii() {
 }
 
 #[test]
-fn bounded_ascii_one_assigns_to_textus_like_bare_ascii() {
+fn bounded_ascii_one_assigns_to_text_like_bare_ascii() {
     let mut types = TypeTable::new();
     let ascii = types.primitive(Primitive::Ascii);
     let textus = types.primitive(Primitive::Textus);

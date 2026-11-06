@@ -94,7 +94,7 @@ fn widening_assignable_fine_to_coarse_not_micros() {
 }
 
 #[test]
-fn instans_assignable_bare_to_sized() {
+fn instant_assignable_bare_to_sized() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);
@@ -106,7 +106,7 @@ fn instans_assignable_bare_to_sized() {
 }
 
 #[test]
-fn instans_assignable_sized_to_finer() {
+fn instant_assignable_sized_to_finer() {
     let mut types = TypeTable::new();
     let millis = types.sized_instans(InstansPrecision::Millis);
     let micros = types.sized_instans(InstansPrecision::Micros);
@@ -117,7 +117,7 @@ fn instans_assignable_sized_to_finer() {
 }
 
 #[test]
-fn instans_assignable_nanos_to_coarser_not() {
+fn instant_assignable_nanos_to_coarser_not() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);
@@ -129,7 +129,7 @@ fn instans_assignable_nanos_to_coarser_not() {
 }
 
 #[test]
-fn instans_assignable_micros_or_millis_to_coarser_not() {
+fn instant_assignable_micros_or_millis_to_coarser_not() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(InstansPrecision::Millis);

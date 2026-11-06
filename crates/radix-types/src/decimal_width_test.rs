@@ -5,7 +5,7 @@ use crate::numeric_width::decimal_text_to_scaled;
 use crate::{NumericWidth, Primitive, WidthError};
 
 #[test]
-fn d_markers_parse_on_numerus_only() {
+fn d_markers_parse_on_integer_only() {
     // `d32` was removed (D11.7): a dedicated error, never a width.
     assert_eq!(
         NumericWidth::from_marker("d32", Primitive::Numerus),
