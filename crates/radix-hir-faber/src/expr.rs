@@ -165,7 +165,7 @@ impl super::FaberCodegen<'_> {
     /// nothing; only the first hint is used, relying on the parser's single-hint
     /// contract rather than diagnosing extra entries here. Hint symbols belong
     /// to the generator's interner and keep their spelling; only `via` localizes.
-    pub(super) fn write_conversio_assign_via(
+    pub(super) fn write_conversion_assign_via(
         &self,
         params: &[Symbol],
         surface: &impl KeywordSurface,
@@ -333,7 +333,7 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::Scan { .. }
                 if let Some((source, sugar)) = self.axis_sugar_call(expr) =>
             {
-                // Authored axis reduction (`t.summa(axis n)` /
+                // Authored axis reduction (`t.sum(axis n)` /
                 // `t.media(axis n)`): typecheck kept the authored call's id on
                 // the expansion node; print the call, not the reduction.
                 self.write_axis_sugar_call(source, &sugar, names, surface, writer);
@@ -917,7 +917,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(target, 1, names, surface, writer);
                 writer.write(" ↤ ");
                 self.write_expr_prec(source, 1, names, surface, writer);
-                self.write_conversio_assign_via(params, surface, writer);
+                self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
                     self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -1064,14 +1064,14 @@ impl super::FaberCodegen<'_> {
                     // template-application shape must survive so the semantic
                     // program re-renders with only its spellings changed.
                     // The template keeps `«…»` when its text holds `"` or a
-                    // newline, exactly like a plain `textus` literal.
-                    self.write_textus_literal(template, writer);
+                    // newline, exactly like a plain `text` literal.
+                    self.write_text_literal(template, writer);
                     let refs: Vec<&HirExpression> = args.iter().collect();
                     self.write_template_actuals(&refs, authored, names, surface, writer);
                 } else {
                     writer.write(surface.contextual_keyword("scriptum"));
                     writer.write("(");
-                    self.write_textus_literal(template, writer);
+                    self.write_text_literal(template, writer);
                     for arg in args {
                         writer.write(", ");
                         self.write_expr(arg, names, surface, writer);
@@ -1497,7 +1497,7 @@ impl super::FaberCodegen<'_> {
                 // value binds tighter than the format tier.
                 self.write_expr_prec(value, 5, names, surface, writer);
                 writer.write(" ¶ ");
-                self.write_textus_literal(*spec, writer);
+                self.write_text_literal(*spec, writer);
             }
             HirExpressionKind::SinkInto { sink, item } => {
                 // `sink ⇜ item` — like `⇇`, the glyph is an operator token and
@@ -2360,7 +2360,7 @@ impl super::FaberCodegen<'_> {
                 else {
                     return None;
                 };
-                strip_conversio_wrappers(numerator)
+                strip_conversion_wrappers(numerator)
             }
             radix_hir::HirAxisMethod::Sum
             | radix_hir::HirAxisMethod::Max
@@ -2779,7 +2779,7 @@ fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
 /// Integer-element mean expansion converts the exact sum before dividing. This
 /// probe strips explicit as well as implicit `Conversio` nodes, but not `Widen`;
 /// the enclosing witness authorizes recovering the call instead of those nodes.
-fn strip_conversio_wrappers(mut expr: &HirExpression) -> &HirExpression {
+fn strip_conversion_wrappers(mut expr: &HirExpression) -> &HirExpression {
     while let HirExpressionKind::Conversio { source, .. } = &expr.kind {
         expr = source;
     }

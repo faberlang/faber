@@ -170,7 +170,7 @@ impl super::FaberCodegen<'_> {
 
         if annotation.fields.is_empty() && annotation.raw_args.is_empty() {
             // Only an authored empty braced record re-emits braces; a bare
-            // marker (`@ public`) stays bare. `@ conversio` is always bare:
+            // marker (`@ public`) stays bare. `@ conversion` is always bare:
             // its parser production accepts no braced record, so the braced
             // form fails PARSE018 on re-parse and breaks the locale round
             // trip.
@@ -291,7 +291,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         match value {
-            HirAnnotationValue::String(sym) => self.write_textus_literal(*sym, writer),
+            HirAnnotationValue::String(sym) => self.write_text_literal(*sym, writer),
             HirAnnotationValue::Symbol(sym) => writer.write(&self.symbol_to_string(*sym)),
             HirAnnotationValue::Bool(true) => writer.write(surface.contextual_keyword("verum")),
             HirAnnotationValue::Bool(false) => writer.write(surface.contextual_keyword("falsum")),
@@ -335,7 +335,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if let HirExpressionKind::Literal(HirLiteral::String(sym)) = &expr.kind {
-            self.write_textus_literal(*sym, writer);
+            self.write_text_literal(*sym, writer);
             return;
         }
         self.write_expr(expr, names, surface, writer);
@@ -362,7 +362,7 @@ impl super::FaberCodegen<'_> {
             TokenKind::String(sym)
             | TokenKind::AsciiString(sym)
             | TokenKind::BacktickString(sym) => {
-                self.write_textus_literal(*sym, writer);
+                self.write_text_literal(*sym, writer);
             }
             TokenKind::Integer(value) => writer.write(&value.to_string()),
             TokenKind::BigInteger(text) => writer.write(self.interner.resolve(*text)),

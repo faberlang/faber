@@ -94,7 +94,7 @@ fn finite_float_literals_keep_decimal_convention() {
 }
 
 #[test]
-fn textus_literal_with_escaped_quotes_stays_in_quotes() {
+fn text_literal_with_escaped_quotes_stays_in_quotes() {
     let mut interner = Interner::new();
     let sym = interner.intern(r#"a \"b\""#);
     let rendered = render_with_interner(&HirLiteral::String(sym), &interner, &LatinSurface);
@@ -102,7 +102,7 @@ fn textus_literal_with_escaped_quotes_stays_in_quotes() {
 }
 
 #[test]
-fn textus_literal_with_unescaped_quote_uses_guillemets() {
+fn text_literal_with_unescaped_quote_uses_guillemets() {
     let mut interner = Interner::new();
     let sym = interner.intern(r#"a "b""#);
     let rendered = render_with_interner(&HirLiteral::String(sym), &interner, &LatinSurface);
