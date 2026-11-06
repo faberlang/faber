@@ -207,7 +207,11 @@ fn block_of(tail: HirExpression) -> HirBlock {
     HirBlock::simple(Vec::new(), Some(Box::new(tail)), Span::default())
 }
 
-fn conditional_expression(ty: TypeId, then_tail: HirExpression, else_tail: HirExpression) -> HirExpression {
+fn conditional_expression(
+    ty: TypeId,
+    then_tail: HirExpression,
+    else_tail: HirExpression,
+) -> HirExpression {
     typed(
         1,
         ty,
@@ -244,7 +248,11 @@ fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
     let nested = typed(
         2,
         d64,
-        HirExpressionKind::Block(block_of(conditional_expression(d64, mul(10, d64), path(11, d64)))),
+        HirExpressionKind::Block(block_of(conditional_expression(
+            d64,
+            mul(10, d64),
+            path(11, d64),
+        ))),
     );
     assert!(yields_exact_decimal_tail(&nested, &types));
     // A `discerne` arm body counts.

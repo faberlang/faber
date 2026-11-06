@@ -122,12 +122,21 @@ fn latin_conditional_with_both_arms_terminating_terminates() {
 fn latin_conditional_chain_terminates_only_when_every_arm_does() {
     let tail_else = |inner: HirBlock| {
         let mut b = block(vec![]);
-        b.expr = Some(Box::new(expr(conditional_expression(inner, Some(terminating())))));
+        b.expr = Some(Box::new(expr(conditional_expression(
+            inner,
+            Some(terminating()),
+        ))));
         b
     };
-    let all = expr_stmt(conditional_expression(terminating(), Some(tail_else(terminating()))));
+    let all = expr_stmt(conditional_expression(
+        terminating(),
+        Some(tail_else(terminating())),
+    ));
     assert!(block_always_terminates(&block(vec![all])));
-    let one_open = expr_stmt(conditional_expression(terminating(), Some(tail_else(falling()))));
+    let one_open = expr_stmt(conditional_expression(
+        terminating(),
+        Some(tail_else(falling())),
+    ));
     assert!(!block_always_terminates(&block(vec![one_open])));
 }
 
@@ -213,7 +222,10 @@ fn cleanup_handler_does_not_terminate() {
 #[test]
 fn breakable_block_with_break_does_not_terminate() {
     let mut b = block(vec![
-        expr_stmt(conditional_expression(block(vec![stmt(HirStatementKind::Rumpe)]), None)),
+        expr_stmt(conditional_expression(
+            block(vec![stmt(HirStatementKind::Rumpe)]),
+            None,
+        )),
         return_statement(),
     ]);
     b.breakable = Some(HirBreakableKind::Fac);
