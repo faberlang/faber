@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "package_go_codegen_failed",
-      "reason": "The Go package emit of this entry fails closed with `package_go_codegen_failed` and no further message; the entry matches on the `IoFault` union inside a `catch` (`case NotFound let path`), the likeliest cause, but it is not isolated; the emitter unit is open."
+      "diagnostic_contains": "the fs leaf is not supported on the go target (route `solum:lege`)",
+      "reason": "The Go target does not currently declare the Norma filesystem read route. The target leaf gate rejects `solum:lege` with `CODEGEN001:leaf_unsupported_on_target`; this replaces the previous package-level diagnostic."
     },
     "ts": {
       "outcome": "known-fail",

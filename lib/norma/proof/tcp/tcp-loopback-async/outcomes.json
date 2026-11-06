@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "Accept_async returns 2 values",
-      "reason": "The go build now reaches the generated code, which is invalid: Accept_async returns two values where one is assigned, and the async connection/listener shims use no-value closures as values. Re-measure when the async ad lowering for go lands."
+      "diagnostic_contains": "the tcp leaf is not supported on the go target (route `caelum:hauri`)",
+      "reason": "The Go target does not currently implement the Norma TCP connection leaf. Code generation stops at the target leaf gate for `caelum:hauri` (`CODEGEN001:leaf_unsupported_on_target`), replacing the previous async return-shape diagnostic."
     },
     "ts": {
       "outcome": "known-fail",

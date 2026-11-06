@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "go_bare_conversio_in_failable_context",
-      "reason": "A carried Norma module converts with a bare scalar `↦` inside a failable body in a shape the Go emitter does not hoist yet (`go_bare_conversio_in_failable_context`); the Go emitter unit for that conversion shape is open."
+      "diagnostic_contains": "the machine leaf is not supported on the go target (route `machina:specimen`)",
+      "reason": "The Go target does not implement the Norma machine leaf. Code generation now stops at the target leaf gate for route `machina:specimen` (`CODEGEN001:leaf_unsupported_on_target`), replacing the previous transient conversion diagnostic."
     },
     "ts": {
       "outcome": "known-fail",
