@@ -57,7 +57,36 @@ fn tensors_are_values_with_shared_shape_families_across_calls() {
 }
 
 #[test]
-fn tensor_methods_outside_length_remain_named_refusals() {
+fn tensor_bracket_indexing_reads_and_writes_full_coordinate_tuples() {
+    let code = emitted(
+        "main {\n    let tensor<f32, [2, 2]> grid ← empty\n    grid[[1, 0]] ← 4.0\n    print grid[[1, 0]]\n}",
+    );
+    assert!(code.contains("faber_tensor_f32_set("), "{code}");
+    assert!(code.contains("faber_tensor_f32_at("), "{code}");
+}
+
+#[test]
+fn tensor_accipe_and_ponde_lower_static_and_dynamic_coordinate_lists() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    varia tf32[2, 2] grid ← vacua\n    sit lista<numerus> ix ← [1, 0]\n    grid.ponde([1, 0], 4.0)\n    grid.ponde(ix, 5.0)\n    nota grid.accipe([1, 0]), grid.accipe(ix)\n}\n";
+    let code = crate::test_support::program("tensor_methods.corpus.fab", source);
+    assert!(code.contains("tensor accipe invalid index"), "{code}");
+    assert!(code.contains("tensor ponde invalid index"), "{code}");
+    assert!(code.contains("faber_tensor_f32_offset("), "{code}");
+    assert!(code.contains("->items"), "{code}");
+}
+
+#[test]
+fn tensor_iteration_is_row_major_with_and_without_coordinate_bindings() {
+    let code = emitted(
+        "main {\n    let tensor<int, [2]> line ← empty\n    for from line let value {\n        print value\n    }\n    let tensor<int, [2, 3]> grid ← empty\n    for from grid at [row, column] let value {\n        print row, column, value\n    }\n}",
+    );
+    assert!(code.contains("faber_tensor_i64_flat_at("), "{code}");
+    assert!(code.contains("for (faber_i"), "{code}");
+    assert!(code.matches("flat_at(").count() >= 2, "{code}");
+}
+
+#[test]
+fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
     let issue = rejected_construct(
         "tensor_rank.corpus.fab",
         "main {\n    let tensor<f32, []> value ← empty\n    print value.rank()\n}",
@@ -81,15 +110,6 @@ fn neighboring_tensor_families_keep_their_own_rejection_names() {
         let issue = rejected_construct("tensor_family.corpus.fab", &source);
         assert!(issue.contains(expected), "expected {expected}, got {issue}");
     }
-}
-
-#[test]
-fn tensor_indexing_fails_closed_with_a_tensor_specific_issue() {
-    let issue = rejected_construct(
-        "tensor_index.corpus.fab",
-        "main {\n    let tensor<f32, [2]> value ← empty\n    print value[0]\n}",
-    );
-    assert!(issue.contains("tensor"), "{issue}");
 }
 
 #[test]

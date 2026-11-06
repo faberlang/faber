@@ -236,6 +236,34 @@ fn run_output_compares_both_streams_under_the_section_whitespace_rule() {
 }
 
 #[test]
+fn nonzero_run_pins_use_target_stderr_fragment_not_runner_golden() {
+    let mut trap_case = case(Outcome::Pass, None);
+    trap_case.expect = Some(Expected {
+        exit: 2,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("before\n")),
+        stderr: Some(Fixture::text("error: runner trap\n")),
+        stdout_contains: None,
+        stderr_contains: Some("decimal conversion out of range".to_owned()),
+        check_only: false,
+    });
+
+    let (status, reason) = judge_run_output(
+        &trap_case,
+        &run_output(2, "before\n", "panic: decimal conversion out of range\n"),
+    );
+    assert_eq!(status, "pass");
+    assert_eq!(reason, None);
+
+    let (status, reason) = judge_run_output(
+        &trap_case,
+        &run_output(2, "before\n", "panic: another trap\n"),
+    );
+    assert_eq!(status, "fail");
+    assert_eq!(reason.as_deref(), Some("stderr diagnostic mismatch"));
+}
+
+#[test]
 fn setup_timeout_is_not_consumed_by_a_one_second_run_bound() {
     let short = case(Outcome::Pass, None);
     assert_eq!(short.timeout, Duration::from_secs(1));

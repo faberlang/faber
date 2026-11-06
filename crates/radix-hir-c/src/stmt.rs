@@ -366,9 +366,9 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
-            } if coordinates.len() <= 1 => self.itera(
+            } => self.itera(
                 out,
-                coordinates.first().copied(),
+                coordinates,
                 (*binding, *binding_name),
                 iter,
                 body,
@@ -819,17 +819,30 @@ impl Emitter<'_> {
     fn itera(
         &mut self,
         out: &mut String,
-        coordinate: Option<(radix_hir::DefId, radix_lexer::Symbol)>,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
         (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
         iter: &HirExpression,
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
         let list = self.expr(iter)?;
+        if let Value::Tensor(elem) = list.value {
+            return self.itera_tensor(
+                out,
+                coordinates,
+                (binding, binding_name),
+                (iter, &list, elem),
+                body,
+                mutable,
+            );
+        }
+        if coordinates.len() > 1 {
+            return Err(unsupported("collection iteration with several coordinates"));
+        }
         if let Value::Map(k, v) = list.value {
             return self.itera_map(
                 out,
-                coordinate,
+                coordinates.first().copied(),
                 (binding, binding_name),
                 &list,
                 k,
@@ -878,7 +891,7 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
-        if let Some((position, position_name)) = coordinate {
+        if let Some((position, position_name)) = coordinates.first().copied() {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
                     "loop coordinate the name catalog does not classify",
@@ -909,6 +922,118 @@ impl Emitter<'_> {
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        Ok(())
+    }
+
+    /// Walk tensor elements in row-major order. Tensor coordinates, when present, bind one
+    /// integer per axis; without them only rank-one tensors are admitted by the analyzer.
+    fn itera_tensor(
+        &mut self,
+        out: &mut String,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        source: (&HirExpression, &Operand, crate::ty::TensorElem),
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let (iter, tensor, elem) = source;
+        let Some(iter_ty) = iter.ty else {
+            return Err(unsupported(
+                "tensor iteration without a resolved source type",
+            ));
+        };
+        let Some(rank) = crate::tensor::tensor_shape_rank(self.types, iter_ty) else {
+            return Err(unsupported("tensor iteration with an unresolved rank"));
+        };
+        if (coordinates.is_empty() && rank != 1)
+            || (!coordinates.is_empty() && coordinates.len() != rank)
+        {
+            return Err(unsupported("tensor iteration coordinate count mismatch"));
+        }
+        let Some(binding_kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let item_name = self.scope.claim(&prefixed_binding_name(binding_kind, raw));
+        let class = elem.ty();
+        self.need_class(class);
+        self.support.need(Helper::Tensor(elem.family()));
+        let source = format!("faber_t{}", self.temps);
+        let flat = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let mut coordinate_locals = Vec::with_capacity(coordinates.len());
+        for (axis, (def_id, symbol)) in coordinates.iter().enumerate() {
+            let Some(kind) = self.names.binding_kind(*def_id) else {
+                return Err(unsupported(
+                    "loop coordinate the name catalog does not classify",
+                ));
+            };
+            let raw = self.names.resolve_symbol(*symbol);
+            let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+            coordinate_locals.push((*def_id, axis, name));
+        }
+
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("faber_tensor_{} {source} = {};", elem.marker(), tensor.text),
+        );
+        self.line(out, &format!("int64_t {flat};"));
+        self.line(
+            out,
+            &format!(
+                "for ({flat} = 0; {flat} < faber_tensor_{}_length({source}); {flat}++) {{",
+                elem.marker()
+            ),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!(
+                "{} = faber_tensor_{}_flat_at({source}, {flat});",
+                self.declare(class, &item_name, mutable)?,
+                elem.marker()
+            ),
+        );
+        for (def_id, axis, name) in &coordinate_locals {
+            let mut stride = "INT64_C(1)".to_owned();
+            for trailing in ((*axis + 1)..rank).rev() {
+                stride = format!("({stride} * {source}.storage->shape[{trailing}])");
+            }
+            let declaration = self.declare(Ty::Int, name, false)?;
+            self.line(
+                out,
+                &format!(
+                    "{declaration} = (({flat} / {stride}) % {source}.storage->shape[{axis}]);"
+                ),
+            );
+            self.locals.insert(
+                *def_id,
+                Local {
+                    name: name.clone(),
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+        }
+        self.locals.insert(
+            binding,
+            Local {
+                name: item_name,
+                ty: class,
+                constant: None,
+            },
+        );
+        self.loops += 1;
+        self.block(out, body)?;
+        self.loops -= 1;
+        self.depth -= 1;
         self.line(out, "}");
         self.depth -= 1;
         self.line(out, "}");
@@ -1259,15 +1384,12 @@ impl Emitter<'_> {
             return Ok(());
         }
         if let HirExpressionKind::Index(base, index) = &place.kind {
-            if base
-                .ty
-                .map(|ty| classify(self.types, ty))
-                .transpose()?
-                .is_some_and(|class| matches!(class, Ty::Tensor(_)))
+            if let Some(Ty::Tensor(elem)) =
+                base.ty.map(|ty| classify(self.types, ty)).transpose()?
             {
-                return Err(unsupported(
-                    "tensor indexed assignment outside the C carrier subset",
-                ));
+                let line = self.tensor_index_write(base, index, value, elem)?;
+                self.line(out, &line);
+                return Ok(());
             }
             let line = match crate::map::map_class(self.types, base.ty) {
                 Some((k, v)) => self.map_write(base, index, value, k, v)?,

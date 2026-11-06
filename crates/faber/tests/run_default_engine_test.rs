@@ -1052,3 +1052,116 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
         strict.stderr
     );
 }
+
+fn strict_cpu_kernel_run(source: &str, name: &str) -> Outcome {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+    outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&entry),
+    )
+}
+
+fn assert_strict_cpu_jit_success(result: Outcome, construct: &str) {
+    assert_eq!(result.status, Some(0), "{construct}: {result:?}");
+    assert!(result.stdout.is_empty(), "{construct}: {result:?}");
+    assert!(
+        !result.stderr.contains("ENGINE001"),
+        "{construct} fell back from the strict JIT host: {result:?}"
+    );
+}
+
+#[test]
+fn strict_jit_runs_a_size_generic_allocating_helper() {
+    let result = strict_cpu_kernel_run(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+fn scratch<size N>(tensor<f32, [N]> like) → tensor<f32, [N]> {
+    let tensor<f32, [N]> t ← tf32[N] {}
+    return t
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← scratch(dom)
+    fill(dom, mut out)
+    assert out[[0]] ≅ 1.0
+}
+"#,
+        "allocating-generic",
+    );
+    assert_strict_cpu_jit_success(result, "size-generic allocation");
+}
+
+#[test]
+fn strict_jit_passes_a_class_argument_to_a_size_generic_helper() {
+    let result = strict_cpu_kernel_run(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    let f32 value
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.value
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill(dom, mut out)
+    let Scratch s ← Scratch { value = 3.5 }
+    assert read(s, dom) ≅ 3.5
+    assert out[[0]] ≅ 1.0
+}
+"#,
+        "class-generic-argument",
+    );
+    assert_strict_cpu_jit_success(result, "class argument to a generic helper");
+}
+
+#[test]
+fn strict_jit_writes_back_a_mutable_class_field_argument() {
+    let result = strict_cpu_kernel_run(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(dom, mut s.a)
+    assert read(s, dom) ≅ 1.0
+}
+"#,
+        "mutable-class-field",
+    );
+    assert_strict_cpu_jit_success(result, "mutable class-field argument");
+}

@@ -49,6 +49,7 @@ mod entry_shims;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
 mod lift;
+mod place;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
@@ -1739,15 +1740,13 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Map(_, value) => Ok(MirType::semantic(*value)),
-                    Type::Tuple(elements) => match index {
-                        MirOperand::Constant(MirConstant::Int(position)) => {
-                            usize::try_from(*position)
-                                .ok()
-                                .and_then(|position| elements.get(position))
-                                .map(|element| MirType::semantic(*element))
-                                .ok_or_else(|| Decline::new("tuple index"))
-                        }
-                        _ => Err(Decline::new("tuple index")),
+                    Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
+                        index,
+                        ty,
+                        self.state.input.types,
+                    ) {
+                        Ok(Some((_, element))) => Ok(element),
+                        Ok(None) | Err(_) => Err(Decline::new("tuple index")),
                     },
                     _ => self.element_type(ty),
                 }
@@ -2156,95 +2155,6 @@ impl FunctionLower<'_, '_> {
             ty = next;
         }
         Ok((current, current_rep))
-    }
-
-    /// Mutate the final cell after reading its container prefix.
-    fn write_projected(&mut self, place: &MirPlace, value: Value, rep: Rep) -> Lowered<()> {
-        let Some((last, prefix)) = place.projections.split_last() else {
-            return Err(Decline::new("place projection write without projections"));
-        };
-        let container = MirPlace {
-            base: place.base.clone(),
-            projections: prefix.to_vec(),
-        };
-        let container_ty = self.place_type(&container)?;
-        let cell_ty = self.place_type(place)?;
-        let (handle, handle_rep) = if prefix.is_empty() {
-            let (variable, rep) = self.place_slot(&container)?;
-            (self.builder.use_var(variable), rep)
-        } else {
-            self.read_projected(&container)?
-        };
-        let value = if rep == Rep::Float {
-            self.round_float_cell(value, cell_ty)
-        } else {
-            value
-        };
-        let tag = self.cell_tag_value(rep, cell_ty)?;
-        let bits = self.element_bits(value, rep);
-        match last {
-            MirProjection::VectorLane(lane) => {
-                if handle_rep != Rep::List {
-                    return Err(Decline::new("lane of a non-vector"));
-                }
-                let lane = self.builder.ins().iconst(types::I64, i64::from(*lane));
-                self.call_runtime(&abi::LIST_SET, &[handle, lane, tag, bits])?;
-            }
-            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
-                if handle_rep == Rep::Map =>
-            {
-                let (key_ty, _) = self.map_types(container_ty)?;
-                let (key, key_rep) = self.element_operand(last_index, key_ty)?;
-                let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-                let key = self.element_bits(key, key_rep);
-                self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, tag, bits])?;
-            }
-            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
-                if handle_rep != Rep::List {
-                    return Err(Decline::new("index of a non-list"));
-                }
-                let (index, index_rep) = self.scalar(last_index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("list index representation"));
-                }
-                self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
-            }
-            MirProjection::Field(name) => {
-                if handle_rep != Rep::Record {
-                    return Err(Decline::new("field of a non-genus"));
-                }
-                let (position, _) = self.field_slot(container_ty, *name)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
-                let field = self.state.input.interner.resolve(*name).to_owned();
-                let field = self.text_literal(field.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, field, tag, bits])?;
-            }
-            MirProjection::SharedCell => {
-                if handle_rep != Rep::List {
-                    return Err(Decline::new("cell projection of a non-cell"));
-                }
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                self.call_runtime(&abi::LIST_SET, &[handle, zero, tag, bits])?;
-            }
-            MirProjection::VariantField { variant, field } => {
-                if handle_rep != Rep::Record {
-                    return Err(Decline::new("variant field of a non-enum"));
-                }
-                let (position, _) = self.variant_slot(*variant, *field)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
-                let name = self.state.input.interner.resolve(*field).to_owned();
-                let name = self.text_literal(name.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
-            }
-            _ => return Err(Decline::new(format!("place projection {last:?} write"))),
-        }
-        Ok(())
     }
 
     /// 1 for narrow float places; unknown/non-float types give 0.
@@ -2766,8 +2676,12 @@ impl FunctionLower<'_, '_> {
             let MirOperand::Place(place) = arg else {
                 return Err(Decline::new("device call mutable argument place"));
             };
-            let (variable, _) = self.place_slot(place)?;
-            self.builder.def_var(variable, value);
+            if place.projections.is_empty() {
+                let (variable, _) = self.place_slot(place)?;
+                self.builder.def_var(variable, value);
+            } else {
+                self.write_projected(place, value, rep)?;
+            }
         }
         let result_rep = (destination.is_some())
             .then(|| rep_of(self.state.input.types, callee.return_ty))

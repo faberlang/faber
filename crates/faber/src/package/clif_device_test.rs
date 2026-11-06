@@ -109,6 +109,7 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
                     pack: None,
                 },
                 before_interpreter: &before_interpreter,
+                stats_reporter: None,
             },
             false,
             refuse_host,

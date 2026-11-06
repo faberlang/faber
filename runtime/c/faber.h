@@ -3863,13 +3863,15 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
         size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
         size_t shape_bytes = (size_t)rank * sizeof(int64_t);                          \
         size_t data_bytes;                                                            \
+        bool zero_fill = allow_empty && data_length == 0 && data == NULL;              \
         faber_tensor_##NAME##_storage *storage;                                      \
-        if (data_length < 0 || (uint64_t)data_length != (uint64_t)count) {             \
-            if (!(allow_empty && data_length == 0 && data == NULL)) {                 \
-                faber_trap("tensor structa element count does not match shape");      \
-            }                                                                         \
+        if (zero_fill) {                                                              \
+            data_length = (int64_t)count;                                             \
         }                                                                             \
-        if (data_length > 0 && data == NULL) {                                        \
+        if (data_length < 0 || (uint64_t)data_length != (uint64_t)count) {             \
+            faber_trap("tensor structa element count does not match shape");          \
+        }                                                                             \
+        if (data_length > 0 && data == NULL && !zero_fill) {                          \
             faber_trap("tensor structa element count does not match shape");          \
         }                                                                             \
         if ((uintmax_t)data_length > (uintmax_t)SIZE_MAX / sizeof(ELEM)) {             \
@@ -3894,13 +3896,19 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
         }                                                                             \
         data_bytes = (size_t)data_length * sizeof(ELEM);                              \
         if (data_bytes != 0) {                                                        \
-            storage->data = malloc(data_bytes);                                       \
+            if (zero_fill) {                                                          \
+                storage->data = calloc(data_bytes, 1);                                \
+            } else {                                                                  \
+                storage->data = malloc(data_bytes);                                   \
+            }                                                                         \
             if (storage->data == NULL) {                                              \
                 free(storage->shape);                                                \
-                free(storage);                                                        \
+                free(storage);                                                       \
                 faber_trap("out of memory");                                          \
             }                                                                         \
-            memcpy(storage->data, data, data_bytes);                                 \
+            if (!zero_fill) {                                                         \
+                memcpy(storage->data, data, data_bytes);                              \
+            }                                                                         \
         }                                                                             \
         return storage;                                                               \
     }                                                                                 \
@@ -3909,6 +3917,29 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
         faber_tensor_##NAME result;                                                   \
         result.storage = faber_tensor_##NAME##_storage_new(                           \
             0, NULL, rank, shape, true);                                              \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_filled_shape(        \
+        int64_t rank, const int64_t *shape, ELEM value) {                            \
+        size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
+        size_t index;                                                                 \
+        ELEM *data = NULL;                                                            \
+        faber_tensor_##NAME result;                                                   \
+        if (count > SIZE_MAX / sizeof(ELEM)) {                                       \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        if (count != 0) {                                                             \
+            data = malloc(count * sizeof(ELEM));                                     \
+            if (data == NULL) {                                                       \
+                faber_trap("out of memory");                                          \
+            }                                                                         \
+            for (index = 0; index < count; index++) {                                \
+                data[index] = value;                                                  \
+            }                                                                         \
+        }                                                                             \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            (int64_t)count, data, rank, shape, false);                                \
+        free(data);                                                                   \
         return result;                                                                \
     }                                                                                 \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty(void) {        \
@@ -3974,6 +4005,14 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
             faber_trap("tensor ponde invalid index");                                \
         }                                                                             \
         tensor.storage->data[offset] = value;                                         \
+    }                                                                                 \
+    FABER_TENSOR_INLINE ELEM faber_tensor_##NAME##_flat_at(                          \
+        faber_tensor_##NAME tensor, int64_t index) {                                 \
+        if (tensor.storage == NULL || index < 0 ||                                   \
+            (uint64_t)index >= (uint64_t)tensor.storage->data_length) {               \
+            faber_trap("tensor accipe invalid index");                               \
+        }                                                                             \
+        return tensor.storage->data[index];                                           \
     }                                                                                 \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_retain(              \
         faber_tensor_##NAME tensor) {                                                 \

@@ -3464,13 +3464,13 @@ en reader spelling is "at": `दोहराओ सेवन grid पर [r, c]`
   (element iteration); `दोहराओ सीमा` range loops and `दोहराओ से` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`धागा` lane binder (FLD K2).** An optional `धागा IDENTIFIER` clause
-  (`filum_clause`, shared with `समेटो`) follows the `पर` clause and
-  precedes the mutability marker: `दोहराओ सेवन t पर [i, j] धागा f बैठा v { … }`.
-  The clause also parses without `पर` (`दोहराओ सेवन t धागा f बैठा v { … }`).
-  The parser claims `धागा` only in that slot, so a binder named `धागा` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`धागा` binder/stores (FLD K2).** Optional `धागा IDENTIFIER` follows
+  `पर` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<टपल<K1, …, Kn>, V>`,
