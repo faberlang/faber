@@ -9,6 +9,9 @@ related = ["⇥", "recovery"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:call_default_on_infallible_call"
+
+[case.expect]
+check_only = true
 +++
 # The call has no error channel, so a recovery default has nothing to handle.
 fn value() → int { return 1 }

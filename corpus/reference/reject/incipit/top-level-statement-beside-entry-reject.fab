@@ -9,6 +9,9 @@ related = ["main"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:top_level_statement_beside_entry"
+
+[case.expect]
+check_only = true
 +++
 # A top-level executable statement is ignored beside main; put it in main.
 1

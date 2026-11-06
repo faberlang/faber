@@ -98,9 +98,8 @@ fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
 }
 
 #[test]
-fn neighboring_tensor_families_keep_their_own_rejection_names() {
+fn matrix_and_sparse_families_keep_their_own_rejection_names() {
     for (type_name, expected) in [
-        ("vector<f32, magnitudo 2>", "vector type"),
         ("matrix<f32, [1, 1]>", "matrix type"),
         ("sparsa<f32, [1, 1]>", "sparsa type"),
     ] {

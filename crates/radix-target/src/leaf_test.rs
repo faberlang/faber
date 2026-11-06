@@ -42,7 +42,7 @@ fn all_is_the_declared_set() {
 }
 
 #[test]
-fn supported_leaves_go_declares_the_native_effects_in_its_runtime() {
+fn supported_leaves_go_declares_only_implemented_effects() {
     assert_eq!(
         Target::HirGo.supported_leaves(),
         &[
@@ -50,7 +50,7 @@ fn supported_leaves_go_declares_the_native_effects_in_its_runtime() {
             Leaf::Stdio,
             Leaf::Process,
             Leaf::Clock,
-            Leaf::Entropy,
+            Leaf::Entropy
         ]
     );
     for leaf in [

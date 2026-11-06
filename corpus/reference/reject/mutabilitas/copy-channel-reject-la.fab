@@ -9,6 +9,10 @@ related = ["sermo", "genus"]
 locale = "la"
 no_expected = "rejects"
 diagnostic = "SEM066:copy_nonduplicable_member"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Duplicating this class would silently share its live `sermo`; the compile-time
 # refusal names the member that holds the identity-bearing resource.

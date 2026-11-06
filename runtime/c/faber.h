@@ -1005,6 +1005,31 @@ static inline const char *faber_f32_text(float value, char *buffer) {
     return buffer;
 }
 
+/* Emit runner-style display text for a generated fixed-lane vector carrier.
+ * The caller supplies a buffer sized for WIDTH lanes, the formatter's maximum
+ * output, and two separator bytes per lane. */
+#define FABER_VECTOR_SHOW(NAME, WIDTH, FORMAT, LANE_BUFFER_SIZE)                         \
+    static inline __attribute__((unused)) const char *faber_vector_##NAME##_text(        \
+        faber_vector_##NAME value, char *buffer) {                                       \
+        size_t at = 0;                                                                  \
+        size_t lane;                                                                    \
+        buffer[at++] = '[';                                                             \
+        for (lane = 0; lane < (WIDTH); lane++) {                                        \
+            char lane_buffer[LANE_BUFFER_SIZE];                                         \
+            const char *text = FORMAT(value.lanes[lane], lane_buffer);                  \
+            size_t length = strlen(text);                                               \
+            if (lane > 0) {                                                             \
+                buffer[at++] = ',';                                                     \
+                buffer[at++] = ' ';                                                    \
+            }                                                                           \
+            memcpy(buffer + at, text, length);                                          \
+            at += length;                                                               \
+        }                                                                               \
+        buffer[at++] = ']';                                                             \
+        buffer[at] = '\0';                                                           \
+        return buffer;                                                                  \
+    }
+
 /* ------------------------------------------------------------------------ */
 /* The 64-bit fast path                                                     */
 /* ------------------------------------------------------------------------ */

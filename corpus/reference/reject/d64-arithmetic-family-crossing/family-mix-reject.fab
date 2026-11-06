@@ -10,6 +10,10 @@ summary = "Arithmetic does not implicitly mix a d64 value with a typed integer o
 syntax = "d + whole"
 related = ["d64", "numerus", "↦"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # d64 arithmetic family crossing — typed operands need explicit conversion

@@ -9,6 +9,10 @@ related = ["mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:call_marker_on_read_only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — call marker on read only (SEM057)

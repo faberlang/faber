@@ -10,6 +10,10 @@ related = ["bits", "↦"]
 locale = "la"
 no_expected = "rejects"
 diagnostic = "SEM016:bits_via_clause_not_allowed"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bits — A via clause on an 8-bit element is refused.

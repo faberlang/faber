@@ -10,7 +10,7 @@ use super::*;
 const HELPER: &str = r"@ public
 fn dot(list<int> a, list<int> b) → int {
     mut int sum ← 0
-    for from a, b let x, y {
+    for from a and b let x and y {
         sum ← sum + x * y
     }
     return sum

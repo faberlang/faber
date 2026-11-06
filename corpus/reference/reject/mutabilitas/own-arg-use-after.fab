@@ -9,6 +9,10 @@ related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM050:use_after_own"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — own argument: use after own (use_after_own)

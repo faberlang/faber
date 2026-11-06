@@ -10,6 +10,9 @@ related = ["praefixum", "fixum"]
 locale = "en"
 diagnostics = ["SEM064:praefixum_captures_local"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # praefixum — a body may not read the receiver

@@ -10,6 +10,10 @@ related = ["⌊x⌋", "⌈x⌉", "⌊x⌉"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:ceiling_floor_delimiters"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ⌈x⌋ — Mixed rounding delimiters are a named error.

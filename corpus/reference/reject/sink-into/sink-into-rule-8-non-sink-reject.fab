@@ -10,6 +10,10 @@ related = ["⇜", "⇇"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:sink_into_receiver_not_sink"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Rule 8: only a value conforming to the marked Sink<T> contract accepts ⇜.
 # Tensor writes use ⇇; ordinary values are not implicitly made sinks.

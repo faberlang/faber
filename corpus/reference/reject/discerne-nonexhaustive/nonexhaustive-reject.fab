@@ -10,6 +10,10 @@ related = ["discerne", "casu", "omnia"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM040:missing_variants"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

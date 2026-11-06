@@ -101,7 +101,7 @@ fn itera_binder_is_not_claimed_as_a_sort_body() {
     let StmtKind::Itera(itera) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    let ExprKind::Sort(sort) = &itera.sources[0].kind else {
+    let ExprKind::Sort(sort) = &itera.clauses[0].sources[0].kind else {
         panic!("expected sort source");
     };
     assert!(sort.body.is_none(), "the loop binder stays the loop's");

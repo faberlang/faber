@@ -10,6 +10,10 @@ related = ["bits", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:bits_conversion_width_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bits — A scalar bits conversion keeps the width: b8 ↦ b16 is refused.

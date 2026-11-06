@@ -1181,6 +1181,15 @@ pub const DYN_JSON: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I32),
 };
 
+/// An open-data list of byte values as a fresh `b8` list, or null: (box) -> list. Null covers an
+/// absent box, a payload that is not a list, and an element that is not an integer or bit pattern
+/// in `0..=255`. This is the `valor ↦ list<b8>` extraction.
+pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_bytes",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+
 /// Element tag of an `inf` handle.
 pub const TAG_INF: i64 = 16;
 /// An integer as an `inf` handle.
@@ -1636,14 +1645,50 @@ pub mod device {
         params: &[Ptr, Ptr, I64, I32],
         ret: Some(I64),
     };
+    /// The element count of a tensor, the product of its extents with rank zero counting one:
+    /// (handle) -> count. A product that overflows ends the run as the interpreter's does.
+    pub const TENSOR_LENGTH: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_length",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Copy a tensor's logical cells into a fresh list: (handle, element cell tag) -> list handle.
+    /// The tag is the one the generated code uses for that element type in a list (a narrow float
+    /// carries its width), so the list reads back like any list built by the host. Cells follow
+    /// row-major order; a read of device-resident cells makes them host-current first, and a
+    /// download failure ends the run with the device error, as a coordinate read does.
+    pub const TENSOR_FLATTEN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_flatten",
+        params: &[I64, I32],
+        ret: Some(Ptr),
+    };
+    /// Build a tensor from a flat list: (list, shape list of `TAG_INT` cells, element kind code,
+    /// fill tag, fill bits, flags) -> handle. Flag bit 0 selects the padded form: a list shorter
+    /// than the shape is filled out with the given cell, and a longer one ends the run. Without it
+    /// the list must fill the shape exactly; a count mismatch returns the zero handle and records
+    /// the counts for [`TENSOR_FLAT_FAILURE`], which generated code routes as the conversion's
+    /// recoverable failure. A shape cell that is not a nonnegative integer ends the run.
+    pub const TENSOR_FROM_FLAT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_from_flat",
+        params: &[Ptr, Ptr, I64, I32, I64, I32],
+        ret: Some(I64),
+    };
+    /// The message of the latest [`TENSOR_FROM_FLAT`] count mismatch, as the interpreter words it:
+    /// () -> text handle. Read only on the failure path.
+    pub const TENSOR_FLAT_FAILURE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_flat_failure",
+        params: &[],
+        ret: Some(Ptr),
+    };
     /// Whether a call to `symbol` can free bridged tensors, so a generated function publishes the
     /// tensors it holds first. Only registrations collect: a creation, an empty tensor, a byte
-    /// image decoded to a tensor and a device call.
+    /// image or a flat list built into a tensor, and a device call.
     pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
         [
             TENSOR_CREATE.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
+            TENSOR_FROM_FLAT.name,
             DEVICE_CALL.name,
         ]
         .contains(&symbol.name)
@@ -1936,6 +1981,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_BOX,
     DYN_LIST,
     DYN_JSON,
+    DYN_BYTES,
     INF_INT,
     INF_WIDE,
     INF_DIGITS,

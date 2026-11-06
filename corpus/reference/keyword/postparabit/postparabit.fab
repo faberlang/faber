@@ -10,6 +10,9 @@ syntax = "postparabit <block>"
 related = ["postpara", "praeparabit"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

@@ -9,6 +9,9 @@ syntax = "f16"
 related = ["fractus", "matrix"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 
 +++ faber

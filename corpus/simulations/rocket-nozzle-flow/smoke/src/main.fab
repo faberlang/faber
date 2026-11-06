@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
 nozzle-smoke,case,p89,level,coarse,cells,64,steps,4
 nozzle-smoke,run,termination,segment_limit,classification,not_converged,complete,false,accepted_steps,4,retries,0

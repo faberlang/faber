@@ -9,6 +9,9 @@ syntax = "main args <name> <block>"
 related = ["argumenta", "incipit", "cli"]
 locale = "en"
 
+[case]
+args = ["a", "b"]
+
 +++ text stdout
 ["a", "b"]
 

@@ -10,6 +10,10 @@ related = ["↦", "via", "bits"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM016:conversio_via_bits_retired"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # via Bits — retired spelling for a bit-pattern route

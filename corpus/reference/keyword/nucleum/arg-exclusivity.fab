@@ -9,6 +9,10 @@ syntax = "axpy(mut t, t)"
 related = ["nucleum", "mutabilitas", "tensor"]
 locale = "en"
 no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nucleum — kernel argument exclusivity at the call site

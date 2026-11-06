@@ -22,7 +22,7 @@
 //! as expected but unexecuted, not evidence that the pinned failure was reproduced.
 //!
 //! Recipe cases reaching emission use disjoint `case_NNNN` directories under
-//! `<suite>/target/corpus/<target>`; each is cleared before use. One optional prepare command runs
+//! the suite workspace's `<target>/` (`suite_workspace`); each is cleared before use. One optional prepare command runs
 //! first in the shared workspace.
 //! At most four workers collect rows, which are restored to input order. Roundtrip instead runs
 //! sequentially in process. Stdout receives schema-1 case rows and a summary; the recipe path also
@@ -86,7 +86,7 @@ pub(super) fn emit_diagnostic_summaries(diagnostics: &[radix::Diagnostic]) -> St
 struct Paths<'a> {
     /// Suite root: the directory holding `corpus.toml`.
     suite: &'a Path,
-    /// This target's workspace, `<suite>/target/corpus/<target>`.
+    /// This target's workspace, the suite workspace's `<target>/`.
     workspace: &'a Path,
     /// The recipe's resolved `runtime` directory; `None` expands to an empty string.
     runtime: Option<&'a Path>,
@@ -154,7 +154,7 @@ pub(super) fn execute(
     if mode == "build" && (recipe.extension.is_none() || recipe.build.is_empty()) {
         super::fail_config(&format!("[targets.{target}] requires extension and build"));
     }
-    let workspace = suite.join("target/corpus").join(target);
+    let workspace = super::suite_workspace(suite).join(target);
     if cases
         .iter()
         .any(|case| !matches!(case.target.outcome, Outcome::NotApplicable))
@@ -1395,8 +1395,8 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
                 return (
                     "fail",
                     Some(format!(
-                        "emit exit mismatch: expected {}, got {}: {diagnostics}",
-                        expected.exit, output.status
+                        "emit exit mismatch: {}: {diagnostics}",
+                        super::render_exit_mismatch(expected, &output.status)
                     )),
                 );
             }
@@ -1457,8 +1457,8 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
         return (
             "fail",
             Some(format!(
-                "exit mismatch: expected {}, got {}: {diagnostics}",
-                expected.exit, output.status
+                "exit mismatch: {}: {diagnostics}",
+                super::render_exit_mismatch(expected, &output.status)
             )),
         );
     }

@@ -10,6 +10,9 @@ related = ["inf", "fractus"]
 locale = "en"
 diagnostics = ["SEM010:expression_type_mismatch"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # inf — `∞` is a float

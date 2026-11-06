@@ -11,6 +11,10 @@ locale = "en"
 canonical = false
 no_expected = "rejects"
 diagnostic = "SEM011:format_spec_preset_not_allowed"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ¶ — a named preset is for instants only

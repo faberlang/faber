@@ -7,6 +7,10 @@ canonical = false
 summary = "A grouped scan requires a statically proven finite key domain."
 no_expected = "rejects"
 diagnostic = "SEM010:scan_group_domain_unbounded"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 fn label() → inf { return 18446744073709551616 }

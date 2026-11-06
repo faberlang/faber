@@ -2,10 +2,12 @@
 
 Package-shaped product fixtures for Faber build/run/test proofs.
 
-**Invariant:** every top-level entry used as a package fixture has a
-`faber.toml`, except `format/`, a flat directory of single-file inputs with
-their expected output. Pure single-file keyword programs live in
-**`corpus/`**.
+**Invariant:** every package fixture has a `faber.toml`, and this directory is
+the product suite (`corpus.toml`): each package is one case, found by its
+`faber.toml`; its category is `[case] category` in its entry header. Run it as
+`faber corpus corpus/product --target <t>`. Pure single-file keyword programs
+live in **`corpus/reference/`**; the `faber format` fixtures in
+**`corpus/format/`**.
 
 | Path | Role |
 | --- | --- |
@@ -18,7 +20,6 @@ their expected output. Pure single-file keyword programs live in
 | `kernel-copy-into-elementwise/` | Whole-tensor elementwise copy-into (`out ⇇ a ⊙ b`, `out ⇇ w - g * lr`, `out ⇇ a`, and a `size`-generic form) in a kernel; the golden for the runner and for Metal (`device_lowering_gaps_hw_test`) |
 | `kernel-generic-backward/` | A size-generic `@ kernel` with `@ radix backward`, called with its companion from a concrete caller; the golden for the runner and for Metal |
 | `kernel-mixed-output-backward/` | A two-layer MLP loss and its backward companion at gradient extents 1024 and 256 (a `[32,32]` first layer, a `[32,8]` output layer); the golden for the runner, and within the kernel tolerance for Metal |
-| `format/` | `.fab` inputs with `.format.expected` files, the fixtures for `faber format` |
 | `reader-locale/` | Reader-locale packages (`ar`, `hi`, `th-TH`, `vi`, `zh-Hans`, `zh-Hant`), samples for `faber convert` and the package reader-locale tests; `th-TH/twins/main.la.fab` is the Latin twin and `<locale>/faults/*.fab` are the diagnostic fault inputs |
 
 ## Run

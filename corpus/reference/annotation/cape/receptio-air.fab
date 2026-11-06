@@ -9,6 +9,10 @@ syntax = "@ radix lane \"air\"; si <cond> { iace } cape <err> { redde <outer val
 related = ["cape", "si", "secus", "sin", "fac", "elige", "iace", "conversio", "receptio-decline"]
 locale = "la"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # receptio (AIR lane) — locally-resolved handlers admit as branch dataflow.

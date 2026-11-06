@@ -8,6 +8,10 @@ canonical = false
 summary = "A put inside a loop over that same map is refused at check time."
 no_expected = "rejects"
 diagnostic = "SEM011:loop_collection_shape_change"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `m.put("zz", 1)` changes the

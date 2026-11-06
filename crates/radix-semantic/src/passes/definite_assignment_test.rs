@@ -865,7 +865,7 @@ fn let_lockstep_binder_store_is_rejected() {
     crate::test_support::assert_rejects_with_issue_la(
         r"
 functio f(lista<numerus> xs, lista<numerus> ys) {
-    itera ex xs, ys sit a, b { a ← 1 }
+    itera ex xs et ys sit a et b { a ← 1 }
 }
 ",
         "immutable_second_assignment",
@@ -873,13 +873,13 @@ functio f(lista<numerus> xs, lista<numerus> ys) {
 }
 
 #[test]
-fn let_range_product_binder_store_is_rejected() {
+fn nested_range_clause_is_named_until_nested_lowering_is_added() {
     crate::test_support::assert_rejects_with_issue_la(
         r"
 functio f() {
-    itera ab 0‥3, 0‥3 sit i, j { i ← 1 }
+    itera ab 0‥3, ab 0‥3 sit i, j { i ← 1 }
 }
 ",
-        "immutable_second_assignment",
+        "itera_nested_clause_unsupported",
     );
 }

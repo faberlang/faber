@@ -10,6 +10,10 @@ related = ["genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:missing_required_struct_field"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # genus — a construction literal without a source omits a required field

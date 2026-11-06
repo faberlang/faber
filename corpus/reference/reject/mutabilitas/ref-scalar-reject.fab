@@ -9,6 +9,10 @@ related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:scalar_access_marker"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — no ref on a scalar

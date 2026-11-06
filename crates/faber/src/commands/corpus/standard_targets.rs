@@ -12,8 +12,8 @@
 //! the binary (`CARGO_MANIFEST_DIR/../..`, baked at compile time, so a worktree
 //! serves its own runtimes) and from the embedded runtime cache otherwise —
 //! the same preference the LLVM host builder applies to its support sources.
-//! Recipes mirror `corpus-suites/full/corpus.toml`, whose generated tables keep
-//! working as overrides, byte for byte. `clif` additionally needs
+//! These are the recipes the corpus suites run on (the reference, product and
+//! simulation suites carry no recipe tables of their own). `clif` additionally needs
 //! `scripta/clif-link` and `runtime/clif`, which are not embedded: away from a
 //! checkout the `clif` default is refused with that reason, and a suite must
 //! pin its own table.

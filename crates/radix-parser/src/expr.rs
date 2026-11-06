@@ -457,7 +457,9 @@ impl Parser {
         let start = self.current_span();
         let mut left = self.parse_equality()?;
 
-        while self.check_keyword_ident(TokenKind::Et) {
+        while self.check_keyword_ident(TokenKind::Et)
+            && self.itera_source_and_barred_at != Some(self.expression_contexts)
+        {
             self.advance();
             let right = self.parse_equality()?;
             left = self.binary_expr(start, left, BinOp::And, right)?;

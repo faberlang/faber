@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM011:copy_into_target_not_tensor"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R2: matrix target is not tensor storage.

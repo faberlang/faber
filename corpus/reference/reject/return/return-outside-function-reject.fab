@@ -9,6 +9,9 @@ related = ["functio"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM032:return_outside_function"
+
+[case.expect]
+check_only = true
 +++
 # A return value needs a function body to receive it; this file has none.
 return

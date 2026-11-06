@@ -9,6 +9,10 @@ related = ["ref", "lista"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM056:mutating_receiver_through_ref"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — ref mutating receiver (MU-2)

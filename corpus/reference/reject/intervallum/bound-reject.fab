@@ -10,6 +10,10 @@ related = ["intervallum", "range"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:intervallum_bound"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # A range walks numeric bounds, so its bound type parameter must be a numeric

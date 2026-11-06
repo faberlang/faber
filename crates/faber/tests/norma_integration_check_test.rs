@@ -22,7 +22,7 @@ const KNOWN_FAILING: &[(&str, &str)] = &[
 ];
 
 fn integration_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/proof/integration")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/norma-integration")
 }
 
 fn check_package(package: &Path) -> (String, Option<i32>) {

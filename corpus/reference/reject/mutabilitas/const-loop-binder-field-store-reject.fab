@@ -9,6 +9,10 @@ related = ["sit", "varia", "itera"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM020:immutable_second_assignment"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — no store through a let loop binder

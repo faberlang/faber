@@ -9,6 +9,9 @@ summary = "Rejected by faber test because flaky retries are not executed."
 syntax = "fragilis <number>"
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

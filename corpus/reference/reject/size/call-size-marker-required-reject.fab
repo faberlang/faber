@@ -10,6 +10,10 @@ related = ["tensor", "size", "generic", "axis"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:size_marker_required"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # An explicit size argument says what the number means, the way `axis 1` does:
