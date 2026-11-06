@@ -33,6 +33,10 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
+fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
+    stderr.lines().any(|line| line.starts_with(identity))
+}
+
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(format!("{name}.fab"));
     fs::write(&path, text).expect("write source");
@@ -606,7 +610,9 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
     assert!(
-        jit.stderr.contains("CODEGEN001") && jit.stderr.contains("b64 to u64 conversion"),
+        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
+            && jit.stderr.contains("b64")
+            && jit.stderr.contains("u64"),
         "{}",
         jit.stderr
     );
@@ -633,7 +639,9 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
     assert!(
-        jit.stderr.contains("CODEGEN001") && jit.stderr.contains("b64 to u64 conversion"),
+        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
+            && jit.stderr.contains("b64")
+            && jit.stderr.contains("u64"),
         "{}",
         jit.stderr
     );

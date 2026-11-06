@@ -16,8 +16,7 @@
 //! interpreter's ownership. Failures terminate the process through the
 //! runtime's trap with the interpreter's message, mirroring how an internal
 //! runner error ends an interpreted run; there is no recovery back into JIT
-//! code. `FABER_NATIVE_GRID_ONLY` still forces lane-grid kernels onto the
-//! interpreted engine inside the dispatcher, unchanged by this bridge.
+//! code.
 //!
 //! The default engine (no `--target`) prepares a kernel package once and builds its device image
 //! and dispatcher once. If the JIT then refuses the host half at compile time, nothing has run,
@@ -730,6 +729,7 @@ fn run_bound_cli_host(
 /// Render one Cranelift emission refusal with the driver's codegen envelope.
 fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> Diagnostic {
     Diagnostic::codegen_error(&error.message)
+        .with_arg("issue", error.category.clone())
         .with_arg("category", error.category.clone())
         .with_arg("shape", error.shape.clone())
         .with_arg("detail", error.detail.clone())

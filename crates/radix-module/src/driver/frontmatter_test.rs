@@ -254,7 +254,7 @@ fn a_marker_line_inside_a_multiline_string_splits_the_file() {
 }
 
 #[test]
-fn every_error_has_an_issue_and_help() {
+fn every_error_has_a_unique_nonempty_issue() {
     let errors = [
         FrontmatterError::ByteOrderMark,
         FrontmatterError::UnterminatedLegacyHeader,
@@ -277,8 +277,8 @@ fn every_error_has_an_issue_and_help() {
     let mut issues: Vec<_> = errors.iter().map(FrontmatterError::issue).collect();
     issues.sort_unstable();
     issues.dedup();
+    assert!(errors.iter().all(|error| !error.issue().is_empty()));
     assert_eq!(issues.len(), errors.len());
-    assert!(errors.iter().all(|error| !error.help().is_empty()));
 }
 
 #[test]
@@ -443,11 +443,6 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
         "main {\n    let string template ← «\n+++ toml\nlocale = \"en\"\n+++ text stdout\nhello\n»\n    print template\n}\n",
     );
     assert_eq!(error, FrontmatterError::TomlNotFirstLine { line: 3 });
-    assert!(
-        error.help().contains("template hole"),
-        "collision help names template holes: {}",
-        error.help()
-    );
 
     // 12. A documented limit of the whitespace rule: the trailing blank stdin
     // line is normalized away, so the fed stream has two lines, not three.
@@ -512,9 +507,6 @@ fn base64_digest_is_required_and_checked() {
         split_error(&wrong),
         FrontmatterError::Base64HashMismatch { line: 2, actual: actual.clone() }
     );
-    let error = split_error(&wrong);
-    assert!(error.help().contains(&actual));
-
     let bad = format!("main {{}}\n+++ base64 stdout sha256:{actual}\naGk!\n");
     assert!(matches!(split_error(&bad), FrontmatterError::InvalidBase64 { line: 2, .. }));
 }

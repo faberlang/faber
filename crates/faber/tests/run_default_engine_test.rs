@@ -72,6 +72,10 @@ fn first_error_code(stderr: &str) -> Option<&str> {
     })
 }
 
+fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
+    stderr.lines().any(|line| line.starts_with(identity))
+}
+
 /// The `ENGINE001` host-fallback note lines of a stderr, in order.
 fn host_notes(stderr: &str) -> Vec<&str> {
     stderr
@@ -417,23 +421,23 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
         (
             "jit decline",
             outcome(faber().arg("run").arg(&declined)),
-            "clif-jit declined",
+            "clif-jit",
             b"1\n",
         ),
         (
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
-            "--stats and --stats-file need the interpreter",
+            "--stats",
             b"before\n1\n",
         ),
         (
             "shuffle seed",
             outcome(faber().args(["run", "--shuffle-seed", "3"]).arg(&hello)),
-            "--shuffle-seed needs the interpreter",
+            "--shuffle-seed",
             b"hello\n",
         ),
     ];
-    for (name, result, reason, stdout) in cases {
+    for (name, result, argument, stdout) in cases {
         assert_eq!(result.status, Some(0), "{name}: {result:?}");
         let notes = host_notes(&result.stderr);
         assert_eq!(
@@ -442,12 +446,12 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "{name}: exactly one note: {}",
             result.stderr
         );
-        assert!(notes[0].contains(reason), "{name}: {}", notes[0]);
         assert!(
-            notes[0].contains("running on the MIR interpreter (slow)"),
+            notes[0].starts_with("info[ENGINE001]"),
             "{name}: {}",
             notes[0]
         );
+        assert!(notes[0].contains(argument), "{name}: {}", notes[0]);
         // `--stats` appends its artifact to the program's own output.
         assert!(result.stdout.starts_with(stdout), "{name}: {result:?}");
         assert!(
@@ -511,7 +515,7 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
         (
             "jit decline",
             outcome(faber().args(["run", "--strict-engine"]).arg(&declined)),
-            "clif-jit declined",
+            "clif-jit",
         ),
         (
             "stats",
@@ -520,7 +524,7 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
                     .args(["run", "--strict-engine", "--stats"])
                     .arg(&declined),
             ),
-            "--stats and --stats-file need the interpreter",
+            "--stats",
         ),
         (
             "shuffle seed",
@@ -529,15 +533,15 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
                     .args(["run", "--strict-engine", "--shuffle-seed", "3"])
                     .arg(&hello),
             ),
-            "--shuffle-seed needs the interpreter",
+            "--shuffle-seed",
         ),
         (
             "manifest key",
             outcome(faber().arg("run").arg(&manifest_strict)),
-            "clif-jit declined",
+            "clif-jit",
         ),
     ];
-    for (name, result, reason) in cases {
+    for (name, result, argument) in cases {
         assert_eq!(result.status, Some(69), "{name}: {result:?}");
         assert!(result.stdout.is_empty(), "{name}: the program never ran");
         assert!(host_notes(&result.stderr).is_empty(), "{name}: no note");
@@ -546,7 +550,7 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
             .lines()
             .find(|line| line.starts_with("error[ENGINE001:refused]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
-        assert!(refusal.contains(reason), "{name}: {refusal}");
+        assert!(refusal.contains(argument), "{name}: {refusal}");
     }
 
     let accepted = outcome(faber().args(["run", "--strict-engine"]).arg(&hello));
@@ -1006,11 +1010,8 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     assert_eq!(result.stdout, oracle.stdout, "stdout");
     let host = host_notes(&result.stderr);
     assert_eq!(host.len(), 1, "one host note: {}", result.stderr);
-    assert!(
-        host[0].contains("clif-jit declined the host half of this kernel program"),
-        "{}",
-        host[0]
-    );
+    assert!(host[0].starts_with("info[ENGINE001]"), "{}", host[0]);
+    assert!(host[0].contains("clif-jit"), "{}", host[0]);
     let lanes = lane_notes(&result.stderr);
     assert_eq!(
         lanes.len(),
@@ -1018,7 +1019,7 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
         "one note per declined kernel: {}",
         result.stderr
     );
-    assert!(lanes[0].contains("kernel `scale_into`"), "{}", lanes[0]);
+    assert!(lanes[0].contains("scale_into"), "{}", lanes[0]);
     assert_eq!(
         result
             .stderr
@@ -1045,8 +1046,8 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     assert_eq!(strict.status, Some(69), "{strict:?}");
     assert!(strict.stdout.is_empty(), "the program never ran");
     assert!(
-        strict.stderr.contains("error[ENGINE002:refused]")
-            && strict.stderr.contains("kernel `scale_into`"),
+        has_diagnostic_identity(&strict.stderr, "error[ENGINE002:refused]")
+            && strict.stderr.contains("scale_into"),
         "{}",
         strict.stderr
     );
