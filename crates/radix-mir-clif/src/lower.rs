@@ -48,15 +48,64 @@ mod entry_shims;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
 mod lift;
-mod place;
-mod tensor;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
-pub(crate) use convert::{byte_element, member_tests, numeric_conversion, sequence_conversion};
+pub(crate) use convert::{
+    byte_element, bytes_tensor_conversion, bytes_u64_read, member_tests, numeric_conversion,
+    sequence_conversion, u64_to_trapping_int,
+};
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
 pub use jit::{JitProgram, lower_program, lower_program_jit};
+
+/// The exact-value plan for a function's `b64 ↦ u64` conversions, with the temporaries that stay
+/// `I128` (`wide_temps`) and, when every conversion's flow stays exact, the slots of the plan.
+///
+/// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, so the conversion is admitted only
+/// where `wide::bit_pattern_flow` shows the value reaches nothing that would narrow it. The plan
+/// is void if one of its slots is a parameter, a closure cell or an environment slot, none of
+/// which can be declared `I128`. A function with no such conversion has an empty plan.
+fn bit_pattern_plan(
+    table: &TypeTable,
+    function: &MirFunction,
+    cells: &FxHashSet<Slot>,
+    environments: &FxHashSet<Slot>,
+    environment_local: Option<MirLocalId>,
+) -> (FxHashSet<MirTempId>, Option<FxHashSet<Slot>>) {
+    let destinations = wide::bit_pattern_destinations(table, function);
+    let wide_temps = wide::wide_temps(table, function, &destinations.clone().unwrap_or_default());
+    let plan = destinations
+        .and_then(|destinations| {
+            wide::bit_pattern_flow(table, function, &destinations, &wide_temps)
+        })
+        .filter(|plan| {
+            plan.iter().all(|slot| {
+                !cells.contains(slot)
+                    && !environments.contains(slot)
+                    && match slot {
+                        Slot::Local(id) => {
+                            !function.params.iter().any(|param| param.local == *id)
+                                && environment_local != Some(*id)
+                        }
+                        Slot::Temp(_) => true,
+                    }
+            })
+        });
+    (wide_temps, plan)
+}
+
+/// Whether every `b64 ↦ u64` conversion in `function` keeps an exact flow, as lowering will plan
+/// it; the capability pass uses this to name the conversion a gap only where lowering declines it.
+pub(crate) fn bit_pattern_admitted(table: &TypeTable, function: &MirFunction) -> bool {
+    if wide::bit_pattern_destinations(table, function).is_some_and(|found| found.is_empty()) {
+        return true;
+    }
+    let (cells, environments) = closure::construction_slots(function);
+    bit_pattern_plan(table, function, &cells, &environments, None)
+        .1
+        .is_some()
+}
 
 /// First lowering/dependency refusal; partial output must be discarded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -828,11 +877,40 @@ struct FunctionLower<'f, 'a> {
     scratch_floor: u32,
     pointer_params: Vec<(Slot, Variable)>,
     wide_slots: handroll::FxHashSet<Slot>,
+    /// Whether this function's `b64 ↦ u64` conversions keep an exact flow (see
+    /// `wide::bit_pattern_flow`); false declines them.
+    bit_pattern_ok: bool,
     narrow: handroll::FxHashSet<Value>,
     /// Unsigned constants beyond `i64`; narrowing declines rather than emitting a trap.
     huge: handroll::FxHashSet<Value>,
     /// Recovery-temp to detached-root map; conversion failure adds the missing CFG edge.
     recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
+    /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
+    /// so these are the roots the function publishes (see [`TensorRoots`]).
+    tensor_slots: Vec<Slot>,
+    /// The root frame of a function that holds tensor slots; `None` for every other function.
+    roots: Option<TensorRoots>,
+    /// Tensor values computed so far in the current block. A value is block-local and may be the
+    /// only name of a tensor between its definition and its store, so it is published as well.
+    block_tensors: Vec<Value>,
+}
+
+/// The shadow-stack frame through which generated code publishes the tensors it holds.
+///
+/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A function
+/// with tensor slots opens a frame of words on entry, stores each tensor handle there before any
+/// call that can collect (a tensor creation, a device call, or any call into generated code, which
+/// may reach one), and closes the frame on every return. The prologue is emitted last, because the
+/// frame size is known only once the body has been lowered.
+struct TensorRoots {
+    /// The frame address, defined by the prologue.
+    base: Variable,
+    /// The block that opens the frame and enters the body.
+    prologue: Block,
+    /// The body's first block.
+    body: Block,
+    /// The most words any publication needed.
+    words: usize,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -874,10 +952,14 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             scratch_floor: 0,
             pointer_params: Vec::new(),
             wide_slots: handroll::FxHashSet::default(),
+            bit_pattern_ok: false,
             narrow: handroll::FxHashSet::default(),
             huge: handroll::FxHashSet::default(),
             arena: None,
             recovery_regions: handroll::FxHashMap::default(),
+            tensor_slots: Vec::new(),
+            roots: None,
+            block_tensors: Vec::new(),
         };
         lower.run(function)?;
         lower.builder.seal_all_blocks();
@@ -914,13 +996,17 @@ impl FunctionLower<'_, '_> {
         let environment = self.state.closure_environment(function.id);
         self.declare_function_slots(function, environment.as_ref())?;
         self.bind_function_params(function, entry, environment.as_ref())?;
+        self.begin_tensor_roots(function, entry);
 
         let reachable = self.reachable_blocks(function);
         for (position, block) in function.blocks.iter().enumerate() {
             let created = self.blocks[&block.id];
-            if position != 0 {
+            // With a root frame the entry block only declares and binds, then jumps to the
+            // prologue; the first MIR block's statements start in the body block.
+            if position != 0 || self.roots.is_some() {
                 self.builder.switch_to_block(created);
             }
+            self.block_tensors.clear();
             if !reachable.contains(&block.id) {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
@@ -930,6 +1016,90 @@ impl FunctionLower<'_, '_> {
             }
             self.terminator(&block.terminator)?;
         }
+        self.finish_tensor_roots()
+    }
+
+    /// Give a function that declares tensor slots a root frame (see [`TensorRoots`]).
+    ///
+    /// The entry block jumps to a prologue that is filled in last; the first MIR block moves to a
+    /// fresh body block so the prologue runs once, before any statement.
+    fn begin_tensor_roots(&mut self, function: &MirFunction, entry: Block) {
+        if self.tensor_slots.is_empty() {
+            return;
+        }
+        let base = self.builder.declare_var(types::I64);
+        let prologue = self.builder.create_block();
+        let body = self.builder.create_block();
+        self.builder.ins().jump(prologue, &[]);
+        if let Some(first) = function.blocks.first() {
+            debug_assert_eq!(self.blocks.get(&first.id), Some(&entry));
+            self.blocks.insert(first.id, body);
+        }
+        self.roots = Some(TensorRoots {
+            base,
+            prologue,
+            body,
+            words: 0,
+        });
+    }
+
+    /// Emit the prologue: open the frame at its final size and enter the body.
+    fn finish_tensor_roots(&mut self) -> Lowered<()> {
+        let Some(roots) = self.roots.as_ref() else {
+            return Ok(());
+        };
+        let (base, prologue, body, words) = (roots.base, roots.prologue, roots.body, roots.words);
+        self.builder.switch_to_block(prologue);
+        let count = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(words).unwrap_or(i64::MAX));
+        let frame = self
+            .call_unrooted(&abi::device::FRAME_ENTER, &[count])?
+            .ok_or_else(|| Decline::new("frame address"))?;
+        self.builder.def_var(base, frame);
+        self.builder.ins().jump(body, &[]);
+        Ok(())
+    }
+
+    /// Store the handle of every tensor this function holds into its root frame.
+    ///
+    /// Slots keep one word each for the whole function; the tensor values of the current block
+    /// follow them. Emitted before each call that can collect, so a handle the collector must keep
+    /// is in the frame whenever it runs.
+    fn publish_tensors(&mut self) {
+        let Some(roots) = self.roots.as_ref() else {
+            return;
+        };
+        let base = self.builder.use_var(roots.base);
+        let mut word = 0i32;
+        for slot in self.tensor_slots.clone() {
+            if let Some(&(variable, Rep::Tensor)) = self.slots.get(&slot) {
+                let handle = self.builder.use_var(variable);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), handle, base, word * 8);
+            }
+            word += 1;
+        }
+        for handle in self.block_tensors.clone() {
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), handle, base, word * 8);
+            word += 1;
+        }
+        if let Some(roots) = self.roots.as_mut() {
+            roots.words = roots.words.max(usize::try_from(word).unwrap_or(usize::MAX));
+        }
+    }
+
+    /// Close this function's root frame; emitted before every return.
+    fn leave_tensor_roots(&mut self) -> Lowered<()> {
+        let Some(roots) = self.roots.as_ref() else {
+            return Ok(());
+        };
+        let base = self.builder.use_var(roots.base);
+        self.call_unrooted(&abi::device::FRAME_LEAVE, &[base])?;
         Ok(())
     }
 
@@ -942,6 +1112,21 @@ impl FunctionLower<'_, '_> {
         let table = self.state.input.types;
         let (cells, environments) = closure::construction_slots(function);
         self.cells = cells;
+        // The exact-value plan for `b64 ↦ u64` conversions: its slots stay `I128`, so a pattern
+        // above `i64::MAX` is never narrowed. A slot that cannot be declared wide voids the plan,
+        // and the conversion declines.
+        let environment_local = environment
+            .as_ref()
+            .map(|environment| environment.environment_local);
+        let (wide_temps, bit_plan) = bit_pattern_plan(
+            table,
+            function,
+            &self.cells,
+            &environments,
+            environment_local,
+        );
+        self.bit_pattern_ok = bit_plan.is_some();
+        let bit_plan = bit_plan.unwrap_or_default();
         for local in &function.locals {
             let env_slot = environments.contains(&Slot::Local(local.id))
                 || environment
@@ -955,6 +1140,13 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
+            if bit_plan.contains(&slot) {
+                let variable = self.builder.declare_var(types::I128);
+                self.slots.insert(slot, (variable, Rep::Int));
+                self.slot_tys.insert(slot, declared);
+                self.wide_slots.insert(slot);
+                continue;
+            }
             let rep = if self.cells.contains(&slot) {
                 Rep::List
             } else if env_slot {
@@ -965,7 +1157,6 @@ impl FunctionLower<'_, '_> {
             self.declare(slot, rep);
             self.slot_tys.insert(slot, declared);
         }
-        let wide_temps = wide::wide_temps(table, function);
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
             if wide_temps.contains(&temp.id)
@@ -1229,6 +1420,9 @@ impl FunctionLower<'_, '_> {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
             self.slots.insert(slot, (variable, rep));
+            if rep == Rep::Tensor {
+                self.tensor_slots.push(slot);
+            }
         } else {
             let variable = self.builder.declare_var(types::I8);
             self.slots.insert(slot, (variable, Rep::Unit));
@@ -1389,7 +1583,17 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Prepend arena; void gives `None`. Panics before arena binding.
+    ///
+    /// The calls that can collect tensors publish this function's tensors first.
     fn call_runtime(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Option<Value>> {
+        if abi::device::collects_tensors(symbol) {
+            self.publish_tensors();
+        }
+        self.call_unrooted(symbol, args)
+    }
+
+    /// A runtime call that never collects, so it needs no publication.
+    fn call_unrooted(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Option<Value>> {
         let reference = self.runtime_ref(symbol)?;
         let mut values = Vec::with_capacity(args.len() + 1);
         values.push(self.arena.expect("arena entry parameter"));
@@ -1626,7 +1830,20 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Encode float/bool payloads as 64 bits.
+    ///
+    /// A tensor handle encoded as an aggregate payload is pinned: the aggregate lives in the
+    /// arena, which nothing frees during a run, and the collector does not scan it. A transient
+    /// argument list uses [`Self::element_bits_unpinned`].
     fn element_bits(&mut self, value: Value, rep: Rep) -> Value {
+        if rep == Rep::Tensor {
+            self.call_unrooted(&abi::device::TENSOR_PIN, &[value])
+                .expect("tensor pin symbol");
+        }
+        self.element_bits_unpinned(value, rep)
+    }
+
+    /// Encode a payload that is not stored in a long-lived aggregate.
+    fn element_bits_unpinned(&mut self, value: Value, rep: Rep) -> Value {
         match rep {
             Rep::Float => self
                 .builder
@@ -1938,6 +2155,95 @@ impl FunctionLower<'_, '_> {
             ty = next;
         }
         Ok((current, current_rep))
+    }
+
+    /// Mutate the final cell after reading its container prefix.
+    fn write_projected(&mut self, place: &MirPlace, value: Value, rep: Rep) -> Lowered<()> {
+        let Some((last, prefix)) = place.projections.split_last() else {
+            return Err(Decline::new("place projection write without projections"));
+        };
+        let container = MirPlace {
+            base: place.base.clone(),
+            projections: prefix.to_vec(),
+        };
+        let container_ty = self.place_type(&container)?;
+        let cell_ty = self.place_type(place)?;
+        let (handle, handle_rep) = if prefix.is_empty() {
+            let (variable, rep) = self.place_slot(&container)?;
+            (self.builder.use_var(variable), rep)
+        } else {
+            self.read_projected(&container)?
+        };
+        let value = if rep == Rep::Float {
+            self.round_float_cell(value, cell_ty)
+        } else {
+            value
+        };
+        let tag = self.cell_tag_value(rep, cell_ty)?;
+        let bits = self.element_bits(value, rep);
+        match last {
+            MirProjection::VectorLane(lane) => {
+                if handle_rep != Rep::List {
+                    return Err(Decline::new("lane of a non-vector"));
+                }
+                let lane = self.builder.ins().iconst(types::I64, i64::from(*lane));
+                self.call_runtime(&abi::LIST_SET, &[handle, lane, tag, bits])?;
+            }
+            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
+                if handle_rep == Rep::Map =>
+            {
+                let (key_ty, _) = self.map_types(container_ty)?;
+                let (key, key_rep) = self.element_operand(last_index, key_ty)?;
+                let key_tag = self.cell_tag_value(key_rep, key_ty)?;
+                let key = self.element_bits(key, key_rep);
+                self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, tag, bits])?;
+            }
+            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
+                if handle_rep != Rep::List {
+                    return Err(Decline::new("index of a non-list"));
+                }
+                let (index, index_rep) = self.scalar(last_index)?;
+                if index_rep != Rep::Int {
+                    return Err(Decline::new("list index representation"));
+                }
+                self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
+            }
+            MirProjection::Field(name) => {
+                if handle_rep != Rep::Record {
+                    return Err(Decline::new("field of a non-genus"));
+                }
+                let (position, _) = self.field_slot(container_ty, *name)?;
+                let position = self.builder.ins().iconst(
+                    types::I64,
+                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
+                );
+                let field = self.state.input.interner.resolve(*name).to_owned();
+                let field = self.text_literal(field.as_bytes())?;
+                self.call_runtime(&abi::RECORD_SET, &[handle, position, field, tag, bits])?;
+            }
+            MirProjection::SharedCell => {
+                if handle_rep != Rep::List {
+                    return Err(Decline::new("cell projection of a non-cell"));
+                }
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.call_runtime(&abi::LIST_SET, &[handle, zero, tag, bits])?;
+            }
+            MirProjection::VariantField { variant, field } => {
+                if handle_rep != Rep::Record {
+                    return Err(Decline::new("variant field of a non-enum"));
+                }
+                let (position, _) = self.variant_slot(*variant, *field)?;
+                let position = self.builder.ins().iconst(
+                    types::I64,
+                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
+                );
+                let name = self.state.input.interner.resolve(*field).to_owned();
+                let name = self.text_literal(name.as_bytes())?;
+                self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
+            }
+            _ => return Err(Decline::new(format!("place projection {last:?} write"))),
+        }
+        Ok(())
     }
 
     /// Preserve item order; spread requires lists, destination a whole slot.
@@ -3196,14 +3502,24 @@ impl FunctionLower<'_, '_> {
             let Some(destination) = destination else {
                 return Err(Decline::new("index without destination"));
             };
-            let (key_ty, _) = self.map_types(self.operand_type(receiver)?)?;
+            let (key_ty, value_ty) = self.map_types(self.operand_type(receiver)?)?;
             let (key, key_rep) = self.element_operand(key, key_ty)?;
             let key_tag = self.cell_tag_value(key_rep, key_ty)?;
             let key = self.element_bits(key, key_rep);
             let result_rep = rep_of(self.state.input.types, self.place_type(destination)?)?;
+            let open_values = matches!(
+                resolve(self.state.input.types, value_ty.semantic_id()),
+                Type::Primitive(Primitive::Valor | Primitive::Json)
+            );
             if result_rep == Rep::Opt {
+                // An open-data map hands its stored box back; any other optional wraps the entry.
+                let symbol = if open_values {
+                    &abi::MAP_GET_OPEN
+                } else {
+                    &abi::MAP_GET_OPT
+                };
                 (
-                    self.call_runtime(&abi::MAP_GET_OPT, &[handle, key_tag, key])?,
+                    self.call_runtime(symbol, &[handle, key_tag, key])?,
                     Rep::Opt,
                 )
             } else {
@@ -4067,6 +4383,11 @@ impl FunctionLower<'_, '_> {
             _ => self.value(value)?,
         };
         self.values.insert(value.id, (computed, rep));
+        if rep == Rep::Tensor
+            && let Some(handle) = computed
+        {
+            self.block_tensors.push(handle);
+        }
         let computed = match computed {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
                 let wide = place.projections.is_empty()
@@ -4268,6 +4589,7 @@ impl FunctionLower<'_, '_> {
         values.extend(environment);
         let by_address = self.address_flags(id);
         let returns = self.call_arguments(&by_address, args, &params, &mut values)?;
+        self.publish_tensors();
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(args, &returns)?;
@@ -4337,7 +4659,9 @@ impl FunctionLower<'_, '_> {
             // A float argument carries the value its own store already rounded; the tag
             // alone records the declared width for the bridge's cell decode.
             let tag = self.cell_tag_value(rep, ty)?;
-            let bits = self.element_bits(value, rep);
+            // The argument list lives for this call only, and its tensors are named by the
+            // caller's slots, so the handles are not pinned.
+            let bits = self.element_bits_unpinned(value, rep);
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         }
         let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
@@ -4373,12 +4697,8 @@ impl FunctionLower<'_, '_> {
             let MirOperand::Place(place) = arg else {
                 return Err(Decline::new("device call mutable argument place"));
             };
-            if place.projections.is_empty() {
-                let (variable, _) = self.place_slot(place)?;
-                self.builder.def_var(variable, value);
-            } else {
-                self.write_projected(place, value, rep)?;
-            }
+            let (variable, _) = self.place_slot(place)?;
+            self.builder.def_var(variable, value);
         }
         let result_rep = (destination.is_some())
             .then(|| rep_of(self.state.input.types, callee.return_ty))
@@ -4448,6 +4768,7 @@ impl FunctionLower<'_, '_> {
             };
             values.push(value);
         }
+        self.publish_tensors();
         self.builder.ins().call(reference, &values);
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::List {
@@ -4508,6 +4829,7 @@ impl FunctionLower<'_, '_> {
             TryTarget::Indirect(..) => indirect_flags.clone(),
         };
         let returns = self.call_arguments(&by_address, args, &param_reps, &mut values)?;
+        self.publish_tensors();
         let call = match target {
             TryTarget::Direct(id, _) => {
                 let reference = self.function_ref(id)?;
@@ -4734,11 +5056,12 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorCreate
                 | MirCollectionOp::TensorGet
-                | MirCollectionOp::TensorSet),
+                | MirCollectionOp::TensorSet
+                | MirCollectionOp::TensorShape),
             ) => self.tensor_collection(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
-                self.tensor_shape_size(destination, expression, &call.args, call.return_ty)
+                self.tensor_shape_size(destination, expression, &call.args)
             }
             MirIntrinsic::Provider(provider)
                 if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
@@ -4801,6 +5124,19 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         match op {
+            MirCollectionOp::TensorShape => {
+                let ([receiver], Some(destination)) = (args, destination) else {
+                    return Err(Decline::new("tensor shape shape"));
+                };
+                let (handle, handle_rep) = self.scalar(receiver)?;
+                if handle_rep != Rep::Tensor {
+                    return Err(Decline::new("tensor shape receiver"));
+                }
+                let extents = self
+                    .call_runtime(&abi::device::TENSOR_SHAPE, &[handle])?
+                    .expect("tensor shape returns a list");
+                self.define_result(destination, Some(extents), Rep::List)
+            }
             MirCollectionOp::TensorCreate => {
                 let [_, fill, shape] = args else {
                     return Err(Decline::new("tensor create arity"));
@@ -4891,16 +5227,17 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Evaluate one serialized shape-check obligation set against the call's operands.
+    /// Pass a serialized descriptor and the call's tagged operands to a shape bridge symbol.
     ///
-    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
-    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
-    /// the lowering itself never sees a failure path, exactly like the interpreter's own
-    /// fatal shape-mismatch error.
-    fn tensor_shape_check(&mut self, check: &MirShapeCheck, args: &[MirOperand]) -> Lowered<()> {
-        let bytes = crate::abi::encode_shape_check(check)
-            .ok_or_else(|| Decline::new("field-axis shape check"))?;
-        let data = self.state.string_data(&bytes)?;
+    /// Each operand becomes one tagged cell of a fresh argument list, in order, so a descriptor's
+    /// argument indexes name the same operands the interpreter's expression evaluator reads.
+    fn shape_bridge_call(
+        &mut self,
+        symbol: &abi::RuntimeSymbol,
+        bytes: &[u8],
+        args: &[MirOperand],
+    ) -> Lowered<Option<Value>> {
+        let data = self.state.string_data(bytes)?;
         let global = self
             .state
             .module
@@ -4908,7 +5245,7 @@ impl FunctionLower<'_, '_> {
         let descriptor = self.builder.ins().symbol_value(self.state.pointer, global);
         let length = self.builder.ins().iconst(
             types::I64,
-            i64::try_from(bytes.len()).map_err(|_| Decline::new("shape check length"))?,
+            i64::try_from(bytes.len()).map_err(|_| Decline::new("shape descriptor length"))?,
         );
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
@@ -4922,10 +5259,35 @@ impl FunctionLower<'_, '_> {
             let bits = self.element_bits(value, rep);
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         }
-        self.call_runtime(
-            &abi::device::TENSOR_SHAPE_CHECK,
-            &[descriptor, length, list],
-        )?;
+        self.call_runtime(symbol, &[descriptor, length, list])
+    }
+
+    /// Evaluate one runtime shape extent from the call's operands, as the interpreter's `f64`.
+    fn tensor_shape_size(
+        &mut self,
+        destination: Option<&MirPlace>,
+        expression: &radix_mir::MirShapeExpr,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Err(Decline::new("shape size without destination"));
+        };
+        let bytes = crate::abi::encode_shape_size(expression)
+            .ok_or_else(|| Decline::new("field-axis shape size"))?;
+        let extent = self.shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, args)?;
+        self.define_result(destination, extent, Rep::Float)
+    }
+
+    /// Evaluate one serialized shape-check obligation set against the call's operands.
+    ///
+    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
+    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
+    /// the lowering itself never sees a failure path, exactly like the interpreter's own
+    /// fatal shape-mismatch error.
+    fn tensor_shape_check(&mut self, check: &MirShapeCheck, args: &[MirOperand]) -> Lowered<()> {
+        let bytes = crate::abi::encode_shape_check(check)
+            .ok_or_else(|| Decline::new("field-axis shape check"))?;
+        self.shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?;
         Ok(())
     }
 
@@ -5254,9 +5616,27 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         args: &[MirOperand],
     ) -> Lowered<()> {
-        let [argument] = args else {
-            return Err(Decline::new("conversion arity"));
+        // A second operand carries the run-time extents of a byte image read as a tensor.
+        let (argument, shape) = match args {
+            [argument] => (argument, None),
+            [argument, shape] => (argument, Some(shape)),
+            _ => return Err(Decline::new("conversion arity")),
         };
+        if conversion.store.is_none()
+            && let Some(plan) = bytes_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.bytes_to_tensor_convert(destination, conversion, plan, argument, shape);
+        }
+        if shape.is_some() {
+            return Err(Decline::new("conversion shape operand"));
+        }
         if conversion.store.is_none() && self.state.is_sermo_handle(conversion.source_ty) {
             return self.sermo_convert(destination, conversion, argument);
         }
@@ -5551,6 +5931,7 @@ impl FunctionLower<'_, '_> {
             results.push(zero);
         }
         results.push(payload);
+        self.leave_tensor_roots()?;
         self.builder.ins().return_(&results);
         Ok(())
     }
@@ -5570,9 +5951,43 @@ impl FunctionLower<'_, '_> {
             resolve(self.state.input.types, conversion.target_ty.semantic_id()),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
         ) {
-            return Err(Decline::new("b64 to u64 conversion"));
+            // The pattern's upper half does not fit the `i64` carrier, so the value is
+            // zero-extended into an exact slot, which only a plan-checked flow may own.
+            if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
+                return Err(Decline::new("b64 to u64 conversion"));
+            }
+            let (pattern, _) = self.scalar(argument)?;
+            let exact = self.builder.ins().uextend(types::I128, pattern);
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, exact);
+            return Ok(());
         }
-        let (value, rep) = self.scalar(argument)?;
+        if bytes_u64_read(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return self.bytes_to_u64_convert(destination, conversion, argument);
+        }
+        // An exact `u64` converted to a trapping integer checks its range in full; every other
+        // integer operand narrows to the `i64` carrier as it is read.
+        let (value, rep) = self.scalar_wide(argument)?;
+        if rep == Rep::Int
+            && self.is_wide(value)
+            && let Some(to) = u64_to_trapping_int(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (variable, _) = self.place_slot(destination)?;
+            return self.wide_u64_to_int_convert(conversion, value, to, variable);
+        }
+        let value = if rep == Rep::Int {
+            self.narrow(value)?
+        } else {
+            value
+        };
         let (variable, slot_rep) = self.place_slot(destination)?;
         if rep == Rep::Set && slot_rep == Rep::List {
             let keys = self
@@ -5600,14 +6015,21 @@ impl FunctionLower<'_, '_> {
             self.builder.def_var(variable, boxed);
             return Ok(());
         }
+        // The same box, read under the other open-data name: identity for a type onto itself,
+        // and for a json document read as `valor` (which accepts every document).
+        let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
+        let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
         if rep == Rep::Opt
             && slot_rep == Rep::Opt
-            && resolve(self.state.input.types, conversion.source_ty.semantic_id())
-                == resolve(self.state.input.types, conversion.target_ty.semantic_id())
-            && matches!(
-                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Json | Primitive::Valor)
-            )
+            && (source == target
+                || matches!(
+                    (source, target),
+                    (
+                        Type::Primitive(Primitive::Json),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                ))
+            && matches!(target, Type::Primitive(Primitive::Json | Primitive::Valor))
         {
             self.builder.def_var(variable, value);
             return Ok(());
@@ -5620,6 +6042,27 @@ impl FunctionLower<'_, '_> {
             )
         {
             return self.open_map_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::Opt
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(target, Type::Primitive(Primitive::Json))
+        {
+            return self.open_json_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::List
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(
+                target,
+                Type::Array(element)
+                    if matches!(
+                        resolve(self.state.input.types, *element),
+                        Type::Primitive(Primitive::Valor)
+                    )
+            )
+        {
+            return self.open_list_convert(conversion, value, variable);
         }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,
@@ -6054,6 +6497,9 @@ impl FunctionLower<'_, '_> {
 
     /// Select stream/display ABI after nested-tuple checks.
     fn print(&mut self, kind: MirDiagnosticKind, argument: &MirOperand) -> Lowered<()> {
+        if self.state.input.device.is_some() {
+            self.call_unrooted(&abi::device::DEVICE_FLUSH, &[])?;
+        }
         let stream = match kind {
             MirDiagnosticKind::Nota | MirDiagnosticKind::Scribe => 0,
             MirDiagnosticKind::Vide | MirDiagnosticKind::Mone => 1,
@@ -7045,6 +7491,7 @@ impl FunctionLower<'_, '_> {
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.generator => {
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&[]);
                 Ok(())
             }
@@ -7068,6 +7515,7 @@ impl FunctionLower<'_, '_> {
                 if self.error_rep.is_some() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
                 }
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
@@ -7088,6 +7536,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(payload);
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }

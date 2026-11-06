@@ -860,3 +860,64 @@ mod record {
         std::fs::remove_file(&path).expect("remove fixture");
     }
 }
+
+/// The dense decoder the device bridge shares with the conversion: byte order, element width and
+/// the exact-length rule, with no runner or type table involved.
+#[test]
+fn the_shared_dense_decoder_reads_bytes_in_the_named_order() {
+    let words = [1.5f32, -2.0, 0.25];
+    let little: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let big: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+    let expect = |bytes, big_endian| {
+        decode_dense_tensor(bytes, DenseKind::F32, big_endian, vec![3])
+            .expect("decodes")
+            .logical_values()
+            .expect("host readable")
+    };
+    let wanted = vec![Value::Float(1.5), Value::Float(-2.0), Value::Float(0.25)];
+    assert_eq!(expect(little.clone(), false), wanted);
+    assert_eq!(expect(big, true), wanted);
+    // Read against the wrong order the same bytes are different numbers.
+    assert_ne!(expect(little, true), wanted);
+
+    let ints: Vec<u8> = [-5i64, 7]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let tensor = decode_dense_tensor(ints, DenseKind::I64, false, vec![2, 1]).expect("decodes");
+    assert_eq!(
+        tensor.logical_values().expect("host readable"),
+        vec![Value::Int(-5), Value::Int(7)]
+    );
+    // A byte element has no order, and keeps the allocation.
+    let tensor = decode_dense_tensor(vec![9, 8], DenseKind::U8, true, vec![2]).expect("decodes");
+    assert_eq!(
+        tensor.logical_values().expect("host readable"),
+        vec![Value::Int(9), Value::Int(8)]
+    );
+}
+
+#[test]
+fn the_shared_dense_decoder_requires_the_exact_byte_count() {
+    let image = vec![0u8; 12];
+    // A short, long, or misaligned image, a negative extent, and an overflowing count all miss.
+    for (bytes, shape) in [
+        (image[..8].to_vec(), vec![3]),
+        (image.clone(), vec![2]),
+        (image[..11].to_vec(), vec![3]),
+        (image.clone(), vec![-3]),
+        (image.clone(), vec![i64::MAX, 4]),
+    ] {
+        assert_eq!(
+            decode_dense_tensor(bytes, DenseKind::F32, false, shape.clone()).map(|_| ()),
+            Err(DenseDecodeError::Length),
+            "{shape:?}"
+        );
+    }
+    // A zero extent takes an empty image only.
+    assert!(decode_dense_tensor(Vec::new(), DenseKind::F32, false, vec![0, 5]).is_ok());
+    assert_eq!(
+        decode_dense_tensor(vec![0; 4], DenseKind::F32, false, vec![0]).map(|_| ()),
+        Err(DenseDecodeError::Length)
+    );
+}

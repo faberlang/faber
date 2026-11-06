@@ -33,8 +33,8 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Scalar representation of a typed array, independent of shape and semantic arithmetic policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1158,6 +1158,52 @@ pub struct DenseCell {
     boxed: AtomicU64,
     /// Completed calls to `set`, including calls that rejected the index or value.
     stored: AtomicU64,
+    /// Where to report this backing's device buffer when the backing is dropped, if a device
+    /// owns one.
+    watch: OnceLock<ReleaseWatch>,
+}
+
+/// Tokens of device buffers whose host backing has been dropped, in drop order.
+///
+/// A device owner registers each backing it mirrors with [`DenseCell::watch_release`] and later
+/// drains the queue, so finding the buffers to free costs the number that died and not the number
+/// that exist.
+#[derive(Debug, Default)]
+pub struct ReleaseQueue(Mutex<Vec<u64>>);
+
+impl ReleaseQueue {
+    /// A queue with nothing released.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Remove and return every token released since the last call.
+    pub fn take(&self) -> Vec<u64> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn push(&self, token: u64) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(token);
+    }
+}
+
+/// Reports a dropped backing's current device token to its owner's queue.
+///
+/// This is a field of the cell, not a `Drop` impl on the cell, so [`DenseCell::into_inner`] can
+/// still move the backing out.
+struct ReleaseWatch {
+    queue: Arc<ReleaseQueue>,
+    token: AtomicU64,
+}
+
+impl Drop for ReleaseWatch {
+    fn drop(&mut self) {
+        self.queue.push(self.token.load(Ordering::Relaxed));
+    }
 }
 
 // SAFETY: not established by this implementation. Transfer assumes serialized access and no
@@ -1198,7 +1244,18 @@ impl DenseCell {
             borrow: Cell::new(0),
             boxed: AtomicU64::new(0),
             stored: AtomicU64::new(0),
+            watch: OnceLock::new(),
         }
+    }
+
+    /// Report `token` to `queue` when this backing is dropped. Watching again re-keys the
+    /// report, as when the device moves the buffer; a backing belongs to one queue.
+    pub fn watch_release(&self, queue: &Arc<ReleaseQueue>, token: u64) {
+        let watch = self.watch.get_or_init(|| ReleaseWatch {
+            queue: Arc::clone(queue),
+            token: AtomicU64::new(token),
+        });
+        watch.token.store(token, Ordering::Relaxed);
     }
 
     /// Allocate an ordinary zero backing, not a deferred one, with zeroed counters.

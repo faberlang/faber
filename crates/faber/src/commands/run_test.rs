@@ -1169,22 +1169,16 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
-    fn a_cli_entry_and_a_sibling_import_name_their_reasons() {
-        let cli = plain_file(
-            "cli-entry",
-            "@ cli \"tool\"\n@ option verbose long \"verbose\" type bool\nmain args args {\n  print args.verbose\n}\n",
-        );
-        assert_eq!(
-            interpreter_reason(&run_args(cli.clone(), None), &cli),
-            Some(HostFallback::CliEntry)
-        );
+    fn a_sibling_import_the_package_preparation_cannot_resolve_is_left_to_the_interpreter() {
+        // The JIT prepares a lone file with sibling imports like the interpreter's package route;
+        // when that preparation fails, the interpreter route reports the same failure itself.
         let imports = plain_file(
             "sibling-import",
             "import from \"./jobs\" jobs\n\nmain { print jobs.answer() }\n",
         );
         assert_eq!(
             interpreter_reason(&run_args(imports.clone(), None), &imports),
-            Some(HostFallback::FileImports)
+            None
         );
     }
 

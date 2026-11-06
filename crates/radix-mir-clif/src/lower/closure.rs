@@ -293,6 +293,7 @@ impl FunctionLower<'_, '_> {
         values.push(environment);
         let returns = self.call_arguments(&flags, args, &wanted, &mut values)?;
         let signature_ref = self.builder.import_signature(abi_signature);
+        self.publish_tensors();
         let call = self
             .builder
             .ins()

@@ -414,6 +414,106 @@ fn external_recipe() -> crate::commands::corpus::SuiteTarget {
 }
 
 #[test]
+fn check_only_library_detour_handles_emit_and_build_failures_only_for_no_entry_cases() {
+    fn run_case_with_failure(
+        emit_failure: bool,
+        build_failure: bool,
+        has_entry: bool,
+        rejects: bool,
+    ) -> (serde_json::Value, Vec<String>) {
+        let dir = tempfile::tempdir().expect("temporary external target");
+        let input = dir.path().join("input.fab");
+        std::fs::write(&input, "fn library() → int { return 1 }\n").expect("write input");
+        let fake_faber = dir.path().join("fake-faber");
+        let script = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$1" >> "$PWD/probe.log"
+case "$1" in
+  emit)
+    if [ "{emit_failure}" = "true" ]; then echo 'emit failed' >&2; exit 1; fi
+    echo source; exit 0;;
+  run)
+    if [ "{has_entry}" = "false" ]; then printf '%s\n' '{no_entry}' >&2; exit 1; fi
+    exit 0;;
+  check) exit 0;;
+  *) exit 2;;
+esac
+"#,
+            no_entry = radix_mir::names::NO_ENTRY_FUNCTION,
+        );
+        std::fs::write(&fake_faber, script).expect("write stand-in faber");
+        std::fs::set_permissions(
+            &fake_faber,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("mark stand-in faber executable");
+
+        let mut test_case = case(Outcome::Pass, None);
+        test_case.dir = dir.path().to_path_buf();
+        test_case.input = input;
+        test_case.expect = Some(Expected {
+            exit: 0,
+            exit_nonzero: false,
+            stdout: None,
+            stderr: None,
+            stdout_contains: None,
+            stderr_contains: None,
+            check_only: true,
+        });
+        test_case.target.rejects = rejects;
+
+        let mut recipe = external_recipe();
+        recipe.build = if build_failure {
+            vec!["false".to_owned()]
+        } else {
+            Vec::new()
+        };
+        recipe.run = vec!["true".to_owned()];
+        let workspace = dir.path().join("target/corpus/custom");
+        let mut build_ms = 0.0;
+        let row = super::run_case(
+            &test_case,
+            0,
+            "custom",
+            "external",
+            &recipe,
+            &fake_faber,
+            dir.path(),
+            &workspace,
+            std::time::Instant::now(),
+            &mut build_ms,
+        );
+        let log = std::fs::read_to_string(dir.path().join("probe.log"))
+            .expect("read fake compiler command log")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        (row, log)
+    }
+
+    for build_failure in [false, true] {
+        let (row, _) = run_case_with_failure(!build_failure, build_failure, false, false);
+        assert_eq!(row["status"], "pass", "{row}");
+        assert_eq!(row["phase"], "lower", "{row}");
+        assert_eq!(row["lower_command"]["argv"][1], "check", "{row}");
+        assert_eq!(row["lower_command"]["argv"][2], "--lower", "{row}");
+        assert_eq!(row["lower_exit"], 0, "{row}");
+    }
+
+    let (entry_row, entry_log) = run_case_with_failure(true, false, true, false);
+    assert_eq!(entry_row["status"], "fail", "{entry_row}");
+    assert_eq!(entry_row["phase"], "emit", "{entry_row}");
+    assert!(entry_row.get("lower_command").is_none(), "{entry_row}");
+    assert_eq!(entry_log, ["emit", "run"]);
+
+    let (reject_row, reject_log) = run_case_with_failure(true, false, false, true);
+    assert_eq!(reject_row["status"], "fail", "{reject_row}");
+    assert_eq!(reject_row["phase"], "emit", "{reject_row}");
+    assert!(reject_row.get("lower_command").is_none(), "{reject_row}");
+    assert_eq!(reject_log, ["emit"]);
+}
+
+#[test]
 fn command_expansion_sorts_globs_and_feeds_a_stdin_section() {
     let dir = tempfile::tempdir().expect("temporary command directory");
     std::fs::write(dir.path().join("z.wat"), "").expect("write glob match");

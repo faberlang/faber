@@ -170,6 +170,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .with_bits(self.operand_bits_width(arg))
                     .with_interval(self.operand_holds_interval(arg));
                 let text = value.display_typed(self.interner, order, span, float_width)?;
+                // Host output is a delivery point: a fault an earlier launch recorded surfaces
+                // before any later output, however late the launch's results are read back.
+                self.flush_dispatcher()?;
                 self.host.scribe(*kind, &text)?;
                 Ok(Value::Unit)
             }

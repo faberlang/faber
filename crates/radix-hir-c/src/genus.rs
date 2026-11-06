@@ -190,6 +190,9 @@ impl Emitter<'_> {
     /// # Panics
     /// Panics if a function signature or a type it references lies outside this type arena.
     pub(crate) fn c_type(&self, ty: Ty) -> Result<String, CodegenError> {
+        if let Ty::Tensor(elem) = ty {
+            return Ok(format!("faber_tensor_{}", elem.marker()));
+        }
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
         }

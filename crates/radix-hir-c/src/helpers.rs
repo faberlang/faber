@@ -16,7 +16,7 @@
 //! request an arena. A package-forced arena independently requires header declarations but does
 //! not change local allocation discovery. No files, processes, or global caches are involved.
 
-use crate::ty::Elem;
+use crate::ty::{Elem, TensorElem};
 use std::collections::BTreeSet;
 
 /// One runtime facility named by emitted declarations or expressions.
@@ -47,6 +47,8 @@ pub(crate) enum Helper {
     Quoted,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
+    /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
+    Tensor(TensorElem),
     /// Checked exact integer addition.
     Add,
     /// Checked exact integer subtraction.
@@ -179,7 +181,8 @@ impl Helper {
             | Helper::IntCmp
             | Helper::Wide
             | Helper::Decimal
-            | Helper::Float => false,
+            | Helper::Float
+            | Helper::Tensor(_) => false,
         }
     }
 }
@@ -253,6 +256,15 @@ impl Support {
                 out.push_str("#include \"");
                 out.push_str(&crate::leaf_routes::route_header(prefix));
                 out.push_str("\"\n");
+            }
+        }
+        for helper in &self.helpers {
+            if let Helper::Tensor(elem) = helper {
+                out.push_str(&format!(
+                    "FABER_TENSOR({}, {})\n",
+                    elem.marker(),
+                    elem.c_type()
+                ));
             }
         }
         out.push('\n');

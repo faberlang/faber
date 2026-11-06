@@ -47,6 +47,8 @@ pub(crate) mod clif_build;
 mod clif_device;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 mod clif_jit;
+#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+mod clif_registry;
 #[cfg(feature = "device-runtime")]
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
 pub mod cluster;
@@ -149,7 +151,8 @@ pub use cargo::emit_generated_crate;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
 pub use clif_jit::{
-    DefaultDecline, KernelRouting, cmd_run_clif_jit, run_default_engine_or_decline,
+    DefaultDecline, FailureRendering, KernelRouting, cmd_run_clif_jit,
+    run_default_engine_or_decline,
 };
 #[cfg(feature = "mir-clif")]
 /// Cranelift package compilation entry point owned by `cmd`.

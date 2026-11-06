@@ -114,6 +114,9 @@ impl Emitter<'_> {
                 Value::Map(k, v) => Ty::Map(k, v),
                 Value::Genus(def_id) => Ty::Genus(def_id),
                 Value::Opt(inner) => Ty::Opt(inner),
+                Value::Tensor(_) => {
+                    return Err(unsupported("switch over a tensor value"));
+                }
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }

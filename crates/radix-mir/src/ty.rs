@@ -1,10 +1,11 @@
 //! Shared semantic type queries for MIR validation, execution, and text consumers.
 //!
 //! These helpers unwrap selected option/alias forms, classify constants, resolve supported
-//! index-result types, and query storage bases through `MirTypeLookup`. They borrow the
-//! matching `TypeTable` and, for function constants, a `MirProgram` plus its function-ID
-//! index. They do not intern types, infer missing facts, or validate MIR. Type/index IDs
-//! must belong to the supplied arenas, and followed alias chains must terminate.
+//! index-result and tuple-element types, and query storage bases through
+//! `MirTypeLookup`. They borrow the matching `TypeTable` and, for function constants, a
+//! `MirProgram` plus its function-ID index. They do not intern types, infer missing facts,
+//! or validate MIR. Type/index IDs must belong to the supplied arenas, and followed alias
+//! chains must terminate.
 //!
 //! Results generally use semantic-only `MirType` values, not physical layout promises;
 //! primitive pass-through, function returns, and storage-base lookups can preserve an existing
@@ -20,8 +21,8 @@
 //! The `MirTypeLookup` trait is re-exported here from the shared local-type lookup module.
 
 use crate::{
-    MirConstant, MirFunctionId, MirFunctionIndex, MirLocalId, MirPlace, MirPlaceBase, MirProgram,
-    MirTempId, MirType,
+    MirConstant, MirFunctionId, MirFunctionIndex, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
+    MirProgram, MirTempId, MirType,
 };
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
@@ -250,18 +251,74 @@ pub fn find_bounded_ascii_one(types: &TypeTable) -> Option<TypeId> {
         })
 }
 
+/// Resolve a constant integer tuple projection to its semantic element type.
+///
+/// The tuple base may be wrapped in aliases. A non-tuple base returns `Ok(None)`;
+/// signed and unsigned integer constants return the zero-based element index and
+/// semantic-only element type. Negative, non-fitting, and out-of-range constants
+/// are errors, as are operands that are not integer constants. This query does
+/// not inspect index types or physical layout.
+///
+/// # Errors
+/// Returns [`MirTypeError`] with issue `mir_type_tuple_index_out_of_bounds` when
+/// the constant is negative, does not fit `usize`, or is outside the tuple, and
+/// `mir_type_tuple_index_not_constant` for any non-integer-constant operand.
+///
+/// # Panics
+/// Panics for type IDs outside `types`. Followed alias chains must terminate.
+pub fn tuple_index_projection(
+    index: &MirOperand,
+    base_ty: MirType,
+    types: &TypeTable,
+) -> Result<Option<(usize, MirType)>, MirTypeError> {
+    let mut base_id = base_ty.semantic_id();
+    let elements = loop {
+        match types.get(base_id) {
+            Type::Tuple(elements) => break elements,
+            Type::Alias(_, target) => base_id = *target,
+            _ => return Ok(None),
+        }
+    };
+
+    let idx = match index {
+        MirOperand::Constant(MirConstant::Int(n)) => usize::try_from(*n).ok(),
+        MirOperand::Constant(MirConstant::UInt(n)) => usize::try_from(*n).ok(),
+        _ => {
+            return Err(MirTypeError {
+                message: "tuple subscript requires compile-time constant index".to_owned(),
+                issue: "mir_type_tuple_index_not_constant",
+            });
+        }
+    };
+    let Some(idx) = idx.filter(|idx| *idx < elements.len()) else {
+        let value = match index {
+            MirOperand::Constant(MirConstant::Int(n)) => n.to_string(),
+            MirOperand::Constant(MirConstant::UInt(n)) => n.to_string(),
+            _ => unreachable!("nonconstant tuple index returned above"),
+        };
+        return Err(MirTypeError {
+            message: format!(
+                "tuple index {value} out of bounds for arity {}",
+                elements.len()
+            ),
+            issue: "mir_type_tuple_index_out_of_bounds",
+        });
+    };
+    Ok(Some((idx, MirType::semantic(elements[idx]))))
+}
+
 /// Return the semantic element/result type for a supported dynamic index projection.
 ///
 /// Arrays, tensors, and vectors yield their element type; maps and ledgers yield their value
 /// type. Unbounded text yields text. Byte sequences require an interned `numerus<u8>`;
-/// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`.
-/// Aliases are followed, but index operand types, bounds, and runtime encodings are not
-/// checked. Every successful result is semantic-only, even when `base_ty` has a layout hint.
-/// Physical tuple projections use a different path and are refused here.
+/// bounded ASCII yields `littera`, while bounded text requires an interned `ascii<1>`. Tuple
+/// element reads use [`tuple_index_projection`]. Aliases are followed, but index operand types,
+/// bounds, and runtime encodings are not checked. Every successful result is semantic-only,
+/// even when `base_ty` has a layout hint.
 ///
 /// # Errors
-/// Returns [`MirTypeError`] with `mir_type_unsupported` for an unsupported base (including
-/// tuples), a byte sequence without a `u8` row, or bounded text without an `ascii<1>` row.
+/// Returns [`MirTypeError`] with `mir_type_unsupported` for an unsupported base,
+/// a byte sequence without a `u8` row, or bounded text without an `ascii<1>` row.
 ///
 /// # Panics
 /// Panics for type/index IDs outside `types`. Alias chains followed here must terminate.
@@ -296,7 +353,7 @@ pub fn index_projection_result_ty(
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("ascii<size 1> element type")),
         Type::Tuple(_) => Err(MirTypeError::unsupported(
-            "tuple index projection (use tuple_index_projection for physical aggregate tuples)",
+            "tuple index projection (use tuple_index_projection for tuple element reads)",
         )),
         Type::Alias(_, target) => index_projection_result_ty(MirType::semantic(*target), types),
         _ => Err(MirTypeError::unsupported("index projection base")),

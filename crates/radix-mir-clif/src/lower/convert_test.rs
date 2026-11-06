@@ -49,6 +49,45 @@ impl Fixture {
 }
 
 #[test]
+fn integer_lists_widen_by_copy_only_when_every_value_fits() {
+    let mut f = Fixture::new();
+    let int = f.primitive(Primitive::Numerus);
+    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
+    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
+    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
+    let i32_ = f.sized(Primitive::Numerus, NumericWidth::I32);
+    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let wrapping_u8 = f.modular(NumericWidth::U8);
+    let list = |f: &mut Fixture, element| f.types.array(element);
+    let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
+    let (of_u8, of_i8, of_u32, of_i32) = (
+        list(&mut f, u8_),
+        list(&mut f, i8_),
+        list(&mut f, u32_),
+        list(&mut f, i32_),
+    );
+    let (of_int, of_u64, of_wrapping) = (
+        list(&mut f, int),
+        list(&mut f, u64_),
+        list(&mut f, wrapping_u8),
+    );
+    let copy = Some(Seq::Copy { capacity: None });
+    // Every `u8`, `i8`, `u32` and `i32` is an `int`, and a `u8` is an `i32`.
+    assert_eq!(plan(&f, of_u8, of_int), copy);
+    assert_eq!(plan(&f, of_i8, of_int), copy);
+    assert_eq!(plan(&f, of_u32, of_int), copy);
+    assert_eq!(plan(&f, of_i32, of_int), copy);
+    assert_eq!(plan(&f, of_u8, of_i32), copy);
+    // Narrowing, a sign change, a policy word, and the unrepresentable `u64` stay element
+    // conversions with their own range checks.
+    assert_eq!(plan(&f, of_int, of_u8), None);
+    assert_eq!(plan(&f, of_i8, of_u32), None);
+    assert_eq!(plan(&f, of_u8, of_wrapping), None);
+    assert_eq!(plan(&f, of_u32, of_u64), None);
+    assert_eq!(plan(&f, of_u64, of_int), None);
+}
+
+#[test]
 fn integer_narrowing_widening_and_policy_words_lower() {
     let mut f = Fixture::new();
     let int = f.primitive(Primitive::Numerus);

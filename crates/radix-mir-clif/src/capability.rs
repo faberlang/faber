@@ -36,9 +36,9 @@ use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirFunction, MirFunctionId, MirFunctionSignature, MirIntrinsic, MirLocal,
     MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode, MirPlace, MirProgram,
-    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirShapeExpr,
-    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
-    MirValueKind, ValidatedMir,
+    MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind,
+    MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind,
+    ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -143,6 +143,9 @@ pub struct ClifCapability<'a> {
     sermo_handles: FxHashSet<TypeId>,
     /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
+    /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
+    /// (see `lower::bit_pattern_admitted`); a conversion outside one is a gap.
+    bit_pattern_ok: bool,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -284,6 +287,7 @@ impl<'a> ClifCapability<'a> {
             interner,
             sermo_handles: FxHashSet::default(),
             gaps: Vec::new(),
+            bit_pattern_ok: true,
         }
     }
 
@@ -797,7 +801,62 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        open_data || open_identity || open_map
+        // A json document read as `valor` shares its box: `valor` accepts every document, so
+        // the conversion checks nothing (the reverse, `valor ↦ json`, validates the document).
+        let json_as_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Json)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+        );
+        // `valor ↦ lista<valor>` copies the document's list; the runner's element extraction
+        // onto `valor` is the identity, so no element is checked. Other element types extract
+        // (and may fail) one element at a time, which has no native route yet.
+        let open_list = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Array(element)
+                            if matches!(
+                                self.types.get(self.resolve_alias(*element)),
+                                Type::Primitive(Primitive::Valor)
+                            )
+                    )
+        );
+        // `valor ↦ json` checks the document (object root, finite numbers) and shares its box.
+        let valor_as_json = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Json)
+                    )
+        );
+        open_data || open_identity || json_as_valor || valor_as_json || open_map || open_list
     }
 
     /// Operation-level collection allowlist; operand-specific constraints may still decline late.
@@ -936,6 +995,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
+        self.bit_pattern_ok = crate::lower::bit_pattern_admitted(self.types, function);
         if let Some(reachable) = &self.reachable
             && !reachable.contains(&function.id)
         {
@@ -1089,22 +1149,30 @@ impl MirVisitor for ClifCapability<'_> {
     /// Every path still visits arguments and conversion recovery/default operands: accepting
     /// an intrinsic family must not hide an unsupported constant or projection nested in it.
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
-        // This conversion remains an explicit refusal even for a small runtime payload;
-        // accepting based on constant values would make target support depend on folding.
+        // The upper half of `u64` does not fit the `i64` carrier, so a pattern read as `u64` is
+        // admitted only where every value derived from it stays exact; anywhere else the
+        // conversion is an explicit refusal even for a small runtime payload (accepting based on
+        // constant values would make target support depend on folding).
         if let MirIntrinsic::Convert(conversion) = &call.intrinsic
             && conversion.store.is_none()
-            && matches!(
+            && ((matches!(
                 self.types
                     .get(self.resolve_alias(conversion.source_ty.semantic_id())),
                 Type::Bits(radix_types::BitsWidth::B64)
-            )
-            && matches!(
+            ) && matches!(
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
                 Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
-            )
+            )) || (conversion.recovery.is_none()
+                && crate::lower::bytes_u64_read(
+                    self.types,
+                    conversion.source_ty.semantic_id(),
+                    conversion.target_ty.semantic_id(),
+                )))
         {
-            self.record(Gap::Subset("b64 to u64 conversion".to_owned()));
+            if !self.bit_pattern_ok {
+                self.record(Gap::Subset("b64 to u64 conversion".to_owned()));
+            }
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1130,7 +1198,15 @@ impl MirVisitor for ClifCapability<'_> {
         // A provider call is a host delegation this target has no implementation route for;
         // the decline names the exact provider identity when the owning interner is supplied,
         // so a remaining refusal is identifiable without the MIR dump.
-        if let MirIntrinsic::Provider(provider) = &call.intrinsic {
+        // The `processus::argv` kernel provider is the exception on a device route: the bridge
+        // serves it from the captured program arguments, as the interpreter does.
+        let device_argv = self.device.is_some()
+            && matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
+                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                    && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
+        if let MirIntrinsic::Provider(provider) = &call.intrinsic
+            && !device_argv
+        {
             let shape = match self.interner {
                 Some(interner) => {
                     format!("provider call {}", provider_route(provider, interner))
@@ -1141,38 +1217,42 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        if device_argv {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         if matches!(call.intrinsic, MirIntrinsic::Diagnostic(_)) && call.args.len() == 1 {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // Bridge-backed device operations: the tensor collection trio, checked shape
-        // obligations. A route is required, and the shape-check descriptor encoding has
+        // Bridge-backed device operations: the tensor collection trio, a byte image decoded
+        // to a tensor, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
         // reduction declarations are not host operations here: a whole-call wrapper is
         // itself a dispatch target (its body skipped above), and anything else keeps
         // the family refusal.
         if self.device.is_some() {
-            // The `processus::argv` kernel provider is the interpreter's one served
-            // provider route; the bridge serves it identically from captured arguments.
-            let argv = matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
-                    && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
             let admitted = matches!(
                 &call.intrinsic,
                 MirIntrinsic::Collection(
                     MirCollectionOp::TensorCreate
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
+                        | MirCollectionOp::TensorShape
                 )
-            ) || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
+            ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::bytes_tensor_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
                 if crate::abi::encode_shape_check(check).is_some())
-                // Size-generic tensor allocation lowers its inferred extent as this one
-                // argument-axis witness. Other shape-size expressions still decline below.
-                || matches!(
-                    &call.intrinsic,
-                    MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { .. })
-                );
-            if admitted || argv {
+                || matches!(&call.intrinsic, MirIntrinsic::TensorShapeSize(expression)
+                    if crate::abi::encode_shape_size(expression).is_some());
+            if admitted {
                 radix_mir::visit::walk_runtime_call(self, call);
                 return;
             }

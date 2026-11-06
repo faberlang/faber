@@ -1915,6 +1915,22 @@ help = "fix the AST construct for lowering"
 message = "a `@ conversion` function must take exactly one parameter and declare exactly one return type"
 help = "write `functio name(Source) → Destination` for the conversion pair"
 
+[diagnostics.SEM008.issues.conversio_generic_row]
+message = "a `@ conversion` function cannot have generic parameters"
+help = "declare the conversion with concrete source and destination types"
+
+[diagnostics.SEM008.issues.conversio_impure_body]
+message = "a `@ conversion` function body must be pure"
+help = "remove mutation or other impure operations from the conversion body"
+
+[diagnostics.SEM008.issues.conversio_self_pair]
+message = "a conversion must have different source and destination types"
+help = "choose a destination type different from the source type"
+
+[diagnostics.SEM008.issues.conversio_both_ends_foreign]
+message = "a conversion must have its source or destination type declared in this package"
+help = "declare the conversion in the package that owns one of the two types"
+
 [diagnostics.SEM008.issues.copia_arity]
 message = "set requires one type parameter"
 help = "use `{copia}<T>` with one element type"
@@ -5393,7 +5409,7 @@ help = "remove the function or mark it as used"
 
 [diagnostics.WARN003.issues.unused_function]
 message = "unused function"
-help = "remove the function, or mark it `@ {publica}` if it belongs in the module's public API"
+help = "remove the function, or mark it `@ {publica}` if it belongs in the module's public API; a conversion counts as used when a `↦` reaches it"
 
 [diagnostics.WARN004]
 message = "unreachable code"

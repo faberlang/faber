@@ -4505,24 +4505,6 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Assert, args, return_ty, expr.span))
     }
 
-    /// Emit a template-format intrinsic after evaluating arguments in order.
-    ///
-    /// `template` must belong to the context interner and have been checked against the argument
-    /// list. Empty arguments are allowed; child/type failures return `None`.
-    pub(super) fn lower_scriptum(
-        &mut self,
-        template: Symbol,
-        args: &[HirExpression],
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        let mut lowered_args = Vec::with_capacity(args.len());
-        for arg in args {
-            lowered_args.push(self.lower_expr_value(arg)?);
-        }
-        let ty = self.expr_ty(expr)?;
-        Some(self.runtime_call_value(MirIntrinsic::FormatString { template }, lowered_args, ty, expr.span))
-    }
-
     /// Emit one value-format intrinsic with an analyzed, interned format specification.
     ///
     /// The caller supplies a spec already checked against the value type; runtime consumers
@@ -6997,6 +6979,10 @@ mod alias_chain_defaults_test;
 #[cfg(test)]
 #[path = "omitted_optional_test.rs"]
 mod omitted_optional_test;
+
+#[cfg(test)]
+#[path = "scriptum_optional_test.rs"]
+mod scriptum_optional_test;
 
 #[cfg(test)]
 #[path = "lane_coordinate_test.rs"]

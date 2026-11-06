@@ -28,7 +28,7 @@
 //! `abi.rs` defines the imported signatures; `runtime/clif` implements parsing, encoding, boxing,
 //! formatting, and traps. `jit.rs` packages the generated definitions into an object or JIT image.
 
-use radix_mir::MirTypeCheckOp;
+use radix_mir::{MirPlace, MirTypeCheckOp};
 
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData,
@@ -241,6 +241,7 @@ pub(crate) fn numeric_conversion(
             Num::Dyn,
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
+        | (Num::Text, Num::Inf)
         | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
         (Num::Float(_) | Num::Text | Num::Dec | Num::Inf, Num::Int(to)) => {
             to.policy == IntPolicy::Trap && carrier_exact(to)
@@ -378,6 +379,34 @@ fn bits_unsigned_pair(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
     pair(a, b) || pair(b, a)
 }
 
+/// A bounded array of trapping integers read as raw bits, such as the literal `[8] ↦ list<b8>`.
+///
+/// The runner copies a bounded array's cells without converting them, so the elements stay
+/// integers (they display as `8`, not `0x08`) and a later `↦ textus` reads their values. The plan
+/// is therefore a plain copy. An unbounded array source converts element by element in the
+/// runner, which has no native route yet.
+fn bounded_ints_as_bits(table: &TypeTable, source: TypeId, from: TypeId, to: TypeId) -> bool {
+    matches!(resolve(table, source), Type::BoundedArray { .. })
+        && matches!(resolve(table, to), Type::Bits(_))
+        && int_kind(table, from).is_some_and(|kind| kind.policy == IntPolicy::Trap)
+}
+
+/// A trapping integer element that keeps its value in a trapping integer cell whose interval holds
+/// the source's, such as a `u8` list read as `int`s. Both cells use the same tag and carrier, so
+/// the elements need no per-element conversion. A `u64` cell is excluded on either side: its upper
+/// half does not fit the signed carrier, so a copy could not promise the whole domain.
+fn int_cells_widen(table: &TypeTable, from: TypeId, to: TypeId) -> bool {
+    let (Some(from), Some(to)) = (int_kind(table, from), int_kind(table, to)) else {
+        return false;
+    };
+    from.policy == IntPolicy::Trap
+        && to.policy == IntPolicy::Trap
+        && carrier_exact(from)
+        && carrier_exact(to)
+        && to.low <= from.low
+        && from.high <= to.high
+}
+
 /// The scalar a byte list reads as: 2, 4 and 8 byte integers (a 64-bit
 /// unsigned is unrepresentable) and 4 and 8 byte floats.
 fn read_scalar(target: &Type) -> Option<Seq> {
@@ -422,6 +451,67 @@ fn read_scalar(target: &Type) -> Option<Seq> {
         },
         _ => return None,
     })
+}
+
+/// A byte image read as a dense tensor: the element's bridge kind code and whether the element is
+/// wider than a byte and therefore needs a byte-order hint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BytesTensor {
+    /// Dense backing kind code, from [`abi::device`].
+    kind: i64,
+    /// More than one byte per element: the conversion must name `Le` or `Be`.
+    wide: bool,
+}
+
+/// Plan `list<b8> ↦ tensor<E, dims>`: the bytes of the list are the tensor's row-major elements.
+///
+/// Only a dense element with a bridge carrier takes this route (`f32`, `f64`, `i32`, `i64`, `u8`,
+/// `u32`, `u64`); the small boxed integers, booleans and records stay declined by name. The source
+/// is any byte list: unbounded, bounded, or the opaque byte type.
+pub(crate) fn bytes_tensor_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<BytesTensor> {
+    let element = list_element(table, source)?;
+    if !matches!(resolve(table, element), Type::Bits(BitsWidth::B8)) {
+        return None;
+    }
+    let Type::Tensor(element, _) = resolve(table, target) else {
+        return None;
+    };
+    let kind = super::dense_kind_code(table, *element)?;
+    (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor {
+        kind,
+        wide: kind != abi::device::DENSE_KIND_U8,
+    })
+}
+
+/// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans
+/// the full unsigned interval, so like a raw-pattern read it needs an exact (`I128`) destination.
+pub(crate) fn bytes_u64_read(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    matches!(
+        resolve(table, target),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+    ) && list_element(table, source)
+        .is_some_and(|element| matches!(resolve(table, element), Type::Bits(BitsWidth::B8)))
+}
+
+/// The target interval when `source ↦ target` converts an exact `u64` to a trapping integer: the
+/// one consumer of an exact unsigned value that checks its range at run time instead of narrowing
+/// it with a trap.
+pub(crate) fn u64_to_trapping_int(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<IntKind> {
+    match numeric_conversion(table, source, target) {
+        Some(Plan {
+            source: Num::Int(from),
+            target: Num::Int(to),
+        }) if from.width == NumericWidth::U64 && to.policy == IntPolicy::Trap => Some(to),
+        _ => None,
+    }
 }
 
 /// An integer or raw-bits element: its width in bits and kind (0 raw bits, 1
@@ -594,6 +684,8 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
             _ => return None,
         };
         Some(Seq::Retag { tag, capacity })
+    } else if bounded_ints_as_bits(table, source, from, *to) || int_cells_widen(table, from, *to) {
+        rep_ok(*to).then_some(Seq::Copy { capacity })
     } else {
         None
     }
@@ -841,6 +933,175 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Decode a byte list into a bridge tensor, routing a wrong byte count as conversion failure.
+    ///
+    /// The target's literal dimensions win over the evaluated shape operand, exactly as in the
+    /// interpreter; a dimension that is not literal needs the operand. Wide elements need a
+    /// byte-order hint. The bridge returns a zero handle for a length mismatch, which follows the
+    /// conversion's recovery or error route; a malformed shape ends the run there.
+    ///
+    /// # Errors
+    ///
+    /// A missing hint or shape operand, a non-list operand, or a runtime result mismatch declines.
+    pub(super) fn bytes_to_tensor_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        plan: BytesTensor,
+        argument: &MirOperand,
+        shape: Option<&MirOperand>,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let (bytes, rep) = self.scalar(argument)?;
+        if rep != Rep::List {
+            return Err(Decline::new("tensor from bytes source"));
+        }
+        let big = if plan.wide {
+            self.byte_order_flag(conversion, "tensor from bytes without a byte order")?
+        } else {
+            0
+        };
+        let extents = match radix_mir::lista_tensor_conversio::literal_tensor_dims(
+            conversion.target_ty.semantic_id(),
+            self.state.input.types,
+        ) {
+            Some(dims) => {
+                let list = self
+                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .ok_or_else(|| Decline::new("shape list result"))?;
+                for dim in dims {
+                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+                    let bits = self.builder.ins().iconst(types::I64, dim);
+                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+                }
+                list
+            }
+            None => {
+                let operand = shape.ok_or_else(|| Decline::new("tensor from bytes shape"))?;
+                let (list, rep) = self.scalar(operand)?;
+                if rep != Rep::List {
+                    return Err(Decline::new("tensor from bytes shape operand"));
+                }
+                list
+            }
+        };
+        let kind = self.builder.ins().iconst(types::I64, plan.kind);
+        let flags = self.builder.ins().iconst(types::I32, big);
+        let handle = self
+            .call_runtime(
+                &abi::device::TENSOR_FROM_BYTES,
+                &[bytes, extents, kind, flags],
+            )?
+            .ok_or_else(|| Decline::new("tensor from bytes result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+        let converted = self.finish_conversion(
+            handle,
+            Some((
+                failed,
+                Failure::Static(trap_text::BYTES_TENSOR_LENGTH_MISMATCH),
+            )),
+            recovery,
+            Rep::Tensor,
+            region,
+        )?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tensor {
+            return Err(Decline::new("result representation mismatch"));
+        }
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
+    /// Read a byte list as a `u64` into an exact (`I128`) destination, failing on a wrong length.
+    ///
+    /// The value can exceed `i64::MAX`, which no `I64` slot carries, so only a plan-checked exact
+    /// flow may own the destination (the same rule as `b64 ↦ u64`). The conversion's own recovery is
+    /// not supported on this path: the idiom recovers on the integer that follows.
+    ///
+    /// # Errors
+    ///
+    /// A destination outside the plan, a recovery, a missing byte order or a non-list source
+    /// declines.
+    pub(super) fn bytes_to_u64_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
+            return Err(Decline::new("byte list read as u64"));
+        }
+        if conversion.recovery.is_some() {
+            return Err(Decline::new("byte list read as u64 with recovery"));
+        }
+        let (list, rep) = self.scalar(argument)?;
+        if rep != Rep::List {
+            return Err(Decline::new("byte list read as u64"));
+        }
+        let (bits, failure, _) = self.sequence_read_scalar(conversion, list, 8, false, false)?;
+        let bits = self.finish_conversion(bits, failure, None, Rep::Int, None)?;
+        let exact = self.builder.ins().uextend(types::I128, bits);
+        let (variable, _) = self.place_slot(destination)?;
+        self.builder.def_var(variable, exact);
+        Ok(())
+    }
+
+    /// Convert an exact `u64` to a trapping integer, failing when it leaves the target interval.
+    ///
+    /// The operand is `I128` and holds the full unsigned value, so the range check is exact:
+    /// 2^63 and above fail for every target, instead of the run trapping when the operand narrows.
+    /// A failure follows the conversion's recovery or error route.
+    ///
+    /// # Errors
+    ///
+    /// A missing recovery value or an unsupported coercion declines.
+    pub(super) fn wide_u64_to_int_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        to: IntKind,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let low = self.builder.ins().ireduce(types::I64, value);
+        let back = self.builder.ins().sextend(types::I128, low);
+        let mut failed = self.builder.ins().icmp(IntCC::NotEqual, back, value);
+        if to.low != i64::MIN {
+            let bound = self.builder.ins().iconst(types::I64, to.low);
+            let below = self.builder.ins().icmp(IntCC::SignedLessThan, low, bound);
+            failed = self.builder.ins().bor(failed, below);
+        }
+        if to.high != i64::MAX {
+            let bound = self.builder.ins().iconst(types::I64, to.high);
+            let above = self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedGreaterThan, low, bound);
+            failed = self.builder.ins().bor(failed, above);
+        }
+        let converted = self.finish_conversion(
+            low,
+            Some((
+                failed,
+                Failure::Static("numerus to numerus conversion out of range"),
+            )),
+            recovery,
+            Rep::Int,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Unbox an open-data handle into a map variable, routing a tag mismatch as conversion failure.
     ///
     /// The caller must establish an open-data source and map destination. The payload tag is
@@ -881,6 +1142,80 @@ impl FunctionLower<'_, '_> {
             Some((failed, Failure::Static("valor to map conversion failed"))),
             recovery,
             Rep::Map,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
+    /// Copy the list an open-data box holds into a list variable, routing any other payload (or an
+    /// absent box) as a conversion failure.
+    ///
+    /// The caller establishes a `valor` source and a `lista<valor>` destination: the document's
+    /// elements are already open-data boxes, so none is converted. The runtime returns a fresh list
+    /// sharing those element cells, or null for a mismatch, which follows the conversion's
+    /// recovery or error route.
+    ///
+    /// # Errors
+    ///
+    /// Import/result and unsupported error-channel failures return `Decline` during emission.
+    pub(super) fn open_list_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let list = self
+            .call_runtime(&abi::DYN_LIST, &[value])?
+            .ok_or_else(|| Decline::new("open list result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
+        let converted = self.finish_conversion(
+            list,
+            Some((failed, Failure::Static("valor to lista conversion failed"))),
+            recovery,
+            Rep::List,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
+    /// Read an open-data box as a json document: the same box, once the runtime has checked it
+    /// is an object root holding only finite numbers, otherwise a conversion failure.
+    ///
+    /// The caller establishes a `valor` source and a `json` destination. Both are the one boxed
+    /// representation, so a document passes through unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Import/result and unsupported error-channel failures return `Decline` during emission.
+    pub(super) fn open_json_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let valid = self
+            .call_runtime(&abi::DYN_JSON, &[value])?
+            .ok_or_else(|| Decline::new("open json result"))?;
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, valid, zero);
+        let converted = self.finish_conversion(
+            value,
+            Some((failed, Failure::Static("valor to json conversion failed"))),
+            recovery,
+            Rep::Opt,
             region,
         )?;
         self.builder.def_var(variable, converted);
@@ -1158,6 +1493,7 @@ impl FunctionLower<'_, '_> {
             (Num::Ins(_), Num::Dyn) => self.convert_ins_dyn(value)?,
             (Num::Dyn, Num::Ins(code)) => self.convert_dyn_ins(value, code)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
+            (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
             (Num::Inf, Num::Dyn) => self.convert_inf_dyn(value)?,
             (Num::Dyn, Num::Inf) => self.convert_dyn_inf(value)?,
@@ -1919,15 +2255,9 @@ impl FunctionLower<'_, '_> {
             .unwrap_or(default)
     }
 
-    /// `textus ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
-    /// otherwise), range-checked against the target.
-    fn text_to_int(
-        &mut self,
-        conversion: &MirConversion,
-        to: IntKind,
-        value: Value,
-    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        let radix = conversion
+    /// The digit base a conversion's `hex`/`bin`/`oct` hint names; decimal otherwise.
+    fn radix_hint(&self, conversion: &MirConversion) -> i64 {
+        conversion
             .params
             .iter()
             .find_map(|param| match self.state.input.interner.resolve(*param) {
@@ -1936,7 +2266,36 @@ impl FunctionLower<'_, '_> {
                 "oct" | "Oct" => Some(8),
                 _ => None,
             })
-            .unwrap_or(10);
+            .unwrap_or(10)
+    }
+
+    /// `textus ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
+    /// parse status for malformed text; the unbounded target has no range to check.
+    fn text_to_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let radix = self.radix_hint(conversion);
+        let radix = self.builder.ins().iconst(types::I32, radix);
+        let parsed = self
+            .call_runtime(&abi::INF_PARSE, &[value, radix])?
+            .ok_or_else(|| Decline::new("inf parse result"))?;
+        let status = self.parse_status()?;
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+        Ok((parsed, Some((failed, Failure::Code(status)))))
+    }
+
+    /// `textus ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
+    /// otherwise), range-checked against the target.
+    fn text_to_int(
+        &mut self,
+        conversion: &MirConversion,
+        to: IntKind,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let radix = self.radix_hint(conversion);
         let radix = self.builder.ins().iconst(types::I32, radix);
         let low = self.builder.ins().iconst(types::I64, to.low);
         let high = self.builder.ins().iconst(types::I64, to.high);
@@ -1977,6 +2336,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(message);
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&results);
             }
             None => {
