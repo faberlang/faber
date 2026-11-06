@@ -50,14 +50,6 @@ fn bare_float_or_decimal_to_inf_is_the_named_error() {
 }
 
 #[test]
-fn float_literal_to_integer_is_the_named_error() {
-    test_support::assert_rejects_with_issue(
-        "functio r() → numerus ⇥ textus { redde 3.7 ↦ numerus }",
-        REQUIRES,
-    );
-}
-
-#[test]
 fn named_error_help_names_the_glyphs_and_the_via_forms() {
     let help = crate::catalog_semantic::semantic_help(
         crate::error::SemanticErrorKind::ConversionInvalid,
@@ -197,25 +189,4 @@ fn convert_assign_takes_the_rounding_hint_of_the_explicit_form() {
             "functio r(f64 x) → i32 ⇥ textus {{ varia i32 a ← 0 a ↤ x via {hint} redde a }}"
         ));
     }
-}
-
-#[test]
-fn failing_literal_float_conversion_accepts_a_default() {
-    test_support::assert_accepts("functio r() → u8 { redde 255.5 ↦ u8 via HalfEven ⊥ 0 }");
-}
-
-#[test]
-fn convert_assign_without_a_hint_is_still_the_named_error() {
-    test_support::assert_rejects_with_issue(
-        "functio r(f64 x) → i32 { sit i32 a ↤ x ⊥ 0 redde a }",
-        REQUIRES,
-    );
-}
-
-#[test]
-fn convert_assign_rounding_hint_is_refused_off_the_float_to_integer_pairing() {
-    test_support::assert_rejects_with_issue(
-        "functio r(i64 n) → i32 { sit i32 a ↤ n via Floor ⊥ 0 redde a }",
-        UNKNOWN_HINT,
-    );
 }

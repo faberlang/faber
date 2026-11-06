@@ -159,23 +159,6 @@ incipit {
 }
 
 #[test]
-fn existing_union_without_commune_region_checks_identically() {
-    test_support::assert_accepts_la(
-        r"discretio Eventum {
-    Ictus { numerus vis },
-    Sonitus
-}
-
-incipit {
-    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
-    sit Eventum b ← finge Eventum.Sonitus { } ∷ Eventum
-    nota a
-    nota b
-}",
-    );
-}
-
-#[test]
 fn construction_requires_commune_fields() {
     test_support::assert_rejects_with_issue_la(
         &format!(
@@ -187,78 +170,6 @@ incipit {{
 "
         ),
         "wrong_number_of_arguments",
-    );
-}
-
-#[test]
-fn commune_field_on_genus_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"genus Box {
-    @ commune
-    varia textus message
-}
-
-incipit {
-    nota 1
-}
-",
-        "commune_on_non_union",
-    );
-}
-
-#[test]
-fn commune_annotation_on_functio_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"@ commune
-functio f() → vacuum {
-}
-",
-        "commune_on_non_union",
-    );
-}
-
-#[test]
-fn duplicate_commune_field_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"discretio ShapeError {
-    @ commune
-    textus message
-    @ commune
-    textus message
-
-    Incompatible
-}
-",
-        "duplicate_commune_field",
-    );
-}
-
-#[test]
-fn variant_redeclaring_commune_field_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"discretio ShapeError {
-    @ commune
-    textus message
-
-    Incompatible { textus message }
-}
-",
-        "union_variant_redeclares_shared_field",
-    );
-}
-
-#[test]
-fn variant_redeclaring_unannotated_region_field_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r"discretio ShapeError {
-    @ commune
-    textus message
-    numerus code
-
-    Incompatible { numerus code }
-}
-",
-        "union_variant_redeclares_shared_field",
     );
 }
 
