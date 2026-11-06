@@ -214,6 +214,8 @@ struct SuiteTarget {
     /// `embedded_only` will supply it. Rust lanes require a directory with `Cargo.toml`.
     /// Configured paths are resolved relative to the suite, checked, and canonicalized at load.
     runtime: Option<PathBuf>,
+    /// Named executable providing the target runtime, checked on PATH before cases run.
+    runtime_tool: Option<String>,
     /// Execution shape the `external` lane takes: `external` (the default),
     /// `build`, `emit`, `roundtrip`, `mir` or `none`. The `gpu` lane instead
     /// requires `mode = "gpu"`. The lane validates the rest of the recipe
@@ -1248,6 +1250,10 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         // Interpreter requirements belong to target recipes, including when a suite supplies an
         // execution override for a standard target.
         recipe.interpreter_requirement = package::target_recipe::interpreter_requirement(target);
+        if let Some(runtime_tool) = recipe.runtime_tool.as_deref() {
+            standard_targets::require_runtime_tool(runtime_tool)
+                .map_err(|message| SuiteError::with_status(exit_status::UNAVAILABLE, message))?;
+        }
         // The gpu lane is not recipe-driven in the external sense; its mode
         // exists to pin that the suite really means the GPU executor.
         if target == "gpu" && recipe.mode.as_deref() != Some("gpu") {
