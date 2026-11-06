@@ -107,8 +107,8 @@ def execute(faber, target, variant, d, tmp, timeout):
         rc, so, se = sh([faber, "build", "-t", target, "-o", out, d], tmp, timeout)
         if rc != 0:
             return ("build", "", first_error(se))
-        exe = os.path.join(d, "target", "debug", NAME) if target == "rust" else os.path.join(out, os.path.basename(d))
-        if not os.path.exists(exe):
+        exe = so.strip() if target == "rust" else os.path.join(out, os.path.basename(d))
+        if not exe or not os.path.exists(exe):
             return ("build", "", "build reported success but %s is missing" % exe)
         rc, so, se = sh([exe], tmp, timeout)
         return ("ok", so, "") if rc == 0 else ("run", so, first_error(se))
