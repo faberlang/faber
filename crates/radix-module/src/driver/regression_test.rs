@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn faber_emit_preserves_nondum_interface_method_annotation() {
+fn faber_emit_preserves_unstable_interface_method_annotation() {
     let source = r#"
 implendum Drawable {
   @ nondum
@@ -50,7 +50,7 @@ incipit {}"#;
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn template_verte_annotation_roundtrips_through_faber_codegen() {
+fn template_rename_annotation_roundtrips_through_faber_codegen() {
     let source = r#"@ verte "auto"
 incipit {
   sit _ x ← 42
@@ -115,7 +115,7 @@ fn tensor_type_roundtrips_in_long_form_through_faber_codegen() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn fac_do_while_roundtrips_through_faber_codegen() {
+fn do_do_while_roundtrips_through_faber_codegen() {
     let source = r"incipit {
   varia _ counter ← 0
   fac {
@@ -130,7 +130,7 @@ fn fac_do_while_roundtrips_through_faber_codegen() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn discerne_alias_and_multi_subject_roundtrip_through_faber_codegen() {
+fn match_alias_and_multi_subject_roundtrip_through_faber_codegen() {
     let source = r#"discretio Res {
   Click { numerus x numerus y },
   Quit
@@ -153,7 +153,7 @@ functio compare(Res left, Res right) → vacuum {
 }
 
 #[test]
-fn statement_level_ad_does_not_roundtrip_through_faber_codegen() {
+fn statement_level_call_does_not_roundtrip_through_faber_codegen() {
     let source = r#"incipit {
   ad "fasciculus:lege" ("hello.txt") → textus content ⇥ textus {
     nota content
@@ -177,7 +177,7 @@ fn statement_level_ad_does_not_roundtrip_through_faber_codegen() {
 }
 
 #[test]
-fn rejects_old_verte_aliases_as_postfix_operators() {
+fn rejects_old_rename_aliases_as_postfix_operators() {
     let session = test_session_la(Target::HirRust);
     for alias in &["qua", "innatum", "novum"] {
         let source = format!("incipit {{ nota 42 {alias} textus }}");
@@ -220,7 +220,7 @@ fn faber_output_prefers_compact_closure_syntax() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compact_fac_closure_body_typechecks_with_redde() {
+fn compact_do_closure_body_typechecks_with_return() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ predicate ← numerus n → bivalens ∴ fac {
@@ -234,7 +234,7 @@ fn compact_fac_closure_body_typechecks_with_redde() {
 }
 
 #[test]
-fn compact_fac_closure_rejects_redde_without_explicit_return_type() {
+fn compact_do_closure_rejects_return_without_explicit_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ predicate ← numerus n ∴ fac {
@@ -254,7 +254,7 @@ fn compact_fac_closure_rejects_redde_without_explicit_return_type() {
 }
 
 #[test]
-fn contextual_compact_fac_closure_rejects_redde_without_local_return_type() {
+fn contextual_compact_do_closure_rejects_return_without_local_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit (numerus) → bivalens predicate ← numerus n ∴ fac {
@@ -280,7 +280,7 @@ fn contextual_compact_fac_closure_rejects_redde_without_local_return_type() {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn compact_fac_closure_accepts_iace_with_explicit_error_channel() {
+fn compact_do_closure_accepts_throw_with_explicit_error_channel() {
     let session = test_session_la(Target::HirTypeScript);
     let source = r#"incipit {
   sit _ failer ← numerus n ⇥ textus ∴ fac {
@@ -298,7 +298,7 @@ fn compact_fac_closure_accepts_iace_with_explicit_error_channel() {
 }
 
 #[test]
-fn compact_fac_closure_rejects_iace_without_local_error_channel() {
+fn compact_do_closure_rejects_throw_without_local_error_channel() {
     let session = test_session_la(Target::HirTypeScript);
     let source = r#"functio outer() ⇥ textus {
   sit _ failer ← numerus n ∴ fac {
@@ -323,7 +323,7 @@ fn compact_fac_closure_rejects_iace_without_local_error_channel() {
 }
 
 #[test]
-fn compact_fac_closure_accepts_local_cape_without_error_channel() {
+fn compact_do_closure_accepts_local_catch_without_error_channel() {
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
     let source = r#"incipit {
   sit _ handled ← numerus n ∴ fac {
@@ -339,7 +339,7 @@ fn compact_fac_closure_accepts_local_cape_without_error_channel() {
 }
 
 #[test]
-fn compact_fac_closure_cape_body_typechecks_with_redde() {
+fn compact_do_closure_catch_body_typechecks_with_return() {
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
     let source = r#"functio parseFlag(textus value) → bivalens ⇥ textus {
   si value ≡ "bad" ergo iace "bad"
@@ -360,7 +360,7 @@ incipit {
 }
 
 #[test]
-fn legacy_block_closure_rejects_redde_without_explicit_return_type() {
+fn legacy_block_closure_rejects_return_without_explicit_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ predicate ← clausura numerus n {
@@ -386,7 +386,7 @@ fn legacy_block_closure_rejects_redde_without_explicit_return_type() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn legacy_block_closure_body_typechecks_with_redde() {
+fn legacy_block_closure_body_typechecks_with_return() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ predicate ← clausura numerus n → bivalens {
@@ -444,7 +444,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn itera_de_array_index_no_longer_leaves_infer_types() {
+fn reference_iteration_array_index_no_longer_leaves_infer_types() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ xs ← [10, 20, 30]
@@ -463,7 +463,7 @@ fn itera_de_array_index_no_longer_leaves_infer_types() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn itera_ab_range_no_longer_leaves_infer_types() {
+fn for_range_range_no_longer_leaves_infer_types() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   itera ab 0‥5 sit i {
@@ -481,7 +481,7 @@ fn itera_ab_range_no_longer_leaves_infer_types() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn itera_ab_inclusive_range_glyph_compiles() {
+fn for_range_inclusive_range_glyph_compiles() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   itera ab 0…5 sit i {
@@ -562,7 +562,7 @@ fn compile_supports_extended_unary_operators() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_lowers_top_level_proba_to_rust_test_function() {
+fn compile_lowers_top_level_test_to_rust_test_function() {
     let session = test_session_la(Target::HirRust);
     let source = r#"proba "one plus one equals two" {
   adfirma 1 + 1 ≡ 2
@@ -582,7 +582,7 @@ incipit {}"#;
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_lowers_proba_omit_and_futurum_as_ignored_tests() {
+fn compile_lowers_test_omit_and_todo_as_ignored_tests() {
     let session = test_session_la(Target::HirRust);
     let source = r#"proba "case one" omitte "blocked" {
   adfirma falsum
@@ -613,7 +613,7 @@ incipit {}"#;
 }
 
 #[test]
-fn compile_lowers_probandum_nested_cases_without_lowering_errors() {
+fn compile_lowers_describe_nested_cases_without_lowering_errors() {
     let session = test_session_la(Target::HirRust);
     let source = r#"probandum "suite" {
   praepara omnia {
@@ -641,7 +641,7 @@ fn compile_lowers_probandum_nested_cases_without_lowering_errors() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_probandum_hooks_scope_local_to_suite_and_omnia_to_nested() {
+fn compile_describe_hooks_scope_local_to_suite_and_all_to_nested() {
     let session = test_session_la(Target::HirRust);
     let source = r#"probandum "outer" {
   praepara omnia {
@@ -694,7 +694,7 @@ fn compile_probandum_hooks_scope_local_to_suite_and_omnia_to_nested() {
 // ── struct / constructors / destructuring ──
 
 #[test]
-fn ex_destructured_object_fields_can_be_used_in_arithmetic() {
+fn from_destructured_object_fields_can_be_used_in_arithmetic() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ point ← Point { x = 4, y = 6 }
@@ -918,7 +918,7 @@ fn empty_array_and_spread_literals_no_longer_report_annotation_or_type_errors() 
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn typed_vacua_inhabits_declared_empty_collections() {
+fn typed_empty_inhabits_declared_empty_collections() {
     let session = test_session_la(Target::HirRust);
     let source = r"functio empty_numbers() → lista<numerus> {
   sit lista<numerus> xs ← vacua
@@ -939,7 +939,7 @@ functio empty_counts() → tabula<textus, numerus> {
 }
 
 #[test]
-fn context_free_vacua_requires_declared_type() {
+fn context_free_empty_requires_declared_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"functio empty() → vacuum {
   sit _ xs ← vacua
@@ -1040,7 +1040,7 @@ incipit {
 
 #[ignore = "slow: spawns cargo build of generated Rust binary; run with --ignored"]
 #[test]
-fn rust_output_translates_stdlib_lista_methods() {
+fn rust_output_translates_stdlib_list_methods() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   varia _ xs ← [1, 2]
@@ -1115,7 +1115,7 @@ fn rust_output_emits_coalesce_unwrap() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_wraps_sponte_fields_in_verte_struct_literals() {
+fn rust_output_wraps_optional_fields_in_rename_struct_literals() {
     let session = test_session_la(Target::HirRust);
     let source = r#"genus User {
   varia textus name
@@ -1146,7 +1146,7 @@ incipit {
 
 #[ignore = "slow: spawns cargo build of generated Rust binary; run with --ignored"]
 #[test]
-fn rust_output_applies_nullable_field_defaults_in_verte_struct_literals() {
+fn rust_output_applies_nullable_field_defaults_in_rename_struct_literals() {
     let session = test_session_la(Target::HirRust);
     let source = r#"genus User {
   varia textus name
@@ -1184,7 +1184,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ignotum_callee_no_longer_reports_not_callable() {
+fn unknown_callee_no_longer_reports_not_callable() {
     let session = test_session_la(Target::HirRust);
     let source = r"functio invoke(ignotum callee) → ignotum {
   redde callee(1)
@@ -1205,7 +1205,7 @@ incipit {
 }
 
 #[test]
-fn elige_accepts_enum_variant_case_values() {
+fn switch_accepts_enum_variant_case_values() {
     let session = test_session_la(Target::HirRust);
     let source = r#"ordo Color { rubrum, viridis, caeruleum }
 
@@ -1227,7 +1227,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ordo_exemplum_no_longer_reports_elige_literal_error() {
+fn enum_example_no_longer_reports_switch_literal_error() {
     let session = test_session_la(Target::HirRust);
     // Uses relative path from crate root
     let source_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/ordo/ordo.fab");
@@ -1317,7 +1317,7 @@ functio nullable_direct() → textus ∪ nihil {
 }
 
 #[test]
-fn plain_union_does_not_accept_nihil_without_nullable_member() {
+fn plain_union_does_not_accept_none_without_nullable_member() {
     let session = test_session_la(Target::HirRust);
     let source = r"functio badplain() → textus ∪ numerus {
   redde nulla
@@ -1334,7 +1334,7 @@ fn plain_union_does_not_accept_nihil_without_nullable_member() {
 }
 
 #[test]
-fn degenerate_nihil_only_union_is_rejected() {
+fn degenerate_none_only_union_is_rejected() {
     let session = test_session_la(Target::HirRust);
     let source = r"functio bad() → nihil ∪ nihil {
   redde nulla
@@ -1447,7 +1447,7 @@ fn array_method_closure_argument_no_longer_reports_argument_type_mismatch() {
 
 #[ignore = "PARSE001: syntax errors in genus definition prevent compilation; feature incomplete, placeholder until ego field assignment is implemented"]
 #[test]
-fn ego_field_assignment_no_longer_reports_assignment_type_mismatch() {
+fn self_field_assignment_no_longer_reports_assignment_type_mismatch() {
     let session = test_session_la(Target::HirRust);
     let source = r"genus Circulus {
   varia numerus diameter = 1
@@ -1472,7 +1472,7 @@ incipit {
 
 #[ignore = "PARSE001: json_quoted_key in object literal; feature incomplete, placeholder until objectum return type is implemented"]
 #[test]
-fn objectum_return_type_no_longer_reports_unknown_type() {
+fn object_return_type_no_longer_reports_unknown_type() {
     let session = test_session_la(Target::HirRust);
     let source = r#"functio getResponse() → objectum {
   redde { body = "ok" }
@@ -1496,7 +1496,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn quidlibet_container_annotation_no_longer_reports_unknown_type() {
+fn any_container_annotation_no_longer_reports_unknown_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit lista<quidlibet> docs ← [] ∷ lista<quidlibet>
@@ -1515,7 +1515,7 @@ fn quidlibet_container_annotation_no_longer_reports_unknown_type() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn conversio_type_params_no_longer_report_unknown_type() {
+fn conversion_type_params_no_longer_report_unknown_type() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ n ← "ff" ↦ i32 via Hex
@@ -1534,7 +1534,7 @@ fn conversio_type_params_no_longer_report_unknown_type() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn verte_vel_no_longer_reports_invalid_cast() {
+fn rename_coalesce_no_longer_reports_invalid_cast() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ data ← 42
@@ -1559,7 +1559,7 @@ fn verte_vel_no_longer_reports_invalid_cast() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_converts_textus_literals_to_owned_strings() {
+fn rust_output_converts_text_literals_to_owned_strings() {
     let session = test_session_la(Target::HirRust);
     let source = r#"functio pick(bivalens flag) → textus {
   si flag {
@@ -1633,7 +1633,7 @@ fn rust_output_uses_or_for_option_coalesce() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_uses_debug_format_for_collection_scribe() {
+fn rust_output_uses_debug_format_for_collection_write() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit lista<textus> names ← ["a", "b"]
@@ -1648,7 +1648,7 @@ fn rust_output_uses_debug_format_for_collection_scribe() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_uses_scalar_display_helpers_for_scribe() {
+fn rust_output_uses_scalar_display_helpers_for_write() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit fractus f ← 1.0
@@ -1729,7 +1729,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ego_field_access_no_longer_reports_non_struct_member_error() {
+fn self_field_access_no_longer_reports_non_struct_member_error() {
     let session = test_session_la(Target::HirRust);
     let source = r"genus Counter {
   varia numerus count = 0
@@ -1772,7 +1772,7 @@ fn typed_array_index_assignment_no_longer_reports_assignment_type_mismatch() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_uses_format_macro_for_scriptum() {
+fn rust_output_uses_format_macro_for_format() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ value ← 7
@@ -1787,7 +1787,7 @@ fn rust_output_uses_format_macro_for_scriptum() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_uses_zero_based_numbered_scriptum_placeholders() {
+fn rust_output_uses_zero_based_numbered_format_placeholders() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ first ← "prima"
@@ -1842,7 +1842,7 @@ fn rust_output_uses_numbered_string_literal_format_application() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_output_supports_unicode_textus_index_and_range_slice() {
+fn rust_output_supports_unicode_text_index_and_range_slice() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ ch ← "Salve, §!"[7]
@@ -1897,7 +1897,7 @@ incipit {
 
 #[ignore = "slow: spawns external toolchain smoke (cargo/go/tsc); run with --ignored"]
 #[test]
-fn typescript_output_supports_unicode_textus_index_and_range_slice() {
+fn typescript_output_supports_unicode_text_index_and_range_slice() {
     let session = test_session_la(Target::HirTypeScript);
     let source = r#"incipit {
   sit _ ch ← "Salve, §!"[7]
@@ -1920,7 +1920,7 @@ fn typescript_output_supports_unicode_textus_index_and_range_slice() {
 
 #[ignore = "slow: spawns external toolchain smoke (cargo/go/tsc); run with --ignored"]
 #[test]
-fn go_output_supports_unicode_textus_index_and_range_slice() {
+fn go_output_supports_unicode_text_index_and_range_slice() {
     let session = test_session_la(Target::HirGo);
     let source = r#"incipit {
   sit _ ch ← "Salve, §!"[7]
@@ -2017,7 +2017,7 @@ fn hir_smoke_regression_guard_typescript_rejects_mangled_emit() {
 /// factored `forward` call remains legal inside a training loop.
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn tensor_returning_function_call_in_itera_loop_compiles() {
+fn tensor_returning_function_call_in_for_loop_compiles() {
     let source = r"
 functio forward(
     tensor<f32, [2,2]> input,

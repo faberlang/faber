@@ -22,7 +22,7 @@ fn registry_rows_are_unique_per_receiver_name_and_arity() {
 }
 
 #[test]
-fn promoted_tabula_methods_share_mir_ops_with_registry() {
+fn promoted_map_methods_share_mir_ops_with_registry() {
     let mut types = TypeTable::new();
     let map_ty = types.map(types.primitive(Primitive::Textus), types.primitive(Primitive::Numerus));
     let receiver = types.get(map_ty);
@@ -35,7 +35,7 @@ fn promoted_tabula_methods_share_mir_ops_with_registry() {
 }
 
 #[test]
-fn regex_consentit_resolves_on_regex_receiver() {
+fn regex_matches_resolves_on_regex_receiver() {
     let types = TypeTable::new();
     let regex = types.primitive(Primitive::Regex);
     let receiver = types.get(regex);
@@ -99,7 +99,7 @@ fn regex_find_and_match_accessors_resolve() {
 }
 
 #[test]
-fn tabula_claves_is_registered_as_keys() {
+fn map_keys_is_registered_as_keys() {
     let mut types = TypeTable::new();
     let map = types.map(types.primitive(Primitive::Textus), types.primitive(Primitive::Numerus));
     let tabula = types.get(map);
@@ -110,7 +110,7 @@ fn tabula_claves_is_registered_as_keys() {
 }
 
 #[test]
-fn tabula_claves_typechecks_as_key_lista() {
+fn map_keys_typechecks_as_key_list() {
     let source = r#"
 incipit {
   sit tabula<textus, numerus> scores ← { "aelia": 95 }
@@ -124,7 +124,7 @@ incipit {
 }
 
 #[test]
-fn tabula_valores_is_registered_as_values() {
+fn map_values_is_registered_as_values() {
     let mut types = TypeTable::new();
     let map = types.map(types.primitive(Primitive::Textus), types.primitive(Primitive::Numerus));
     let tabula = types.get(map);
@@ -135,7 +135,7 @@ fn tabula_valores_is_registered_as_values() {
 }
 
 #[test]
-fn tabula_valores_typechecks_as_value_lista() {
+fn map_values_typechecks_as_value_list() {
     let source = r#"
 incipit {
   sit tabula<textus, numerus> scores ← { "aelia": 95 }
@@ -149,7 +149,7 @@ incipit {
 }
 
 #[test]
-fn intervallum_coercere_is_registered_as_interval_clamp() {
+fn range_clamp_is_registered_as_interval_clamp() {
     let mut types = TypeTable::new();
     let interval = types.intervallum(types.primitive(Primitive::Numerus));
     let receiver = types.get(interval);
@@ -160,7 +160,7 @@ fn intervallum_coercere_is_registered_as_interval_clamp() {
 }
 
 #[test]
-fn intervallum_coercere_typechecks_as_intervallum() {
+fn range_clamp_typechecks_as_range() {
     let source = r"
 incipit {
   sit intervallum<numerus> wide ← 0‥10
@@ -174,7 +174,7 @@ incipit {
 }
 
 #[test]
-fn fractus_receiver_prefers_fractus_only_rounding_rows() {
+fn float_receiver_prefers_float_only_rounding_rows() {
     let types = TypeTable::new();
     let receiver = types.get(types.primitive(Primitive::Fractus));
 
@@ -187,7 +187,7 @@ fn fractus_receiver_prefers_fractus_only_rounding_rows() {
 }
 
 #[test]
-fn numerus_receiver_uses_numeric_rows_only() {
+fn integer_receiver_uses_numeric_rows_only() {
     let types = TypeTable::new();
     let receiver = types.get(types.primitive(Primitive::Numerus));
 
@@ -197,7 +197,7 @@ fn numerus_receiver_uses_numeric_rows_only() {
 }
 
 #[test]
-fn lista_higher_order_methods_are_classified_for_mir() {
+fn list_higher_order_methods_are_classified_for_mir() {
     let omnia = lookup_method(IntrinsicReceiver::Lista, "omnia", 1).expect("omnia");
     assert_eq!(omnia.params, &[crate::intrinsics::IntrinsicParamKind::Predicate]);
     assert_eq!(omnia.return_kind, crate::intrinsics::IntrinsicReturnKind::Bool);
@@ -223,13 +223,13 @@ fn lista_higher_order_methods_are_classified_for_mir() {
 }
 
 #[test]
-fn lista_summa_is_promoted_to_mir_collection_sum() {
+fn list_sum_is_promoted_to_mir_collection_sum() {
     let summa = lookup_method(IntrinsicReceiver::Lista, "summa", 0).expect("summa");
     assert_eq!(mir_collection_op(summa), Some(MirCollectionOp::Sum));
 }
 
 #[test]
-fn sparsa_nonnihil_is_promoted_to_distinct_mir_operation() {
+fn sparse_count_nonzero_is_promoted_to_distinct_mir_operation() {
     let nonnihil = lookup_method(IntrinsicReceiver::Sparsa, "nonnihil", 0).expect("sparsa nonnihil");
     assert_eq!(mir_collection_op(nonnihil), Some(MirCollectionOp::SparseNonzeroCount));
 }
@@ -258,7 +258,7 @@ fn tensor_activatio_relu_is_registered_as_mir_tensor_relu() {
 }
 
 #[test]
-fn sparse_representation_densata_is_promoted_to_distinct_mir_operation() {
+fn sparse_representation_densify_is_promoted_to_distinct_mir_operation() {
     let densata = lookup_method(IntrinsicReceiver::Sparsa, "densata", 0).expect("sparsa densata");
     assert_eq!(mir_collection_op(densata), Some(MirCollectionOp::SparseDensify));
 
@@ -282,7 +282,7 @@ fn ascii_cursor_is_registered_as_cord_cursor() {
 }
 
 #[test]
-fn textus_cursor_is_registered_as_cord_cursor() {
+fn text_cursor_is_registered_as_cord_cursor() {
     let types = TypeTable::new();
     let textus = types.get(types.primitive(Primitive::Textus));
 
@@ -294,7 +294,7 @@ fn textus_cursor_is_registered_as_cord_cursor() {
 }
 
 #[test]
-fn textus_vacua_is_registered_as_is_empty() {
+fn text_empty_is_registered_as_is_empty() {
     let types = TypeTable::new();
     let textus = types.get(types.primitive(Primitive::Textus));
 
@@ -304,7 +304,7 @@ fn textus_vacua_is_registered_as_is_empty() {
 }
 
 #[test]
-fn textus_vacua_typechecks_as_bivalens() {
+fn text_empty_typechecks_as_boolean() {
     let source = r#"
 incipit {
   sit textus s ← ""
@@ -476,7 +476,7 @@ fn analyze_regex_replace(source: &str) -> Result<crate::driver::AnalyzedModule, 
 }
 
 #[test]
-fn regex_muta_closure_typechecks_from_the_match_signature() {
+fn regex_replace_closure_typechecks_from_the_match_signature() {
     // The closure parameter is a hole: the match type has no source name (RD-3),
     // so the intrinsic's signature types it. The literal form is unchanged.
     let closure = r#"
@@ -500,7 +500,7 @@ incipit {
 }
 
 #[test]
-fn regex_muta_rejects_a_closure_that_does_not_return_textus() {
+fn regex_replace_rejects_a_closure_that_does_not_return_text() {
     let source = r#"
 incipit {
   sit regex r ← "a+" ↦ regex
@@ -514,7 +514,7 @@ incipit {
 }
 
 #[test]
-fn regex_muta_rejects_a_closure_parameter_that_is_not_the_match() {
+fn regex_replace_rejects_a_closure_parameter_that_is_not_the_match() {
     let source = r#"
 incipit {
   sit regex r ← "a+" ↦ regex

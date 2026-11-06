@@ -30,7 +30,7 @@ fn regex_literal_flags_suffix_preserves_no_flags_name() {
 }
 
 #[test]
-fn octeti_literal_identity_includes_length_and_bytes() {
+fn bytes_literal_identity_includes_length_and_bytes() {
     assert_eq!(octeti_literal_identity(&[]), "octeti_0_empty");
     assert_eq!(octeti_literal_identity(&[0xde, 0xad, 0xbe]), "octeti_3_de_ad_be");
     assert_eq!(octeti_literal_identity(&[0xca, 0xfe, 0xba]), "octeti_3_ca_fe_ba");

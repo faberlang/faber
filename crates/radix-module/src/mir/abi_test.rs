@@ -1842,7 +1842,7 @@ fn multi_input_return_buffer_kernel_binds_scalar_resources_without_tensor_count_
 }
 
 #[test]
-fn kernel_abi_rejects_default_fractus_layout() {
+fn kernel_abi_rejects_default_float_layout() {
     let mut types = TypeTable::new();
     let ty = fractus_type(&types);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), ty.semantic_id())));

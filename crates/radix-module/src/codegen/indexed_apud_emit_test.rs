@@ -42,7 +42,7 @@ fn emit(target: Target, source: &str) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn rust_enumerates_lista_and_destructures_composite_keys() {
+fn rust_enumerates_list_and_destructures_composite_keys() {
     let lista = emit(Target::HirRust, LISTA);
     assert!(lista.contains(".iter().enumerate()"), "{lista}");
     let composite = emit(Target::HirRust, COMPOSITE);

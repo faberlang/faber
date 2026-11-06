@@ -8,7 +8,7 @@ const FAILABLE_ISSUE: &str = "failable_call_requires_handler";
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_ops_accipe_and_sectio_typecheck() {
+fn bounded_ops_get_and_slice_typecheck() {
     // need Q3 (operator 2026-10-17): list `sectio` (slice) reports
     // on the error channel the way `at` does, so a helper calling it needs
     // `⇥ textus`; text/ascii `sectio` keep trimming and need no handler.
@@ -50,7 +50,7 @@ incipit {
 }
 
 #[test]
-fn bounded_ops_appende_requires_alternate_exit() {
+fn bounded_ops_append_requires_alternate_exit() {
     assert_rejects_with_issue_la(
         // D17.8: `incipit` (main) is exempt; the rule applies in a helper.
         r"functio grow() → vacuum {

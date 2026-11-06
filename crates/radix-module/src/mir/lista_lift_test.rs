@@ -38,7 +38,7 @@ fn runner_failure(source: &str) -> String {
 }
 
 #[test]
-fn bounded_lista_pairs_the_live_length_not_the_capacity() {
+fn bounded_list_pairs_the_live_length_not_the_capacity() {
     // Both lists are shorter than their capacity of 4: the result has the live
     // length of 2 (the capacity used to be iterated, reading out of bounds).
     let source = r"
@@ -61,7 +61,7 @@ incipit {
 }
 
 #[test]
-fn bounded_lista_length_mismatch_is_fatal_even_under_a_handler() {
+fn bounded_list_length_mismatch_is_fatal_even_under_a_handler() {
     // Two bounded lists of one type with different live lengths stop the
     // program: the operator dies and `catch` cannot take it (memo E3,
     // ruling of 2026-10-08). `runner_failure` panics on success, so reaching
@@ -99,7 +99,7 @@ incipit {
 }
 
 #[test]
-fn unbounded_lista_length_mismatch_stays_a_hard_runner_error() {
+fn unbounded_list_length_mismatch_stays_a_hard_runner_error() {
     let source = r"
 incipit {
     sit lista<numerus> a ← [1, 2]
@@ -113,7 +113,7 @@ incipit {
 }
 
 #[test]
-fn lista_sum_widens_losslessly_and_traps_only_at_the_store() {
+fn list_sum_widens_losslessly_and_traps_only_at_the_store() {
     // F9 19(g): the sum of two `u8` lists is exact; storing it into a `u16`
     // list is fine and storing it into a `u8` list traps per element.
     let wide = r"
@@ -142,7 +142,7 @@ incipit {
 }
 
 #[test]
-fn lista_forms_added_by_the_aggregate_operator_rulings() {
+fn list_forms_added_by_the_aggregate_operator_rulings() {
     let source = r"
 incipit {
     sit lista<f32> a ← [1.5, 2.5, 4.0]
@@ -187,7 +187,7 @@ incipit {
 // Need (cmp-lift-list): `≺ ≻ ≤ ≥ ≅ ≇` lift per element over a numeric
 // list, between two lists or a list and a scalar in either order.
 #[test]
-fn lista_comparisons_lift_per_element_on_the_runner() {
+fn list_comparisons_lift_per_element_on_the_runner() {
     let source = r"
 incipit {
     sit lista<numerus> xs ← [1, 5, 3]
@@ -224,7 +224,7 @@ incipit {
 }
 
 #[test]
-fn lista_comparison_pairs_the_live_length_and_fails_on_a_mismatch() {
+fn list_comparison_pairs_the_live_length_and_fails_on_a_mismatch() {
     let bounded = r"
 incipit {
     varia lista<numerus, magnitudo 4> a ← vacua

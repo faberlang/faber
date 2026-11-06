@@ -111,7 +111,7 @@ fn block_level_embed_keeps_the_package_root_rules() {
 }
 
 #[test]
-fn praefixum_body_that_returns_an_embed_evaluates_to_the_text() {
+fn comptime_body_that_returns_an_embed_evaluates_to_the_text() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(&dir.path().join("x.txt"), b"salve");
     let main = dir.path().join("main.fab");
@@ -136,7 +136,7 @@ fn praefixum_body_that_returns_an_embed_evaluates_to_the_text() {
 }
 
 #[test]
-fn praefixum_default_of_an_instance_field_evaluates_like_a_module_constant() {
+fn comptime_default_of_an_instance_field_evaluates_like_a_module_constant() {
     // One initializer surface: a `fixum`/`varia` field default takes the same
     // `praefixum` body (and so the same embed) a `generis` field does.
     let dir = tempfile::tempdir().expect("tempdir");

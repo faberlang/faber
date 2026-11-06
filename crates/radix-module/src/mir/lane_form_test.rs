@@ -103,7 +103,7 @@ fn copy_lowers_to_the_lane_form() {
 }
 
 #[test]
-fn lowered_lane_metadata_keeps_the_for_from_source_local() {
+fn lowered_lane_metadata_keeps_the_iteration_source_local() {
     let unit = analyze(
         r#"
 @ kernel

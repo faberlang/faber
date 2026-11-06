@@ -34,7 +34,7 @@ main {
 }
 "#;
 
-fn conversio_assign_explicit_source(derived: &str) -> String {
+fn conversion_assign_explicit_source(derived: &str) -> String {
     derived.replace("mut tf32[2, size n] a ↤ flat", "let tf32[2, size n] a ← flat ↦ tf32[2, size n]")
 }
 
@@ -100,7 +100,7 @@ fn conversion_check_length_mismatch_is_named_with_counts() {
 }
 
 #[test]
-fn conversio_assign_tensor_row_runs() {
+fn conversion_assign_tensor_row_runs() {
     let mut host = BufferHost::default();
     run_source(
         &session(),
@@ -113,8 +113,8 @@ fn conversio_assign_tensor_row_runs() {
 }
 
 #[test]
-fn conversio_assign_equivalent_to_explicit() {
-    let explicit = conversio_assign_explicit_source(CONVERSIO_ASSIGN_DERIVED);
+fn conversion_assign_equivalent_to_explicit() {
+    let explicit = conversion_assign_explicit_source(CONVERSIO_ASSIGN_DERIVED);
     let mut derived_host = BufferHost::default();
     run_source(
         &session(),
@@ -133,9 +133,9 @@ fn conversio_assign_equivalent_to_explicit() {
 }
 
 #[test]
-fn conversio_assign_failure_matches_explicit() {
+fn conversion_assign_failure_matches_explicit() {
     let derived = CONVERSIO_ASSIGN_DERIVED.replace("[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]", "[1.0, 2.0, 3.0]");
-    let explicit = conversio_assign_explicit_source(&derived);
+    let explicit = conversion_assign_explicit_source(&derived);
     let mut derived_host = BufferHost::default();
     let derived_error = run_source(&session(), "conversio-assign-mismatch.fab", &derived, &mut derived_host)
         .expect_err("length mismatch fails in the derived spelling");

@@ -393,7 +393,7 @@ fn la_proof_ascii_alnum_chars_continet() {
 /// the Matrix square-inverse row. `.invert()` must resolve to the canonical
 /// `inversa` on either receiver.
 #[test]
-fn en_surface_invert_shared_across_lista_and_matrix() {
+fn en_surface_invert_shared_across_list_and_matrix() {
     let lista_source = "fn probe(list<int> xs) → list<int> {\n    return xs.invert()\n}\n";
     let matrix_source = "fn probe(matrix<f32, [2, 2]> m) → any {\n    return m.invert()\n}\n";
 
@@ -420,7 +420,7 @@ fn en_surface_invert_shared_across_lista_and_matrix() {
 /// keyword surface for `discretio` (grammar slots claim keywords by latin
 /// identity, so a member call still parses).
 #[test]
-fn en_surface_union_is_identity_row_on_intervallum() {
+fn en_surface_union_is_identity_row_on_range() {
     let source = "fn probe(range<int> i, range<int> j) → any {\n    return i.union(j)\n}\n";
     let unit =
         analyze(source, Some(en_pack())).expect("en `.union(j)` on an intervallum must typecheck with the en pack");
@@ -524,7 +524,7 @@ const TWIN_TRANSLATED_SOURCES: &[(&str, &str, &str, &str)] = &[
 /// done-when: the en surfaces `all`/`any` resolve both twins on a real List
 /// call to the canonical registry spellings.
 #[test]
-fn en_twin_surfaces_resolve_to_canonical_omnia_and_quilibet() {
+fn en_twin_surfaces_resolve_to_canonical_all_and_any() {
     let pack = en_pack();
     assert_eq!(
         pack.intrinsic_canonical(IntrinsicReceiver::Lista, "all"),
@@ -549,7 +549,7 @@ fn en_twin_surfaces_resolve_to_canonical_omnia_and_quilibet() {
 /// localized List call while keeping the canonical HIR spelling. The Latin
 /// canonical spelling is a miss under a translated pack, as under en.
 #[test]
-fn translated_pack_rows_resolve_both_twins_on_lista() {
+fn translated_pack_rows_resolve_both_twins_on_list() {
     for (locale, all_surface, any_surface, source) in TWIN_TRANSLATED_SOURCES {
         let pack = pack(locale);
         assert_eq!(
@@ -616,7 +616,7 @@ fn list_find_and_regex_find_share_a_surface_and_resolve_by_receiver_family() {
 /// The list join `extende` has its own word in every translated pack, distinct
 /// from the one-element `appende`, and each resolves back to the List row.
 #[test]
-fn list_join_surface_resolves_to_extende_in_every_pack() {
+fn list_join_surface_resolves_to_extend_in_every_pack() {
     for (locale, extend_surface, append_surface) in [
         ("en", "extend", "append"),
         ("ar", "ألحق_الكل", "ألحق"),

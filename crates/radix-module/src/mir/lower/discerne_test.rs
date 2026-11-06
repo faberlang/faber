@@ -27,7 +27,7 @@ fn assert_nested_range_refused(name: &str, source: &str) {
 // Section E: Discerne & enum variant operations
 // ===========================================================================
 
-fn lowers_unit_variant_discerne_to_branch_chain() {
+fn lowers_unit_variant_match_to_branch_chain() {
     let dump = dump_source(
         r#"discretio Status {
   Active,
@@ -55,7 +55,7 @@ functio describe(Status status) → vacuum {
 }
 
 #[test]
-fn lowers_payload_variant_discerne_to_branch_chain_and_field_bindings() {
+fn lowers_payload_variant_match_to_branch_chain_and_field_bindings() {
     let dump = dump_source(
         r#"discretio Event {
   Click { numerus x numerus y },
@@ -90,7 +90,7 @@ functio handle(Event event) → vacuum {
 }
 
 #[test]
-fn runs_discerne_nan_payload_without_unreachable() {
+fn runs_match_nan_payload_without_unreachable() {
     use crate::mir::{BufferHost, RunSourceError, run_source};
 
     // A quiet NaN compares unequal to every value, itself included. A probe
@@ -131,7 +131,7 @@ incipit {
 }
 
 #[test]
-fn lowers_dum_to_condition_body_and_after_blocks() {
+fn lowers_while_to_condition_body_and_after_blocks() {
     let dump = dump_source(
         "functio totalis(numerus n) → numerus { varia numerus i ← 0 varia numerus total ← 0 dum i ≺ n { total ← total + i i ← i + 1 } redde total }",
     );
@@ -175,7 +175,7 @@ function f0 -> ty#1 {
 }
 
 #[test]
-fn verum_dum_tail_return_lowers_valid_mir() {
+fn true_while_tail_return_lowers_valid_mir() {
     // `while true { ... return i }` never exits through its condition, so the
     // loop's after-block is dead. The implicit function return must not land
     // there: a `return` in that block is rejected for a value-returning
@@ -202,7 +202,7 @@ main {
 }
 
 #[test]
-fn verum_dum_loop_in_vacuum_main_stays_valid() {
+fn true_while_loop_in_void_main_stays_valid() {
     // An intentional infinite loop in a void function still lowers: the sealed
     // after-block must not be the only terminator path.
     let dump = dump_source(
@@ -220,7 +220,7 @@ main {
 }
 
 #[test]
-fn verum_fac_dum_tail_return_lowers_valid_mir() {
+fn true_do_while_tail_return_lowers_valid_mir() {
     // `fac { ... } dum verum` is the do-while spelling of `while true`: the
     // loop never exits through its synthesized test, so the after-block is
     // dead. The implicit function return must not land there, or a
@@ -232,7 +232,7 @@ fn verum_fac_dum_tail_return_lowers_valid_mir() {
 }
 
 #[test]
-fn lowers_rumpe_inside_fac_to_breakable_exit() {
+fn lowers_break_inside_do_to_breakable_exit() {
     let dump = dump_source("functio exemplo() → numerus { fac { rumpe } cape err { redde 0 } redde 1 }");
     // WHY: the entry block must reach the after-block via the rumpe goto edge,
     // not be sealed unreachable. A broken CFG leaves the entry block dead and
@@ -247,7 +247,7 @@ fn lowers_rumpe_inside_fac_to_breakable_exit() {
 }
 
 #[test]
-fn rejects_statement_level_stream_ad_for_mir() {
+fn rejects_statement_level_stream_call_for_mir() {
     let result = crate::driver::compile(
         &crate::Session::new(crate::Config::default().with_latin_locale()),
         "stream-ad.fab",
@@ -262,7 +262,7 @@ fn rejects_statement_level_stream_ad_for_mir() {
 }
 
 #[test]
-fn loop_rumpe_target_wins_over_enclosing_fac() {
+fn loop_break_target_wins_over_enclosing_do() {
     let dump = dump_source(
         "functio praecedentia() → numerus { fac { varia numerus x ← 0 dum x ≺ 3 { x ← x + 1 si x ≡ 2 ergo rumpe } redde x } cape err { redde 0 } }",
     );
@@ -277,7 +277,7 @@ fn loop_rumpe_target_wins_over_enclosing_fac() {
 }
 
 #[test]
-fn lowers_rumpe_and_perge_to_loop_targets() {
+fn lowers_break_and_continue_to_loop_targets() {
     let dump = dump_source(
         "functio primus(numerus n) → numerus { varia numerus i ← 0 dum i ≺ n { i ← i + 1 si i ≺ 3 ergo perge rumpe } redde i }",
     );
@@ -320,7 +320,7 @@ function f0 -> ty#1 {
 }
 
 #[test]
-fn lowers_perge_inside_fac_to_enclosing_loop_head() {
+fn lowers_continue_inside_do_to_enclosing_loop_head() {
     // Ruling R3: `perge` passes through a plain `fac` block to the enclosing
     // loop. The perge edge must goto the dum head (bb1), never the cape block.
     let dump = dump_source(
@@ -335,7 +335,7 @@ fn lowers_perge_inside_fac_to_enclosing_loop_head() {
 }
 
 #[test]
-fn lowers_perge_inside_fac_dum_to_the_condition_test() {
+fn lowers_continue_inside_do_while_to_the_condition_test() {
     // Ruling R3 (where `perge` lands): in `fac { } dum c`, `perge` goes to the
     // end of the body, so `c` is tested. The perge edge must goto the block
     // that evaluates the condition, never back to the body head.
@@ -356,7 +356,7 @@ fn lowers_perge_inside_fac_dum_to_the_condition_test() {
 }
 
 #[test]
-fn closed_si_arms_do_not_emit_spurious_join_edges() {
+fn closed_if_arms_do_not_emit_spurious_join_edges() {
     let dump = dump_source(
         "functio opta(numerus n) → numerus { varia numerus x ← n si x ≻ 0 { redde x } secus { x ← x + 1 } redde x }",
     );
@@ -393,7 +393,7 @@ function f0 -> ty#1 {
 }
 
 #[test]
-fn edge_si_no_secus_lowers_to_single_arm_branch_and_join() {
+fn edge_if_no_else_lowers_to_single_arm_branch_and_join() {
     let dump = dump_source("functio noop_if_zero(numerus n) → vacuum { si n ≻ 0 ergo nota \"positive\" }");
 
     assert!(
@@ -410,7 +410,7 @@ fn edge_si_no_secus_lowers_to_single_arm_branch_and_join() {
 }
 
 #[test]
-fn lowers_numeric_range_itera_ab_to_loop_cfg() {
+fn lowers_numeric_range_for_range_to_loop_cfg() {
     let dump = dump_source(
         r"functio range_sum() → numerus {
   varia numerus total ← 0
@@ -432,7 +432,7 @@ fn lowers_numeric_range_itera_ab_to_loop_cfg() {
 }
 
 #[test]
-fn range_itera_stops_when_bounds_fail_to_lower() {
+fn range_for_stops_when_bounds_fail_to_lower() {
     use crate::hir::{DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirRangeKind};
     use crate::lexer::Symbol;
     use crate::semantic::{Primitive, TypeTable};
@@ -485,7 +485,7 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
 }
 
 #[test]
-fn edge_empty_range_itera_ab_skips_loop_body() {
+fn edge_empty_range_for_range_skips_loop_body() {
     let dump = dump_source(
         r"functio noop() → numerus {
   varia numerus total ← 0
@@ -558,7 +558,7 @@ fn lowers_shaped_tensor_and_matrix_collections() {
 }
 
 #[test]
-fn lowers_array_itera_ex_and_de_to_index_loops() {
+fn lowers_array_iteration_modes_to_index_loops() {
     let ex_dump = dump_source(
         r"functio sumArray(lista<numerus> nums) → numerus {
   varia numerus total ← 0
@@ -590,7 +590,7 @@ fn lowers_array_itera_ex_and_de_to_index_loops() {
 }
 
 #[test]
-fn lowers_lockstep_itera_to_one_aligned_index_walk() {
+fn lowers_lockstep_for_to_one_aligned_index_walk() {
     // Need: N sources lower to ONE aligned index walk — the shared
     // length comes from the first source, each further source is guarded
     // equal before the loop, and every binder reads its own projection.
@@ -619,7 +619,7 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
 }
 
 #[test]
-fn lockstep_itera_unequal_lengths_abort_fail_closed() {
+fn lockstep_for_unequal_lengths_abort_fail_closed() {
     // The walk never truncates to the shorter source: the runtime admission
     // aborts before the first body visit (no partial output).
     let mut host = crate::mir::BufferHost::default();
@@ -646,7 +646,7 @@ fn lockstep_itera_unequal_lengths_abort_fail_closed() {
 }
 
 #[test]
-fn lockstep_itera_runs_aligned_walks_with_shared_coordinate() {
+fn lockstep_for_runs_aligned_walks_with_shared_coordinate() {
     let mut host = crate::mir::BufferHost::default();
     crate::mir::run_source(
         &Session::new(la_config().with_target(Target::HirTypeScript)),
@@ -735,7 +735,7 @@ fn nested_range_control_transfers_wait_for_nested_lowering() {
     );
 }
 #[test]
-fn borrowed_receiver_itera_ex_lowers_by_pointee_with_by_value_identical_dump() {
+fn borrowed_receiver_iteration_lowers_by_pointee_with_by_value_identical_dump() {
     // MRL-2 flip of MRL-1's decline pins: a borrowed receiver (`de` param,
     // or a field read through one) classifies by pointee and lowers through
     // the same lanes as its by-value twin — byte-identical dump.
@@ -873,7 +873,7 @@ functio summaCrateris(MODUS Crater c) → numerus {
 /// Need: iterating a `copia` lowers through a `copia ↦ lista<T>`
 /// snapshot instead of failing closed.
 #[test]
-fn itera_ex_over_copia_lowers_through_a_list_snapshot() {
+fn set_iteration_lowers_through_a_list_snapshot() {
     let dump = dump_source(
         r"functio summa(copia<numerus> elementa) → numerus {
   varia numerus total ← 0
@@ -903,7 +903,7 @@ fn erase_type_ids(dump: &str) -> String {
 }
 
 #[test]
-fn borrowed_receiver_itera_runs_runtime_correct_results() {
+fn borrowed_receiver_for_runs_runtime_correct_results() {
     let source = r#"genus Crater {
   varia lista<numerus> mensurae
 }
@@ -964,7 +964,7 @@ incipit {
 }
 
 #[test]
-fn borrowed_tensor_receiver_itera_ex_lowers_like_its_by_value_twin() {
+fn borrowed_tensor_receiver_iteration_lowers_like_its_by_value_twin() {
     // A borrowed receiver is classified by its pointee through the one
     // classifier, so a borrowed tensor walks the same lane as a by-value one
     // (the earlier decline pinned tensor admission as pending; it is landed).
@@ -993,7 +993,7 @@ fn borrowed_tensor_receiver_itera_ex_lowers_like_its_by_value_twin() {
 }
 
 #[test]
-fn textus_itera_ex_lowers_to_index_loop_with_runtime_length() {
+fn text_iteration_lowers_to_index_loop_with_runtime_length() {
     let dump = dump_source(
         r#"functio numerumSeptem(textus s) → numerus {
   varia numerus count ← 0
@@ -1018,7 +1018,7 @@ fn textus_itera_ex_lowers_to_index_loop_with_runtime_length() {
 }
 
 #[test]
-fn textus_itera_ex_runs_char_inspection_through_runner() {
+fn text_iteration_runs_character_inspection_through_runner() {
     // Run-row law for need: `itera ex` over text executes through
     // the MIR runner, yielding one character per iteration (the gradus
     // `_numeric` shape — convert-assign the lane binding and inspect it).
@@ -1050,7 +1050,7 @@ incipit {
 }
 
 #[test]
-fn textus_itera_de_and_scalar_receivers_keep_fail_closed_decline() {
+fn text_reference_iteration_and_scalar_receivers_keep_fail_closed_decline() {
     // Only `ex` admits text value iteration (`de` would invent an index law);
     // non-iterable scalars keep the generic decline fail-closed.
     let de_case = r"functio indices(textus s) → numerus {
@@ -1096,7 +1096,7 @@ fn textus_itera_de_and_scalar_receivers_keep_fail_closed_decline() {
 }
 
 #[test]
-fn tensor_itera_ex_rank1_lowers_to_literal_bound_index_loop() {
+fn tensor_iteration_rank1_lowers_to_literal_bound_index_loop() {
     let source = r"functio sumTensor(tensor<numerus, [8]> t) → numerus {
   varia numerus total ← 0
   itera ex t sit x {
@@ -1123,7 +1123,7 @@ fn tensor_itera_ex_rank1_lowers_to_literal_bound_index_loop() {
 }
 
 #[test]
-fn tensor_itera_ex_rank2_lowers_to_nested_coordinate_loops() {
+fn tensor_iteration_rank2_lowers_to_nested_coordinate_loops() {
     let dump = dump_source(
         r"functio sumGrid(tensor<f32, [2, 2]> t) → f32 {
   itera ex t apud [i, j] sit x {
@@ -1146,7 +1146,7 @@ fn tensor_itera_ex_rank2_lowers_to_nested_coordinate_loops() {
 }
 
 #[test]
-fn tensor_itera_ex_rank3_lowers_three_nested_coordinate_loops() {
+fn tensor_iteration_rank3_lowers_three_nested_coordinate_loops() {
     let dump = dump_source(
         r"functio visitCube(tensor<numerus, [2, 2, 2]> cube) → vacuum {
   itera ex cube apud [i, j, k] sit cell {
@@ -1221,7 +1221,7 @@ fn rejects_deferred_control_flow_constructs_with_explicit_diagnostics() {
 }
 
 #[test]
-fn rejects_fabricated_iace_without_alternate_exit_type() {
+fn rejects_fabricated_throw_without_alternate_exit_type() {
     use crate::hir::{HirExpression, HirExpressionKind, HirId, HirLiteral, HirStatement, HirStatementKind};
 
     let mut unit = analyze("functio fail() → numerus { redde 0 }");
@@ -1262,7 +1262,7 @@ fn rejects_fabricated_iace_without_alternate_exit_type() {
 }
 
 #[test]
-fn lowers_fac_cape_iace_to_local_handler_edge() {
+fn lowers_do_catch_throw_to_local_handler_edge() {
     let dump = dump_source(r#"functio handled() → numerus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#);
 
     assert!(dump.starts_with("function f0 -> ty#1 {\n"));
@@ -1274,7 +1274,7 @@ fn lowers_fac_cape_iace_to_local_handler_edge() {
 }
 
 #[test]
-fn mori_ending_a_cape_body_keeps_mir_valid() {
+fn panic_ending_a_catch_body_keeps_mir_valid() {
     // A body that ends in `mori` diverges before any error edge can enter
     // the handler. The catch is dead, but the handler must not leave the
     // join as an orphaned successor target of an unreachable block.
@@ -1336,7 +1336,7 @@ functio safe() → vacuum {
 }
 
 #[test]
-fn lowers_trap_iace_to_tagged_carrier_wrap() {
+fn lowers_trap_throw_to_tagged_carrier_wrap() {
     // An explicit `iace` inside the trap body wraps into the `thrown` variant
     // instead of propagating; its no-normal-return path still lowers cleanly.
     let dump = dump_source(r#"functio safe() → vacuum { sit _ r ← capta { iace "bad" } nota r }"#);
@@ -1399,7 +1399,7 @@ fn runs_trap_returned_variant_collection_payload_projection() {
 }
 
 #[test]
-fn lowers_trap_inside_fac_routes_to_innermost_boundary() {
+fn lowers_trap_inside_do_routes_to_innermost_boundary() {
     // `fac { capta { fail() } } cape err { … }`: the trap is the innermost
     // boundary, so the call wraps into the trap carrier — the outer cape
     // handler is not entered by the trapped call.
@@ -1437,7 +1437,7 @@ functio safe() → vacuum {
 }
 
 #[test]
-fn lowers_fac_cape_failable_call_to_try_call_edge() {
+fn lowers_do_catch_failable_call_to_try_call_edge() {
     let dump = dump_source(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
@@ -1462,7 +1462,7 @@ functio safe() → numerus { fac { redde fail() } cape err { redde 0 } }
 }
 
 #[test]
-fn lowers_dum_cape_iace_to_handler_and_loop_exit() {
+fn lowers_while_catch_throw_to_handler_and_loop_exit() {
     let dump = dump_source(
         r#"functio loop(bivalens ready) → numerus { varia numerus x ← 0 dum ready { iace "bad" } cape err { x ← 1 } redde x }"#,
     );
@@ -1474,7 +1474,7 @@ fn lowers_dum_cape_iace_to_handler_and_loop_exit() {
 }
 
 #[test]
-fn lowers_si_arm_cape_iace_to_arm_handler() {
+fn lowers_if_arm_catch_throw_to_arm_handler() {
     let dump = dump_source(
         r#"functio choose(bivalens ready) → numerus { si ready { iace "bad" } cape err { redde 0 } secus { redde 2 } redde 1 }"#,
     );
@@ -1487,7 +1487,7 @@ fn lowers_si_arm_cape_iace_to_arm_handler() {
 }
 
 #[test]
-fn lowers_si_chain_inside_cape_handler_to_reachable_blocks() {
+fn lowers_if_chain_inside_catch_handler_to_reachable_blocks() {
     let dump = dump_source(
         r#"
 discretio FormaError {
@@ -1601,11 +1601,11 @@ functio linear(lista<numerus> x, lista<numerus> w, lista<numerus> b) → numerus
 }
 
 #[test]
-fn synthetic_path_callee_inside_cape_loses_failable_try_call() {
+fn synthetic_path_callee_inside_catch_loses_failable_try_call() {
     // Bug shape: the callee's function type is dropped (`ty: None`), so the
     // direct-def path cannot recover failable-ness and emits a plain `Call`;
     // the cape handler is never referenced and its si-chain orphans.
-    let errors = synthetic_path_cape_lowering(false).expect_err("expected the orphaned-handler reachability error");
+    let errors = synthetic_path_catch_lowering(false).expect_err("expected the orphaned-handler reachability error");
     assert!(
         errors
             .iter()
@@ -1615,11 +1615,11 @@ fn synthetic_path_callee_inside_cape_loses_failable_try_call() {
 }
 
 #[test]
-fn synthetic_path_callee_with_type_inside_cape_lowers_failable() {
+fn synthetic_path_callee_with_type_inside_catch_lowers_failable() {
     // Fix shape: the rewritten callee keeps its function type, so the
     // direct-def path falls back to the callee type and emits the try-call —
     // the handler stays reachable and the MIR validates.
-    let dump = synthetic_path_cape_lowering(true).expect("synthetic-path cape lowering should succeed");
+    let dump = synthetic_path_catch_lowering(true).expect("synthetic-path cape lowering should succeed");
     assert!(
         dump.contains("try_call"),
         "expected a try_call to the synthetic callee, got {dump}"
@@ -1629,7 +1629,7 @@ fn synthetic_path_callee_with_type_inside_cape_lowers_failable() {
 /// Lower the gradus `_quantitas_valid` shape with the fac-body callee rewritten
 /// to a synthetic `Path` — simulating faber's package-MIR namespace rewrite
 /// with (`preserve_ty`) or without (`!preserve_ty`) the callee function type.
-fn synthetic_path_cape_lowering(preserve_ty: bool) -> Result<String, Vec<crate::mir::MirError>> {
+fn synthetic_path_catch_lowering(preserve_ty: bool) -> Result<String, Vec<crate::mir::MirError>> {
     let source = r#"
 discretio FormaError {
     FormaInvalida { textus causa }

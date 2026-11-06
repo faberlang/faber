@@ -94,7 +94,7 @@ main {
 "#;
 
 #[test]
-fn copy_genus_param_leaves_caller_untouched() {
+fn copy_class_param_leaves_caller_untouched() {
     assert_eq!(run("copy-genus-param.fab", COPY_GENUS_PARAM), vec!["2", "1"]);
 }
 
@@ -140,7 +140,7 @@ main {
 "#;
 
 #[test]
-fn unmarked_genus_bind_aliases() {
+fn unmarked_class_bind_aliases() {
     assert_eq!(run("genus-alias.fab", GENUS_BIND_ALIAS), vec!["5.0"]);
 }
 
@@ -160,7 +160,7 @@ fn llvm_text(name: &str, source: &str) -> String {
 /// source slot instead of copying the aggregate into a fresh alloca.
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_genus_bind_addresses_source_slot() {
+fn llvm_class_bind_addresses_source_slot() {
     let code = llvm_text("genus-alias.fab", GENUS_BIND_ALIAS);
     let main = code
         .find("define")
@@ -174,7 +174,7 @@ fn llvm_genus_bind_addresses_source_slot() {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_copy_param_clones_the_lista() {
+fn llvm_copy_param_clones_the_list() {
     let code = llvm_text("copy-param.fab", COPY_PARAM);
     assert!(
         code.contains("@__faber_rt_v1_array_clone("),

@@ -13,7 +13,7 @@ fn run(body: &str) -> Result<Vec<String>, RunSourceError> {
 }
 
 #[test]
-fn bounded_octeti_store_over_the_bound_traps_with_the_rust_text() {
+fn bounded_bytes_store_over_the_bound_traps_with_the_rust_text() {
     let error = run("let list<b8> raw ← |61 62 63|\nlet list<b8, size 2> a ← raw ↦ list<b8, size 2>\nprint a.length()")
         .expect_err("overflow must fail");
     assert!(
@@ -32,19 +32,19 @@ fn scalar_round_trip_body(ty: &str, width: usize, value: &str, hint: &str) -> St
 }
 
 #[test]
-fn scalar_to_bounded_octeti_u16_le_round_trips() {
+fn scalar_to_bounded_bytes_u16_le_round_trips() {
     let lines = run(&scalar_round_trip_body("u16", 2, "258", "Le")).expect("runs");
     assert_eq!(lines, ["258"]);
 }
 
 #[test]
-fn scalar_to_bounded_octeti_u16_be_round_trips() {
+fn scalar_to_bounded_bytes_u16_be_round_trips() {
     let lines = run(&scalar_round_trip_body("u16", 2, "258", "Be")).expect("runs");
     assert_eq!(lines, ["258"]);
 }
 
 #[test]
-fn scalar_to_bounded_octeti_all_widths_round_trip_le_and_be() {
+fn scalar_to_bounded_bytes_all_widths_round_trip_le_and_be() {
     for (ty, width, value) in [
         ("i16", 2, "-2"),
         ("u16", 2, "65535"),
@@ -73,19 +73,19 @@ fn direct_round_trip_body(ty: &str, width: usize, value: &str, hint: &str) -> St
 }
 
 #[test]
-fn bounded_octeti_endian_read_u16_le_round_trips() {
+fn bounded_bytes_endian_read_u16_le_round_trips() {
     let lines = run(&direct_round_trip_body("u16", 2, "258", "Le")).expect("runs");
     assert_eq!(lines, ["258"]);
 }
 
 #[test]
-fn bounded_octeti_endian_read_u16_be_round_trips() {
+fn bounded_bytes_endian_read_u16_be_round_trips() {
     let lines = run(&direct_round_trip_body("u16", 2, "258", "Be")).expect("runs");
     assert_eq!(lines, ["258"]);
 }
 
 #[test]
-fn bounded_octeti_endian_read_all_widths_round_trip_le_and_be() {
+fn bounded_bytes_endian_read_all_widths_round_trip_le_and_be() {
     for (ty, width, value) in [
         ("i16", 2, "-2"),
         ("u16", 2, "65535"),
@@ -113,13 +113,13 @@ fn window_round_trip_body(ty: &str, width: usize, value: &str, hint: &str) -> St
 }
 
 #[test]
-fn bounded_octeti_window_reads_back_through_le() {
+fn bounded_bytes_window_reads_back_through_le() {
     let lines = run(&window_round_trip_body("u16", 2, "258", "Le")).expect("runs");
     assert_eq!(lines, ["258"]);
 }
 
 #[test]
-fn bounded_octeti_window_all_widths_round_trip() {
+fn bounded_bytes_window_all_widths_round_trip() {
     for (ty, width, value) in [
         ("i16", 2, "-2"),
         ("u16", 2, "65535"),

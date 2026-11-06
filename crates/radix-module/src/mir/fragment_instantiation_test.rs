@@ -1121,7 +1121,7 @@ fn xyz(vector<f32, size 4> v) → vector<f32, size 3> {
 }
 
 #[test]
-fn genus_field_arguments_instantiate() {
+fn class_field_arguments_instantiate() {
     let source = r"
 class Params {
     let f32 scale

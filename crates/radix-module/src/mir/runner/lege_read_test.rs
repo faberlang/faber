@@ -28,7 +28,7 @@ fn run_lines(name: &str, source: &str, stdin: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn lege_read_line_yields_one_line_at_a_time() {
+fn read_read_line_yields_one_line_at_a_time() {
     let source = r#"+++
 locale = "la"
 +++
@@ -43,7 +43,7 @@ incipit {
 }
 
 #[test]
-fn lege_read_all_stdin_to_eof() {
+fn read_read_all_stdin_to_eof() {
     let source = r#"+++
 locale = "la"
 +++

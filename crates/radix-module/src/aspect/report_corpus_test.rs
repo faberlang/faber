@@ -12,7 +12,7 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, analyze_source};
 use crate::test_support::{corpus_file, test_session};
 
-fn report_for_exemplum(rel: &str) -> HirAspectReport {
+fn report_for_example(rel: &str) -> HirAspectReport {
     let path = corpus_file(rel);
     let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"));
     let session = test_session(Target::HirRust);
@@ -30,8 +30,8 @@ fn air_records(report: &HirAspectReport, kind: HirAspectKind) -> Vec<&super::Hir
 }
 
 #[test]
-fn admit_exemplum_surfaces_unroll_equivalence_and_gate_purity() {
-    let report = report_for_exemplum("reference/annotation/air-aspect-admit/air-aspect-admit.fab");
+fn admit_example_surfaces_unroll_equivalence_and_gate_purity() {
+    let report = report_for_example("reference/annotation/air-aspect-admit/air-aspect-admit.fab");
 
     // Line 1 admit: one literal-range itera ab — route Ab, lanes in source order.
     let unroll = air_records(&report, HirAspectKind::UnrollEquivalence);
@@ -58,8 +58,8 @@ fn admit_exemplum_surfaces_unroll_equivalence_and_gate_purity() {
 }
 
 #[test]
-fn decline_exemplum_emits_no_air_obligations() {
-    let report = report_for_exemplum("reference/annotation/air-aspect-decline/air-aspect-decline.fab");
+fn decline_example_emits_no_air_obligations() {
+    let report = report_for_example("reference/annotation/air-aspect-decline/air-aspect-decline.fab");
 
     // Non-literal range and binary-arithmetic return: both aspect kinds
     // decline, so neither appears in any record kind.

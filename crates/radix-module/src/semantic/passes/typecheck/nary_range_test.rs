@@ -35,7 +35,7 @@ functio cube(numerus m, numerus n, numerus k) → vacuum {
 }
 
 #[test]
-fn n1_range_keeps_the_shared_itera_path_through_the_driver() {
+fn n1_range_keeps_the_shared_for_path_through_the_driver() {
     assert_analysis_accepts_la(
         r"
 functio line(numerus m) → vacuum {
@@ -90,7 +90,7 @@ functio mixed(numerus m, numerus n) → vacuum {
 }
 
 #[test]
-fn multi_clause_apud_waits_for_nested_lowering() {
+fn multi_clause_at_waits_for_nested_lowering() {
     assert_analysis_rejects_with_issue_la(
         r"
 functio coord(numerus m, numerus n) → vacuum {

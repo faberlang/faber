@@ -71,7 +71,7 @@ incipit {{
 }
 
 #[test]
-fn fini_on_unread_stream_cancels_cursor_handler() {
+fn finish_on_unread_stream_cancels_cursor_handler() {
     let source = format!(
         r#"+++
 locale = "la"

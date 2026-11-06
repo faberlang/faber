@@ -52,7 +52,7 @@ fn write(dir: &Path, relative: &str, source: &str) {
 }
 
 #[test]
-fn default_import_binds_declared_regio_name() {
+fn default_import_binds_declared_module_name() {
     let (_td, dir) = temp_dir("declared");
     write(&dir, "geo.fab", GEO_WITH_REGIO);
     let errors = check(&dir, "importa ex \"./geo\"\n\nincipit {\n    nota geometria.unum()\n}\n");
@@ -60,7 +60,7 @@ fn default_import_binds_declared_regio_name() {
 }
 
 #[test]
-fn default_import_of_regio_file_does_not_bind_path_segment() {
+fn default_import_of_module_file_does_not_bind_path_segment() {
     let (_td, dir) = temp_dir("segment-gone");
     write(&dir, "geo.fab", GEO_WITH_REGIO);
     let errors = check(&dir, "importa ex \"./geo\"\n\nincipit {\n    nota geo.unum()\n}\n");
@@ -68,7 +68,7 @@ fn default_import_of_regio_file_does_not_bind_path_segment() {
 }
 
 #[test]
-fn file_without_regio_keeps_path_segment_default() {
+fn file_without_module_keeps_path_segment_default() {
     let (_td, dir) = temp_dir("fallback");
     write(&dir, "geo.fab", GEO_WITHOUT_REGIO);
     let errors = check(&dir, "importa ex \"./geo\"\n\nincipit {\n    nota geo.unum()\n}\n");
@@ -76,7 +76,7 @@ fn file_without_regio_keeps_path_segment_default() {
 }
 
 #[test]
-fn explicit_import_name_overrides_declared_regio() {
+fn explicit_import_name_overrides_declared_module() {
     let (_td, dir) = temp_dir("explicit");
     write(&dir, "geo.fab", GEO_WITH_REGIO);
     let errors = check(&dir, "importa ex \"./geo\" geo\n\nincipit {\n    nota geo.unum()\n}\n");
@@ -84,7 +84,7 @@ fn explicit_import_name_overrides_declared_regio() {
 }
 
 #[test]
-fn two_imports_defaulting_to_one_regio_name_collide() {
+fn two_imports_defaulting_to_one_module_name_collide() {
     let (_td, dir) = temp_dir("collision");
     write(&dir, "plana.fab", GEO_WITH_REGIO);
     write(&dir, "solida.fab", GEO_WITH_REGIO);
@@ -113,7 +113,7 @@ fn aliasing_one_colliding_import_resolves_it() {
 }
 
 #[test]
-fn library_default_import_binds_declared_regio_name() {
+fn library_default_import_binds_declared_module_name() {
     let (_td, home) = temp_dir("library");
     let provider = home.join("probe");
     write(
@@ -129,7 +129,7 @@ fn library_default_import_binds_declared_regio_name() {
 }
 
 #[test]
-fn driver_analysis_binds_declared_regio_name() {
+fn driver_analysis_binds_declared_module_name() {
     // The prepared-program driver path (emit, run) parses the consumer again;
     // the contract's default-name map must rewrite that parse too.
     let (_td, dir) = temp_dir("driver");

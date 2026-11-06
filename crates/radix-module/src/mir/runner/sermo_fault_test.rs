@@ -25,7 +25,7 @@ fn program(body: &str) -> String {
 }
 
 #[test]
-fn sermo_failure_is_converted_to_the_declared_fault() {
+fn channel_failure_is_converted_to_the_declared_fault() {
     const MISSING: &str = "/nonexistent/341d49e1-5/sermo-fault.txt";
     let source = program(&format!(
         r#"
@@ -79,7 +79,7 @@ main {{
 }
 
 #[test]
-fn generic_sermo_failure_is_converted_to_the_declared_fault() {
+fn generic_channel_failure_is_converted_to_the_declared_fault() {
     const MISSING: &str = "/nonexistent/341d49e1-5/sermo-fault-generic.txt";
     let source = program(&format!(
         r#"
@@ -134,7 +134,7 @@ main {{
 }
 
 #[test]
-fn generic_sermo_success_returns_the_value_through_the_failable_channel() {
+fn generic_channel_success_returns_the_value_through_the_failable_channel() {
     let path = std::env::temp_dir().join("pumpfix-g77c071f7-generic-read.txt");
     std::fs::write(&path, "bridge-ok").expect("write generic read fixture");
     let source = program(&format!(

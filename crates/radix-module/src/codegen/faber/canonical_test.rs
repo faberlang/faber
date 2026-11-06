@@ -429,7 +429,7 @@ fn emits_parameter_references_with_original_names() {
 }
 
 #[test]
-fn emits_si_sin_secus_chain_with_ergo_redde() {
+fn emits_if_elif_else_chain_with_then_return() {
     let mut interner = Interner::new();
     let name_grade = interner.intern("grade");
     let text_a = interner.intern("A");
@@ -574,7 +574,7 @@ fn emits_si_sin_secus_chain_with_ergo_redde() {
 }
 
 #[test]
-fn canonical_si_continuations_start_on_new_lines() {
+fn canonical_if_continuations_start_on_new_lines() {
     let mut interner = Interner::new();
     let name_check = interner.intern("check");
 
@@ -1010,7 +1010,7 @@ fn emits_local_and_control_statement_forms() {
 }
 
 #[test]
-fn emits_synthetic_proba_functions_as_proba_cases() {
+fn emits_synthetic_test_functions_as_test_cases() {
     let mut interner = Interner::new();
     let name = interner.intern("one plus one equals two");
     let blocked = interner.intern("blocked by maintenance");
@@ -1086,7 +1086,7 @@ fn emits_synthetic_proba_functions_as_proba_cases() {
 }
 
 #[test]
-fn discerne_cases_do_not_emit_nested_blocks() {
+fn match_cases_do_not_emit_nested_blocks() {
     let mut interner = Interner::new();
     let ok = interner.intern("OK");
 
@@ -1158,7 +1158,7 @@ fn discerne_cases_do_not_emit_nested_blocks() {
 }
 
 #[test]
-fn discerne_patterns_preserve_bindings_aliases_and_variants() {
+fn match_patterns_preserve_bindings_aliases_and_variants() {
     let mut interner = Interner::new();
     let event = interner.intern("Event");
     let click = interner.intern("Click");
@@ -1240,7 +1240,7 @@ fn discerne_patterns_preserve_bindings_aliases_and_variants() {
 }
 
 #[test]
-fn emits_object_literal_fields_from_verte_entries() {
+fn emits_object_literal_fields_from_rename_entries() {
     let mut interner = Interner::new();
     let nomen = interner.intern("nomen");
     let activus = interner.intern("activus");
@@ -1311,7 +1311,7 @@ fn emits_object_literal_fields_from_verte_entries() {
 }
 
 #[test]
-fn forma_capture_with_spread_params_falls_back_to_struct_literal() {
+fn reshape_capture_with_spread_params_falls_back_to_struct_literal() {
     let mut interner = Interner::new();
     let forma = interner.intern("forma");
     let template = interner.intern("template");
@@ -1502,7 +1502,7 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 }
 
 #[test]
-fn emits_entry_annotations_before_incipit() {
+fn emits_entry_annotations_before_main() {
     let mut interner = Interner::new();
     let cli = interner.intern("cli");
     let nomen = interner.intern("nomen");
@@ -1540,7 +1540,7 @@ fn emits_entry_annotations_before_incipit() {
 }
 
 #[test]
-fn localized_adfirma_message_uses_each_locale_surface() {
+fn localized_assert_message_uses_each_locale_surface() {
     let cases = [
         ("en", "fn check(int n) { assert n ≻ 0 panic \"bad\" }\n", "assert n ≻ 0 panic"),
         (
@@ -1745,7 +1745,7 @@ fn localized_emit_round_trips_under_same_pack() {
 }
 
 #[test]
-fn emits_empty_program_with_only_incipit() {
+fn emits_empty_program_with_only_main() {
     let interner = Interner::new();
     let types = TypeTable::new();
 
@@ -1782,7 +1782,7 @@ fn emits_empty_program_with_no_entry() {
 }
 
 #[test]
-fn re_emits_ego_as_self_keyword_not_type_name() {
+fn re_emits_self_as_self_keyword_not_type_name() {
     // Regression: `ego` (self) lowers to a `Path` of the enclosing struct
     // def, and the emitter printed the type name (`Ray.intersecat_capsam()`),
     // which is not valid Faber source. A `Path` to a struct/enum def in value
@@ -1888,7 +1888,7 @@ fn canonical_round_trip(source: &str) -> (String, String) {
 }
 
 #[test]
-fn canonical_round_trips_conversio_assign() {
+fn canonical_round_trips_conversion_assign() {
     // Expression-position `↤` through the HIR lane. The typed-initializer form
     // (`sit numerus n ↤ "42"`) round-trips at the author level (syntax);
     // its HIR-lane end-to-end proof lands with the U5 semantic scope
@@ -1901,7 +1901,7 @@ fn canonical_round_trips_conversio_assign() {
 }
 
 #[test]
-fn canonical_round_trips_conversio_assign_recovery() {
+fn canonical_round_trips_conversion_assign_recovery() {
     let source = "incipit {\n  sit numerus n\n  n ↤ \"x\" ⊥ 0\n}\n";
     let (code, _) = canonical_round_trip(source);
     assert!(code.contains(" ↤ "), "↤ must survive canonical emit:\n{code}");
@@ -1911,7 +1911,7 @@ fn canonical_round_trips_conversio_assign_recovery() {
 }
 
 #[test]
-fn canonical_conversio_assign_matches_ordinary_assign_for_regular_stores() {
+fn canonical_conversion_assign_matches_ordinary_assign_for_regular_stores() {
     let source = "incipit {\n  sit numerus n\n  n ← 5\n}\n";
     let (code, _) = canonical_round_trip(source);
     assert!(code.contains(" ← "), "ordinary ← must stay ←:\n{code}");

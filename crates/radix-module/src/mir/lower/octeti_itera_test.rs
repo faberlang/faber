@@ -14,7 +14,7 @@ fn session() -> Session {
 }
 
 #[test]
-fn octeti_itera_ex_validates_byte_binding_and_runtime_bound() {
+fn byte_iteration_validates_binding_and_runtime_bound() {
     let source = r"functio byte_list(lista<b8> input) → lista<u8> {
     varia lista<u8> out ← vacua
     itera ex input sit byte {
@@ -31,7 +31,7 @@ fn octeti_itera_ex_validates_byte_binding_and_runtime_bound() {
 }
 
 #[test]
-fn octeti_itera_ex_runs_decoder_byte_list_in_order_and_handles_empty() {
+fn byte_iteration_runs_decoder_in_order_and_handles_empty() {
     let source = r"functio byte_list(lista<b8> input) → lista<u8> {
     varia lista<u8> out ← vacua
     itera ex input sit byte {
@@ -57,7 +57,7 @@ incipit {
 }
 
 #[test]
-fn octeti_itera_ex_preserves_continue_and_break() {
+fn byte_iteration_preserves_continue_and_break() {
     let source = r"incipit {
     sit lista<b8> input ← |00 7f 80 ff|
     itera ex input sit byte {
@@ -77,7 +77,7 @@ fn octeti_itera_ex_preserves_continue_and_break() {
 }
 
 #[test]
-fn octeti_itera_de_keeps_existing_fail_closed_admission() {
+fn byte_reference_iteration_keeps_existing_fail_closed_admission() {
     let source = r"functio indices(lista<b8> input) → vacuum {
     itera de input sit index {
         nota index

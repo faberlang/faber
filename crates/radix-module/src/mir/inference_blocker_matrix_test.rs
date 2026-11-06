@@ -53,7 +53,7 @@ fn matrix_records_explicit_inference_non_claims() {
 }
 
 #[test]
-fn target_surface_blocker_matches_radix_runtime_capabilities() {
+fn target_surface_blocker_matches_sqrt_runtime_capabilities() {
     let row = row_for(InferenceBlockerKind::TargetSurface);
     assert_eq!(row.status, InferenceBlockerStatus::NoRuntimeClaim);
 

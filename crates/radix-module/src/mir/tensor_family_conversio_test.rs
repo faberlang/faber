@@ -32,7 +32,7 @@ fn ok(body: &str) -> Vec<String> {
 const F32_LIST: &str = "let list<f32> seed ← [1.0, 2.0, 3.0] ↦ list<f32>";
 
 #[test]
-fn tensor_family_conversio_tensor_to_vector_runs() {
+fn tensor_family_conversion_tensor_to_vector_runs() {
     let body = format!(
         "{F32_LIST}\n\
          let tf32[3] t ← seed ↦ tf32[3]\n\
