@@ -389,9 +389,7 @@ fn collect_literal_row_leaves<'a>(
         if !matches!(leaf.kind, HirExpressionKind::Literal(_)) {
             return Err(RectangularListLiteralError::NonLiteralLeaf);
         }
-        let leaf_ty = leaf
-            .ty
-            .ok_or(RectangularListLiteralError::AbsentLeafType)?;
+        let leaf_ty = leaf.ty.ok_or(RectangularListLiteralError::AbsentLeafType)?;
         if !types.equals(leaf_ty, target_elem) {
             return Err(RectangularListLiteralError::ElementMismatch);
         }

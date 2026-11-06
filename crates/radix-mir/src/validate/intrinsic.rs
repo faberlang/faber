@@ -4207,8 +4207,7 @@ impl Validator<'_, '_> {
         let source = source_ty.semantic_id();
         let target = target_ty.semantic_id();
         if !recovered
-            && validate_list_to_tensor_source(source, target, self.context.types.as_table())
-                .is_ok()
+            && validate_list_to_tensor_source(source, target, self.context.types.as_table()).is_ok()
         {
             self.error(
                 span,

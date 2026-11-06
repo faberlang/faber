@@ -591,7 +591,7 @@ fn layernorm_invalid_beta_not_tensor() {
         true, // has gamma
         true, // has beta
         None,
-        None,          // gamma is fine
+        None,         // gamma is fine
         Some(number), // beta is number
         None,
     );
