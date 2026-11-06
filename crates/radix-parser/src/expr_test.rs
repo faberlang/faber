@@ -49,7 +49,8 @@ fn conversion_to_list_bits_sugar_parses_as_explicit_type() {
         let StmtKind::Var(var) = &program.statements[0].kind else {
             panic!("expected variable declaration");
         };
-        let ExprKind::Conversio(conversion) = &var.init.as_deref().expect("initializer").kind else {
+        let ExprKind::Conversio(conversion) = &var.init.as_deref().expect("initializer").kind
+        else {
             panic!("expected conversio");
         };
         let ConversioTarget::Explicit(target) = &conversion.target else {
