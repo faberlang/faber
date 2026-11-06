@@ -4316,7 +4316,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             format!("invalid regex literal: {payload}"),
                             "runner_invalid_regex_literal",
                         );
-                        error.args.push(("construct".to_owned(), "regex literal".to_owned()));
+                        error
+                            .args
+                            .push(("construct".to_owned(), "regex literal".to_owned()));
                         error.args.push(("detail".to_owned(), payload));
                         error
                     })?;

@@ -20,7 +20,11 @@ fn invalid_regex_literal_is_a_named_conversion_failure() {
     assert_eq!(error.code, RUNNER_CODE_CONVERSION);
     assert_eq!(error.issue, "runner_invalid_regex_literal");
     assert_eq!(error.arg("construct"), Some("regex literal"));
-    assert!(error.arg("detail").is_some_and(|detail| detail.contains("syntax")));
+    assert!(
+        error
+            .arg("detail")
+            .is_some_and(|detail| detail.contains("syntax"))
+    );
 }
 
 #[test]
