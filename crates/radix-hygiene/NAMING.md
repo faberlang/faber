@@ -142,6 +142,5 @@ work; this rule adds no rename requirement to an individual change.
 
 ## Proof
 
-- The `radix-hygiene` tests report the naming and pack-message baselines and enforce
-  count-only-falls ratchets.
-- `./scripta/test --stage 1-2` runs the hygiene tests in stage 2.
+- The hygiene tests report the naming and pack-message baselines and enforce
+  count-only-falls ratchets alongside the other hygiene budgets.
