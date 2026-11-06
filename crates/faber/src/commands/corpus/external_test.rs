@@ -871,3 +871,58 @@ fn external_case_runs_emitted_source_and_applies_stdout_normalization() {
         b"emit"
     );
 }
+
+/// A `release = true` recipe builds the optimized profile: its product build
+/// passes `--release` to `faber build`, and a recipe without it does not.
+#[test]
+fn release_recipe_passes_release_to_the_product_build() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for release in [false, true] {
+        let dir = tempfile::tempdir().expect("temporary external target");
+        let faber = dir.path().join("fake-faber");
+        let recorded = dir.path().join("build-args.txt");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '#!/bin/sh\\nprintf right\\\\n\\n' > program\nchmod +x program\nprintf '%s/program\\n' \"$PWD\"\n",
+            recorded.display()
+        );
+        std::fs::write(&faber, script).expect("write stand-in faber");
+        std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+            .expect("mark stand-in faber executable");
+        let mut built = case(Outcome::Pass, None);
+        built.target.diagnostic_contains = None;
+        built.dir = dir.path().to_path_buf();
+        built.input = dir.path().join("input.fab");
+        built.expect = Some(Expected {
+            exit: 0,
+            exit_nonzero: false,
+            stdout: None,
+            stderr: None,
+            stdout_contains: Some("right".to_owned()),
+            stderr_contains: None,
+            check_only: false,
+        });
+        let recipe: crate::commands::corpus::SuiteTarget = toml::from_str(&format!(
+            "emit = \"sample\"\nextension = \"src\"\nproduct = true\nrelease = {release}\nrun = [\"{{artifact}}\"]\n"
+        ))
+        .expect("release recipe parses");
+        let mut build_ms = 0.0;
+        let row = super::run_case(
+            &built,
+            0,
+            "custom",
+            "external",
+            &recipe,
+            &faber,
+            dir.path(),
+            &dir.path().join("workspace"),
+            std::time::Instant::now(),
+            &mut build_ms,
+        );
+        assert_eq!(row["status"], "pass", "{row}");
+        let args = std::fs::read_to_string(&recorded).expect("read recorded build args");
+        let args: Vec<&str> = args.lines().collect();
+        assert_eq!(args[..3], ["build", "-t", "sample"], "{args:?}");
+        assert_eq!(args.contains(&"--release"), release, "{args:?}");
+    }
+}

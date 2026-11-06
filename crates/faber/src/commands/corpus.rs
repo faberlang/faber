@@ -187,7 +187,8 @@ struct SuiteManifest {
 
 /// One `[targets.<name>]` recipe: how the `external` lane turns a case's
 /// emitted source into a runnable artifact. The built-in executors (`runner`,
-/// `clif-jit`) use none of this; `rust` and `canonical` read only `runtime`;
+/// `clif-jit`) use none of this; `rust` reads only `runtime` and `release`,
+/// `canonical` only `runtime`;
 /// `gpu` reads only `mode`. Command lists are templates whose `{suite}`,
 /// `{runtime}`, `{workspace}`, `{case_dir}`, `{source}` and `{artifact}`
 /// placeholders the lane substitutes before spawning.
@@ -228,6 +229,12 @@ struct SuiteTarget {
     /// emit-and-link recipe.
     #[serde(default)]
     product: bool,
+    /// Build the optimized profile: `faber build --release` for every product
+    /// or package build this lane runs, and `cargo build --release` on the
+    /// `rust` lane. A suite that measures speed (`corpus/bench`) sets it; a
+    /// correctness suite leaves it off and builds the debug profile.
+    #[serde(default)]
+    release: bool,
     /// Extra files written into the case workspace before building (a
     /// `go.mod`, a module map), each a template expanded with the lane's paths.
     #[serde(default)]
@@ -908,6 +915,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                     .as_ref()
                     .and_then(|item| item.runtime.as_deref())
                     .unwrap_or_else(|| fail_config("rust target requires [targets.rust] runtime")),
+                suite.recipe.as_ref().is_some_and(|item| item.release),
                 &faber,
                 discover_ms,
                 started,

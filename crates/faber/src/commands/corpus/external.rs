@@ -647,7 +647,7 @@ fn run_case(
     let mut package_linked = false;
     let mut package_modules: Vec<PathBuf> = Vec::new();
     let (emitted_code, emit_ms, emit_command) = if package_build {
-        let build_args = vec![
+        let mut build_args = vec![
             faber.display().to_string(),
             "build".to_owned(),
             "-t".to_owned(),
@@ -656,6 +656,9 @@ fn run_case(
             "--out-dir".to_owned(),
             case_dir.display().to_string(),
         ];
+        if recipe.release {
+            build_args.push("--release".to_owned());
+        }
         let built = run_bounded(
             Command::new(faber)
                 .args(&build_args[1..])

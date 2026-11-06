@@ -132,6 +132,7 @@ fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
         run: Vec::new(),
         package_run: Vec::new(),
         product: false,
+        release: false,
         files: BTreeMap::new(),
         links: BTreeMap::new(),
         stdout_lines: BTreeMap::new(),
