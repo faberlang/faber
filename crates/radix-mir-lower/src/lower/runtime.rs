@@ -4852,7 +4852,7 @@ impl FunctionBuilder<'_> {
         if let HirExpressionKind::Literal(HirLiteral::JsonValor(value)) = &source.kind
             && matches!(self.normalized_type(target), Type::Primitive(Primitive::Valor))
         {
-            return self.lower_json_valor_literal(value, Some(target), source.span);
+            return self.lower_json_value_literal(value, Some(target), source.span);
         }
         let operand = self.lower_expr_value(source)?;
         Some(self.adapt_lane_coordinate_operand(operand, source))
