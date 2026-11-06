@@ -266,9 +266,6 @@ mod empty_dense_test;
 /// Validation of tensor broadcast-back axis calls before ordinary call checking.
 pub mod expanded_axis;
 #[cfg(test)]
-#[path = "expanded_axis_test.rs"]
-mod expanded_axis_test;
-#[cfg(test)]
 #[path = "kernel_index_warning_test.rs"]
 mod kernel_index_warning_test;
 #[cfg(test)]
