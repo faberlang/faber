@@ -1558,8 +1558,7 @@ rewrite the annotation form to the keyword head. A declaration carrying both
 the kernel annotation and the keyword head is a named error, never a silent
 merge.
 
-A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28,
-`docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28).
 `內核 name(...) { ... }` is the default tier.
 `內核 name(...) 寬鬆 { ... }` (en `kernel name(...) relaxed { ... }`) adds
 approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float
@@ -1793,9 +1792,8 @@ Faber-preferred for language, stdlib, host routes, or compiler-owned intrinsic A
 Prefer one word. If one word cannot carry the meaning, use snake_case only in
 rare cases. If neither shape works, the method probably does not belong in the
 core surface unless it is critical. Stdlib encode/decode uses the
-mechanical verb trio `pange` / `solve` / `tempta` across modules — see
-`docs/stdlib/stdlib-mechanical-verbs.md`. The public text library is
-`norma:chorda` — see `docs/stdlib/chorda-methods.md`.
+mechanical verb trio `pange` / `solve` / `tempta` across modules. The public
+text library is `norma:text`.
 
 ### Modules (`模組`)
 
@@ -2024,8 +2022,7 @@ happens in the ether): `(a + b) / 2` with `wrapping<u8>` 200 and 100 is
 `+ - * ⇐ ∧ ∨ ⊻ ¬` that feed a store directly, reducing once at the end equals
 reducing each step, so, for number types, a backend may keep per-operation
 modular arithmetic there, where no one can observe the difference (raw bits
-`b8`..`b64` are not numbers and act at their width, `docs/design/numeric-model.md`
-section 8); the operand of `⇒`, `/`, `%`
+`b8`..`b64` are not numbers and act at their width); the operand of `⇒`, `/`, `%`
 and a comparison is read, so it is exact. Ported hash and crypto code keeps its
 results by storing into a `wrapping<W>` slot before dividing, shifting right or
 comparing. Within one policy
@@ -2033,8 +2030,7 @@ family a store into a narrower width applies the slot's policy
 (`wrapping<u32>` into `wrapping<u8>` reduces); crossing policy families needs
 `↦` (superseded 2026-10-27 by ruling 51, ruled and not yet built: a value read
 from any cell is a number and the destination's policy applies to the exact
-value whatever the source's policy; `docs/design/numeric-model.md` section 8,
-*Store policy belongs to the destination*; until it is built the compiler still
+value whatever the source's policy; until it is built the compiler still
 refuses a store from another policy). A constant stored with `←` follows the slot's policy
 (`saturating<u8> w ← 300` is 255, `wrapping<u8> w ← -1` is 255, and a trapping
 slot's certain trap is a compile error); a constant in an `=` position
@@ -2150,8 +2146,8 @@ from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
 `u8`. Only trapping types grow. A `模數<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
-mid-expression (number types only: raw bits `b8`..`b64` act at their width,
-`docs/design/numeric-model.md` section 8). Growth stops at the 64-bit containers: past them the
+mid-expression (number types only: raw bits `b8`..`b64` act at their width).
+Growth stops at the 64-bit containers: past them the
 type keeps the sign of the range (`i64` if it can be negative, else `u64`), so
 `u64 - u64` is `i64` (operator ruling 2026-09-30: it does not become `inf`;
 write `a ↦ inf - b` for the exact difference). `_` slots take the expression's
@@ -2241,7 +2237,7 @@ width, NaN converting to `0` (the cross-tier Rust `as` status quo); integer
 `W` arithmetic traps on overflow while float→integer conversion
 clamps. Overflow policy lives in the type. For number types there are no per-operation
 checked, wrapping, or saturating method families (raw bits `b8`..`b64` act at
-their width, `docs/design/numeric-model.md` section 8). To ask "does this fit?" of untrusted
+their width). To ask "does this fit?" of untrusted
 input, convert it to the narrow type with `↦` and handle the failure through the
 error channel. The `inf` rows are in The unbounded integer `inf`.
 
@@ -2408,7 +2404,7 @@ Construct multi-dimensional tensors via `structa` / `↦`, or build the typed ze
 
 Tensor index/shape intrinsic slots (`accipe`, `ponde`, `forma`, `crea`, `structa`) accept integer lists that fit the canonical `lista<numerus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
 
-Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant (see `docs/design/type-hole-union.md`). Tagged unions use `分支聯集`.
+Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant. Tagged unions use `分支聯集`.
 `copia.unio()` is a set method, not a type constructor.
 
 ### Type Sugar
