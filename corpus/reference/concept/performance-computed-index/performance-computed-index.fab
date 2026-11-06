@@ -1,0 +1,58 @@
++++ toml
+term = "performance-computed-index"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "itera_stmt", "itera_clause", "itera_binding", "expression", "literal", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "assignment", "equality", "equality_tail", "additive_expr", "array_literal", "nota_stmt", "incipit_stmt"]
+category = "tensor"
+summary = "Contrasts computed flat offsets with direct list-element binding for the same sum."
+syntax = "values[3 * node + component] | for from values let value"
+related = ["itera", "lista", "performance-fast-forms"]
+locale = "en"
+
++++ text stdout
+179999700000
+
++++ faber
+# Compare the same 600,000 values in a node/component layout and a direct walk.
+# The optional arguments select the measured form and 50-sweep benchmark mode;
+# corpus execution uses one sweep of the direct walk.
+fn sum_computed(list<int> values, int node_count, int repeats) → int {
+    mut int total ← 0
+    for range 0 ‥ repeats let pass {
+        for range 0 ‥ node_count let node {
+            for range 0 ‥ 3 let component {
+                total ← total + values[3 * node + component]
+            }
+        }
+        total ← total + 0 * pass
+    }
+    return total
+}
+
+fn sum_direct(list<int> values, int repeats) → int {
+    mut int total ← 0
+    for range 0 ‥ repeats let pass {
+        for from values let value {
+            total ← total + value
+        }
+        total ← total + 0 * pass
+    }
+    return total
+}
+
+main args args {
+    mut list<int> values ← []
+    for range 0 ‥ 200000 let node {
+        for range 0 ‥ 3 let component {
+            values.append(3 * node + component)
+        }
+    }
+    mut int repeats ← 1
+    if args.length() ≻ 1 and args[1] ≡ "benchmark" {
+        repeats ← 50
+    }
+    if args.length() ≻ 0 and args[0] ≡ "computed" {
+        print sum_computed(values, 200000, repeats)
+    } else {
+        print sum_direct(values, repeats)
+    }
+}
