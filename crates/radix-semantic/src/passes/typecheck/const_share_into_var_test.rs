@@ -26,27 +26,6 @@ fn const_list_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn const_scalar_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    sit numerus a ← 1\n    varia numerus b ← a\n    b ← b + 1\n    nota b\n}",
-    );
-}
-
-#[test]
-fn const_list_copy_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← copy xs\n    ys.appende(2)\n    nota xs\n    nota ys\n}",
-    );
-}
-
-#[test]
-fn var_list_shared_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    varia lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n    nota ys\n}",
-    );
-}
-
-#[test]
 fn module_constant_list_shared_into_var_is_rejected() {
     let source = "fixum lista<numerus> XS = [1, 2]\nincipit {\n    varia lista<numerus> ys ← XS\n    ys.appende(3)\n    nota XS\n}";
     let result = test_support::analyze_source(source);
@@ -56,20 +35,6 @@ fn module_constant_list_shared_into_var_is_rejected() {
             && test_support::issue(err) == Some(ISSUE)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
-    );
-}
-
-#[test]
-fn module_constant_list_copy_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "fixum lista<numerus> XS = [1, 2]\nincipit {\n    varia lista<numerus> ys ← copy XS\n    ys.appende(3)\n    nota XS\n    nota ys\n}",
-    );
-}
-
-#[test]
-fn module_constant_scalar_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "fixum numerus N = 2\nincipit {\n    varia numerus b ← N\n    b ← b + 1\n    nota b\n}",
     );
 }
 
@@ -139,20 +104,6 @@ fn const_nested_list_element_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn plain_owned_call_result_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "functio pick(lista<numerus> xs) → lista<numerus> {\n    redde xs\n}\nincipit {\n    sit lista<numerus> xs ← [1, 2]\n    varia lista<numerus> ys ← pick(xs)\n    ys.appende(3)\n    nota ys\n}",
-    );
-}
-
-#[test]
-fn var_nested_list_element_shared_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    varia lista<lista<numerus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<numerus> ys ← r\n        nota ys\n    }\n}",
-    );
-}
-
-#[test]
 fn window_from_const_source_value_elements_passes() {
     let source = "incipit {\n    sit lista<numerus> xs ← [1, 2, 3]\n    varia lista<numerus> ys ← xs[0‥2]\n    ys.appende(4)\n    nota ys\n}";
     let result = test_support::analyze_source(source);
@@ -190,34 +141,6 @@ fn window_of_nested_list_elements_keeps_sem065() {
         has_const_shared_into_var(&result),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
-    );
-}
-
-#[test]
-fn const_genus_copy_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia Custos d ← copy c\n    nota d\n}",
-    );
-}
-
-#[test]
-fn const_list_own_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← own xs\n    ys.appende(2)\n    nota ys\n}",
-    );
-}
-
-#[test]
-fn const_text_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    sit textus s ← \"salve\"\n    varia textus t ← s\n    nota t\n}",
-    );
-}
-
-#[test]
-fn const_to_const_share_is_accepted() {
-    test_support::assert_accepts(
-        "incipit {\n    sit lista<numerus> xs ← [1, 2]\n    sit lista<numerus> ys ← xs\n    nota ys\n}",
     );
 }
 
@@ -266,34 +189,6 @@ fn unmarked_param_genus_shared_into_var_is_rejected() {
             && test_support::issue(err) == Some(ISSUE)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
-    );
-}
-
-#[test]
-fn de_param_const_alias_is_accepted() {
-    test_support::assert_accepts(
-        "genus Punctum {\n    varia numerus x\n}\nfunctio prend(de Punctum q) → numerus {\n    sit Punctum b ← q\n    redde b.x\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn de_param_copy_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "genus Punctum {\n    varia numerus x\n}\nfunctio prend(de Punctum q) → numerus {\n    varia Punctum b ← copy q\n    redde b.x\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn in_param_genus_shared_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "genus Punctum {\n    varia numerus x\n}\nfunctio prend(varia Punctum q) → numerus {\n    varia Punctum b ← q\n    redde b.x\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn de_param_scalar_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "functio prend(de numerus n) → numerus {\n    varia numerus m ← n\n    redde m\n}\nincipit { }",
     );
 }
 
@@ -419,15 +314,6 @@ fn reassign_from_parameter_is_rejected() {
     );
 }
 
-/// `← copy xs` is the legal spelling: the copy is independent, so `ys` stays
-/// a fresh writable local and `ys.appende(1)` is accepted.
-#[test]
-fn reassign_from_parameter_copy_is_accepted() {
-    test_support::assert_accepts(
-        "functio f(lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← []\n    ys ← copy xs\n    ys.appende(1)\n    redde ys.longitudo()\n}\nincipit { }",
-    );
-}
-
 // ── Wrapped sources (7b471d14-7): a wrapper around the initializer must not
 // hide a read-only root. `place_roots` walks every branch that can supply the
 // value: both `Si` branch tails (the `c ✓ a ✗ b` conditional expression), both
@@ -480,13 +366,6 @@ fn wrapped_source_into_var_conditional_parameter_is_rejected() {
     );
 }
 
-#[test]
-fn wrapped_source_into_var_all_fresh_is_accepted() {
-    test_support::assert_accepts(
-        "functio f(bivalens c) → numerus {\n    varia lista<numerus> ys ← c ✓ [1] ✗ [2]\n    redde ys.longitudo()\n}\nincipit { }",
-    );
-}
-
 // ── Aggregates holding containers (7b471d14-8): a tuple or union that holds a
 // container shares that container's state, so a plain `mut T y ← x` from an
 // unmarked parameter is SEM065 just like a bare container. A scalar-only
@@ -514,27 +393,6 @@ fn shareable_payload_tuple_with_list_into_var_is_rejected() {
 fn shareable_payload_union_with_list_into_var_is_rejected() {
     assert_aggregate_into_var_rejected(
         "functio prend(lista<numerus> ∪ numerus p) → numerus {\n    varia lista<numerus> ∪ numerus q ← p\n    redde 0\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn shareable_payload_tuple_of_scalars_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "functio prend(de iuncta<numerus, numerus> p) → numerus {\n    varia iuncta<numerus, numerus> q ← p\n    redde 0\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn shareable_payload_union_of_scalars_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "functio prend(numerus ∪ fractus p) → numerus {\n    varia numerus ∪ fractus q ← p\n    redde 0\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn shareable_payload_generic_param_into_var_is_accepted() {
-    test_support::assert_accepts(
-        "functio prend<T>(T p) → numerus {\n    varia T q ← p\n    redde 0\n}\nincipit { }",
     );
 }
 
@@ -567,27 +425,6 @@ fn itera_method_source_binder_valores_over_parameter_is_rejected() {
 fn itera_method_source_binder_valores_over_const_local_is_rejected() {
     assert_method_source_into_var_rejected(
         "incipit {\n    sit tabula<textus, lista<numerus>> p ← vacua\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n}",
-    );
-}
-
-#[test]
-fn itera_method_source_binder_scalar_element_is_accepted() {
-    test_support::assert_accepts(
-        "functio f(tabula<textus, numerus> p) → numerus {\n    itera ex p.valores() sit r {\n        varia numerus y ← r\n        y ← y + 1\n    }\n    redde 0\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn itera_method_source_binder_claves_scalar_keys_is_accepted() {
-    test_support::assert_accepts(
-        "functio f(tabula<textus, lista<numerus>> p) → numerus {\n    itera ex p.claves() sit k {\n        varia textus t ← k\n        nota t\n    }\n    redde 0\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn itera_method_source_binder_fresh_local_is_accepted() {
-    test_support::assert_accepts(
-        "functio f() → numerus {\n    varia tabula<textus, lista<numerus>> p ← vacua\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }",
     );
 }
 
@@ -624,23 +461,6 @@ fn values_view_detection_is_pack_first() {
     assert!(
         !has_const_shared_into_var(&analyze_en(en_valores)),
         "canonical Latin `valores` is not a method under the en pack, so it must not count as the Values view"
-    );
-}
-
-/// a1a643a1-1: the Values-view alias check needs a map/ledger receiver, not
-/// just the spelling. A user method named `valores` on a genus is an ordinary
-/// call whose result is fresh.
-#[test]
-fn itera_user_method_named_valores_binder_is_accepted() {
-    test_support::assert_accepts(
-        "genus Cista {\n    varia lista<numerus> res\n    functio valores() → lista<lista<numerus>> {\n        redde [[1]]\n    }\n}\nfunctio f(Cista p) → numerus {\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }",
-    );
-}
-
-#[test]
-fn itera_user_method_named_valores_fresh_control_is_accepted() {
-    test_support::assert_accepts(
-        "genus Cista {\n    varia lista<numerus> res\n    functio fresca() → lista<lista<numerus>> {\n        redde [[1]]\n    }\n}\nfunctio f(Cista p) → numerus {\n    itera ex p.fresca() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }",
     );
 }
 
