@@ -81,19 +81,19 @@ fn eval_float_bytes(bytes: Vec<u8>, hint: &str, width: NumericWidth) -> Result<V
 }
 
 #[test]
-fn octeti_endian_be_u32_is_deadbeef() {
+fn bytes_endian_be_u32_is_deadbeef() {
     let result = eval_bytes(vec![0xde, 0xad, 0xbe, 0xef], "Be", NumericWidth::U32).expect("be u32");
     assert_eq!(result, Value::UInt(0xDEAD_BEEF));
 }
 
 #[test]
-fn octeti_endian_le_u32_is_efbeadde() {
+fn bytes_endian_le_u32_is_efbeadde() {
     let result = eval_bytes(vec![0xde, 0xad, 0xbe, 0xef], "Le", NumericWidth::U32).expect("le u32");
     assert_eq!(result, Value::UInt(0xEFBE_ADDE));
 }
 
 #[test]
-fn octeti_endian_short_window_fails() {
+fn bytes_endian_short_window_fails() {
     let err = eval_bytes(vec![0xde, 0xad, 0xbe], "Be", NumericWidth::U32)
         .expect_err("3-byte source must fail");
     assert_eq!(
@@ -104,7 +104,7 @@ fn octeti_endian_short_window_fails() {
 
 #[test]
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-fn octeti_endian_le_f32_preserves_bits() {
+fn bytes_endian_le_f32_preserves_bits() {
     let result =
         eval_float_bytes(vec![0x00, 0x00, 0x80, 0x3f], "Le", NumericWidth::F32).expect("le f32");
     let Value::Float(value) = result else {
@@ -115,7 +115,7 @@ fn octeti_endian_le_f32_preserves_bits() {
 
 #[test]
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-fn octeti_endian_le_f32_preserves_noncanonical_bits() {
+fn bytes_endian_le_f32_preserves_noncanonical_bits() {
     let result =
         eval_float_bytes(vec![0xde, 0xad, 0xbe, 0xef], "Le", NumericWidth::F32).expect("le f32");
     let Value::Float(value) = result else {
@@ -125,7 +125,7 @@ fn octeti_endian_le_f32_preserves_noncanonical_bits() {
 }
 
 #[test]
-fn octeti_endian_be_f64_decodes() {
+fn bytes_endian_be_f64_decodes() {
     let result = eval_float_bytes(
         vec![0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         "Be",
@@ -267,7 +267,7 @@ fn round_trip_int(value: i128, width: NumericWidth, hint: &str) -> i128 {
 }
 
 #[test]
-fn scalar_octeti_roundtrip_f32_bit_patterns() {
+fn scalar_bytes_roundtrip_f32_bit_patterns() {
     let cases = [
         (0x0000_0000_u64, "+0.0"),
         (0x8000_0000, "-0.0"),
@@ -291,7 +291,7 @@ fn scalar_octeti_roundtrip_f32_bit_patterns() {
 }
 
 #[test]
-fn scalar_octeti_roundtrip_f64_bit_patterns() {
+fn scalar_bytes_roundtrip_f64_bit_patterns() {
     let cases = [
         (0x0000_0000_0000_0000_u64, "+0.0"),
         (0x8000_0000_0000_0000, "-0.0"),
@@ -314,7 +314,7 @@ fn scalar_octeti_roundtrip_f64_bit_patterns() {
 }
 
 #[test]
-fn scalar_octeti_roundtrip_integer_extremes() {
+fn scalar_bytes_roundtrip_integer_extremes() {
     let cases = [
         (i128::from(i16::MIN), NumericWidth::I16, "i16::MIN"),
         (i128::from(i16::MAX), NumericWidth::I16, "i16::MAX"),
@@ -338,7 +338,7 @@ fn scalar_octeti_roundtrip_integer_extremes() {
 }
 
 #[test]
-fn scalar_octeti_roundtrip_byte_images() {
+fn scalar_bytes_roundtrip_byte_images() {
     assert_eq!(
         encode_scalar(Value::UInt(0x0102), NumericWidth::U16, "Le"),
         vec![0x02, 0x01],

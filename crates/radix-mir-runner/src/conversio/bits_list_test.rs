@@ -141,7 +141,7 @@ fn elements(value: &Value) -> Vec<Value> {
 }
 
 #[test]
-fn octeti_to_lista_reads_each_element_in_the_hinted_byte_order() {
+fn bytes_to_list_reads_each_element_in_the_hinted_byte_order() {
     let cases: [(NumericWidth, &str, &[u8], Value); 10] = [
         (NumericWidth::U16, "Le", &[0x01, 0x02], Value::Int(0x0201)),
         (NumericWidth::U16, "Be", &[0x01, 0x02], Value::Int(0x0102)),
@@ -186,7 +186,7 @@ fn octeti_to_lista_reads_each_element_in_the_hinted_byte_order() {
 }
 
 #[test]
-fn octeti_to_lista_element_i_comes_from_bytes_i_times_width() {
+fn bytes_to_list_element_i_comes_from_bytes_i_times_width() {
     let bytes: Vec<u8> = (0..16).collect();
     let le = bytes_to_list(&bytes, NumericWidth::U32, "Le").expect("le");
     assert_eq!(
@@ -211,7 +211,7 @@ fn octeti_to_lista_element_i_comes_from_bytes_i_times_width() {
 }
 
 #[test]
-fn octeti_lista_round_trip_is_bit_identical_in_both_orders() {
+fn bytes_list_round_trip_is_bit_identical_in_both_orders() {
     // A deterministic spread of every byte value, 64 bytes (a multiple of
     // every element width).
     let mut state = 0x9e37_79b9_u32;
@@ -231,7 +231,7 @@ fn octeti_lista_round_trip_is_bit_identical_in_both_orders() {
 }
 
 #[test]
-fn octeti_lista_round_trip_keeps_float_nan_payloads_and_signed_zero() {
+fn bytes_list_round_trip_keeps_float_nan_payloads_and_signed_zero() {
     // f32: signaling NaN, quiet NaN with payload, -0.0, smallest subnormal,
     // negative infinity. A hardware widen to f64 quiets a signaling NaN, so
     // these must not take that route.
@@ -283,7 +283,7 @@ fn octeti_lista_round_trip_keeps_float_nan_payloads_and_signed_zero() {
 }
 
 #[test]
-fn octeti_to_lista_non_multiple_length_is_a_recoverable_named_failure() {
+fn bytes_to_list_non_multiple_length_is_a_recoverable_named_failure() {
     for element in WIDE_ELEMENTS {
         let len = match element {
             NumericWidth::U16 | NumericWidth::I16 => 3,
@@ -300,7 +300,7 @@ fn octeti_to_lista_non_multiple_length_is_a_recoverable_named_failure() {
 }
 
 #[test]
-fn octeti_lista_empty_converts_both_ways() {
+fn bytes_list_empty_converts_both_ways() {
     for element in WIDE_ELEMENTS {
         let list = bytes_to_list(&[], element, "Le").expect("empty octeti");
         assert!(elements(&list).is_empty());
@@ -310,7 +310,7 @@ fn octeti_lista_empty_converts_both_ways() {
 }
 
 #[test]
-fn primitive_octeti_encode_in_the_other_order_reverses_each_element() {
+fn primitive_bytes_encode_in_the_other_order_reverses_each_element() {
     let bytes: Vec<u8> = (0..32).map(|i| i * 7).collect();
     for element in WIDE_ELEMENTS {
         let width = match element {
@@ -331,7 +331,7 @@ fn primitive_octeti_encode_in_the_other_order_reverses_each_element() {
 }
 
 #[test]
-fn primitive_octeti_and_raw_bits_lists_regroup_at_every_width() {
+fn primitive_bytes_and_raw_bits_lists_regroup_at_every_width() {
     let mut types = TypeTable::new();
     let octeti = types.primitive(Primitive::Octeti);
     // Aliases must retain the primitive byte representation in both directions.
@@ -352,7 +352,7 @@ fn primitive_octeti_and_raw_bits_lists_regroup_at_every_width() {
 }
 
 #[test]
-fn primitive_octeti_ragged_decode_uses_typed_list_recovery() {
+fn primitive_bytes_ragged_decode_uses_typed_list_recovery() {
     use radix_mir::{MirBlockId, MirFunction, MirFunctionId, MirOperand, MirTemp, MirTempId};
 
     for element in WIDE_ELEMENTS {

@@ -8,7 +8,7 @@ use radix_types::{Primitive, TypeTable};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn lista(items: Vec<Value>) -> Value {
+fn list(items: Vec<Value>) -> Value {
     Value::Array(Rc::new(RefCell::new(items)))
 }
 
@@ -37,7 +37,7 @@ fn extract(value: Value, recovery: Option<MirOperand>) -> Result<Value, RunnerEr
 }
 
 #[test]
-fn octeti_valor_extracts_opaque_host_bytes_without_utf8_decoding() {
+fn bytes_value_extracts_opaque_host_bytes_without_utf8_decoding() {
     let bytes = vec![0, 127, 255];
     assert_eq!(
         extract(Value::Octeti(bytes.clone()), None).expect("opaque bytes"),
@@ -46,7 +46,7 @@ fn octeti_valor_extracts_opaque_host_bytes_without_utf8_decoding() {
 }
 
 #[test]
-fn octeti_valor_extracts_authored_boxed_bytes_without_changing_boxing() {
+fn bytes_value_extracts_authored_boxed_bytes_without_changing_boxing() {
     let bytes = b"{\"prompt\":\"hi\"}".to_vec();
     let types = TypeTable::new();
     let interner = Interner::new();
@@ -63,7 +63,7 @@ fn octeti_valor_extracts_authored_boxed_bytes_without_changing_boxing() {
         .expect("box authored bytes");
     assert_eq!(
         boxed,
-        lista(
+        list(
             bytes
                 .iter()
                 .map(|byte| Value::Int(i64::from(*byte)))
@@ -77,9 +77,9 @@ fn octeti_valor_extracts_authored_boxed_bytes_without_changing_boxing() {
 }
 
 #[test]
-fn octeti_valor_extracts_empty_and_boundary_byte_lists() {
+fn bytes_value_extracts_empty_and_boundary_byte_lists() {
     for bytes in [vec![], vec![0, 127, 255]] {
-        let boxed = lista(
+        let boxed = list(
             bytes
                 .iter()
                 .map(|byte| Value::Int(i64::from(*byte)))
@@ -93,16 +93,16 @@ fn octeti_valor_extracts_empty_and_boundary_byte_lists() {
 }
 
 #[test]
-fn octeti_valor_rejects_non_bytes_and_bad_lists_atomically() {
+fn bytes_value_rejects_non_bytes_and_bad_lists_atomically() {
     for invalid in [
         Value::Nil,
         Value::Str("abc".into()),
         Value::Bool(true),
-        lista(vec![Value::Int(0), Value::Int(-1)]),
-        lista(vec![Value::Int(0), Value::Int(256)]),
-        lista(vec![Value::Int(0), Value::Float(1.0)]),
-        lista(vec![Value::Int(0), Value::Str("1".into())]),
-        lista(vec![Value::Int(0), Value::Bool(true)]),
+        list(vec![Value::Int(0), Value::Int(-1)]),
+        list(vec![Value::Int(0), Value::Int(256)]),
+        list(vec![Value::Int(0), Value::Float(1.0)]),
+        list(vec![Value::Int(0), Value::Str("1".into())]),
+        list(vec![Value::Int(0), Value::Bool(true)]),
     ] {
         let err = extract(invalid, None).expect_err("not a byte carrier");
         assert_eq!(err.issue, "runner_valor_to_list_b8_conversion_failed");
@@ -110,10 +110,10 @@ fn octeti_valor_rejects_non_bytes_and_bad_lists_atomically() {
 }
 
 #[test]
-fn octeti_valor_failed_extraction_honors_recovery() {
+fn bytes_value_failed_extraction_honors_recovery() {
     assert_eq!(
         extract(
-            lista(vec![Value::Int(7), Value::Int(256)]),
+            list(vec![Value::Int(7), Value::Int(256)]),
             Some(MirOperand::Constant(MirConstant::Octeti(vec![9])))
         )
         .expect("recover all bytes, not a partial prefix"),

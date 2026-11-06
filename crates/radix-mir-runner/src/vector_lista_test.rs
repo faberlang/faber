@@ -9,7 +9,7 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, TypeId, TypeTable};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn eval_vector_to_lista() -> Result<Value, RunnerError> {
+fn eval_vector_to_list() -> Result<Value, RunnerError> {
     let mut type_table = TypeTable::new();
     let element = type_table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let width = type_table.intern_index(IndexExpr::Literal(3));
@@ -51,8 +51,8 @@ fn eval_vector_to_lista() -> Result<Value, RunnerError> {
 }
 
 #[test]
-fn vector_to_lista_f32_copies_lanes_in_order() {
-    let result = eval_vector_to_lista().expect("vector<f32, magnitudo 3> to lista<f32>");
+fn vector_to_list_f32_copies_lanes_in_order() {
+    let result = eval_vector_to_list().expect("vector<f32, magnitudo 3> to lista<f32>");
     let Value::Array(items) = result else {
         panic!("expected lista, got {result:?}");
     };

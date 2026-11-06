@@ -49,7 +49,7 @@ fn magnus(digits: &str) -> Value {
 }
 
 #[test]
-fn valor_numerus_width_extracts_in_range_payload() {
+fn value_integer_width_extracts_in_range_payload() {
     assert_eq!(
         extract_to(sized(NumericWidth::U8), Value::Int(200), None).expect("in range"),
         Value::Int(200)
@@ -65,7 +65,7 @@ fn valor_numerus_width_extracts_in_range_payload() {
 }
 
 #[test]
-fn valor_numerus_width_overflow_fails_on_error_channel() {
+fn value_integer_width_overflow_fails_on_error_channel() {
     for (target, payload) in [
         (sized(NumericWidth::U8), 300),
         (sized(NumericWidth::I8), 128),
@@ -77,7 +77,7 @@ fn valor_numerus_width_overflow_fails_on_error_channel() {
 }
 
 #[test]
-fn valor_numerus_width_overflow_recovers_with_bottom() {
+fn value_integer_width_overflow_recovers_with_bottom() {
     assert_eq!(
         extract_to(
             sized(NumericWidth::U8),
@@ -90,7 +90,7 @@ fn valor_numerus_width_overflow_recovers_with_bottom() {
 }
 
 #[test]
-fn valor_numerus_width_unsized_and_inf_unchanged() {
+fn value_integer_width_unsized_and_inf_unchanged() {
     assert_eq!(
         extract_to(
             Type::Primitive(Primitive::Numerus),

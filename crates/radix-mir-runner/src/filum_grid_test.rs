@@ -359,7 +359,7 @@ fn float_grid_sum_uses_shared_exact_float_accumulator() {
 }
 
 #[test]
-fn float_filum_sum_rounds_exact_total_once_for_grid_and_host_routes() {
+fn float_thread_sum_rounds_exact_total_once_for_grid_and_host_routes() {
     let square_values = (0..1_048_576_usize)
         .map(|index| {
             let value = (index % 97) as f32;
@@ -471,7 +471,7 @@ fn flat_nested_host_sum_invokes_the_term_helper_and_accumulates_exactly() {
 }
 
 #[test]
-fn float_filum_sum_uses_exact_accumulation_for_f16_bf16_and_f64() {
+fn float_thread_sum_uses_exact_accumulation_for_f16_bf16_and_f64() {
     for (width, values) in [
         (
             NumericWidth::F16,
@@ -537,7 +537,7 @@ fn grouped_float_sum_keeps_each_bucket_exact_until_its_result_rounding() {
 }
 
 #[test]
-fn nested_filum_reduce_executes_as_a_row_major_reference_fold() {
+fn nested_thread_reduce_executes_as_a_row_major_reference_fold() {
     let result = run_ungrouped(
         MirFilumForm::Nested,
         NumericWidth::F32,
