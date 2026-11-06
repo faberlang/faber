@@ -42,6 +42,8 @@ pub mod hints;
 pub mod hygiene;
 /// Lossy identifier cleanup and bounded static-name selection.
 pub mod ident;
+/// Read-only structural selection of top-level lane regions in analyzed HIR.
+pub mod lane_region;
 /// Native effect route collection and declared-target admission.
 pub mod leaf_gate;
 /// Whole-type-arena admission for insertion-ordered ledger maps.
@@ -52,8 +54,6 @@ pub mod library_module;
 pub mod list_window_gate;
 /// Typed HIR recognition and refusal of selected list operator shapes.
 pub mod lista_lift_gate;
-/// Read-only structural selection of top-level lane regions in analyzed HIR.
-pub mod lane_region;
 /// HIR declaration spelling recovery and lexical binding classification.
 pub mod names;
 /// Type admission and unlowered ranged-value rejection; see the module contracts.

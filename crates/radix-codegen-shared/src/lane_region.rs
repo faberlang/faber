@@ -37,14 +37,19 @@ pub enum LaneRegionError {
     /// A second region follows a previously recognized region.
     SecondRegion { first_span: Span, second_span: Span },
     /// Executable work follows an iteration region.
-    PostLoopStatement { region_span: Span, statement_span: Span },
+    PostLoopStatement {
+        region_span: Span,
+        statement_span: Span,
+    },
 }
 
 /// Select the single top-level lane region using the structural MIR-preparation contract.
 ///
 /// Only top-level statements and the optional tail are inspected. This query is not an admission
 /// proof: target and kernel legality remain responsibilities of later phases.
-pub fn select_lane_region(block: &HirBlock) -> Result<Option<LaneRegionSelection<'_>>, LaneRegionError> {
+pub fn select_lane_region(
+    block: &HirBlock,
+) -> Result<Option<LaneRegionSelection<'_>>, LaneRegionError> {
     let mut regions: Vec<&HirExpression> = block.statements.iter().filter_map(lane_loop).collect();
     if let Some(tail) = block.expr.as_deref().and_then(tail_lane_loop) {
         regions.push(tail);
@@ -53,11 +58,20 @@ pub fn select_lane_region(block: &HirBlock) -> Result<Option<LaneRegionSelection
         return Ok(None);
     };
     if let Some(second) = regions.get(1) {
-        return Err(LaneRegionError::SecondRegion { first_span: first.span, second_span: second.span });
+        return Err(LaneRegionError::SecondRegion {
+            first_span: first.span,
+            second_span: second.span,
+        });
     }
     let returned_alias = block.statements.iter().find_map(|statement| {
-        let HirStatementKind::Local(local) = &statement.kind else { return None };
-        local.init.as_ref().filter(|init| init.id == first.id).map(|_| local.def_id)
+        let HirStatementKind::Local(local) = &statement.kind else {
+            return None;
+        };
+        local
+            .init
+            .as_ref()
+            .filter(|init| init.id == first.id)
+            .map(|_| local.def_id)
     });
     let after_loop = block.statements.iter()
         .skip_while(|statement| lane_loop(statement).is_none_or(|expr| expr.id != first.id))
@@ -70,19 +84,41 @@ pub fn select_lane_region(block: &HirBlock) -> Result<Option<LaneRegionSelection
             !returns_alias && !matches!(statement.kind, HirStatementKind::Tacet | HirStatementKind::Redde(None))
         });
     let trailing = block.expr.as_deref().filter(|expr| expr.id != first.id);
-    if !is_reduce_region(first) {
-        if let Some(statement_span) = after_loop.map(|statement| statement.span).or(trailing.map(|expr| expr.span)) {
-            return Err(LaneRegionError::PostLoopStatement { region_span: first.span, statement_span });
-        }
+    if !is_reduce_region(first)
+        && let Some(statement_span) = after_loop
+            .map(|statement| statement.span)
+            .or(trailing.map(|expr| expr.span))
+    {
+        return Err(LaneRegionError::PostLoopStatement {
+            region_span: first.span,
+            statement_span,
+        });
     }
     let (kind, lane_binding) = if let Some(reduction) = grid_reduction_from_expr(first) {
-        let HirExpressionKind::Reduction { filum: Some(binding), .. } = &reduction.kind else { return Ok(None) };
+        let HirExpressionKind::Reduction {
+            filum: Some(binding),
+            ..
+        } = &reduction.kind
+        else {
+            return Ok(None);
+        };
         (LaneRegionKind::Reduction, *binding)
     } else {
-        let HirExpressionKind::Itera { filum: Some(binding), mode: HirIteraMode::Ex, .. } = &first.kind else { return Ok(None) };
+        let HirExpressionKind::Itera {
+            filum: Some(binding),
+            mode: HirIteraMode::Ex,
+            ..
+        } = &first.kind
+        else {
+            return Ok(None);
+        };
         (LaneRegionKind::Iteration, *binding)
     };
-    Ok(Some(LaneRegionSelection { expression: first, lane_binding, kind }))
+    Ok(Some(LaneRegionSelection {
+        expression: first,
+        lane_binding,
+        kind,
+    }))
 }
 
 /// Return a grid reduction using the existing one-conversion/coalesce recognition rule.
@@ -92,42 +128,75 @@ pub fn grid_reduction_from_expr(expr: &HirExpression) -> Option<&HirExpression> 
         HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, _) => lhs.as_ref(),
         _ => expr,
     };
-    matches!(&reduction.kind, HirExpressionKind::Reduction { filum: Some(_), group: None, .. })
-        .then_some(reduction)
-        .or_else(|| grouped_grid_reduction(reduction))
+    matches!(
+        &reduction.kind,
+        HirExpressionKind::Reduction {
+            filum: Some(_),
+            group: None,
+            ..
+        }
+    )
+    .then_some(reduction)
+    .or_else(|| grouped_grid_reduction(reduction))
 }
 
 fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
     match &statement.kind {
         HirStatementKind::Expr(expr) => tail_lane_loop(expr),
-        HirStatementKind::Local(local) => local.init.as_ref().and_then(|expr| grouped_grid_reduction(expr).map(|_| expr)),
+        HirStatementKind::Local(local) => local
+            .init
+            .as_ref()
+            .and_then(|expr| grouped_grid_reduction(expr).map(|_| expr)),
         HirStatementKind::Redde(Some(expr)) if grouped_grid_reduction(expr).is_some() => Some(expr),
         _ => None,
     }
 }
 
 fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
-    if matches!(&expr.kind, HirExpressionKind::Itera { filum: Some(_), mode: HirIteraMode::Ex, .. }) {
+    if matches!(
+        &expr.kind,
+        HirExpressionKind::Itera {
+            filum: Some(_),
+            mode: HirIteraMode::Ex,
+            ..
+        }
+    ) {
         return Some(expr);
     }
-    let candidate = match &expr.kind { HirExpressionKind::Assign(_, value) => value.as_ref(), _ => expr };
+    let candidate = match &expr.kind {
+        HirExpressionKind::Assign(_, value) => value.as_ref(),
+        _ => expr,
+    };
     grid_reduction_from_expr(candidate).map(|_| candidate)
 }
 
 fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
-    matches!(&expr.kind, HirExpressionKind::Reduction {
-        op: HirReductionOp::Sum | HirReductionOp::Count, filum: Some(_), group: Some(_), ..
-    }).then_some(expr)
+    matches!(
+        &expr.kind,
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum | HirReductionOp::Count,
+            filum: Some(_),
+            group: Some(_),
+            ..
+        }
+    )
+    .then_some(expr)
 }
 
 fn peel_implicit_narrowing(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
-        HirExpressionKind::Conversio { source, implicit: Some(_), .. } => source,
+        HirExpressionKind::Conversio {
+            source,
+            implicit: Some(_),
+            ..
+        } => source,
         _ => expr,
     }
 }
 
-fn is_reduce_region(expr: &HirExpression) -> bool { grid_reduction_from_expr(expr).is_some() }
+fn is_reduce_region(expr: &HirExpression) -> bool {
+    grid_reduction_from_expr(expr).is_some()
+}
 
 #[cfg(test)]
 #[path = "lane_region_test.rs"]
