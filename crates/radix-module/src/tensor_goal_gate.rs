@@ -67,7 +67,7 @@ pub fn run_types_gate() {
 ///
 /// # Panics
 ///
-/// Panics if a sized conversio unexpectedly fails to typecheck, or if the
+/// Panics if a sized conversion unexpectedly fails to typecheck, or if the
 /// retired `numerus<f32>` spelling is not rejected with the expected wrapper
 /// diagnostic.
 pub fn run_convert_gate() {

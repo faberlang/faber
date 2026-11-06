@@ -1,5 +1,5 @@
 //! LSR-W0-SEMANTIC typecheck pins for the argmaxima/argminima method twins:
-//! the `numerus ∪ nihil` index shape on numeric lista receivers, the `vel`
+//! the `numerus ∪ nihil` index shape on numeric list receivers, the `vel`
 //! composition that shape buys, and the numeric-element gate. The
 //! tie/NaN/empty execution laws are pinned by the owning runner tests
 //! (`radix-mir-runner/src/arg_extremum_test.rs`).

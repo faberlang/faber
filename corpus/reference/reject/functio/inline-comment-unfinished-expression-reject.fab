@@ -15,8 +15,8 @@ diagnostics = ["LEX007:inline_hash_after_code"]
 check_only = true
 
 +++ faber
-functio value() → numerus {
-    sit numerus answer ← 1 + # unfinished expression
+fn value() → int {
+    let int answer ← 1 + # unfinished expression
         2
-    redde answer
+    return answer
 }

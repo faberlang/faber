@@ -609,7 +609,7 @@ fn comptime_class_constant_survives_the_fhir_round_trip() {
 
 #[test]
 fn insere_local_static_loads() {
-    // `insere-local.fab` carries a module-level `const string SUMMA = comptime
+    // `insere-local.fab` carries a module-level `const string Sum = comptime
     // { return embed "nuntius.txt" }`. The authored body survives folding in
     // `HirStatic::authored` and holds HirIds (the `embed` site) that the loader
     // must keep resolvable; this pins the dangling `HirId` case.

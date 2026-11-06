@@ -1391,7 +1391,7 @@ main {}
         .find(|kernel| kernel.name == "k")
         .expect("kernel row exists");
     // The requirement is recorded, not erased: authored f64 and the f64 result
-    // of i32 true division both appear as Fractus/F64 carriers.
+    // of i32 true division both appear as float/F64 carriers.
     assert!(
         kernel
             .target_reports

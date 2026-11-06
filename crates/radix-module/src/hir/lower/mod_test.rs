@@ -1624,7 +1624,7 @@ functio traverse() → vacuum {
 
 #[test]
 fn llm_pack_kernel_annotation_lowers_to_latin_nucleum_family() {
-    // annotation-locale wave 1: surface `@ kernel` under en → HIR family "nucleum".
+    // annotation-locale wave 1: surface `@ kernel` under en → HIR family "kernel".
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack should load");
 

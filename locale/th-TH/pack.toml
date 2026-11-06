@@ -354,8 +354,8 @@ message = "คอมเมนต์บล็อกแบบ C ไม่ปิด
 help = "ขึ้นต้นคอมเมนต์ด้วย # แทน // หรือ /* */"
 
 [diagnostics.LEX007]
-message = "ไม่รับคอมเมนต์ในบรรทัดเดียวกับโค้ด"
-help = "ย้ายคอมเมนต์ # ไปไว้บรรทัดของตนเองเหนือโค้ดที่อธิบาย"
+message = "คอมเมนต์ # อยู่ท้ายบรรทัดได้เฉพาะเมื่อบรรทัดจบคำสั่งสมบูรณ์หรือเปิดบล็อก"
+help = "วาง # หลังคำสั่งที่สมบูรณ์หรือวงเล็บปีกกาเปิดบล็อก ห้ามวางในนิพจน์ที่ยังไม่สมบูรณ์"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "คอมเมนต์ # อยู่ท้ายบรรทัดที่จบคำสั่งหรือเปิดบล็อกได้"
@@ -602,7 +602,7 @@ help = "เขียน `{keyword} T {name} ← {marker} value`; ต่อมา
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "การประกาศ `{keyword}` ขณะรันถูกยกเลิกแล้ว; `{name}` เป็นชื่อขณะรัน"
-help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} _ {name} ← …` เพื่อให้อนุมานชนิด); `{fixum}` ระบุข้อเท็จจริงตอนคอมไพล์และใช้คู่กับ `=`"
+help = "เขียน `{sit} T {name} ← …` (หรือ `{sit} {magnitudo} N ← value` สำหรับพยานขนาดขณะรัน); `{fixum}` รวมถึง `{fixum} {magnitudo}` ใช้ได้เฉพาะตอนคอมไพล์และต้องใช้ `=`; initializer แบบ await ใช้ `{sit}` ไม่ใช่ `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` ใช้ได้เฉพาะรูป `←` ที่มีค่า; รูป `=` แบบคงที่ต้องเป็น `const size`"

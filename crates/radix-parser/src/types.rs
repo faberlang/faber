@@ -38,7 +38,7 @@ use std::collections::HashSet;
 
 /// Heads whose arguments are capacities spelled in the type surface itself.
 ///
-/// `lista`, `queue`, `stack`, `textus`, and `ascii` carry their bound in the
+/// `list`, `queue`, `stack`, `text`, and `ascii` carry their bound in the
 /// type, so their applied arguments keep the explicit `Type` shape. Generic heads
 /// (`Box<T>`, user genera) use the kinded split instead: their parameter kinds
 /// are only known from declaration metadata.

@@ -159,18 +159,28 @@ fn accepts_trailing_comment_with_english_and_latin_readers() {
         &EnglishTestPack,
     ));
     assert!(english.success(), "{:?}", english.errors);
-    assert!(
-        english.program.unwrap().statements[0]
-            .trailing_comment
-            .is_some()
+    assert_eq!(
+        english.interner.resolve(
+            english.program.as_ref().unwrap().statements[0]
+                .trailing_comment
+                .as_ref()
+                .expect("English trailing comment")
+                .text,
+        ),
+        " en"
     );
 
     let latin = parse_program_la("sit numerus x ← 1 # la\n");
     assert!(latin.success(), "{:?}", latin.errors);
-    assert!(
-        latin.program.unwrap().statements[0]
-            .trailing_comment
-            .is_some()
+    assert_eq!(
+        latin.interner.resolve(
+            latin.program.as_ref().unwrap().statements[0]
+                .trailing_comment
+                .as_ref()
+                .expect("Latin trailing comment")
+                .text,
+        ),
+        " la"
     );
 }
 

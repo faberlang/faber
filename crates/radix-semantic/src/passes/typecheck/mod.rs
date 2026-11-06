@@ -486,7 +486,7 @@ pub(crate) struct TypeChecker<'a> {
     /// markers: the call must echo `axis` on exactly those positions.
     pub axis_params: FxHashMap<DefId, Vec<bool>>,
 
-    /// Method nucleum roles keyed by (struct-or-interface def, method name).
+    /// Method kernel roles keyed by (struct-or-interface def, method name).
     pub method_nucleum_roles: FxHashMap<(DefId, Symbol), NucleumRole>,
 
     /// Source method identities keyed by (owning class, method name).

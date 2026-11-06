@@ -83,7 +83,7 @@ pub(crate) enum Num {
     Regex,
     /// A `d64`: an exact decimal behind a handle.
     Dec,
-    /// Open data (`valor`, `json`): a box of one tagged payload.
+    /// Open data (`value`, `json`): a box of one tagged payload.
     Dyn,
     /// An unbounded integer behind a handle.
     Inf,
@@ -396,7 +396,7 @@ fn bits_unsigned_pair(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
 /// A bounded array of trapping integers read as raw bits, such as the literal `[8] ↦ list<b8>`.
 ///
 /// The runner copies a bounded array's cells without converting them, so the elements stay
-/// integers (they display as `8`, not `0x08`) and a later `↦ textus` reads their values. The plan
+/// integers (they display as `8`, not `0x08`) and a later `↦ text` reads their values. The plan
 /// is therefore a plain copy. An unbounded array source converts element by element in the
 /// runner, which has no native route yet.
 fn bounded_ints_as_bits(table: &TypeTable, source: TypeId, from: TypeId, to: TypeId) -> bool {
@@ -1117,7 +1117,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Build a tensor from a flat list with literal extents, failing as `lista ↦ tensor` does.
+    /// Build a tensor from a flat list with literal extents, failing as `list ↦ tensor` does.
     ///
     /// The bridge returns a zero handle when the list does not fill the shape, which follows the
     /// conversion's recovery or error route with the interpreter's own wording.
@@ -1305,7 +1305,7 @@ impl FunctionLower<'_, '_> {
     /// Copy the list an open-data box holds into a list variable, routing any other payload (or an
     /// absent box) as a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `lista<valor>` destination: the document's
+    /// The caller establishes a `value` source and a `list<value>` destination: the document's
     /// elements are already open-data boxes, so none is converted. The runtime returns a fresh list
     /// sharing those element cells, or null for a mismatch, which follows the conversion's
     /// recovery or error route.
@@ -1343,7 +1343,7 @@ impl FunctionLower<'_, '_> {
     /// Copy the byte list an open-data box holds into a `b8` list variable, routing any other
     /// payload, an absent box, or an element outside `0..=255` as a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `list<b8>` destination. The runtime returns
+    /// The caller establishes a `value` source and a `list<b8>` destination. The runtime returns
     /// a fresh list of byte patterns, or null for a mismatch, which follows the conversion's
     /// recovery or error route with the interpreter's wording.
     ///
@@ -1377,7 +1377,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Build the json object for a struct value, failing as `valor ↦ json` does on a non-finite
+    /// Build the json object for a struct value, failing as `value ↦ json` does on a non-finite
     /// number.
     ///
     /// The caller establishes a struct source and a `json` destination. The object holds one entry
@@ -1485,7 +1485,7 @@ impl FunctionLower<'_, '_> {
     /// Read an open-data box as a json document: the same box, once the runtime has checked it
     /// is an object root holding only finite numbers, otherwise a conversion failure.
     ///
-    /// The caller establishes a `valor` source and a `json` destination. Both are the one boxed
+    /// The caller establishes a `value` source and a `json` destination. Both are the one boxed
     /// representation, so a document passes through unchanged.
     ///
     /// # Errors
@@ -2570,7 +2570,7 @@ impl FunctionLower<'_, '_> {
             .unwrap_or(10)
     }
 
-    /// `textus ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
+    /// `text ↦ inf`: an exact parse by the radix hint. The runtime returns null and sets the
     /// parse status for malformed text; the unbounded target has no range to check.
     fn text_to_inf(
         &mut self,
@@ -2588,7 +2588,7 @@ impl FunctionLower<'_, '_> {
         Ok((parsed, Some((failed, Failure::Code(status)))))
     }
 
-    /// `textus ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
+    /// `text ↦ int`: a parse by the `hex`/`bin`/`oct` radix hint (decimal
     /// otherwise), range-checked against the target.
     fn text_to_int(
         &mut self,
@@ -2618,7 +2618,7 @@ impl FunctionLower<'_, '_> {
     /// This return path currently omits the mutable-parameter write-back used by MIR terminators.
     /// Message materialization/import failures decline; arena setup must already have run.
     fn raise(&mut self, failed: Value, failure: Failure) -> Lowered<()> {
-        // Only a textus-compatible channel carries a conversion failure. Any other channel type
+        // Only a text-compatible channel carries a conversion failure. Any other channel type
         // ends the run as an internal error, as the interpreter does when the failure reaches
         // such a function; `ignotum` is the open-data channel that carries the failure text.
         if let Some(rep) = self.error_rep

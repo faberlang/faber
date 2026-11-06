@@ -1842,7 +1842,7 @@ functio host_nested(tensor<f32, [2, 3]> x) → vacuum {
 
 #[test]
 fn apud_route_a_bounded_lista_nest_admits_product_lanes() {
-    // `apud` x the sibling Route A (full-literal bounded lista, AEU-3 live):
+    // `apud` x the sibling Route A (full-literal bounded list, AEU-3 live):
     // the nest admits with the product lane count like any other unit pair.
     let result = analyze(
         r#"

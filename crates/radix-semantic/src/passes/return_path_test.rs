@@ -66,7 +66,7 @@ fn rejects_when_only_one_branch_returns() {
 
 #[test]
 fn rejects_non_exhaustive_value_discerne_without_trailing_return() {
-    // `elige` over a textus is not provably exhaustive; the author must add a
+    // `elige` over a text is not provably exhaustive; the author must add a
     // trailing `redde` (as the `elige/in-functione` exemplum correctly does).
     assert_rejects(
         "functio saluta(textus lingua) → textus {

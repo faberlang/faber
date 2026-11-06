@@ -63,7 +63,7 @@ accipe = "get"
     assert_eq!(pack.intrinsic_surface("accipe"), "get");
 
     // Surface → canonical, scoped by receiver family. `continet` is owned by
-    // Lista/Textus/Intervallum; a family that does not own it has no mapping.
+    // List/Text/Intervallum; a family that does not own it has no mapping.
     assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Lista, "contains"), Some("continet"));
     assert_eq!(
         pack.intrinsic_canonical(IntrinsicReceiver::Textus, "contains"),
@@ -88,8 +88,8 @@ accipe = "get"
 
 #[test]
 fn duplicate_intrinsic_surfaces_within_family_are_rejected() {
-    // `continet` and `summa` are both Lista canonicals; mapping both to
-    // "contains" is ambiguous for Lista receivers and must reject the pack.
+    // `continet` and `summa` are both List canonicals; mapping both to
+    // "contains" is ambiguous for List receivers and must reject the pack.
     let err = LocalePack::from_toml_str(&format!(
         r#"
 {PACK_PREAMBLE}
@@ -110,7 +110,7 @@ summa = "contains"
 
 #[test]
 fn same_surface_in_disjoint_families_is_allowed() {
-    // `continet` (Lista/Textus/Intervallum) and `habet` (Tabula/Copia) share
+    // `continet` (List/Text/Intervallum) and `habet` (Tabula/Copia) share
     // no receiver family, so one surface spelling is unambiguous per family.
     let pack = LocalePack::from_toml_str(&format!(
         r#"

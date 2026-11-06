@@ -382,8 +382,8 @@ message = "comment khối kiểu C chưa được kết thúc; Faber dùng # cho
 help = "đặt # trước comment thay cho // hoặc /* */"
 
 [diagnostics.LEX007]
-message = "không chấp nhận comment nội dòng"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # chỉ được ở cuối dòng kết thúc một câu lệnh hoàn chỉnh hoặc mở khối"
+help = "Đặt # sau câu lệnh hoàn chỉnh hoặc dấu ngoặc mở khối; không đặt trong biểu thức chưa hoàn chỉnh."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "comment # có thể ở cuối dòng kết thúc một câu lệnh hoặc mở một khối"
@@ -630,7 +630,7 @@ help = "viết `{keyword} T {name} ← {marker} value`; một `{name} ← {marke
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "khai báo `{keyword}` lúc chạy đã bị loại bỏ; `{name}` là một tên lúc chạy"
-help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} _ {name} ← …` để suy ra kiểu); `{fixum}` nêu một sự thật lúc biên dịch và đi với `=`"
+help = "hãy viết `{sit} T {name} ← …` (hoặc `{sit} {magnitudo} N ← value` cho chứng nhân kích thước lúc chạy); `{fixum}`, kể cả `{fixum} {magnitudo}`, chỉ dành cho lúc biên dịch và dùng `=`; initializer await dùng `{sit}`, không dùng `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` chỉ nhận dạng `←` kèm giá trị; dạng `=` tĩnh là `const size`"

@@ -1,6 +1,6 @@
 //! Regression coverage for tensor element relaxation — non-numeric element types in tensor construction and arithmetic.
 //!
-//! These tests prove that tensor<textus> construction via `structa`/`accipe` is
+//! These tests prove that tensor<text> construction via `structa`/`accipe` is
 //! accepted while elementwise arithmetic on non-numeric tensor elements is
 //! rejected with a targeted diagnostic.
 

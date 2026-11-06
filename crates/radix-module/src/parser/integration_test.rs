@@ -30,7 +30,7 @@ fn parse_ok(source: &str) -> ParseResult {
 }
 
 // =============================================================================
-// Conversio vel migration diagnostic
+// Conversion vel migration diagnostic
 // =============================================================================
 
 #[test]

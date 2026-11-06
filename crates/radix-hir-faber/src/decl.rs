@@ -209,7 +209,7 @@ impl super::FaberCodegen<'_> {
             // the source, conversion parameters, and recovery follow `↤` here.
             writer.write(" ↤ ");
             self.write_expr_prec(source, 1, names, surface, writer);
-            self.write_conversio_assign_via(params, surface, writer);
+            self.write_conversion_assign_via(params, surface, writer);
             if let Some(recovery) = recovery {
                 writer.write(" ⊥ ");
                 self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -828,7 +828,7 @@ impl super::FaberCodegen<'_> {
                             writer.write(&int.to_string());
                         }
                         radix_hir::HirOrdoValue::String(text) => {
-                            self.write_textus_literal(*text, writer);
+                            self.write_text_literal(*text, writer);
                         }
                     }
                 }
@@ -957,7 +957,7 @@ impl super::FaberCodegen<'_> {
                 }
                 if let Some(reason) = reason {
                     writer.write("ratio = ");
-                    self.write_textus_literal(*reason, writer);
+                    self.write_text_literal(*reason, writer);
                 }
                 writer.writeln(" }");
             }

@@ -200,7 +200,7 @@ fn infinity_glyph_lexes_as_an_infinite_float() {
 }
 
 #[test]
-fn nonnumerus_is_a_tokenless_literal_registry_row() {
+fn non_number_is_a_tokenless_literal_registry_row() {
     let spec = lookup_keyword_spec("nonnumerus").expect("nonnumerus should be registered");
     assert!(spec.token_kind.is_none());
     assert!(
@@ -1322,7 +1322,7 @@ fn bare_cr_in_ascii_literal_rejected() {
 // stay green (U+21C7 is copy-into; U+21DC is sink-into).
 
 #[test]
-fn lexes_conversio_assign_glyph_as_dedicated_token() {
+fn lexes_conversion_assign_glyph_as_dedicated_token() {
     // RED (CDA-U2): `↤` must lex as its own token kind. Today the glyph is an
     // unknown character → UnexpectedCharacter, so this test fails for the
     // expected missing-feature reason. U3 adds the token and this turns green.
@@ -1339,7 +1339,7 @@ fn lexes_conversio_assign_glyph_as_dedicated_token() {
 }
 
 #[test]
-fn conversio_assign_glyph_does_not_scan_as_existing_arrow() {
+fn conversion_assign_glyph_does_not_scan_as_existing_arrow() {
     // RED (CDA-U2): the raw ↤ scalar must scan as its own token kind, never
     // as `←` / `↦` / `⇥` / `→`. Today the glyph is unknown, so the failure is
     // the expected unexpected_character (the glyph is not aliased).
@@ -1362,7 +1362,7 @@ fn conversio_assign_glyph_does_not_scan_as_existing_arrow() {
 }
 
 #[test]
-fn leftward_arrow_never_scans_as_conversio_assign() {
+fn leftward_arrow_never_scans_as_conversion_assign() {
     // Confusion (protection): `←` (U+2190) remains the ordinary Assign token;
     // it is never the future ↤ token.
     let result = lex("←");
@@ -1371,7 +1371,7 @@ fn leftward_arrow_never_scans_as_conversio_assign() {
 }
 
 #[test]
-fn conversio_arrow_never_scans_as_conversio_assign() {
+fn conversion_arrow_never_scans_as_conversion_assign() {
     // Confusion (protection): `↦` (U+21A6) remains the Conversio token.
     let result = lex("↦");
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
@@ -1379,7 +1379,7 @@ fn conversio_arrow_never_scans_as_conversio_assign() {
 }
 
 #[test]
-fn exit_arrow_never_scans_as_conversio_assign() {
+fn exit_arrow_never_scans_as_conversion_assign() {
     // Confusion (protection): `⇥` (U+21E5) remains the ExitArrow token.
     let result = lex("⇥");
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
@@ -1387,7 +1387,7 @@ fn exit_arrow_never_scans_as_conversio_assign() {
 }
 
 #[test]
-fn leftwards_pair_arrow_never_scans_as_conversio_assign() {
+fn leftwards_pair_arrow_never_scans_as_conversion_assign() {
     // Confusion (EOT-3L pin): `⇇` (U+21C7) is the dedicated
     // copy-into token. It must never be aliased into the ↤ token
     // (or any other arrow); it lexes as its own `Transfer` token.
@@ -1415,7 +1415,7 @@ fn leftwards_pair_arrow_never_scans_as_conversio_assign() {
 // =============================================================================
 
 #[test]
-fn conversio_assign_lexes_as_dedicated_token_kind() {
+fn conversion_assign_lexes_as_dedicated_token_kind() {
     // U3: the U+21A4 scalar scans as its own `ConversioAssign` token kind —
     // exact scalar mapping, no aliases, no normalization into ←/↦/⇥/→.
     let result = lex("x ↤ y");
@@ -1429,7 +1429,7 @@ fn conversio_assign_lexes_as_dedicated_token_kind() {
 }
 
 #[test]
-fn conversio_assign_does_not_normalize_neighbor_glyphs() {
+fn conversion_assign_does_not_normalize_neighbor_glyphs() {
     // The confusion cluster above pins scalar distinctness; this test proves
     // the dedicated token does not absorb or normalize any neighbor glyph.
     for (src, expected) in [
@@ -1529,7 +1529,7 @@ fn lexes_unicode_range_operators() {
 }
 
 #[test]
-fn lexes_conversio_glyph() {
+fn lexes_conversion_glyph() {
     let result = lex("x ↦ numerus");
     assert!(result.errors.is_empty());
     assert!(
@@ -1731,7 +1731,7 @@ fn backtick_template_lexes_multiline_payload() {
 }
 
 #[test]
-fn octeti_literal_lexes_hex_payload_and_empty_form() {
+fn byte_literal_lexes_hex_payload_and_empty_form() {
     let spaced = lex("|48 65 6c 6c 6f|");
     assert!(spaced.errors.is_empty());
     let TokenKind::OctetiString(sym) = spaced.tokens[0].kind else {
@@ -1748,7 +1748,7 @@ fn octeti_literal_lexes_hex_payload_and_empty_form() {
 }
 
 #[test]
-fn unterminated_octeti_literal_emits_diagnostic() {
+fn unterminated_byte_literal_emits_diagnostic() {
     let result = lex("|deadbeef");
     assert!(
         result
@@ -2180,7 +2180,7 @@ mod line_start_comment {
     }
 
     #[test]
-    fn hash_inside_octeti_literal_is_not_a_comment() {
+    fn hash_inside_byte_literal_is_not_a_comment() {
         let result = lex("|68#23|");
         assert!(result.success(), "{:?}", result.errors);
         assert!(!result.tokens.iter().any(|token| token.kind.is_comment()));

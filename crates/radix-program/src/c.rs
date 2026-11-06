@@ -46,6 +46,8 @@ pub struct CPackageOptions {
     /// immediate entries ending in `.c` are removed, regardless of their origin.
     /// The caller must prevent unrelated files and concurrent writes here.
     pub output_dir: PathBuf,
+    /// Optional target-neutral worker policy applied by the C emitter to the entry program.
+    pub host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 }
 
 impl CPackageOptions {
@@ -54,7 +56,17 @@ impl CPackageOptions {
     /// Directory creation and destructive cleanup occur only during a build.
     #[must_use]
     pub fn new(output_dir: PathBuf) -> Self {
-        Self { output_dir }
+        Self {
+            output_dir,
+            host_worker_count: None,
+        }
+    }
+
+    /// Apply a target-neutral worker policy to the emitted entry program.
+    #[must_use]
+    pub fn with_host_worker_count(mut self, count: radix_codegen_shared::HostWorkerCount) -> Self {
+        self.host_worker_count = Some(count);
+        self
     }
 }
 
@@ -181,13 +193,14 @@ pub fn build_package_c_from_graph(
     let mut emitted = BTreeMap::new();
     let mut allocates = false;
     for (id, plan) in &plans {
-        let (code, unit_allocates) = emit_unit(&package.nodes[id], plan, false)?;
+        let (code, unit_allocates) =
+            emit_unit(&package.nodes[id], plan, false, options.host_worker_count)?;
         allocates |= unit_allocates;
         emitted.insert(id.clone(), (code, unit_allocates));
     }
     if allocates {
         for (id, plan) in &plans {
-            let (code, _) = emit_unit(&package.nodes[id], plan, true)?;
+            let (code, _) = emit_unit(&package.nodes[id], plan, true, options.host_worker_count)?;
             emitted.insert(id.clone(), (code, true));
         }
     }
@@ -379,6 +392,7 @@ fn emit_unit(
     unit: &AnalyzedProgramNode,
     plan: &UnitPlan,
     arena: bool,
+    host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> Result<(String, bool), Vec<Diagnostic>> {
     let mut emitter = CCodegen::new(&unit.analysis.hir, &unit.analysis.interner);
     emitter.set_display_tokens(unit.analysis.display_tokens.clone());
@@ -398,10 +412,14 @@ fn emit_unit(
     if !plan.module_bindings.is_empty() {
         emitter.set_module_bindings(plan.module_bindings.clone());
     }
-    emitter
+    let output = emitter
         .generate_package_unit(&unit.analysis.hir, &unit.analysis.types, arena)
-        .map(|unit| (unit.code, unit.allocates))
-        .map_err(|error| vec![codegen_diagnostic(error, &unit.path)])
+        .map_err(|error| vec![codegen_diagnostic(error, &unit.path)])?;
+    let code = match (plan.is_entry, host_worker_count) {
+        (true, Some(count)) => radix_module::codegen::c::with_host_worker_count(output.code, count),
+        _ => output.code,
+    };
+    Ok((code, output.allocates))
 }
 
 /// Write the fully emitted set, then prune unowned `.c` entries in its directory.

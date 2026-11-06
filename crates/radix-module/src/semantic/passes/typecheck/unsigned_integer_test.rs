@@ -123,7 +123,7 @@ incipit {
 
 #[test]
 fn unsigned_integer_signed_numerus_range_unchanged() {
-    // Signed boundary floor: i64::MAX remains accepted and plain numerus
+    // Signed boundary floor: i64::MAX remains accepted and plain number
     // overflow above i64::MAX remains rejected by literal range checks.
     analysis_accepts(
         r"

@@ -1019,7 +1019,7 @@ fn textus_itera_ex_lowers_to_index_loop_with_runtime_length() {
 
 #[test]
 fn textus_itera_ex_runs_char_inspection_through_runner() {
-    // Run-row law for need: `itera ex` over textus executes through
+    // Run-row law for need: `itera ex` over text executes through
     // the MIR runner, yielding one character per iteration (the gradus
     // `_numeric` shape — convert-assign the lane binding and inspect it).
     let source = r#"functio numerumSeptem(textus s) → numerus {

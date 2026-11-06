@@ -10,6 +10,49 @@ fn octeti_to_lista_u8_accepts() {
 }
 
 #[test]
+fn octeti_bits_lists_require_endian_when_width_changes_both_directions() {
+    for (_width, ty) in [(16, "b16"), (32, "b32"), (64, "b64")] {
+        let octeti_decode = format!("incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> }}");
+        test_support::assert_rejects_with_issue_la(&octeti_decode, "bits_via_clause_required");
+        let octeti_encode =
+            format!("functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> }}");
+        test_support::assert_rejects_with_issue_la(&octeti_encode, "bits_via_clause_required");
+        for hint in ["Le", "Be"] {
+            test_support::assert_accepts_la(&format!(
+                "incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> via {hint} }}"
+            ));
+            test_support::assert_accepts_la(&format!(
+                "functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> via {hint} }}"
+            ));
+        }
+        let decode =
+            format!("functio decode(lista<b8> o) → lista<{ty}> {{ redde o ↦ lista<{ty}> }}");
+        test_support::assert_rejects_with_issue_la(&decode, "bits_via_clause_required");
+        let encode = format!("functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> }}");
+        test_support::assert_rejects_with_issue_la(&encode, "bits_via_clause_required");
+        for hint in ["Le", "Be"] {
+            test_support::assert_accepts_la(&format!(
+                "functio decode(lista<b8> o) → lista<{ty}> {{ redde o ↦ lista<{ty}> via {hint} }}"
+            ));
+            test_support::assert_accepts_la(&format!(
+                "functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> via {hint} }}"
+            ));
+        }
+    }
+}
+
+#[test]
+fn octeti_bits_same_width_accepts_without_hint_and_rejects_hint() {
+    test_support::assert_accepts_la(
+        "functio decode(lista<b8> o) → lista<b8> { redde o ↦ lista<b8> }",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio decode(lista<b8> o) → lista<b8> { redde o ↦ lista<b8> via Le }",
+        "bits_via_clause_not_allowed",
+    );
+}
+
+#[test]
 fn octeti_literal_to_raw_bits_lista_still_accepts() {
     test_support::assert_accepts_la("incipit { sit _ b ← |de ad| ↦ lista<b16> via Le }");
 }
@@ -91,7 +134,7 @@ fn octeti_to_lista_textus_rejects() {
 
 #[test]
 fn octeti_to_lista_unsized_numerus_rejects() {
-    // An unsized numerus element has no bit width to match: the bits row
+    // An unsized number element has no bit width to match: the bits row
     // names it (`lista<b8>` converts to a sized same-width `lista<uN>` only).
     test_support::assert_rejects_with_issue_la(
         "incipit { sit _ b ← |de ad| ↦ lista<numerus> }",

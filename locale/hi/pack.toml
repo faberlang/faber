@@ -354,8 +354,8 @@ message = "समाप्त न हुई C-style block comment; Faber line co
 help = "comments के आगे // या /* */ के बजाय # लगाएं"
 
 [diagnostics.LEX007]
-message = "inline comments स्वीकार नहीं हैं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment केवल उसी पंक्ति के अंत में हो सकता है जो पूरी statement समाप्त करे या block खोले"
+help = "# को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर कभी न रखें।"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# comment उस पंक्ति के अंत में हो सकता है जो statement समाप्त करती है या block खोलती है"
@@ -602,7 +602,7 @@ help = "`{keyword} T {name} ← {marker} value` लिखें; बाद क�
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "रन-टाइम `{keyword}` घोषणा हटा दी गई है; `{name}` एक रन-टाइम नाम है"
-help = "`{sit} T {name} ← …` लिखें (प्रकार अनुमान के लिए `{sit} _ {name} ← …`); `{fixum}` कंपाइल-टाइम तथ्य बताता है और `=` के साथ आता है"
+help = "`{sit} T {name} ← …` लिखें (रन-टाइम आकार-साक्षी के लिए `{sit} {magnitudo} N ← value`); `{fixum}` और `{fixum} {magnitudo}` केवल कंपाइल-टाइम हैं और `=` लेते हैं; प्रतीक्षित initializer में `{sit}` लिखें, `{fixum}` नहीं"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` में केवल मान के साथ `←` रूप मान्य है; स्थिर `=` रूप `const size` है"

@@ -29,6 +29,7 @@ fn case(args: &[&str]) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -97,6 +98,38 @@ fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
     assert_eq!(
         judge_pass(&case, None, None, &output_with_raw_status(0)),
         ("pass", None)
+    );
+}
+
+#[test]
+fn runner_target_passes_explicit_device_mode_only_when_configured() {
+    let source = "main { print 1 }\n+++ text stdout\n1\n";
+    let manifest = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\ndevice_mode = \"eligible\"\n";
+    let configured = load(source, manifest).expect("runner device mode is valid");
+    assert_eq!(
+        configured.target.device_mode,
+        Some(crate::cli::DeviceMode::Eligible)
+    );
+    assert_eq!(
+        runner_run_args(&configured),
+        [
+            "run",
+            "--device",
+            "reference",
+            "--device-mode",
+            "eligible",
+            configured.input.to_str().expect("UTF-8 test path")
+        ]
+    );
+    assert_eq!(
+        runner_lower_args(&configured),
+        [
+            "check",
+            "--lower",
+            "--device-mode",
+            "eligible",
+            configured.input.to_str().expect("UTF-8 test path")
+        ]
     );
 }
 

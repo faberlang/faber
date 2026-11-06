@@ -2662,6 +2662,20 @@
       }
     }
   },
+  "reference/reject/itera/range-product-decline.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "SEM010.itera_range_mixed_source"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "SEM010.itera_range_mixed_source"
+      }
+    }
+  },
   "reference/reject/json/literal-duplicate-key-reject.fab": {
     "targets": {
       "mir": {

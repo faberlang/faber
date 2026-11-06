@@ -1,4 +1,4 @@
-//! Tests for expression parsing: conversio, coalesce, binary operators, JSON valor literals,
+//! Tests for expression parsing: conversion, coalescing, binary operators, JSON value literals,
 //! and retired-form diagnostics.
 //!
 //! Contract: new expressions parse to the expected `ExprKind` variant; retired surface forms
@@ -709,7 +709,7 @@ fn expression_ad_parses_with_ascii_route_and_opener() {
 }
 
 // =============================================================================
-// JSON valor literal parser (Goal Stage 2 of inline-json-valor)
+// JSON value literal parser (Goal Stage 2 of inline-json-valor)
 // See docs/factory/inline-json-valor/contract.md for the full contract.
 // =============================================================================
 
@@ -1186,13 +1186,13 @@ fn conversio_chain_folds_left() {
 }
 
 // =============================================================================
-// F-059: conversio target miss range tails with non-type identifiers
-// F-060: speculative Integer/Float discards non-range in conversio target
+// F-059: conversion target miss range tails with non-type identifiers
+// F-060: speculative Integer/Float discards non-range in conversion target
 // =============================================================================
 
 #[test]
 fn conversio_lowercase_ident_range_target_parses_as_intervallum() {
-    // F-059: range tails after non-type idents in conversio target.
+    // F-059: range tails after non-type idents in conversion target.
     // Lowercase identifiers that are not type keywords should be parsed
     // as range starts, producing an Intervallum target with the full range.
     let result = parse_ok_la(r"sit _ clamped ← value ↦ min‥max");

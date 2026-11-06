@@ -119,7 +119,7 @@ mod vector_op_test;
 #[cfg(test)]
 mod wrapping_store_test;
 
-/// Shared lista→tensor shape helpers used by validation and the MIR runner.
+/// Shared list→tensor shape helpers used by validation and the MIR runner.
 pub mod lista_tensor_conversio;
 /// Literal matrix shape resolution for MIR validation and the runner.
 pub mod matrix_shape;

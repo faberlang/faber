@@ -43,6 +43,7 @@ fn test_seams() -> EmissionSeams {
 fn never_exercised_python_emission(
     _package: &AnalyzedProgram,
     _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageModuleEmission {
     PackageModuleEmission {
         compile_result: radix_module::CompileResult {
@@ -62,6 +63,7 @@ fn never_exercised_python_emission(
 fn python_emission_with_one_sibling(
     _package: &AnalyzedProgram,
     _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageModuleEmission {
     PackageModuleEmission {
         compile_result: radix_module::CompileResult {
@@ -107,7 +109,11 @@ main { print 7 }
 }
 
 #[cfg(feature = "hir-go")]
-fn never_exercised_go_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+fn never_exercised_go_emission(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult {
     unreachable!("go emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
@@ -115,6 +121,7 @@ fn never_exercised_go_emission(_package: &AnalyzedProgram, _input: &Path) -> Pac
 fn never_exercised_ts_emission(
     _package: &AnalyzedProgram,
     _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> radix_module::CompileResult {
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
@@ -127,7 +134,11 @@ fn never_exercised_ts_emission(
 #[cfg(any(feature = "hir-go", feature = "hir-ts"))]
 fn dispatch_probe_seams() -> EmissionSeams {
     #[cfg(feature = "hir-go")]
-    fn stub_go_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+    fn stub_go_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> PackageCompileResult {
         PackageCompileResult {
             compile_result: radix_module::CompileResult {
                 output: Some(Output::Go(radix_module::GoOutput {
@@ -141,7 +152,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
     }
 
     #[cfg(feature = "hir-ts")]
-    fn stub_ts_emission(_package: &AnalyzedProgram, _input: &Path) -> radix_module::CompileResult {
+    fn stub_ts_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> radix_module::CompileResult {
         radix_module::CompileResult {
             output: Some(radix_module::Output::TypeScript(
                 radix_module::TypeScriptOutput {
@@ -153,7 +168,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
     }
 
     #[cfg(feature = "hir-python")]
-    fn stub_python_emission(_package: &AnalyzedProgram, _input: &Path) -> PackageModuleEmission {
+    fn stub_python_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> PackageModuleEmission {
         PackageModuleEmission {
             compile_result: radix_module::CompileResult {
                 output: Some(radix_module::Output::Python(radix_module::PythonOutput {
@@ -180,7 +199,11 @@ fn dispatch_probe_seams() -> EmissionSeams {
 /// per unit, the raw shape `radix-module` emits before product assembly wraps
 /// (or drops) the sibling files.
 #[cfg(feature = "hir-go")]
-fn go_package_test_emission(package: &AnalyzedProgram, _input: &Path) -> PackageCompileResult {
+fn go_package_test_emission(
+    package: &AnalyzedProgram,
+    _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult {
     let latin = radix_module::locale::latin_locale_pack();
     let surface = radix_module::locale::KeywordSurface::new(&latin);
     let mut entry_code = None;
@@ -472,9 +495,9 @@ entry = "main.fab"
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn valor_octeti_body_extraction_emits_octeti_match() {
-    // Inferentia HTTP body seam: the provider delivers valor octeti; `value ↦
-    // bytes` must extract `Valor::Octeti` (not the generic FromValor lista path).
+fn value_bytes_body_extraction_emits_bytes_match() {
+    // Inferentia HTTP body seam: the provider delivers a value containing bytes; `value ↦
+    // bytes` must extract `Valor::Octeti` (not the generic FromValor list path).
     let dir = temp_dir("valor-octeti-extract");
     fs::write(
         dir.join("main.fab"),
@@ -491,7 +514,7 @@ main {
     let result = compile_package(&Config::default(), &dir.join("main.fab"), &test_seams());
     assert!(
         result.success(),
-        "expected valor ↦ octeti compile success, got {:?}",
+        "expected value ↦ bytes compile success, got {:?}",
         result
             .diagnostics
             .iter()
@@ -506,7 +529,7 @@ main {
             && output
                 .code
                 .contains("faber::Trap::Other(\"valor to list<b8> conversion failed\")"),
-        "expected valor octeti extraction, got:\n{}",
+        "expected value-to-bytes extraction, got:\n{}",
         output.code
     );
 }

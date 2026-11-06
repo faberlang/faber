@@ -69,10 +69,8 @@ fn size_decl_binds_immutable_value() {
         LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
-    let result = analyze_source_with_config(
-        "fn main() {\n    const size H ← 3\n    print H\n}\n",
-        config,
-    );
+    let result =
+        analyze_source_with_config("fn main() {\n    let size H ← 3\n    print H\n}\n", config);
     assert!(
         result.is_ok(),
         "expected green, got: {:?}",
@@ -87,10 +85,8 @@ fn size_decl_rejects_negative_literal() {
         LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
     );
-    let result = analyze_source_with_config(
-        "fn main() {\n    const size H ← -3\n    print H\n}\n",
-        config,
-    );
+    let result =
+        analyze_source_with_config("fn main() {\n    let size H ← -3\n    print H\n}\n", config);
     assert!(
         result.diagnostics.iter().any(|diag| diag
             .args
@@ -170,7 +166,7 @@ fn runtime_size_affine_extent_checks() {
             .expect("load English locale pack"),
     );
     let result = analyze_source_with_config(
-        "fn probe(i32 h) {\n    const size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\n",
+        "fn probe(i32 h) {\n    let size H ← h\n    let list<f32> zeros ← [0.0, 0.0]\n    do {\n        mut tf32[H + 1] values ← zeros ↦ tf32[H + 1]\n    }\n    catch err {\n    }\n}\n",
         config,
     );
     assert!(

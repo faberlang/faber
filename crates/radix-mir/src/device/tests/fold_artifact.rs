@@ -91,7 +91,7 @@ fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
         blocks: vec![MirBlock {
             id: MirBlockId(0),
             statements: vec![
-                // shape_list ← construct lista[4, 4] — the dead fold
+                // shape_list ← construct list[4, 4] — the dead fold
                 // artifact (S5-U2c).
                 MirStatement {
                     kind: MirStatementKind::Construct {

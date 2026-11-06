@@ -107,7 +107,7 @@ fn run_gas_case(case_data.Case input_case) → void ⇥ string {
     let f64 host_sound ← gas.sound_speed_f64(initial.density, initial.pressure, input_case.model.gamma)
     let f64 host_enthalpy ← gas.total_enthalpy_f64(initial, input_case.model.gamma)
 
-    const size N ← 1
+    let size N ← 1
     mut tensor<f32, [N]> density_lane ← tf32[N] {}
     mut tensor<f32, [N]> momentum_x_lane ← tf32[N] {}
     mut tensor<f32, [N]> total_energy_lane ← tf32[N] {}

@@ -1,4 +1,4 @@
-//! Exhaustive lattice coverage for tensor element-width conversio.
+//! Exhaustive lattice coverage for tensor element-width conversion.
 //!
 //! A single parameterised test pairs every distinct tensor element type with
 //! every target width, verifying that allowed conversions typecheck and that

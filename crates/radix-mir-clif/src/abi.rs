@@ -186,7 +186,7 @@ pub const MAP_GET_OPT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I64],
     ret: Some(Ptr),
 };
-/// Value of a `map<textus, valor>` as open data: (map, key tag, key bits) -> the stored box, or
+/// Value of a `map<text, value>` as open data: (map, key tag, key bits) -> the stored box, or
 /// a fresh box around a raw entry, or null for a missing key. An entry stored as an optional cell
 /// is returned as it is rather than boxed again.
 pub const MAP_GET_OPEN: RuntimeSymbol = RuntimeSymbol {
@@ -331,16 +331,16 @@ pub const MAP_VALUES: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
-/// Print a map or set line.
+/// Print a map or set line; the last argument selects the dynamic (`value`/`json`) display.
 pub const PRINT_MAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_map",
-    params: &[I32, Ptr],
+    params: &[I32, Ptr, I32],
     ret: None,
 };
-/// Render a map or set as text.
+/// Render a map or set as text; the last argument selects the dynamic (`value`/`json`) display.
 pub const TEXT_FROM_MAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_map",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 
@@ -369,16 +369,16 @@ pub const OPT_EQ: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(I8),
 };
-/// Print an optional line.
+/// Print an optional line; the last argument selects the dynamic (`value`/`json`) display.
 pub const PRINT_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_opt",
-    params: &[I32, Ptr],
+    params: &[I32, Ptr, I32],
     ret: None,
 };
-/// Render an optional as text.
+/// Render an optional as text; the last argument selects the dynamic (`value`/`json`) display.
 pub const TEXT_FROM_OPT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_opt",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 
@@ -510,16 +510,16 @@ pub const LIST_SORTED_BY_KEYS: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(Ptr),
 };
-/// Print a list line.
+/// Print a list line; the last argument selects the dynamic (`value`/`json`) display.
 pub const PRINT_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_list",
-    params: &[I32, Ptr],
+    params: &[I32, Ptr, I32],
     ret: None,
 };
-/// Render a list as text.
+/// Render a list as text; the last argument selects the dynamic (`value`/`json`) display.
 pub const TEXT_FROM_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_list",
-    params: &[Ptr],
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 /// One Unicode scalar of a text: (text, zero-based scalar index) -> new text handle.
@@ -1183,7 +1183,7 @@ pub const DYN_JSON: RuntimeSymbol = RuntimeSymbol {
 
 /// An open-data list of byte values as a fresh `b8` list, or null: (box) -> list. Null covers an
 /// absent box, a payload that is not a list, and an element that is not an integer or bit pattern
-/// in `0..=255`. This is the `valor ↦ list<b8>` extraction.
+/// in `0..=255`. This is the `value ↦ list<b8>` extraction.
 pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_bytes",
     params: &[Ptr],
@@ -1386,14 +1386,14 @@ pub const SERMO_SET_OPENER_NIL: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: None,
 };
-/// Reopen a conversation on a `numerus` opener: (handle, value) -> unit.
+/// Reopen a conversation on a `number` opener: (handle, value) -> unit.
 /// Discards the cached reply and recorded fault. An unknown handle is a no-op.
 pub const SERMO_SET_OPENER_I64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_opener_i64",
     params: &[I64, I64],
     ret: None,
 };
-/// Reopen a conversation on a `valor` opener: (handle, boxed payload) -> unit.
+/// Reopen a conversation on a `value` opener: (handle, boxed payload) -> unit.
 /// Null supplies one `nihil` argument; unsupported scalar payloads supply no arguments.
 /// Lists cross positionally except a nonempty whole byte list, which supplies one byte
 /// argument. Unsupported positional elements are dropped. Reopening discards the cached
@@ -1403,7 +1403,7 @@ pub const SERMO_SET_OPENER_VALOR: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: None,
 };
-/// Materialize a conversation as a `numerus`: (handle, fallback) -> the leaf
+/// Materialize a conversation as a `number`: (handle, fallback) -> the leaf
 /// value, or `fallback` when the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_I64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_i64",
@@ -1417,14 +1417,14 @@ pub const SERMO_MATERIALIZE_I8: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I8],
     ret: Some(I8),
 };
-/// Materialize a conversation as a `fractus`: (handle, fallback) -> the leaf
+/// Materialize a conversation as a `float`: (handle, fallback) -> the leaf
 /// value, or `fallback` when the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_f64",
     params: &[I64, F64],
     ret: Some(F64),
 };
-/// Materialize a conversation as a `textus`: (handle, fallback) -> a text
+/// Materialize a conversation as a `text`: (handle, fallback) -> a text
 /// handle, or exactly `fallback` when the leaf faults or the handle is unknown.
 /// A null fallback is an unchecked failure placeholder, not a readable empty-text handle.
 pub const SERMO_MATERIALIZE_TEXT: RuntimeSymbol = RuntimeSymbol {
@@ -1432,7 +1432,7 @@ pub const SERMO_MATERIALIZE_TEXT: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// Materialize a conversation as a `lista<b8>`: (handle, fallback) -> a list
+/// Materialize a conversation as a `list<b8>`: (handle, fallback) -> a list
 /// handle whose elements are `b8` patterns, or exactly `fallback` when the leaf
 /// faults or the handle is unknown. Null is a failure placeholder, not a live list.
 pub const SERMO_MATERIALIZE_BYTES: RuntimeSymbol = RuntimeSymbol {
@@ -1440,7 +1440,7 @@ pub const SERMO_MATERIALIZE_BYTES: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// Materialize a conversation as a `lista<textus>`: (handle, fallback) -> a
+/// Materialize a conversation as a `list<text>`: (handle, fallback) -> a
 /// list handle of text elements, or exactly `fallback` when the leaf faults or
 /// the handle is unknown. Null is a failure placeholder, not a live list.
 pub const SERMO_MATERIALIZE_STRS: RuntimeSymbol = RuntimeSymbol {

@@ -86,7 +86,7 @@ impl Interner {
     /// Use for identifiers and keyword-lookup keys only. The returned handle
     /// resolves to the normalized spelling, not necessarily the byte-exact
     /// spelling in source. Use token spans when diagnostics need the original
-    /// bytes. For string, ascii, backtick, octeti, and comment payloads, call
+    /// bytes. For string, ascii, backtick, byte-literal, and comment payloads, call
     /// [`Interner::intern_raw`] instead.
     pub fn intern(&mut self, s: &str) -> Symbol {
         let normalized: String = s.nfkc().collect();
@@ -678,7 +678,7 @@ impl<'a> Lexer<'a> {
             '"' => return self.scan_string(start),
             '\'' => return self.scan_ascii_string(start),
             '`' => return self.scan_backtick_string(start),
-            '|' => return self.scan_octeti_string(start),
+            '|' => return self.scan_byte_string(start),
             '«' => return self.scan_guillemet_block_string(start),
             '/' => return self.scan_slash(start),
             '0'..='9' => return self.scan_number(start, c),
@@ -942,14 +942,14 @@ impl<'a> Lexer<'a> {
         self.emit_token(TokenKind::BacktickString(sym), start);
     }
 
-    /// Scan a compile-time `octeti` literal delimited by ASCII pipes.
+    /// Scan a compile-time byte literal delimited by ASCII pipes.
     ///
     /// Captures any contents until `|`; the expected hex/whitespace vocabulary is
     /// not checked here. `||` is empty. Newlines are retained, and backslashes have
     /// no special role.
     /// EOF retains a partial token alongside an error. Hex-pair validation belongs
     /// to `octeti_literal`, used by semantic analysis, rather than to tokenization.
-    fn scan_octeti_string(&mut self, start: u32) {
+    fn scan_byte_string(&mut self, start: u32) {
         let mut terminated = false;
         loop {
             match self.cursor.peek() {
@@ -1019,7 +1019,7 @@ impl<'a> Lexer<'a> {
         self.emit_token(TokenKind::String(sym), start);
     }
 
-    /// Scan a block `textus` literal delimited by guillemets `«` and `»`.
+    /// Scan a block string literal delimited by guillemets `«` and `»`.
     ///
     /// Block strings may contain newlines and unescaped `"` characters. Backslash
     /// escapes use shallow delimiter search, followed by escape validation only

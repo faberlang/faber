@@ -654,7 +654,7 @@ fn diagnostics_check_rejects_undeclared_latin_keyword_in_grammar_position() {
     }));
 }
 
-/// Shared fixture: compiles the `add_one` nucleum and returns parsed reflection JSON.
+/// Shared fixture: compiles the `add_one` kernel and returns parsed reflection JSON.
 fn gpu_reflection_fixture() -> (String, serde_json::Value) {
     let source = r#"+++
 locale = "la"

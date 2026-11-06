@@ -262,7 +262,7 @@ impl Emitter<'_> {
             map.text, key.text
         );
         let text = format!(
-            "(__extension__ ({{ {c_type} {slot} = 0; if (!{call}) {{ {trap} }} {slot}; }}))",
+            "(__extension__ ({{ {c_type} {slot} = 0; if (!{call}) {{ {trap}; }} {slot}; }}))",
             trap = crate::trap::c_trap_lit(
                 "tabula missing key",
                 radix_runtime_contract::trap::TrapKind::ProgramLogic,

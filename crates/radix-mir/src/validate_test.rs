@@ -17,7 +17,7 @@ use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
 use radix_types::{
     AppliedArg, FuncSig, IndexExpr, NumericWidth, ParamType, Primitive, RuntimeExtentId,
-    SemanticParamMode, Type, TypeId, TypeTable,
+    SemanticMutability, SemanticParamMode, Type, TypeId, TypeTable,
 };
 
 // -----------------------------------------------------------------------
@@ -913,7 +913,7 @@ fn tuple_aggregate_element_type_mismatch() {
                                 MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Bool(
                                     true,
                                 ))),
-                                // Second element should be bivalens but is numerus
+                                // Second element should be bivalens but is integer
                                 MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
                                     42,
                                 ))),
@@ -1944,7 +1944,7 @@ fn unary_neg_on_bivalens_rejected() {
     );
 }
 
-/// Sqrt on a numerus operand should be rejected — float unary ops require fractus.
+/// Sqrt on an integer operand should be rejected — float unary ops require floats.
 #[test]
 fn unary_sqrt_on_numerus_rejected() {
     let types = TypeTable::new();
@@ -2094,7 +2094,7 @@ fn unary_op_program(
 /// R-W1 regression: float-unary ops on `tensor<f32,…>` must validate.
 /// AIR lowers `AirTensorOp::Gelu/Tanh/Exp/Log/Relu/Sqrt` to `MirUnOp` on the
 /// tensor operand (MLP fmir path); the F-035/F-036 scalar-only float check
-/// rejected them as "not fractus".
+/// rejected them as "not float".
 #[test]
 fn unary_float_ops_on_tensor_f32_accepted() {
     for op in [
@@ -2211,7 +2211,7 @@ fn binary_add_non_numeric_operand_rejected() {
     );
 }
 
-/// Binary Eq should produce bivalens result, not numerus.
+/// Binary Eq should produce bivalens result, not integer.
 #[test]
 fn binary_eq_result_not_bivalens_rejected() {
     let types = TypeTable::new();
@@ -2620,7 +2620,7 @@ fn gradient_read_handle_not_opaque_rejected() {
     let numerus_mty = MirType::semantic(types.primitive(Primitive::Numerus));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
 
-    // Gradient Read with a numerus handle (should be an opaque pointer).
+    // Gradient Read with an integer handle (should be an opaque pointer).
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -2675,7 +2675,7 @@ fn gradient_read_handle_not_opaque_rejected() {
     );
 }
 
-/// Gradient Create with non-numerus rank should be rejected.
+/// Gradient Create with non-integer rank should be rejected.
 #[test]
 fn gradient_create_rank_not_numerus_rejected() {
     let types = TypeTable::new();
@@ -3136,7 +3136,7 @@ fn array_mty(types: &mut TypeTable) -> MirType {
 
 /// A single unary scalar collection-op program: one scalar receiver local at
 /// local 0 and a destination local typed with the call's result type (the
-/// rounding ops map fractus-family receivers to plain `numerus`; the
+/// rounding ops map float-family receivers to plain `numerus`; the
 /// absolute/signum ops return the receiver type unchanged).
 fn unary_scalar_collection_program(
     types: &mut TypeTable,
@@ -3682,8 +3682,8 @@ fn gather_rejects_non_u32_or_non_rank_one_ids() {
     );
 }
 
-// ── Rounding intrinsics: fractus-family receivers ──────────────────────
-// The registry deliberately maps sized-fractus receivers (f32/f64) to the
+// ── Rounding intrinsics: float-family receivers ──────────────────────
+// The registry deliberately maps sized-float receivers (f32/f64) to the
 // `Fractus` receiver slot for the rounding helpers; MIR validation must
 // accept a `SizedNumeric(Fractus, _)` receiver (sibling to the
 // Minimum/Maximum arm) while keeping the plain `numerus` result.
@@ -3793,7 +3793,7 @@ fn rounding_fractus_result_is_still_rejected() {
     }
 }
 
-// ── Approximate comparison: fractus-family receivers ───────────────────
+// ── Approximate comparison: float-family receivers ───────────────────
 
 #[test]
 fn approximate_f32_receiver_valid() {
@@ -3854,13 +3854,13 @@ fn approximate_rejects_numerus_receiver() {
     );
 }
 
-// ── Absolute/Signum intrinsics: fractus-family receivers ───────────────
+// ── Absolute/Signum intrinsics: float-family receivers ───────────────
 // `absolutum`/`signum` live on the registry's shared Numeric slot (plain
 // `numerus` + `fractus` surface) with a `SameAsReceiver` return kind. The
-// registry deliberately maps sized-fractus receivers (f32/f64) to the
+// registry deliberately maps sized-float receivers (f32/f64) to the
 // `Fractus` family; MIR validation must accept a `SizedNumeric(Fractus, _)`
 // receiver (sibling to the Minimum/Maximum arm) while keeping the plain
-// result checks. Sized-numerus receivers are accepted too.
+// result checks. Sized-integer receivers are accepted too.
 
 const ABSOLUTE_SIGNUM_OPS: [MirCollectionOp; 2] =
     [MirCollectionOp::Absolute, MirCollectionOp::Signum];
@@ -4224,7 +4224,7 @@ fn named_aggregate_rejects_non_integer_field_mismatch() {
 }
 
 // -----------------------------------------------------------------------
-// MLC-1: octeti<N> carrier validation row
+// MLC-1: bytes<N> carrier validation row
 // -----------------------------------------------------------------------
 
 /// Minimal valid program with one local of `octeti<N>` — the bounded byte
@@ -5374,7 +5374,7 @@ fn copy_into_rejects_a_non_vacuum_result() {
 // Device tensor view: one integer index into row-major storage of any rank
 // -----------------------------------------------------------------------
 
-/// One function reading `tensor[index]` where `index` is a numerus local.
+/// One function reading `tensor[index]` where `index` is an integer local.
 fn device_view_linear_read_program(types: &mut TypeTable, dims: &[u64]) -> MirProgram {
     let tensor_ty = MirType::semantic(tensor_type(types, Primitive::Fractus, dims));
     let element_ty = MirType::semantic(types.primitive(Primitive::Fractus));
@@ -6090,17 +6090,18 @@ fn with_types_carries_struct_contracts() {
 // Ruling 2026-10-15 – matrix receivers on the tensor coordinate ops
 // -----------------------------------------------------------------------
 
-/// A `matrix<f32, [2, 2]>` receiver on `TensorGet` (return `Option<f32>`) and
-/// on `TensorSet` (return `vacuum`) validates: the coordinate read/write is
-/// admitted on the matrix path, not only on tensors.
+/// A `matrix<f32, [2, 2]>` receiver behind a mutable access marker on `TensorGet` (return
+/// `Option<f32>`) and `TensorSet` (return `vacuum`) validates. Coordinate access must classify the
+/// underlying matrix rather than rejecting its transparent reference wrapper.
 #[test]
-fn matrix_receiver_coordinate_get_and_set_validate() {
+fn matrix_receiver_coordinate_get_and_set_validate_through_mutable_alias() {
     let mut types = TypeTable::new();
     let f32_element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
-    let matrix = MirType::semantic(types.matrix_with_shape(f32_element, shape));
+    let matrix = types.matrix_with_shape(f32_element, shape);
+    let matrix_ref = MirType::semantic(types.reference(SemanticMutability::Mutable, matrix));
     let index = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
     let optional = MirType::semantic(types.option(f32_element));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
@@ -6117,7 +6118,7 @@ fn matrix_receiver_coordinate_get_and_set_validate() {
                 MirLocal {
                     id: MirLocalId(0),
                     name: None,
-                    ty: matrix,
+                    ty: matrix_ref,
                     mutable: true,
                     span: Span::default(),
                 },

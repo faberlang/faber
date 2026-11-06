@@ -79,6 +79,7 @@ mod locale_lanes_test;
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
+mod perf;
 #[cfg(test)]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
@@ -130,6 +131,7 @@ use format::cmd_format;
 use host::cmd_host;
 use init::cmd_init;
 use model::cmd_model;
+use perf::cmd_perf;
 #[cfg(feature = "runner")]
 use run::{cmd_eval, cmd_fmir_run_image, cmd_repl, cmd_run};
 use targets::cmd_targets;
@@ -385,6 +387,7 @@ fn dispatch(command: Command) {
                     out_dir_explicit,
                     package: args.package,
                     release: args.release,
+                    threads: args.threads,
                     target: args
                         .target
                         .unwrap_or(crate::cli::FaberCliTarget::HirRust)
@@ -402,6 +405,7 @@ fn dispatch(command: Command) {
             );
         }
         Command::Corpus(args) => cmd_corpus(&args),
+        Command::Perf(args) => cmd_perf(&args),
         Command::Targets => cmd_targets(),
         Command::CheckLibrary(args) => cmd_check_library(args),
         Command::Doctor(_) => cmd_doctor(),
@@ -600,8 +604,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 deny_codes: args.deny,
                 diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 diagnostics_locale_pack: None,
-                locale: None,
-                diagnostics_locale: args.diagnostics_locale,
+                locale: args.locale.clone(),
+                diagnostics_locale: args.diagnostics_locale.clone(),
             },
             true,
             args.json,
@@ -642,7 +646,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 deny_codes: args.deny,
                 diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 diagnostics_locale_pack: None,
-                locale: None,
+                locale: args.locale,
                 diagnostics_locale: args.diagnostics_locale,
             },
             false,
@@ -1024,10 +1028,10 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
 
 /// Check one UTF-8 source and apply warning denial before deciding success.
 ///
-/// Input and rendering policy are not symmetric here: reader selection uses
-/// `single_file_locale_config`, but diagnostic rendering passes no locale pack and does not load
-/// `command.diagnostics_locale`. Warning denial is applied to the service diagnostics before the
-/// final success test; AIR advice, when requested, is a separate analysis invocation.
+/// Reader selection uses the requested locale (explicitly overriding frontmatter) or the file's
+/// normal locale defaults. Diagnostic rendering independently uses `command.diagnostics_locale`.
+/// Warning denial is applied to service diagnostics before the final success test; AIR advice is a
+/// separate analysis invocation.
 ///
 /// `air` requests a separate advisory report if its analysis produces rows; `json` selects its
 /// line-delimited representation and has no effect without `air`. Advice does not change semantic
@@ -1043,8 +1047,32 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     }
     let (name, source) = read_source(&command.input);
     refuse_test_only_source(&name, &source);
-    let locale_config =
-        single_file_locale_config(&command.input).with_device_mode(command.device_mode);
+    let (locale_config, diagnostics_locale_pack) = if command.input.is_empty()
+        || command.input[0] == "-"
+    {
+        let config = package::default_config_with_locale(radix::module::Config::default().target)
+            .unwrap_or_else(|diagnostic| {
+                eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
+                exit_status::exit_for_diagnostic(&diagnostic);
+            });
+        (config, None)
+    } else {
+        let path = package::absolutize_path(std::path::Path::new(&command.input[0]));
+        match package::config_with_locale(
+            radix::module::Config::default().target,
+            &path,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        ) {
+            Ok((config, pack)) => (config.with_dev_locale_root(), pack),
+            Err(diagnostic) => {
+                let diagnostic = package::attach_path_diagnostic_context(diagnostic);
+                eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
+                exit_status::exit_for_diagnostic(&diagnostic);
+            }
+        }
+    };
+    let locale_config = locale_config.with_device_mode(command.device_mode);
     let mut result = radix::services::check_diagnostics_for_source_with_config(
         &name,
         &source,
@@ -1058,7 +1086,11 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
         deny_codes: command.deny_codes.clone(),
     };
     radix::module::driver::apply_warn_policy(&mut result.diagnostics, &warn_policy);
-    faber_cli::postprocess::print_diagnostics(&result.diagnostics, command.diagnostic_mode, None);
+    faber_cli::postprocess::print_diagnostics(
+        &result.diagnostics,
+        command.diagnostic_mode,
+        diagnostics_locale_pack.as_ref(),
+    );
     if air && let Some(rows) = check_air::advisory_rows(&name, &source, command.device_mode) {
         let mut out = std::io::stdout().lock();
         if json {

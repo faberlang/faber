@@ -397,7 +397,7 @@ impl Aliases {
             // explicit tensor construction (`lower_lista_to_tensor_conversio`).
             // Fresh storage at creation is a property of the lowering, not
             // the spelling, so the fact shape mirrors the factories' above.
-            // Only the flat-lista sources prove: the three `lower_conversio`
+            // Only the flat-list sources prove: the three `lower_conversio`
             // arms that lower through a fresh tensor aggregate. A tensor
             // source converts by sharing its buffer, and a routed row or `⊥`
             // recovery can yield an aliased value: unknown decline.
@@ -578,8 +578,8 @@ fn param_root(
 
 /// Whether this conversion yields storage no other root names: one of the
 /// `lower_conversio` arms that constructs a fresh tensor aggregate and fills
-/// it through `TensorFromFlat` (the padded bounded-lista snapshot, the flat
-/// lista, or the rectangular lista literal; the same predicates the lowering
+/// it through `TensorFromFlat` (the padded bounded-list snapshot, the flat
+/// list, or the rectangular list literal; the same predicates the lowering
 /// arm dispatches on), or a list literal whose untyped constants adopt the
 /// tensor element.
 ///

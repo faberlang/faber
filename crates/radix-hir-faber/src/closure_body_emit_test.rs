@@ -161,8 +161,8 @@ fn expression_closures_keep_compact_parameter_shape() {
 #[test]
 fn union_typed_closure_parameter_is_parenthesized_inside_call_arguments() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let optional_numerus = types.option(numerus);
+    let number = types.primitive(Primitive::Numerus);
+    let optional_numerus = types.option(number);
     let code = render_with_parameter_types(
         &types,
         vec![optional_numerus],

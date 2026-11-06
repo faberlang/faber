@@ -50,7 +50,7 @@
 //! ASSIGNABILITY
 //! =============
 //! Assignment is intentionally more permissive than equality. It allows
-//! numerus-to-fractus widening, values flowing into optional destinations, union
+//! integer-to-float widening, values flowing into optional destinations, union
 //! membership checks, and values flowing into `ignotum`. It does not allow
 //! `ignotum` to flow out into a concrete type without an explicit narrowing or
 //! cast elsewhere.
@@ -1426,8 +1426,8 @@ impl TypeTable {
 
     /// Return an existing sized-numeric id if one is already interned.
     ///
-    /// WHY: codegen holds `&TypeTable` (immutable) and cannot intern. The octeti
-    /// unify path routes octeti receivers through the lista codegen path with a
+    /// WHY: codegen holds `&TypeTable` (immutable) and cannot intern. The bytes
+    /// unify path routes bytes receivers through the list codegen path with a
     /// `numerus<u8>` element type; this lookup finds that id without mutation.
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
@@ -1972,7 +1972,7 @@ impl TypeTable {
             // ASCII machine text widens to Unicode `textus`. A character
             // literal `'x'` is `ascii<1>` (`BoundedAscii { capacity: 1 }`)
             // and uses the same payload widening. Multi-char `ascii<N>`
-            // reaches textus through the explicit bounded-string conversio,
+            // reaches text through the explicit bounded-string conversion,
             // not implicit widening.
             (from_ty, Type::Primitive(Primitive::Textus))
                 if self.ascii_payload_widens_to_textus_ty(from_ty) =>
@@ -2006,8 +2006,8 @@ impl TypeTable {
                 Type::Primitive(Primitive::Valor),
             ) => true,
             (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Valor)) => true,
-            // Octeti is semantic sugar for `lista<numerus<u8>>` and `lista<T>` widens to
-            // valor, so octeti widens to valor too.
+            // bytes is semantic sugar for `lista<numerus<u8>>` and `lista<T>` widens to
+            // value, so bytes widens to value too.
             (Type::Primitive(Primitive::Octeti), Type::Primitive(Primitive::Valor)) => true,
 
             // Structural assignability: type-argument positions are invariant
@@ -2153,7 +2153,7 @@ impl TypeTable {
     ///
     /// Bare `ascii` and the one-scalar string `'x'` (`ascii<1>`) qualify.
     /// Multi-char `ascii<N>` does not widen implicitly; the bounded-string
-    /// conversio owns bounded→unbounded conversion explicitly.
+    /// conversion owns bounded→unbounded conversion explicitly.
     #[must_use]
     pub fn ascii_payload_widens_to_textus(&self, from: TypeId) -> bool {
         self.ascii_payload_widens_to_textus_ty(self.get(from))

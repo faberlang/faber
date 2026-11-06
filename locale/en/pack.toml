@@ -629,8 +629,8 @@ message = "unterminated C-style block comment; Faber uses # for line comments"
 help = "Faber has no block comments; rewrite the comment as lines beginning with `#`."
 
 [diagnostics.LEX007]
-message = "inline comments are not accepted"
-help = "put the # comment on its own line above the code it documents"
+message = "# comments may end a line only after a complete statement or block opener"
+help = "Put # after a complete statement or opening brace; never inside an unfinished expression."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# comments may end a line that ends a statement or opens a block"
@@ -937,7 +937,7 @@ help = "write `{fixum} T {name} = …`; a module-level constant is spelled like 
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "a run-time `{keyword}` declaration was retired; `{name}` is a run-time name"
-help = "write `{sit} T {name} ← …` (or `{sit} _ {name} ← …` to infer the type); `{fixum}` states a compile-time fact and goes with `=`"
+help = "write `{sit} T {name} ← …` (or `{sit} {magnitudo} N ← value` for a run-time size witness); `{fixum}`, including `{fixum} {magnitudo}`, is compile-time only and uses `=`; awaited initializers use `{sit}`, not `{fixum}`"
 
 [diagnostics.PARSE010.issues.size_static_requires_const]
 message = "`let size {name}` accepts only `←` with a value; the static `=` form is `const size`"

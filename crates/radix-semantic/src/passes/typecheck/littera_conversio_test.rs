@@ -2,7 +2,7 @@
 //! conversions. A number converted to any text type is its digits; the code
 //! point is reached only through the `Code` hint. Failable rows follow D17
 //! (`⇥` propagation or `⊥` default): a bare failable row inside a function
-//! whose channel is not text is rejected with the conversio channel issue,
+//! whose channel is not text is rejected with the conversion channel issue,
 //! while an infallible row is accepted there. Assertions are structured.
 
 use crate::test_support;
@@ -63,7 +63,7 @@ fn fractus_to_littera_rejects() {
     );
 }
 
-// --- littera ↦ numerus: parse the digit, fails otherwise -------------------
+// --- littera ↦ number: parse the digit, fails otherwise -------------------
 
 #[test]
 fn littera_to_numerus_accepts_with_default() {
@@ -91,14 +91,14 @@ fn littera_to_fractus_rejects() {
     );
 }
 
-// --- littera ↦ textus: one-letter string, never fails ----------------------
+// --- littera ↦ text: one-letter string, never fails ----------------------
 
 #[test]
 fn littera_to_textus_is_infallible() {
     test_support::assert_accepts("functio f(littera c) → textus ⇥ numerus { redde c ↦ textus }");
 }
 
-// --- textus ↦ littera: the only letter, fails unless exactly one -----------
+// --- text ↦ littera: the only letter, fails unless exactly one -----------
 
 #[test]
 fn textus_to_littera_accepts_with_default() {
@@ -113,7 +113,7 @@ fn textus_to_littera_is_failable() {
     );
 }
 
-// --- octeti ↦ textus / ascii: failable decode (already shipped) ------------
+// --- bytes ↦ text / ascii: failable decode (already shipped) ------------
 
 #[test]
 fn octeti_window_to_ascii_accepts() {

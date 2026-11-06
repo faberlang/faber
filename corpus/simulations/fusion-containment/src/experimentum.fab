@@ -19,8 +19,8 @@ incipit argumenta args {
     adfirma args.gradus ≥ 1 et args.gradus ≤ 200000
     adfirma args.campus_mt ≥ 100 et args.campus_mt ≤ 20000
     adfirma args.initium ≥ 0 et args.initium + args.particulae ≤ 4294967296
-    fixum magnitudo N ← args.particulae
-    fixum magnitudo G ← args.craticula
+    sit magnitudo N ← args.particulae
+    sit magnitudo G ← args.craticula
     sit f64 massa ← 6.6446573450e-27
     sit f64 e ← 1.602176634e-19
     sit f64 campus_t ← (args.campus_mt ↦ f64) / 1000.0

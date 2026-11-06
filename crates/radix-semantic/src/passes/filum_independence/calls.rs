@@ -11,10 +11,10 @@
 //! are also candidates when called from a lane body; their bodies undergo exactly the same
 //! caller-relative proof. This eligibility test does not prove kernel legality or validate an
 //! error channel. The parent coordinator runs that separate legality check later. Foreign
-//! check later. Foreign `ignotum` callees, opaque calls, runtime-dispatched methods, recursion,
-//! unsupported argument binding, and excessive inline depth produce named refusals rather than
-//! supplying missing proof evidence. Declines accumulate in `BodyProof::errors`; accesses remain
-//! in its temporary access table for the parent's storage/coordinate checks.
+//! `ignotum` callees, opaque calls, runtime-dispatched methods, recursion, unsupported argument
+//! binding, and excessive inline depth produce named refusals rather than supplying missing proof
+//! evidence. Declines accumulate in `BodyProof::errors`; accesses remain in its temporary access
+//! table for the parent's storage/coordinate checks.
 //!
 //! Methods resolve by receiver struct and method name. A method frame maps `ego` and tensor
 //! instance-field roots to the receiver and its held storage. Root overlap is checked explicitly
@@ -52,7 +52,7 @@ use radix_lexer::{Interner, Symbol};
 /// this bound does not prescribe a backend's inlining policy.
 pub(super) const MAX_INLINE_DEPTH: usize = 8;
 
-/// The issue a reduction term reports: the filum issue is about loops.
+/// The issue a reduction term reports: the thread issue is about loops.
 const REDUCTION_EFFECT_ISSUE: &str = "reducta_body_effect";
 
 /// What an instance-method callee takes from its receiver.
@@ -840,7 +840,7 @@ struct ReductionTerms<'a> {
 impl HirVisitor for ReductionTerms<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            // A filum body is the loop proof's: its reductions fold inside
+            // A thread body is the loop proof's: its reductions fold inside
             // the iteration and see their helper calls there.
             HirExpressionKind::Itera {
                 filum: Some(_),
@@ -959,7 +959,7 @@ impl HirVisitor for TermCalls<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// Effects outside a filum body
+// Effects outside a thread body
 // ---------------------------------------------------------------------------
 
 /// Collects what the effects outside every `filum` body can disturb. A call

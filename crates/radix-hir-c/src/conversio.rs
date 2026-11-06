@@ -618,10 +618,9 @@ impl Emitter<'_> {
     /// Emit decimal and modular/saturating-word conversions, or delegate other pairs.
     ///
     /// Integer-to-decimal and decimal-to-decimal paths use the checked decimal store and its
-    /// recovery/channel handling. Text and binary64 inputs instead call `faber_dec_parse` at
-    /// scale eight directly; decimal-to-integer uses rounding plus a trapping width store.
-    /// Those direct paths do not consume `recovery`. Modular and saturating integer conversions
-    /// are total reductions/clamps via `store_word`. Classification and helper errors propagate.
+    /// recovery/channel handling. Binary64 input is parsed and then checked at the same store
+    /// boundary; text input still calls `faber_dec_parse` directly. Decimal-to-integer uses
+    /// rounding plus a checked width store. Modular and saturating conversions are total.
     fn decimal_word_conversion(
         &mut self,
         value: Operand,
@@ -661,13 +660,14 @@ impl Emitter<'_> {
             (Value::Decimal, Ty::Decimal) => self.decimal_store(value, recovery)?,
             (Value::Float, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
-                Operand::new(
+                let parsed = Operand::new(
                     format!(
                         "faber_dec_parse(faber_f64_text({}, (char[FABER_F64_TEXT]){{0}}), 8)",
                         value.text
                     ),
                     Value::Decimal,
-                )
+                );
+                self.decimal_store(parsed, recovery)?
             }
             (Value::Text, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
@@ -1044,7 +1044,7 @@ impl Emitter<'_> {
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
-                "if (!{s}) {{ {} }} {v};",
+                "if (!{s}) {{ {}; }} {v};",
                 crate::trap::c_trap_lit(
                     "ascii to bounded ascii conversion failed",
                     radix_runtime_contract::trap::TrapKind::Conversion,
@@ -1169,7 +1169,7 @@ impl Emitter<'_> {
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
-                "if (!{s}) {{ {} }} {v};",
+                "if (!{s}) {{ {}; }} {v};",
                 crate::trap::c_trap_lit(
                     "lista to bounded lista conversion failed",
                     radix_runtime_contract::trap::TrapKind::Conversion,
@@ -1372,6 +1372,30 @@ impl Emitter<'_> {
         Ok(radix)
     }
 
+    /// Select a recoverable conversion failure's destination, mirroring decimal-store failures.
+    ///
+    /// An active local handler takes precedence over the function's alternate error channel;
+    /// with neither, the conversion keeps the runtime's terminal trap behavior.
+    fn conversion_failure(&mut self, kind: Kind, status: &str) -> String {
+        let payload = format!("faber_conv_reason({}, {status})", kind.constant());
+        if let Some(channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(channel.clone());
+            return format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \\\n                 goto {channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        format!("faber_conv_fail({}, {status});", kind.constant())
+    }
+
     /// Emit a checked integer result using a status temporary and target-specific range bounds.
     ///
     /// `kind` must match the source representation; `TextFloat` is refused. `mode` supplies the
@@ -1442,10 +1466,10 @@ impl Emitter<'_> {
                 };
                 format!("{s} == 0 ? {converted} : {fallback_text};")
             }
-            None => format!(
-                "if ({s} != 0) {{ faber_conv_fail({}, {s}); }} {converted};",
-                kind.constant()
-            ),
+            None => {
+                let failure = self.conversion_failure(kind, &s);
+                format!("if ({s} != 0) {{ {failure} }} {converted};")
+            }
         };
         let text = format!("(__extension__ ({{ faber_i128 {v}; int {s} = {attempt}; {tail} }}))");
         let mut operand = Operand::new(text, form).with_effect(effect);

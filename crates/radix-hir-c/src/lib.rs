@@ -37,6 +37,7 @@ mod expr;
 mod float;
 mod genus;
 mod helpers;
+mod host_worker_count;
 mod items;
 mod leaf_routes;
 mod list;
@@ -51,6 +52,8 @@ mod switch;
 mod tensor;
 mod valor;
 mod vector;
+
+pub use host_worker_count::with_host_worker_count;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
 ///

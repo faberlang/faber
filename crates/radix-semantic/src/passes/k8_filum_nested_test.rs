@@ -117,11 +117,11 @@ fn inner_loop_local_mutation_only_where_independent() {
     }
 }",
     );
-    // An inner filum iteration owns only the locals its own body declares.
+    // An inner thread iteration owns only the locals its own body declares.
     accepted(&nest(
         "varia numerus local ← col\n local ← local + row\n grid[[i, j]] ← local",
     ));
-    // Updating the outer iteration's local from an inner filum is loop-carried.
+    // Updating the outer iteration's local from an inner thread is loop-carried.
     rejected(
         r"incipit {
     varia tensor<numerus, [2]> rows ← vacua

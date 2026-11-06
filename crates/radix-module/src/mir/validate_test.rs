@@ -1694,7 +1694,7 @@ fn rejects_duplicate_function_ids() {
 fn rejects_no_value_return_in_value_returning_function() {
     let types = TypeTable::new();
     let mut program = valid_number_program(&types);
-    // Return a None terminator (no value) in a function with Numerus return type.
+    // Return a None terminator (no value) in a function with Number return type.
     program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(None);
 
     expect_validation_error(&program, &types, "mir_validation_no_value_return_in_value_returning_function");
