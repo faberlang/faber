@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= 'lặp' (itera_clause ((',' | 'và') itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('đặt' | 'biến') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('đặt' | 'biến') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('từ' | 'khoảng') expression
+itera_clause ::= ('từ' | 'khoảng') expression ('và' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('và' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -2490,7 +2490,7 @@ prefer sugar. Choose per module or file.
 
 
 - `trong_khi` = while
-- `lặp` has explicit source clauses: every clause starts with `từ` or `khoảng`; comma-separated clauses mean nested loops, while `và` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `lặp khoảng r1, khoảng r2 đặt i, j { … }` is nested range iteration, while `lặp từ a và từ b đặt x, y { … }` walks both sources together. `lặp ra …` remains unary key iteration. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
+- `lặp` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `từ`/`from` clause, one or more list sources are joined lockstep by `và`/`and`, with one same-clause binder per source joined by `và`/`and`. An `khoảng`/`range` clause is one range; joining ranges with `và` is refused by name. `tại`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `biến`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`và` is the source separator. `ra` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
 - In an `lặp ... sợi` lane body, `trả sợi` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `trả` stays forbidden there; `trả sợi` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `tiếp` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `qua`).** The bounds alone pick the

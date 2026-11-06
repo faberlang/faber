@@ -8,8 +8,8 @@
 //! escape convention in this helper.
 //!
 //! Scanning is total and emits no diagnostics or I/O: malformed named syntax falls back to
-//! a bare automatic marker and continues scanning its suffix; oversized numeric indexes saturate
-//! to `usize::MAX`. It does not decode string escapes: `\u{a7}` stays ordinary text, whereas
+//! a bare automatic marker and continues scanning its suffix; oversized numeric indexes remain
+//! literal text. It does not decode string escapes: `\u{a7}` stays ordinary text, whereas
 //! an actual marker character always starts a hole. Application lowering in
 //! `lower::expr` owns labeled-argument validation, mix warnings, and interning the erased text.
 //! This module neither validates value types nor guarantees that an application supplies
@@ -150,8 +150,9 @@ impl TemplateHoleAnalysis {
 ///
 /// Named labels use the identifier predicate described on `HoleKind::Named`; malformed or
 /// unclosed labels fall back to an automatic marker and normal scanning of the suffix. Indexes use
-/// a maximal run of ASCII digits only; overflow becomes `usize::MAX` while the erased text
-/// keeps the digits, including leading zeros. Automatic counter increments saturate as well.
+/// a maximal run of ASCII digits only; an index that does not fit `usize` remains literal text,
+/// while representable indexes retain their digit spelling, including leading zeros. Automatic
+/// counter increments saturate as well.
 /// No argument-count/type check is performed, and `erased` is not a source round trip.
 /// The owned result does not borrow `template`; byte positions are used only inside the scan.
 ///
@@ -207,15 +208,18 @@ pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
             continue;
         }
 
-        // Preserve the digit spelling separately from its parsed value: overflow must not
-        // truncate the literal payload, and leading zeros are not normalized by erasure.
         if let Some((digits, end)) = indexed_hole_at(template, marker_end) {
-            let position = digits.parse::<usize>().unwrap_or(usize::MAX);
-            holes.push(Hole {
-                kind: HoleKind::Index(position),
-                position,
-            });
-            pieces.push(ErasePiece::Explicit(digits.to_owned()));
+            if let Ok(position) = digits.parse::<usize>() {
+                holes.push(Hole {
+                    kind: HoleKind::Index(position),
+                    position,
+                });
+                pieces.push(ErasePiece::Explicit(digits.to_owned()));
+            } else {
+                // An unrepresentable numbered slot is ordinary literal text, not a hole.
+                literal.push('§');
+                literal.push_str(digits);
+            }
             cursor = end;
             continue;
         }

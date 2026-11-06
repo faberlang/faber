@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
++++ faber
+# Original product-only probe before the fix: reference printed `3`, CPU
+# printed `300000000`; after the fix both print `3`. The quotient probe below
+# also prints `0.33333333` on both routes.
+@ kernel
+@ public
+fn product(tensor<d64, [1]> a, tensor<d64, [1]> b, mut tensor<d64, [1]> out) → void {
+    for from a at [i] thread lane let x {
+        out[[i]] ← x * b[[i]]
+    }
+}
+
+@ kernel
+@ public
+fn quotient(tensor<d64, [1]> a, tensor<d64, [1]> b, mut tensor<d64, [1]> out) → void {
+    for from a at [i] thread lane let x {
+        out[[i]] ← x / b[[i]]
+    }
+}
+
+main {
+    let list<d64> product_left ← [1.5]
+    let list<d64> product_right ← [2.0]
+    let tensor<d64, [1]> a ← product_left ↦ tensor<d64, [1]>
+    let tensor<d64, [1]> b ← product_right ↦ tensor<d64, [1]>
+    mut tensor<d64, [1]> product_out ← product_left ↦ tensor<d64, [1]>
+    do all {
+        product(a, b, mut product_out)
+    }
+    print product_out[[0]]
+
+    let list<d64> quotient_left ← [1.0]
+    let list<d64> quotient_right ← [3.0]
+    let tensor<d64, [1]> c ← quotient_left ↦ tensor<d64, [1]>
+    let tensor<d64, [1]> d ← quotient_right ↦ tensor<d64, [1]>
+    mut tensor<d64, [1]> quotient_out ← quotient_left ↦ tensor<d64, [1]>
+    do all {
+        quotient(c, d, mut quotient_out)
+    }
+    print quotient_out[[0]]
+}

@@ -274,7 +274,7 @@ kind = "keyword"
 category = "control-flow"
 canonical = true
 summary = "Cartesian walk of two ranges with two binders."
-syntax = "for range <a> ‥ <b>, <c> ‥ <d> let <i>, <j> { }"
+syntax = "for range <a> ‥ <b>, range <c> ‥ <d> let <i>, <j> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
@@ -371,8 +371,8 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Append a whole list in place → `xs.extend(ys)`: the receiver must be an unbounded `mut list<T>` (bounded and ranged receivers are refused), order is kept, and `xs.extend(xs)` appends the originals once.
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
   Never hand-index with a counter loop when `at [...]` exists.
-- Lockstep walk of N aligned lists → `for from a, b let x, y`
-  (la `itera ex a, b sit x, y`). N sources carry N name binders; one
+- Lockstep walk of N aligned lists → `for from a and b let x and y`
+  (la `itera ex a et b sit x et y`). N sources carry N name binders; one
   optional shared `at [i]` names the common index and never grows with N.
   Lengths must be equal — statically known lengths are compared at check and
   dynamic lengths abort before the first body visit (fail-closed, never
@@ -381,16 +381,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
   `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
   counter — the lockstep series exists exactly for that index-free shape.
-- Cartesian walk of N declared ranges → `for range a ‥ b, c ‥ d let i, j`
-  (en). N ranges yield the full output-space product in leftmost-outermost
-  row-major order: the first binder is the outer loop, the last the inner.
-  Use it when the product itself is the declared output space (grids,
-  pair enumeration, coordinate sweeps); keep `for from a, b let x, y`
-  for aligned zip walks over containers — ranges multiply, sources align.
-  Reductions stay explicit (`reduce via sum` and its sibling operators); the range walk only
-  visits coordinates. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`,
-  `range-product-n3.fab`; declines and semantics in
-  `range-product-decline.fab` and `range-product-semantics.fab`.
+- **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators). Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
   `reduce via sum from a at [i] let s { return s }`
@@ -597,7 +588,7 @@ sequence with no container being walked. LLM training priors push toward the
 range-plus-index form because most languages lack this container iteration; in
 Faber, the container walk **is** the default. When several index-aligned lists
 walk together, the same rule reaches the lockstep series
-(`for from a, b let x, y`) instead of a shared counter.
+(`for from a and b let x and y`) instead of a shared counter.
 
 Mechanical enforcement is partial: a literal
 index past a static bound is `SEM011 index_provably_out_of_bounds` at check

@@ -465,8 +465,9 @@ impl RewriteTally {
 /// `path` supplies import/package context; `source` is authoritative document text. `from == None`
 /// selects frontmatter, manifest, then product default; an explicit override wins over frontmatter.
 /// The target must resolve to an embedded conversion pack. Success returns the canonical body with
-/// updated/inserted locale frontmatter and normalized final newline, without writing it. Unlike
-/// formatting, this route does not preserve imported parameter access markers.
+/// updated/inserted locale frontmatter and normalized final newline, without writing it. Imported
+/// parameter access markers are retained during analysis so calls are checked against the
+/// producer's declared mutability, matching formatting and checking behavior.
 ///
 /// # Errors
 ///
@@ -494,12 +495,9 @@ pub(super) fn convert_single_doc(
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
     };
-    // Conversion remains a file-at-a-time operation: it does not claim the
-    // whole-package import contract that `check` has. Keep its established
-    // refusal for imported kernel calls whose mutability is only known from
-    // the sibling declaration. Formatter re-emission opts into those access
-    // markers separately, because it must validate and preserve source calls.
-    session.config.preserve_imported_param_access_markers = false;
+    // Imported signatures carry the producer's parameter access markers. Keep
+    // them during conversion just as formatting and checking do, so call-marked
+    // mutable arguments are analyzed against the imported callee's real mode.
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
     }

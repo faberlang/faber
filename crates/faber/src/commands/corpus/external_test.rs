@@ -329,7 +329,7 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
 }
 
 #[test]
-fn emitted_diagnostic_summaries_put_errors_before_warnings() {
+fn emitted_reason_starts_with_later_codegen_error_after_warning() {
     let warning = radix::Diagnostic::error("advisory")
         .with_code("WARN013")
         .with_arg("issue", "unnecessary_varia")
@@ -338,23 +338,11 @@ fn emitted_diagnostic_summaries_put_errors_before_warnings() {
         .with_code("CODEGEN001")
         .with_arg("issue", "mir_wasm_unsupported");
 
-    let summary = super::emit_diagnostic_summaries(&[warning, refusal]);
+    let reason = super::emit_diagnostic_summaries(&[warning, refusal]);
 
-    let identities = summary
-        .split(" | ")
-        .map(|entry| {
-            entry
-                .split_once(": ")
-                .expect("summary identity and message")
-                .0
-        })
-        .collect::<Vec<_>>();
     assert_eq!(
-        identities,
-        [
-            "CODEGEN001:mir_wasm_unsupported",
-            "WARN013:unnecessary_varia"
-        ]
+        reason,
+        "CODEGEN001:mir_wasm_unsupported: target refusal | WARN013:unnecessary_varia: advisory"
     );
 }
 

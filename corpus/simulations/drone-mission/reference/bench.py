@@ -168,11 +168,8 @@ def main():
             # --release, and the timing rows say so.
             built = subprocess.run([faber, "build", "-t", "rust", "--release", "-o", tmp, str(sim_root)],
                                    capture_output=True, text=True, cwd=tmp)
-            exe = sim_root / "target" / "release" / "drone-mission"
-            if built.returncode != 0 or not exe.exists():
-                alt = Path(tmp) / "drone-mission"
-                exe = alt if alt.exists() else None
-            if exe is None or not exe.exists():
+            exe = Path(built.stdout.strip()) if built.returncode == 0 and built.stdout.strip() else None
+            if exe is None or not exe.is_file():
                 print("rust route: build failed; skipping")
             else:
                 for _ in range(a.warmup):

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "Value iteration over a runtime-length list<T, size N> with N above 10 lowers to the plain runtime-length loop an unbounded list uses, so any capacity runs."
-syntax = "for from list<T, size N> let x { }"
+syntax = "for from list<T and size N> let x { }"
 related = ["itera-ex-bounded-lista", "lista", "ex", "itera", "longitudo"]
 locale = "en"
 

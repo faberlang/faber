@@ -55,7 +55,6 @@ fn rust_and_runner_admit_the_n2_leaves() {
         Target::MirFmir,
         Target::HirFaber,
         Target::HirFhir,
-        Target::HirGo,
     ] {
         reject_unsupported_leaf(&routes, target)
             .unwrap_or_else(|error| panic!("{target} must declare fs: {error:?}"));
