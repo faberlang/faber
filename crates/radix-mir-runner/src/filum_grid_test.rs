@@ -203,6 +203,16 @@ fn run_ungrouped(
     source_values: Vec<Value>,
     store_result: bool,
 ) -> Result<Value, RunnerError> {
+    run_ungrouped_with_op(MirReduceOp::Sum, form, width, source_values, store_result)
+}
+
+fn run_ungrouped_with_op(
+    op: MirReduceOp,
+    form: MirFilumForm,
+    width: NumericWidth,
+    source_values: Vec<Value>,
+    store_result: bool,
+) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
     let primitive = if width.is_float() {
         Primitive::Fractus
@@ -222,7 +232,7 @@ fn run_ungrouped(
         vec![extent],
     ))));
     let filum = MirFilumReduceOp {
-        op: MirReduceOp::Sum,
+        op,
         form,
         filum_binder: None,
         term_binder: MirLocalId(1),
@@ -287,6 +297,58 @@ fn run_ungrouped(
     } else {
         Ok(result)
     }
+}
+
+#[test]
+fn float_grid_sum_uses_fixed_block_order_with_exact_f64_and_f32_bits() {
+    let f64_values = std::iter::once(1.0e16)
+        .chain(std::iter::repeat(1.0).take(2046))
+        .chain(std::iter::once(-1.0e16))
+        .collect::<Vec<_>>();
+    let mut f64_left = 0.0_f64;
+    for value in &f64_values {
+        f64_left += value;
+    }
+    let f64_result = run_ungrouped_with_op(
+        MirReduceOp::Sum,
+        MirFilumForm::Grid,
+        NumericWidth::F64,
+        f64_values.into_iter().map(Value::Float).collect(),
+        false,
+    )
+    .expect("f64 grid sum");
+    let Value::Float(f64_result) = f64_result else {
+        panic!("f64 grid sum returned a non-float");
+    };
+    assert_eq!(f64_result.to_bits(), 0x4090_0000_0000_0000);
+    assert_ne!(f64_result.to_bits(), f64_left.to_bits());
+    assert_eq!(f64_left.to_bits(), 0.0_f64.to_bits());
+
+    let f32_values = std::iter::once(100_000_000.0_f32)
+        .chain(std::iter::repeat(1.0_f32).take(2046))
+        .chain(std::iter::once(-100_000_000.0_f32))
+        .collect::<Vec<_>>();
+    let mut f32_left = 0.0_f32;
+    for value in &f32_values {
+        f32_left += value;
+    }
+    let f32_result = run_ungrouped_with_op(
+        MirReduceOp::Sum,
+        MirFilumForm::Grid,
+        NumericWidth::F32,
+        f32_values
+            .into_iter()
+            .map(|value| Value::Float(f64::from(value)))
+            .collect(),
+        false,
+    )
+    .expect("f32 grid sum");
+    let Value::Float(f32_result) = f32_result else {
+        panic!("f32 grid sum returned a non-float");
+    };
+    assert_eq!((f32_result as f32).to_bits(), 0x4480_0000);
+    assert_ne!((f32_result as f32).to_bits(), f32_left.to_bits());
+    assert_eq!(f32_left.to_bits(), 0.0_f32.to_bits());
 }
 
 #[test]
