@@ -36,9 +36,7 @@ const NEW: &str = "varia Punctum p ← Punctum { x = 1, y = 2, w = 3, xs = [] }"
 
 #[test]
 fn constant_field_is_set_by_construction() {
-    test_support::assert_accepts(&point(&format!(
-        "incipit {{\n    {NEW}\n    nota p.x\n}}"
-    )));
+    test_support::assert_accepts(&point(&format!("incipit {{\n    {NEW}\n    nota p.x\n}}")));
 }
 
 #[test]

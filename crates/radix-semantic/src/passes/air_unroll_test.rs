@@ -243,7 +243,10 @@ fn tensor_from_rank1_admits_guard_free_element_lets() {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted tensor iteration must be erased");
+    assert!(
+        !has_iteration(hir),
+        "admitted tensor iteration must be erased"
+    );
     assert!(!has_if(hir), "tensor iteration is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
@@ -279,7 +282,10 @@ fn indexed_rank2_unrolls_six_guard_free_lanes_first_bound_outer() {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted apud iteration must be erased");
+    assert!(
+        !has_iteration(hir),
+        "admitted apud iteration must be erased"
+    );
     assert!(!has_if(hir), "apud unroll is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
@@ -607,7 +613,10 @@ fn full_prefix_tensor_loop_is_guard_free_straight_line() {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted unroll must erase the range loop");
+    assert!(
+        !has_iteration(hir),
+        "admitted unroll must erase the range loop"
+    );
     assert!(!has_if(hir), "len == N proof emits no runtime guard");
 }
 
@@ -646,7 +655,10 @@ functio boom(tensor<f32, [4]> x) → tensor<f32, [4]> ⇥ textus {
     );
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "unrolled failure body must not keep Itera");
+    assert!(
+        !has_iteration(hir),
+        "unrolled failure body must not keep Itera"
+    );
     assert!(
         has_if(hir),
         "per-lane `si` must remain so the original failing lane still fails"
@@ -975,7 +987,10 @@ functio bounded_chain() → vacuum ⇥ textus {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "fullness chain must still erase iteration");
+    assert!(
+        !has_iteration(hir),
+        "fullness chain must still erase iteration"
+    );
 }
 
 #[test]
@@ -1118,7 +1133,10 @@ functio octeti_full() → vacuum {
     );
     assert_no_iteration_decline(&result, "full octeti<8> must not decline its itera loop");
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "full octeti<8> iteration must be erased");
+    assert!(
+        !has_iteration(hir),
+        "full octeti<8> iteration must be erased"
+    );
     assert!(!has_if(hir), "full octeti<8> iteration is guard-free");
     let mut gathers = GatherTys(Vec::new());
     walk_program(&mut gathers, hir);
@@ -1291,7 +1309,10 @@ functio reduce_tensor(tensor<f32, [4]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "the pipeline must erase the admitted loop");
+    assert!(
+        !has_iteration(hir),
+        "the pipeline must erase the admitted loop"
+    );
 }
 
 // AC-8: index-dependent bodies and the decline catalog. Coordinate-reading
@@ -1411,7 +1432,10 @@ functio ragged(lista<lista<f32>> pairs) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR despite the decline");
-    assert!(has_iteration(hir), "ragged apud iteration must remain whole");
+    assert!(
+        has_iteration(hir),
+        "ragged apud iteration must remain whole"
+    );
 }
 
 #[test]
@@ -1639,7 +1663,10 @@ functio nested_apud(tensor<f32, [2, 3]> x, tensor<f32, [4]> y) → f32 ⇥ textu
     );
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted apud x apud nest must be erased");
+    assert!(
+        !has_iteration(hir),
+        "admitted apud x apud nest must be erased"
+    );
     let mut steps = CountBinaryInits(0);
     walk_program(&mut steps, hir);
     assert_eq!(
