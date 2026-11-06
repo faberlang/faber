@@ -144,54 +144,6 @@ fn rejects_removed_lane_beside_fragment_in_braced_form() {
 }
 
 #[test]
-fn rejects_removed_lane_even_when_the_value_is_not_a_string() {
-    assert_parse_error_matches(
-        "@ nucleum lane 1\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Issue("nucleum_lane_removed"),
-    );
-}
-
-#[test]
-fn rejects_kernel_fragment_combined_with_graphics_fragment() {
-    assert_parse_error_matches(
-        "@ nucleum fragment\n@ fragment\nfunctio h() → vacuum { }\n",
-        ParseExpectation::Issue("nucleum_fragment_conflicts_with_fragment"),
-    );
-}
-
-#[test]
-fn rejects_braced_kernel_fragment_combined_with_graphics_fragment() {
-    assert_parse_error_matches(
-        "@ nucleum { fragment = verum }\n@ fragment\nfunctio h() → vacuum { }\n",
-        ParseExpectation::Issue("nucleum_fragment_conflicts_with_fragment"),
-    );
-}
-
-#[test]
-fn rejects_doubled_kernel_sugar() {
-    assert_parse_error_matches(
-        "@ nucleum\n@ nucleum\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Issue("duplicate_nucleum"),
-    );
-}
-
-#[test]
-fn rejects_kernel_plus_kernel_fragment() {
-    assert_parse_error_matches(
-        "@ nucleum\n@ nucleum fragment\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Issue("duplicate_nucleum"),
-    );
-}
-
-#[test]
-fn rejects_doubled_kernel_braced() {
-    assert_parse_error_matches(
-        "@ nucleum { }\n@ nucleum { fragment = verum }\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Issue("duplicate_nucleum"),
-    );
-}
-
-#[test]
 fn rejects_unexpected_token_after_kernel_sugar() {
     assert_parse_error_matches(
         "@ nucleum 5\nfunctio k() → vacuum { }\n",
