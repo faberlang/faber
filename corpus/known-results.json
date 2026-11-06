@@ -230,6 +230,16 @@
       }
     }
   },
+  "reference/conversio/d64/conversio_uncaught.fab": {
+    "targets": {
+      "runner": {
+        "expect": {
+          "exit": 65
+        },
+        "outcome": "pass"
+      }
+    }
+  },
   "reference/endpoint/ad/sermo-recovery-region.fab": {
     "targets": {
       "runner": {
@@ -1471,6 +1481,25 @@
       }
     }
   },
+  "reference/reject/continue/continue-outside-loop-reject.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "continue_outside_loop"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "continue_outside_loop"
+      },
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "continue_outside_loop"
+      }
+    }
+  },
   "reference/reject/conversion/conversio-lista-to-textus-reject.fab": {
     "targets": {
       "mir": {
@@ -2342,6 +2371,25 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "unknown_library_module"
+      }
+    }
+  },
+  "reference/reject/incipit/top-level-statement-beside-entry-reject.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "top_level_statement_beside_entry"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "top_level_statement_beside_entry"
+      },
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "top_level_statement_beside_entry"
       }
     }
   },
@@ -5119,6 +5167,25 @@
       }
     }
   },
+  "reference/reject/return/return-outside-function-reject.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "return_outside_function"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "return_outside_function"
+      },
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "return_outside_function"
+      }
+    }
+  },
   "reference/reject/round-mixed-delimiters/rounding-ceiling-floor.fab": {
     "targets": {
       "mir": {
@@ -6389,6 +6456,44 @@
         "outcome": "rejects",
         "phase": "run",
         "diagnostic_contains": "callee_not_callable"
+      }
+    }
+  },
+  "reference/reject/⇥/recovery-exit-arrow-reject.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "recovery_uses_exit_arrow"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "recovery_uses_exit_arrow"
+      },
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "recovery_uses_exit_arrow"
+      }
+    }
+  },
+  "reference/reject/⊥/infallible-call-default-reject.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "call_default_on_infallible_call"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "call_default_on_infallible_call"
+      },
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "call_default_on_infallible_call"
       }
     }
   },

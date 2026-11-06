@@ -74,23 +74,25 @@ main {
 
 ### Loops and reductions
 
-Ranges pick their direction from their bounds, a comma walks a Cartesian
-product or lists in lockstep, and a reduction is an expression with an optional
-body.
+Range bounds pick their direction. Nested `for range` clauses compose by comma:
+each comma opens the next loop inward, outermost first. `and` joins sources in
+a single lockstep `from` clause (`for from a and b let x and y`); commas never
+join sources. `at [...]` coordinates follow clause order, outer first. A
+reduction is an expression with an optional body.
 
 ```fab
 main {
     for range 10‥0 step 4 let i {
         print i
     }
-    for range 1…2, 1…3 let row, col {
+    for range 1…2, range 1…3 let row, col {
         print row * col
     }
 
     let list<int> price ← [4, 9, 2]
     let list<int> count ← [3, 1, 5]
     mut int bill ← 0
-    for from price, count let p, n {
+    for from price and count let p and n {
         bill ← bill + p * n
     }
     print bill

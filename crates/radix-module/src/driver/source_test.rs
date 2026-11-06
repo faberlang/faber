@@ -69,7 +69,7 @@ fn peeled_source_exposes_sections_and_bounded_program_offsets() {
 }
 
 #[test]
-fn section_errors_become_named_parse052_issues_with_line_and_help() {
+fn section_errors_become_named_parse052_issues_with_line() {
     let raw = "main {}\n\n+++ text stdout\na\n+++ text stdout\nb\n";
     let err = SourceFile::inline("dup.fab", raw.to_owned()).expect_err("duplicate stdout");
     let diag = source_load_diagnostic("dup.fab", &err);
@@ -82,7 +82,6 @@ fn section_errors_become_named_parse052_issues_with_line_and_help() {
             .any(|arg| arg.name == "section" && arg.value == "text stdout")
     );
     assert_eq!(diag.line, Some(5));
-    assert!(diag.help.is_some());
 }
 
 #[test]

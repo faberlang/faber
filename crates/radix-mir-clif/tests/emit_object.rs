@@ -23,9 +23,11 @@ fn emits_object_with_exported_constant_function() {
     assert!(is_macho || is_elf, "not a Mach-O or ELF object");
 
     // When `nm` is available, the exported symbol must be present.
-    let dir = std::env::temp_dir().join("radix-mir-clif-c0");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let path = dir.join("faber_clif_incipit.o");
+    let dir = tempfile::Builder::new()
+        .prefix("radix-mir-clif-c0-")
+        .tempdir()
+        .expect("temp dir");
+    let path = dir.path().join("faber_clif_incipit.o");
     std::fs::write(&path, &bytes).expect("write object");
     if let Ok(output) = Command::new("nm").arg(&path).output()
         && output.status.success()

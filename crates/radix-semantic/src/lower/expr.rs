@@ -39,6 +39,32 @@
 use super::{Lowerer, issue_args};
 use crate::builtins::forma::{self as builtin_forma};
 use crate::template_holes::{TemplateHoleAnalysis, analyze_template};
+
+fn has_overflowing_template_index(template: &str) -> bool {
+    let mut chars = template.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        if ch != '§' {
+            continue;
+        }
+        let start = chars
+            .peek()
+            .map(|(index, _)| *index)
+            .unwrap_or(template.len());
+        let mut end = start;
+        while let Some((index, digit)) = chars.peek() {
+            if !digit.is_ascii_digit() {
+                break;
+            }
+            end = *index + digit.len_utf8();
+            chars.next();
+        }
+        if end > start && template[start..end].parse::<usize>().is_err() {
+            return true;
+        }
+    }
+    false
+}
+
 use crate::{Primitive, SemanticErrorKind, TypeId, WarningKind};
 use handroll::FxHashSet;
 use radix_diagnostics::DiagnosticArg;
@@ -1222,6 +1248,7 @@ impl Lowerer<'_> {
         let call_span = self.current_span;
         let text = self.interner.resolve(template).to_owned();
         let analysis = analyze_template(&text);
+        let has_overflowing_index = has_overflowing_template_index(&text);
         let lowered: Vec<(Option<radix_lexer::Symbol>, HirExpression)> = args
             .iter()
             .map(|arg| (arg.label, lower_expr(self, &arg.value)))
@@ -1306,7 +1333,9 @@ impl Lowerer<'_> {
                 call_span,
             );
             ok = false;
-        } else if lowered.len() != required_slots {
+        } else if lowered.len() != required_slots
+            && !(has_overflowing_index && lowered.len() > required_slots)
+        {
             self.error_with_args_at(
                 vec![
                     DiagnosticArg::new("issue", "template_application_arity_mismatch"),

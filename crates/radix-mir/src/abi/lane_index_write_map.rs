@@ -60,14 +60,17 @@ pub struct LaneWriteMap {
 /// `validation` must describe `function`. A recognized guarded lane parameter is required. Results
 /// follow signature resource iteration order, then store visitor order, with identical `(binding,
 /// prefix)` maps deduplicated. Resources without a source local, such as fault records, are
-/// skipped. `Some(empty)` is possible when no writable parameter resource is considered.
+/// skipped. `Some(empty)` is also returned when a complete non-identity permutation of lane
+/// coordinates is recognized: it proves that the write is not a contiguous lane slice. Callers
+/// must preserve that distinction from `None` and choose a safe, unsplit path.
 ///
 /// `None` means the function/domain/shape is unsupported, a writable parameter has no recognized
 /// store, a call or construction may hide writes, or any visited store cannot be classified. It
-/// refuses the whole result rather than returning an incomplete map. Callers must still verify
-/// actual suffix-shape equality and prefix bounds; no runtime bounds proof is produced here.
-/// Parameter alias resolution follows local copies only. This function does not analyze helper
-/// bodies or effects hidden in closure environments, and it does not diagnose an unsupported form.
+/// refuses the whole result rather than returning an incomplete map. Callers must not reinterpret
+/// failed recognition as whole-shape byte ownership. Callers with a map must still verify actual
+/// suffix-shape equality and prefix bounds; no runtime bounds proof is produced here. Parameter
+/// alias resolution follows local copies only. This function does not analyze helper bodies or
+/// effects hidden in closure environments, and it does not diagnose an unsupported form.
 #[must_use]
 pub fn lane_write_maps(
     function: &MirFunction,
@@ -111,6 +114,32 @@ pub fn lane_write_maps(
             } else {
                 proof.coordinates(index, &dims)?
             };
+            // A permutation still proves one writer per cell when the physical extents follow
+            // that permutation, but it is not a contiguous lane slice. Return a present, empty
+            // slice table so span planning refuses partitioning instead of guessing offsets.
+            if prefix_len == 0 && domain.len() >= 2 {
+                let expected = (0..domain.len())
+                    .map(|axis| {
+                        let mut coordinate = Sym::Lane;
+                        for later in (axis + 1..domain.len()).rev() {
+                            coordinate =
+                                Sym::Div(Box::new(coordinate), Box::new(domain[later].clone()));
+                        }
+                        if axis > 0 {
+                            coordinate =
+                                Sym::Mod(Box::new(coordinate), Box::new(domain[axis].clone()));
+                        }
+                        coordinate
+                    })
+                    .collect::<Vec<_>>();
+                let actual = axes
+                    .iter()
+                    .map(|(operand, _)| proof.eval_operand(operand, 0))
+                    .collect::<Vec<_>>();
+                if is_nonidentity_permutation(&actual, &expected) {
+                    return Some(Vec::new());
+                }
+            }
             // Shape equality is checked again against the actual call. Here match the
             // lane-coordinate expression, without assuming a bound.
             for axis in 0..domain.len() {
@@ -142,6 +171,29 @@ pub fn lane_write_maps(
         }
     }
     Some(maps)
+}
+
+/// Whether `actual` is a non-identity permutation of the complete lane-coordinate tuple.
+fn is_nonidentity_permutation(actual: &[Sym], expected: &[Sym]) -> bool {
+    if actual.len() != expected.len() {
+        return false;
+    }
+    let mut seen = vec![false; expected.len()];
+    let mut nonidentity = false;
+    for (axis, coordinate) in actual.iter().enumerate() {
+        let Some(domain_axis) = expected
+            .iter()
+            .position(|candidate| candidate == coordinate)
+        else {
+            return false;
+        };
+        if seen[domain_axis] {
+            return false;
+        }
+        seen[domain_axis] = true;
+        nonidentity |= axis != domain_axis;
+    }
+    nonidentity && seen.into_iter().all(|axis| axis)
 }
 
 /// Refuse explicit call/constructor effects involving a parameter or its local-copy aliases.

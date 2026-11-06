@@ -46,7 +46,7 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let root = repository();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--target", "runner"])
+            .args(["run", "--device", "reference"])
             .arg(root.join("corpus").join("reference").join(CASE))
             .current_dir(&root),
     );

@@ -40,11 +40,12 @@
 use super::control::CollectionIteraKind;
 use super::{
     BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirId, HirIteraMode, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
-    LoweringFailure, LoweringProbe, MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic,
-    MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind,
-    MirTerminatorKind, MirType, MirValueKind, NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
+    HirExpressionLoweringVisitor, HirId, HirIteraMode, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe,
+    MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
+    MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
+    NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
 };
+use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
 
 /// Stable issue identifier for a second recognized top-level lane region in one device body.
 ///
@@ -116,97 +117,6 @@ pub(super) struct LaneRegion {
     pub source_local: Option<MirLocalId>,
 }
 
-/// Recognize a top-level statement's lane loop or reduction without scanning arbitrary subtrees.
-///
-/// Expression statements admit direct loops and bare/assigned reductions. Local initializers and
-/// value returns admit only direct grouped sum/count reductions. `None` is not an error: ordinary
-/// statements remain on their normal lowering path.
-fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
-    match &statement.kind {
-        HirStatementKind::Expr(expr) => tail_lane_loop(expr),
-        HirStatementKind::Local(local) => local
-            .init
-            .as_ref()
-            .and_then(|expr| grouped_grid_reduction(expr).map(|_| expr)),
-        // A returned grouped tensor is still the same region: later device lowering uses the
-        // function's result buffer as its destination, rather than scheduling another grid.
-        HirStatementKind::Redde(Some(expr)) if grouped_grid_reduction(expr).is_some() => Some(expr),
-        _ => None,
-    }
-}
-
-/// Recognize a direct lane iteration or a reduction, optionally on an assignment's right side.
-///
-/// Returns the region-bearing expression whose ID dispatch must later match, preserving coalesce
-/// and implicit-conversion wrappers. It does not recursively search blocks or assignment chains.
-fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
-    if matches!(
-        &expr.kind,
-        HirExpressionKind::Itera { filum: Some(_), mode: HirIteraMode::Ex, .. }
-    ) {
-        return Some(expr);
-    }
-    let candidate = match &expr.kind {
-        HirExpressionKind::Assign(_, value) => value.as_ref(),
-        _ => expr,
-    };
-    grid_reduction(candidate).is_some().then_some(candidate)
-}
-
-/// Extract a recognized grid reduction through one implicit conversion and/or coalesce wrapper.
-///
-/// Coalesce's right side is the inactive-lane identity, not a second region. Ungrouped reductions
-/// with a lane binder are recognized independent of operation; grouped ones need the narrower
-/// sum/count check. `None` leaves operation/subtree handling to ordinary expression lowering.
-fn grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
-    let expr = peel_implicit_narrowing(expr);
-    let reduction = match &expr.kind {
-        HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, _) => lhs.as_ref(),
-        _ => expr,
-    };
-    matches!(
-        &reduction.kind,
-        HirExpressionKind::Reduction { filum: Some(_), group: None, .. }
-    )
-    .then_some(reduction)
-    .or_else(|| grouped_grid_reduction(reduction))
-}
-
-/// Recognize only direct grouped sum/count reductions with a lane binder.
-///
-/// Other grouped operations and expression wrappers do not match this helper. Key proofs and
-/// tensor result validation belong to the reduction lowerer, not this syntactic selection.
-fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
-    matches!(
-        &expr.kind,
-        HirExpressionKind::Reduction {
-            op: radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Count,
-            filum: Some(_),
-            group: Some(_),
-            ..
-        }
-    )
-    .then_some(expr)
-}
-
-/// Ignore one implicit store conversion while recognizing the underlying region expression.
-///
-/// The store's width boundary is not a new launch region. Explicit conversions remain visible;
-/// nested implicit wrappers are not recursively peeled, and this performs no numeric range proof.
-fn peel_implicit_narrowing(expr: &HirExpression) -> &HirExpression {
-    match &expr.kind {
-        HirExpressionKind::Conversio { source, implicit: Some(_), .. } => source,
-        _ => expr,
-    }
-}
-
-/// Whether the selected region delegates synchronization/post-node work to a reduction recipe.
-///
-/// This exemption is what permits ordinary statements after a reduction, unlike a lane loop.
-fn is_reduce_region(expr: &HirExpression) -> bool {
-    grid_reduction(expr).is_some()
-}
-
 impl FunctionBuilder<'_> {
     /// Select a body's single top-level lane region and append its compiler-internal parameter.
     ///
@@ -224,78 +134,34 @@ impl FunctionBuilder<'_> {
         if !self.is_device_lowering() {
             return;
         }
-        let mut regions: Vec<&HirExpression> = body.statements.iter().filter_map(lane_loop).collect();
-        if let Some(tail) = body.expr.as_deref().and_then(tail_lane_loop) {
-            regions.push(tail);
-        }
-        let Some(first) = regions.first().copied() else {
-            return;
-        };
-        if let Some(second) = regions.get(1) {
-            self.errors.push(MirError {
-                message: "a kernel with a second top-level `thread lane` loop needs a whole-grid launch split, \
-                          which does not exist yet"
-                    .to_owned(),
-                issue: LANE_FORM_SECOND_REGION_ISSUE.to_owned(),
-                span: second.span,
-                definition_span: Some(first.span),
-            });
-            return;
-        }
-        // Everything after the loop would read results of the whole grid. A
-        // reduction region is exempt: its node is a launch split point.
-        // Statements are matched to the region by node identity: spans can
-        // collide between sibling expressions (see `LaneRegion::id`).
-        let returned_alias = body.statements.iter().find_map(|statement| {
-            let HirStatementKind::Local(local) = &statement.kind else {
-                return None;
-            };
-            local
-                .init
-                .as_ref()
-                .filter(|init| init.id == first.id)
-                .map(|_| local.def_id)
-        });
-        let after_loop = body
-            .statements
-            .iter()
-            .skip_while(|statement| lane_loop(statement).is_none_or(|expr| expr.id != first.id))
-            .skip(1)
-            .find(|statement| {
-                let returns_alias = returned_alias.is_some_and(|alias| {
-                    matches!(
-                        &statement.kind,
-                        HirStatementKind::Redde(Some(expr))
-                            if matches!(&expr.kind, HirExpressionKind::Path(def_id) if *def_id == alias)
-                    )
+        let selection = match select_lane_region(body) {
+            Ok(Some(selection)) => selection,
+            Ok(None) => return,
+            Err(LaneRegionError::SecondRegion { first_span, second_span }) => {
+                self.errors.push(MirError {
+                    message: "a kernel with a second top-level `thread lane` loop needs a whole-grid launch split, \
+                              which does not exist yet"
+                        .to_owned(),
+                    issue: LANE_FORM_SECOND_REGION_ISSUE.to_owned(),
+                    span: second_span,
+                    definition_span: Some(first_span),
                 });
-                !returns_alias && !matches!(statement.kind, HirStatementKind::Tacet | HirStatementKind::Redde(None))
-            });
-        let trailing = body.expr.as_deref().filter(|expr| expr.id != first.id);
-        let post_region = if is_reduce_region(first) {
-            None
-        } else {
-            after_loop
-                .map(|statement| statement.span)
-                .or(trailing.map(|expr| expr.span))
+                return;
+            }
+            Err(LaneRegionError::PostLoopStatement { region_span, statement_span }) => {
+                self.errors.push(MirError {
+                    message: "a statement after the top-level `thread lane` loop depends on the whole grid, which \
+                              needs a launch split that does not exist yet"
+                        .to_owned(),
+                    issue: LANE_FORM_POST_LOOP_ISSUE.to_owned(),
+                    span: statement_span,
+                    definition_span: Some(region_span),
+                });
+                return;
+            }
         };
-        if let Some(span) = post_region {
-            self.errors.push(MirError {
-                message: "a statement after the top-level `thread lane` loop depends on the whole grid, which \
-                          needs a launch split that does not exist yet"
-                    .to_owned(),
-                issue: LANE_FORM_POST_LOOP_ISSUE.to_owned(),
-                span,
-                definition_span: Some(first.span),
-            });
-            return;
-        }
-        let region_kind = grid_reduction(first).map_or(&first.kind, |reduction| &reduction.kind);
-        let (HirExpressionKind::Itera { filum: Some((def_id, name)), .. }
-        | HirExpressionKind::Reduction { filum: Some((def_id, name)), .. }) = region_kind
-        else {
-            return;
-        };
+        let first = selection.expression;
+        let (def_id, name) = selection.lane_binding;
         // The lane id is the 32-bit global invocation id the device launches.
         let Some(lane_ty) = lane_word(self.types) else {
             self.errors
@@ -303,7 +169,7 @@ impl FunctionBuilder<'_> {
             return;
         };
         let lane = self.next_local_id();
-        self.add_lane_param(*def_id, *name, lane_ty, first.span);
+        self.add_lane_param(def_id, name, lane_ty, first.span);
         self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
     }
 
@@ -334,7 +200,7 @@ impl FunctionBuilder<'_> {
         source: &HirExpression,
         narrowing: &HirExpression,
     ) -> LoweringProbe<MirOperand> {
-        let reduction = grid_reduction(source)?;
+        let reduction = grid_reduction_from_expr(source)?;
         let HirExpressionKind::Reduction {
             op,
             source: tensor,

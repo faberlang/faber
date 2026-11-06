@@ -1,0 +1,20 @@
++++
+term = "⇥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "return_clause", "type_annotation", "base_type", "block_stmt", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "fac_block", "cape_clause"]
+category = "error"
+summary = "A recovery default cannot be written with the exit arrow."
+syntax = "value() ⇥ 0 — rejected"
+related = ["⊥", "recovery"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "PARSE030:recovery_uses_exit_arrow"
+
+[case.expect]
+check_only = true
++++
+# `⇥` names an error type, not a recovery value; use `⊥` after a conversion.
+main {
+    let int n ← 1
+    let u8 small ← n ↦ u8 ⇥ 0
+}

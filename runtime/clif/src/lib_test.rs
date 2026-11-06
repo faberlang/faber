@@ -413,7 +413,7 @@ fn arena_churn_measurement() {
     use std::time::Instant;
 
     const ROUNDS: usize = 20_000;
-    const TEXT: &[u8] = b"allocation-heavy text churn, 32 bytes";
+    const TEXT: &[u8] = b"allocation-heavy text/list churn";
 
     let before = Instant::now();
     for round in 0..ROUNDS {

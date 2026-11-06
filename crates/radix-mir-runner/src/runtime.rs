@@ -37,6 +37,8 @@
 
 #[path = "runtime_fast_tensor_read.rs"]
 mod fast_tensor_read;
+#[path = "runtime_panic.rs"]
+mod panic;
 
 use super::cursor::GeneratorCursor;
 use super::dense::{DenseKind, DenseStorage, dense_kind_of_type};
@@ -1335,30 +1337,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             self.host.abort(&message);
         }
         Ok(Value::Unit)
-    }
-
-    /// Render and abort, prefixing registered enum faults with their stable code.
-    fn eval_panic(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
-        let [arg] = args else {
-            return Err(RunnerError::internal(span, "panic runtime arity"));
-        };
-        let message = self.eval_operand(arg, span)?;
-        // Prefix registered faults with their stable code without rewriting the variant display.
-        let fault_code = match &message {
-            Value::EnumVariant(def, _) => self
-                .context
-                .display_names
-                .get(def)
-                .and_then(|name| fault_code_for_display_name(name)),
-            _ => None,
-        };
-        let message = self.prepare_tensor_escape(message, span)?;
-        let message = message.display(self.interner, self.field_order(), span)?;
-        let message = match fault_code {
-            Some(code) => format!("{code} {message}"),
-            None => message,
-        };
-        self.host.abort(&message);
     }
 
     // COLLECTION DISPATCH
@@ -4910,25 +4888,24 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     };
                     field_ty.semantic_id()
                 }
-                MirProjection::Index(MirOperand::Constant(MirConstant::Int(position)))
-                | MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(position)))
-                    if let Type::Tuple(parts) = self.types.get(payload) =>
-                {
-                    let Ok(position) = usize::try_from(*position) else {
-                        return Ok(None);
-                    };
-                    let Some(part) = parts.get(position) else {
-                        return Ok(None);
-                    };
-                    *part
-                }
-                MirProjection::Index(_) | MirProjection::ProvenIndex(_) => {
-                    match radix_mir::ty::index_projection_result_ty(
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
+                    if let Some((_, projected)) = radix_mir::ty::tuple_index_projection(
+                        index,
                         MirType::semantic(payload),
                         self.types,
-                    ) {
-                        Ok(projected) => projected.semantic_id(),
-                        Err(_) => return Ok(None),
+                    )
+                    .ok()
+                    .flatten()
+                    {
+                        projected.semantic_id()
+                    } else {
+                        match radix_mir::ty::index_projection_result_ty(
+                            MirType::semantic(payload),
+                            self.types,
+                        ) {
+                            Ok(projected) => projected.semantic_id(),
+                            Err(_) => return Ok(None),
+                        }
                     }
                 }
                 MirProjection::SharedCell => payload,

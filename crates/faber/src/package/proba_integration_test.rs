@@ -506,7 +506,7 @@ describe "helpers" {
 }
 
 #[test]
-fn norma_src_proba_is_discovered_beside_product_sources() {
+fn norma_src_test_sections_are_discovered_beside_product_sources() {
     let norma_src = radix::program::library_home()
         .expect("library home resolves in-tree")
         .join("norma/src");
@@ -515,29 +515,30 @@ fn norma_src_proba_is_discovered_beside_product_sources() {
         "expected in-tree lib/norma/src at {}",
         norma_src.display()
     );
-    let math_proba = norma_src.join("math.proba");
+    // The 2026-11-04 migration moved the former math.proba cases into the
+    // colocated math.fab `+++ faber test` section.
+    let math_fab = norma_src.join("math.fab");
     assert!(
-        math_proba.is_file(),
-        "stdlib proof fixture missing: {}",
-        math_proba.display()
+        math_fab.is_file(),
+        "stdlib test-section fixture missing: {}",
+        math_fab.display()
     );
-    // Must live under norma product source layout, not exempla corpus.
-    let path_str = math_proba.to_string_lossy();
+    let source = fs::read_to_string(&math_fab).expect("read math.fab");
     assert!(
-        !path_str.contains("exempla"),
-        "stdlib .proba must not live under exempla: {path_str}"
+        source.contains("+++ faber test"),
+        "math.fab must retain its colocated Faber test section"
     );
 
     let files =
         radix::program::source_files::package_source_files(&norma_src, true).expect("discover");
     assert!(
-        files.iter().any(|p| p.ends_with("math.proba")),
-        "include_proba=true must find math.proba under norma/src"
+        files.iter().any(|path| path.ends_with("math.fab")),
+        "test-source discovery must find the combined product/test source"
     );
     let prod = radix::program::source_files::package_source_files(&norma_src, false).expect("prod");
     assert!(
-        !prod.iter().any(|p| p.ends_with(".proba")),
-        "production discovery must skip *.proba under norma/src"
+        !prod.iter().any(|path| path.ends_with(".proba")),
+        "production discovery must skip legacy *.proba files under norma/src"
     );
 }
 

@@ -700,6 +700,14 @@ help = "write `{sin}` with the condition directly after it; do not combine `{sec
 message = "expected {expected}"
 help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
 
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "a comma in an itera head must be followed by a new {ex} or {ab} clause"
+help = "use `{et}` between lockstep sources, or repeat `{ex}` / `{ab}` after the comma"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "de iteration is a single-source head and cannot take a comma clause"
+help = "use one `de` source; `de` cannot be combined with nested clauses"
+
 [diagnostics.PARSE001.issues.mutability_marker]
 message = "expected {expected}"
 help = "add let or mut before the binding name"
@@ -1915,6 +1923,22 @@ help = "fix the AST construct for lowering"
 message = "a `@ conversion` function must take exactly one parameter and declare exactly one return type"
 help = "write `functio name(Source) → Destination` for the conversion pair"
 
+[diagnostics.SEM008.issues.conversio_generic_row]
+message = "a `@ conversion` function cannot have generic parameters"
+help = "declare the conversion with concrete source and destination types"
+
+[diagnostics.SEM008.issues.conversio_impure_body]
+message = "a `@ conversion` function body must be pure"
+help = "remove mutation or other impure operations from the conversion body"
+
+[diagnostics.SEM008.issues.conversio_self_pair]
+message = "a conversion must have different source and destination types"
+help = "choose a destination type different from the source type"
+
+[diagnostics.SEM008.issues.conversio_both_ends_foreign]
+message = "a conversion must have its source or destination type declared in this package"
+help = "declare the conversion in the package that owns one of the two types"
+
 [diagnostics.SEM008.issues.copia_arity]
 message = "set requires one type parameter"
 help = "use `{copia}<T>` with one element type"
@@ -2418,6 +2442,14 @@ help = "Use an integer, decimal, or supported float width such as `i32`, `d64`, 
 [diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
 message = "iteration binder pattern is not supported"
 help = "Use a plain name for each range or lockstep source; destructuring works in a single-source loop"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "iteration binder groups do not match the clause count"
+help = "write one comma-separated binder group for each loop clause"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "nested loop clauses are not supported yet"
+help = "use one loop clause for now"
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "filum iteration requires a single source"
@@ -5393,7 +5425,7 @@ help = "remove the function or mark it as used"
 
 [diagnostics.WARN003.issues.unused_function]
 message = "unused function"
-help = "remove the function, or mark it `@ {publica}` if it belongs in the module's public API"
+help = "remove the function, or mark it `@ {publica}` if it belongs in the module's public API; a conversion counts as used when a `↦` reaches it"
 
 [diagnostics.WARN004]
 message = "unreachable code"
@@ -5710,6 +5742,22 @@ help = "bind one name per lockstep source"
 [diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
 message = "lockstep source is not a list"
 help = "use list sources in a lockstep iteration"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "lockstep source lengths cannot be proved equal"
+help = "use sources with statically equal lengths"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "maps and sets are not supported as lockstep sources"
+help = "use list sources joined by `{et}`"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "a lockstep `{ex}` clause cannot mix a range with iterable sources"
+help = "use a range clause `{ab}` or use only iterable sources with `{ex}`"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "a range clause `{ab}` cannot join sources with `{et}`"
+help = "write each range as its own comma-separated clause"
 
 [diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
 message = "range extent binder shadows another binding"

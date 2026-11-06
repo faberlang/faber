@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause ((',' | '且') itera_clause)* | '從' expression) apud_clause? filum_clause? ('設為' | '變值') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('設為' | '變值') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('取自' | '範圍') expression
+itera_clause ::= ('取自' | '範圍') expression ('且' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('且' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -2486,7 +2486,7 @@ prefer sugar. Choose per module or file.
 
 
 - `當` = while
-- `遍歷` has explicit source clauses: every clause starts with `取自` or `範圍`; comma-separated clauses mean nested loops, while `且` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `遍歷 範圍 r1, 範圍 r2 設為 i, j { … }` is nested range iteration, while `遍歷 取自 a 且 取自 b 設為 x, y { … }` walks both sources together. `遍歷 從 …` remains unary key iteration. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
+- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `且`/`and`, with one same-clause binder per source joined by `且`/`and`. An `範圍`/`range` clause is one range; joining ranges with `且` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `變值`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`且` is the source separator. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
 - In an `遍歷 ... 執行緒` lane body, `傳回 執行緒` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `傳回` stays forbidden there; `傳回 執行緒` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `繼續` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `每`).** The bounds alone pick the
@@ -3460,13 +3460,13 @@ en reader spelling is "at": `遍歷 取自 grid 在 [r, c]` reads as iterating
   (element iteration); `遍歷 範圍` range loops and `遍歷 從` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`執行緒` lane binder (FLD K2).** An optional `執行緒 IDENTIFIER` clause
-  (`filum_clause`, shared with `歸約`) follows the `在` clause and
-  precedes the mutability marker: `遍歷 取自 t 在 [i, j] 執行緒 f 設為 v { … }`.
-  The clause also parses without `在` (`遍歷 取自 t 執行緒 f 設為 v { … }`).
-  The parser claims `執行緒` only in that slot, so a binder named `執行緒` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`執行緒` binder/stores (FLD K2).** Optional `執行緒 IDENTIFIER` follows
+  `在` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<元組<K1, …, Kn>, V>`,

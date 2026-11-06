@@ -2170,7 +2170,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 ///
 /// `--device reference` pins sequential MIR execution independently of host capabilities.
 /// Program arguments, when nonempty, follow `--` so they cannot become faber options.
-fn runner_run_args(case: &Case) -> Vec<String> {
+pub(super) fn runner_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
@@ -2295,13 +2295,17 @@ pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
     ]
 }
 
-/// Detect a failed run containing the no-entry diagnostic when `check_only` permits a lower-only
-/// verdict. This uses a stderr substring, not structured diagnostic identity, and does not prove
-/// that no-entry was the sole failure. `rejects` pins are excluded because their refusal itself
-/// must be judged, not replaced with a successful lowering check.
+pub(super) fn is_check_only_library_candidate(case: &Case) -> bool {
+    !case.target.rejects && case.expect.as_ref().is_some_and(|item| item.check_only)
+}
+
+/// Detect a failed runner invocation containing the no-entry diagnostic when `check_only` permits
+/// a lower-only verdict. The runner is the compiler-backed probe: unlike external target output,
+/// its refusal is produced after MIR compilation and is independent of the target's error text.
+/// `rejects` pins are excluded because their refusal itself must be judged, not replaced with a
+/// successful lowering check.
 pub(super) fn is_library_shaped(case: &Case, output: &Output) -> bool {
-    !case.target.rejects
-        && case.expect.as_ref().is_some_and(|item| item.check_only)
+    is_check_only_library_candidate(case)
         && !output.status.success()
         && String::from_utf8_lossy(&output.stderr).contains(radix_mir::names::NO_ENTRY_FUNCTION)
 }
@@ -2384,8 +2388,8 @@ fn judge_pass(
         (
             "fail",
             Some(format!(
-                "exit mismatch: expected {}, got {}",
-                expected.exit, output.status
+                "exit mismatch: {}",
+                render_exit_mismatch(expected, &output.status)
             )),
         )
     } else if let Some(reason) =
@@ -2466,8 +2470,8 @@ fn judge_known_fail(
             (
                 "fail",
                 Some(format!(
-                    "exit mismatch: expected {}, got {}",
-                    expected.exit, output.status
+                    "exit mismatch: {}",
+                    render_exit_mismatch(expected, &output.status)
                 )),
             )
         } else if differs {
@@ -2511,12 +2515,21 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
         return Some(judged);
     }
     if let Some(expected_exit) = case.target.observed_exit {
-        if output.status.code() != Some(expected_exit) {
+        let observed_exit_expectation = Expected {
+            exit: expected_exit,
+            exit_nonzero: false,
+            stdout: None,
+            stderr: None,
+            stdout_contains: None,
+            stderr_contains: None,
+            check_only: false,
+        };
+        if !exit_matches(&observed_exit_expectation, &output.status) {
             return Some((
                 "fail",
                 Some(format!(
-                    "known observed exit changed: expected {expected_exit}, got {}",
-                    output.status
+                    "known observed exit changed: {}",
+                    render_exit_mismatch(&observed_exit_expectation, &output.status)
                 )),
             ));
         }
@@ -2531,8 +2544,8 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
                 return Some((
                     "fail",
                     Some(format!(
-                        "exit mismatch: expected {}, got {}",
-                        expected.exit, output.status
+                        "exit mismatch: {}",
+                        render_exit_mismatch(expected, &output.status)
                     )),
                 ));
             }
@@ -2563,8 +2576,8 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
                 (
                     "fail",
                     Some(format!(
-                        "known nonzero exit changed: expected nonzero, got {}",
-                        output.status
+                        "known nonzero exit changed: {}",
+                        render_exit_mismatch(expected, &output.status)
                     )),
                 )
             })
@@ -2607,6 +2620,34 @@ fn sanitizer_report(stderr: &str) -> bool {
     ]
     .iter()
     .any(|marker| stderr.contains(marker))
+}
+
+/// Render the expected rule and observed process termination for an exit mismatch.
+/// Nonzero expectations accept every unsuccessful termination, including signals; exact-code
+/// expectations match only the corresponding process exit code.
+fn render_exit_mismatch(expected: &Expected, status: &std::process::ExitStatus) -> String {
+    let expected = if expected.exit_nonzero {
+        "nonzero".to_owned()
+    } else {
+        format!("exit code {}", expected.exit)
+    };
+    let observed = if let Some(code) = status.code() {
+        format!("exit code {code}")
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            status.signal().map_or_else(
+                || "unknown exit status".to_owned(),
+                |signal| format!("signal {signal}"),
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            "unknown exit status".to_owned()
+        }
+    };
+    format!("expected {expected}, got {observed}")
 }
 
 /// Match an exact process exit code unless the oracle accepts any unsuccessful status.

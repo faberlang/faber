@@ -111,6 +111,8 @@ mod struct_layout_test;
 #[cfg(test)]
 mod structurize_test;
 #[cfg(test)]
+mod ty_test;
+#[cfg(test)]
 mod vector_expand_test;
 #[cfg(test)]
 mod vector_op_test;
@@ -314,7 +316,7 @@ pub use tensor_systems_target::{
 // Shared type-resolution helpers for the text probes.
 pub use ty::{
     MirTypeError, MirTypeLookup, constant_ty, index_projection_result_ty, option_chain_base_ty,
-    option_payload_ty, place_base_ty,
+    option_payload_ty, place_base_ty, tuple_index_projection,
 };
 // Validation entry points, the validation context, and the proof token.
 pub use validate::{

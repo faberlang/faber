@@ -1109,13 +1109,11 @@ impl Lowerer<'_> {
 
     /// Select an iteration HIR shape and lower a single-source loop when applicable.
     ///
-    /// More than one source or binder routes `ab` to the Cartesian range-product
-    /// helper and other modes to the lockstep helper. Otherwise the source lowers
-    /// before opening the loop-head scope, so it cannot refer to the new binders.
-    /// Identifier binders name the loop element directly; array/object binders use
-    /// a synthetic element plus projection locals at the front of the body.
-    /// Coordinates, optional lane binding, and element mutability stay on `Itera`.
-    /// An authored `cape` wraps the completed loop, not its body on each iteration.
+    /// A single clause lowers on the established paths: `ex` source series use
+    /// the lockstep node, while a unary `ab` keeps the ordinary range node.
+    /// `ab` source joins are refused by name. A malformed multi-binder range
+    /// still reaches its existing arity checker, and an authored `cape` wraps
+    /// the completed loop rather than its body on each iteration.
     ///
     /// Parser output has at least one source and binder. An absent binder or
     /// top-level wildcard diagnoses `itera_binder_pattern_unsupported` and returns
@@ -1123,30 +1121,77 @@ impl Lowerer<'_> {
     /// access instead. Source/binder counts, iterable typing, coordinate rules,
     /// and body legality otherwise remain downstream checks.
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
-        // Keep series counts on dedicated nodes for mode-specific typechecking:
-        // `ab` is a Cartesian range product, while lockstep iteration pairs sources.
-        // Either a source series or a binder series must select that representation,
-        // even when the counts disagree.
-        if iter_stmt.sources.len() > 1 || iter_stmt.bindings.len() > 1 {
-            if matches!(iter_stmt.mode, radix_syntax::IteraMode::Ab) {
+        if iter_stmt.clauses.is_empty() || iter_stmt.bindings.len() != iter_stmt.clauses.len() {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_binder_clause_shape_mismatch",
+                )],
+                self.current_span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
+        // Parsing and AST construction admit nested clauses, but this stage
+        // deliberately keeps the existing single-clause lowering contract.
+        // The nested-loop lowering unit will replace this named refusal.
+        if iter_stmt.clauses.len() > 1 {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_nested_clause_unsupported",
+                )],
+                self.current_span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
+        let clause = &iter_stmt.clauses[0];
+        let bindings = &iter_stmt.bindings[0];
+        if matches!(clause.mode, radix_syntax::IteraMode::Ex)
+            && clause.sources.len() > 1
+            && let Some(source) = clause
+                .sources
+                .iter()
+                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Intervallum(_)))
+        {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_lockstep_mixed_source_modes",
+                )],
+                source.span,
+            );
+            return HirStatementKind::Expr(error_expr(self, source.span));
+        }
+        if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() > 1 {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_range_lockstep_sources_unsupported",
+                )],
+                clause.sources[1].span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
+        // Ex series use the lockstep typecheck node; range clauses are unary.
+        if clause.sources.len() > 1 || bindings.len() > 1 {
+            if matches!(clause.mode, radix_syntax::IteraMode::Ab) {
                 return self.lower_range_product_itera(iter_stmt);
             }
             return self.lower_lockstep_itera(iter_stmt);
         }
-        let mode = match iter_stmt.mode {
+        let mode = match clause.mode {
             radix_syntax::IteraMode::Ex => radix_hir::HirIteraMode::Ex,
             radix_syntax::IteraMode::De => radix_hir::HirIteraMode::De,
             radix_syntax::IteraMode::Ab => radix_hir::HirIteraMode::Ab,
         };
 
         let binding = self.next_def_id();
-        let iter = self.lower_expr(&iter_stmt.sources[0]);
-        // The parser always supplies one binder; fail closed if it did not.
-        let Some(first_binding) = iter_stmt.bindings.first() else {
+        let iter = self.lower_expr(&clause.sources[0]);
+        let Some(first_binding) = bindings.first() else {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
-                    "itera_binder_pattern_unsupported",
+                    "itera_binder_clause_shape_mismatch",
                 )],
                 iter.span,
             );
@@ -1186,6 +1231,7 @@ impl Lowerer<'_> {
         let (coordinate_bindings, filum_binding, body) = enter_itera_scope(
             self,
             iter_stmt,
+            clause,
             first_binding,
             binding_name,
             binding,
@@ -1237,16 +1283,20 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         }
-        let Some(bindings) =
-            self.lower_itera_name_bindings(iter_stmt, "itera_lockstep_binder_pattern_unsupported")
-        else {
+        let clause = &iter_stmt.clauses[0];
+        let Some(bindings) = self.lower_itera_name_bindings(
+            &iter_stmt.bindings[0],
+            "itera_lockstep_binder_pattern_unsupported",
+        ) else {
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         };
 
         self.push_scope();
         let coordinate_bindings = iter_stmt
             .apud
-            .iter()
+            .first()
+            .into_iter()
+            .flatten()
             .map(|ident| {
                 let def_id = self.next_def_id();
                 self.bind_local(ident.name, def_id);
@@ -1256,7 +1306,7 @@ impl Lowerer<'_> {
         for (def_id, name) in &bindings {
             self.bind_local(*name, *def_id);
         }
-        let sources = iter_stmt
+        let sources = clause
             .sources
             .iter()
             .map(|source| self.lower_expr(source))
@@ -1281,19 +1331,14 @@ impl Lowerer<'_> {
         HirStatementKind::Expr(expr)
     }
 
-    /// Allocate, but do not scope-bind, the ordered name-only series binders.
-    ///
-    /// The first array/object/wildcard binder records `unsupported_issue` at its
-    /// pattern span and returns `None`. Previously allocated IDs are not reclaimed.
-    /// `Some(empty)` means there were no binders; count validation belongs to the
-    /// caller's downstream typecheck path, not this shape conversion.
+    /// Allocate, but do not scope-bind, an ordered name-only binder series.
     fn lower_itera_name_bindings(
         &mut self,
-        iter_stmt: &radix_syntax::IteraStmt,
+        source_bindings: &[radix_syntax::BindingPattern],
         unsupported_issue: &'static str,
     ) -> Option<Vec<(radix_hir::DefId, radix_lexer::Symbol)>> {
         let mut bindings = Vec::new();
-        for binding in &iter_stmt.bindings {
+        for binding in source_bindings {
             let radix_syntax::BindingPattern::Ident(ident) = binding else {
                 self.error_with_args_at(
                     vec![radix_diagnostics::DiagnosticArg::new(
@@ -1326,7 +1371,7 @@ impl Lowerer<'_> {
         &mut self,
         iter_stmt: &radix_syntax::IteraStmt,
     ) -> HirStatementKind {
-        if let Some(coordinate) = iter_stmt.apud.first() {
+        if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
@@ -1348,13 +1393,14 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         }
+        let bindings = &iter_stmt.bindings[0];
         let Some(bindings) =
-            self.lower_itera_name_bindings(iter_stmt, "itera_binder_pattern_unsupported")
+            self.lower_itera_name_bindings(bindings, "itera_binder_pattern_unsupported")
         else {
             return HirStatementKind::Expr(error_expr(self, self.current_span));
         };
 
-        let ranges = iter_stmt
+        let ranges = iter_stmt.clauses[0]
             .sources
             .iter()
             .map(|source| self.lower_expr(source))
@@ -2172,7 +2218,7 @@ type IteraScopeResult = (
 /// Lower a single-source loop body under its coordinate, lane, and element bindings.
 ///
 /// The caller supplies the chosen element name/ID and synthetic syntax referring
-/// to that name. `iter_stmt.sources` must be nonempty, and a top-level wildcard
+/// to that name. `clause.sources` must be nonempty, and a top-level wildcard
 /// must already have been rejected. Coordinates bind first, then the optional
 /// lane, then the element. Object binders may copy the iterable's annotation
 /// labels onto that element before projecting it.
@@ -2186,6 +2232,7 @@ type IteraScopeResult = (
 fn enter_itera_scope(
     lowerer: &mut Lowerer,
     iter_stmt: &radix_syntax::IteraStmt,
+    clause: &radix_syntax::IteraClause,
     first_binding: &radix_syntax::BindingPattern,
     binding_name: radix_lexer::Symbol,
     binding: radix_hir::DefId,
@@ -2194,7 +2241,9 @@ fn enter_itera_scope(
     lowerer.push_scope();
     let coordinate_bindings = iter_stmt
         .apud
-        .iter()
+        .first()
+        .into_iter()
+        .flatten()
         .map(|ident| {
             let def_id = lowerer.next_def_id();
             lowerer.bind_local(ident.name, def_id);
@@ -2211,7 +2260,7 @@ fn enter_itera_scope(
     });
     lowerer.bind_local(binding_name, binding);
     if matches!(first_binding, radix_syntax::BindingPattern::Object { .. }) {
-        lowerer.record_itera_element_labels(&iter_stmt.sources[0], binding);
+        lowerer.record_itera_element_labels(&clause.sources[0], binding);
     }
     let pattern_locals = match first_binding {
         radix_syntax::BindingPattern::Array { .. } => lowerer.lower_array_destructure_pattern(

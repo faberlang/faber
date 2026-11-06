@@ -1334,6 +1334,7 @@ dependencies = [
  "radix-mir",
  "radix-runtime-contract",
  "radix-types",
+ "tempfile",
 ]
 
 [[package]]

@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= 'दोहराओ' (itera_clause ((',' | 'और') itera_clause)* | 'से' expression) apud_clause? filum_clause? ('बैठा' | 'चर') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('बैठा' | 'चर') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('सेवन' | 'सीमा') expression
+itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('और' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= 'पर' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -2486,7 +2486,7 @@ prefer sugar. Choose per module or file.
 
 
 - `जबतक` = while
-- `दोहराओ` has explicit source clauses: every clause starts with `सेवन` or `सीमा`; comma-separated clauses mean nested loops, while `और` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `दोहराओ सीमा r1, सीमा r2 बैठा i, j { … }` is nested range iteration, while `दोहराओ सेवन a और सेवन b बैठा x, y { … }` walks both sources together. `दोहराओ से …` remains unary key iteration. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
+- `दोहराओ` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `सेवन`/`from` clause, one or more list sources are joined lockstep by `और`/`and`, with one same-clause binder per source joined by `और`/`and`. An `सीमा`/`range` clause is one range; joining ranges with `और` is refused by name. `पर`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `चर`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`और` is the source separator. `से` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `प्रति` belongs to a range expression, as in `दोहराओ सीमा 0 ‥ 10 प्रति 2 बैठा i { दिखाओ i }`.
 - In an `दोहराओ ... धागा` lane body, `लौटाओ धागा` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `लौटाओ` stays forbidden there; `लौटाओ धागा` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `जारी` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `प्रति`).** The bounds alone pick the
@@ -3460,13 +3460,13 @@ en reader spelling is "at": `दोहराओ सेवन grid पर [r, c]`
   (element iteration); `दोहराओ सीमा` range loops and `दोहराओ से` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`धागा` lane binder (FLD K2).** An optional `धागा IDENTIFIER` clause
-  (`filum_clause`, shared with `समेटो`) follows the `पर` clause and
-  precedes the mutability marker: `दोहराओ सेवन t पर [i, j] धागा f बैठा v { … }`.
-  The clause also parses without `पर` (`दोहराओ सेवन t धागा f बैठा v { … }`).
-  The parser claims `धागा` only in that slot, so a binder named `धागा` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`धागा` binder/stores (FLD K2).** Optional `धागा IDENTIFIER` follows
+  `पर` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<टपल<K1, …, Kn>, V>`,

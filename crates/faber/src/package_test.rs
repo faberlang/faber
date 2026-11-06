@@ -399,6 +399,7 @@ fn manifest_target_command_probe() {
                 device_mode: radix::module::driver::DeviceMode::Explicit,
                 input,
                 out_dir: PathBuf::new(),
+                out_dir_explicit: false,
                 package: true,
                 release: false,
                 target: Target::HirFhir,

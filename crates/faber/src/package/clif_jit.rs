@@ -253,6 +253,16 @@ pub struct KernelRouting<'a> {
     /// How a device failure the JIT-run program raises is rendered, as the interpreter's route
     /// renders it.
     pub rendering: &'a FailureRendering,
+    /// Whether a run artifact was requested. A kernel-free input falls back to the interpreter,
+    /// which owns the ordinary host meter.
+    pub stats: bool,
+    /// Sink for a device receipt after a JIT-host program finishes dispatching.
+    #[cfg(feature = "device-runtime")]
+    pub stats_reporter: Option<
+        std::rc::Rc<
+            dyn Fn(crate::package::mir::DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>),
+        >,
+    >,
 }
 
 /// The clif-jit half of `faber run` without `--target`.
@@ -416,7 +426,11 @@ fn try_kernel_route(
                 routing.rendering,
                 routing.before_interpreter,
                 routing.package_prep.is_some(),
+                routing.stats_reporter.clone(),
             ) {
+                DefaultKernelRoute::NotClaimed if routing.stats => Err(DefaultDecline::Announce(
+                    crate::engine_route::HostFallback::Stats,
+                )),
                 DefaultKernelRoute::NotClaimed => Ok(()),
                 DefaultKernelRoute::Deferred => Err(DefaultDecline::Silent),
                 DefaultKernelRoute::Interpreted(result) => Err(DefaultDecline::Interpreted(result)),
@@ -437,15 +451,19 @@ fn try_kernel_route(
         match entry {
             KernelEntry::Explicit { .. } => Ok(()),
             KernelEntry::Default { routing, .. } => {
-                // Only the device-session preparation binds `@ cli` operands and links imports for the JIT.
-                if let Some(reason) = &routing.package_prep {
-                    return Err(DefaultDecline::Announce(reason.clone()));
-                }
-                match super::mir::package_declares_kernels(routing.config, input) {
-                    Ok(true) => Err(DefaultDecline::Announce(
-                        crate::engine_route::HostFallback::NoDeviceRuntime,
-                    )),
-                    Ok(false) | Err(_) => Ok(()),
+                if routing.stats {
+                    Err(DefaultDecline::Announce(
+                        crate::engine_route::HostFallback::Stats,
+                    ))
+                } else if let Some(reason) = &routing.package_prep {
+                    Err(DefaultDecline::Announce(reason.clone()))
+                } else {
+                    match super::mir::package_declares_kernels(routing.config, input) {
+                        Ok(true) => Err(DefaultDecline::Announce(
+                            crate::engine_route::HostFallback::NoDeviceRuntime,
+                        )),
+                        Ok(false) | Err(_) => Ok(()),
+                    }
                 }
             }
         }

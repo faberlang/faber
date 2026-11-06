@@ -48,6 +48,8 @@ mod range;
 mod set;
 mod stmt;
 mod switch;
+mod tensor;
+mod valor;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
 ///
@@ -107,6 +109,8 @@ mod package_test;
 #[cfg(test)]
 mod range_test;
 #[cfg(test)]
+mod regex_test;
+#[cfg(test)]
 mod reject_test;
 #[cfg(test)]
 mod set_test;
@@ -116,6 +120,8 @@ mod sized_test;
 mod test_support;
 #[cfg(test)]
 mod textops_test;
+#[cfg(test)]
+mod valor_test;
 
 use crate::error::unsupported;
 use crate::helpers::Support;
@@ -756,6 +762,8 @@ impl Emitter<'_> {
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
+            Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
                     elem,
@@ -767,6 +775,10 @@ impl Emitter<'_> {
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
                 }
+            }
+            Ty::Tensor(elem) => {
+                self.support
+                    .need(crate::helpers::Helper::Tensor(elem.family()));
             }
             Ty::Map(k, v) => {
                 self.need_class(Ty::List(k));

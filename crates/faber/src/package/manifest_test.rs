@@ -4,7 +4,18 @@
 
 use super::*;
 use radix::module::diagnostics::DiagnosticArg;
+use std::ops::Deref;
 use std::path::Path;
+
+struct TestTempDir(tempfile::TempDir);
+
+impl Deref for TestTempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.path()
+    }
+}
 
 #[test]
 fn absent_device_key_is_none() {
@@ -141,13 +152,13 @@ fn validate_manifest_rejects_zero_threads() {
 }
 
 /// A package directory whose manifest carries `device_lines` under `[device]`.
-fn threads_package(label: &str, device_lines: &str) -> std::path::PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("faber-manifest-threads-{label}-{nanos}"));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+fn threads_package(label: &str, device_lines: &str) -> TestTempDir {
+    let dir = TestTempDir(
+        tempfile::Builder::new()
+            .prefix(&format!("faber-manifest-threads-{label}-"))
+            .tempdir()
+            .expect("create temp dir"),
+    );
     std::fs::write(dir.join("main.fab"), "main {\n}\n").expect("write entry");
     std::fs::write(
         dir.join("faber.toml"),
@@ -244,13 +255,13 @@ fn invalid_manifest_threads_fail_the_cpu_route() {
 
 /// A package directory whose manifest carries `format_lines` under `[format]`
 /// (no `[format]` table at all when `None`).
-fn format_package(label: &str, format_lines: Option<&str>) -> std::path::PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("faber-manifest-format-{label}-{nanos}"));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+fn format_package(label: &str, format_lines: Option<&str>) -> TestTempDir {
+    let dir = TestTempDir(
+        tempfile::Builder::new()
+            .prefix(&format!("faber-manifest-format-{label}-"))
+            .tempdir()
+            .expect("create temp dir"),
+    );
     std::fs::write(dir.join("main.fab"), "main {\n}\n").expect("write entry");
     let section = format_lines.map_or_else(String::new, |lines| format!("\n[format]\n{lines}"));
     std::fs::write(
@@ -277,8 +288,12 @@ fn format_width_absent_resolves_to_none() {
     let no_key = format_package("no-key", Some(""));
     assert_eq!(resolve_format_width(None, &no_key).expect("resolves"), None);
     // No manifest at all (a loose file next to nothing) is also no width.
-    let loose = std::env::temp_dir().join(format!("faber-format-loose-{}", std::process::id()));
-    std::fs::create_dir_all(&loose).expect("create loose dir");
+    let loose = TestTempDir(
+        tempfile::Builder::new()
+            .prefix("faber-format-loose-")
+            .tempdir()
+            .expect("create loose temp dir"),
+    );
     assert_eq!(resolve_format_width(None, &loose).expect("resolves"), None);
 }
 

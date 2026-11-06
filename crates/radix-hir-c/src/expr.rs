@@ -38,7 +38,7 @@ use crate::error::unsupported;
 use crate::helpers::Helper;
 use crate::items::Omission;
 use crate::leaf_routes;
-use crate::ty::{Elem, Inner, IntWidth, Ty, classify, int_width_of_bits, returns};
+use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral,
@@ -70,6 +70,10 @@ pub(crate) enum Value {
     Exact,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
+    /// A dynamically tagged value tree allocated from the current arena.
+    Valor,
+    /// An arena-owned regex carrier pointer.
+    Regex,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
     /// producer-supplied parentheses; the tag does not add or validate them.
@@ -79,6 +83,8 @@ pub(crate) enum Value {
     Void,
     /// A pointer to an arena-allocated list.
     List(Elem),
+    /// A flat tensor handle whose backing buffer and shape live on the C heap.
+    Tensor(TensorElem),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -117,8 +123,11 @@ impl From<Ty> for Value {
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
+            Ty::Valor => Value::Valor,
+            Ty::Regex => Value::Regex,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
+            Ty::Tensor(elem) => Value::Tensor(elem),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -402,6 +411,17 @@ impl Emitter<'_> {
         expr: &HirExpression,
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
+        if let HirLiteral::JsonValor(value) = literal
+            && let Some(Ty::Valor) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+        {
+            return self.valor_json_literal(value);
+        }
+        if expr
+            .ty
+            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Valor))
+        {
+            return self.valor_typed_literal(literal);
+        }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
         // map, not a `valor`.
         if let HirLiteral::JsonValor(value) = literal
@@ -457,12 +477,31 @@ impl Emitter<'_> {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
                     Some(Ty::Set(elem)) => self.empty_set(elem),
                     Some(Ty::Map(k, v)) => self.empty_map(k, v),
+                    Some(Ty::Tensor(elem)) => self.empty_tensor(expr, elem),
                     _ => self.empty_list(expr),
                 }
             }
-            HirExpressionKind::Array(elements) => self.list_literal(expr, elements),
+            HirExpressionKind::Array(elements) => {
+                if expr.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                }) {
+                    self.valor_array_literal(elements)
+                } else {
+                    self.list_literal(expr, elements)
+                }
+            }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
+                if base.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                }) {
+                    return Err(unsupported("indexing a valor value"));
+                }
+                if let Some(Ty::Tensor(elem)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.tensor_index_read(base, index, elem);
+                }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
                     None => self.list_read(base, index),
@@ -621,6 +660,9 @@ impl Emitter<'_> {
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if matches!(class, Some(Ty::Valor)) {
+            return Err(unsupported("valor method outside the conversion subset"));
+        }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(unsupported("decimal numeric method"));
         }
@@ -640,11 +682,17 @@ impl Emitter<'_> {
             let receiver = self.expr(receiver)?;
             return self.text_method(receiver, receiver_ty, method, args);
         }
+        if let Some(Ty::Tensor(elem)) = class {
+            return self.tensor_method(receiver, method, args, elem);
+        }
         if let Some(Ty::Set(_)) = class {
             return self.set_method(receiver, method, args);
         }
         if let Some(Ty::Map(..)) = class {
             return self.map_method(receiver, method, args);
+        }
+        if let Some(Ty::Regex) = class {
+            return Err(unsupported("regex matching operation"));
         }
         self.list_method(expr.ty, receiver, method, args)
     }
@@ -1424,11 +1472,17 @@ impl Emitter<'_> {
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
             Value::Text => "const char *".to_owned(),
+            Value::Valor => "faber_valor *".to_owned(),
+            Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();
                 "bool ".to_owned()
             }
             Value::List(elem) | Value::Set(elem) => self.elem_list_c_pointer(elem)?,
+            Value::Tensor(elem) => {
+                self.need_class(Ty::Tensor(elem));
+                self.c_type(Ty::Tensor(elem))?
+            }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
             Value::Float32 => "float ".to_owned(),
@@ -1839,9 +1893,32 @@ impl Emitter<'_> {
         }
     }
 
+    /// Emit a regex literal as an arena-owned carrier. The literal retains its
+    /// source pattern and trailing flags; scanning records translated text or a
+    /// deferred diagnostic without rejecting malformed check-only literals.
+    fn regex_literal(
+        &mut self,
+        pattern: radix_lexer::Symbol,
+        flags: Option<radix_lexer::Symbol>,
+    ) -> Result<Operand, CodegenError> {
+        let pattern = self.names.resolve_symbol(pattern);
+        let flags = flags.map_or_else(String::new, |symbol| {
+            self.names.resolve_symbol(symbol).to_owned()
+        });
+        let pattern = c_string(pattern)?;
+        let flags = c_string(&flags)?;
+        self.support.need(Helper::Regex);
+        Ok(Operand::new(
+            format!("faber_regex_literal(faber_a, {pattern}, {flags})"),
+            Value::Regex,
+        )
+        .with_effect(true))
+    }
+
     /// Emit an ordinary literal after type-specific cases have been handled.
     /// Text symbols use the matching name catalog's interner; decoded text goes through
-    /// the static literal pool. Big integers, JSON values, regexes, and embedded NULs reject.
+    /// the static literal pool. Big integers and JSON values reject; regexes are
+    /// handled by `regex_literal`, and embedded NULs reject.
     fn literal(&mut self, literal: &HirLiteral) -> Result<Operand, CodegenError> {
         match literal {
             HirLiteral::Int(value) => self.int(i128::from(*value)),
@@ -1868,7 +1945,7 @@ impl Emitter<'_> {
             // stored faithfully as a fresh byte list.
             HirLiteral::Octeti(symbol) => self.octeti_literal(*symbol),
             HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
-            HirLiteral::Regex(..) => Err(unsupported("regex literal")),
+            HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
             // dummy 0 that prints as the locale's none word.
             HirLiteral::Nil => Ok(Operand::new("(0)".to_owned(), Value::None)),
@@ -2699,6 +2776,7 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
+            (Ty::Regex, Value::Regex) => Ok(value),
             (Ty::Int, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)
@@ -2716,6 +2794,7 @@ impl Emitter<'_> {
                 Value::Float,
             )
             .with_effect(value.effect)),
+            (Ty::Tensor(slot), Value::Tensor(elem)) if slot == elem => Ok(value),
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {

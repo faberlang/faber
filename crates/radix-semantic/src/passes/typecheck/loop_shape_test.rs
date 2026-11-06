@@ -86,7 +86,7 @@ fn tabula_pone_in_ex_loop_over_same_map_is_rejected() {
 #[test]
 fn lista_appende_in_lockstep_loop_over_same_list_is_rejected() {
     rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2]\n    varia lista<numerus> ys ← [3, 4]\n    itera ex xs, ys sit x, y {\n        xs.appende(x)\n    }\n}",
+        "incipit {\n    varia lista<numerus> xs ← [1, 2]\n    varia lista<numerus> ys ← [3, 4]\n    itera ex xs et ys sit x et y {\n        xs.appende(x)\n    }\n}",
     );
 }
 

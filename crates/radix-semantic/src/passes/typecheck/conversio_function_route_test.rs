@@ -80,6 +80,19 @@ fn conversio_function_used_through_arrow_is_not_unused() {
 }
 
 #[test]
+fn unused_private_conversio_still_warns() {
+    let result = analyze_source_la(TEMPERATURES);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| issue(diag) == Some("unused_function")),
+        "an unreachable private conversion should retain WARN003: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn failable_pair_takes_a_default() {
     let failable = function_route_failable(&format!(
         "{FAILABLE}incipit {{\n    sit Positiva p ← Mensura {{ valor = -1 }} ↦ Positiva ⊥ Positiva {{ valor = 0 }}\n    nota p.valor\n}}"

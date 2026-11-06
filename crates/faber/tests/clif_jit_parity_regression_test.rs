@@ -13,8 +13,12 @@ fn root() -> PathBuf {
 }
 
 fn run(source: &Path, engine: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["run", "--target", engine, "--device", "reference"])
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    command.args(["run", "--device", "reference"]);
+    if engine != "runner" {
+        command.args(["--target", engine]);
+    }
+    command
         .arg(source)
         .stdin(Stdio::null())
         .output()
@@ -182,7 +186,10 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         let runner = run(&source, "runner");
         if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
-            assert_ne!(runner.stdout, jit.stdout, "runner's known display failure");
+            assert_eq!(
+                runner.stdout, jit.stdout,
+                "reference runner and CLIF JIT both print the bounded byte list"
+            );
         } else {
             assert!(!runner.status.success(), "runner's AIR lane restriction");
             assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
@@ -195,7 +202,14 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         .expect("JSON");
         let pin = &known[format!("reference/{case}.fab")]["targets"];
         assert_eq!(pin["clif-jit"]["outcome"].as_str(), Some("pass"));
-        assert_eq!(pin["runner"]["outcome"].as_str(), Some("known-fail"));
+        if case == "operator-group/conversion/conversio-lista-to-octeti" {
+            assert!(
+                pin.get("runner").is_none(),
+                "the runner is not pinned as a known failure for its matching bounded-byte display"
+            );
+        } else {
+            assert_eq!(pin["runner"]["outcome"].as_str(), Some("known-fail"));
+        }
     }
 }
 

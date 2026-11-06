@@ -383,9 +383,7 @@ fn compile_internal(
         let config = module.isa().frontend_config();
         lowerer.builder.finalize(config);
     }
-    module
-        .define_function(id, &mut ctx)
-        .map_err(define_error)?;
+    module.define_function(id, &mut ctx).map_err(define_error)?;
     Ok((id, faults))
 }
 
@@ -871,6 +869,17 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     fn lower_assign(&mut self, place: &MirPlace, value: &MirValue) -> Result<(), String> {
+        // A product carries scale sixteen until a d64 store; collapsing it to
+        // scale eight is exact only at that store boundary. Keep expressions
+        // that feed another MIR slot on the interpreter until scale-carrying
+        // decimal slots are represented natively.
+        if let MirValueKind::Binary { op, .. } = &value.kind
+            && is_d64(self.types, value.ty)
+            && matches!(op, MirBinOp::Mul | MirBinOp::Div)
+            && !(place.projections.len() == 1 && self.tensor_binding_of(place).is_some())
+        {
+            return Err("d64 intermediate scale retention".to_owned());
+        }
         // Tensor rebind: a bare tensor local naming another tensor binding is
         // an alias, not data movement; nothing executes.
         if place.projections.is_empty()
@@ -962,7 +971,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 if carrier == Carrier::F32 && rounds_f32(self.types, ty) {
                     return Ok((self.builder.ins().fneg(value), Carrier::F32));
                 }
-                let wide = self.to_f64(value, carrier)?;
+                let wide = self.widen_to_f64(value, carrier)?;
                 let negated = self.builder.ins().fneg(wide);
                 self.round_result(negated, ty)
             }
@@ -983,7 +992,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let operand = if narrow {
                     value
                 } else {
-                    self.to_f64(value, carrier)?
+                    self.widen_to_f64(value, carrier)?
                 };
                 let zero = if narrow {
                     self.builder.ins().f32const(0.0)
@@ -1005,7 +1014,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             (MirUnOp::Exp | MirUnOp::Log, Carrier::Float | Carrier::F32) => {
                 // Domain: `ln` needs a positive operand. Both refuse a
                 // non-finite result, like the runner's `result.is_finite()`.
-                let value = self.to_f64(value, carrier)?;
+                let value = self.widen_to_f64(value, carrier)?;
                 if op == MirUnOp::Log {
                     let zero = self.builder.ins().f64const(0.0);
                     let refused =
@@ -1022,15 +1031,46 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let computed = self.libm_unary(function, value);
                 let magnitude = self.builder.ins().fabs(computed);
                 let infinity = self.builder.ins().f64const(f64::INFINITY);
-                let non_finite =
-                    self.builder
-                        .ins()
-                        .fcmp(FloatCC::UnorderedOrGreaterThanOrEqual, magnitude, infinity);
+                let non_finite = self.builder.ins().fcmp(
+                    FloatCC::UnorderedOrGreaterThanOrEqual,
+                    magnitude,
+                    infinity,
+                );
                 self.branch_if(non_finite, self.fatal_arithmetic);
                 self.round_result(computed, ty)
             }
             _ => Err(format!("kernel body unary operation {op:?} on {carrier:?}")),
         }
+    }
+
+    /// Whether an operand is already a stored scale-eight d64 carrier. Untyped
+    /// constants and value-ids need the runner's decimal normalization step;
+    /// decline those shapes rather than treating whole-number carriers as d64.
+    fn operand_is_d64(&self, operand: &MirOperand) -> Result<bool, String> {
+        let ty = match operand {
+            MirOperand::Temp(temp) => self.function.temp_ty(*temp).ok_or("kernel d64 temp type")?,
+            MirOperand::Place(place) => {
+                let base = self.place_type(place)?;
+                if place.projections.is_empty() {
+                    return Ok(is_d64(self.types, base));
+                }
+                if place.projections.len() != 1
+                    || !matches!(
+                        place.projections[0],
+                        radix_mir::MirProjection::Index(_)
+                            | radix_mir::MirProjection::ProvenIndex(_)
+                    )
+                {
+                    return Ok(false);
+                }
+                let SemanticType::Tensor(element, _) = self.types.get(base.semantic_id()) else {
+                    return Ok(false);
+                };
+                return Ok(is_d64(self.types, MirType::semantic(*element)));
+            }
+            MirOperand::Value(_) | MirOperand::Constant(_) => return Ok(false),
+        };
+        Ok(is_d64(self.types, ty))
     }
 
     fn lower_binary(
@@ -1043,6 +1083,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let (a, a_carrier) = self.eval_operand(lhs)?;
         let (b, b_carrier) = self.eval_operand(rhs)?;
         match (a_carrier, b_carrier) {
+            (Carrier::Int, Carrier::Int)
+                if is_d64(self.types, ty) && matches!(op, MirBinOp::Mul | MirBinOp::Div) =>
+            {
+                if !self.operand_is_d64(lhs)? || !self.operand_is_d64(rhs)? {
+                    return Err("d64 operand scale normalization".to_owned());
+                }
+                self.decimal_mul_div(op, a, b)
+            }
             (Carrier::Int, Carrier::Int) => self.int_binary(op, a, b),
             (x, y) if x.is_float() && y.is_float() => {
                 self.float_binary(op, (lhs, a, a_carrier), (rhs, b, b_carrier), ty)
@@ -1055,6 +1103,150 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 "kernel body mixed operands {op:?} {a_carrier:?} {b_carrier:?}"
             )),
         }
+    }
+
+    /// d64 multiplication and division operate on scale-eight carriers. Form
+    /// the exact signed 128-bit numerator as two i64 words, divide its unsigned
+    /// magnitude by the scale/divisor, and round the quotient half-even. A
+    /// quotient outside the stored i64 carrier is a fatal arithmetic fault.
+    fn decimal_mul_div(&mut self, op: MirBinOp, a: Value, b: Value) -> Result<Scalar, String> {
+        let scale = self.builder.ins().iconst(types::I64, 100_000_000);
+        let (high, low, denominator, negative) = match op {
+            MirBinOp::Mul => {
+                let low = self.builder.ins().imul(a, b);
+                let high = self.builder.ins().smulhi(a, b);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let a_negative = self.builder.ins().icmp(IntCC::SignedLessThan, a, zero);
+                let b_negative = self.builder.ins().icmp(IntCC::SignedLessThan, b, zero);
+                let negative = self.builder.ins().bxor(a_negative, b_negative);
+                (high, low, scale, negative)
+            }
+            MirBinOp::Div => {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
+                self.branch_if(is_zero, self.fatal_arithmetic);
+                let low = self.builder.ins().imul(a, scale);
+                let high = self.builder.ins().smulhi(a, scale);
+                let b_negative = self.builder.ins().icmp(IntCC::SignedLessThan, b, zero);
+                let a_negative = self.builder.ins().icmp(IntCC::SignedLessThan, a, zero);
+                let negative = self.builder.ins().bxor(a_negative, b_negative);
+                let negated_b = self.builder.ins().ineg(b);
+                let denominator = self.builder.ins().select(b_negative, negated_b, b);
+                (high, low, denominator, negative)
+            }
+            _ => return Err(format!("kernel d64 arithmetic operation {op:?}")),
+        };
+        let (magnitude_high, magnitude_low) = self.unsigned_magnitude_128(high, low);
+        let (quotient_high, quotient_low, remainder) =
+            self.divide_unsigned_128_by_64(magnitude_high, magnitude_low, denominator);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let high_overflow = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, quotient_high, zero);
+        let low_bit = self.builder.ins().band(quotient_low, one);
+        let is_odd = self.builder.ins().icmp(IntCC::NotEqual, low_bit, zero);
+        let doubled_remainder = self.builder.ins().ishl_imm_u(remainder, 1);
+        let greater_half =
+            self.builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThan, doubled_remainder, denominator);
+        let equal_half = self
+            .builder
+            .ins()
+            .icmp(IntCC::Equal, doubled_remainder, denominator);
+        let tie_odd = self.builder.ins().band(equal_half, is_odd);
+        let round = self.builder.ins().bor(greater_half, tie_odd);
+        let round_increment = self.builder.ins().uextend(types::I64, round);
+        let (rounded_low, add_overflow) = self
+            .builder
+            .ins()
+            .uadd_overflow(quotient_low, round_increment);
+        let zero8 = self.builder.ins().iconst(types::I8, 0);
+        let add_overflow = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, add_overflow, zero8);
+        let overflow = self.builder.ins().bor(high_overflow, add_overflow);
+        self.branch_if(overflow, self.fatal_arithmetic);
+
+        // The signed range differs by one at the negative endpoint.
+        let positive_limit = self.builder.ins().iconst(types::I64, i64::MAX);
+        let negative_limit = self.builder.ins().iconst(types::I64, i64::MIN);
+        let limit = self
+            .builder
+            .ins()
+            .select(negative, negative_limit, positive_limit);
+        let outside_range = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, rounded_low, limit);
+        self.branch_if(outside_range, self.fatal_arithmetic);
+        let negative_value = self.builder.ins().ineg(rounded_low);
+        let result = self
+            .builder
+            .ins()
+            .select(negative, negative_value, rounded_low);
+        Ok((result, Carrier::Int))
+    }
+
+    fn unsigned_magnitude_128(&mut self, high: Value, low: Value) -> (Value, Value) {
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let negative = self.builder.ins().icmp(IntCC::SignedLessThan, high, zero);
+        let negated_low = self.builder.ins().ineg(low);
+        let negated_high = self.builder.ins().ineg(high);
+        let low_nonzero = self.builder.ins().icmp(IntCC::NotEqual, low, zero);
+        let carry = self.builder.ins().uextend(types::I64, low_nonzero);
+        let negated_high = self.builder.ins().isub(negated_high, carry);
+        (
+            self.builder.ins().select(negative, negated_high, high),
+            self.builder.ins().select(negative, negated_low, low),
+        )
+    }
+
+    /// Unsigned 128/64 division. Return the quotient words and remainder so
+    /// the caller can apply the decimal half-even rule.
+    fn divide_unsigned_128_by_64(
+        &mut self,
+        high: Value,
+        low: Value,
+        denominator: Value,
+    ) -> (Value, Value, Value) {
+        let quotient_high = self.builder.ins().udiv(high, denominator);
+        let mut remainder = self.builder.ins().urem(high, denominator);
+        let mut quotient_low = self.builder.ins().iconst(types::I64, 0);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let one = self.builder.ins().iconst(types::I64, 1);
+        for bit in (0..64).rev() {
+            let incoming = self.builder.ins().ushr_imm_u(low, bit);
+            let incoming = self.builder.ins().band(incoming, one);
+            let carry = self.builder.ins().ushr_imm_u(remainder, 63);
+            let shifted = self.builder.ins().ishl_imm_u(remainder, 1);
+            let shifted = self.builder.ins().bor(shifted, incoming);
+            let carry = self.builder.ins().icmp(IntCC::NotEqual, carry, zero);
+            let at_least =
+                self.builder
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, shifted, denominator);
+            let subtract = self.builder.ins().bor(carry, at_least);
+            let difference = self.builder.ins().isub(shifted, denominator);
+            remainder = self.builder.ins().select(subtract, difference, shifted);
+            let quotient_bit = self.builder.ins().uextend(types::I64, subtract);
+            quotient_low = self.builder.ins().ishl_imm_u(quotient_low, 1);
+            quotient_low = self.builder.ins().bor(quotient_low, quotient_bit);
+        }
+        // An overflow from high/denominator represents quotient bits above 64;
+        // retain it as the high quotient for the caller's range check.
+        let nonzero_quotient_high = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, quotient_high, zero);
+        let quotient_high_flag = self
+            .builder
+            .ins()
+            .uextend(types::I64, nonzero_quotient_high);
+        (quotient_high_flag, quotient_low, remainder)
     }
 
     /// Exact integer arithmetic in i64; the store boundary applies widths.
@@ -1190,10 +1382,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirBinOp::Lt => Some((FloatCC::LessThan, IntCC::SignedLessThan)),
             MirBinOp::Gt => Some((FloatCC::GreaterThan, IntCC::SignedGreaterThan)),
             MirBinOp::LtEq => Some((FloatCC::LessThanOrEqual, IntCC::SignedLessThanOrEqual)),
-            MirBinOp::GtEq => Some((
-                FloatCC::GreaterThanOrEqual,
-                IntCC::SignedGreaterThanOrEqual,
-            )),
+            MirBinOp::GtEq => Some((FloatCC::GreaterThanOrEqual, IntCC::SignedGreaterThanOrEqual)),
             _ => None,
         };
         if let Some((cc, _)) = comparison {
@@ -1204,13 +1393,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             if let (Some(a), Some(b)) = narrow {
                 return Ok((self.builder.ins().fcmp(cc, a, b), Carrier::Bool));
             }
-            let a = self.to_f64(a, a_carrier)?;
-            let b = self.to_f64(b, b_carrier)?;
+            let a = self.widen_to_f64(a, a_carrier)?;
+            let b = self.widen_to_f64(b, b_carrier)?;
             return Ok((self.builder.ins().fcmp(cc, a, b), Carrier::Bool));
         }
         let narrow_mod = op == MirBinOp::Mod && rounds_f32(self.types, ty);
-        let a = self.to_f64(a, a_carrier)?;
-        let b = self.to_f64(b, b_carrier)?;
+        let a = self.widen_to_f64(a, a_carrier)?;
+        let b = self.widen_to_f64(b, b_carrier)?;
         let computed = match op {
             MirBinOp::Add => self.builder.ins().fadd(a, b),
             MirBinOp::Sub => self.builder.ins().fsub(a, b),
@@ -1252,12 +1441,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// The operand as a binary32 value when that loses nothing: a binary32
     /// value, or a literal that survives the round trip.
-    fn exact_f32(
-        &mut self,
-        operand: &MirOperand,
-        value: Value,
-        carrier: Carrier,
-    ) -> Option<Value> {
+    fn exact_f32(&mut self, operand: &MirOperand, value: Value, carrier: Carrier) -> Option<Value> {
         match (operand, carrier) {
             (_, Carrier::F32) => Some(value),
             (MirOperand::Constant(MirConstant::Float(literal)), _)
@@ -1324,7 +1508,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         } else {
             (b, a, a_carrier)
         };
-        let float_value = self.to_f64(float_value, float_carrier)?;
+        let float_value = self.widen_to_f64(float_value, float_carrier)?;
         let as_float = self.builder.ins().fcvt_from_sint(types::F64, int_value);
         let cc = match op {
             MirBinOp::Eq => FloatCC::Equal,
@@ -1412,7 +1596,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                         (self.builder.ins().sqrt(value), Carrier::F32)
                     }
                     _ => {
-                        let wide = self.to_f64(value, carrier)?;
+                        let wide = self.widen_to_f64(value, carrier)?;
                         let computed = match function {
                             MirMathFunction::Abs => self.builder.ins().fabs(wide),
                             MirMathFunction::Sqrt => self.builder.ins().sqrt(wide),
@@ -1523,7 +1707,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 // binary32 rounding: never a direct i64 to f32 conversion.
                 let as_float = self.builder.ins().fcvt_from_sint(types::F64, value);
                 if width == NumericWidth::F32 {
-                    (self.builder.ins().fdemote(types::F32, as_float), Carrier::F32)
+                    (
+                        self.builder.ins().fdemote(types::F32, as_float),
+                        Carrier::F32,
+                    )
                 } else {
                     (as_float, Carrier::Float)
                 }
@@ -1532,11 +1719,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 if width == NumericWidth::F32 {
                     (self.coerce(value, carrier, Carrier::F32)?, Carrier::F32)
                 } else {
-                    (self.to_f64(value, carrier)?, Carrier::Float)
+                    (self.widen_to_f64(value, carrier)?, Carrier::Float)
                 }
             }
             (Family::Float(_), Family::Int(width), carrier) if carrier.is_float() => {
-                let wide = self.to_f64(value, carrier)?;
+                let wide = self.widen_to_f64(value, carrier)?;
                 return self.lower_float_to_int(destination, conversion, wide, width);
             }
             (Family::Int(_), Family::Int(_), Carrier::Int) => {
@@ -1585,9 +1772,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.store_slot(destination, selected, Carrier::Int)
     }
 
-    /// Grid reduction: the interpreter's sequential row-major fold with its
-    /// exact rounding and tie posture (`filum_grid.rs`). The term function is
-    /// a compiled internal helper called with captures, then per-axis
+    /// Grid reduction: the interpreter's row-major fold with exact rounding and tie posture
+    /// (`filum_grid.rs`), including its fixed 1,024-element partial order for float sums/products.
+    /// The term function is a compiled internal helper called with captures, then per-axis
     /// coordinates, then the element.
     fn lower_filum_reduce(
         &mut self,
@@ -1641,6 +1828,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
 
         let round_f32 = rounds_f32(self.types, op.term_ty);
+        let blocked_float_reduce = op.form == radix_mir::MirFilumForm::Grid
+            && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
+            && matches!(
+                self.types.get(op.term_ty.semantic_id()),
+                SemanticType::Primitive(Primitive::Fractus)
+                    | SemanticType::SizedNumeric(Primitive::Fractus, _)
+            );
         // Function-term form only: the interpreter refuses flat inline bodies.
         let Some(MirOperand::Constant(MirConstant::Function(term_id))) = args.last() else {
             return Err("kernel reduce term body".to_owned());
@@ -1682,6 +1876,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let acc_int_variable = self.builder.declare_var(types::I64);
         let index_variable = self.builder.declare_var(types::I64);
         let winner_variable = self.builder.declare_var(types::I64);
+        let partial_variable = self.builder.declare_var(types::F64);
+        let partial_count_variable = self.builder.declare_var(types::I64);
         let supported = matches!(
             op.op,
             MirReduceOp::Sum
@@ -1732,6 +1928,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             Carrier::Float => self.builder.def_var(acc_variable, first),
             _ => self.builder.def_var(acc_int_variable, first),
         }
+        let partial_identity = if op.op == MirReduceOp::Product {
+            self.builder.ins().f64const(1.0)
+        } else {
+            self.builder.ins().f64const(0.0)
+        };
+        self.builder.def_var(partial_variable, partial_identity);
+        let zero_count = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(partial_count_variable, zero_count);
         self.builder.def_var(winner_variable, zero);
         let one = self.builder.ins().iconst(types::I64, 1);
         self.builder.def_var(index_variable, one);
@@ -1750,6 +1954,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.switch_to_block(loop_body);
         let index = self.builder.use_var(index_variable);
         let next = self.element_term_value(&binding, &extents, &term, index)?;
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let next_index = self.builder.ins().iadd(index, one);
         match term.carrier {
             Carrier::Float => {
                 let previous = self.builder.use_var(acc_variable);
@@ -1762,7 +1968,90 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     self.builder.def_var(winner_variable, moved);
                 }
                 let combined = self.combine_float(fold_op, previous, next, round_f32)?;
-                self.builder.def_var(acc_variable, combined);
+                if blocked_float_reduce {
+                    let block_size = self.builder.ins().iconst(types::I64, 1_024);
+                    let remainder = self.builder.ins().urem(next_index, block_size);
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let boundary = self.builder.ins().icmp(IntCC::Equal, remainder, zero);
+                    let fold_in_block = self.builder.create_block();
+                    let finish_block = self.builder.create_block();
+                    let ordinary_block = self.builder.create_block();
+                    self.builder
+                        .ins()
+                        .brif(boundary, fold_in_block, &[], ordinary_block, &[]);
+
+                    self.builder.switch_to_block(ordinary_block);
+                    self.builder.def_var(acc_variable, combined);
+                    self.builder.def_var(index_variable, next_index);
+                    self.builder.ins().jump(loop_head, &[]);
+
+                    self.builder.switch_to_block(fold_in_block);
+                    let partial_count = self.builder.use_var(partial_count_variable);
+                    let zero_count = self.builder.ins().iconst(types::I64, 0);
+                    let first_partial =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::Equal, partial_count, zero_count);
+                    let first_partial_block = self.builder.create_block();
+                    let append_partial_block = self.builder.create_block();
+                    let partial_join_block = self.builder.create_block();
+                    self.builder.ins().brif(
+                        first_partial,
+                        first_partial_block,
+                        &[],
+                        append_partial_block,
+                        &[],
+                    );
+
+                    self.builder.switch_to_block(first_partial_block);
+                    self.builder.def_var(partial_variable, combined);
+                    self.builder.ins().jump(partial_join_block, &[]);
+
+                    self.builder.switch_to_block(append_partial_block);
+                    let partial = self.builder.use_var(partial_variable);
+                    let folded = self.combine_float(fold_op, partial, combined, round_f32)?;
+                    self.builder.def_var(partial_variable, folded);
+                    self.builder.ins().jump(partial_join_block, &[]);
+
+                    self.builder.switch_to_block(partial_join_block);
+                    self.builder.seal_block(partial_join_block);
+                    let partial_count = self.builder.use_var(partial_count_variable);
+                    let one = self.builder.ins().iconst(types::I64, 1);
+                    let partial_count = self.builder.ins().iadd(partial_count, one);
+                    self.builder.def_var(partial_count_variable, partial_count);
+                    let more = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::UnsignedLessThan, next_index, total);
+                    let continue_block = self.builder.create_block();
+                    self.builder
+                        .ins()
+                        .brif(more, continue_block, &[], finish_block, &[]);
+
+                    self.builder.switch_to_block(continue_block);
+                    let first_next =
+                        self.element_term_value(&binding, &extents, &term, next_index)?;
+                    let first_next = if round_f32 {
+                        self.round_f32(first_next)
+                    } else {
+                        first_next
+                    };
+                    self.builder.def_var(acc_variable, first_next);
+                    let one = self.builder.ins().iconst(types::I64, 1);
+                    let after_first = self.builder.ins().iadd(next_index, one);
+                    self.builder.def_var(index_variable, after_first);
+                    self.builder.ins().jump(loop_head, &[]);
+
+                    self.builder.switch_to_block(finish_block);
+                    let partial = self.builder.use_var(partial_variable);
+                    self.builder.def_var(acc_variable, partial);
+                    self.builder.def_var(index_variable, next_index);
+                    self.builder.ins().jump(loop_head, &[]);
+                } else {
+                    self.builder.def_var(acc_variable, combined);
+                    self.builder.def_var(index_variable, next_index);
+                    self.builder.ins().jump(loop_head, &[]);
+                }
             }
             _ => {
                 let previous = self.builder.use_var(acc_int_variable);
@@ -1774,13 +2063,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 }
                 let combined = self.combine_int(fold_op, previous, next)?;
                 self.builder.def_var(acc_int_variable, combined);
+                self.builder.def_var(index_variable, next_index);
+                self.builder.ins().jump(loop_head, &[]);
             }
         }
-        let index = self.builder.use_var(index_variable);
-        let one = self.builder.ins().iconst(types::I64, 1);
-        let next_index = self.builder.ins().iadd(index, one);
-        self.builder.def_var(index_variable, next_index);
-        self.builder.ins().jump(loop_head, &[]);
 
         // Both the folded and the empty-domain paths rejoin at `merge_block`,
         // where the statements after the reduction continue.
@@ -1790,15 +2076,35 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             self.store_slot(destination, winner, Carrier::Int)?;
         } else {
             match term.carrier {
+                Carrier::Float if blocked_float_reduce => {
+                    let current = self.builder.use_var(acc_variable);
+                    let partial = self.builder.use_var(partial_variable);
+                    let combined = self.combine_float(fold_op, partial, current, round_f32)?;
+                    let partial_count = self.builder.use_var(partial_count_variable);
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let has_partial = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::NotEqual, partial_count, zero);
+                    let block_size = self.builder.ins().iconst(types::I64, 1_024);
+                    let remainder = self.builder.ins().urem(total, block_size);
+                    let incomplete = self.builder.ins().icmp(IntCC::NotEqual, remainder, zero);
+                    let combine_partial = self.builder.ins().band(has_partial, incomplete);
+                    let result = self
+                        .builder
+                        .ins()
+                        .select(combine_partial, combined, current);
+                    self.store_slot(destination, result, Carrier::Float)?;
+                }
                 Carrier::Float => {
                     let acc = self.builder.use_var(acc_variable);
-                    self.store_slot(destination, acc, Carrier::Float)
+                    self.store_slot(destination, acc, Carrier::Float)?;
                 }
                 _ => {
                     let acc = self.builder.use_var(acc_int_variable);
-                    self.store_slot(destination, acc, Carrier::Int)
+                    self.store_slot(destination, acc, Carrier::Int)?;
                 }
-            }?;
+            }
         }
         self.builder.ins().jump(merge_block, &[]);
 
@@ -1872,7 +2178,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let result = self.builder.ins().call(term.callee.func, &call_args);
         let result = self.builder.inst_results(result)[0];
         let result = if term.callee.result.is_float() {
-            self.to_f64(result, term.callee.result)?
+            self.widen_to_f64(result, term.callee.result)?
         } else {
             result
         };
@@ -2081,7 +2387,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     /// A float value as an f64.
-    fn to_f64(&mut self, value: Value, carrier: Carrier) -> Result<Value, String> {
+    fn widen_to_f64(&mut self, value: Value, carrier: Carrier) -> Result<Value, String> {
         self.coerce(value, carrier, Carrier::Float)
     }
 
@@ -2392,11 +2698,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         match binding.codec {
             // A binary32 cell takes the binary32 value as is: the store
             // boundary's rounding already happened when the value was made.
-            CellCodec::F32
-            | CellCodec::F64
-            | CellCodec::I64
-            | CellCodec::U64
-            | CellCodec::Bool => {
+            CellCodec::F32 | CellCodec::F64 | CellCodec::I64 | CellCodec::U64 | CellCodec::Bool => {
                 self.builder
                     .ins()
                     .store(MemFlagsData::new(), value, address, 0);
@@ -2495,10 +2797,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// result is then an f32 value), otherwise the f64 as is.
     fn round_result(&mut self, value: Value, ty: MirType) -> Result<Scalar, String> {
         if rounds_f32(self.types, ty) {
-            Ok((
-                self.builder.ins().fdemote(types::F32, value),
-                Carrier::F32,
-            ))
+            Ok((self.builder.ins().fdemote(types::F32, value), Carrier::F32))
         } else {
             Ok((value, Carrier::Float))
         }
@@ -2548,6 +2847,13 @@ fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
             table.get(ty.semantic_id())
         )),
     }
+}
+
+fn is_d64(table: &TypeTable, ty: MirType) -> bool {
+    matches!(
+        table.get(ty.semantic_id()),
+        SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
+    )
 }
 
 /// Whether a declared float type carries the binary32 arithmetic law.

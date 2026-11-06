@@ -335,6 +335,7 @@ fn cli_leaves_build_target_unset_when_omitted() {
         panic!("expected build subcommand");
     };
     assert_eq!(args.target, None);
+    assert_eq!(args.out_dir, None);
     assert_eq!(args.input, "pkg");
 }
 
@@ -355,12 +356,68 @@ fn cli_parses_build_output_and_mode_flags() {
     let Some(crate::cli::Command::Build(args)) = build.command else {
         panic!("expected build subcommand");
     };
-    assert_eq!(args.out_dir, std::path::PathBuf::from("dist"));
+    assert_eq!(args.out_dir, Some(std::path::PathBuf::from("dist")));
     assert!(args.package);
     assert!(args.release);
     assert!(args.format);
     assert!(args.linter);
     assert_eq!(args.input, "pkg");
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn cli_build_package_rust_binary_is_copied_to_out_dir() {
+    use std::fs;
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().expect("temporary workspace");
+    let package = temp.path().join("package");
+    let source = package.join("src");
+    let out_dir = temp.path().join("artifacts");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"cli-artifact\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("write package manifest");
+    fs::write(source.join("main.fab"), "main { }\n").expect("write entry source");
+
+    let build = Command::new(crate::commands::format_test::faber_binary())
+        .args(["build", "-t", "rust", "-o"])
+        .arg(&out_dir)
+        .arg(&package)
+        .output()
+        .expect("run faber package build");
+    assert!(
+        build.status.success(),
+        "faber build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let published = out_dir.join("cli-artifact");
+    assert!(
+        published.is_file(),
+        "missing output artifact at {}",
+        published.display()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&build.stdout).trim(),
+        published.to_string_lossy()
+    );
+    let package_binary = package.join("target/debug/cli-artifact");
+    assert!(
+        package_binary.is_file(),
+        "Cargo's package artifact is retained"
+    );
+    assert!(package.join("target/faber/src/main.rs").is_file());
+    let run = Command::new(&published)
+        .output()
+        .expect("run published binary");
+    assert!(
+        run.status.success(),
+        "published artifact failed to run: {run:?}"
+    );
 }
 
 #[test]

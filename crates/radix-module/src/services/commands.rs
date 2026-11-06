@@ -159,8 +159,15 @@ pub struct BuildCommand {
     pub input: String,
 
     /// Destination directory for build artifacts. Target-specific assembly may
-    /// place generated source and further build products beneath it.
+    /// place generated source and further build products beneath it. The CLI
+    /// uses `.` when omitted; `out_dir_explicit` preserves whether the user
+    /// supplied this destination for target-specific publication policy.
     pub out_dir: PathBuf,
+
+    /// Whether the destination directory was explicitly supplied by the caller.
+    /// Package Rust builds use this to copy the final Cargo artifact to `out_dir`
+    /// without changing the legacy package-local output when `-o` is omitted.
+    pub out_dir_explicit: bool,
 
     /// Explicit request for package routing. False still permits automatic
     /// path-based package discovery; true does not make stdin a valid package.

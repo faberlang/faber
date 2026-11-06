@@ -5,9 +5,11 @@
 //! and result/term types must belong to the runner's validated program and type table. This code
 //! consumes the device-form operation directly; it does not generate or launch device stages.
 //!
-//! Elements are read by logical linear index in row-major order and folded left to right. Supplied
-//! extents define traversal coordinates and count; scalar execution does not compare them with
-//! the source tensor's shape or require that the traversal consume every source element.
+//! Elements are read by logical linear index in row-major order. Scalar non-float reductions fold
+//! left to right; float grid sums and products fold row-major lanes in fixed blocks of 1,024, then
+//! fold block partials left to right. Kernel scans share that block width. Supplied extents define
+//! traversal coordinates and count; scalar execution does not compare them with the source tensor's
+//! shape or require that the traversal consume every source element.
 //! Scalar forms implement sum/product and extrema, with arg forms returning the winner's linear
 //! index. An identity supplies only the empty result, not the initial nonempty accumulator, but
 //! its operand is evaluated even when unused. Grouped sum/count instead build a typed,
@@ -16,8 +18,7 @@
 //!
 //! Only a direct binary32 term type selects rounding of the first scalar term and float
 //! sum/product partials; aliases are not peeled for that selection. Extrema prefer a number to NaN
-//! and retain the previous value on ties. This sequential order is not a promise of bitwise
-//! agreement with a parallel device reduction. Lane width and inline binder IDs do not schedule
+//! and retain the previous value on ties. Lane width and inline binder IDs do not schedule
 //! execution here. Flat inline term bodies and unsupported carrier/operator combinations fail with
 //! `RunnerError`; malformed arguments, grouped result-shape mismatch, overflow, and invalid group
 //! keys also stop the run. There is no file or process I/O here beyond effects reached through
@@ -26,13 +27,17 @@
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
-use radix_mir::{MirBinOp, MirConstant, MirFilumReduceOp, MirOperand, MirReduceOp};
+use radix_mir::{MirBinOp, MirConstant, MirFilumForm, MirFilumReduceOp, MirOperand, MirReduceOp};
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
+/// Canonical block size for float sum and product grid reductions.
+pub(super) const FLOAT_GRID_REDUCE_BLOCK_SIZE: usize = 1_024;
+
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Evaluate a grid- or nested-form reduction, delegating grouped metadata to bucket
-    /// accumulation. The reference runner folds either form serially in row-major order.
+    /// accumulation. Traversal and term evaluation are serial and row-major; scalar float grid
+    /// sums/products combine those terms in fixed 1,024-element blocks.
     ///
     /// Scalar `args` are source tensor, one extent per coordinate axis, optional identity, then
     /// term captures and a function constant when `term_captures` is `Some`. `Some(0)` still needs
@@ -129,6 +134,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 .width_facts
                 .effective(self.types, op.term_ty.semantic_id())
                 == Some(NumericWidth::D64);
+        let float_grid_blocks = op.form == MirFilumForm::Grid
+            && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
+            && matches!(
+                self.types.get(op.term_ty.semantic_id()),
+                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+            );
         let total = extents
             .iter()
             .try_fold(1_usize, |acc, extent| acc.checked_mul(*extent))
@@ -140,6 +151,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let mut coordinate = vec![0_usize; rank];
         let mut folded: Option<Value> = None;
+        let mut float_block: Option<Value> = None;
+        let mut float_block_partials: Vec<Value> = Vec::new();
         let mut winner = 0_usize;
         // Any zero extent makes total zero, so no division or remainder uses a zero axis.
         // The supplied extents, rather than storage strides, define the helper's coordinates.
@@ -172,6 +185,22 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     &format!("intrinsic FilumReduce(grid, {})", op.op.name()),
                 )
             };
+            if float_grid_blocks {
+                // Keep row-major term evaluation, but reset the scalar accumulator at each fixed
+                // boundary. Each within-block operation rounds through f32 when requested.
+                float_block = Some(match float_block.take() {
+                    None => round_term(value, round_f32),
+                    Some(previous) => {
+                        combine(op.op, previous, value, round_f32).ok_or_else(unsupported)?
+                    }
+                });
+                if (linear + 1) % FLOAT_GRID_REDUCE_BLOCK_SIZE == 0
+                    && let Some(partial) = float_block.take()
+                {
+                    float_block_partials.push(partial);
+                }
+                continue;
+            }
             folded = Some(match folded {
                 None => round_term(value, round_f32),
                 // A stored decimal's Int carrier is not an i64 accumulator: cancellation can
@@ -190,6 +219,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     combined
                 }
             });
+        }
+        if float_grid_blocks {
+            if let Some(partial) = float_block {
+                float_block_partials.push(partial);
+            }
+            folded = fold_float_block_partials(op.op, float_block_partials, round_f32);
         }
         if arg.is_some() && folded.is_some() {
             let index = i64::try_from(winner)
@@ -535,6 +570,22 @@ fn same_value(a: &Value, b: &Value) -> bool {
         (Value::UInt(a), Value::UInt(b)) => a == b,
         _ => false,
     }
+}
+
+/// Fold block partials from left to right. Float grid sum/product reductions partition row-major
+/// lanes into fixed 1,024-lane blocks, fold each block left to right, then fold these partials left
+/// to right; the final f32 combine rounds at binary32 just like every within-block combine.
+fn fold_float_block_partials(
+    op: MirReduceOp,
+    partials: Vec<Value>,
+    round_f32: bool,
+) -> Option<Value> {
+    let mut partials = partials.into_iter();
+    let mut folded = round_term(partials.next()?, round_f32);
+    for partial in partials {
+        folded = combine(op, folded, partial, round_f32)?;
+    }
+    Some(folded)
 }
 
 /// Round float partials through binary32 when requested; leave other carriers unchanged.

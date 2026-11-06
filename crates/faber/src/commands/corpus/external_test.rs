@@ -236,6 +236,34 @@ fn run_output_compares_both_streams_under_the_section_whitespace_rule() {
 }
 
 #[test]
+fn nonzero_run_pins_use_target_stderr_fragment_not_runner_golden() {
+    let mut trap_case = case(Outcome::Pass, None);
+    trap_case.expect = Some(Expected {
+        exit: 2,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("before\n")),
+        stderr: Some(Fixture::text("error: runner trap\n")),
+        stdout_contains: None,
+        stderr_contains: Some("decimal conversion out of range".to_owned()),
+        check_only: false,
+    });
+
+    let (status, reason) = judge_run_output(
+        &trap_case,
+        &run_output(2, "before\n", "panic: decimal conversion out of range\n"),
+    );
+    assert_eq!(status, "pass");
+    assert_eq!(reason, None);
+
+    let (status, reason) = judge_run_output(
+        &trap_case,
+        &run_output(2, "before\n", "panic: another trap\n"),
+    );
+    assert_eq!(status, "fail");
+    assert_eq!(reason.as_deref(), Some("stderr diagnostic mismatch"));
+}
+
+#[test]
 fn setup_timeout_is_not_consumed_by_a_one_second_run_bound() {
     let short = case(Outcome::Pass, None);
     assert_eq!(short.timeout, Duration::from_secs(1));
@@ -301,7 +329,7 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
 }
 
 #[test]
-fn emitted_diagnostic_summaries_put_errors_before_warnings() {
+fn emitted_reason_starts_with_later_codegen_error_after_warning() {
     let warning = radix::Diagnostic::error("advisory")
         .with_code("WARN013")
         .with_arg("issue", "unnecessary_varia")
@@ -310,23 +338,11 @@ fn emitted_diagnostic_summaries_put_errors_before_warnings() {
         .with_code("CODEGEN001")
         .with_arg("issue", "mir_wasm_unsupported");
 
-    let summary = super::emit_diagnostic_summaries(&[warning, refusal]);
+    let reason = super::emit_diagnostic_summaries(&[warning, refusal]);
 
-    let identities = summary
-        .split(" | ")
-        .map(|entry| {
-            entry
-                .split_once(": ")
-                .expect("summary identity and message")
-                .0
-        })
-        .collect::<Vec<_>>();
     assert_eq!(
-        identities,
-        [
-            "CODEGEN001:mir_wasm_unsupported",
-            "WARN013:unnecessary_varia"
-        ]
+        reason,
+        "CODEGEN001:mir_wasm_unsupported: target refusal | WARN013:unnecessary_varia: advisory"
     );
 }
 
@@ -411,6 +427,106 @@ fn product_recipe_parses_and_names_the_product_target() {
 
 fn external_recipe() -> crate::commands::corpus::SuiteTarget {
     toml::from_str("emit = \"sample\"\nextension = \"src\"\n").expect("external recipe")
+}
+
+#[test]
+fn check_only_library_detour_handles_emit_and_build_failures_only_for_no_entry_cases() {
+    fn run_case_with_failure(
+        emit_failure: bool,
+        build_failure: bool,
+        has_entry: bool,
+        rejects: bool,
+    ) -> (serde_json::Value, Vec<String>) {
+        let dir = tempfile::tempdir().expect("temporary external target");
+        let input = dir.path().join("input.fab");
+        std::fs::write(&input, "fn library() → int { return 1 }\n").expect("write input");
+        let fake_faber = dir.path().join("fake-faber");
+        let script = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$1" >> "$PWD/probe.log"
+case "$1" in
+  emit)
+    if [ "{emit_failure}" = "true" ]; then echo 'emit failed' >&2; exit 1; fi
+    echo source; exit 0;;
+  run)
+    if [ "{has_entry}" = "false" ]; then printf '%s\n' '{no_entry}' >&2; exit 1; fi
+    exit 0;;
+  check) exit 0;;
+  *) exit 2;;
+esac
+"#,
+            no_entry = radix_mir::names::NO_ENTRY_FUNCTION,
+        );
+        std::fs::write(&fake_faber, script).expect("write stand-in faber");
+        std::fs::set_permissions(
+            &fake_faber,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("mark stand-in faber executable");
+
+        let mut test_case = case(Outcome::Pass, None);
+        test_case.dir = dir.path().to_path_buf();
+        test_case.input = input;
+        test_case.expect = Some(Expected {
+            exit: 0,
+            exit_nonzero: false,
+            stdout: None,
+            stderr: None,
+            stdout_contains: None,
+            stderr_contains: None,
+            check_only: true,
+        });
+        test_case.target.rejects = rejects;
+
+        let mut recipe = external_recipe();
+        recipe.build = if build_failure {
+            vec!["false".to_owned()]
+        } else {
+            Vec::new()
+        };
+        recipe.run = vec!["true".to_owned()];
+        let workspace = dir.path().join("target/corpus/custom");
+        let mut build_ms = 0.0;
+        let row = super::run_case(
+            &test_case,
+            0,
+            "custom",
+            "external",
+            &recipe,
+            &fake_faber,
+            dir.path(),
+            &workspace,
+            std::time::Instant::now(),
+            &mut build_ms,
+        );
+        let log = std::fs::read_to_string(dir.path().join("probe.log"))
+            .expect("read fake compiler command log")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        (row, log)
+    }
+
+    for build_failure in [false, true] {
+        let (row, _) = run_case_with_failure(!build_failure, build_failure, false, false);
+        assert_eq!(row["status"], "pass", "{row}");
+        assert_eq!(row["phase"], "lower", "{row}");
+        assert_eq!(row["lower_command"]["argv"][1], "check", "{row}");
+        assert_eq!(row["lower_command"]["argv"][2], "--lower", "{row}");
+        assert_eq!(row["lower_exit"], 0, "{row}");
+    }
+
+    let (entry_row, entry_log) = run_case_with_failure(true, false, true, false);
+    assert_eq!(entry_row["status"], "fail", "{entry_row}");
+    assert_eq!(entry_row["phase"], "emit", "{entry_row}");
+    assert!(entry_row.get("lower_command").is_none(), "{entry_row}");
+    assert_eq!(entry_log, ["emit", "run"]);
+
+    let (reject_row, reject_log) = run_case_with_failure(true, false, false, true);
+    assert_eq!(reject_row["status"], "fail", "{reject_row}");
+    assert_eq!(reject_row["phase"], "emit", "{reject_row}");
+    assert!(reject_row.get("lower_command").is_none(), "{reject_row}");
+    assert_eq!(reject_log, ["emit"]);
 }
 
 #[test]

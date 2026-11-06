@@ -32,4 +32,5 @@ must_use_candidate = "allow"
 # Structural: test fixture builders serialize large literal payloads
 # (device_payload_test, distributed tests); the schema validator keeps its
 # gate checks in one function.
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"

@@ -175,7 +175,10 @@ Every source file is assigned its reader `LocalePack` before lexing, per file:
 an explicit override (`check --locale`, `convert --from`) wins, then the file's
 frontmatter `locale`, then the package manifest, then the product default `en`.
 `faber convert --to <LOCALE>` selects only the target pack and never becomes
-the source pack of an untagged input. Package selection lives in
+the source pack of an untagged input. `faber format`/`convert` and the two
+codemods are report-only by default; `--write` applies changed files only.
+Summary lines go to stdout; exit 0 means clean, 1 means drift, 65 means a
+refused input, and 2 means usage error. Package selection lives in
 `radix-program/src/source_files.rs`; the product default and embedded pack
 loader are in `crates/faber/src/package/locale.rs`; the Faber re-emit seam is
 `reemit_faber` in `radix-module/src/driver/faber_format/compile.rs`.
@@ -352,6 +355,11 @@ The public website https://faberlang.dev holds the language guide, reference, ch
 
 - `references/source-map.md` — first stops per concern, lookup and grep hints
 - `references/compiler-work.md` — parser, AST, diagnostics and lowering work: stance, workflow, review format
+
+When reading generated target code, parameters are emitted with `p_` and locals
+with `l_` unconditionally. The prefixes identify binding kind rather than
+Faber syntax or a source-name collision; consult target-specific naming rules
+for non-binding identifiers.
 - `references/compiler-source-presentation.md` — charters, roadsigns and rationale comments
 
 Read only the reference the task needs, then inspect the live paths.

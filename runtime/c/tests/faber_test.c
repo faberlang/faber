@@ -4,6 +4,7 @@
  * with what the MIR runner prints for the same operation.
  */
 #include "faber.h"
+#include "faber_regex.h"
 
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
@@ -75,6 +76,142 @@ int main(int argc, char **argv) {
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
+
+    /* Tagged valor nodes and strict conversions use the same arena as the program. */
+    {
+        faber_valor *nil = faber_valor_nihil(&arena);
+        faber_valor *truth = faber_valor_bivalens(&arena, true);
+        faber_valor *number = faber_valor_numerus(&arena, 42);
+        faber_valor *floating = faber_valor_fractus(&arena, 1.0);
+        faber_valor *text = faber_valor_textus(&arena, "salve");
+        faber_valor *list = faber_valor_lista_new(&arena, 2);
+        faber_valor *table = faber_valor_tabula_new(&arena, 3);
+        int64_t extracted = 0;
+        double widened = 0.0;
+        faber_list_i64 *converted;
+        faber_map_text_i64 *mapped;
+        faber_valor_lista_set(list, 0, number);
+        faber_valor_lista_set(list, 1, text);
+        faber_valor_tabula_put(table, "z", number);
+        faber_valor_tabula_put(table, faber_LTA.s, number);
+        check_text("valor nihil display", faber_valor_show(&arena, nil, "verum", "falsum", "nihil"), "nihil");
+        check_text("valor bool display", faber_valor_show(&arena, truth, "verum", "falsum", "nihil"), "verum");
+        check_text("valor numerus display", faber_valor_show(&arena, number, "verum", "falsum", "nihil"), "42");
+        check_text("valor fractus display", faber_valor_show(&arena, floating, "verum", "falsum", "nihil"), "1.0");
+        check_text("valor textus display", faber_valor_show(&arena, text, "verum", "falsum", "nihil"), "salve");
+        check_text("valor lista display", faber_valor_show(&arena, list, "verum", "falsum", "nihil"), "[42, salve]");
+        check_text("valor tabula display", faber_valor_show(&arena, table, "verum", "falsum", "nihil"), "{\"a\": 42, \"z\": 42}");
+        if (!faber_valor_numerus_i64(number, &extracted) || extracted != 42 ||
+            faber_valor_numerus_i64(text, &extracted) ||
+            !faber_valor_numerus_f64(number, &widened) || widened != 42.0) {
+            fprintf(stderr, "FAIL valor strict scalar extraction\n");
+            failures++;
+        }
+        converted = faber_valor_lista_numerus(&arena, list);
+        if (converted != NULL) {
+            fprintf(stderr, "FAIL valor strict list rejects text member\n");
+            failures++;
+        }
+        faber_valor_lista_set(list, 1, faber_valor_numerus(&arena, 7));
+        converted = faber_valor_lista_numerus(&arena, list);
+        if (converted == NULL || converted->len != 2 || converted->items[1] != 7) {
+            fprintf(stderr, "FAIL valor numeric list extraction\n");
+            failures++;
+        }
+        mapped = faber_valor_tabula_numerus(&arena, table);
+        if (mapped == NULL || mapped->values->len != 2 || mapped->values->items[0] != 42 ||
+            mapped->values->items[1] != 42) {
+            fprintf(stderr, "FAIL valor numeric table extraction\n");
+            failures++;
+        }
+        faber_valor_tabula_put(table, "bad", text);
+        if (faber_valor_tabula_numerus(&arena, table) != NULL) {
+            fprintf(stderr, "FAIL valor strict table rejects text member\n");
+            failures++;
+        }
+    }
+
+    /* Regex carrier and dialect scanner: only scanning is provided, not matching. */
+    {
+        const char *error = NULL;
+        unsigned options = 0;
+        const char *translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "^([0-9]+)$") != 0 || error != NULL) {
+            fprintf(stderr, "FAIL regex digit translation: got [%s] (%s)\n",
+                    translated == NULL ? "<rejected>" : translated,
+                    error == NULL ? "no error" : error);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)\\w+", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "[A-Za-z0-9_]+") != 0 ||
+            (options & FABER_REGEX_CASE_INSENSITIVE) == 0) {
+            fprintf(stderr, "FAIL regex inline flags: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "a.b", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "a[^\\n]b") != 0) {
+            fprintf(stderr, "FAIL regex dot translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?s:a.b).c", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "(a.b)[^\\n]c") != 0 || options != 0) {
+            fprintf(stderr, "FAIL regex scoped flag restoration: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?x)a # ignored\n .", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "a[^\\n]") != 0 ||
+            (options & FABER_REGEX_VERBOSE) == 0) {
+            fprintf(stderr, "FAIL regex verbose flag: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "[[:alpha:]\\d]", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "[[:alpha:]0-9]") != 0) {
+            fprintf(stderr, "FAIL regex class translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?=x)", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "lookahead is not supported") != 0) {
+            fprintf(stderr, "FAIL regex lookahead rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)", "ii", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "duplicate regex flag") != 0) {
+            fprintf(stderr, "FAIL regex duplicate flag rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(x", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "unclosed group") != 0) {
+            fprintf(stderr, "FAIL regex unclosed group rejection\n");
+            failures++;
+        }
+        {
+            faber_regex *literal = faber_regex_literal(&arena, "x+", "im");
+            faber_regex *flagged = faber_regex_literal(&arena, "(?i)\\d+", "");
+            faber_regex *malformed_literal = faber_regex_literal(&arena, "(", "");
+            faber_regex *dynamic = faber_regex_from_text(&arena, "\\d+");
+            faber_regex *invalid = faber_regex_from_text(&arena, "(");
+            check_text("regex literal pattern", literal->pattern, "x+");
+            check_text("regex literal flags", literal->flags, "im");
+            check_text("regex literal translated", flagged->translated, "[0-9]+");
+            check_text("regex dynamic translated", dynamic->translated, "[0-9]+");
+            check_int("regex flags carrier", literal->options,
+                      FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_MULTILINE);
+            if ((flagged->options & FABER_REGEX_CASE_INSENSITIVE) == 0 ||
+                flagged->error != NULL || malformed_literal->error == NULL ||
+                strcmp(malformed_literal->error, "unclosed group") != 0 ||
+                strcmp(malformed_literal->pattern, "(") != 0 || malformed_literal->translated != NULL ||
+                literal->error != NULL || dynamic->error != NULL || invalid->error == NULL ||
+                strcmp(invalid->error, "unclosed group") != 0 || invalid->translated != NULL) {
+                fprintf(stderr, "FAIL regex deferred scanner error\n");
+                failures++;
+            }
+        }
+    }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
     {

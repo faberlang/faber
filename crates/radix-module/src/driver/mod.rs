@@ -869,8 +869,9 @@ fn generate_output(
     target_bindings: &TargetBindings,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
-    // Raw-bits types (b8..b64) have a carrier only on the Faber source emitter
-    // and the MIR runner; every other target fails closed, named, before emit.
+    // Raw-bits types (b8..b64) have carriers on the Faber emitter, the MIR
+    // runner, and Metal; Metal validates each operation and conversion shape
+    // in its emitter before producing output.
     radix_codegen_shared::reject_bits_type(&analysis.types, target)?;
     // A ledger (`ledger<K, V>`) likewise has no carrier on any target yet.
     radix_codegen_shared::reject_ledger_type(&analysis.types, target)?;
@@ -1292,6 +1293,7 @@ fn generate_clif_output(
     let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
         message: error.message,
         args: vec![
+            DiagnosticArg::new("issue", error.category.clone()),
             DiagnosticArg::new("category", error.category),
             DiagnosticArg::new("shape", error.shape),
             DiagnosticArg::new("detail", error.detail),

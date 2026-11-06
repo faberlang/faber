@@ -1,0 +1,20 @@
++++
+term = "⊥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "return_clause", "type_annotation", "base_type", "block_stmt", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
+category = "error"
+summary = "A recovery default is refused on an infallible call."
+syntax = "value() ⊥ 0 — rejected"
+related = ["⇥", "recovery"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:call_default_on_infallible_call"
+
+[case.expect]
+check_only = true
++++
+# The call has no error channel, so a recovery default has nothing to handle.
+fn value() → int { return 1 }
+main {
+    value() ⊥ 0
+}

@@ -271,8 +271,10 @@ impl Checker<'_> {
                 }
             }
             StmtKind::Itera(stmt) => {
-                for binding in &stmt.bindings {
-                    self.binding(binding, DeclarationKind::Local);
+                for group in &stmt.bindings {
+                    for binding in group {
+                        self.binding(binding, DeclarationKind::Local);
+                    }
                 }
                 self.catch_binding(stmt.catch.as_ref());
             }

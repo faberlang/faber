@@ -1343,7 +1343,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` has explicit source clauses: every clause starts with `ex` or `ab`; comma-separated clauses mean nested loops, while `et` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `itera ab r1, ab r2 sit i, j { … }` is nested range iteration, while `itera ex a et ex b sit x, y { … }` walks both sources together. `itera de …` remains unary key iteration. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the
@@ -2317,13 +2317,13 @@ en reader spelling is "at": `itera ex grid apud [r, c]` reads as iterating
   (element iteration); `itera ab` range loops and `itera de` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`filum` lane binder (FLD K2).** An optional `filum IDENTIFIER` clause
-  (`filum_clause`, shared with `reducta`) follows the `apud` clause and
-  precedes the mutability marker: `itera ex t apud [i, j] filum f sit v { … }`.
-  The clause also parses without `apud` (`itera ex t filum f sit v { … }`).
-  The parser claims `filum` only in that slot, so a binder named `filum` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`filum` binder/stores (FLD K2).** Optional `filum IDENTIFIER` follows
+  `apud` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<iuncta<K1, …, Kn>, V>`,

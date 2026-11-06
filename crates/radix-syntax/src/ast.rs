@@ -1064,43 +1064,47 @@ pub struct DumStmt {
     pub catch: Option<CapeClause>,
 }
 
-/// Iteration syntax retaining source series, binder series, and optional coordinate/lane names.
-///
-/// The parser preserves series order; semantic iteration lowering checks binder
-/// compatibility and establishes the actual iteration behavior.
+/// One iteration clause: one mode and its same-level lockstep sources/binders.
 #[derive(Debug)]
-pub struct IteraStmt {
+pub struct IteraClause {
     /// Source iteration category selected by `ex`, `de`, or `ab`.
     pub mode: IteraMode,
-    /// Source expressions in source order. `ex` admits the comma-separated
-    /// lockstep series and `ab` the comma-separated range-product series;
-    /// `de` carries exactly one.
+    /// Source expressions joined by `and` within this clause.
     pub sources: Vec<Expr>,
-    /// Coordinate names from the optional `apud`/`at` clause, in source order.
-    /// Semantic binding is intentionally deferred to the iteration lowering unit.
-    pub apud: Vec<Ident>,
+}
+
+/// Iteration syntax retaining nested clauses and optional coordinate/lane names.
+///
+/// Commas separate loop levels (outermost first); sources and binders within one
+/// clause are paired in lockstep. Semantic lowering validates the exact mode and
+/// source shape for each clause.
+#[derive(Debug)]
+pub struct IteraStmt {
+    /// Loop clauses, ordered outermost to innermost. `de` has exactly one clause.
+    pub clauses: Vec<IteraClause>,
+    /// Binders grouped clause-by-clause. A group count mismatch is preserved
+    /// for the semantic named refusal rather than repaired by the parser.
+    pub bindings: Vec<Vec<BindingPattern>>,
+    /// Coordinate names grouped by clause, in outer-to-inner order.
+    pub apud: Vec<Vec<Ident>>,
     /// Lane binder from the optional `filum` clause; `None` when unwritten.
-    /// This name alone does not select an execution engine or prove device eligibility.
     pub filum: Option<Ident>,
     /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
-    /// Binder patterns in source order. Semantic lowering checks the count
-    /// against `sources` and allows destructuring only for a single source.
-    pub bindings: Vec<BindingPattern>,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CapeClause>,
 }
 
-/// Iteration source mode; semantic lowering selects element, key, or range-product behavior.
+/// Iteration source mode; semantic lowering selects element, key, or range behavior.
 #[derive(Debug, Clone, Copy)]
 pub enum IteraMode {
-    /// Element/value iteration (`ex`), including lockstep source series.
+    /// Element/value iteration (`ex`).
     Ex,
     /// Key iteration (`de`) over one source.
     De,
-    /// Range iteration (`ab`), including range-product source series.
+    /// Range iteration (`ab`).
     Ab,
 }
 

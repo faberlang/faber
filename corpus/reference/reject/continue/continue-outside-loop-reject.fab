@@ -1,0 +1,20 @@
++++
+term = "continue"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "perge_stmt"]
+category = "loop"
+summary = "Continue is refused outside a loop."
+syntax = "continue — rejected"
+related = ["loop"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM031:continue_outside_loop"
+
+[case.expect]
+check_only = true
++++
+# `continue` only has a destination while a loop is active; this statement
+# has no enclosing loop to continue.
+main {
+    continue
+}
