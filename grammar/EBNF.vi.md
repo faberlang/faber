@@ -3464,13 +3464,13 @@ en reader spelling is "at": `lặp từ grid tại [r, c]` reads as iterating
   (element iteration); `lặp khoảng` range loops and `lặp ra` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`sợi` lane binder (FLD K2).** An optional `sợi IDENTIFIER` clause
-  (`filum_clause`, shared with `rút_gọn`) follows the `tại` clause and
-  precedes the mutability marker: `lặp từ t tại [i, j] sợi f đặt v { … }`.
-  The clause also parses without `tại` (`lặp từ t sợi f đặt v { … }`).
-  The parser claims `sợi` only in that slot, so a binder named `sợi` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`sợi` binder/stores (FLD K2).** Optional `sợi IDENTIFIER` follows
+  `tại` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<bộ<K1, …, Kn>, V>`,

@@ -2321,13 +2321,13 @@ en reader spelling is "at": `itera ex grid apud [r, c]` reads as iterating
   (element iteration); `itera ab` range loops and `itera de` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`filum` lane binder (FLD K2).** An optional `filum IDENTIFIER` clause
-  (`filum_clause`, shared with `reducta`) follows the `apud` clause and
-  precedes the mutability marker: `itera ex t apud [i, j] filum f sit v { … }`.
-  The clause also parses without `apud` (`itera ex t filum f sit v { … }`).
-  The parser claims `filum` only in that slot, so a binder named `filum` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`filum` binder/stores (FLD K2).** Optional `filum IDENTIFIER` follows
+  `apud` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<iuncta<K1, …, Kn>, V>`,
