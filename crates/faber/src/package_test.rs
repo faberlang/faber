@@ -11330,11 +11330,22 @@ main {
         "@ public\nfn saluta(string nomen) → string {\n    return \"Salve, §!\"(nomen)\n}\n\nmain {}\n",
     )
     .expect("sibling");
+    fs::write(
+        dir.join("latin.fab"),
+        r#"+++
+locale = "la"
++++
+importa ex "./auxilium" auxilium
+"#,
+    )
+    .expect("latin entry");
     fs::write(dir.join("plain.fab"), "main {\n    print 1 + 1\n}\n").expect("plain");
 
     let entry = dir.join("main.fab");
+    let latin = dir.join("latin.fab");
     let plain = dir.join("plain.fab");
     assert!(manifestless_file_declares_non_kernel_import(&entry));
+    assert!(manifestless_file_declares_non_kernel_import(&latin));
     assert!(!manifestless_file_declares_non_kernel_import(&plain));
     assert!(use_package_compiler(Target::MirClif, &entry, false));
     assert!(!use_package_compiler(Target::MirClif, &plain, false));
