@@ -10,39 +10,25 @@ publish = false
 # Group first at lower priority so per-lint allows below win package-wide.
 pedantic = { level = "deny", priority = -1 }
 # Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
-# Operator ruling 2026-10-30: must_use_candidate remains allowed at this scope.
 must_use_candidate = "allow"
 # Carried from radix-module (whose lowering code was written under this exact
 # posture); per-lint fixes land incrementally.
 # Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
-# Operator ruling 2026-10-30: match_same_arms remains allowed at this scope.
 match_same_arms = "allow"
-# Operator ruling 2026-10-30: struct_excessive_bools remains allowed at this scope.
 struct_excessive_bools = "allow"
-# Operator ruling 2026-10-30: fn_params_excessive_bools remains allowed at this scope.
 fn_params_excessive_bools = "allow"
-# Operator ruling 2026-10-30: struct_field_names remains allowed at this scope.
 struct_field_names = "allow"
-# Operator ruling 2026-10-30: needless_pass_by_value remains allowed at this scope.
 needless_pass_by_value = "allow"
-# Operator ruling 2026-10-30: similar_names remains allowed at this scope.
 similar_names = "allow"
-# Operator ruling 2026-10-30: unnecessary_wraps remains allowed at this scope.
 unnecessary_wraps = "allow"
-# Operator ruling 2026-10-30: unused_self remains allowed at this scope.
 unused_self = "allow"
-# Operator ruling 2026-10-30: items_after_statements remains allowed at this scope.
 items_after_statements = "allow"
-# Operator ruling 2026-10-30: used_underscore_items remains allowed at this scope.
 used_underscore_items = "allow"
 # Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
 implicit_hasher = "allow"
-# Operator ruling 2026-10-30: too_many_arguments remains allowed at this scope.
 too_many_arguments = "allow"
-# Operator ruling 2026-10-30: doc_markdown remains allowed at this scope.
 doc_markdown = "allow"
-# Operator ruling 2026-10-30: missing_panics_doc remains allowed at this scope.
 missing_panics_doc = "allow"
 
 [dependencies]
