@@ -1403,13 +1403,12 @@ arm        := (block_stmt | ergo_joint statement) cape_clause?
 else_arm    := (block_stmt | ergo_joint statement) cape_clause?
 
 dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
-# A top-level `_` in the itera binder parses as the legacy unused loop-variable
-# identifier, not a destructuring wildcard. Each source clause opens with `ex`
-# or `ab`; comma-separated clauses are nested loops, while `et` joins clauses
-# into one lockstep walk. `de` remains a single-source key iteration.
-itera_stmt  := 'itera' (itera_clause ((',' | 'et') itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
-itera_clause := ('ex' | 'ab') expression
-itera_binding := array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+# Each clause is one loop level: a comma opens the next level inward, outermost first.
+# `et` (en `and`) joins same-clause sources; `apud` coordinates and binders
+# follow clause groups. `de` remains unary; range-source joins are refused by name.
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('sit' | 'varia') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_clause := ('ex' | 'ab') expression ('et' expression)*
+itera_binding := array_pattern | object_pattern | IDENTIFIER (('et' IDENTIFIER) | (',' IDENTIFIER))*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
 # the `iuncta` key, in addition to the tensor/matrix axis coordinates above.

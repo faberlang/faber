@@ -42,11 +42,31 @@ fn all_is_the_declared_set() {
 }
 
 #[test]
-fn supported_leaves_go_declares_all_native_effects() {
-    // The Go runtime implements and registers routes for every family in this vocabulary.
-    assert_eq!(Target::HirGo.supported_leaves(), Leaf::ALL);
-    for leaf in Leaf::ALL {
-        assert!(Target::HirGo.supports_leaf(*leaf), "go serves {leaf:?}");
+fn supported_leaves_go_declares_only_implemented_effects() {
+    assert_eq!(
+        Target::HirGo.supported_leaves(),
+        &[
+            Leaf::Fs,
+            Leaf::Stdio,
+            Leaf::Process,
+            Leaf::Clock,
+            Leaf::Entropy
+        ]
+    );
+    for leaf in [
+        Leaf::Fs,
+        Leaf::Stdio,
+        Leaf::Process,
+        Leaf::Clock,
+        Leaf::Entropy,
+    ] {
+        assert!(Target::HirGo.supports_leaf(leaf), "go serves {leaf:?}");
+    }
+    for leaf in [Leaf::Tcp, Leaf::Http, Leaf::Websocket, Leaf::Machine] {
+        assert!(
+            !Target::HirGo.supports_leaf(leaf),
+            "go must refuse {leaf:?} until its target support is declared"
+        );
     }
 }
 

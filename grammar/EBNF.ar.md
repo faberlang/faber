@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= 'كرر' (itera_clause ((',' | 'و') itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('ليكن' | 'متغير') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('من' | 'نطاق') expression
+itera_clause ::= ('من' | 'نطاق') expression ('و' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('و' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -2490,7 +2490,7 @@ prefer sugar. Choose per module or file.
 
 
 - `طالما` = while
-- `كرر` has explicit source clauses: every clause starts with `من` or `نطاق`; comma-separated clauses mean nested loops, while `و` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `كرر نطاق r1, نطاق r2 ليكن i, j { … }` is nested range iteration, while `كرر من a و من b ليكن x, y { … }` walks both sources together. `كرر عن …` remains unary key iteration. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
+- `كرر` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `من`/`from` clause, one or more list sources are joined lockstep by `و`/`and`, with one same-clause binder per source joined by `و`/`and`. An `نطاق`/`range` clause is one range; joining ranges with `و` is refused by name. `عند`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `متغير`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`و` is the source separator. `عن` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
 - In an `كرر ... خيط` lane body, `أعد خيط` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `أعد` stays forbidden there; `أعد خيط` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `تابع` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `كل`).** The bounds alone pick the

@@ -316,7 +316,7 @@ fn convert_thai_localizes_surface() {
     assert!(thai_output.contains("คืน line"));
     assert!(thai_output.contains("ฟังก์ชัน สอบผ่าน(จํานวน mark) → ตรรกะ"));
     assert!(thai_output.contains("ถ้าไม่ก็ mark ≥ 40 ดังนั้น คืน จริง"));
-    assert!(thai_output.contains("ฟังก์ชัน นับคะแนน(รายการ<จํานวน> marks) → จํานวน"));
+    assert!(thai_output.contains("ฟังก์ชัน นับคะแนน(จาก รายการ<จํานวน> marks) → จํานวน"));
     assert!(thai_output.contains("แก้ไขได้ จํานวน total ← 0"));
     assert!(thai_output.contains("วน จาก marks กำหนด mark"));
     assert!(thai_output.contains("ถ้า mark ≺ 0 {"));
