@@ -319,11 +319,10 @@ pub(super) fn bit_pattern_destinations(
                     callee,
                     ..
                 } if destination.is_some()
-                    && direct_callee(callee).is_some_and(|id| facts.returns(id)) =>
+                    && direct_callee(callee).is_some_and(|id| facts.returns(id))
+                    && !track(destination) =>
                 {
-                    if !track(destination) {
-                        return None;
-                    }
+                    return None;
                 }
                 _ => {}
             }
