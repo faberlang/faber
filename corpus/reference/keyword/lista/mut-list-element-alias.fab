@@ -9,9 +9,6 @@ syntax = "mut T item ← items[index]; item.field ← value"
 related = ["lista", "mutabilitas", "genus-alias-on-bind"]
 locale = "en"
 
-+++ text stdout
-42
-
 +++ faber
 # =============================================================================
 # mut-list-element-alias — indexed mut genus bind preserves element identity.
@@ -28,3 +25,6 @@ main {
     c.value ← 42
     print cells[0].value
 }
+
++++ text stdout
+42

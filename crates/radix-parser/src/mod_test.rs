@@ -5,8 +5,8 @@
 
 use crate::test_support::{
     ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_issue,
-    assert_parse_error_matches, has_arg, parse_ok, parse_program, span_for, symbol_name,
-    test_span_between,
+    assert_parse_error_matches, has_arg, parse_ok, parse_program, parse_program_la, span_for,
+    symbol_name, test_span_between,
 };
 use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
@@ -782,11 +782,12 @@ fn parses_itera_loop_apud_clause_and_preserves_coordinate_order() {
         let coordinates = iter_stmt
             .apud
             .iter()
+            .flatten()
             .map(|ident| symbol_name(&result, ident.name))
             .collect::<Vec<_>>();
         assert_eq!(coordinates, expected);
         assert!(matches!(
-            &iter_stmt.bindings[..],
+            &iter_stmt.bindings[0][..],
             [BindingPattern::Ident(_)]
         ));
     }
@@ -2538,7 +2539,7 @@ fn parses_itera_loop() {
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(matches!(iter_stmt.mode, IteraMode::Ab));
+    assert!(matches!(iter_stmt.clauses[0].mode, IteraMode::Ab));
     assert!(matches!(iter_stmt.mutability, AstMutability::Immutable));
     assert!(matches!(iter_stmt.body, IfBody::Ergo(_)));
 }
@@ -2553,10 +2554,10 @@ fn parses_itera_array_pattern_binder() {
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(matches!(iter_stmt.mode, IteraMode::Ex));
+    assert!(matches!(iter_stmt.clauses[0].mode, IteraMode::Ex));
     let BindingPattern::Array {
         elements, is_rest, ..
-    } = &iter_stmt.bindings[0]
+    } = &iter_stmt.bindings[0][0]
     else {
         panic!("expected array binding pattern binder");
     };
@@ -2581,7 +2582,7 @@ fn parses_itera_object_pattern_binder() {
     };
     let BindingPattern::Object {
         fields, is_rest, ..
-    } = &iter_stmt.bindings[0]
+    } = &iter_stmt.bindings[0][0]
     else {
         panic!("expected object binding pattern binder");
     };
@@ -2607,12 +2608,12 @@ fn parses_itera_pattern_binder_all_modes() {
         // IteraMode has no PartialEq; discriminant equality is exact for this
         // fieldless enum and constrains the mode (unlike matches!(mode, mode)).
         assert_eq!(
-            std::mem::discriminant(&iter_stmt.mode),
+            std::mem::discriminant(&iter_stmt.clauses[0].mode),
             std::mem::discriminant(&mode),
             "mode mismatch for {source}"
         );
         assert!(
-            matches!(iter_stmt.bindings[0], BindingPattern::Array { .. }),
+            matches!(iter_stmt.bindings[0][0], BindingPattern::Array { .. }),
             "expected array binder for {source}"
         );
     }
@@ -2631,7 +2632,7 @@ fn parses_itera_pattern_binder_element_forms() {
     assert!(matches!(iter_stmt.mutability, AstMutability::Mutable));
     let BindingPattern::Array {
         elements, is_rest, ..
-    } = &iter_stmt.bindings[0]
+    } = &iter_stmt.bindings[0][0]
     else {
         panic!("expected array binding pattern binder");
     };
@@ -2651,7 +2652,7 @@ fn parses_itera_object_pattern_alias() {
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    let BindingPattern::Object { fields, .. } = &iter_stmt.bindings[0] else {
+    let BindingPattern::Object { fields, .. } = &iter_stmt.bindings[0][0] else {
         panic!("expected object binding pattern binder");
     };
     assert_eq!(fields.len(), 1);
@@ -3049,6 +3050,7 @@ fn parses_itera_apud_clause_on_en_at_surface() {
     let coordinates = iter_stmt
         .apud
         .iter()
+        .flatten()
         .map(|ident| symbol_name(&result, ident.name))
         .collect::<Vec<_>>();
     assert_eq!(coordinates, ["i", "j"]);
@@ -3056,18 +3058,24 @@ fn parses_itera_apud_clause_on_en_at_surface() {
 
 #[test]
 fn parses_en_for_range_series_at_surface() {
-    // The documented English spelling of the NR-1 `ab` range series parses
-    // through the same source/binder series shape (`en` pack: range = ab).
-    let result = parse_ok_en("for range 0‥m, 0‥n, 0‥k let i, j, p { }");
+    // The documented English spelling of the nested range-clause form parses
+    // through the same clause/source/binder grouping (`range` = `ab`).
+    let result = parse_ok_en("for range 0‥m, range 0‥n, range 0‥k let i, j, p { }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     assert_eq!(
-        std::mem::discriminant(&iter_stmt.mode),
+        std::mem::discriminant(&iter_stmt.clauses[0].mode),
         std::mem::discriminant(&IteraMode::Ab)
     );
-    assert_eq!(iter_stmt.sources.len(), 3);
+    assert_eq!(iter_stmt.clauses.len(), 3);
+    assert!(
+        iter_stmt
+            .clauses
+            .iter()
+            .all(|clause| { matches!(clause.mode, IteraMode::Ab) && clause.sources.len() == 1 })
+    );
     assert_eq!(iter_stmt.bindings.len(), 3);
 }
 
@@ -4992,7 +5000,7 @@ fn parses_variandum_await_binding() {
 }
 
 #[test]
-fn parses_await_directed_fixum_binding() {
+fn parses_await_directed_let_binding() {
     let result = parse_ok("functio f() fiet → vacuum { sit numerus x ↢ fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -5663,6 +5671,7 @@ impl KeywordPack for EnSizePack {
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "mut" => Some("varia"),
+            "ref" => Some("de"),
             _ => None,
         }
     }
@@ -5673,12 +5682,48 @@ impl KeywordPack for EnSizePack {
 }
 
 #[test]
-fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
-    for source in ["{ const size H ← 3 }", "{ fixum magnitudo H ← 3 }"] {
-        let result = if source.contains(" size ") {
+fn let_size_declaration_parses_and_const_runtime_forms_are_rejected() {
+    for (source, keyword, parse_latin) in [
+        ("{ const size H ← 3 }", "const", false),
+        ("{ fixum magnitudo H ← 3 }", "fixum", true),
+        ("{ const size H ↢ future }", "const", false),
+    ] {
+        let result = if parse_latin {
+            parse_program_la(source)
+        } else {
+            parse(lex_with_locale_pack(source, &EnSizePack))
+        };
+        let retired = result.errors.iter().find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "runtime_const_retired")
+        });
+        let retired = retired.unwrap_or_else(|| {
+            panic!(
+                "expected runtime_const_retired for {source}: {:?}",
+                result.errors
+            )
+        });
+        assert!(
+            retired
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == keyword)
+        );
+        assert!(
+            retired
+                .args
+                .iter()
+                .any(|arg| arg.name == "name" && arg.value == "H")
+        );
+    }
+
+    for source in ["{ let size N ← n }", "{ sit magnitudo N ← n }"] {
+        let result = if source.contains(" let ") {
             parse(lex_with_locale_pack(source, &EnSizePack))
         } else {
-            parse_ok(source)
+            parse_program_la(source)
         };
         assert!(result.success(), "{source}: {:?}", result.errors);
         let program = result.program.as_ref().expect("program");
@@ -5686,15 +5731,17 @@ fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
             panic!("expected block");
         };
         let StmtKind::SizeDecl(decl) = &body.statements[0].kind else {
-            panic!("expected size declaration");
+            panic!("expected size declaration: {:?}", body.statements[0].kind);
         };
-        assert_eq!(symbol_name(&result, decl.name.name), "H");
+        assert_eq!(symbol_name(&result, decl.name.name), "N");
         assert!(!decl.is_static);
     }
 
     for (source, issue) in [
         ("{ size H ← 3 }", "size_requires_const"),
         ("{ mut size H ← 3 }", "size_is_write_once"),
+        ("{ let size N = 64 }", "size_static_requires_const"),
+        ("{ ref size N ← n }", "size_witness_requires_let"),
     ] {
         let result = parse(lex_with_locale_pack(source, &EnSizePack));
         assert!(
@@ -5714,6 +5761,27 @@ fn const_size_declaration_parses_and_bare_or_var_forms_are_rejected() {
             );
         }
     }
+
+    // Deferred `let size` is not a witness and is rejected by name before a
+    // following tensor declaration can use it as a dimension.
+    let deferred = parse(lex_with_locale_pack(
+        "{ let size N\n let tf32[N] value ← tf32[N] {} }",
+        &EnSizePack,
+    ));
+    assert!(
+        deferred.errors.iter().any(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "size_witness_requires_initializer")
+                && error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "N")
+        }),
+        "deferred size witness: {:?}",
+        deferred.errors
+    );
 
     let static_result = parse(lex_with_locale_pack("{ const size N = 3 }", &EnSizePack));
     assert!(

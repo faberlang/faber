@@ -2094,7 +2094,13 @@ fn package_identity_facts_for_parsed_file(
         }
         imports.insert(binding.clone(), module_segments_relative_to(&package_root, &target));
     }
-    Some(crate::driver::PackageImportIdentities { product, module_segments, imports, device_interfaces })
+    Some(crate::driver::PackageImportIdentities {
+        product,
+        module_segments,
+        imports,
+        device_interfaces,
+        method_targets: std::collections::HashMap::new(),
+    })
 }
 
 /// Anchor a relative origin to the process CWD for package lookup, without canonicalizing it.
@@ -3504,7 +3510,7 @@ fn annotations_include_callable_family(
 /// `@ nucleum` (or the reader-locale `@ kernel` spelling) sets the role, the
 /// `@ publica` tier sets launch visibility, and a missing declaration body is
 /// an explicit [`InterfaceBodyChannel::Missing`] — never a silent
-/// signature-only export. No nucleum annotation or conflicting kernel/fragment roles returns
+/// signature-only export. No kernel annotation or conflicting kernel/fragment roles returns
 /// `None`; repeated annotations with the same role are accepted by this snapshot probe.
 fn device_contract_from_stmt(
     stmt: &Stmt,

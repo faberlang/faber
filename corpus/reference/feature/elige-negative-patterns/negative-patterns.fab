@@ -9,15 +9,6 @@ syntax = "elige <number> { casu -1 ... casu -2.5 ... casu -∞ ... }"
 related = ["elige", "casu", "ceterum"]
 locale = "en"
 
-+++ text stdout
-minus one
-zero
-other
-negative infinity
-minus two and a half
-finite
-basement three
-
 +++ faber
 # A number literal never carries its own sign, so the case value owns the minus.
 # It covers integers, decimals, and negative infinity.
@@ -71,3 +62,12 @@ main {
         }
     }
 }
+
++++ text stdout
+minus one
+zero
+other
+negative infinity
+minus two and a half
+finite
+basement three

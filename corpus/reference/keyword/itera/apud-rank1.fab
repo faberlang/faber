@@ -9,11 +9,6 @@ syntax = "for from tensor at [i] let cell { }"
 related = ["apud", "itera", "ex", "tensor"]
 locale = "en"
 
-+++ text stdout
-0 1.0
-1 2.0
-2 3.0
-
 +++ faber
 # =============================================================================
 # apud rank-1 — `at [i]` binds the single axis coordinate next to the element.
@@ -49,3 +44,8 @@ main {
         print i, cell
     }
 }
+
++++ text stdout
+0 1.0
+1 2.0
+2 3.0

@@ -629,12 +629,19 @@ message = "unterminated C-style block comment; Faber uses # for line comments"
 help = "Faber has no block comments; rewrite the comment as lines beginning with `#`."
 
 [diagnostics.LEX007]
-message = "inline comments are not accepted"
-help = "put the # comment on its own line above the code it documents"
+message = "# comments may end a line only after a complete statement or block opener"
+help = "Put # after a complete statement or opening brace; never inside an unfinished expression."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# comments must start a line; move this comment above the code"
-help = "put the # comment on its own line above the code it documents"
+message = "# comments may end a line that ends a statement or opens a block"
+help = "Place the comment after a complete statement or opening brace; do not put it inside an unfinished expression."
+[diagnostics.CODEGEN001]
+message = "source re-emission failed"
+help = "repair the source re-emission issue before formatting or conversion"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format and convert cannot preserve accepted end-of-line comments yet"
+help = "leave the source unchanged until comment-preserving re-emission is available"
 
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
@@ -699,6 +706,14 @@ help = "write `{sin}` with the condition directly after it; do not combine `{sec
 [diagnostics.PARSE001.issues.itera_mode]
 message = "expected {expected}"
 help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "a comma in an itera head must be followed by a new {ex} or {ab} clause"
+help = "use `{et}` between lockstep sources, or repeat `{ex}` / `{ab}` after the comma"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "de iteration is a single-source head and cannot take a comma clause"
+help = "use one `de` source; `de` cannot be combined with nested clauses"
 
 [diagnostics.PARSE001.issues.mutability_marker]
 message = "expected {expected}"
@@ -922,7 +937,19 @@ help = "write `{fixum} T {name} = …`; a module-level constant is spelled like 
 
 [diagnostics.PARSE010.issues.runtime_const_retired]
 message = "a run-time `{keyword}` declaration was retired; `{name}` is a run-time name"
-help = "write `{sit} T {name} ← …` (or `{sit} _ {name} ← …` to infer the type); `{fixum}` states a compile-time fact and goes with `=`"
+help = "write `{sit} T {name} ← …` (or `{sit} {magnitudo} N ← value` for a run-time size witness); `{fixum}`, including `{fixum} {magnitudo}`, is compile-time only and uses `=`; awaited initializers use `{sit}`, not `{fixum}`"
+
+[diagnostics.PARSE010.issues.size_static_requires_const]
+message = "`let size {name}` accepts only `←` with a value; the static `=` form is `const size`"
+help = "write `const size {name} = <natural-number literal>` for a static size, or `let size {name} ← <value>` for a run-time witness"
+
+[diagnostics.PARSE010.issues.size_witness_requires_let]
+message = "`ref size` does not declare a size witness"
+help = "write `let size N ← value` for a run-time witness, or `const size N = literal` for a static size"
+
+[diagnostics.PARSE010.issues.size_witness_requires_initializer]
+message = "a run-time size witness needs an initializer after `let size {name}`"
+help = "write `let size {name} ← value` to bind a run-time dimension"
 
 [diagnostics.PARSE010.issues.binding_type_slot_required]
 message = "a `{keyword}` declaration writes its type slot; `{name}` has none"
@@ -2435,6 +2462,14 @@ help = "Use an integer, decimal, or supported float width such as `i32`, `d64`, 
 message = "iteration binder pattern is not supported"
 help = "Use a plain name for each range or lockstep source; destructuring works in a single-source loop"
 
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "iteration binder groups do not match the clause count"
+help = "write one comma-separated binder group for each loop clause"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "nested loop clauses are not supported yet"
+help = "use one loop clause for now"
+
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "filum iteration requires a single source"
 help = "Use {filum} with a single-source loop"
@@ -2754,6 +2789,10 @@ help = "use `{itera} {ex}` to iterate cursor items; cursors have no `{de}` key i
 [diagnostics.SEM010.issues.expression_type_mismatch]
 message = "expression type mismatch"
 help = "provide a value of the required type, or convert it with `↦` when supported"
+
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main exit expression must have an integer type"
+help = "use an integer expression for the main exit code"
 
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "a foreign value of unknown type ({found}) cannot be stored in a cell of {expected}"
@@ -5726,6 +5765,22 @@ help = "bind one name per lockstep source"
 [diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
 message = "lockstep source is not a list"
 help = "use list sources in a lockstep iteration"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "lockstep source lengths cannot be proved equal"
+help = "use sources with statically equal lengths"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "maps and sets are not supported as lockstep sources"
+help = "use list sources joined by `{et}`"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "a lockstep `{ex}` clause cannot mix a range with iterable sources"
+help = "use a range clause `{ab}` or use only iterable sources with `{ex}`"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "a range clause `{ab}` cannot join sources with `{et}`"
+help = "write each range as its own comma-separated clause"
 
 [diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
 message = "range extent binder shadows another binding"

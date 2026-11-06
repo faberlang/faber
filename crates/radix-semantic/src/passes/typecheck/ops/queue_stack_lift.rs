@@ -75,9 +75,13 @@ impl TypeChecker<'_> {
         }
         // There is no symbolic-minimum index constructor on this path. Rejecting an
         // uncombinable pair avoids publishing a guessed result bound to later stores.
-        let Some(capacity) = self.queue_stack_min_capacity(left.capacity, right.capacity) else {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
-            return Some(self.error_type);
+        let capacity = match self.queue_stack_min_capacity(left.capacity, right.capacity) {
+            super::QueueStackCapacity::Conflict => {
+                self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
+                return Some(self.error_type);
+            }
+            super::QueueStackCapacity::Unbounded => None,
+            super::QueueStackCapacity::Bounded(capacity) => Some(capacity),
         };
         Some(self.queue_stack_result(left.kind, left.element, capacity))
     }

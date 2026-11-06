@@ -11,7 +11,9 @@ aliases = ["todo", "pending"]
 related = ["proba", "omitte"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # futurum — Marks a test case as pending future work with a reason
@@ -42,3 +44,5 @@ locale = "en"
 test "async file operations" todo "needs async support" {
     assert true
 }
+
++++ text stdout

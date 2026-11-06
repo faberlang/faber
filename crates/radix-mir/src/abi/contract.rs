@@ -723,6 +723,14 @@ pub fn collection_op_contract(
                     }
                 }
                 MirCollectionOp::TensorTranspose => {
+                    if runtime_transpose_is_matmul_rhs(function, destination.as_ref(), validation) {
+                        // A run-time transpose consumed as the resident RHS of
+                        // a matmul is a view, not an independently dispatched
+                        // transpose kernel. Let the later matmul contract own
+                        // the launch geometry; the Metal recipe reads the
+                        // physical operand's axis extents in transposed order.
+                        continue;
+                    }
                     if let Some(contract) = transpose_contract(function, args, validation)? {
                         return Ok(Some(contract));
                     }
@@ -789,6 +797,90 @@ pub fn collection_op_contract(
         }
     }
     Ok(None)
+}
+
+/// Whether a run-time transpose result is consumed as the whole right operand
+/// of a matmul. Such a transpose is a resident view whose dispatch belongs to
+/// the matmul rather than a separately materialized transpose kernel.
+fn runtime_transpose_is_matmul_rhs(
+    function: &MirFunction,
+    destination: Option<&MirPlace>,
+    validation: &MirValidationContext<'_>,
+) -> bool {
+    let Some(destination) = destination else {
+        return false;
+    };
+    if !destination.projections.is_empty() {
+        return false;
+    }
+    let MirPlaceBase::Temp(temp) = destination.base else {
+        return false;
+    };
+    let is_matmul_rhs = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| {
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return false;
+            };
+            if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) {
+                return false;
+            }
+            matches!(
+                call.args.get(1),
+                Some(MirOperand::Temp(rhs)) if *rhs == temp
+            ) || matches!(
+                call.args.get(1),
+                Some(MirOperand::Place(place))
+                    if place.projections.is_empty()
+                        && place.base == MirPlaceBase::Temp(temp)
+            )
+        });
+    if !is_matmul_rhs {
+        return false;
+    }
+    let source_is_parameter = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| {
+            let MirStatementKind::RuntimeCall {
+                destination: Some(destination),
+                call: MirRuntimeCall { args, .. },
+                ..
+            } = &statement.kind
+            else {
+                return None;
+            };
+            if destination.base != MirPlaceBase::Temp(temp) || !destination.projections.is_empty() {
+                return None;
+            }
+            let [MirOperand::Place(source)] = args.as_slice() else {
+                return None;
+            };
+            if !source.projections.is_empty() {
+                return None;
+            }
+            match source.base {
+                MirPlaceBase::Local(local) => {
+                    Some(function.params.iter().any(|param| param.local == local))
+                }
+                MirPlaceBase::Temp(_) => Some(false),
+            }
+        })
+        .unwrap_or(false);
+    if !source_is_parameter {
+        return false;
+    }
+    crate::local_ty::operand_ty(function, &MirOperand::Temp(temp))
+        .and_then(|ty| crate::tensor_type::tensor_dims(ty, validation).ok())
+        .is_some_and(|dims| {
+            dims.len() == 2
+                && dims
+                    .iter()
+                    .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime))
+        })
 }
 
 /// Resolve a dense matmul grid or a runtime marker from the first two operand types.

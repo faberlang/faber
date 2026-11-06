@@ -10,6 +10,10 @@ related = ["casu", "ceterum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM044:catchall_arm"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # omnia default arm — a catchall under `discerne omnia` is a check error

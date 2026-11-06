@@ -10,17 +10,6 @@ aliases = ["if"]
 related = ["sin", "secus", "ergo", "ternarius"]
 locale = "en"
 
-+++ text stdout
-neg
-zero
-pos
-neg
-zero
-small
-big
-t
-e
-
 +++ faber
 # =============================================================================
 # si — The then-statement and elif ladder forms of si, block and single-statement.
@@ -70,3 +59,14 @@ main {
         print "e"
     }
 }
+
++++ text stdout
+neg
+zero
+pos
+neg
+zero
+small
+big
+t
+e

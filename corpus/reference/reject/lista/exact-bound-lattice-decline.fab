@@ -10,6 +10,9 @@ related = ["lista", "+"]
 locale = "en"
 diagnostics = ["SEM011:lista_capacity_mismatch"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

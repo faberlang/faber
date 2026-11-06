@@ -10,9 +10,6 @@ syntax = "@ nondum [target] [reason]"
 related = ["implendum", "@"]
 locale = "en"
 
-+++ text stdout
-nondum implendum declared
-
 +++ faber
 # =============================================================================
 # nondum — Marks an interface method as planned but unavailable for a target.
@@ -47,3 +44,6 @@ interface tempus {
 main {
     print "nondum implendum declared"
 }
+
++++ text stdout
+nondum implendum declared

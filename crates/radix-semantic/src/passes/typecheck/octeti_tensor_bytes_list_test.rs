@@ -1,5 +1,5 @@
-//! Typecheck pins for the bulk byte decode `lista<b8> ↦ tensor<E, [shape]>
-//! via Le|Be` (need, octeti retirement slice 2d, ruling B6): every
+//! Typecheck pins for the bulk byte decode `list<b8> ↦ tensor<E, [shape]>
+//! via Le|Be` (need, bytes retirement slice 2d, ruling B6): every
 //! element wider than 8 bits requires the clause, an 8-bit element takes none
 //! and refuses one.
 

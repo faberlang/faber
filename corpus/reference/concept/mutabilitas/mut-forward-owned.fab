@@ -8,11 +8,6 @@ syntax = "fn viaown(own list<int> xs) → int { poke(xs) }"
 related = ["lista"]
 locale = "en"
 
-+++ text stdout
-4
-4
-3
-
 +++ faber
 # =============================================================================
 # mutabilitas — owned parameter forwarded to a mut parameter
@@ -41,3 +36,8 @@ main {
     print viacopy(copy a)
     print a.length()
 }
+
++++ text stdout
+4
+4
+3

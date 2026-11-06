@@ -10,8 +10,8 @@
 //! containing byte and code-point counts; a nullable optional must be unwrapped
 //! before it reaches this boundary. Length, indices, and slice endpoints use code
 //! points, not bytes or grapheme clusters. `runtime/c/faber.h` owns bounds
-//! traps, allocation, and transformations; for example, case mapping there refuses
-//! non-ASCII input at runtime. This module records read/allocation requirements for
+//! traps, allocation, and transformations; case mapping supports one-to-one
+//! ASCII and Latin-1 mappings and refuses unsupported expanding/out-of-range cases. This module records read/allocation requirements for
 //! `helpers.rs` but performs no file I/O or tool execution. Unsupported signatures,
 //! argument forms, or index classes return named `CodegenError` rejections rather
 //! than an approximate byte-wise operation. A rejection may leave helper requests
@@ -41,7 +41,8 @@ enum Call {
     IsEmpty,
     /// Two-text predicate with a fixed suffix: `contains`, `starts_with`, or `ends_with`.
     Test(&'static str),
-    /// ASCII case conversion; `true` requests uppercase, `false` lowercase.
+    /// ASCII and one-to-one Latin-1 case conversion; `true` requests uppercase,
+    /// `false` lowercase.
     Case(bool),
     /// Remove runtime-defined Unicode whitespace from both ends.
     Trim,

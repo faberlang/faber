@@ -9,12 +9,6 @@ syntax = "<type> <name> ← _ { <field> = <value>, … }"
 related = ["genus"]
 locale = "en"
 
-+++ text stdout
-1
-2
-7
-9
-
 +++ faber
 # =============================================================================
 # genus — the inferred constructor `_ { … }`
@@ -44,3 +38,9 @@ main {
     print b.x
     print b.y
 }
+
++++ text stdout
+1
+2
+7
+9

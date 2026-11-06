@@ -1614,7 +1614,7 @@ incipit {
 
 /// gradus S1 regression: a public callable whose signature references an
 /// UNMARKED nominal of the same module (e.g. tensor.fab's `causa(TensorError
-/// e) → textus` with unannotated `discretio TensorError`) must export cleanly
+/// e) → text` with unannotated `discretio TensorError`) must export cleanly
 /// through the import-contract interface. The interface snapshot keeps the
 /// legacy unmarked-exported surface (mirror of the package path's
 /// `program_export_surface`); dropping the nominal poisoned the callable's

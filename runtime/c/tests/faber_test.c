@@ -13,6 +13,9 @@ FABER_TEXT_LITERAL(faber_LXE, "x=", 2, 2);
 FABER_TEXT_LITERAL(faber_LBANG, "!", 1, 1);
 FABER_TEXT_LITERAL(faber_LQE, "q\"\\\n\t\r\x1b" "e", 8, 8);
 
+FABER_TEXT_LITERAL(faber_LUNICODE, " Héllo ", 8, 7);
+FABER_TEXT_LITERAL(faber_LUNICODE_UPPER, " HÉLLO ", 8, 7);
+
 typedef int *faber_test_genus_pointer;
 FABER_LIST_FAMILY(test_genus_pointer, faber_test_genus_pointer, NULL)
 
@@ -49,9 +52,24 @@ int main(int argc, char **argv) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--trap-class") == 0) {
+        char *end = NULL;
+        long exit_class = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || exit_class < 64 || exit_class > 77) {
+            fprintf(stderr, "invalid trap class\n");
+            return 2;
+        }
+        faber_trap_class("runtime class test", (int)exit_class);
+    }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity]\n");
+        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    (void)faber_alloc(&arena, 1);
+    if ((uintptr_t)faber_alloc(&arena, sizeof(faber_dec)) % _Alignof(faber_dec) != 0) {
+        fprintf(stderr, "FAIL arena allocation alignment for faber_dec\n");
+        failures++;
     }
 
     /* Floor division and remainder take the divisor's sign. */
@@ -76,6 +94,62 @@ int main(int argc, char **argv) {
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
+    check_text("text uppercase latin-1", faber_text_case(&arena, faber_LUNICODE.s, true), " HÉLLO ");
+    check_text("text lowercase latin-1", faber_text_case(&arena, faber_LUNICODE_UPPER.s, false), " héllo ");
+
+    /* Tagged valor nodes and strict conversions use the same arena as the program. */
+    {
+        faber_valor *nil = faber_valor_nihil(&arena);
+        faber_valor *truth = faber_valor_bivalens(&arena, true);
+        faber_valor *number = faber_valor_numerus(&arena, 42);
+        faber_valor *floating = faber_valor_fractus(&arena, 1.0);
+        faber_valor *text = faber_valor_textus(&arena, "salve");
+        faber_valor *list = faber_valor_lista_new(&arena, 2);
+        faber_valor *table = faber_valor_tabula_new(&arena, 3);
+        int64_t extracted = 0;
+        double widened = 0.0;
+        faber_list_i64 *converted;
+        faber_map_text_i64 *mapped;
+        faber_valor_lista_set(list, 0, number);
+        faber_valor_lista_set(list, 1, text);
+        faber_valor_tabula_put(table, "z", number);
+        faber_valor_tabula_put(table, faber_LTA.s, number);
+        check_text("valor nihil display", faber_valor_show(&arena, nil, "verum", "falsum", "nihil"), "nihil");
+        check_text("valor bool display", faber_valor_show(&arena, truth, "verum", "falsum", "nihil"), "verum");
+        check_text("valor numerus display", faber_valor_show(&arena, number, "verum", "falsum", "nihil"), "42");
+        check_text("valor fractus display", faber_valor_show(&arena, floating, "verum", "falsum", "nihil"), "1.0");
+        check_text("valor textus display", faber_valor_show(&arena, text, "verum", "falsum", "nihil"), "salve");
+        check_text("valor lista display", faber_valor_show(&arena, list, "verum", "falsum", "nihil"), "[42, salve]");
+        check_text("valor tabula display", faber_valor_show(&arena, table, "verum", "falsum", "nihil"), "{\"a\": 42, \"z\": 42}");
+        if (!faber_valor_numerus_i64(number, &extracted) || extracted != 42 ||
+            faber_valor_numerus_i64(text, &extracted) ||
+            !faber_valor_numerus_f64(number, &widened) || widened != 42.0) {
+            fprintf(stderr, "FAIL valor strict scalar extraction\n");
+            failures++;
+        }
+        converted = faber_valor_lista_numerus(&arena, list);
+        if (converted != NULL) {
+            fprintf(stderr, "FAIL valor strict list rejects text member\n");
+            failures++;
+        }
+        faber_valor_lista_set(list, 1, faber_valor_numerus(&arena, 7));
+        converted = faber_valor_lista_numerus(&arena, list);
+        if (converted == NULL || converted->len != 2 || converted->items[1] != 7) {
+            fprintf(stderr, "FAIL valor numeric list extraction\n");
+            failures++;
+        }
+        mapped = faber_valor_tabula_numerus(&arena, table);
+        if (mapped == NULL || mapped->values->len != 2 || mapped->values->items[0] != 42 ||
+            mapped->values->items[1] != 42) {
+            fprintf(stderr, "FAIL valor numeric table extraction\n");
+            failures++;
+        }
+        faber_valor_tabula_put(table, "bad", text);
+        if (faber_valor_tabula_numerus(&arena, table) != NULL) {
+            fprintf(stderr, "FAIL valor strict table rejects text member\n");
+            failures++;
+        }
+    }
 
     /* Regex carrier and dialect scanner: only scanning is provided, not matching. */
     {

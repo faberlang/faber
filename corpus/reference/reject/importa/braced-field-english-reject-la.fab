@@ -10,6 +10,10 @@ related = ["importa", "ex"]
 locale = "la"
 no_expected = "rejects"
 diagnostic = "PARSE050:unknown_import_field"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # importa — English record field word in a la file (expect parse error)

@@ -9,15 +9,6 @@ syntax = "<tensor> ↦ <tensor-type> | <lista> ↦ tensor | tensor ↦ lista"
 related = ["↦", "tensor", "lista"]
 locale = "en"
 
-+++ text stdout
-4
-4
-1
-1
-1
-1
-1
-
 +++ faber
 # =============================================================================
 # ↦ — Tensor bridges and element-width conversio.
@@ -78,3 +69,12 @@ main {
     let tensor<float, []> promoted ← signed ↦ tensor<float, []>
     print promoted.length()
 }
+
++++ text stdout
+4
+4
+1
+1
+1
+1
+1

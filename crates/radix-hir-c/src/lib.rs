@@ -37,6 +37,7 @@ mod expr;
 mod float;
 mod genus;
 mod helpers;
+mod host_worker_count;
 mod items;
 mod leaf_routes;
 mod list;
@@ -49,6 +50,10 @@ mod set;
 mod stmt;
 mod switch;
 mod tensor;
+mod valor;
+mod vector;
+
+pub use host_worker_count::with_host_worker_count;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
 ///
@@ -57,6 +62,7 @@ mod tensor;
 pub use items::sanitize_export_name;
 mod text;
 mod textops;
+mod trap;
 mod ty;
 
 #[cfg(test)]
@@ -116,11 +122,13 @@ mod set_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
-mod tensor_test;
-#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod textops_test;
+#[cfg(test)]
+mod valor_test;
+#[cfg(test)]
+mod vector_test;
 
 use crate::error::unsupported;
 use crate::helpers::Support;
@@ -460,6 +468,8 @@ impl CCodegen<'_> {
             arena,
             genera: FxHashMap::default(),
             genus_list_elements: FxHashSet::default(),
+            vectors: std::collections::BTreeSet::new(),
+            vector_shows: std::collections::BTreeSet::new(),
             shows: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
@@ -546,6 +556,10 @@ pub(crate) struct Emitter<'a> {
     genera: FxHashMap<DefId, crate::genus::Genus>,
     /// The genera whose list families are required by a concrete list type.
     genus_list_elements: FxHashSet<DefId>,
+    /// The concrete fixed-lane vector struct families reached by signatures and expressions.
+    pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
+    /// Vector carrier families whose runner-style display helpers are needed.
+    pub(crate) vector_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Genera whose show function the program asked for, in request order.
     shows: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
@@ -683,7 +697,9 @@ impl Emitter<'_> {
         if hir.entry.is_none() && !self.module_only {
             self.support.need(crate::helpers::Helper::Trap);
         }
+        let vector_declarations = self.vector_declarations();
         let mut out = self.support.text(self.arena);
+        out.push_str(&vector_declarations);
         // Text literals are interned while the bodies were written; their
         // statics carry the text header, so a literal's value is the `.s`
         // reference with its counts already in place.
@@ -717,8 +733,9 @@ impl Emitter<'_> {
         out.push_str(&equal_definitions);
         out.push_str(&copy_definitions);
         if self.module_only {
-            // A package module defines functions only; the entry unit's
-            // translation unit carries the one `main`.
+            // Package modules have no entry point, but their emitted functions
+            // may still propagate a text-payload fault into an unhandled abort.
+            append_abort_class_selector(&mut out);
             return Ok((out, self.support.uses_arena()));
         }
         if self.uses_args {
@@ -739,10 +756,16 @@ impl Emitter<'_> {
         if hir.entry.is_none() {
             // Match the no-entry refusal at the executable boundary rather than silently
             // producing a successful empty program. The runtime owns the trap's exit behavior.
-            out.push_str("    faber_trap(\"no entry function in MIR program\");\n}\n");
+            out.push_str("    ");
+            out.push_str(&crate::trap::c_trap_lit(
+                "no entry function in MIR program",
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            ));
+            out.push_str(";\n}\n");
         } else {
             out.push_str("    return 0;\n}\n");
         }
+        append_abort_class_selector(&mut out);
         Ok((out, self.support.uses_arena()))
     }
 
@@ -761,6 +784,7 @@ impl Emitter<'_> {
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
             Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
@@ -772,6 +796,15 @@ impl Emitter<'_> {
                 }
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
+                }
+            }
+            Ty::Vector(elem, width) => {
+                self.vectors.insert((elem.family(), width));
+                match elem {
+                    crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32 => {
+                        self.support.need(crate::helpers::Helper::Float);
+                    }
+                    _ => self.support.need_ints(),
                 }
             }
             Ty::Tensor(elem) => {
@@ -796,6 +829,27 @@ impl Emitter<'_> {
             }
         }
     }
+}
+
+/// Add the shared fault-code class selector only when a generated dynamic abort needs it.
+///
+/// Its prototype precedes all emitted call sites; the definition can follow `main` so the
+/// stable text snapshots for programs without dynamic aborts stay unchanged.
+fn append_abort_class_selector(out: &mut String) {
+    if !out.contains("faber_abort_dynamic(") {
+        return;
+    }
+    let include = "#include \"faber.h\"";
+    let Some(include_end) = out.find(include).map(|index| index + include.len()) else {
+        return;
+    };
+    out.insert_str(
+        include_end,
+        "\n\nstatic inline int faber_abort_exit_class(const char *reason);\n\
+         static inline _Noreturn void faber_abort_dynamic(const char *reason);",
+    );
+    out.push('\n');
+    out.push_str(&crate::trap::abort_class_selector());
 }
 
 /// True when emitted C reads the hidden arena `faber_a` as an identifier,

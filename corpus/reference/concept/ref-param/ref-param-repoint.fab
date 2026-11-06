@@ -6,11 +6,6 @@ category = "binding"
 summary = "A bare parameter is a ref: the callee may re-point the name, never write through it."
 locale = "en"
 
-+++ text stdout
-9
-4
-5
-
 +++ faber
 # A parameter with no marker means `ref`: read-only through, re-pointable
 # inside the callee. Re-pointing rebinds the callee's own name and leaves the
@@ -40,3 +35,8 @@ main {
     bump(mut x)
     print x.value
 }
+
++++ text stdout
+9
+4
+5

@@ -8,19 +8,6 @@ syntax = "<lista>.argmax() | <lista>.argmin()"
 related = ["summa", "maxima", "minima", "nihil", "coalesce"]
 locale = "en"
 
-+++ text stdout
-0
-1
-1
-1
-2
-2
-0
-0
-none
-0
-7
-
 +++ faber
 # =============================================================================
 # argmax / argmin — best-index method twins (LSR-W0 contract).
@@ -135,3 +122,16 @@ main {
     let int fallback ← 7
     print vacua.argmax() coalesce fallback
 }
+
++++ text stdout
+0
+1
+1
+1
+2
+2
+0
+0
+none
+0
+7

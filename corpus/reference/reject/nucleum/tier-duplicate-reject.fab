@@ -9,6 +9,10 @@ related = ["nucleum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE018:duplicate_nucleum_tier"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nucleum — A kernel names one tier: a second tier word is refused by name.

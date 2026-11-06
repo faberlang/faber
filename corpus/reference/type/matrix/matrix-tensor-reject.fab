@@ -9,6 +9,10 @@ related = ["tensor"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:expression_type_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # matrix — matrix<T, [R, C]> is not a tensor<T, [R, C]> alias

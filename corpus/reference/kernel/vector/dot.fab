@@ -6,7 +6,8 @@ category = "vector"
 summary = "vector constructor and dot product lower for GPU text emit"
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
 
 +++ faber
 # =============================================================================
@@ -32,3 +33,5 @@ kernel productum(f32 x) → f32 {
     let f32 d ← a.dot(b)
     return d
 }
+
++++ text stdout

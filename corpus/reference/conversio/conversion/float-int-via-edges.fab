@@ -9,32 +9,6 @@ syntax = "<float|d64> ↦ <integer> via Floor|Ceil|HalfEven|Trunc ⊥ <default>"
 related = ["↦", "via", "⊥", "fractus", "d64"]
 locale = "en"
 
-+++ text stdout
-1
-2
--2
--3
-2
-3
--1
--2
-2
-2
--2
--2
-1
-2
--1
--2
-92233720368
-92233720368
-92233720369
-92233720369
--1
--1
--1
--1
-
 +++ faber
 # =============================================================================
 # float to integer — rounding words and ⊥ at the edges
@@ -88,3 +62,29 @@ main {
     print tiny ↦ i64 via Trunc ⊥ (-1)
     print tiny ↦ i64 via HalfEven ⊥ (-1)
 }
+
++++ text stdout
+1
+2
+-2
+-3
+2
+3
+-1
+-2
+2
+2
+-2
+-2
+1
+2
+-1
+-2
+92233720368
+92233720368
+92233720369
+92233720369
+-1
+-1
+-1
+-1

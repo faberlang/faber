@@ -10,12 +10,6 @@ syntax = "<expression> ∧ <expression> | <expression> ⊻ <expression> | ¬ <ex
 related = ["∨", "⊻", "¬", "⇐", "⇒"]
 locale = "en"
 
-+++ text stdout
-8
-6
-16
-4
-
 +++ faber
 # =============================================================================
 # ∧ — Bitwise and, or, xor, not, and shifts on numerus operands.
@@ -59,3 +53,9 @@ main {
     # 4
     print dextra
 }
+
++++ text stdout
+8
+6
+16
+4

@@ -10,9 +10,6 @@ syntax = "@ futura"
 related = ["cursor", "figendum", "tacebit"]
 locale = "en"
 
-+++ text stdout
-42
-
 +++ faber
 # =============================================================================
 # futura — Compatibility annotation for asynchronous posture
@@ -56,3 +53,6 @@ async_main {
     await_const int responsum ← responde()
     print responsum
 }
+
++++ text stdout
+42

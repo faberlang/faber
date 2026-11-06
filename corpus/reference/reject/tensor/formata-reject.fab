@@ -10,6 +10,10 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:tensor_formata_element_count_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

@@ -8,6 +8,10 @@ syntax = "bf16"
 related = ["fractus", "matrix"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bf16 — the bare `bf16` type-position width marker

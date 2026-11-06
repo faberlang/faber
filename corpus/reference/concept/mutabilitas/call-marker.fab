@@ -8,17 +8,6 @@ syntax = "bump(mut a); eat(own a); dup(copy a); peek(ref a)"
 related = ["mut", "own", "copy", "ref"]
 locale = "en"
 
-+++ text stdout
-2
-2
-2
-2
-3
-4
-3
-3
-4
-
 +++ faber
 # =============================================================================
 # mutabilitas — call-site access markers
@@ -77,3 +66,14 @@ main {
     dup(copy make())
     eat(own a)
 }
+
++++ text stdout
+2
+2
+2
+2
+3
+4
+3
+3
+4

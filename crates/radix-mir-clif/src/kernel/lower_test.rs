@@ -1,197 +1,338 @@
-//! Native lane arg-extremum regressions against the runner's left-to-right fold.
+//! End-to-end lane-kernel coverage for decimal scale handling.
 
-use super::*;
-use crate::kernel::compile_lane_kernel;
+use crate::kernel::{BindingFact, CellCodec, LaneKernelRequest, ParamSeed, abi};
+use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBlock, MirConstant, MirFilumCoordinate, MirFilumForm, MirFilumReduceOp, MirFunction,
-    MirFunctionId, MirInterner, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace,
-    MirProgram, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId,
-    MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind, ValidatedMir,
+    MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
+    MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection,
+    MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
-use radix_types::{IndexExpr, NumericWidth};
+use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
-fn span() -> radix_lexer::Span {
-    radix_lexer::Span::default()
+fn span() -> Span {
+    Span::default()
 }
 
-fn local(id: u32) -> MirPlace {
-    MirPlace::local(MirLocalId(id))
+#[derive(Clone, Copy)]
+enum ProbeElement {
+    I64,
+    U64,
+    WordU64,
+    D64,
+    Bool,
 }
 
-fn param(local: u32, ty: MirType, mode: MirParamMode) -> MirParam {
-    MirParam {
-        local: MirLocalId(local),
+fn probe_element_type(types: &mut TypeTable, element: ProbeElement) -> MirType {
+    let id = match element {
+        ProbeElement::I64 => types.sized_numeric(Primitive::Numerus, NumericWidth::I64),
+        ProbeElement::U64 => types.sized_numeric(Primitive::Numerus, NumericWidth::U64),
+        ProbeElement::WordU64 => types.intern(Type::ModularWord(NumericWidth::U64)),
+        ProbeElement::D64 => types.sized_numeric(Primitive::Numerus, NumericWidth::D64),
+        ProbeElement::Bool => types.primitive(Primitive::Bivalens),
+    };
+    MirType::semantic(id)
+}
+
+fn probe_codec(element: ProbeElement) -> CellCodec {
+    match element {
+        ProbeElement::I64 | ProbeElement::D64 => CellCodec::I64,
+        ProbeElement::U64 | ProbeElement::WordU64 => CellCodec::U64,
+        ProbeElement::Bool => CellCodec::Bool,
+    }
+}
+
+/// Compile a lane-wise typed operation. A missing right tensor means `rhs` is a literal;
+/// `op == None` copies the projected left cell (the d64 tensor-boundary probe).
+fn compile_probe_kernel(
+    left_element: ProbeElement,
+    right_element: Option<ProbeElement>,
+    output_element: ProbeElement,
+    value_element: ProbeElement,
+    op: Option<MirBinOp>,
+    rhs_constant: Option<MirConstant>,
+) -> crate::kernel::LaneKernelJit {
+    let mut types = TypeTable::new();
+    let left_scalar = probe_element_type(&mut types, left_element);
+    let right_scalar = right_element.map(|element| probe_element_type(&mut types, element));
+    let output_scalar = probe_element_type(&mut types, output_element);
+    let value_scalar = probe_element_type(&mut types, value_element);
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let left_tensor = MirType::semantic(types.tensor_with_shape(left_scalar.semantic_id(), shape));
+    let right_tensor =
+        right_scalar.map(|ty| MirType::semantic(types.tensor_with_shape(ty.semantic_id(), shape)));
+    let output_tensor =
+        MirType::semantic(types.tensor_with_shape(output_scalar.semantic_id(), shape));
+    let lane_type = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit_type = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let output_local = if right_tensor.is_some() { 2 } else { 1 };
+    let lane_local = output_local + 1;
+    let param = |id, ty, mode| MirParam {
+        local: MirLocalId(id),
         name: None,
         ty,
         mode,
         span: span(),
-    }
-}
-
-fn slot(id: u32, ty: MirType, mutable: bool) -> MirLocal {
-    MirLocal {
+    };
+    let local = |id, ty, mutable| MirLocal {
         id: MirLocalId(id),
         name: None,
         ty,
         mutable,
         span: span(),
-    }
-}
-
-fn block(statements: Vec<MirStatement>, result: Option<MirOperand>) -> MirBlock {
-    MirBlock {
-        id: radix_mir::MirBlockId(0),
-        statements,
-        terminator: MirTerminator {
-            kind: MirTerminatorKind::Return(result),
-            span: span(),
-        },
-        span: span(),
-    }
-}
-
-fn tensor_type(types: &mut TypeTable, element: radix_types::TypeId, extent: u64) -> MirType {
-    let extent = types.intern_index(IndexExpr::Literal(extent));
-    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
-    MirType::semantic(types.tensor_with_shape(element, shape))
-}
-
-/// A validated rank-one kernel matching `reduce via argmax/argmin ... coalesce 0`.
-fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
-    let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let int_ty = types.primitive(Primitive::Numerus);
-    let void_ty = types.primitive(Primitive::Vacuum);
-    let source_ty = tensor_type(&mut types, f32_ty, 8);
-    let output_ty = tensor_type(&mut types, i32_ty, 1);
-    let (float, int, index_ty, void) = (
-        MirType::semantic(f32_ty),
-        MirType::semantic(int_ty),
-        MirType::semantic(i32_ty),
-        MirType::semantic(void_ty),
-    );
-    let term_id = MirFunctionId(1);
-    let reduction = MirFilumReduceOp {
-        op,
-        form: MirFilumForm::Grid,
-        filum_binder: None,
-        term_binder: MirLocalId(1),
-        term_binder_name: None,
-        coordinates: vec![MirFilumCoordinate {
-            local: MirLocalId(0),
-            name: None,
-        }],
-        lane_width: 256,
-        term_body: Vec::new(),
-        term_captures: Some(0),
-        term_result: MirLocalId(1),
-        term_ty: float,
-        group: None,
     };
-    let tensor_extent = MirStatement {
-        kind: MirStatementKind::Assign {
-            place: MirPlace::temp(MirTempId(0)),
-            value: MirValue {
-                id: MirValueId(0),
-                kind: MirValueKind::TensorExtent {
-                    tensor: MirOperand::Place(local(0)),
-                    axis: 0,
-                },
-                ty: int,
-                span: span(),
-            },
+    let lane = MirOperand::Place(MirPlace::local(MirLocalId(lane_local)));
+    let indexed = |id| {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(id)),
+            projections: vec![MirProjection::Index(lane.clone())],
+        })
+    };
+    let left = indexed(0);
+    let right = if let Some(constant) = rhs_constant {
+        MirOperand::Constant(constant)
+    } else {
+        indexed(1)
+    };
+    let kind = match op {
+        Some(op) => MirValueKind::Binary {
+            op,
+            lhs: left,
+            rhs: right,
         },
+        None => MirValueKind::Operand(left),
+    };
+    let value = MirValue {
+        id: MirValueId(0),
+        kind,
+        ty: value_scalar,
         span: span(),
     };
-    let reduce = MirStatement {
-        kind: MirStatementKind::RuntimeCall {
-            destination: Some(MirPlace::temp(MirTempId(1))),
-            call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(reduction),
-                args: vec![
-                    MirOperand::Place(local(0)),
-                    MirOperand::Temp(MirTempId(0)),
-                    MirOperand::Constant(MirConstant::Int(0)),
-                    MirOperand::Constant(MirConstant::Function(term_id)),
-                ],
-                return_ty: index_ty,
-            },
-        },
-        span: span(),
-    };
-    let output_store = MirStatement {
+    let statement = MirStatement {
         kind: MirStatementKind::Assign {
             place: MirPlace {
-                base: radix_mir::MirPlaceBase::Local(MirLocalId(1)),
-                projections: vec![MirProjection::Index(MirOperand::Constant(
-                    MirConstant::Int(0),
-                ))],
+                base: MirPlaceBase::Local(MirLocalId(output_local)),
+                projections: vec![MirProjection::Index(lane)],
             },
-            value: MirValue {
-                id: MirValueId(1),
-                kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
-                ty: index_ty,
-                span: span(),
-            },
+            value,
         },
         span: span(),
     };
-    let kernel = MirFunction {
+    let mut params = vec![param(0, left_tensor, MirParamMode::Ref)];
+    let mut locals = vec![local(0, left_tensor, false)];
+    if let Some(right_tensor) = right_tensor {
+        params.push(param(1, right_tensor, MirParamMode::Ref));
+        locals.push(local(1, right_tensor, false));
+    }
+    params.push(param(output_local, output_tensor, MirParamMode::MutRef));
+    params.push(param(lane_local, lane_type, MirParamMode::Owned));
+    locals.push(local(output_local, output_tensor, true));
+    locals.push(local(lane_local, lane_type, false));
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params,
+        locals,
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![statement],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: unit_type,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![function],
+        },
+        MirValidationContext::new(&types),
+    )
+    .expect("probe lane MIR validates");
+    let interner = Interner::new();
+    let mut params = vec![ParamSeed::Tensor {
+        local: MirLocalId(0),
+        binding: 0,
+    }];
+    let mut bindings = vec![BindingFact::Tensor {
+        codec: probe_codec(left_element),
+        extent_args: Vec::new(),
+    }];
+    if let Some(right_element) = right_element {
+        params.push(ParamSeed::Tensor {
+            local: MirLocalId(1),
+            binding: 1,
+        });
+        bindings.push(BindingFact::Tensor {
+            codec: probe_codec(right_element),
+            extent_args: Vec::new(),
+        });
+    }
+    params.push(ParamSeed::Tensor {
+        local: MirLocalId(output_local),
+        binding: bindings.len(),
+    });
+    bindings.push(BindingFact::Tensor {
+        codec: probe_codec(output_element),
+        extent_args: Vec::new(),
+    });
+    params.push(ParamSeed::Lane {
+        local: MirLocalId(lane_local),
+    });
+    crate::kernel::compile_lane_kernel(&LaneKernelRequest {
+        validated: &validated,
+        types: &types,
+        interner: &interner,
+        function: MirFunctionId(0),
+        params,
+        bindings,
+        recoverable: Vec::new(),
+    })
+    .expect("compile probe lane kernel")
+}
+
+fn invoke_probe(jit: &crate::kernel::LaneKernelJit, args: &mut [abi::PackedArgRepr]) -> [u32; 3] {
+    let mut status = [u32::MAX; 3];
+    // SAFETY: descriptors refer to four live cells each; writable scratch is exclusive during
+    // the call, and the descriptor lengths agree with the typed cell slices.
+    unsafe { (jit.entry())(0, 4, args.as_ptr(), args.len(), status.as_mut_ptr()) };
+    status
+}
+
+fn descriptor<T>(read: &[T], element: u32) -> abi::PackedArgRepr {
+    abi::PackedArgRepr {
+        read: read.as_ptr().cast(),
+        scratch: std::ptr::null_mut(),
+        len: std::mem::size_of_val(read),
+        element,
+    }
+}
+
+fn writable_descriptor<T>(values: &mut [T], element: u32) -> abi::PackedArgRepr {
+    let pointer = values.as_mut_ptr();
+    abi::PackedArgRepr {
+        read: pointer.cast(),
+        scratch: pointer.cast(),
+        len: std::mem::size_of_val(values),
+        element,
+    }
+}
+
+fn lane_decimal_kernel(op: MirBinOp, direct_store: bool) -> (TypeTable, Interner, MirProgram) {
+    let mut types = TypeTable::new();
+    let d64_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let d64 = MirType::semantic(d64_id);
+    let extent = types.intern_index(IndexExpr::Literal(8));
+    let index = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.tensor_with_shape(d64_id, index));
+    let lane = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let param = |id, ty, mode| MirParam {
+        local: MirLocalId(id),
+        name: None,
+        ty,
+        mode,
+        span: span(),
+    };
+    let local = |id, ty, mutable| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable,
+        span: span(),
+    };
+    let lane_operand = MirOperand::Place(MirPlace::local(MirLocalId(3)));
+    let indexed = |id| {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(id)),
+            projections: vec![MirProjection::Index(lane_operand.clone())],
+        })
+    };
+    let value = MirValue {
+        id: MirValueId(0),
+        kind: MirValueKind::Binary {
+            op,
+            lhs: indexed(0),
+            rhs: indexed(1),
+        },
+        ty: d64,
+        span: span(),
+    };
+    let target = if direct_store {
+        MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(2)),
+            projections: vec![MirProjection::Index(lane_operand.clone())],
+        }
+    } else {
+        MirPlace::local(MirLocalId(4))
+    };
+    let statement = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: target,
+            value,
+        },
+        span: span(),
+    };
+    let function = MirFunction {
         id: MirFunctionId(0),
         source: None,
         name: None,
         params: vec![
-            param(0, source_ty, MirParamMode::Ref),
-            param(1, output_ty, MirParamMode::MutRef),
+            param(0, tensor, MirParamMode::Ref),
+            param(1, tensor, MirParamMode::Ref),
+            param(2, tensor, MirParamMode::MutRef),
+            param(3, lane, MirParamMode::Owned),
         ],
-        locals: vec![slot(0, source_ty, false), slot(1, output_ty, true)],
-        temps: vec![
-            MirTemp {
-                id: MirTempId(0),
-                ty: int,
-                span: span(),
-            },
-            MirTemp {
-                id: MirTempId(1),
-                ty: index_ty,
-                span: span(),
-            },
+        locals: vec![
+            local(0, tensor, false),
+            local(1, tensor, false),
+            local(2, tensor, true),
+            local(3, lane, false),
+            local(4, d64, false),
         ],
-        blocks: vec![block(vec![tensor_extent, reduce, output_store], None)],
-        return_ty: void,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-        shader_stage: None,
-        span: span(),
-    };
-    let term = MirFunction {
-        id: term_id,
-        source: None,
-        name: None,
-        params: vec![
-            param(0, int, MirParamMode::Owned),
-            param(1, float, MirParamMode::Owned),
-        ],
-        locals: vec![slot(0, int, false), slot(1, float, false)],
         temps: Vec::new(),
-        blocks: vec![block(Vec::new(), Some(MirOperand::Place(local(1))))],
-        return_ty: float,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![statement],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: vacuum,
         error_ty: None,
         is_async: false,
         is_generator: false,
         shader_stage: None,
         span: span(),
     };
-    let interner = Interner::new();
-    let program = MirProgram {
-        functions: vec![kernel, term],
-    };
-    let mut context = radix_mir::MirValidationContext::new(&types);
-    context.interner = MirInterner::Borrowed(&interner);
-    let validated = ValidatedMir::new(program, context)
-        .unwrap_or_else(|errors| panic!("arg-extremum MIR fixture rejected: {errors:?}"));
+    (
+        types,
+        Interner::new(),
+        MirProgram {
+            functions: vec![function],
+        },
+    )
+}
+
+fn compile_decimal_kernel(
+    op: MirBinOp,
+    direct_store: bool,
+) -> Result<crate::kernel::LaneKernelJit, String> {
+    let (types, interner, program) = lane_decimal_kernel(op, direct_store);
+    let validated = ValidatedMir::new(program, MirValidationContext::new(&types))
+        .expect("decimal lane MIR validates");
     let request = LaneKernelRequest {
         validated: &validated,
         types: &types,
@@ -206,124 +347,443 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
                 local: MirLocalId(1),
                 binding: 1,
             },
+            ParamSeed::Tensor {
+                local: MirLocalId(2),
+                binding: 2,
+            },
+            ParamSeed::Lane {
+                local: MirLocalId(3),
+            },
         ],
         bindings: vec![
             BindingFact::Tensor {
-                codec: CellCodec::F32,
-                extent_args: vec![2],
+                codec: CellCodec::I64,
+                extent_args: Vec::new(),
             },
             BindingFact::Tensor {
-                codec: CellCodec::I32,
-                extent_args: vec![3],
+                codec: CellCodec::I64,
+                extent_args: Vec::new(),
             },
-            BindingFact::Scalar {
-                codec: CellCodec::U32,
-            },
-            BindingFact::Scalar {
-                codec: CellCodec::U32,
+            BindingFact::Tensor {
+                codec: CellCodec::I64,
+                extent_args: Vec::new(),
             },
         ],
         recoverable: Vec::new(),
     };
-    let jit = compile_lane_kernel(&request)
-        .unwrap_or_else(|reason| panic!("arg-extremum lane lowering declined: {reason}"));
-    jit
+    crate::kernel::compile_lane_kernel(&request)
 }
 
-fn run_arg_extremum(jit: &LaneKernelJit, values: &[f32]) -> i32 {
-    let mut output = 0_i32;
-    let source_extent = u32::try_from(values.len()).expect("fixture extent fits u32");
-    let output_extent = 1_u32;
+fn execute_decimal_kernel(op: MirBinOp, lhs: &[i64], rhs: &[i64]) -> (Vec<i64>, [u32; 3]) {
+    assert_eq!(lhs.len(), rhs.len());
+    let jit = compile_decimal_kernel(op, true).expect("compile decimal lane kernel");
+    let mut output = vec![0_i64; lhs.len()];
     let args = [
-        PackedArgRepr {
-            read: values.as_ptr().cast(),
+        abi::PackedArgRepr {
+            read: lhs.as_ptr().cast(),
             scratch: std::ptr::null_mut(),
-            len: std::mem::size_of_val(values),
+            len: std::mem::size_of_val(lhs),
             element: 0,
         },
-        PackedArgRepr {
-            read: (&output as *const i32).cast(),
-            scratch: (&mut output as *mut i32).cast(),
-            len: std::mem::size_of_val(&output),
-            element: CellCodec::I32.width(),
-        },
-        PackedArgRepr {
-            read: (&source_extent as *const u32).cast(),
+        abi::PackedArgRepr {
+            read: rhs.as_ptr().cast(),
             scratch: std::ptr::null_mut(),
-            len: std::mem::size_of::<u32>(),
+            len: std::mem::size_of_val(rhs),
             element: 0,
         },
-        PackedArgRepr {
-            read: (&output_extent as *const u32).cast(),
-            scratch: std::ptr::null_mut(),
-            len: std::mem::size_of::<u32>(),
-            element: 0,
+        abi::PackedArgRepr {
+            read: output.as_ptr().cast(),
+            scratch: output.as_mut_ptr().cast(),
+            len: std::mem::size_of_val(output.as_slice()),
+            element: 8,
         },
     ];
     let mut status = [u32::MAX; 3];
-    // SAFETY: descriptors point to live buffers with the declared lengths/codecs,
-    // and the output scratch and status record remain writable for the call.
-    unsafe { (jit.entry())(0, 1, args.as_ptr(), args.len(), status.as_mut_ptr()) };
-    assert_eq!(status[abi::STATUS_KIND], abi::STATUS_OK);
+    // SAFETY: the three descriptors point to live, correctly sized i64 slices;
+    // the writable output scratch remains exclusively borrowed for this call.
+    unsafe {
+        (jit.entry())(
+            0,
+            lhs.len() as u32,
+            args.as_ptr(),
+            args.len(),
+            status.as_mut_ptr(),
+        )
+    };
+    (output, status)
+}
+
+fn run_decimal_kernel(op: MirBinOp, lhs: &[i64], rhs: &[i64]) -> Vec<i64> {
+    let (output, status) = execute_decimal_kernel(op, lhs, rhs);
+    assert_eq!(status, [abi::STATUS_OK, abi::LANE_NONE, 0]);
     output
 }
 
-/// Reference fold used by `--device reference`: first tie wins; a number
-/// replaces a NaN score, while a NaN candidate never replaces a number.
-fn reference_index(values: &[f32], maximum: bool) -> i32 {
-    let mut winner = 0;
-    let mut score = values[0];
-    for (index, &candidate) in values.iter().enumerate().skip(1) {
-        let better = !candidate.is_nan()
-            && (score.is_nan()
-                || if maximum {
-                    candidate > score
-                } else {
-                    candidate < score
-                });
-        if better {
-            winner = index;
-            score = candidate;
-        }
-    }
-    i32::try_from(winner).expect("fixture index fits i32")
-}
-
-// Before this lowering, --device cpu --strict-engine reported ENGINE002:
-// refusing to run kernel `amax` on the interpreted lane engine (strict engine mode):
-// kernel reduce operator ArgMax (the argmin counterpart ended in `ArgMin`).
-#[test]
-fn argmax_native_lane_matches_reference_for_ties_nan_negative_and_singleton() {
-    let jit = arg_extremum_jit(radix_mir::MirReduceOp::ArgMax);
-    for values in [
-        &[3.0, 1.0, 3.0, -5.0][..],
-        &[f32::NAN, 2.0, f32::NAN, 2.0][..],
-        &[f32::NAN, f32::NAN, f32::NAN][..],
-        &[-9.0, -2.0, -4.0, -2.0][..],
-        &[-3.5][..],
-    ] {
-        assert_eq!(
-            run_arg_extremum(&jit, values),
-            reference_index(values, true),
-            "argmax on {values:?}"
-        );
+fn rhe(numerator: i128, denominator: i128) -> i128 {
+    let quotient = numerator / denominator;
+    let remainder = numerator % denominator;
+    let twice = remainder.abs() * 2;
+    let divisor = denominator.abs();
+    if twice > divisor || (twice == divisor && quotient % 2 != 0) {
+        quotient
+            + if (numerator < 0) == (denominator < 0) {
+                1
+            } else {
+                -1
+            }
+    } else {
+        quotient
     }
 }
 
 #[test]
-fn argmin_native_lane_matches_reference_for_ties_nan_negative_and_singleton() {
-    let jit = arg_extremum_jit(radix_mir::MirReduceOp::ArgMin);
-    for values in [
-        &[3.0, -5.0, 1.0, -5.0][..],
-        &[f32::NAN, -2.0, f32::NAN, -2.0][..],
-        &[f32::NAN, f32::NAN, f32::NAN][..],
-        &[-9.0, -2.0, -4.0, -2.0][..],
-        &[-3.5][..],
-    ] {
+fn d64_lane_intermediates_decline_with_a_named_reason() {
+    let error = match compile_decimal_kernel(MirBinOp::Mul, false) {
+        Ok(_) => panic!("a scale-carrying intermediate must not be rounded early"),
+        Err(error) => error,
+    };
+    assert_eq!(error, "d64 intermediate scale retention");
+}
+
+#[test]
+fn d64_lane_products_rescale_fractional_and_negative_carriers() {
+    // Scale-eight carriers: 1.5 × 2, 0.42 × 0.1, half-even ties after the
+    // scale-16 product, and both signs.
+    let lhs = [
+        150_000_000,
+        42_000_000,
+        100_000_001,
+        100_000_003,
+        -100_000_003,
+        -150_000_000,
+        i64::MAX,
+        i64::MIN,
+    ];
+    let rhs = [
+        200_000_000,
+        10_000_000,
+        50_000_000,
+        50_000_000,
+        50_000_000,
+        -200_000_000,
+        100_000_000,
+        100_000_000,
+    ];
+    let got = run_decimal_kernel(MirBinOp::Mul, &lhs, &rhs);
+    for index in 0..lhs.len() {
         assert_eq!(
-            run_arg_extremum(&jit, values),
-            reference_index(values, false),
-            "argmin on {values:?}"
+            got[index],
+            rhe(i128::from(lhs[index]) * i128::from(rhs[index]), 100_000_000) as i64,
+            "product lane {index}"
         );
     }
+    assert_eq!(got[0], 300_000_000);
+    assert_eq!(got[2], 50_000_000);
+    assert_eq!(got[3], 50_000_002);
+    assert_eq!(got[4], -50_000_002);
+    assert_eq!(got[6], i64::MAX);
+    assert_eq!(got[7], i64::MIN);
 }
+
+#[test]
+fn d64_lane_product_overflow_reports_the_arithmetic_fault() {
+    let lhs = [i64::MAX; 8];
+    let rhs = [i64::MAX; 8];
+    let (_, status) = execute_decimal_kernel(MirBinOp::Mul, &lhs, &rhs);
+    assert_eq!(status, [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]);
+}
+
+#[test]
+fn d64_lane_division_zero_and_overflow_report_arithmetic_faults() {
+    let lhs = [i64::MIN; 8];
+    let denominator = [1_i64; 8];
+    let (_, overflow) = execute_decimal_kernel(MirBinOp::Div, &lhs, &denominator);
+    assert_eq!(overflow, [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]);
+
+    let numerator = [1_i64; 8];
+    let zero = [0_i64; 8];
+    let (_, division_by_zero) = execute_decimal_kernel(MirBinOp::Div, &numerator, &zero);
+    assert_eq!(
+        division_by_zero,
+        [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
+    );
+}
+
+#[test]
+fn d64_lane_quotients_prescale_and_round_half_even() {
+    let lhs = [100_000_000, -100_000_000, 3, -3, 5, -5, i64::MAX, i64::MIN];
+    let rhs = [
+        300_000_000,
+        300_000_000,
+        200_000_000,
+        200_000_000,
+        200_000_000,
+        200_000_000,
+        i64::MAX,
+        100_000_000,
+    ];
+    let got = run_decimal_kernel(MirBinOp::Div, &lhs, &rhs);
+    for index in 0..lhs.len() {
+        assert_eq!(
+            got[index],
+            rhe(i128::from(lhs[index]) * 100_000_000, i128::from(rhs[index])) as i64,
+            "quotient lane {index}"
+        );
+    }
+    assert_eq!(got[0], 33_333_333);
+    assert_eq!(&got[2..6], &[2, -2, 2, -2]);
+    assert_eq!(got[6], 100_000_000);
+    assert_eq!(got[7], i64::MIN);
+}
+
+#[test]
+fn kernel_u64_constant_lowers_as_its_full_bit_pattern() {
+    let jit = compile_probe_kernel(
+        ProbeElement::WordU64,
+        None,
+        ProbeElement::WordU64,
+        ProbeElement::WordU64,
+        Some(MirBinOp::BitXor),
+        Some(MirConstant::UInt(u64::MAX)),
+    );
+    let input = [0_u64, 1, 1_u64 << 63, u64::MAX];
+    let mut output = [0_u64; 4];
+    let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 8)];
+    assert_eq!(
+        invoke_probe(&jit, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [u64::MAX, u64::MAX - 1, (1_u64 << 63) - 1, 0]);
+}
+
+#[test]
+fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
+    let signed_shl = compile_probe_kernel(
+        ProbeElement::I64,
+        Some(ProbeElement::I64),
+        ProbeElement::I64,
+        ProbeElement::I64,
+        Some(MirBinOp::Shl),
+        None,
+    );
+    let left = [-1_i64, 2, 0, -1];
+    let counts = [1_i64, 3, 64, 63];
+    let mut output = [0_i64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&signed_shl, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [-2, 16, 0, i64::MIN]);
+
+    let left = [1_i64, 0, 0, 0];
+    let counts = [63_i64, 0, 0, 0];
+    let mut output = [0_i64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&signed_shl, &mut args),
+        [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
+    );
+
+    let signed_shr = compile_probe_kernel(
+        ProbeElement::I64,
+        Some(ProbeElement::I64),
+        ProbeElement::I64,
+        ProbeElement::I64,
+        Some(MirBinOp::Shr),
+        None,
+    );
+    let left = [-5_i64, -1, i64::MIN, 9];
+    let counts = [1_i64, 64, 63, 64];
+    let mut output = [0_i64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&signed_shr, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [-3, -1, -1, 0]);
+
+    let unsigned_shl = compile_probe_kernel(
+        ProbeElement::U64,
+        Some(ProbeElement::I64),
+        ProbeElement::U64,
+        ProbeElement::U64,
+        Some(MirBinOp::Shl),
+        None,
+    );
+    let left = [0_u64, 1, 1, 3];
+    let counts = [64_i64, 63, 1, 0];
+    let mut output = [0_u64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&unsigned_shl, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [0, 1_u64 << 63, 2, 3]);
+
+    let unsigned_shr = compile_probe_kernel(
+        ProbeElement::U64,
+        Some(ProbeElement::I64),
+        ProbeElement::U64,
+        ProbeElement::U64,
+        Some(MirBinOp::Shr),
+        None,
+    );
+    let left = [1_u64 << 63, u64::MAX, 17, 1];
+    let counts = [1_i64, 64, 4, 64];
+    let mut output = [0_u64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&unsigned_shr, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [1_u64 << 62, 0, 1, 0]);
+
+    // The word carrier is modular: bits shifted beyond bit 63 are discarded rather than
+    // producing the checked-integer overflow status.
+    let word_shl = compile_probe_kernel(
+        ProbeElement::WordU64,
+        Some(ProbeElement::I64),
+        ProbeElement::WordU64,
+        ProbeElement::WordU64,
+        Some(MirBinOp::Shl),
+        None,
+    );
+    let left = [u64::MAX, 1, 3, 9];
+    let counts = [1_i64, 63, 64, 0];
+    let mut output = [0_u64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&word_shl, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [u64::MAX - 1, 1_u64 << 63, 0, 9]);
+
+    // Negative counts are runner arithmetic faults, not masked machine shifts.
+    let left = [1_i64, 0, 0, 0];
+    let counts = [-1_i64, 0, 0, 0];
+    let mut output = [0_i64; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&counts, 0),
+        writable_descriptor(&mut output, 8),
+    ];
+    assert_eq!(
+        invoke_probe(&signed_shl, &mut args),
+        [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
+    );
+}
+
+#[test]
+fn kernel_mixed_signed_unsigned_compare_uses_mathematical_order() {
+    let unsigned_left = compile_probe_kernel(
+        ProbeElement::U64,
+        Some(ProbeElement::I64),
+        ProbeElement::Bool,
+        ProbeElement::Bool,
+        Some(MirBinOp::Gt),
+        None,
+    );
+    let left = [0_u64, u64::MAX, 1_u64 << 63, 0];
+    let right = [-1_i64, -1, i64::MIN, 0];
+    let mut output = [0_u32; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&right, 0),
+        writable_descriptor(&mut output, 4),
+    ];
+    assert_eq!(
+        invoke_probe(&unsigned_left, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [1, 1, 1, 0]);
+
+    let signed_left = compile_probe_kernel(
+        ProbeElement::I64,
+        Some(ProbeElement::U64),
+        ProbeElement::Bool,
+        ProbeElement::Bool,
+        Some(MirBinOp::Lt),
+        None,
+    );
+    let left = [-1_i64, 0, 5, i64::MAX];
+    let right = [0_u64, u64::MAX, 4, 1_u64 << 63];
+    let mut output = [0_u32; 4];
+    let mut args = [
+        descriptor(&left, 0),
+        descriptor(&right, 0),
+        writable_descriptor(&mut output, 4),
+    ];
+    assert_eq!(
+        invoke_probe(&signed_left, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [1, 1, 0, 1]);
+}
+
+#[test]
+fn kernel_unsigned_compare_uses_unsigned_order_for_high_bit_values() {
+    let jit = compile_probe_kernel(
+        ProbeElement::U64,
+        None,
+        ProbeElement::Bool,
+        ProbeElement::Bool,
+        Some(MirBinOp::Gt),
+        Some(MirConstant::UInt(1)),
+    );
+    let input = [1_u64 << 63, u64::MAX, 1, 0];
+    let mut output = [0_u32; 4];
+    let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 4)];
+    assert_eq!(
+        invoke_probe(&jit, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [1, 1, 0, 0]);
+}
+
+#[test]
+fn kernel_d64_tensor_cell_load_and_store_preserve_scale_eight_bits() {
+    let jit = compile_probe_kernel(
+        ProbeElement::D64,
+        None,
+        ProbeElement::D64,
+        ProbeElement::D64,
+        None,
+        None,
+    );
+    let input = [0_i64, 42_000_000, -123_456_789, i64::MAX];
+    let mut output = [0_i64; 4];
+    let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 8)];
+    assert_eq!(
+        invoke_probe(&jit, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, input);
+}
+
+#[path = "arg_extremum_test.rs"]
+mod arg_extremum_tests;

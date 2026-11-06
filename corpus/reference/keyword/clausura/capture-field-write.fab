@@ -10,11 +10,6 @@ aliases = ["capture field write", "closure mutates captured value"]
 related = ["clausura", "genus", "∴"]
 locale = "en"
 
-+++ text stdout
-1
-2
-2
-
 +++ faber
 # =============================================================================
 # clausura — writing a field of a captured value
@@ -60,3 +55,8 @@ main {
     print bump()
     print c.n
 }
+
++++ text stdout
+1
+2
+2

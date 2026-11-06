@@ -9,10 +9,6 @@ syntax = "if <condition> <block> catch <name> <block> else <block>"
 related = ["cape", "si", "secus", "iace", "fac"]
 locale = "en"
 
-+++ text stdout
-err: positive
-zero
-
 +++ faber
 # =============================================================================
 # cape — arm-attached catch on an if/else chain
@@ -56,3 +52,7 @@ main {
     print classify(1)
     print classify(0)
 }
+
++++ text stdout
+err: positive
+zero

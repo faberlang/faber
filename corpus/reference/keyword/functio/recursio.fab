@@ -10,17 +10,6 @@ aliases = ["function"]
 related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
 locale = "en"
 
-+++ text stdout
-1
-1
-120
-3628800
-0
-1
-55
-15
-55
-
 +++ faber
 # =============================================================================
 # functio — Declares a named function or method
@@ -89,3 +78,14 @@ main {
     print summatio(5)
     print summatio(10)
 }
+
++++ text stdout
+1
+1
+120
+3628800
+0
+1
+55
+15
+55

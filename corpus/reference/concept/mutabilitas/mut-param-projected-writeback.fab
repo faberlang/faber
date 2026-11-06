@@ -9,10 +9,6 @@ syntax = "setseven(mut b.count)"
 related = ["mut", "genus", "functio"]
 locale = "en"
 
-+++ text stdout
-7
-alpha
-
 +++ faber
 # =============================================================================
 # mutabilitas — projected field write-through via a mut parameter
@@ -52,3 +48,7 @@ main {
     print b.count
     print b.label
 }
+
++++ text stdout
+7
+alpha

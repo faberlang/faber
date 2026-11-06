@@ -9,9 +9,6 @@ syntax = "callee<type, ...>(args) — id<textus>(...), module.f<T>(...), tensor.
 related = ["functio", "tensor", "typi-parametri"]
 locale = "en"
 
-+++ text stdout
-creata
-
 +++ faber
 # =============================================================================
 # generic-call-type-args — Explicit type arguments at function and namespaced call sites
@@ -42,3 +39,6 @@ fn identitas<T>(T x) → T {
 main {
     print identitas<string>("creata")
 }
+
++++ text stdout
+creata

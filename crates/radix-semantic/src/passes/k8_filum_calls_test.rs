@@ -1,12 +1,16 @@
-//! K8 look-through of private kernel helper calls (gpu-reset rule 12.7).
+//! K8 look-through of same-module synchronous helper calls (gpu-reset rule 12.7).
 //!
-//! A call inside a `filum` body (or a reduction term) to a private `@ nucleum`
-//! helper is analysed as if inlined: the helper's tensor parameters take the
+//! A call inside a `filum` body (or a reduction term) to a private `@ nucleum` helper or an
+//! ordinary function is analysed as if inlined: the helper's tensor parameters take the
 //! argument storage, its coordinate parameters take the argument coordinates,
 //! and its reads and writes meet the rules of the enclosing body. Anything
 //! the analysis cannot see through keeps the named decline.
 
-use crate::test_support::{analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{
+    AnalyzedFixture, analyze_source_la, analyze_source_with_config_la, assert_accepts_la,
+    assert_rejects_with_issue_la,
+};
+use radix_target::Target;
 use std::fmt::Write;
 
 const ISSUE: &str = "filum_independence_unproven";
@@ -15,6 +19,38 @@ const GRID: &str = "tensor<f32, [4]>";
 fn accepted(source: &str) {
     let result = analyze_source_la(source);
     assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+fn inferred_helpers(source: &str) -> AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.infer_kernel_helpers = true;
+    analyze_source_with_config_la(source, config)
+}
+
+fn accepted_with_inferred_helpers(source: &str) {
+    let result = inferred_helpers(source);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+fn rejected_with_inferred_helpers(source: &str, reason: &str) {
+    let result = inferred_helpers(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some(ISSUE)),
+        "missing independence rejection: {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|diagnostic| {
+            diagnostic.issue() == Some(ISSUE)
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "reason" && arg.value == reason)
+        }),
+        "missing reason {reason}: {errors:?}"
+    );
 }
 
 fn rejected(source: &str, reason: &str) {
@@ -284,21 +320,18 @@ functio outer(varia tensor<f32, [4]> target, f32 v) → vacuum {{
 #[test]
 fn direct_recursion_is_declined_by_name() {
     let spin = r"
-@ nucleum
 functio spin(f32 x) → f32 { redde spin(x) }
 ";
-    rejected(&kernel(spin, "out[i] ← spin(value)"), "recursive_call");
+    rejected_with_inferred_helpers(&kernel(spin, "out[i] ← spin(value)"), "recursive_call");
 }
 
 #[test]
 fn mutual_recursion_is_declined_by_name() {
     let pingpong = r"
-@ nucleum
 functio ping(f32 x) → f32 { redde pong(x) }
-@ nucleum
 functio pong(f32 x) → f32 { redde ping(x) }
 ";
-    rejected(&kernel(pingpong, "out[i] ← ping(value)"), "recursive_call");
+    rejected_with_inferred_helpers(&kernel(pingpong, "out[i] ← ping(value)"), "recursive_call");
 }
 
 #[test]
@@ -320,13 +353,46 @@ fn chain_past_the_inline_depth_is_declined_by_name() {
 }
 
 #[test]
-fn host_function_call_stays_declined() {
-    let host = r"
+fn ordinary_function_call_is_inlined_when_its_body_is_pure() {
+    let helper = r"
 functio host(f32 x) → f32 { redde x }
 ";
-    rejected(
-        &kernel(host, "out[i] ← host(value)"),
+    accepted_with_inferred_helpers(&kernel(helper, "out[i] ← host(value)"));
+}
+
+#[test]
+fn two_level_ordinary_pure_helper_calls_are_accepted() {
+    let helpers = r"
+functio leaf(f32 x) → f32 { redde x * 1.25 }
+functio affine(f32 x) → f32 { redde leaf(x) + 0.1 }
+";
+    accepted_with_inferred_helpers(&kernel(helpers, "out[i] ← affine(value)"));
+}
+
+#[test]
+fn ordinary_helper_that_prints_is_declined() {
+    let helper = r"
+functio host_effect(f32 x) → f32 {
+    nota x
+    redde x
+}
+";
+    rejected_with_inferred_helpers(
+        &kernel(helper, "out[i] ← host_effect(value)"),
         "unproved_call_effect",
+    );
+}
+
+#[test]
+fn ordinary_helper_writing_a_tensor_parameter_outside_the_lane_is_declined() {
+    let helper = r"
+functio poke(varia tensor<f32, [4]> target, f32 value) → vacuum {
+    target[0] ← value
+}
+";
+    rejected_with_inferred_helpers(
+        &kernel(helper, "poke(varia out, value)"),
+        "write_not_own_coordinate",
     );
 }
 
@@ -343,13 +409,16 @@ functio shown(f32 x) → f32 { redde x }
 }
 
 #[test]
-fn helper_with_a_host_call_inside_is_declined_at_that_call() {
+fn helper_with_a_host_call_inside_is_declined_at_the_effect() {
     let leaky = r"
-functio host(f32 x) → f32 { redde x }
+functio host_effect(f32 x) → f32 {
+    nota x
+    redde x
+}
 @ nucleum
-functio leaky(f32 x) → f32 { redde host(x) }
+functio leaky(f32 x) → f32 { redde host_effect(x) }
 ";
-    rejected(
+    rejected_with_inferred_helpers(
         &kernel(leaky, "out[i] ← leaky(value)"),
         "unproved_call_effect",
     );
@@ -497,9 +566,10 @@ functio k(varia tensor<f32, [32]> xs) → f32 {
 fn reduction_term_helper_with_a_host_call_inside_is_rejected() {
     let result = analyze_source_la(
         r"
-functio host(f32 x) → f32 { redde x }
+functio host(f32 x) → vacuum { nota x }
 @ nucleum
-functio leaky(f32 x) → f32 { redde host(x) }
+functio leaky(f32 x) → f32 { host(x)
+    redde x }
 @ nucleum
 functio k(tensor<f32, [32]> xs) → f32 {
     redde reducta via summa ex xs apud [i] filum f sit s { redde leaky(s) }
@@ -563,8 +633,8 @@ functio total(de tensor<f32, [4]> t) → f32 { redde t[0] }
 }
 
 #[test]
-fn host_call_taking_the_written_parameter_poisons_it() {
-    rejected(&host_function("log_grid(out)"), "unknown_storage_identity");
+fn host_call_taking_the_written_parameter_is_proved_inert() {
+    accepted(&host_function("log_grid(out)"));
 }
 
 #[test]

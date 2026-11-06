@@ -9,10 +9,6 @@ syntax = "list<int, size 0 … 3> ∪ none"
 related = ["list<T, size lo … hi>", "format"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3]
-none
-
 +++ faber
 # =============================================================================
 # optional ranged list type formatting — the length range survives `∪ none`.
@@ -40,3 +36,7 @@ main {
     show(pair)
     show(null)
 }
+
++++ text stdout
+[1, 2, 3]
+none

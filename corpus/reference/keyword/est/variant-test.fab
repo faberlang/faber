@@ -9,10 +9,6 @@ syntax = "<expr> is <variant>"
 related = ["est", "discretio", "discerne"]
 locale = "en"
 
-+++ text stdout
-true
-false
-
 +++ faber
 # =============================================================================
 # est — `is` against a union variant name tests which variant the value is.
@@ -50,3 +46,7 @@ main {
     print est_numerum(variant Numerus { v = 7 } ∷ Forma)
     print est_numerum(variant Textus { v = "faber" } ∷ Forma)
 }
+
++++ text stdout
+true
+false

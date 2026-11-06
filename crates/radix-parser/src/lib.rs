@@ -186,6 +186,9 @@ pub struct Parser {
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
     conversio_postfix_enabled: bool,
+    /// Expression-context depth at which loop-head `and` is a source separator.
+    /// Parenthesized expressions enter a deeper context and keep logical `and`.
+    itera_source_and_barred_at: Option<u32>,
     /// Expression-context depth at which a sort expression may not claim a
     /// `sit`/`varia` key binder followed by a body.
     ///
@@ -458,6 +461,7 @@ impl Parser {
             folded_operators: 0,
             expression_contexts: 0,
             conversio_postfix_enabled: true,
+            itera_source_and_barred_at: None,
             sort_body_barred_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,
@@ -1211,7 +1215,10 @@ impl Parser {
     pub(crate) fn parse_leading_trivia(&mut self) -> Vec<Trivia> {
         let mut trivia = Vec::new();
 
-        while self.peek_raw().kind.is_trivia() {
+        while matches!(
+            self.peek_raw().kind,
+            TokenKind::LineComment(_) | TokenKind::Newline
+        ) {
             match self.advance_raw().kind {
                 TokenKind::LineComment(text) => {
                     let span = self.previous_span();
@@ -1226,6 +1233,19 @@ impl Parser {
         }
 
         trivia
+    }
+
+    /// Consume an inline comment only at a caller-verified legal boundary.
+    ///
+    /// Inline tokens remain trivia for ordinary grammar lookahead, but they
+    /// are deliberately excluded from leading-trivia collection. If no
+    /// boundary helper consumes one, `claim` reports it as LEX007.
+    pub(crate) fn parse_inline_comment(&mut self) -> Option<CommentLine> {
+        let TokenKind::InlineLineComment(text) = self.peek_raw().kind else {
+            return None;
+        };
+        let span = self.advance_raw().span;
+        Some(CommentLine { text, span })
     }
 
     /// Collect trivia immediately before a structural end boundary.
@@ -1970,6 +1990,10 @@ mod fac_omnia_test;
 #[cfg(test)]
 #[path = "line_start_comment_test.rs"]
 mod line_start_comment_test;
+
+#[cfg(test)]
+#[path = "inline_comment_test.rs"]
+mod inline_comment_test;
 
 #[cfg(test)]
 #[path = "enum_union_trivia_test.rs"]

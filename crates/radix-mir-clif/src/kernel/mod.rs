@@ -29,6 +29,10 @@ use radix_types::TypeTable;
 
 pub use abi::ChunkEntry;
 
+#[cfg(test)]
+#[path = "lower_test.rs"]
+mod lower_tests;
+
 /// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
 /// the CPU device's `ElementKind` scalar members. Vector-lane elements are not
 /// admitted yet and decline at the adapter.

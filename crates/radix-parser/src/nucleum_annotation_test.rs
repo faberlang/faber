@@ -1,6 +1,6 @@
-//! Parser tests for structured `@ nucleum` / `@ nucleum fragment`.
+//! Parser tests for structured `@ kernel` / `@ kernel fragment`.
 //!
-//! `@ nucleum fragment` is typed modifier data on the nucleum annotation, not
+//! `@ kernel fragment` is typed modifier data on the kernel annotation, not
 //! an untyped name/argument. Standalone `@ fragment` stays the graphics
 //! annotation.
 

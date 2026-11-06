@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Enumerations and tagged unions: ordo conversions, structural equality,
 # variant patterns binding payload fields, display of every variant shape.
@@ -17,28 +18,48 @@ enum Status {
 }
 
 union Shape {
-    Circle { int radius },
-    Rect { int w
-           int h },
-    Label { string text },
+    Circle {
+        int radius
+    },
+    Rect {
+        int w
+        int h
+    },
+    Label {
+        string text
+    },
     Nothing
 }
 
 fn name(Color c) → string {
     switch c {
-        case Color.red { return "r" }
-        case Color.green { return "g" }
-        case Color.blue { return "b" }
+        case Color.red {
+            return "r"
+        }
+        case Color.green {
+            return "g"
+        }
+        case Color.blue {
+            return "b"
+        }
     }
     return "?"
 }
 
 fn area(Shape s) → int {
     match s {
-        case Circle let radius { return radius * radius * 3 }
-        case Rect let w, h { return w * h }
-        case Label let text { return text.length() }
-        case Nothing { return 0 }
+        case Circle let radius {
+            return radius * radius * 3
+        }
+        case Rect let w, h {
+            return w * h
+        }
+        case Label let text {
+            return text.length()
+        }
+        case Nothing {
+            return 0
+        }
     }
 }
 

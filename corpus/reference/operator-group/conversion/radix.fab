@@ -9,11 +9,6 @@ syntax = "<textus> ↦ W via Hex|Bin|Oct"
 related = ["↦", "numerus", "textus"]
 locale = "en"
 
-+++ text stdout
-255
-10
-493
-
 +++ faber
 # =============================================================================
 # ↦ — Radix-parameterized integer parsing from textus.
@@ -52,3 +47,8 @@ main {
     print bin
     print oct
 }
+
++++ text stdout
+255
+10
+493

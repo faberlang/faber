@@ -10,6 +10,10 @@ related = ["intervallum", "range"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:intervallum_arity"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # The range type accepts one bound type and at most one step type. Writing a

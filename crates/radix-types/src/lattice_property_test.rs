@@ -5,7 +5,7 @@
 //! **Reflexivity** – every type `A` satisfies `is_assignable(A, A)`.
 //!
 //! **Transitivity** – over proper subtype edges, excluding coercions and the
-//! exact Octeti/`lista<numerus<u8>>` compatibility bridge.
+//! exact bytes/`lista<numerus<u8>>` compatibility bridge.
 
 use crate::index::IndexExpr;
 use crate::instans_precision::InstansPrecision;
@@ -104,7 +104,7 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
     ids.push(t.reference(SemanticMutability::Immutable, numerus));
     ids.push(t.reference(SemanticMutability::Mutable, numerus));
 
-    // ── Octeti <-> Array<u8> bridge ──────────────────────────────────────
+    // ── bytes <-> Array<u8> bridge ──────────────────────────────────────
     let u8_id = t.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     ids.push(u8_id);
     let lista_u8 = t.array(u8_id);
@@ -442,7 +442,7 @@ fn numeric_widening_chain_is_transitive() {
         }
     }
 
-    // Same for fractus (F32, F64)
+    // Same for float (F32, F64)
     let f32 = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let f64 = table.sized_numeric(Primitive::Fractus, NumericWidth::F64);
     assert!(table.is_assignable(f32, f64));

@@ -11,9 +11,6 @@ aliases = ["rest"]
 related = ["functio", "operandus", "ex"]
 locale = "en"
 
-+++ text stdout
-10
-
 +++ faber
 # =============================================================================
 # ceteri — Collects remaining parameters, operands, or extracted fields.
@@ -53,3 +50,6 @@ main {
     # ceteri receives the whole lista
     print summa([1, 2, 3, 4])
 }
+
++++ text stdout
+10

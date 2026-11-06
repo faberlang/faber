@@ -1,18 +1,6 @@
-+++ text stdout
-nozzle-smoke,case,p89,level,coarse,cells,64,steps,4
-nozzle-smoke,run,termination,segment_limit,classification,not_converged,complete,false,accepted_steps,4,retries,0
-nozzle-smoke,time,reached-over-t0-x1e5,14052,final-dt-over-t0-x1e3,34
-nozzle-smoke,residual,initial-x1e3,624,final-x1e3,572,ratio-x1e3,916,status,finite
-nozzle-smoke,terminal,residual-x1e3,572,exit-mass-flow-x1e8,17909,thrust-x1e3,33
-nozzle-smoke,stock,start-mass-x1e7,1005,end-mass-x1e7,1006,end-momentum-x1e10,251738,start-energy-x1e2,380,end-energy-x1e2,381
-nozzle-smoke,profile,start,cell,0,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,0,ux-x1,6,pressure-x1,6598,temperature-x1,54
-nozzle-smoke,profile,start,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,start,cell,32,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,32,ux-x1,-1,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,start,cell,63,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,63,ux-x1,0,pressure-x1,6170,temperature-x1,52
++++ toml
+[case]
+category = "simulation"
 
 +++ faber
 # Route smoke for the rocket-nozzle-flow simulation member, in the a2-flood
@@ -63,8 +51,8 @@ fn run_smoke() → void ⇥ string {
     let int cells ← selected_cells(input_case)
     let q1d_geometry.Geometry source_geometry ← q1d_geometry.build_geometry(input_case, cells)
     let q1d_case.NormalizedCase normalized ← q1d_case.normalize_case(input_case, source_geometry)
-    const size N ← normalized.geometry.cells
-    const size F ← N + 1
+    let size N ← normalized.geometry.cells
+    let size F ← N + 1
 
     mut tensor<f32, [N]> density ← tf32[N] {}
     mut tensor<f32, [N]> momentum_x ← tf32[N] {}
@@ -264,3 +252,19 @@ fn emit_profile_row(
     )
     return
 }
+
++++ text stdout
+nozzle-smoke,case,p89,level,coarse,cells,64,steps,4
+nozzle-smoke,run,termination,segment_limit,classification,not_converged,complete,false,accepted_steps,4,retries,0
+nozzle-smoke,time,reached-over-t0-x1e5,14052,final-dt-over-t0-x1e3,34
+nozzle-smoke,residual,initial-x1e3,624,final-x1e3,572,ratio-x1e3,916,status,finite
+nozzle-smoke,terminal,residual-x1e3,572,exit-mass-flow-x1e8,17909,thrust-x1e3,33
+nozzle-smoke,stock,start-mass-x1e7,1005,end-mass-x1e7,1006,end-momentum-x1e10,251738,start-energy-x1e2,380,end-energy-x1e2,381
+nozzle-smoke,profile,start,cell,0,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,0,ux-x1,6,pressure-x1,6598,temperature-x1,54
+nozzle-smoke,profile,start,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,start,cell,32,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,32,ux-x1,-1,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,start,cell,63,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,63,ux-x1,0,pressure-x1,6170,temperature-x1,52

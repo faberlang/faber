@@ -9,18 +9,6 @@ syntax = "tensor.abs() | tensor.sqrt() | tensor.exp() | tensor.ln() | tensor.log
 related = ["tensor", "fractus", "lista"]
 locale = "la"
 
-+++ text stdout
-[2.0, 3.0, 4.0, 1.0]
-[1.0, 2.0, 3.0, 4.0]
-[1.0, 1.0]
-[0.0, 0.0]
-[2.0, 3.0]
-[0.0, 0.0]
-[1.0, 1.0]
-[1.0, NaN]
-[3, 0, 5]
-[3]
-
 +++ faber
 # =============================================================================
 # tensor — Built-in math functions lifted elementwise over a tensor.
@@ -82,3 +70,15 @@ incipit {
     nota whole.absolutum().planata()
     nota whole.absolutum().magnitudines()
 }
+
++++ text stdout
+[2.0, 3.0, 4.0, 1.0]
+[1.0, 2.0, 3.0, 4.0]
+[1.0, 1.0]
+[0.0, 0.0]
+[2.0, 3.0]
+[0.0, 0.0]
+[1.0, 1.0]
+[1.0, NaN]
+[3, 0, 5]
+[3]

@@ -10,6 +10,10 @@ related = ["bits", "↦"]
 locale = "la"
 no_expected = "rejects"
 diagnostic = "SEM011:bits_operand_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bits — A bits value does not mix with a number or another width.

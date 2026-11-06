@@ -10,6 +10,10 @@ related = ["lista", "tabula"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:indexing_requires_array_or_map"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Bracket indexing is refused for an integer because it is not a collection.
 # Lists and maps support indexing; integers do not.

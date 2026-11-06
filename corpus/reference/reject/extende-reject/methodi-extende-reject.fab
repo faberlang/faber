@@ -8,6 +8,10 @@ canonical = false
 summary = "extend grows its receiver in place, so a bounded list receiver is refused at check time."
 no_expected = "rejects"
 diagnostic = "SEM011:extend_requires_plain_list"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: a fixed-capacity list cannot

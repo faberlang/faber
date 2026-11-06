@@ -1,0 +1,270 @@
+//! Local and constant bindings, including shared locals and referenced top-level constants.
+
+use super::{
+    DefId, FunctionBuilder, FxHashSet, HirBlock, HirConst, HirExpressionKind, HirExpressionLoweringVisitor, HirLocal,
+    HirVisitor, LocalBinding, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirError,
+    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirProjection, MirShapeBinding, MirShapeCheck,
+    MirShapeExpr, MirStatement, MirStatementKind, MirType, Primitive, Span, TopLevelConstCollector, Type, TypeId,
+};
+
+impl FunctionBuilder<'_> {
+    /// Initialize referenced constants before branches/loops: a skipped first-use path must not
+    /// leave cached locals unassigned.
+    pub(super) fn materialize_referenced_top_level_consts(&mut self, body: &HirBlock) {
+        let mut collector = TopLevelConstCollector {
+            top_level_consts: &self.context.top_level_consts,
+            found: Vec::new(),
+            seen: FxHashSet::default(),
+        };
+        collector.visit_block(body);
+
+        for def_id in collector.found {
+            let Some(konst) = self.context.top_level_consts.get(&def_id).copied() else {
+                continue;
+            };
+            self.lower_top_level_const_binding(def_id, konst, body.span);
+        }
+    }
+
+    /// Allocate and initialize a typed HIR local at the current frontier.
+    ///
+    /// Runtime-provided locals already bound here are reused. Mutable locals without initializers
+    /// use type-shaped zero; immutable deferred bindings stay unassigned. Captured/rebound locals
+    /// may use shared cells. The caller owns resource-scope registration.
+    ///
+    /// # Errors
+    /// Returns `None` for missing facts, failure, or divergence. Diagnostics and partial
+    /// storage may remain; `None` alone is not an error count. `Some(())` means the definition is
+    /// bound, not that storage is initialized on all paths or that accumulated errors are clear.
+    ///
+    /// # Panics
+    /// Can panic if supplied type/index IDs or symbols are outside the builder's matching arenas.
+    pub fn lower_local(&mut self, local: &HirLocal, span: Span) -> Option<()> {
+        if local.runtime_provided && self.bindings.contains_key(&local.def_id) {
+            return Some(());
+        }
+
+        let Some(ty) = local.ty else {
+            self.errors
+                .push(MirError::missing_type(span, "local declaration"));
+            return None;
+        };
+
+        // Local slots store access-marker payloads so projections and method receivers see values,
+        // not wrappers.
+        let copy_bind = self.types.is_copy_view(ty);
+        // A `ref` local reads a place: its storage type is the payload too.
+        let mir_ty = if copy_bind || self.types.is_own_view(ty) || self.types.is_ref_view(ty) {
+            MirType::semantic(self.types.peel_access_marker(ty).1)
+        } else {
+            MirType::semantic(ty)
+        };
+        let id = self.next_local_id();
+        self.locals
+            .push(MirLocalDecl { id, name: Some(local.name), ty: mir_ty, mutable: local.mutable, span });
+
+        if local.mutable && self.shared_bindings.contains(&local.def_id) {
+            return self.lower_shared_local(local, id, ty, mir_ty, span);
+        }
+
+        if let Some(init) = &local.init {
+            if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &init.kind {
+                // The conversion target is this new binding, not a resolvable self-reference;
+                // convert into its slot.
+                self.lower_conversio_assign_to_destination(
+                    source,
+                    recovery.as_deref(),
+                    MirPlace::local(id),
+                    mir_ty,
+                    span,
+                    init,
+                )?;
+            } else if let Some(site) = &local.await_store {
+                self.lower_await_store(init, MirPlace::local(id), mir_ty, site.clone(), span)?;
+            } else if local.size_decl && !local.size_static {
+                // A runtime `let size` is a lift store: evaluate its source once, check the
+                // scalar witness for non-negativity, then store.
+                let value = self.lower_expr_value(init)?;
+                self.runtime_call_to_place(
+                    None,
+                    MirIntrinsic::TensorShapeCheck(MirShapeCheck {
+                        relations: Vec::new(),
+                        size_bindings: vec![MirShapeBinding {
+                            parameter: 0,
+                            witness: MirShapeExpr::ScalarArgument { argument: 0 },
+                        }],
+                    }),
+                    vec![value.clone()],
+                    MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+                    span,
+                );
+                self.assign(MirPlace::local(id), value, mir_ty, span);
+            } else if self.context.shape_stores.contains_key(&init.id)
+                && !matches!(init.kind, HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..))
+            {
+                let value = self.lower_expr_value(init)?;
+                self.emit_store_shape_check(init.id, value.clone(), span)?;
+                self.assign(MirPlace::local(id), value, mir_ty, span);
+            } else if copy_bind {
+                // `copy` bind: deep-duplicate the initializer; the source stays live and shares
+                // nothing with the binding.
+                let source = self.lower_expr_value(init)?;
+                self.runtime_call_to_place(
+                    Some(MirPlace::local(id)),
+                    MirIntrinsic::Duplicate,
+                    vec![source],
+                    mir_ty,
+                    span,
+                );
+            } else {
+                self.lower_expr_to_destination(init, MirPlace::local(id), mir_ty)?;
+            }
+        } else if local.runtime_provided && matches!(self.types.get(ty), Type::Record(_)) {
+            self.lower_cli_record_initializer(id, ty, mir_ty, span);
+        } else if local.runtime_provided {
+            // Runtime-provided vertex shader locals (position, out_position) are bound by the
+            // runtime, not by an initializer or zero-init.
+        } else if local.mutable {
+            let zero = self.type_zero_operand(ty, span)?;
+            self.assign(MirPlace::local(id), zero, mir_ty, span);
+        }
+        // `fixum`/`sit` deferred-init (`!mutable`, no init`) stays unassigned until `←`.
+        self.bindings
+            .insert(local.def_id, LocalBinding { local: id, ty: mir_ty });
+        Some(())
+    }
+
+    /// Stage the initializer/zero, then construct a fresh shared cell each time the declaration
+    /// runs. Body paths access the payload projection; nested closures capture the cell, preserving
+    /// rebinding.
+    pub(super) fn lower_shared_local(
+        &mut self,
+        local: &HirLocal,
+        id: MirLocalId,
+        ty: TypeId,
+        mir_ty: MirType,
+        span: Span,
+    ) -> Option<()> {
+        let staging = self.push_temp(mir_ty, span);
+        let staging_place = MirPlace::temp(staging);
+        if let Some(init) = &local.init {
+            if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &init.kind {
+                self.lower_conversio_assign_to_destination(
+                    source,
+                    recovery.as_deref(),
+                    staging_place.clone(),
+                    mir_ty,
+                    span,
+                    init,
+                )?;
+            } else if let Some(site) = &local.await_store {
+                self.lower_await_store(init, staging_place.clone(), mir_ty, site.clone(), span)?;
+            } else {
+                self.lower_expr_to_destination(init, staging_place.clone(), mir_ty)?;
+            }
+        } else {
+            let zero = self.type_zero_operand(ty, span)?;
+            self.assign(staging_place.clone(), zero, mir_ty, span);
+        }
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(id),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::SharedCell,
+                    ty: mir_ty,
+                    fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(MirOperand::Place(
+                        staging_place,
+                    ))]),
+                },
+            },
+            span,
+        });
+        let cell = MirPlace::local(id);
+        let mut content = cell.clone();
+        content.projections.push(MirProjection::SharedCell);
+        self.captured_bindings.insert(local.def_id, content);
+        self.captured_binding_metadata
+            .insert(local.def_id, (local.name, mir_ty));
+        self.shared_cells.insert(local.def_id, cell);
+        self.bindings
+            .insert(local.def_id, LocalBinding { local: id, ty: mir_ty });
+        Some(())
+    }
+
+    /// Materialize a typed constant into an immutable local at the current frontier.
+    ///
+    /// `item_def_id` is the source binding identity. Unlike the cached top-level path, this always
+    /// allocates, so callers must avoid duplicate materialization.
+    ///
+    /// # Errors
+    /// Returns `None` on missing type, initializer failure, or divergence, without publishing this
+    /// binding. Partial MIR and diagnostics may remain.
+    ///
+    /// # Panics
+    /// Can panic on out-of-bounds type/index IDs or symbols in the constant or its initializer.
+    pub fn lower_const_binding(&mut self, item_def_id: DefId, konst: &HirConst, span: Span) -> Option<()> {
+        let Some(ty) = konst.ty else {
+            self.errors
+                .push(MirError::missing_type(span, "top-level const declaration"));
+            return None;
+        };
+
+        let mir_ty = MirType::semantic(ty);
+        let id = self.next_local_id();
+        self.locals
+            .push(MirLocalDecl { id, name: Some(konst.name), ty: mir_ty, mutable: false, span });
+        if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &konst.value.kind {
+            // Typed `↤` initializer: the destination is the const binding just declared, so convert
+            // the source to its declared type and store once.
+            self.lower_conversio_assign_to_destination(
+                source,
+                recovery.as_deref(),
+                MirPlace::local(id),
+                mir_ty,
+                span,
+                &konst.value,
+            )?;
+        } else {
+            self.lower_expr_to_destination(&konst.value, MirPlace::local(id), mir_ty)?;
+        }
+        self.bindings
+            .insert(item_def_id, LocalBinding { local: id, ty: mir_ty });
+        Some(())
+    }
+
+    /// Reuse cached constant locals; reject recursive materialization before publishing a new
+    /// binding.
+    pub(super) fn lower_top_level_const_binding(
+        &mut self,
+        item_def_id: DefId,
+        konst: &HirConst,
+        span: Span,
+    ) -> Option<LocalBinding> {
+        if let Some(binding) = self.bindings.get(&item_def_id).copied() {
+            return Some(binding);
+        }
+        if !self.materializing_consts.insert(item_def_id) {
+            self.errors
+                .push(MirError::unsupported(span, "recursive top-level const before MIR lowering"));
+            return None;
+        }
+
+        let Some(ty) = konst.ty else {
+            self.errors
+                .push(MirError::missing_type(span, "top-level const declaration"));
+            self.materializing_consts.remove(&item_def_id);
+            return None;
+        };
+
+        let mir_ty = MirType::semantic(ty);
+        let id = self.next_local_id();
+        self.locals
+            .push(MirLocalDecl { id, name: Some(konst.name), ty: mir_ty, mutable: false, span });
+        let lowered = self.lower_expr_to_destination(&konst.value, MirPlace::local(id), mir_ty);
+        self.materializing_consts.remove(&item_def_id);
+        lowered?;
+        let binding = LocalBinding { local: id, ty: mir_ty };
+        self.bindings.insert(item_def_id, binding);
+        Some(binding)
+    }
+}

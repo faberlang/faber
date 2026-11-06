@@ -9,6 +9,10 @@ related = ["importa", "publica", "ut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM004:namespace_missing_export"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # importa - an alias reaches the module's exported surface, nothing else

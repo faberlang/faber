@@ -8,11 +8,6 @@ summary = "A stored stepped interval carries its step in its type: `length()` co
 related = ["length", "contains", "step", "intervallum"]
 locale = "en"
 
-+++ text stdout
-6
-true
-false
-
 +++ faber
 # =============================================================================
 # intervallum — a stored stepped range carries its step
@@ -38,3 +33,8 @@ main {
     print evens.contains(4)
     print evens.contains(3)
 }
+
++++ text stdout
+6
+true
+false

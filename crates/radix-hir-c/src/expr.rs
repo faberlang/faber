@@ -70,6 +70,8 @@ pub(crate) enum Value {
     Exact,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
+    /// A dynamically tagged value tree allocated from the current arena.
+    Valor,
     /// An arena-owned regex carrier pointer.
     Regex,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
@@ -83,6 +85,8 @@ pub(crate) enum Value {
     List(Elem),
     /// A flat tensor handle whose backing buffer and shape live on the C heap.
     Tensor(TensorElem),
+    /// An inline, lane-count-specific vector value copied by C struct assignment.
+    Vector(TensorElem, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -121,10 +125,12 @@ impl From<Ty> for Value {
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
+            Ty::Valor => Value::Valor,
             Ty::Regex => Value::Regex,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
+            Ty::Vector(elem, width) => Value::Vector(elem, width),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -408,6 +414,17 @@ impl Emitter<'_> {
         expr: &HirExpression,
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
+        if let HirLiteral::JsonValor(value) = literal
+            && let Some(Ty::Valor) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+        {
+            return self.valor_json_literal(value);
+        }
+        if expr
+            .ty
+            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Valor))
+        {
+            return self.valor_typed_literal(literal);
+        }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
         // map, not a `valor`.
         if let HirLiteral::JsonValor(value) = literal
@@ -467,13 +484,31 @@ impl Emitter<'_> {
                     _ => self.empty_list(expr),
                 }
             }
-            HirExpressionKind::Array(elements) => self.list_literal(expr, elements),
+            HirExpressionKind::Array(elements) => {
+                match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
+                    Some(Ty::Vector(element, width)) => {
+                        self.vector_literal(elements, element, width)
+                    }
+                    Some(Ty::Valor) => self.valor_array_literal(elements),
+                    _ => self.list_literal(expr, elements),
+                }
+            }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
+                if base.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                }) {
+                    return Err(unsupported("indexing a valor value"));
+                }
                 if let Some(Ty::Tensor(elem)) =
                     base.ty.map(|ty| classify(self.types, ty)).transpose()?
                 {
                     return self.tensor_index_read(base, index, elem);
+                }
+                if let Some(Ty::Vector(element, width)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.vector_read(base, index, element, width);
                 }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
@@ -588,6 +623,11 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
+        if let HirExpressionKind::Array(elements) = &source.kind
+            && let Ty::Vector(element, width) = class
+        {
+            return self.vector_literal(elements, element, width);
+        }
         if Self::is_none_literal(source) {
             return self.none_of(class);
         }
@@ -633,6 +673,9 @@ impl Emitter<'_> {
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if matches!(class, Some(Ty::Valor)) {
+            return Err(unsupported("valor method outside the conversion subset"));
+        }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(unsupported("decimal numeric method"));
         }
@@ -1200,7 +1243,7 @@ impl Emitter<'_> {
                 let channel_name = channel.as_deref().unwrap_or_default();
                 self.support.need(Helper::Trap);
                 Some(format!(
-                    "faber_abort((const char *)({channel_name}).value);"
+                    "faber_abort_dynamic((const char *)({channel_name}).value);"
                 ))
             }
             _ => None,
@@ -1346,7 +1389,10 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        format!("faber_trap({payload});")
+        crate::trap::c_trap(
+            payload,
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        ) + ";"
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
@@ -1378,7 +1424,13 @@ impl Emitter<'_> {
                 format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
-                format!("if ({channel}.set) faber_trap(\"unhandled error\");")
+                format!(
+                    "if ({channel}.set) {{ {} }}",
+                    crate::trap::c_trap_lit(
+                        "unhandled error",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    )
+                )
             };
             let channel_init = format!("faber_chan {channel} = {{false, NULL}}; ");
             if value == Value::Void {
@@ -1442,6 +1494,7 @@ impl Emitter<'_> {
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
             Value::Text => "const char *".to_owned(),
+            Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();
@@ -1451,6 +1504,10 @@ impl Emitter<'_> {
             Value::Tensor(elem) => {
                 self.need_class(Ty::Tensor(elem));
                 self.c_type(Ty::Tensor(elem))?
+            }
+            Value::Vector(elem, width) => {
+                self.need_class(Ty::Vector(elem, width));
+                format!("{} ", self.c_type(Ty::Vector(elem, width))?)
             }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
@@ -1950,6 +2007,9 @@ impl Emitter<'_> {
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))));
         let inner = self.expr(operand)?;
+        if matches!(inner.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         match op {
             HirUnOp::Neg if matches!(inner.value, Value::Float | Value::Float32) => {
                 Ok(Self::float_negate(&inner))
@@ -2056,6 +2116,9 @@ impl Emitter<'_> {
         }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
+        if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         // `≈` / `≉` is tolerance equality over either family, never the C `==`
         // a float operand would make it.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
@@ -2764,6 +2827,11 @@ impl Emitter<'_> {
             )
             .with_effect(value.effect)),
             (Ty::Tensor(slot), Value::Tensor(elem)) if slot == elem => Ok(value),
+            (Ty::Vector(slot, width), Value::Vector(elem, source_width))
+                if slot == elem && width == source_width =>
+            {
+                Ok(value)
+            }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
@@ -2995,6 +3063,7 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }
     }

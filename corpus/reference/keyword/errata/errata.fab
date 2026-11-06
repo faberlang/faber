@@ -10,7 +10,9 @@ syntax = "functio <name>(...) errata <ident> → <type>"
 related = ["⇥", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # errata — Marks a function parameter or binding as carrying an error value.
@@ -41,3 +43,5 @@ locale = "en"
 fn parse(string raw) errors string → int {
     return 0
 }
+
++++ text stdout

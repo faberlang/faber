@@ -10,7 +10,9 @@ syntax = "functio <name>(...) optiones <ident> → <type>"
 related = ["argumenta", "ad"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # optiones — Binds CLI options metadata to a function declaration.
@@ -41,3 +43,5 @@ locale = "en"
 fn mitte() options Opts → string {
     return "ok"
 }
+
++++ text stdout

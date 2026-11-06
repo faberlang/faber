@@ -9,6 +9,10 @@ related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM050:moved_in_loop"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — own argument: moved in loop (moved_in_loop)

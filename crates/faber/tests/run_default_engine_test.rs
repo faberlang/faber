@@ -559,6 +559,56 @@ fn strict_engine_refuses_every_fallback_with_its_reason() {
     assert!(accepted.stderr.is_empty(), "{}", accepted.stderr);
 }
 
+/// A `wrapping<u64>` program (a SplitMix counter hash: constants above `i64::MAX`, wrapping
+/// multiplication and addition, unsigned shifts, a remainder taken through the unbounded integer)
+/// runs on the JIT with no fallback under the strict engine, and prints what the oracle prints.
+#[test]
+fn a_wrapping_u64_hash_runs_strict_on_the_jit_like_the_oracle() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("hash.fab");
+    fs::write(
+        &source,
+        r#"const wrapping<u64> GAMMA = 11400714819323198485
+
+const wrapping<u64> MULT1 = 13787848793156543929
+
+const wrapping<u64> MULT2 = 10723151780598845931
+
+fn mix(wrapping<u64> z0) → wrapping<u64> {
+    mut wrapping<u64> z ← z0 + GAMMA
+    z ← z ⊻ z ⇒ 30
+    z ← z * MULT1
+    z ← z ⊻ z ⇒ 27
+    z ← z * MULT2
+    return z ⊻ z ⇒ 31
+}
+
+fn bucket(wrapping<u64> h, int m) → int {
+    let inf r ← (h ↦ inf) % (m ↦ inf)
+    return r ↦ int ⊥ 0
+}
+
+main {
+    mut wrapping<u64> h ← 20261028 ↦ wrapping<u64>
+    for range 0 ‥ 4 let tick {
+        h ← mix(h ⊻ (tick ↦ wrapping<u64>))
+        print h
+        print bucket(h, 200000001)
+    }
+    print h ≻ GAMMA
+}
+"#,
+    )
+    .expect("fixture");
+    let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(oracle.status, Some(0), "{oracle:?}");
+    let strict = outcome(faber().args(["run", "--strict-engine"]).arg(&source));
+    assert_eq!(strict.status, Some(0), "{strict:?}");
+    assert_eq!(strict.stdout, oracle.stdout, "stdout");
+    assert!(strict.stderr.is_empty(), "{}", strict.stderr);
+    assert_eq!(oracle.stdout.iter().filter(|b| **b == b'\n').count(), 9);
+}
+
 /// The manifest key rejects anything but a boolean, like every other manifest key.
 #[test]
 fn the_strict_engine_manifest_key_must_be_a_boolean() {
@@ -821,6 +871,119 @@ main {{
     );
 }
 
+/// A kernel fault is reported before any later host effect, on every route. The faulting launch
+/// is queued, not yet read back, when the program reaches a console write (a conversation the
+/// JIT host lowers natively) or a file write (a conversation it declines, so the interpreter runs
+/// it); neither may happen. The clean input proves each program does write.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_kernel_fault_is_reported_before_a_later_host_effect() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let written = dir.path().join("effect.out");
+    let program = |effect: &str, helper: &str| {
+        format!(
+            r#"@ kernel
+@ public
+fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {{
+    let i32 lo ← 0
+    let i32 hi ← 4
+    for range lo‥hi let k {{
+        dst[k + write] ← src[k] * 2.0
+    }}
+}}
+
+{helper}
+
+@ cli "fault-effect"
+@ operand int write
+main args args {{
+    let int write ← args.write
+    mut tensor<f32, [4]> src ← tf32[4] {{}}
+    src[[1]] ← 1.5
+    mut tensor<f32, [8]> dst ← tf32[8] {{}}
+    poke(src, write ↦ i32, mut dst)
+    {effect}
+    print "after"
+}}
+"#
+        )
+    };
+    let console = dir.path().join("console.fab");
+    fs::write(
+        &console,
+        program(
+            "do {\n        say(\"effect\")\n    }\n    catch err {\n        print \"failed\"\n    }",
+            "fn say(string msg) → void ⇥ value {\n    return call 'consolum:scribe' (msg) ↦ void\n}",
+        ),
+    )
+    .expect("fixture");
+    let file = dir.path().join("file.fab");
+    fs::write(
+        &file,
+        program(
+            &format!("put(\"{}\", \"written\")", written.display()),
+            "fn put(string path, string data) → void ⇥ value {\n    return call 'solum:scribe' ([path, data]) ↦ void\n}",
+        ),
+    )
+    .expect("fixture");
+
+    // Console write: the JIT host lowers it, so strict mode holds.
+    let clean = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&console)
+            .args(["--", "0"]),
+    );
+    assert_eq!(clean.status, Some(0), "{clean:?}");
+    assert_eq!(clean.stdout, b"effect\nafter\n", "{clean:?}");
+    let faulted = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&console)
+            .args(["--", "5"]),
+    );
+    assert_eq!(faulted.status, Some(70), "{faulted:?}");
+    assert_eq!(
+        faulted.stdout, b"",
+        "no effect before the fault: {faulted:?}"
+    );
+    assert_eq!(
+        faulted
+            .stderr
+            .matches("error[PKG001:E_DEVICE_KERNEL_FAULT]")
+            .count(),
+        1,
+        "{}",
+        faulted.stderr
+    );
+
+    // File write: the default engine runs it, the interpreter or the JIT.
+    let clean = outcome(
+        faber()
+            .args(["run", "--device", "cpu"])
+            .arg(&file)
+            .args(["--", "0"]),
+    );
+    assert_eq!(clean.status, Some(0), "{clean:?}");
+    assert_eq!(
+        fs::read(&written).expect("the clean run writes"),
+        b"written"
+    );
+    fs::remove_file(&written).expect("reset");
+    let faulted = outcome(
+        faber()
+            .args(["run", "--device", "cpu"])
+            .arg(&file)
+            .args(["--", "5"]),
+    );
+    assert_eq!(faulted.status, Some(70), "{faulted:?}");
+    assert_eq!(faulted.stdout, b"", "{faulted:?}");
+    assert!(
+        !written.exists(),
+        "the file was written after the kernel fault: {faulted:?}"
+    );
+}
+
 /// A byte list read as a tensor (`list<b8> ↦ tensor<E, dims> via Le|Be`) on the JIT host decodes
 /// through the interpreter's own dense decoder: literal and run-time extents, both byte orders,
 /// the dense element kinds, the `⊥` recovery and the caught and fatal length mismatch. The host
@@ -921,6 +1084,121 @@ main {
     assert_eq!(error_line(&result.stderr), error_line(&oracle.stderr));
 }
 
+/// A tensor and a flat list convert both ways on the JIT host as the interpreter converts them:
+/// `flatten` and `↦ list` copy the cells row-major (floats, integers, booleans, rank two), a list
+/// that fills the literal shape builds the tensor, a bounded list pads out with its fill cell, and
+/// a count mismatch is the conversion's recoverable failure, worded with both counts, caught by a
+/// handler, recovered with `⊥`, or fatal. The host half runs on the JIT with no fallback.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn tensors_and_flat_lists_convert_like_the_interpreter() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = dir.path().join("flat.fab");
+    fs::write(
+        &source,
+        r#"@ kernel
+@ public
+fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {
+    let i32 lo ← 0
+    let i32 hi ← 4
+    for range lo‥hi let k {
+        dst[k + write] ← src[k] * 2.0
+    }
+}
+
+fn exact(list<i32> cells) → tensor<i32, [2, 2]> ⇥ string {
+    let tensor<i32, [2, 2]> grid ← cells ↦ tensor<i32, [2, 2]>
+    return grid
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    src[[1]] ← 1.5
+    src[[3]] ← 2.5
+    mut tensor<f32, [8]> dst ← tf32[8] {}
+    poke(src, 0 ↦ i32, mut dst)
+    let list<f32> flat ← dst.flatten()
+    print flat
+    print flat.length()
+    let list<f32> viaconv ← dst ↦ list<f32>
+    print viaconv ≡ flat
+    mut list<i32> cells ← empty
+    cells.append(1 ↦ i32)
+    cells.append(2 ↦ i32)
+    cells.append(3 ↦ i32)
+    cells.append(4 ↦ i32)
+    do {
+        let tensor<i32, [2, 2]> grid ← exact(cells)
+        print grid[[1, 0]]
+        let list<i32> back ← grid.flatten()
+        print back
+    }
+    catch err {
+        print err
+    }
+    cells.append(5 ↦ i32)
+    do {
+        let tensor<i32, [2, 2]> grid ← exact(cells)
+        print grid[[1, 0]]
+    }
+    catch err {
+        print err
+    }
+    mut list<bool> flags ← empty
+    flags.append(true)
+    flags.append(false)
+    let tensor<bool, [2]> mask ← flags ↦ tensor<bool, [2]>
+    print mask[[0]]
+    print mask.flatten()
+    mut list<f64> wide ← empty
+    wide.append(0.5)
+    wide.append(1.25)
+    let tensor<f64, [2]> pair ← wide ↦ tensor<f64, [2]>
+    print pair.flatten()
+    mut list<f32, size 8> bounded ← empty
+    bounded.append(1.0)
+    bounded.append(2.0)
+    let tensor<f32, [8]> padded ← bounded ↦ tensor<f32, [8]> ⊥ 9.0
+    print padded.flatten()
+    let tensor<f32, [4]> fallback ← tf32[4] {}
+    mut list<f32> short ← empty
+    short.append(1.0)
+    let tensor<f32, [4]> rescued ← short ↦ tensor<f32, [4]> ⊥ fallback
+    print rescued[[0]]
+    print "before"
+    let tensor<f32, [4]> fatal ← short ↦ tensor<f32, [4]>
+    print fatal[[0]]
+    print "after"
+}
+"#,
+    )
+    .expect("fixture");
+    let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(oracle.status, Some(65), "{oracle:?}");
+    assert!(
+        oracle.stdout.ends_with(b"before\n"),
+        "the fatal mismatch ends the run: {oracle:?}"
+    );
+    let result = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&source),
+    );
+    assert_eq!(result.status, oracle.status, "{result:?}");
+    assert_eq!(result.stdout, oracle.stdout, "stdout");
+    let error_line = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("error:"))
+            .map(str::to_owned)
+    };
+    assert_eq!(error_line(&result.stderr), error_line(&oracle.stderr));
+    assert!(
+        error_line(&oracle.stderr).is_some_and(|line| line.contains("expected 4 elements, got 1")),
+        "{}",
+        oracle.stderr
+    );
+}
+
 /// A kernel fault reaches the program at the first thing that observes the launch's output, and
 /// not before: the JIT host keeps kernel outputs on the device until the host looks, so a print
 /// is such a look. The text printed before the launch is out, the text after it never is, the
@@ -990,9 +1268,9 @@ main args args {
     );
 }
 
-/// A kernel program whose host half the JIT declines runs on the interpreter against the same
-/// device, announced once, with each kernel the native compiler declines named once. Strict mode
-/// refuses the kernel first. Stdout matches the interpreted route's.
+/// A kernel program whose host half runs on the JIT but whose kernel the native compiler declines
+/// announces that kernel once and no host fallback, and its output is the interpreted route's.
+/// Strict mode refuses the kernel first.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
@@ -1008,10 +1286,11 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
     assert_eq!(result.status, Some(0), "{result:?}");
     assert_eq!(result.stdout, oracle.stdout, "stdout");
-    let host = host_notes(&result.stderr);
-    assert_eq!(host.len(), 1, "one host note: {}", result.stderr);
-    assert!(host[0].starts_with("info[ENGINE001]"), "{}", host[0]);
-    assert!(host[0].contains("clif-jit"), "{}", host[0]);
+    assert!(
+        host_notes(&result.stderr).is_empty(),
+        "the host half runs on the JIT: {}",
+        result.stderr
+    );
     let lanes = lane_notes(&result.stderr);
     assert_eq!(
         lanes.len(),
@@ -1027,7 +1306,7 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
             .filter(|line| line.starts_with("device: selected backend `cpu`"))
             .count(),
         1,
-        "one device receipt even though the JIT attempt preceded the interpreter: {}",
+        "one device receipt: {}",
         result.stderr
     );
 
@@ -1048,6 +1327,91 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     assert!(
         has_diagnostic_identity(&strict.stderr, "error[ENGINE002:refused]")
             && strict.stderr.contains("scale_into"),
+        "{}",
+        strict.stderr
+    );
+}
+
+/// A kernel program whose host half the JIT declines (a file write is an interpreter-only
+/// conversation) runs on the interpreter against the same device, announced once, with the kernel
+/// still compiled natively. Stdout and the file written match the interpreted route's, and strict
+/// mode refuses the host half by name before anything runs.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn a_declined_host_half_runs_on_the_interpreter_against_the_same_device() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let written = dir.path().join("effect.out");
+    let source = dir.path().join("declined.fab");
+    fs::write(
+        &source,
+        format!(
+            r#"import from "norma:fs" fsys
+
+@ kernel
+@ public
+fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {{
+    let i32 lo ← 0
+    let i32 hi ← 4
+    for range lo‥hi let k {{
+        dst[k + write] ← src[k] * 2.0
+    }}
+}}
+
+main {{
+    mut tensor<f32, [4]> src ← tf32[4] {{}}
+    src[[1]] ← 1.5
+    mut tensor<f32, [8]> dst ← tf32[8] {{}}
+    poke(src, 0 ↦ i32, mut dst)
+    print dst[[1]]
+    do {{
+        fsys.write_file("{}", "written")
+    }}
+    catch err {{
+        print "failed"
+    }}
+}}
+"#,
+            written.display()
+        ),
+    )
+    .expect("fixture");
+    let oracle = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(oracle.status, Some(0), "{oracle:?}");
+    assert_eq!(oracle.stdout, b"3.0\n", "{oracle:?}");
+    assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
+    fs::remove_file(&written).expect("reset");
+
+    let result = outcome(faber().args(["run", "--device", "cpu"]).arg(&source));
+    assert_eq!(result.status, Some(0), "{result:?}");
+    assert_eq!(result.stdout, oracle.stdout, "stdout");
+    assert_eq!(fs::read(&written).expect("the run writes"), b"written");
+    fs::remove_file(&written).expect("reset");
+    let host = host_notes(&result.stderr);
+    assert_eq!(host.len(), 1, "one host note: {}", result.stderr);
+    assert!(
+        host[0].contains("clif-jit declined the host half of this kernel program"),
+        "{}",
+        host[0]
+    );
+    assert!(
+        lane_notes(&result.stderr).is_empty(),
+        "the kernel compiles natively: {}",
+        result.stderr
+    );
+
+    let strict = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "cpu"])
+            .arg(&source),
+    );
+    assert_eq!(strict.status, Some(69), "{strict:?}");
+    assert!(strict.stdout.is_empty(), "the program never ran");
+    assert!(!written.exists(), "nothing ran before the refusal");
+    assert!(
+        strict
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("error[ENGINE001:refused]")),
         "{}",
         strict.stderr
     );
@@ -1164,4 +1528,139 @@ main {
         "mutable-class-field",
     );
     assert_strict_cpu_jit_success(result, "mutable class-field argument");
+}
+
+fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&entry),
+    );
+    assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
+    assert!(
+        !reference.stdout.is_empty(),
+        "{name} should expose its result on stdout"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    const METAL_RECEIPT: &str = "device: selected backend `metal` on ";
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with(METAL_RECEIPT))
+    {
+        eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
+    assert!(
+        !metal.stderr.contains("ENGINE001"),
+        "{name} fell back from the strict JIT host: {metal:?}"
+    );
+    assert_eq!(
+        metal.stdout, reference.stdout,
+        "{name}: Metal output differs from --device reference"
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_size_generic_allocating_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+fn scratch<size N>(tensor<f32, [N]> like) → tensor<f32, [N]> {
+    let tensor<f32, [N]> t ← tf32[N] {}
+    return t
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← scratch(dom)
+    fill(dom, mut out)
+    assert out[[0]] ≅ 1.0
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_allocating_generic",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_class_argument_to_generic_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    let f32 value
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.value
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill(dom, mut out)
+    let Scratch s ← Scratch { value = 3.5 }
+    assert read(s, dom) ≅ 3.5
+    assert out[[0]] ≅ 1.0
+    print read(s, dom)
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_class_generic_argument",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_mutable_class_field_argument() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(dom, mut s.a)
+    assert read(s, dom) ≅ 1.0
+    print read(s, dom)
+}
+"#,
+        "strict_jit_metal_matches_reference_mutable_class_field",
+    );
 }

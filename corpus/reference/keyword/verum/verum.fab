@@ -10,9 +10,6 @@ syntax = "verum [<expression>]"
 related = ["falsum", "nihil"]
 locale = "en"
 
-+++ text stdout
-true
-
 +++ faber
 test "verum is the true literal" {
     let bool active ← true
@@ -50,3 +47,6 @@ main {
     let bool active ← true
     print active
 }
+
++++ text stdout
+true

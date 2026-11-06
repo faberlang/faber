@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+# Clock conformance through the direct tempus route boundary.
+
+main {
+    let void _ ← call 'tempus:dormiet' (0) ↦ void
+    let int before ← call 'tempus:monotonicum' ↦ int
+    let int after ← call 'tempus:monotonicum' ↦ int
+    assert after ≥ before
+    print "clock-ok"
+}
+
++++ text stdout
+clock-ok

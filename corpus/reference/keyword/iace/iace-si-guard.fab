@@ -9,11 +9,6 @@ syntax = "iace <expression> si <condition>"
 related = ["cape", "mori", "si", "⇥"]
 locale = "en"
 
-+++ text stdout
-ok: valid: hello
-caught: empty input
-caught: force throw
-
 +++ faber
 # =============================================================================
 # iace — Conditional throw with si guard
@@ -84,3 +79,8 @@ main {
         print "caught: §"(err)
     }
 }
+
++++ text stdout
+ok: valid: hello
+caught: empty input
+caught: force throw

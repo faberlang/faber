@@ -8,9 +8,6 @@ summary = "innermost dum wins over enclosing fac for rumpe"
 related = ["fac", "dum"]
 locale = "en"
 
-+++ text stdout
-2
-
 +++ faber
 # =============================================================================
 # rumpe — innermost dum wins over enclosing fac for rumpe
@@ -44,3 +41,6 @@ main {
         print 0
     }
 }
+
++++ text stdout
+2

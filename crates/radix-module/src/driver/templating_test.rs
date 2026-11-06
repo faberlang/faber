@@ -1,4 +1,4 @@
-//! Template/scriptum, block strings, ASCII literals, octeti literals, valor
+//! Template/scriptum, block strings, ASCII literals, bytes literals, value
 //! assignment policy, and related literal-emission tests.
 
 use super::compile;
@@ -202,7 +202,7 @@ fn textus_to_ascii_conversio_emits_try_from_textus() {
     assert!(output.code.contains("faber::Ascii::try_from_textus"));
 }
 
-// ── octeti literal ──
+// ── bytes literal ──
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -299,7 +299,7 @@ fn byte_list_param_and_u8_return_lower_to_vec_u8() {
     );
 }
 
-// ── valor unification ──
+// ── value unification ──
 
 #[test]
 fn bare_assignment_rejects_valor_to_concrete_targets() {

@@ -9,9 +9,6 @@ syntax = "@ public const <type> <name> = <expression>"
 related = ["praefixum", "importa"]
 locale = "en"
 
-+++ text stdout
-5
-
 +++ faber
 # =============================================================================
 # praefixum — Sibling module for cross-module comptime folding
@@ -43,3 +40,6 @@ fn septem() → int {
 main {
     print BASE
 }
+
++++ text stdout
+5

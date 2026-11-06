@@ -137,7 +137,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
         "    }\n",
         "}\n",
     ));
-    // And the witness is real: a textus-only member access inside the
+    // And the witness is real: a text-only member access inside the
     // `returned` arm is a typed error, not an open hole.
     test_support::assert_rejects_with_issue(
         concat!(

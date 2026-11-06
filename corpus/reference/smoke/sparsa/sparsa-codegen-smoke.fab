@@ -9,9 +9,6 @@ syntax = "sparse<T, Figura>.length() | sparse<T, Figura>.count_nonzero()"
 related = ["sparsa", "tensor", "vacua"]
 locale = "en"
 
-+++ text stdout
-6 0
-
 +++ faber
 # =============================================================================
 # sparsa — Sparse tensor codegen smoke for longitudo and nonnihil calls.
@@ -33,3 +30,6 @@ main {
     let int count ← s.count_nonzero()
     print len, count
 }
+
++++ text stdout
+6 0

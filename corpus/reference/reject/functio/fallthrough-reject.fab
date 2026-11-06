@@ -10,6 +10,10 @@ related = ["redde", "si"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM033:control_flow_fallthrough"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # functio — every path of a value-returning function returns

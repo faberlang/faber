@@ -9,9 +9,6 @@ syntax = "@ ad 'prefix:name' functio f(O o) → R { … }"
 related = ["ad", "sermo", "conversio"]
 locale = "la"
 
-+++ text stdout
-salve, munde
-
 +++ faber
 # =============================================================================
 # ad — `@ ad '<route>'` serves a route from a Faber function.
@@ -41,3 +38,6 @@ incipit {
     sit textus responsum ← ad 'salutatio:saluta' ("munde") ↦ textus
     nota responsum
 }
+
++++ text stdout
+salve, munde

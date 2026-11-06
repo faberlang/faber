@@ -10,7 +10,9 @@ syntax = "repete <number>"
 related = ["fragilis"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # repete — Runs a test N times; every run must pass.
@@ -44,3 +46,5 @@ locale = "en"
 test "two passing runs" repeat 2 {
     assert true
 }
+
++++ text stdout

@@ -9,9 +9,6 @@ syntax = "mut list<T> xs ← empty"
 related = ["vacua"]
 locale = "en"
 
-+++ text stdout
-true false 1
-
 +++ faber
 # =============================================================================
 # empty marker + is_empty intrinsic (en-pack-surface-fidelity V-1)
@@ -34,3 +31,6 @@ main {
     xs.append(1)
     print vacant, xs.is_empty(), xs.length()
 }
+
++++ text stdout
+true false 1

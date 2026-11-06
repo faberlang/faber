@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM010:copy_into_value_used"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R4: the statement result is `vacuum`; a copy-into cannot be bound, returned, or used as an operand.

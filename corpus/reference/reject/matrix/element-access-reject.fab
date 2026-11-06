@@ -10,6 +10,10 @@ related = ["matrix", "accipe"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:index_provably_out_of_bounds"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # matrix — a literal coordinate outside the shape is refused at check time

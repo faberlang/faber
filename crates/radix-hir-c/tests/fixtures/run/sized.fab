@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Sized integers: stores check the range, reads widen, u64 reaches 2^64 - 1,
 # and a sized field, parameter and result all go through the same check.
@@ -14,12 +15,8 @@ fn scale(u8 x, u8 by) → u16 {
 }
 
 fn clamp8(int n) → u8 {
-    if n ≺ 0 {
-        return 0
-    }
-    if n ≻ 255 {
-        return 255
-    }
+    if n ≺ 0 then return 0
+    if n ≻ 255 then return 255
     return n
 }
 

@@ -9,10 +9,6 @@ syntax = "incipit { <callee>(<args>) }"
 related = ["incipit", "functio"]
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-summa: 8
-
 +++ faber
 # =============================================================================
 # incipit — Entry point that calls module-level functio declarations
@@ -52,3 +48,7 @@ main {
     print saluta("Marcus")
     print "summa: §"(adde(3, 5))
 }
+
++++ text stdout
+Salve, Marcus!
+summa: 8

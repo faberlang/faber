@@ -1,12 +1,9 @@
-//! DB-U3: loop-pattern binders reuse binding-position HIR expansion.
-//! NR-2: the Cartesian `itera ab` range product lowers to its own HIR node
-//! with ordered ranges/binders and dedicated SEM010 product laws.
+// Loop-pattern binders reuse binding-position HIR expansion.
+// Nested heads parse into grouped AST; lowering retains only single-clause behavior.
 
 use crate::test_support::{self, AnalyzedFixture};
-use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    HirBlock, HirExpression, HirExpressionKind, HirItemKind, HirIteraMode, HirLiteral,
-    HirStatementKind,
+    HirBlock, HirExpression, HirExpressionKind, HirItemKind, HirIteraMode, HirStatementKind,
 };
 
 #[test]
@@ -287,102 +284,29 @@ functio loopum(lista<lista<numerus>> pairs) → vacuum {
 }
 
 // ---------------------------------------------------------------------------
-// NR-2: Cartesian `itera ab` range product (ordered ranges, ordered binders)
+// Nested clauses remain parseable and named-refused until lowering is added.
 // ---------------------------------------------------------------------------
 
-/// Distinct literal range starts prove the range vector keeps source order.
-fn intervallum_start(expr: &HirExpression) -> Option<u64> {
-    let HirExpressionKind::Intervallum { start, .. } = &expr.kind else {
-        return None;
-    };
-    let HirExpressionKind::Literal(HirLiteral::Int(value)) = &start.kind else {
-        return None;
-    };
-    Some(*value)
-}
-
-fn range_product<'a>(
-    unit: &'a AnalyzedFixture,
-) -> (
-    &'a Vec<HirExpression>,
-    &'a Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
-    &'a HirBlock,
-) {
-    let body = function_body(unit);
-    let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
-        panic!(
-            "expected expression statement, got: {:?}",
-            body.statements[0]
-        );
-    };
-    let HirExpressionKind::IteraRange {
-        ranges,
-        bindings,
-        body,
-        ..
-    } = &expr.kind
-    else {
-        panic!("expected IteraRange, got: {:?}", expr.kind);
-    };
-    (ranges, bindings, body)
-}
-
-fn binder_names(
-    bindings: &[(radix_hir::DefId, radix_lexer::Symbol)],
-    unit: &AnalyzedFixture,
-) -> Vec<String> {
-    bindings
-        .iter()
-        .map(|(_, name)| unit.interner.resolve(*name).to_owned())
-        .collect()
-}
-
 #[test]
-fn n2_range_product_keeps_range_and_binder_order() {
-    let unit = test_support::analyze_ok(
-        r"
+fn nested_range_clauses_are_named_until_nested_lowering_is_added() {
+    for source in [
+        r#"
 functio grid(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 1‥n sit i, j {
+    itera ab 0‥m, ab 1‥n sit i, j {
         nota i
     }
 }
-",
-    );
-    let (ranges, bindings, body) = range_product(&unit);
-    assert_eq!(ranges.len(), 2, "N=2 product carries two ranges");
-    assert_eq!(
-        intervallum_start(&ranges[0]),
-        Some(0),
-        "first range is leftmost-outermost"
-    );
-    assert_eq!(intervallum_start(&ranges[1]), Some(1));
-    assert_eq!(binder_names(bindings, &unit), ["i", "j"]);
-    assert_eq!(
-        body.statements.len(),
-        1,
-        "body lowers into the product node"
-    );
-}
-
-#[test]
-fn n3_range_product_keeps_range_and_binder_order() {
-    let unit = test_support::analyze_ok(
-        r"
+"#,
+        r#"
 functio cube(numerus m, numerus n, numerus k) → vacuum {
-    itera ab 0‥m, 1‥n, 2‥k sit i, j, p {
+    itera ab 0‥m, ab 1‥n, ab 2‥k sit i, j, p {
         nota i
     }
 }
-",
-    );
-    let (ranges, bindings, _) = range_product(&unit);
-    assert_eq!(ranges.len(), 3);
-    assert_eq!(
-        ranges.iter().map(intervallum_start).collect::<Vec<_>>(),
-        [Some(0), Some(1), Some(2)],
-        "range order is source order (leftmost-outermost)"
-    );
-    assert_eq!(binder_names(bindings, &unit), ["i", "j", "p"]);
+"#,
+    ] {
+        test_support::assert_rejects_with_issue(source, "itera_nested_clause_unsupported");
+    }
 }
 
 #[test]
@@ -414,11 +338,11 @@ functio line(numerus m) → vacuum {
 }
 
 #[test]
-fn range_product_rejects_source_binder_count_mismatch() {
+fn range_clause_rejects_source_binder_count_mismatch() {
     test_support::assert_rejects_with_issue(
         r"
-functio short(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n sit i {
+functio short(numerus m) → vacuum {
+    itera ab 0‥m sit i et j {
         nota i
     }
 }
@@ -427,8 +351,8 @@ functio short(numerus m, numerus n) → vacuum {
     );
     let diagnostics = test_support::analyze_and_get_diagnostics(
         r"
-functio short(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n sit i {
+functio short(numerus m) → vacuum {
+    itera ab 0‥m sit i et j {
         nota i
     }
 }
@@ -436,78 +360,70 @@ functio short(numerus m, numerus n) → vacuum {
     );
     let arity = diagnostics
         .iter()
-        .find(|err| {
-            err.args.iter().any(|arg| {
-                arg.name == "issue" && arg.value == "itera_range_source_binder_arity_mismatch"
-            })
-        })
+        .find(|err| err.issue() == Some("itera_range_source_binder_arity_mismatch"))
         .expect("structured arity issue");
     assert!(
         arity
             .args
             .iter()
-            .any(|arg| arg.name == "expected" && arg.value == "2")
+            .any(|arg| arg.name == "expected" && arg.value == "1")
             && arity
                 .args
                 .iter()
-                .any(|arg| arg.name == "actual" && arg.value == "1"),
+                .any(|arg| arg.name == "actual" && arg.value == "2"),
         "arity issue carries the counts: {:?}",
         arity.args
     );
 }
 
 #[test]
-fn range_product_rejects_extent_binder_shadowing() {
+fn multiple_range_clauses_are_named_until_nested_lowering_is_added() {
     test_support::assert_rejects_with_issue(
         r"
 functio shadow(numerus m, numerus k) → vacuum {
-    itera ab 0‥m, 0‥k sit i, k {
+    itera ab 0‥m, ab 0‥k sit i, k {
         nota i
     }
 }
 ",
-        "itera_range_extent_binder_shadowing",
+        "itera_nested_clause_unsupported",
     );
 }
 
 #[test]
-fn range_product_rejects_mixed_range_member() {
+fn range_clause_refuses_sources_joined_with_et() {
     test_support::assert_rejects_with_issue(
         r"
 functio mixed(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, n sit i, j {
+    itera ab 0‥m et n sit i et j {
         nota i
     }
 }
 ",
-        "itera_range_mixed_source",
+        "itera_range_lockstep_sources_unsupported",
     );
 }
 
 #[test]
-fn range_product_rejects_apud_clause_through_requires_ex() {
-    // The product node carries no coordinates; `apud` requires `ex`
-    // iteration (same law family as the single-source form).
+fn multiple_range_clauses_refuse_apud_with_the_nested_clause_issue() {
     test_support::assert_rejects_with_issue(
         r"
 functio coord(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n apud [c] sit i, j {
+    itera ab 0‥m, ab 0‥n apud [c] sit i, j {
         nota i
     }
 }
 ",
-        "itera_apud_requires_ex",
+        "itera_nested_clause_unsupported",
     );
 }
 
 #[test]
-fn range_product_never_reaches_lockstep_checker() {
-    // The zip form keeps its own identity on the same count-mismatch shape:
-    // `ex` stays lockstep, `ab` stays product — the routes never cross.
+fn single_clause_lockstep_retains_its_node_and_checks_arity() {
     test_support::assert_rejects_with_issue(
         r"
-functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
-    itera ex xs, ys sit x {
+functio zip() → vacuum {
+    itera ex [1, 2] et [3, 4] sit x {
         nota x
     }
 }
@@ -516,8 +432,8 @@ functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
     );
     let unit = test_support::analyze_ok(
         r"
-functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
-    itera ex xs, ys sit x, y {
+functio zip() → vacuum {
+    itera ex [1, 2] et [3, 4] sit x et y {
         nota x
     }
 }
@@ -532,70 +448,6 @@ functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
         "ex series keeps IteraLockstep, got: {:?}",
         expr.kind
     );
-}
-
-#[test]
-fn visitor_walks_product_ranges_binders_and_body_in_order() {
-    let unit = test_support::analyze_ok(
-        r"
-functio grid(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 1‥n sit i, j {
-        nota i
-    }
-}
-",
-    );
-    let body = function_body(&unit);
-    let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
-        panic!("expected expression statement");
-    };
-    let mut trace = ProductWalkTrace {
-        interner: Some(&unit.interner),
-        events: Vec::new(),
-    };
-    trace.visit_expr(expr);
-    assert_eq!(
-        trace.events,
-        ["range:0", "range:1", "def:i", "def:j", "block",],
-        "ranges walk before binder defs (evaluation order), then the body"
-    );
-}
-
-#[derive(Default)]
-struct ProductWalkTrace<'a> {
-    interner: Option<&'a radix_lexer::Interner>,
-    events: Vec<&'static str>,
-}
-
-impl HirVisitor for ProductWalkTrace<'_> {
-    fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Intervallum { start, .. } = &expr.kind
-            && let HirExpressionKind::Literal(HirLiteral::Int(value)) = &start.kind
-        {
-            self.events.push(match *value {
-                0 => "range:0",
-                1 => "range:1",
-                2 => "range:2",
-                _ => "range:?",
-            });
-        }
-        walk_expr(self, expr);
-    }
-
-    fn visit_def(&mut self, _def_id: radix_hir::DefId, name: radix_lexer::Symbol) {
-        let spelling = self.interner.map_or("?", |interner| interner.resolve(name));
-        self.events.push(match spelling {
-            "i" => "def:i",
-            "j" => "def:j",
-            "p" => "def:p",
-            _ => "def:?",
-        });
-    }
-
-    fn visit_block(&mut self, block: &HirBlock) {
-        self.events.push("block");
-        radix_hir::visit::walk_block(self, block);
-    }
 }
 
 #[test]
@@ -618,7 +470,7 @@ fn declines_filum_clause_on_lockstep_series() {
     test_support::assert_rejects_with_issue(
         r"
 functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
-    itera ex ks, vs apud [i] filum f sit k, v {
+    itera ex ks et vs apud [i] filum f sit k et v {
         nota k, v
     }
 }
@@ -628,15 +480,15 @@ functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
 }
 
 #[test]
-fn declines_filum_clause_on_range_product() {
+fn declines_filum_clause_on_range_clauses() {
     test_support::assert_rejects_with_issue(
         r"
 functio grid_walk(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n filum f sit r, c {
+    itera ab 0‥m, ab 0‥n filum f sit r, c {
         nota r, c
     }
 }
 ",
-        "itera_filum_requires_single_source",
+        "itera_nested_clause_unsupported",
     );
 }

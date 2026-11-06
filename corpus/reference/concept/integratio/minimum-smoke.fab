@@ -9,9 +9,6 @@ syntax = "integratio — multi-feature happy path"
 related = ["functio", "fixum", "si", "nota"]
 locale = "en"
 
-+++ text stdout
-par 42
-
 +++ faber
 # =============================================================================
 # integratio — Minimal multi-feature happy path across functio, sit, si, and nota
@@ -52,3 +49,6 @@ main {
         print "par §"(n)
     }
 }
+
++++ text stdout
+par 42

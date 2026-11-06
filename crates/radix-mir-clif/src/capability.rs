@@ -126,6 +126,10 @@ pub struct ClifCapability<'a> {
     signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
     /// Source identities implemented by any function in the program, even outside the filter.
     function_sources: FxHashSet<DefId>,
+    /// Functions whose signature has an omittable (`optional`) parameter. Lowering infers which
+    /// of their parameters receive none from direct calls only, so taking one as a function
+    /// value is refused.
+    omittable: FxHashSet<MirFunctionId>,
     /// `Some` filters functions to the static reachable set; `None` inspects all functions.
     /// This filter does not restrict program-wide source and conversation-type collection.
     reachable: Option<FxHashSet<MirFunctionId>>,
@@ -146,6 +150,8 @@ pub struct ClifCapability<'a> {
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
     /// (see `lower::bit_pattern_admitted`); a conversion outside one is a gap.
     bit_pattern_ok: bool,
+    /// Which functions pass an exact `u64` across a call as its pattern (see `PatternFacts`).
+    patterns: crate::lower::PatternFacts,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -282,12 +288,14 @@ impl<'a> ClifCapability<'a> {
             types,
             signatures,
             function_sources: FxHashSet::default(),
+            omittable: FxHashSet::default(),
             reachable: None,
             device,
             interner,
             sermo_handles: FxHashSet::default(),
             gaps: Vec::new(),
             bit_pattern_ok: true,
+            patterns: crate::lower::PatternFacts::default(),
         }
     }
 
@@ -311,7 +319,19 @@ impl<'a> ClifCapability<'a> {
             .iter()
             .filter_map(|function| function.source)
             .collect();
+        self.omittable = program
+            .functions
+            .iter()
+            .filter(|function| {
+                function
+                    .source
+                    .and_then(|source| self.signatures.get(&source))
+                    .is_some_and(|signature| signature.params.iter().any(|param| param.optional))
+            })
+            .map(|function| function.id)
+            .collect();
         self.sermo_handles = sermo_handle_types(program);
+        self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
         if self.gaps.is_empty() {
             Lowerability::Capable
@@ -593,9 +613,9 @@ impl<'a> ClifCapability<'a> {
     }
 
     /// A conversation handle materializing to a CLIF-supported value. The
-    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`numerus`,
-    /// `fractus`, `bivalens`, `textus`), the two list replies (`lista<b8>`,
-    /// `lista<textus>`), open data, and the two epoch forms (`vacuum` drain,
+    /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`number`,
+    /// `float`, `bivalens`, `text`), the two list replies (`list<b8>`,
+    /// `list<text>`), open data, and the two epoch forms (`vacuum` drain,
     /// `instans`); every other target stays a named gap.
     fn sermo_materialization(&self, conversion: &MirConversion) -> bool {
         conversion.store.is_none()
@@ -750,7 +770,27 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion) if self.sermo_materialization(conversion)
         );
-        renders_text || sermo_materialization || numeric || sequence || type_check || set_to_list
+        // EDGE: `let T x ↤ narrowed` after a `not is none` test converts a struct onto its own
+        // type; the record handle passes through unchanged, exactly as a plain copy does.
+        let struct_identity = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && self.resolve_alias(conversion.source_ty.semantic_id())
+                        == self.resolve_alias(conversion.target_ty.semantic_id())
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
+        renders_text
+            || sermo_materialization
+            || numeric
+            || sequence
+            || type_check
+            || set_to_list
+            || struct_identity
     }
 
     /// Admit the implemented boxing/unboxing routes for open data, not every type coercion.
@@ -785,7 +825,7 @@ impl<'a> ClifCapability<'a> {
                         Type::Map(..)
                     )
         );
-        // A leaf opener is typed `valor` in HIR while the operand keeps its
+        // A leaf opener is typed `value` in HIR while the operand keeps its
         // own scalar representation, so the `SermoSetOpener` conversion is an
         // identity at the type table. It boxes the payload the shims read, so
         // it is not the open-data gap the list and map conversions name.
@@ -801,9 +841,9 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
-        // A json document read as `valor` shares its box: `valor` accepts every document, so
-        // the conversion checks nothing (the reverse, `valor ↦ json`, validates the document).
-        let json_as_valor = matches!(
+        // A json document read as `value` shares its box: `value` accepts every document, so
+        // the conversion checks nothing (the reverse, `value ↦ json`, validates the document).
+        let json_as_value = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
@@ -818,8 +858,8 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Valor)
                     )
         );
-        // `valor ↦ lista<valor>` copies the document's list; the runner's element extraction
-        // onto `valor` is the identity, so no element is checked. Other element types extract
+        // `value ↦ list<value>` copies the document's list; the runner's element extraction
+        // onto `value` is the identity, so no element is checked. Other element types extract
         // (and may fail) one element at a time, which has no native route yet.
         let open_list = matches!(
             intrinsic,
@@ -840,8 +880,46 @@ impl<'a> ClifCapability<'a> {
                             )
                     )
         );
-        // `valor ↦ json` checks the document (object root, finite numbers) and shares its box.
-        let valor_as_json = matches!(
+        // `value ↦ list<b8>` reads a list of byte values into a fresh byte list; every other
+        // payload, and every element outside the byte range, is the conversion's failure.
+        let open_bytes = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Array(element)
+                            if matches!(
+                                self.types.get(self.resolve_alias(*element)),
+                                Type::Bits(BitsWidth::B8)
+                            )
+                    )
+        );
+        // A struct read as `json` becomes an object of its fields; the lowering declines a field of
+        // a kind it does not build.
+        let struct_as_json = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Json)
+                    )
+        );
+        // `value ↦ json` checks the document (object root, finite numbers) and shares its box.
+        let value_as_json = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
@@ -856,7 +934,14 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json)
                     )
         );
-        open_data || open_identity || json_as_valor || valor_as_json || open_map || open_list
+        open_data
+            || open_identity
+            || json_as_value
+            || value_as_json
+            || open_map
+            || open_list
+            || open_bytes
+            || struct_as_json
     }
 
     /// Operation-level collection allowlist; operand-specific constraints may still decline late.
@@ -995,7 +1080,8 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
-        self.bit_pattern_ok = crate::lower::bit_pattern_admitted(self.types, function);
+        self.bit_pattern_ok =
+            crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
             && !reachable.contains(&function.id)
         {
@@ -1027,16 +1113,10 @@ impl MirVisitor for ClifCapability<'_> {
             }
             return;
         }
-        // An `optional` parameter is lowered as a plain one whose omitted
-        // calls either inline a default (coalesce) or pass none under the
-        // parameter's own type (bare `optional`); the callee's none-tolerant
-        // reads have no native lowering, so the function declines by name.
-        if let Some(source) = function.source
-            && let Some(signature) = self.signatures.get(&source)
-            && signature.params.iter().any(|param| param.optional)
-        {
-            self.record(Gap::Subset("optional parameter omission".to_owned()));
-        }
+        // An `optional` parameter's omitted calls either inline a default (coalesce), so the
+        // slot only receives values, or pass none under the parameter's own type (bare
+        // `optional`). Lowering holds a parameter some direct call passes none-like as an
+        // optional box; only a function-value use (below) stays refused.
         if function.is_generator && function.error_ty.is_some() {
             self.record(Gap::Subset("failable generator function".to_owned()));
         }
@@ -1121,6 +1201,11 @@ impl MirVisitor for ClifCapability<'_> {
             && let Some(gap) = Self::constant_gap(constant)
         {
             self.record(gap);
+        }
+        if let MirOperand::Constant(MirConstant::Function(id)) = operand
+            && self.omittable.contains(id)
+        {
+            self.record(Gap::Subset("optional parameter omission".to_owned()));
         }
         radix_mir::visit::walk_operand(self, operand);
     }
@@ -1225,8 +1310,8 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // Bridge-backed device operations: the tensor collection trio, a byte image decoded
-        // to a tensor, checked shape obligations. A route is required, and the shape-check descriptor encoding has
+        // Bridge-backed device operations: the tensor collection operations, a byte image decoded
+        // to a tensor, a tensor copied out as a list, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
         // reduction declarations are not host operations here: a whole-call wrapper is
         // itself a dispatch target (its body skipped above), and anything else keeps
@@ -1236,11 +1321,29 @@ impl MirVisitor for ClifCapability<'_> {
                 &call.intrinsic,
                 MirIntrinsic::Collection(
                     MirCollectionOp::TensorCreate
+                        | MirCollectionOp::TensorFlatten
+                        | MirCollectionOp::TensorFromFlat
                         | MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
                         | MirCollectionOp::TensorShape
                 )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::flat_tensor_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::tensor_array_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::bytes_tensor_conversion(
                         self.types,

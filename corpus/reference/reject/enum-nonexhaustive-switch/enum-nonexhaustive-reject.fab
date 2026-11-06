@@ -9,6 +9,10 @@ related = ["elige", "casu", "ordo"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM040:missing_variants"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # enum nonexhaustive switch — a closed set is covered whole or caught

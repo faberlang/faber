@@ -9,9 +9,6 @@ syntax = "@ public fn <name>(<type> <param>) → <type> | @ public const <type> 
 related = ["importa", "fixum", "publica"]
 locale = "en"
 
-+++ text stdout
-7
-
 +++ faber
 # =============================================================================
 # importa — Sibling module with an exported surface and a private member
@@ -54,3 +51,6 @@ class Pt {
 main {
     print K
 }
+
++++ text stdout
+7

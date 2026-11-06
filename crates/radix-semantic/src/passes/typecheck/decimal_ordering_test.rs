@@ -1,7 +1,7 @@
 //! Decimal ordering admission tests (OX P1).
 //!
 //! Decimal carriers join losslessly for ordering: the d64 scale joins
-//! decimal/integer pairs use the same scaled join. Decimal/fractus is
+//! decimal/integer pairs use the same scaled join. Decimal/float is
 //! accepted (d11-6 ruling 22: cross-family comparison).
 
 use crate::test_support;

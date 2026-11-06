@@ -9,14 +9,6 @@ syntax = "do { if skip { continue } } while cond"
 related = ["fac", "dum", "rumpe"]
 locale = "en"
 
-+++ text stdout
-1
-done
-2
-4
-6
-end
-
 +++ faber
 # =============================================================================
 # perge — perge in a fac … dum body lands on the condition test
@@ -65,3 +57,11 @@ main {
     } while m ≺ 6
     print "end"
 }
+
++++ text stdout
+1
+done
+2
+4
+6
+end

@@ -324,7 +324,9 @@ pub(super) fn remap_runtime_call_text_symbols(
                 }
             }
         }
-        MirIntrinsic::FilumReduce(filum) => remap_filum_sum_text_symbols(filum, source, target),
+        MirIntrinsic::FilumReduce(reduction) => {
+            remap_reduction_sum_text_symbols(reduction, source, target)
+        }
         MirIntrinsic::TensorShapeCheck(check) => {
             for relation in &mut check.relations {
                 remap_shape_expr_text_symbols(&mut relation.left, source, target);
@@ -393,21 +395,21 @@ fn remap_shape_expr_text_symbols(
     }
 }
 
-/// Filum declaration facts carry the lane, term, and coordinate binder names
+/// Reduction declaration facts carry the lane, term, and coordinate binder names
 /// plus the captured term body — real MIR whose own statements, and any
 /// intrinsic nested in them, hold lowering-interner symbols. Optional unnamed binders remain
 /// absent; local slot IDs and capture layout are not translated here.
-fn remap_filum_sum_text_symbols(
-    filum: &mut MirFilumReduceOp,
+fn remap_reduction_sum_text_symbols(
+    reduction: &mut MirFilumReduceOp,
     source: &Interner,
     target: &mut Interner,
 ) {
-    filum.filum_binder = remap_optional_symbol(filum.filum_binder, source, target);
-    filum.term_binder_name = remap_optional_symbol(filum.term_binder_name, source, target);
-    for coordinate in &mut filum.coordinates {
+    reduction.filum_binder = remap_optional_symbol(reduction.filum_binder, source, target);
+    reduction.term_binder_name = remap_optional_symbol(reduction.term_binder_name, source, target);
+    for coordinate in &mut reduction.coordinates {
         coordinate.name = remap_optional_symbol(coordinate.name, source, target);
     }
-    for statement in &mut filum.term_body {
+    for statement in &mut reduction.term_body {
         remap_statement_text_symbols(statement, source, target);
     }
 }

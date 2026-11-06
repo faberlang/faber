@@ -9,9 +9,6 @@ syntax = "sparse<T, Figura> | sparse<T, []>"
 related = ["sparsa", "tensor", "vacua"]
 locale = "en"
 
-+++ text stdout
-6 0
-
 +++ faber
 # =============================================================================
 # sparsa — sparse<T, Figura> declaration shell with all-zero vacua.
@@ -47,3 +44,6 @@ main {
     let sparse<f32, [2, 3]> roundtrip ← identity(empty)
     print roundtrip.length(), roundtrip.count_nonzero()
 }
+
++++ text stdout
+6 0

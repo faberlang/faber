@@ -48,7 +48,11 @@ fn failure(diagnostics: Vec<radix::module::diagnostics::Diagnostic>) -> CompileR
 /// that a runtime or library satisfying it has been installed. The module namespace name uses
 /// the last analyzed module segment, or `main` when no segment exists; it is not sanitized here.
 /// The text adapters require the generated declaration layout they recognize, not arbitrary TS.
-pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path) -> CompileResult {
+pub(crate) fn generate_package_ts_result(
+    package: &AnalyzedProgram,
+    input: &Path,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+) -> CompileResult {
     let mut diagnostics = package.diagnostics.clone();
 
     let Some(entry) = package.entry_node() else {
@@ -68,10 +72,14 @@ pub(crate) fn generate_package_ts_result(package: &AnalyzedProgram, input: &Path
 
     let mut generated: Vec<(&AnalyzedProgramNode, String)> = Vec::new();
     for unit in package.nodes.values() {
-        let raw = match radix::module::codegen::generate_from_analyzed(
+        let is_entry = unit.path == entry.path;
+        let raw = match radix::module::codegen::generate_from_analyzed_with_worker_count(
             TS_TARGET,
             &unit.analysis,
             &surface,
+            radix::module::codegen::OutputMode::Application,
+            None,
+            if is_entry { host_worker_count } else { None },
         ) {
             Ok(Output::TypeScript(output)) => output.code,
             Ok(_) => {

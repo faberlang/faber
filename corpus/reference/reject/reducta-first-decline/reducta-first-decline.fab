@@ -9,6 +9,9 @@ related = ["reducta", "prima", "nihil", "tensor"]
 locale = "la"
 diagnostics = ["SEM010:reducta_first_requires_body", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_group_op_unsupported", "SEM010:reducta_identity_not_applicable", "SEM010:reducta_requires_shaped_iterable"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # Decline rows (reject reason in each comment):

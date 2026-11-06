@@ -6,8 +6,10 @@ use super::{
 };
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +29,7 @@ fn case(args: &[&str]) -> Case {
             failure_kind: None,
             observed_exit: None,
             args: None,
+            device_mode: None,
             diagnostic_contains: None,
             reason: None,
             expect: None,
@@ -37,6 +40,97 @@ fn case(args: &[&str]) -> Case {
         },
         timeout: Duration::from_secs(1),
     }
+}
+
+#[cfg(unix)]
+fn expected_exit_case(exit: i32, exit_nonzero: bool) -> Case {
+    let mut case = case(&[]);
+    case.expect = Some(Expected {
+        exit,
+        exit_nonzero,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    case
+}
+
+#[cfg(unix)]
+fn output_with_raw_status(raw_status: i32) -> Output {
+    Output {
+        status: ExitStatus::from_raw(raw_status),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_nonzero_exit_rule_accepts_a_nonzero_code() {
+    let case = expected_exit_case(0, true);
+
+    assert_eq!(
+        judge_pass(&case, None, None, &output_with_raw_status(7 << 8)),
+        ("pass", None)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_exact_exit_mismatch_renders_signal_number() {
+    let case = expected_exit_case(4, false);
+
+    let (status, reason) = judge_pass(&case, None, None, &output_with_raw_status(11));
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("exit mismatch: expected exit code 4, got signal 11")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
+    let case = expected_exit_case(0, false);
+
+    assert_eq!(
+        judge_pass(&case, None, None, &output_with_raw_status(0)),
+        ("pass", None)
+    );
+}
+
+#[test]
+fn runner_target_passes_explicit_device_mode_only_when_configured() {
+    let source = "main { print 1 }\n+++ text stdout\n1\n";
+    let manifest = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\ndevice_mode = \"eligible\"\n";
+    let configured = load(source, manifest).expect("runner device mode is valid");
+    assert_eq!(
+        configured.target.device_mode,
+        Some(crate::cli::DeviceMode::Eligible)
+    );
+    assert_eq!(
+        runner_run_args(&configured),
+        [
+            "run",
+            "--device",
+            "reference",
+            "--device-mode",
+            "eligible",
+            configured.input.to_str().expect("UTF-8 test path")
+        ]
+    );
+    assert_eq!(
+        runner_lower_args(&configured),
+        [
+            "check",
+            "--lower",
+            "--device-mode",
+            "eligible",
+            configured.input.to_str().expect("UTF-8 test path")
+        ]
+    );
 }
 
 #[test]
@@ -741,6 +835,60 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
     assert!(super::load_suite(&suite, "runner").map(|_| ()).is_err());
 }
 
+#[test]
+fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("norma");
+    let package = suite.join("clock").join("clock-routes");
+    fs::create_dir_all(package.join("src")).expect("package dirs");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"clock-routes\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+         [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"rust\"\nkind = \"bin\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        package.join("src").join("main.fab"),
+        "+++ toml\n[case.expect]\nexit = 3\n\n+++ text stdout\ntick\n\n+++ faber\nincipit {\n}\n",
+    )
+    .expect("entry");
+    // A sibling source in the package is part of the package, not a case of its own.
+    fs::write(package.join("src").join("helper.fab"), "functio f() {\n}\n").expect("helper");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
+    )
+    .expect("suite");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("the package is a case");
+    assert_eq!(loaded.cases.len(), 1);
+    let case = &loaded.cases[0];
+    assert_eq!(case.id, "clock/clock-routes");
+    assert_eq!(case.input, package);
+    let expect = case
+        .expect
+        .as_ref()
+        .expect("the entry header's [case.expect]");
+    assert_eq!(expect.exit, 3);
+    assert!(
+        expect.stdout.is_some(),
+        "the entry's stdout section is the golden"
+    );
+}
+
+#[test]
+fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");
+    fs::create_dir(repo.join(".git")).expect("repository marker");
+    let suite = repo.join("corpus").join("behavior");
+    fs::create_dir_all(&suite).expect("suite dir");
+    let workspace = super::suite_workspace(&suite);
+    assert_eq!(workspace, repo.join("target/corpus/corpus/behavior"));
+    assert!(!workspace.starts_with(&suite));
+}
+
 #[cfg(unix)]
 #[test]
 fn section_goldens_are_judged_under_the_section_whitespace_rule() {
@@ -942,4 +1090,123 @@ fn a_suite_target_table_overrides_the_harness_default_whole() {
         recipe.files.is_empty(),
         "no default file merged over the table"
     );
+}
+
+const SMOKE_MANIFEST: &str = "[package]\nname = \"smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+                              [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
+                              [build]\ntarget = \"rust\"\nkind = \"bin\"\n";
+
+fn write_package(dir: &Path) {
+    fs::create_dir_all(dir.join("src")).expect("package dirs");
+    fs::write(dir.join("faber.toml"), SMOKE_MANIFEST).expect("manifest");
+    fs::write(dir.join("src").join("main.fab"), "incipit {\n}\n").expect("entry");
+}
+
+#[test]
+fn known_results_pin_targets_the_case_header_leaves_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("reference");
+    fs::create_dir_all(&suite).expect("suite dir");
+    fs::write(
+        suite.join("a.fab"),
+        "+++ toml\n[case.targets.go]\noutcome = \"pass\"\n\n+++ faber\nincipit {\n}\n",
+    )
+    .expect("case");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n",
+    )
+    .expect("suite");
+    let pin = r#"{"outcome": "known-fail", "phase": "emit", "diagnostic_contains": "gap"}"#;
+    fs::write(
+        dir.path().join("known-results.json"),
+        format!(r#"{{"reference/a.fab": {{"targets": {{"go": {pin}, "ts": {pin}}}}}}}"#),
+    )
+    .expect("known results");
+    let outcome = |target: &str| {
+        let loaded = super::load_suite(&suite, target)
+            .map_err(|error| error.message)
+            .expect("loads");
+        loaded.cases[0].target.outcome
+    };
+    // The file's own go pin wins; ts takes the known result; rust has neither.
+    assert!(matches!(outcome("go"), Outcome::Pass));
+    assert!(matches!(outcome("ts"), Outcome::KnownFail));
+    assert!(matches!(outcome("rust"), Outcome::Pass));
+    // The suite's default group supplies a target neither the file nor the known results pin.
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n\
+         group = \"language\"\n\n[expectations.language.gpu]\noutcome = \"not-applicable\"\n\
+         reason = \"not a device workload\"\n",
+    )
+    .expect("suite with a group");
+    assert!(matches!(outcome("gpu"), Outcome::NotApplicable));
+    assert!(matches!(outcome("ts"), Outcome::KnownFail));
+    // A key that names no case input is stale and fails the load.
+    fs::write(
+        dir.path().join("known-results.json"),
+        format!(r#"{{"reference/gone.fab": {{"targets": {{"ts": {pin}}}}}}}"#),
+    )
+    .expect("stale known results");
+    let error = super::load_suite(&suite, "ts")
+        .map(|_| ())
+        .expect_err("stale key refused")
+        .message;
+    assert!(error.contains("reference/gone.fab"), "{error}");
+}
+
+#[test]
+fn a_listed_case_replaces_discovery() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("simulations");
+    write_package(&suite.join("flood"));
+    write_package(&suite.join("flood").join("smoke"));
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\ncases = [\"flood/smoke\"]\n",
+    )
+    .expect("suite");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("loads");
+    let ids: Vec<&str> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(ids, ["flood/smoke"]);
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\ncases = [\"flood/missing\"]\n",
+    )
+    .expect("suite");
+    assert!(super::load_suite(&suite, "runner").is_err());
+}
+
+#[test]
+fn a_header_category_counts_only_where_the_suite_declares_domains() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("reference");
+    fs::create_dir_all(&suite).expect("suite dir");
+    fs::write(
+        suite.join("add.fab"),
+        "+++ toml\ncategory = \"arithmetic\"\n\n+++ faber\nincipit {\n}\n",
+    )
+    .expect("case");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
+    )
+    .expect("suite");
+    let plain = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("frontmatter is ignored without domains");
+    assert_eq!(plain.cases[0].category, None);
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n\n[domains]\nnumerics = [\"arithmetic\"]\n",
+    )
+    .expect("suite");
+    let tagged = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("frontmatter category is the case category");
+    assert_eq!(tagged.cases[0].category.as_deref(), Some("arithmetic"));
+    assert_eq!(tagged.cases[0].domain.as_deref(), Some("numerics"));
 }

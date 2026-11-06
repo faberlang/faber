@@ -9,9 +9,6 @@ syntax = "sf32[2, 3] | si64[N] | su32[4]"
 related = ["tensor", "numeric type sugar"]
 locale = "en"
 
-+++ text stdout
-4.0 0.0 1 6
-
 +++ faber
 # =============================================================================
 # sparsa — Sparse tensor width sugar mirrors dense tensor sugar with an s prefix.
@@ -38,3 +35,6 @@ main {
     let tf32[2, 3] dense ← grid.densify()
     print value, absent, count, dense.length()
 }
+
++++ text stdout
+4.0 0.0 1 6

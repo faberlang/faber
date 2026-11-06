@@ -273,17 +273,23 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             }
         }
         StmtKind::Itera(iter_stmt) => {
-            for source in &iter_stmt.sources {
-                visitor.visit_expr(source);
+            for clause in &iter_stmt.clauses {
+                for source in &clause.sources {
+                    visitor.visit_expr(source);
+                }
             }
-            for coordinate in &iter_stmt.apud {
-                visitor.visit_ident(coordinate);
+            for coordinates in &iter_stmt.apud {
+                for coordinate in coordinates {
+                    visitor.visit_ident(coordinate);
+                }
             }
             if let Some(filum) = &iter_stmt.filum {
                 visitor.visit_ident(filum);
             }
-            for binding in &iter_stmt.bindings {
-                walk_binding_pattern(visitor, binding);
+            for group in &iter_stmt.bindings {
+                for binding in group {
+                    walk_binding_pattern(visitor, binding);
+                }
             }
             walk_if_body(visitor, &iter_stmt.body);
             if let Some(catch) = &iter_stmt.catch {

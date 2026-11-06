@@ -11,9 +11,6 @@ aliases = ["import"]
 related = ["ex", "publica", "ut"]
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-
 +++ faber
 # =============================================================================
 # importa — Imports names from another module or package source
@@ -51,3 +48,6 @@ import from "./auxilium" auxilium
 main {
     print auxilium.saluta("Marcus")
 }
+
++++ text stdout
+Salve, Marcus!

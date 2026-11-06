@@ -10,7 +10,9 @@ syntax = "solum"
 related = ["omitte", "futurum"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # solum — Marks a test as the only test to run.
@@ -43,3 +45,5 @@ locale = "en"
 test "focus me" only {
     assert true
 }
+
++++ text stdout

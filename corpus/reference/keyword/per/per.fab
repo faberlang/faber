@@ -10,12 +10,6 @@ syntax = "<range> per <expression>"
 related = ["ante", "usque"]
 locale = "en"
 
-+++ text stdout
-0
-2
-4
-6
-
 +++ faber
 # =============================================================================
 # per — Sets the step for a range.
@@ -47,3 +41,9 @@ main {
         print i
     }
 }
+
++++ text stdout
+0
+2
+4
+6

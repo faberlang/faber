@@ -1,4 +1,4 @@
-//! `valor` ↔ `tabula<K, V>` conversions require a textus key (need,
+//! `valor` ↔ `tabula<K, V>` conversions require a text key (need,
 //! G-01a). The conversion never parses keys, so a non-text key is rejected in
 //! both directions before any target can fail closed on its own.
 

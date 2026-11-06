@@ -14,8 +14,7 @@
 //! target text emission (`radix-mir-wgsl`, `radix-mir-metal`, `radix-mir-llvm`,
 //! `radix-mir-clif`); those crates consume the model defined here. The
 //! `radix` façade package re-exports part of this surface for library
-//! consumers. `docs/internals/mir.md` is the prose companion: the owners
-//! table, the value-ordering invariant, and the validation boundary.
+//! consumers.
 //!
 //! Boundary and effects: the crate reads `radix-types` type tables and
 //! `radix-hir` facts (spans, store sites) and constructs its results in
@@ -120,7 +119,7 @@ mod vector_op_test;
 #[cfg(test)]
 mod wrapping_store_test;
 
-/// Shared lista→tensor shape helpers used by validation and the MIR runner.
+/// Shared list→tensor shape helpers used by validation and the MIR runner.
 pub mod lista_tensor_conversio;
 /// Literal matrix shape resolution for MIR validation and the runner.
 pub mod matrix_shape;

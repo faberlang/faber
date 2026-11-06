@@ -1,7 +1,7 @@
 //! Tests for numeric width parsing, sugar-marker mapping, and width errors.
 //!
 //! These tests prove that width markers (f32, i64, etc.) map to the correct
-//! `NumericWidth` variant and family (Fractus/Numerus), and that invalid
+//! `NumericWidth` variant and family (float/number), and that invalid
 //! or mismatched widths produce `WidthError` diagnostics.
 
 use super::numeric_width::{

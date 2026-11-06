@@ -8,13 +8,6 @@ summary = "Tensor shape-list holes infer extents from flat element counts, resha
 related = ["tensor", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-[2, 2]
-[2, 2]
-[2, 2]
-[2, 3]
-[2, 3]
-
 +++ faber
 # A whole-shape type hole inherits static rank from the constructor's shape
 # list. A single shape-list hole in the conversion target is solved from the
@@ -43,3 +36,10 @@ main {
     print mapped.shape()
     print witnessed.shape()
 }
+
++++ text stdout
+[2, 2]
+[2, 2]
+[2, 2]
+[2, 3]
+[2, 3]

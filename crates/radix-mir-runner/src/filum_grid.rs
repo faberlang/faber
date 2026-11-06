@@ -6,18 +6,20 @@
 //! consumes the device-form operation directly; it does not generate or launch device stages.
 //!
 //! Elements are read by logical linear index in row-major order. Scalar non-float reductions fold
-//! left to right; float grid sums and products fold row-major lanes in fixed blocks of 1,024, then
-//! fold block partials left to right. Kernel scans share that block width. Supplied extents define
-//! traversal coordinates and count; scalar execution does not compare them with the source tensor's
-//! shape or require that the traversal consume every source element.
+//! left to right; float grid products fold row-major lanes in fixed blocks of 1,024, then fold block
+//! partials left to right. Float sums share the runner's exact binary accumulator and round once to
+//! the term width. Kernel scans share the block width for all operators and fold block totals into
+//! exclusive offsets. Supplied extents define traversal coordinates and count; scalar execution does
+//! not compare them with the source tensor's shape or require that the traversal consume every
+//! source element.
 //! Scalar forms implement sum/product and extrema, with arg forms returning the winner's linear
 //! index. An identity supplies only the empty result, not the initial nonempty accumulator, but
 //! its operand is evaluated even when unused. Grouped sum/count instead build a typed,
 //! zero-initialized bucket tensor with literal shape. Helper functions execute through the runner;
 //! tensor reads may synchronize device residency or invoke custom edge callbacks.
 //!
-//! Only a direct binary32 term type selects rounding of the first scalar term and float
-//! sum/product partials; aliases are not peeled for that selection. Extrema prefer a number to NaN
+//! Only a direct binary32 term type selects binary32 rounding for products; float sums use the
+//! exact shared accumulator and round at their declared result width. Extrema prefer a number to NaN
 //! and retain the previous value on ties. Lane width and inline binder IDs do not schedule
 //! execution here. Flat inline term bodies and unsupported carrier/operator combinations fail with
 //! `RunnerError`; malformed arguments, grouped result-shape mismatch, overflow, and invalid group
@@ -25,19 +27,22 @@
 //! tensor access or invoked helper functions. `scan.rs` shares the scalar combine helper, while
 //! lowering and validation own construction of the operand ABI.
 
+use super::runtime::FloatSum;
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
 use radix_mir::{MirBinOp, MirConstant, MirFilumForm, MirFilumReduceOp, MirOperand, MirReduceOp};
 use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
-/// Canonical block size for float sum and product grid reductions.
+/// Canonical block size shared by float products and all kernel scans; float sums use the exact
+/// shared accumulator.
 pub(super) const FLOAT_GRID_REDUCE_BLOCK_SIZE: usize = 1_024;
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Evaluate a grid- or nested-form reduction, delegating grouped metadata to bucket
     /// accumulation. Traversal and term evaluation are serial and row-major; scalar float grid
-    /// sums/products combine those terms in fixed 1,024-element blocks.
+    /// products combine terms in fixed 1,024-element blocks, while float sums accumulate exactly
+    /// and round once at their declared term width.
     ///
     /// Scalar `args` are source tensor, one extent per coordinate axis, optional identity, then
     /// term captures and a function constant when `term_captures` is `Some`. `Some(0)` still needs
@@ -83,15 +88,28 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 "filum grid reduce source is not a tensor",
             ));
         };
-        let mut extents = Vec::with_capacity(rank);
-        for operand in &args[1..=rank] {
-            let extent = match self.eval_operand(operand, span)? {
-                Value::Int(value) => usize::try_from(value).ok(),
-                Value::UInt(value) => usize::try_from(value).ok(),
-                _ => None,
+        let mut extents = Vec::with_capacity(rank.max(1));
+        if rank == 0 {
+            if op.form != MirFilumForm::Nested || op.group.is_some() {
+                return Err(RunnerError::internal(span, "flat filum reduce form"));
             }
-            .ok_or_else(|| RunnerError::internal(span, "filum grid reduce extent"))?;
-            extents.push(extent);
+            for extent in &tensor.borrow().shape {
+                extents.push(
+                    usize::try_from(*extent).map_err(|_| {
+                        RunnerError::internal(span, "flat filum reduce source extent")
+                    })?,
+                );
+            }
+        } else {
+            for operand in &args[1..=rank] {
+                let extent = match self.eval_operand(operand, span)? {
+                    Value::Int(value) => usize::try_from(value).ok(),
+                    Value::UInt(value) => usize::try_from(value).ok(),
+                    _ => None,
+                }
+                .ok_or_else(|| RunnerError::internal(span, "filum grid reduce extent"))?;
+                extents.push(extent);
+            }
         }
         let identity = if has_identity {
             Some(self.eval_operand(&args[1 + rank], span)?)
@@ -128,6 +146,20 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             self.types.get(op.term_ty.semantic_id()),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
         );
+        let float_sum_width = if op.op == MirReduceOp::Sum
+            && matches!(
+                self.types.get(op.term_ty.semantic_id()),
+                Type::Primitive(Primitive::Fractus)
+                    | Type::SizedNumeric(Primitive::Fractus, _)
+                    | Type::PolicyFloat(_, _)
+            ) {
+            self.prepared
+                .width_facts
+                .effective(self.types, op.term_ty.semantic_id())
+                .filter(|width| width.is_float())
+        } else {
+            None
+        };
         let sum_d64 = op.op == MirReduceOp::Sum
             && self
                 .prepared
@@ -135,7 +167,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 .effective(self.types, op.term_ty.semantic_id())
                 == Some(NumericWidth::D64);
         let float_grid_blocks = op.form == MirFilumForm::Grid
-            && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
+            && op.op == MirReduceOp::Product
             && matches!(
                 self.types.get(op.term_ty.semantic_id()),
                 Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
@@ -153,6 +185,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let mut folded: Option<Value> = None;
         let mut float_block: Option<Value> = None;
         let mut float_block_partials: Vec<Value> = Vec::new();
+        let mut exact_float_sum = float_sum_width.map(|_| FloatSum::default());
         let mut winner = 0_usize;
         // Any zero extent makes total zero, so no division or remainder uses a zero axis.
         // The supplied extents, rather than storage strides, define the helper's coordinates.
@@ -185,6 +218,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     &format!("intrinsic FilumReduce(grid, {})", op.op.name()),
                 )
             };
+            if let Some(sum) = exact_float_sum.as_mut() {
+                sum.add(&value).ok_or_else(|| {
+                    RunnerError::internal(span, "filum float sum element type mismatch")
+                })?;
+                continue;
+            }
             if float_grid_blocks {
                 // Keep row-major term evaluation, but reset the scalar accumulator at each fixed
                 // boundary. Each within-block operation rounds through f32 when requested.
@@ -220,7 +259,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
             });
         }
-        if float_grid_blocks {
+        if let Some(sum) = exact_float_sum {
+            let total = sum
+                .total()
+                .ok_or_else(|| RunnerError::internal(span, "filum float sum accumulator"))?;
+            let width = float_sum_width.ok_or_else(|| {
+                RunnerError::internal(span, "filum float sum lost its declared width")
+            })?;
+            folded = Some(Value::Float(super::value::round_float_at_slot(
+                total, width,
+            )));
+        } else if float_grid_blocks {
             if let Some(partial) = float_block {
                 float_block_partials.push(partial);
             }
@@ -421,8 +470,24 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .iter()
             .try_fold(1_usize, |count, extent| count.checked_mul(*extent))
             .ok_or_else(|| RunnerError::internal(span, "filum group bucket count overflow"))?;
+        let result_float_width = if op.op == MirReduceOp::Sum
+            && matches!(
+                self.types.get(result_element),
+                Type::Primitive(Primitive::Fractus)
+                    | Type::SizedNumeric(Primitive::Fractus, _)
+                    | Type::PolicyFloat(_, _)
+            ) {
+            self.prepared
+                .width_facts
+                .effective(self.types, result_element)
+                .filter(|width| width.is_float())
+        } else {
+            None
+        };
         let zero = reduction_zero(self.types, result_element, span)?;
         let mut buckets = vec![zero; bucket_count];
+        let mut float_bucket_sums =
+            result_float_width.map(|_| vec![FloatSum::default(); bucket_count]);
         let total = extents
             .iter()
             .try_fold(1_usize, |count, extent| count.checked_mul(*extent))
@@ -484,6 +549,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "filum group helper axis"));
                 }
             }
+            if let Some(sums) = float_bucket_sums.as_mut() {
+                sums.get_mut(bucket)
+                    .ok_or_else(|| {
+                        RunnerError::internal(span, "filum group bucket outside result")
+                    })?
+                    .add(&term_value)
+                    .ok_or_else(|| {
+                        RunnerError::internal(span, "grouped float sum element type mismatch")
+                    })?;
+                continue;
+            }
             let previous = buckets
                 .get(bucket)
                 .cloned()
@@ -513,6 +589,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
             };
             buckets[bucket] = combined;
+        }
+        if let (Some(sums), Some(width)) = (float_bucket_sums, result_float_width) {
+            buckets = sums
+                .into_iter()
+                .map(|sum| {
+                    sum.total()
+                        .map(|total| Value::Float(super::value::round_float_at_slot(total, width)))
+                        .ok_or_else(|| {
+                            RunnerError::internal(span, "filum grouped float sum accumulator")
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
         }
         crate::runtime::tensor_value_typed(
             self.types,
@@ -572,9 +660,8 @@ fn same_value(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Fold block partials from left to right. Float grid sum/product reductions partition row-major
-/// lanes into fixed 1,024-lane blocks, fold each block left to right, then fold these partials left
-/// to right; the final f32 combine rounds at binary32 just like every within-block combine.
+/// Fold float product block partials from left to right. Products partition row-major lanes into
+/// fixed 1,024-lane blocks, fold each block left to right, then fold these partials left to right.
 fn fold_float_block_partials(
     op: MirReduceOp,
     partials: Vec<Value>,

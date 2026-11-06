@@ -9,7 +9,8 @@ syntax = "matrix<T, [R, C]> | mf32[R, C]"
 related = ["tensor", "vector", "f16"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
 
 +++ faber
 # =============================================================================
@@ -47,3 +48,5 @@ fn keep_matrix(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
 fn add_matrix(mf32[2, 2] left, mf32[2, 2] right) → mf32[2, 2] {
     return left.added(right)
 }
+
++++ text stdout

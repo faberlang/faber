@@ -22,8 +22,8 @@ fn types() -> TypeTable {
 }
 
 /// The fixture-contract §8 schemas: `I = PersonaQuaerenda`
-/// (id numerus, nomen textus, activa bivalens) and `O = PersonaBrevis`
-/// (id numerus, nomen textus). `nomen` aliases source `plenum` and `activa`
+/// (id:`numerus`, nomen:`textus`, activa:bivalens) and `O = PersonaBrevis`
+/// (id:`numerus`, nomen:`textus`). `nomen` aliases source `plenum` and `activa`
 /// aliases source `statim` in `I`. All columns share one `TypeTable` so the
 /// `TypeId`s match within the subset proof.
 fn fixture_schemas(types: &TypeTable, interner: &mut Interner) -> (SchemaDef, SchemaDef) {

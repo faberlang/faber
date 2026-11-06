@@ -230,12 +230,14 @@ pub fn report_diagnostics_and_exit_mode(
 ///
 /// Package artifact routes may write MIR/FHIR images or a Wasm module set; source-target builders
 /// may assemble multi-file projects and run their toolchain. Rust package builds emit a generated
-/// crate plus dependency crates and hold a build lock through Cargo invocation. A non-package
-/// Rust input also uses Cargo when its analyzed runtime plan requires a generated crate. Other
-/// outputs are postprocessed and written as one file, except native `clif` objects, which are
-/// linked into an executable. Success therefore promises the selected route's artifact, not
-/// necessarily an executable. Output-directory overrides are interpreted by the selected builder,
-/// not uniformly by this dispatcher.
+/// crate plus dependency crates and hold a build lock through Cargo invocation. When `-o` is
+/// explicit, the completed Rust artifact is also copied there while generated sources and Cargo's
+/// original output remain under the package's `target/` tree. A non-package Rust input also uses
+/// Cargo when its analyzed runtime plan requires a generated crate. Other outputs are postprocessed
+/// and written as one file, except native `clif` objects, which are linked into an executable.
+/// Success therefore promises the selected route's artifact, not necessarily an executable.
+/// Output-directory overrides are interpreted by the selected builder, not uniformly by this
+/// dispatcher.
 ///
 /// `format` and `linter` request postprocessing on routes that support it; they do not change
 /// semantic analysis. Optional postprocessing failures warn and retain the last successful text.
@@ -278,7 +280,30 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         );
         crate::exit_status::exit_usage();
     }
-    let is_package = use_package_compiler_for_build(target, &raw_input_path, command.package);
+    let host_worker_count = if emitted_host_target(target) {
+        let workers = match super::resolve_emitted_host_threads(command.threads, &raw_input_path) {
+            Ok(workers) => workers,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        Some(workers.map_or(
+            radix::module::driver::HostWorkerCount::RuntimeDefault,
+            radix::module::driver::HostWorkerCount::Fixed,
+        ))
+    } else {
+        if command.threads.is_some() {
+            eprintln!(
+                "error: `build --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go` or `ts`"
+            );
+            crate::exit_status::exit_usage();
+        }
+        None
+    };
+    let is_package = use_package_compiler_for_build_with_locale(
+        target,
+        &raw_input_path,
+        command.package,
+        command.locale.as_deref(),
+    );
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -328,6 +353,10 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         config.with_safe_kernels()
     } else {
         config
+    };
+    let config = match host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
+        None => config,
     };
 
     if is_package && target == Target::MirScena {
@@ -783,7 +812,15 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
             &runtime_plan,
             command.release,
         );
-        println!("{}", binary_path.display());
+        let artifact_path = if command.out_dir_explicit {
+            match copy_package_rust_artifact(&binary_path, &command.out_dir) {
+                Ok(path) => path,
+                Err(diagnostic) => fail_with_diagnostic(&diagnostic),
+            }
+        } else {
+            binary_path
+        };
+        println!("{}", artifact_path.display());
         return;
     }
 
@@ -867,6 +904,49 @@ fn emit_crate_and_build(
     }
 }
 
+/// Copy a completed package Rust artifact to an explicitly selected output directory.
+///
+/// This accepts both executable and library artifact paths. Cargo's package-local artifact and
+/// generated source tree are retained. If the requested destination is already the Cargo artifact,
+/// no self-copy is attempted. The returned path is the destination that the CLI reports.
+///
+/// # Errors
+///
+/// Returns a diagnostic if the artifact has no filename, the output directory cannot be created,
+/// or the artifact cannot be copied.
+#[cfg(feature = "hir-rust")]
+fn copy_package_rust_artifact(
+    artifact_path: &Path,
+    out_dir: &Path,
+) -> Result<PathBuf, Box<radix::module::Diagnostic>> {
+    let Some(file_name) = artifact_path.file_name() else {
+        return Err(Box::new(crate::package_diagnostic_error(format!(
+            "cannot publish Rust artifact without a filename: '{}'",
+            artifact_path.display()
+        ))));
+    };
+    let destination = out_dir.join(file_name);
+    if crate::package::absolutize_path(artifact_path)
+        == crate::package::absolutize_path(&destination)
+    {
+        return Ok(destination);
+    }
+    fs::create_dir_all(out_dir).map_err(|error| {
+        Box::new(crate::package_diagnostic_error(format!(
+            "failed to create Rust artifact output directory '{}': {error}",
+            out_dir.display()
+        )))
+    })?;
+    fs::copy(artifact_path, &destination).map_err(|error| {
+        Box::new(crate::package_diagnostic_error(format!(
+            "failed to copy Rust artifact '{}' to '{}': {error}",
+            artifact_path.display(),
+            destination.display()
+        )))
+    })?;
+    Ok(destination)
+}
+
 /// Create parent directories and overwrite a single output file with `bytes`.
 ///
 /// Writes directly rather than atomically; no rollback is attempted after a partial write.
@@ -946,12 +1026,16 @@ fn single_file_rust_runtime_plan(
     })
 }
 
-/// Resolve the manifest before applying an explicit CLI target override.
+/// Whether a compiler target is named by one of the emitted-host spellings in the CLI registry.
 ///
-/// A discovered manifest supplies its declared target, or FHIR when it declares none. With no
-/// manifest, `command.target` is the fallback. Reading first ensures that a malformed manifest or
-/// unsupported declaration remains fatal even when the CLI target would otherwise override it.
-/// Availability in this binary is checked separately by the caller.
+/// The registry supplies compiler identity and user-facing names; product feature names and
+/// private target enum variants are deliberately not repeated here.
+fn emitted_host_target(target: Target) -> bool {
+    ["python", "c", "swift", "go", "ts"]
+        .into_iter()
+        .any(|name| super::target_gate::target_for_cli_spelling(name) == Some(target))
+}
+
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
     let manifest_target = match manifest_build_target_for_input(input_path) {
         Ok(target) => target,
@@ -1000,6 +1084,15 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// input. The argument wrapper additionally excludes empty input and stdin. This predicate emits
 /// no diagnostics, creates no files, and does not compile the source.
 pub fn use_package_compiler(target: Target, path: &std::path::Path, force_package: bool) -> bool {
+    use_package_compiler_with_locale(target, path, force_package, None)
+}
+
+pub fn use_package_compiler_with_locale(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+    locale: Option<&str>,
+) -> bool {
     if force_package {
         return true;
     }
@@ -1029,7 +1122,9 @@ pub fn use_package_compiler(target: Target, path: &std::path::Path, force_packag
         // route. The `c` target keeps its single-file emit route and its
         // named import refusal here; only `faber build` widens the rule
         // (`use_package_compiler_for_build`).
-        if target == Target::MirClif && super::manifestless_file_declares_non_kernel_import(path) {
+        if target == Target::MirClif
+            && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
+        {
             return true;
         }
     }
@@ -1056,12 +1151,21 @@ pub fn use_package_compiler_for_build(
     path: &std::path::Path,
     force_package: bool,
 ) -> bool {
-    if use_package_compiler(target, path, force_package) {
+    use_package_compiler_for_build_with_locale(target, path, force_package, None)
+}
+
+pub fn use_package_compiler_for_build_with_locale(
+    target: Target,
+    path: &std::path::Path,
+    force_package: bool,
+    locale: Option<&str>,
+) -> bool {
+    if use_package_compiler_with_locale(target, path, force_package, locale) {
         return true;
     }
     target == Target::HirC
         && path.extension().is_some_and(|ext| ext == "fab")
-        && super::manifestless_file_declares_non_kernel_import(path)
+        && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
 }
 
 /// CLI-argument variant of [`use_package_compiler`].

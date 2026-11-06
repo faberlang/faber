@@ -8,10 +8,6 @@ summary = "Expanded views pin element values in both shape-hole positions, where
 related = ["tensor", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 1.0, 2.0]
-[1.0, 2.0, 1.0, 2.0]
-
 +++ faber
 # The flatten hides the axis layout, so both hole positions print the same
 # values: `expanded([_, 2])` repeats each element down the new axis and
@@ -24,3 +20,7 @@ main {
     let tf32[2, 2] f ← v.expanded([2, _]).materialize()
     print f.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 1.0, 2.0]
+[1.0, 2.0, 1.0, 2.0]

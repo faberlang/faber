@@ -9,10 +9,6 @@ syntax = "copia.unio | intersectio | differentia | symmetrica | subcopia | super
 related = ["copia", "intrinseca"]
 locale = "en"
 
-+++ text stdout
-[1, 2, 3, 4, 6] [2] [1, 3] [1, 3, 4, 6]
-true true
-
 +++ faber
 # =============================================================================
 # copia — Compiler-owned copia set-algebra methodi
@@ -74,3 +70,7 @@ main {
     print omnesOrd, communiaOrd, reliquaOrd, disiunctaOrd
     print subcopiaest, supercopiaest
 }
+
++++ text stdout
+[1, 2, 3, 4, 6] [2] [1, 3] [1, 3, 4, 6]
+true true

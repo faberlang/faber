@@ -9,19 +9,6 @@ syntax = "si <cond> { iace } cape <err> { redde <outer value> } secus { … }"
 related = ["cape", "si", "secus", "sin", "fac", "elige", "iace", "conversio"]
 locale = "la"
 
-+++ text stdout
-2
-0
-1
-3
-4
-5
-0
-0
-2
-7
-0
-
 +++ faber
 # =============================================================================
 # receptio — a caught throw resolves inside its own arm or construct.
@@ -136,3 +123,16 @@ incipit {
     nota lectio("7")
     nota lectio("non numerus")
 }
+
++++ text stdout
+2
+0
+1
+3
+4
+5
+0
+0
+2
+7
+0

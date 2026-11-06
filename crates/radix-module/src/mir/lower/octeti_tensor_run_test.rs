@@ -1,5 +1,5 @@
 //! Run pins for the bulk byte decode with a `lista<b8>` source (need
-//! 6a13d711, octeti retirement slice 2d): a little-endian decode of a byte
+//! 6a13d711, bytes retirement slice 2d): a little-endian decode of a byte
 //! list value, and the clause-free 8-bit element row. Also the run-time
 //! extent form: the target shape names `size` locals whose
 //! values are known only at run time.

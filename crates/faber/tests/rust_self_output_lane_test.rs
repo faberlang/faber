@@ -33,7 +33,7 @@ main {
     bump_literal(mut out)
     print out.flatten()
     for from [0, 1, 4] let count {
-        const size N ← count
+        let size N ← count
         mut tensor<f32, [size N]> dynamic ← tf32[size N] {}
         bump_runtime(mut dynamic)
         bump_runtime(mut dynamic)

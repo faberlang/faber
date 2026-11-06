@@ -10,7 +10,9 @@ syntax = "tag <string>"
 related = ["solum", "temporis"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # tag — Attaches a test tag string.
@@ -41,3 +43,5 @@ locale = "en"
 test "tagged case" tag "focus" {
     assert true
 }
+
++++ text stdout

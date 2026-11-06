@@ -10,6 +10,10 @@ summary = "A d64 literal cannot carry a ninth fractional digit because its scale
 syntax = "let d64 fine ← 0.000000001"
 related = ["d64", "numerus"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # d64 literal scale — precision loss is refused, never rounded

@@ -23,7 +23,7 @@ use radix_types::Primitive;
 enum ObjectFieldStyle {
     /// Genus struct construction: `field = value`.
     Genus,
-    /// JSON valor / tabula ascribes: `"key": value`.
+    /// JSON value / tabula ascribes: `"key": value`.
     Json,
 }
 
@@ -37,14 +37,14 @@ impl ObjectFieldStyle {
     }
 }
 
-/// Whether a raw `textus` payload cannot be re-lexed inside `"..."`.
+/// Whether a raw `text` payload cannot be re-lexed inside `"..."`.
 ///
 /// The interned payload keeps escapes as written, so the scan is backslash
 /// aware: a backslash consumes the following character, which makes `\"` an
 /// escaped quote rather than a terminator. Quotes fail on an unescaped `"`, on
 /// a line break, and on `\»`, which is a valid guillemet escape rather than a
 /// quote one.
-fn textus_needs_guillemets(text: &str) -> bool {
+fn text_needs_guillemets(text: &str) -> bool {
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
         match ch {
@@ -76,7 +76,7 @@ impl super::FaberCodegen<'_> {
         self.write_object_field(field, ObjectFieldStyle::Genus, names, surface, writer);
     }
 
-    /// Append one JSON-style valor/tabula field, quoting named keys and using `:` for values.
+    /// Append one JSON-style value/tabula field, quoting named keys and using `:` for values.
     ///
     /// Computed keys retain brackets; spread keys have no separate value slot. A missing value
     /// prints only the key, without validating whether that field shape is legal here.
@@ -172,7 +172,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.format_float_literal(*value));
                 }
             }
-            HirLiteral::String(sym) => self.write_textus_literal(*sym, writer),
+            HirLiteral::String(sym) => self.write_text_literal(*sym, writer),
             HirLiteral::Ascii(sym) => {
                 writer.write("'");
                 writer.write(self.interner.resolve(*sym));
@@ -184,7 +184,7 @@ impl super::FaberCodegen<'_> {
                 writer.write("|");
             }
             HirLiteral::JsonValor(value) => {
-                self.write_json_valor(value, writer);
+                self.write_json_value(value, writer);
             }
             HirLiteral::Regex(pattern, _flags) => {
                 writer.write(surface.type_surface(TypeBindingKind::Primitive(Primitive::Regex)));
@@ -230,9 +230,9 @@ impl super::FaberCodegen<'_> {
     ///
     /// Neither branch decodes or repairs escapes. The caller must supply a payload valid
     /// for the chosen delimiter; `write_raw` keeps multiline content free of writer indentation.
-    pub(super) fn write_textus_literal(&self, sym: Symbol, writer: &mut CodeWriter) {
+    pub(super) fn write_text_literal(&self, sym: Symbol, writer: &mut CodeWriter) {
         let text = self.interner.resolve(sym);
-        if textus_needs_guillemets(text) {
+        if text_needs_guillemets(text) {
             writer.write("«");
             writer.write_raw(text);
             writer.write("»");
@@ -253,7 +253,7 @@ impl super::FaberCodegen<'_> {
     ) {
         writer.write(surface.keyword(TokenKind::Insere));
         writer.write(" ");
-        self.write_textus_literal(path, writer);
+        self.write_text_literal(path, writer);
     }
 
     /// Return a locale-independent float spelling, retaining a decimal point for whole values.
@@ -284,7 +284,7 @@ impl super::FaberCodegen<'_> {
     /// Append double-quoted interned source text without adding or normalizing escapes.
     ///
     /// `sym` must belong to this generator's interner and already be safe inside quotes.
-    /// Unlike `write_textus_literal`, this helper never switches delimiters.
+    /// Unlike `write_text_literal`, this helper never switches delimiters.
     pub(super) fn write_quoted_symbol(&self, sym: Symbol, writer: &mut CodeWriter) {
         writer.write("\"");
         writer.write(self.interner.resolve(sym));
@@ -296,7 +296,7 @@ impl super::FaberCodegen<'_> {
     /// Empty objects and arrays have no inner spaces. Strings retain raw source escapes;
     /// booleans and null always use JSON's English spellings, independent of the Faber locale.
     /// Float values use the shared formatter, not an authored digit-text witness.
-    fn write_json_valor(&self, value: &radix_syntax::JsonValue, writer: &mut CodeWriter) {
+    fn write_json_value(&self, value: &radix_syntax::JsonValue, writer: &mut CodeWriter) {
         use radix_syntax::JsonValue;
         match value {
             JsonValue::Object(members) => {
@@ -309,7 +309,7 @@ impl super::FaberCodegen<'_> {
                         }
                         self.write_quoted_symbol(member.key, writer);
                         writer.write(": ");
-                        self.write_json_valor(&member.value, writer);
+                        self.write_json_value(&member.value, writer);
                     }
                     writer.write(" ");
                 }
@@ -321,7 +321,7 @@ impl super::FaberCodegen<'_> {
                     if index > 0 {
                         writer.write(", ");
                     }
-                    self.write_json_valor(element, writer);
+                    self.write_json_value(element, writer);
                 }
                 writer.write("]");
             }

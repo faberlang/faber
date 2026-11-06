@@ -193,6 +193,9 @@ impl Emitter<'_> {
         if let Ty::Tensor(elem) = ty {
             return Ok(format!("faber_tensor_{}", elem.marker()));
         }
+        if let Ty::Vector(elem, width) = ty {
+            return Ok(crate::vector::carrier_name(elem.family(), width));
+        }
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
         }

@@ -10,6 +10,13 @@ syntax = "@ operandus [ceteri] <type> <binding> [descriptio \"...\"] [ubique] [v
 related = ["optio", "cli", "imperium", "ceteri", "ubique"]
 locale = "en"
 no_expected = "prints-nothing"
+
+[case]
+args = ["input.txt", "extra.txt"]
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # operandus — Declares a CLI operand annotation.

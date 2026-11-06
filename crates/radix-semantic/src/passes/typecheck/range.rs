@@ -34,6 +34,31 @@ const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
 /// A binder spelling may not also name an extent reference.
 const ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING: &str = "itera_range_extent_binder_shadowing";
 
+/// Reject a one-range loop whose binder spelling also appears in its extent.
+pub(super) fn check_range_extent_binder_shadowing(
+    checker: &mut TypeChecker<'_>,
+    range: &HirExpression,
+    binder_name: Symbol,
+) {
+    let mut collector = ExtentReferenceCollector::default();
+    collector.visit_expr(range);
+    for def in collector.defs {
+        let referenced = checker
+            .binding_names
+            .get(&def)
+            .copied()
+            .or_else(|| checker.resolver.get_symbol(def).map(|symbol| symbol.name));
+        if referenced == Some(binder_name) {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING,
+                range.span,
+            );
+            break;
+        }
+    }
+}
+
 /// Check a range product, type its scoped binders and body, and return `vacuum`.
 ///
 /// The caller supplies parallel source-ordered lists with analysis-local IDs. Each source is

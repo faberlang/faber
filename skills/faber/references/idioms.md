@@ -39,7 +39,7 @@ Prefer:
 - `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
 - capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are retired `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export
-- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. Lift an `int` only explicitly at the checked store: `const size N ← n` captures the value, and `size n` marks a run-time tensor extent. A negative lift reports a recoverable error; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
+- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`); a run-time `const size N ← n` is `PARSE010 runtime_const_retired`. The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
 - no byte type words: `bytes`, `octeti`, `byte` and `octetus` are gone with no aliases; use `list<b8>` / `list<b8, size N>`, `b8` for raw byte bits and `u8` for a numeric byte
 - a newline ends a bare `return`; a returned expression must begin on the `return` line
 - no mixing plain and numbered template holes: it stays legal but warns `WARN035 mixed_plain_numbered_template_holes`, and plain holes count from argument 0 independently of numbered ones; number every hole
@@ -55,7 +55,7 @@ Avoid:
 - nullable or optional syntax that is not in `EBNF.md` (`T?`, prefix `if` (la `si`) on types, etc.); the null type is `T ∪ none` in en and `T ∪ nihil` in la, and the null value is `null` (la `nulla`)
 - the retired wrapped numerics `int<i32>` / `float<f32>` (la `numerus<i32>` / `fractus<f32>`; `PARSE040 numeric_wrapper_retired`); write `i32`, `f32`
 - `static` (la `generis`) anywhere: a module-level `static` is `PARSE010 static_decl_retired` and a class member `static` is `static_member_retired`; a type-level constant is a class member `const T X = e`
-- the retired binding words: en `var` (now `mut`, `PARSE010 var_retired`) and a run-time `const T x ← e` (now `let`, `PARSE010 runtime_const_retired`; la `fixum T x ← e` becomes `sit`)
+- the retired binding words: en `var` (now `mut`, `PARSE010 var_retired`) and `const size N ← e` (la `fixum magnitudo N ← e`) is retired with `PARSE010 runtime_const_retired`; the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
 - `@ future` / `@ cursor` (la `@ futura`) in new code
 - anonymous `{ key = expr }` objects — use JSON `{ "key": constant }` or `Type { field = expr }`
 
@@ -274,7 +274,7 @@ kind = "keyword"
 category = "control-flow"
 canonical = true
 summary = "Cartesian walk of two ranges with two binders."
-syntax = "for range <a> ‥ <b>, <c> ‥ <d> let <i>, <j> { }"
+syntax = "for range <a> ‥ <b>, range <c> ‥ <d> let <i>, <j> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
@@ -371,8 +371,8 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Append a whole list in place → `xs.extend(ys)`: the receiver must be an unbounded `mut list<T>` (bounded and ranged receivers are refused), order is kept, and `xs.extend(xs)` appends the originals once.
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
   Never hand-index with a counter loop when `at [...]` exists.
-- Lockstep walk of N aligned lists → `for from a, b let x, y`
-  (la `itera ex a, b sit x, y`). N sources carry N name binders; one
+- Lockstep walk of N aligned lists → `for from a and b let x and y`
+  (la `itera ex a et b sit x et y`). N sources carry N name binders; one
   optional shared `at [i]` names the common index and never grows with N.
   Lengths must be equal — statically known lengths are compared at check and
   dynamic lengths abort before the first body visit (fail-closed, never
@@ -381,16 +381,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
   `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
   counter — the lockstep series exists exactly for that index-free shape.
-- Cartesian walk of N declared ranges → `for range a ‥ b, c ‥ d let i, j`
-  (en). N ranges yield the full output-space product in leftmost-outermost
-  row-major order: the first binder is the outer loop, the last the inner.
-  Use it when the product itself is the declared output space (grids,
-  pair enumeration, coordinate sweeps); keep `for from a, b let x, y`
-  for aligned zip walks over containers — ranges multiply, sources align.
-  Reductions stay explicit (`reduce via sum` and its sibling operators); the range walk only
-  visits coordinates. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`,
-  `range-product-n3.fab`; declines and semantics in
-  `range-product-decline.fab` and `range-product-semantics.fab`.
+- **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators). Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
   `reduce via sum from a at [i] let s { return s }`
@@ -597,7 +588,7 @@ sequence with no container being walked. LLM training priors push toward the
 range-plus-index form because most languages lack this container iteration; in
 Faber, the container walk **is** the default. When several index-aligned lists
 walk together, the same rule reaches the lockstep series
-(`for from a, b let x, y`) instead of a shared counter.
+(`for from a and b let x and y`) instead of a shared counter.
 
 Mechanical enforcement is partial: a literal
 index past a static bound is `SEM011 index_provably_out_of_bounds` at check

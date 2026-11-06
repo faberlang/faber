@@ -1842,7 +1842,7 @@ functio host_nested(tensor<f32, [2, 3]> x) → vacuum {
 
 #[test]
 fn apud_route_a_bounded_lista_nest_admits_product_lanes() {
-    // `apud` x the sibling Route A (full-literal bounded lista, AEU-3 live):
+    // `apud` x the sibling Route A (full-literal bounded list, AEU-3 live):
     // the nest admits with the product lane count like any other unit pair.
     let result = analyze(
         r#"
@@ -1880,59 +1880,46 @@ functio nested_lista(tensor<f32, [4]> x) → f32 {
 }
 
 #[test]
-fn nary_range_product_never_admits_an_unroll_recipe() {
-    // NR-2 (nary-range-walk): the Cartesian `itera ab` product has no AIR
-    // unroll recipe. `classify_itera_expr` only admits the single-source
-    // `Itera`, so the product stays fail-closed: the air lane declines it
-    // as SEM059.itera_loop and nothing is erased or spliced.
-    let errors = air_errors(
+fn nested_range_clauses_are_refused_before_air_unroll() {
+    let result = analyze(
         r#"
 @ radix lane "air"
 functio grid(numerus m, numerus n) → numerus {
     varia numerus total ← 0
-    itera ab 0‥m, 0‥n sit i, j {
+    itera ab 0‥m, ab 0‥n sit i, j {
         total ← i
     }
     redde total
 }
 "#,
     );
-    expect_issue(&errors, "itera_loop");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses stay a named lowering refusal: {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
-fn nary_range_product_off_air_lane_is_left_in_place() {
-    // Off the air lane the product is ordinary HIR for the MIR pipeline
-    // (NR-3): the unroll pass must not touch it.
+fn nested_range_clauses_are_refused_off_air_too() {
     let result = analyze(
         r"
 functio grid(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, 0‥n sit i, j { }
+    itera ab 0‥m, ab 0‥n sit i, j { }
 }
 ",
     );
     assert!(
-        result.is_ok(),
-        "non-AIR range product must keep ordinary lowering: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses stay a named lowering refusal: {:?}",
         result.diagnostics
     );
-    let hir = result.hir.as_ref().expect("typed HIR");
-    let mut found = FindIteraRange(false);
-    walk_program(&mut found, hir);
-    assert!(
-        found.0,
-        "non-AIR-lane range product must remain untouched by the unroll pass"
-    );
-}
-
-struct FindIteraRange(bool);
-impl HirVisitor for FindIteraRange {
-    fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::IteraRange { .. }) {
-            self.0 = true;
-        }
-        walk_expr(self, expr);
-    }
 }
 
 /// A-180: when the loop is the block's tail expression every statement of the

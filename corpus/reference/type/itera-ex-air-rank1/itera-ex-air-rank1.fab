@@ -9,6 +9,10 @@ syntax = "@ radix lane \"air\"; itera ex tensor<T, [N]>"
 related = ["tensor", "ex", "itera", "radix"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # itera-ex-air-rank1 — AIR-lane rank-1 tensor iteration.

@@ -11,7 +11,9 @@ aliases = ["type parameters", "magnitudo"]
 related = ["typus", "functio"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # generics — Angle-bracket generic parameters on functions and declarations.
@@ -46,3 +48,5 @@ fn identitas<T>(T value) → T {
 fn primum<T>(list<T> res) → T ∪ none {
     return res.first()
 }
+
++++ text stdout

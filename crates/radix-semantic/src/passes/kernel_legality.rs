@@ -116,9 +116,9 @@ pub(super) struct KernelFact {
 /// Module-level facts shared by the body walk and the type classifier.
 #[derive(Debug, Default)]
 pub(super) struct ModuleFacts {
-    /// Local top-level functions and struct methods with a nucleum role, keyed by definition.
+    /// Local top-level functions and struct methods with a kernel role, keyed by definition.
     pub kernels: FxHashMap<DefId, KernelFact>,
-    /// Top-level functions and struct methods with no nucleum role; interface methods are absent.
+    /// Top-level functions and struct methods with no kernel role; interface methods are absent.
     pub host_functions: FxHashSet<DefId>,
     /// Independently proven helpers admitted in device call position without changing kernel facts.
     pub eligible_helpers: FxHashSet<DefId>,

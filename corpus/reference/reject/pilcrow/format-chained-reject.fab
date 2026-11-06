@@ -11,6 +11,10 @@ locale = "en"
 canonical = false
 no_expected = "rejects"
 diagnostic = "PARSE030:format_chained"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ¶ — the format operator does not chain

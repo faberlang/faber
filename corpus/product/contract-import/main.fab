@@ -1,5 +1,6 @@
-+++ text stdout
-circle 25
++++ toml
+[case]
+category = "package"
 
 +++ faber
 # A contract-typed argument across modules: `shapes.Circle` names
@@ -16,3 +17,6 @@ main {
     let shapes.Circle c ← shapes.Circle { radius = 25 }
     print render(c)
 }
+
++++ text stdout
+circle 25

@@ -237,7 +237,7 @@ functio indices(lista<numerus> xs) → vacuum {
 
 #[test]
 fn apud_on_ragged_nested_list_rejects_with_rank1_arity() {
-    // D3.1: a lista is rank 1 — `xs[i]` takes one index — so two names are
+    // D3.1: a list is rank 1 — `xs[i]` takes one index — so two names are
     // an arity mismatch, never a ragged rank-2 walk.
     assert_rejects_arity(
         r"

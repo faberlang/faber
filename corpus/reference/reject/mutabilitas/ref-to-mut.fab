@@ -9,6 +9,10 @@ related = ["ref", "mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:ref_to_mut_or_own_position"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — ref into mut (MU-2)

@@ -9,10 +9,6 @@ syntax = "p ← p + 1.0"
 related = ["d64", "mut", "literal"]
 locale = "en"
 
-+++ text stdout
-3.5
-3.5
-
 +++ faber
 # A decimal literal in a mutable decimal parameter
 #
@@ -35,3 +31,7 @@ main {
     print p
     print increment_local()
 }
+
++++ text stdout
+3.5
+3.5

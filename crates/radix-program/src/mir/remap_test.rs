@@ -39,7 +39,7 @@ fn provider_route_symbols_keep_their_text_after_module_merge() {
 }
 
 #[test]
-fn filum_declaration_symbols_keep_their_text_after_module_merge() {
+fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     let mut source = Interner::new();
     let filum_binder = source.intern("filum_f");
     let term_binder_name = source.intern("term");
@@ -82,18 +82,18 @@ fn filum_declaration_symbols_keep_their_text_after_module_merge() {
         return_ty: MirType::semantic(types.primitive(Primitive::Numerus)),
     };
     remap_runtime_call_text_symbols(&mut call, &source, &mut target);
-    let MirIntrinsic::FilumReduce(filum) = call.intrinsic else {
-        panic!("filum identity changed")
+    let MirIntrinsic::FilumReduce(reduction) = call.intrinsic else {
+        panic!("reduction identity changed")
     };
-    let filum_binder = filum.filum_binder.expect("filum binder name");
-    assert_eq!(target.resolve(filum_binder), "filum_f");
-    let term_binder = filum.term_binder_name.expect("term binder name");
+    let reduction_binder = reduction.filum_binder.expect("reduction binder name");
+    assert_eq!(target.resolve(reduction_binder), "filum_f");
+    let term_binder = reduction.term_binder_name.expect("term binder name");
     assert_eq!(target.resolve(term_binder), "term");
-    let coordinate = filum.coordinates[0].name.expect("coordinate name");
+    let coordinate = reduction.coordinates[0].name.expect("coordinate name");
     assert_eq!(target.resolve(coordinate), "lane");
     // The captured term body is real MIR: its nested intrinsics ride the same
     // remap, or the merged program resolves a foreign symbol as template text.
-    let MirStatementKind::RuntimeCall { call, .. } = &filum.term_body[0].kind else {
+    let MirStatementKind::RuntimeCall { call, .. } = &reduction.term_body[0].kind else {
         panic!("expected nested runtime call")
     };
     let MirIntrinsic::FormatString { template } = &call.intrinsic else {

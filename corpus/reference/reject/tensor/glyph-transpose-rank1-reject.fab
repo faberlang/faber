@@ -10,6 +10,10 @@ related = ["tensor", "ᵀ", "glyph-transpose"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:glyph_transpose_rank1_no_row_column_distinction"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

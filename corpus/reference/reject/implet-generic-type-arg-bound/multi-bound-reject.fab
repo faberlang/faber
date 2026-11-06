@@ -10,6 +10,10 @@ related = ["implet", "implendum", "generic"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:generic_type_arg_bound"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # implet on an intersection bound — a type argument misses one conjunct

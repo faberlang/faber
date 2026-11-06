@@ -10,6 +10,10 @@ related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:template_type_args"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # scriptum — type arguments on a template application

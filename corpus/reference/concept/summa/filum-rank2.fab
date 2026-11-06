@@ -8,6 +8,10 @@ syntax = "reducta via summa ex <tensor> apud [i, j] filum f sit s { redde <term>
 related = ["summa", "filum", "apud", "tensor"]
 locale = "la"
 no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # summa filum rank-2 — distributed reduction with two coordinates

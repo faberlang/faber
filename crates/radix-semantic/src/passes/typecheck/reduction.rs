@@ -1418,7 +1418,7 @@ impl ReductionBodyState {
         }
         match checker.nucleum_roles.get(&def_id).copied() {
             Some(NucleumRole::Fragment) => {}
-            // A kernel the filum pass inlines into its caller (public or
+            // A kernel the thread pass inlines into its caller (public or
             // private) is a term function here; its body is proved
             // write-free after typecheck (`filum_independence`).
             Some(NucleumRole::Entry) if checker.inlinable_kernels.contains(&def_id) => {}

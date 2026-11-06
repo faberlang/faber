@@ -1,6 +1,6 @@
 //! Regression coverage for structured diagnostic issue arguments on index/access operand type mismatches.
 //!
-//! These tests prove that textus, lista, tabula, and unsupported index receivers
+//! These tests prove that text, list, tabula, and unsupported index receivers
 //! each emit a targeted issue string rather than a generic type mismatch.
 
 use radix_diagnostics::DiagnosticArg;

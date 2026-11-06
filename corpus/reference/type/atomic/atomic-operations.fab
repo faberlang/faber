@@ -9,7 +9,8 @@ syntax = "atomic<i32> | atomic<u32>"
 related = ["numerus"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
 
 +++ faber
 # =============================================================================
@@ -49,3 +50,5 @@ fn atomic_ops(mut atomic<i32> cell, i32 value) → bool {
     let i32 old ← cell.exchange(loaded)
     return cell.compare_exchange(old, value)
 }
+
++++ text stdout

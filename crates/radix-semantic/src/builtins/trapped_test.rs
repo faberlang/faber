@@ -45,7 +45,7 @@ fn trapped_variant_arms_bind_applied_payload_witnesses() {
     assert_accepts(
         "functio f(trapped<numerus, textus> t) → numerus {\n    discerne t {\n        casu returned sit value { redde value + 1 }\n        casu thrown sit error { redde error.longitudo() }\n    }\n}\n",
     );
-    // And the witness is real: a textus-only member access inside the
+    // And the witness is real: a text-only member access inside the
     // `returned` arm is a typed error rather than an open hole that defers
     // to MIR validation.
     assert_rejects_with_issue(

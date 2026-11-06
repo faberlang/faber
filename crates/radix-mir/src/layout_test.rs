@@ -279,7 +279,7 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     // OpaqueHandle by design (21): the nine non-physical primitives plus the
     // twelve opaque carriers. `octeti<N>` with a literal capacity refines to
     // a byte `DeviceView` (pinned by MLC-1) and the bounded array/ascii/
-    // textus families to physical aggregates (MLC-3); the census seats here
+    // text families to physical aggregates (MLC-3); the census seats here
     // are the runtime-length / non-literal-capacity states, which stay opaque
     // by design (MLC-6).
     for prim in [

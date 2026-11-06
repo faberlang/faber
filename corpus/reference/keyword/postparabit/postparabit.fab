@@ -10,7 +10,9 @@ syntax = "postparabit <block>"
 related = ["postpara", "praeparabit"]
 locale = "en"
 
-+++ text stdout
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # postparabit — Registers an async after-each test hook.
@@ -46,3 +48,5 @@ describe "async hooks" {
         assert true
     }
 }
+
++++ text stdout

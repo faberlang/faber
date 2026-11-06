@@ -11,6 +11,10 @@ related = ["scriptum", "textus", "instans"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:format_spec_malformed"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ¶ — an unparseable format spec

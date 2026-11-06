@@ -9,10 +9,6 @@ syntax = "let _ input ← read"
 related = ["lege"]
 locale = "en"
 
-+++ text stdin
-+++ text stdout
-none
-
 +++ faber
 # =============================================================================
 # keyword-as-ident — unshadowed `read` builtin
@@ -49,3 +45,8 @@ main {
     let string ∪ none input ← read
     print input
 }
+
++++ text stdin
+
++++ text stdout
+none

@@ -366,6 +366,7 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
+                ..
             } => self.itera(
                 out,
                 coordinates,
@@ -383,6 +384,7 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
+                ..
             } if coordinates.is_empty() => {
                 self.range_loop(out, (*binding, *binding_name), iter, body, *mutable)
             }
@@ -415,7 +417,7 @@ impl Emitter<'_> {
                     return Err(unsupported("panic with a message that is not text"));
                 }
                 self.support.need(Helper::Trap);
-                self.line(out, &format!("faber_abort({});", message.text));
+                self.line(out, &format!("faber_abort_dynamic({});", message.text));
                 Ok(())
             }
             HirExpressionKind::Adfirma(cond, message) => {
@@ -722,7 +724,7 @@ impl Emitter<'_> {
         self.support.need(Helper::Trap);
         self.line(out, &format!("if (!{test}) {{"));
         self.depth += 1;
-        self.line(out, &format!("faber_abort({failure_text});"));
+        self.line(out, &format!("faber_abort_dynamic({failure_text});"));
         self.depth -= 1;
         self.line(out, "}");
         Ok(())
@@ -1097,7 +1099,11 @@ impl Emitter<'_> {
         self.line(
             out,
             &format!(
-                "if ({source}->keys->len != {source}len) faber_trap(\"map changed size during iteration\");"
+                "if ({source}->keys->len != {source}len) {{ {trap}; }}",
+                trap = crate::trap::c_trap_lit(
+                    "map changed size during iteration",
+                    radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                ),
             ),
         );
         self.line(
@@ -1145,7 +1151,11 @@ impl Emitter<'_> {
         self.line(
             out,
             &format!(
-                "if ({source}->keys->len != {source}len) faber_trap(\"map changed size during iteration\");"
+                "if ({source}->keys->len != {source}len) {{ {trap}; }}",
+                trap = crate::trap::c_trap_lit(
+                    "map changed size during iteration",
+                    radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                ),
             ),
         );
         self.depth -= 1;
@@ -1207,8 +1217,12 @@ impl Emitter<'_> {
             self.line(
                 out,
                 &format!(
-                    "if ({name}->len != {}->len) faber_abort(\"itera lockstep sources must have equal length\");",
-                    names[0]
+                    "if ({name}->len != {}->len) {{ {}; }}",
+                    names[0],
+                    crate::trap::c_abort_lit(
+                        "itera lockstep sources must have equal length",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                    ),
                 ),
             );
         }
@@ -1388,6 +1402,13 @@ impl Emitter<'_> {
                 base.ty.map(|ty| classify(self.types, ty)).transpose()?
             {
                 let line = self.tensor_index_write(base, index, value, elem)?;
+                self.line(out, &line);
+                return Ok(());
+            }
+            if let Some(Ty::Vector(element, width)) =
+                base.ty.map(|ty| classify(self.types, ty)).transpose()?
+            {
+                let line = self.vector_write(base, index, value, element, width)?;
                 self.line(out, &line);
                 return Ok(());
             }
@@ -1573,6 +1594,19 @@ impl Emitter<'_> {
                         )
                     }
                     Value::Text => ("%s", value.text),
+                    Value::Valor => {
+                        self.support.need(Helper::Valor);
+                        (
+                            "%s",
+                            format!(
+                                "faber_valor_show(faber_a, {}, {}, {}, {})",
+                                value.text,
+                                yes,
+                                no,
+                                self.text_literal(&tokens.none)?
+                            ),
+                        )
+                    }
                     // The module's locale words: `true` / `false` for an `en`
                     // program, `verum` / `falsum` for a `la` one.
                     Value::Truth => ("%s", format!("({} ? {yes} : {no})", value.text)),
@@ -1582,6 +1616,9 @@ impl Emitter<'_> {
                     Value::Map(..) => return Err(unsupported("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
                     Value::Tensor(_) => return Err(unsupported("printing a tensor")),
+                    Value::Vector(element, width) => {
+                        ("%s", self.vector_show(&value, element, width)?)
+                    }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (

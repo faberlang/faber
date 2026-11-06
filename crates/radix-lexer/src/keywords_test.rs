@@ -29,7 +29,7 @@ fn nonnumerus_registry_row_is_tokenless_literal_context() {
 // =============================================================================
 
 #[test]
-fn filum_has_keyword_row_after_sfr2() {
+fn thread_word_has_keyword_row_after_sfr2() {
     // SFR-2 completion: the registered row carries the parser-owned surface.
     assert!(
         lookup_keyword_spec("filum").is_some(),
@@ -38,7 +38,7 @@ fn filum_has_keyword_row_after_sfr2() {
 }
 
 #[test]
-fn filum_lexes_as_plain_identifier_in_every_position() {
+fn thread_word_lexes_as_plain_identifier_in_every_position() {
     for source in [
         "filum",
         "sit numerus filum ← 1",
@@ -52,20 +52,20 @@ fn filum_lexes_as_plain_identifier_in_every_position() {
             "'{source}' must lex cleanly with filum as a plain identifier, got {:?}",
             result.errors
         );
-        let filum_tokens: Vec<_> = result
+        let thread_tokens: Vec<_> = result
             .tokens
             .iter()
             .filter(|token| &source[token.span.start as usize..token.span.end as usize] == "filum")
             .collect();
         assert!(
-            !filum_tokens.is_empty(),
+            !thread_tokens.is_empty(),
             "'{source}' must emit a filum token"
         );
         assert!(
-            filum_tokens
+            thread_tokens
                 .iter()
                 .all(|token| matches!(token.kind, crate::TokenKind::Ident(_))),
-            "'{source}': filum must lex as an identifier, got {filum_tokens:?}"
+            "'{source}': filum must lex as an identifier, got {thread_tokens:?}"
         );
         let spec = lookup_keyword_spec("filum").expect("filum registry row");
         assert!(spec.token_kind.is_none(), "filum stays tokenless");
@@ -73,7 +73,7 @@ fn filum_lexes_as_plain_identifier_in_every_position() {
 }
 
 #[test]
-fn filum_substring_law_keeps_containing_identifiers_plain() {
+fn thread_word_substring_law_keeps_containing_identifiers_plain() {
     // Identifiers that merely contain "filum" as a substring stay identifiers;
     // the contextual keyword claim is exact-spelling only.
     for spelling in ["filum_x", "x_filum", "profilum", "filumensis"] {

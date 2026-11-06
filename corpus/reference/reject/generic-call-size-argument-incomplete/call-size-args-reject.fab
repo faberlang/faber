@@ -10,6 +10,9 @@ related = ["tensor", "size", "generic"]
 locale = "en"
 diagnostics = ["PARSE030:expected_expression"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 fn take<size M, size N>(tensor<f32, [M, N]> value) → tensor<f32, [M, N]> {

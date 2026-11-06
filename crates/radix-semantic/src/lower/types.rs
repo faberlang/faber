@@ -1071,7 +1071,7 @@ impl Lowerer<'_> {
             return Some(ty);
         }
 
-        // The dynamic SQL-row carrier is a text-keyed map with valor cells.
+        // The dynamic SQL-row carrier is a text-keyed map with value cells.
         if name_str == "series" {
             if !params.is_empty() {
                 self.error("series_params");
@@ -1333,7 +1333,7 @@ impl Lowerer<'_> {
     /// Width spellings and integer-policy wrappers use their separate named-type paths; this
     /// constructor otherwise accepts only a bare primitive and records an error on parameters.
     fn lower_primitive_type(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {
-        // Textus/ascii capacities are index arguments, not types. Handle them before the
+        // text/ascii capacities are index arguments, not types. Handle them before the
         // type-only adapter so literal and symbolic capacities enter the shared index arena.
         if matches!(prim, Primitive::Ascii | Primitive::Textus) {
             return self.lower_bounded_primitive(prim, params);
@@ -1364,7 +1364,7 @@ impl Lowerer<'_> {
         self.types.primitive(prim)
     }
 
-    /// Lower bare or single-capacity ascii/textus, retaining holes or parameters as index terms.
+    /// Lower bare or single-capacity ascii/text, retaining holes or parameters as index terms.
     ///
     /// The caller selects only `Ascii` or `Textus`. Ascii formatting hints are refused as
     /// capacities; wrong arity and failed index conversion recover with `Type::Error`.
@@ -1500,7 +1500,7 @@ impl Lowerer<'_> {
 
     /// Check collection arity and lower type arguments, except for index-bearing sequence forms.
     ///
-    /// Lista, queue, and stack must be dispatched first because their capacity/range slots are
+    /// list, queue, and stack must be dispatched first because their capacity/range slots are
     /// index syntax that a type-only adapter would reject. Other collections use their declared
     /// `CollectionKind` arity and constructor; invalid arity yields an error type.
     fn lower_collection_type(

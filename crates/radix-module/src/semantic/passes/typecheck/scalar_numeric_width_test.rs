@@ -1,8 +1,8 @@
 //! Regression coverage for scalar numeric width inference, arithmetic, and codegen emission.
 //!
-//! These tests lock the typecheck rules for fractus widths (f16, f32, f64, bf16),
-//! numerus widths (i8, i16, i32, i64, u8, u16, u32, u64), modular word arithmetic,
-//! cross-family rejection, explicit widening/narrowing conversio, and target-level
+//! These tests lock the typecheck rules for float widths (f16, f32, f64, bf16),
+//! number widths (i8, i16, i32, i64, u8, u16, u32, u64), modular word arithmetic,
+//! cross-family rejection, explicit widening/narrowing conversion, and target-level
 //! unsupported-width diagnostics.
 
 use crate::codegen::Target;

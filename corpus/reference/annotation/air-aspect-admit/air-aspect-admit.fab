@@ -9,6 +9,10 @@ syntax = "itera ab <literal range> sit <ident>; return <path>"
 related = ["itera", "ab", "air-aspect-decline"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # air-aspect-admit — admitted AIR proof-aspect shapes.
