@@ -30,6 +30,11 @@ use std::time::Duration;
 
 /// Default 30-second wait for the analysis worker, excluding the descent snapshot.
 ///
+/// Current Gradus `vivi/main` package `test --list` elapsed-wall measurements on the mini-M1
+/// were debug 13.23, 10.84, and 10.75 s; release 2.81, 2.28, and 2.16 s (three runs each).
+/// Keep 30 s: the slowest successful analysis-route invocation is below half the budget, with
+/// the command startup/listing overhead included; the command does not run test bodies.
+///
 /// Unlike between-module budget checks, a receiver timeout can return even when one module
 /// never completes. It limits waiting for a result, not the worker's lifetime or the complete
 /// analysis adapter's elapsed time.
