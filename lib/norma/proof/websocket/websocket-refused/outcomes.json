@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "go_bare_conversio_in_failable_context",
-      "reason": "The Go emitter refuses a bare scalar conversio in a failable expression context in carried norma:http/server (`go_bare_conversio_in_failable_context`); statement-position propagation is not implemented."
+      "diagnostic_contains": "the http leaf is not supported on the go target (route `http:stop`)",
+      "reason": "The Go target does not currently implement the Norma HTTP server leaf required by this WebSocket proof. Code generation stops at the target leaf gate for `http:stop` (`CODEGEN001:leaf_unsupported_on_target`), replacing the previous conversion diagnostic."
     },
     "ts": {
       "outcome": "known-fail",

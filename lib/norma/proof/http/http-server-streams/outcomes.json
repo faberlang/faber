@@ -15,8 +15,8 @@
     "go": {
       "outcome": "known-fail",
       "phase": "build",
-      "diagnostic_contains": "go_bare_conversio_in_failable_context",
-      "reason": "A carried Norma module converts with a bare scalar `↦` inside a failable body in a shape the Go emitter does not hoist yet (`go_bare_conversio_in_failable_context`); the Go emitter unit for that conversion shape is open."
+      "diagnostic_contains": "the http leaf is not supported on the go target (route `http:agent`)",
+      "reason": "The Go target does not currently implement the Norma HTTP client leaf used by this proof. Code generation stops at the target leaf gate for `http:agent` (`CODEGEN001:leaf_unsupported_on_target`), rather than the previous conversion diagnostic."
     },
     "ts": {
       "outcome": "known-fail",
