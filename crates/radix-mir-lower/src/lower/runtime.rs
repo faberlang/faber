@@ -37,13 +37,13 @@ use radix_semantic::lista_tensor_conversio::{
 
 mod call;
 mod collection_methods;
-mod conversio;
+mod conversion;
 mod linalg;
 mod numeric;
 mod scribe;
-mod sermo;
 mod shape;
-mod tensor_conversio;
+mod tensor_conversion;
+mod text_methods;
 
 /// Whether a shape relation belongs to the return expression identified by `expression`.
 ///
