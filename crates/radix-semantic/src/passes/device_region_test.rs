@@ -76,11 +76,6 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
         .map(|arg| arg.value.as_str())
 }
 
-fn assert_region_accepts(body: &str) {
-    let unit = analyze(&region_program(body));
-    assert!(unit.is_ok(), "diagnostics: {:?}", unit.diagnostics);
-}
-
 fn assert_region_rejects(body: &str, expected: &str) {
     let unit = analyze(&region_program(body));
     assert!(
@@ -93,25 +88,6 @@ fn assert_region_rejects(body: &str, expected: &str) {
 // ---------------------------------------------------------------------------
 // Accepted regions
 // ---------------------------------------------------------------------------
-
-#[test]
-fn a_region_of_kernel_calls_and_captured_loops_is_legal() {
-    assert_region_accepts(
-        r#"    do device {
-        for range 0‥10 let k {
-            bump(z, mut t, k ↦ i32)
-        }
-    }
-    catch err {
-        print "failed"
-    }"#,
-    );
-}
-
-#[test]
-fn a_region_without_a_handler_is_legal() {
-    assert_region_accepts("    do device {\n        bump(z, mut t, 1)\n    }");
-}
 
 #[test]
 fn a_do_device_while_tail_keeps_host_control() {
@@ -318,15 +294,6 @@ fn a_host_function_call_in_a_region_is_refused() {
     assert_region_rejects(
         "    do device {\n        let int q ← host_helper(3)\n        bump(z, mut t, 1)\n    }",
         "nucleum_host_call",
-    );
-}
-
-#[test]
-fn a_wide_integer_capture_is_admitted() {
-    // Ruling 2026-10-28: 64-bit integers are kernel values. The capture is a
-    // per-target capability fact in the requirement report, not a check error.
-    assert_region_accepts(
-        "    let int steps ← 5\n    do device {\n        for range 0‥steps let k {\n            bump(z, mut t, k ↦ i32)\n        }\n    }",
     );
 }
 

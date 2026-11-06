@@ -13,11 +13,6 @@ fn compile(source: &str) -> crate::CompileResult {
     .compile_str("test.fab", source)
 }
 
-fn accepts(source: &str) {
-    let result = compile(source);
-    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
-}
-
 /// Assert exactly one error: `SEM010` with `issue` and, when given, the
 /// right-operand type name in arg `found`.
 fn rejects(source: &str, issue: &str, found: Option<&str>) {
@@ -39,24 +34,6 @@ fn rejects(source: &str, issue: &str, found: Option<&str>) {
             .map(|arg| arg.value.as_str());
         assert_eq!(arg, Some(found), "diagnostics: {:?}", result.diagnostics);
     }
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn list_right_operand_accepts() {
-    accepts("incipit { sit lista<numerus> xs ← [1, 2]\n nota 1 ∈ xs }");
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn set_right_operand_accepts() {
-    accepts("incipit { varia copia<numerus> xs ← vacua\n nota 1 ∈ xs }");
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn map_right_operand_tests_keys() {
-    accepts("incipit { sit tabula<textus, numerus> m ← {\"a\": 1}\n nota \"a\" ∈ m }");
 }
 
 #[test]

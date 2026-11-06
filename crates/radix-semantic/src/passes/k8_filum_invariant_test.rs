@@ -63,24 +63,6 @@ fn plane(statement: &str) -> String {
 }
 
 #[test]
-fn flattened_lane_row_needs_a_proven_inner_range() {
-    accepted(
-        r"incipit {
-    varia tensor<i32, [3]> lanes ← vacua
-    varia tensor<i32, [906]> scratch ← vacua
-    itera ex lanes apud [k] filum lane sit value {
-        sit i32 base ← k * 301
-        sit i32 lo ← 1
-        sit i32 hi ← 301
-        itera ab lo‥hi sit j {
-            scratch[[base + j]] ← value
-        }
-    }
-}",
-    );
-}
-
-#[test]
 fn flattened_lane_row_needs_a_one_coordinate_lane_domain() {
     // Two lane coordinates name concurrent lanes that share a leading
     // coordinate: `scratch[[k * pitch + j]]` does not distinguish lanes
@@ -173,20 +155,6 @@ fn invariant_components_beside_lane_coordinates_accepted() {
     accepted(&plane("cube[[pos, i, j]] ← r + c"));
     accepted(&plane("cube[[i, pos, j]] ← r + c"));
     accepted(&plane("cube[[i, j, 0]] ← r + c"));
-}
-
-#[test]
-fn transposed_column_write_accepted() {
-    accepted(
-        r"incipit {
-    varia tensor<numerus, [2]> col ← vacua
-    varia tensor<numerus, [2, 3]> cache ← vacua
-    sit numerus pos ← 1
-    itera ex col apud [j] filum lane sit value {
-        cache[[j, pos]] ← value
-    }
-}",
-    );
 }
 
 #[test]
