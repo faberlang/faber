@@ -105,6 +105,7 @@ impl Emitter<'_> {
             let ty = match operand.value {
                 Value::Int => Ty::Int,
                 Value::Text => Ty::Text,
+                Value::Valor => return Err(unsupported("switch over a valor value")),
                 Value::Regex => return Err(unsupported("switch over a regex value")),
                 Value::Truth => Ty::Bool,
                 Value::Float => Ty::Float,

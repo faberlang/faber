@@ -517,6 +517,18 @@ fn normalize_first_type_arg(form: &mut radix_hir::HirTypeForm, expected: TypeId,
     }
 }
 
+fn same_aggregate_witness(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
+    let same_constructor = matches!(
+        (types.get(left), types.get(right)),
+        (Type::Tensor(..), Type::Tensor(..))
+            | (Type::Vector(..), Type::Vector(..))
+            | (Type::Matrix(..), Type::Matrix(..))
+            | (Type::Sparsa(..), Type::Sparsa(..))
+            | (Type::Record(_), Type::Record(_))
+    );
+    same_constructor && types.equals(left, right)
+}
+
 /// Whether `ty` is a named witness the artifact validator spells as a
 /// constructor head of its own rather than as a canonical form.
 ///
@@ -532,7 +544,12 @@ fn is_named_witness(types: &TypeTable, ty: TypeId) -> bool {
 /// Preserve a named constructor or transparent function-alias head when the witness changes.
 /// Other changed children keep their original spelling under a semantic wrapper before recursion.
 fn normalize_type_form_arg(child: &mut radix_hir::HirTypeForm, expected: TypeId, types: &TypeTable) {
-    if child.ty != expected {
+    // Structurally equal aggregate witnesses can have distinct ids when their shape expressions
+    // were interned independently. Rebinding such a form in place preserves the authored
+    // aggregate and reconciles its children; wrapping it as a changed witness would reinterpret
+    // the whole aggregate as an element child. Other unequal witnesses retain the wrapper logic,
+    // including named aliases whose source identity must remain explicit.
+    if child.ty != expected && !same_aggregate_witness(types, child.ty, expected) {
         let named_function_alias = matches!(
             (&child.head, types.get(expected)),
             (radix_hir::HirTypeFormHead::Named { .. }, Type::Func(_))

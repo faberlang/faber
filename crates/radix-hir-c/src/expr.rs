@@ -70,6 +70,8 @@ pub(crate) enum Value {
     Exact,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
+    /// A dynamically tagged value tree allocated from the current arena.
+    Valor,
     /// An arena-owned regex carrier pointer.
     Regex,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
@@ -123,6 +125,7 @@ impl From<Ty> for Value {
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
+            Ty::Valor => Value::Valor,
             Ty::Regex => Value::Regex,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
@@ -411,6 +414,17 @@ impl Emitter<'_> {
         expr: &HirExpression,
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
+        if let HirLiteral::JsonValor(value) = literal
+            && let Some(Ty::Valor) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+        {
+            return self.valor_json_literal(value);
+        }
+        if expr
+            .ty
+            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Valor))
+        {
+            return self.valor_typed_literal(literal);
+        }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
         // map, not a `valor`.
         if let HirLiteral::JsonValor(value) = literal
@@ -475,11 +489,17 @@ impl Emitter<'_> {
                     Some(Ty::Vector(element, width)) => {
                         self.vector_literal(elements, element, width)
                     }
+                    Some(Ty::Valor) => self.valor_array_literal(elements),
                     _ => self.list_literal(expr, elements),
                 }
             }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
+                if base.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                }) {
+                    return Err(unsupported("indexing a valor value"));
+                }
                 if let Some(Ty::Tensor(elem)) =
                     base.ty.map(|ty| classify(self.types, ty)).transpose()?
                 {
@@ -653,6 +673,9 @@ impl Emitter<'_> {
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if matches!(class, Some(Ty::Valor)) {
+            return Err(unsupported("valor method outside the conversion subset"));
+        }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(unsupported("decimal numeric method"));
         }
@@ -1462,6 +1485,7 @@ impl Emitter<'_> {
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
             Value::Text => "const char *".to_owned(),
+            Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();

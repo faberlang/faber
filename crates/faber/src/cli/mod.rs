@@ -590,9 +590,10 @@ pub struct BuildArgs {
     #[arg(long)]
     pub safe: bool,
 
-    /// Output directory for generated files
-    #[arg(short = 'o', long = "out-dir", default_value = ".")]
-    pub out_dir: PathBuf,
+    /// Output directory for build artifacts; when supplied for a package Rust build, the final
+    /// artifact is copied here while generated sources remain with the package.
+    #[arg(short = 'o', long = "out-dir")]
+    pub out_dir: Option<PathBuf>,
 
     /// Force package compilation mode
     #[arg(long)]

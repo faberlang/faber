@@ -147,6 +147,22 @@ impl Arena {
         slot
     }
 
+    /// Store a UTF-8 text handle as `[native i64 length][bytes]` in the arena.
+    pub(crate) fn put_text(&self, bytes: &[u8]) -> *mut u8 {
+        let length = i64::try_from(bytes.len()).unwrap_or_else(|_| out_of_memory());
+        let size = size_of::<i64>()
+            .checked_add(bytes.len())
+            .unwrap_or_else(|| out_of_memory());
+        let slot = self.alloc_raw(size, align_of::<i64>());
+        // SAFETY: `slot` is aligned for the length header and spans the
+        // checked header-plus-bytes extent.
+        unsafe {
+            slot.cast::<i64>().write(length);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot.add(size_of::<i64>()), bytes.len());
+        }
+        slot
+    }
+
     /// Store one `Copy` slice and return its stable address as a fat pointer.
     pub(crate) fn put_slice<T: Copy>(&self, items: &[T]) -> *mut [T] {
         if items.is_empty() {
@@ -428,6 +444,7 @@ fn arena_ref(arena: *const Arena) -> &'static Arena {
 pub(crate) trait ArenaPointer {
     fn put<T>(self, value: T) -> *mut T;
     fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T];
+    fn put_text(self, value: &[u8]) -> *mut u8;
 }
 
 impl ArenaPointer for *const Arena {
@@ -437,6 +454,10 @@ impl ArenaPointer for *const Arena {
 
     fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T] {
         arena_ref(self).put_slice(value)
+    }
+
+    fn put_text(self, value: &[u8]) -> *mut u8 {
+        arena_ref(self).put_text(value)
     }
 }
 

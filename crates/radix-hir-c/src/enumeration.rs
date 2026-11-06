@@ -496,6 +496,7 @@ impl Emitter<'_> {
             | Ty::Set(_)
             | Ty::Map(..)
             | Ty::Decimal
+            | Ty::Valor
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)

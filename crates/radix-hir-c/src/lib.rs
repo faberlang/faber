@@ -49,6 +49,7 @@ mod set;
 mod stmt;
 mod switch;
 mod tensor;
+mod valor;
 mod vector;
 
 /// Shared C export-symbol spelling, also used by package import resolution.
@@ -117,11 +118,11 @@ mod set_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
-mod tensor_test;
-#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod textops_test;
+#[cfg(test)]
+mod valor_test;
 #[cfg(test)]
 mod vector_test;
 
@@ -772,6 +773,7 @@ impl Emitter<'_> {
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Valor => self.support.need(crate::helpers::Helper::Valor),
             Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(

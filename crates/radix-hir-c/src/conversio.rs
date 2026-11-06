@@ -364,6 +364,9 @@ impl Emitter<'_> {
         }
         let value = self.expr(source)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if value.value == Value::Valor || class == Ty::Valor {
+            return self.valor_conversion(value, source_class, class, recovery);
+        }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             return Err(unsupported(construct));
         }
