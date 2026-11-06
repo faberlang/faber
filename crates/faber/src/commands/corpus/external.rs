@@ -1438,8 +1438,10 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
 /// (CRLF folded, trailing newlines trimmed) so goldens stay portable across
 /// platforms; a stderr golden compares byte for byte, since stderr is not
 /// line-normalized output. A golden that came from a `text` section follows the section
-/// whitespace rule on both streams instead. The `stdout_contains`/`stderr_contains` fragments
-/// compare lossily decoded text. A missing expectation is a case failure,
+/// whitespace rule on both streams instead. For a nonzero expected exit, stderr wording is
+/// target-specific: the `text stderr` section documents the runner's wording, while
+/// `stderr_contains` pins the target's trap diagnostic. The `stdout_contains`/`stderr_contains`
+/// fragments compare lossily decoded text. A missing expectation is a case failure,
 /// never a panic.
 fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<String>) {
     let diagnostics = format!(
@@ -1464,6 +1466,12 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
         ("stdout", expected.stdout.as_ref(), output.stdout.as_slice()),
         ("stderr", expected.stderr.as_ref(), output.stderr.as_slice()),
     ] {
+        // Trap wording belongs to the selected target. As on the runner lane, a nonzero expected
+        // exit uses stderr_contains for the target's diagnostic and keeps the source's stderr
+        // section as the reference wording, rather than demanding byte-for-byte equality.
+        if name == "stderr" && expected.exit != 0 {
+            continue;
+        }
         if let Some(fixture) = fixture {
             let golden = fixture.read();
             let mismatch = if name == "stdout" {
