@@ -300,6 +300,31 @@ fn copy_of_a_closable_genus_is_refused() {
 }
 
 #[test]
+fn copy_of_a_closable_member_names_its_field_path() {
+    assert_one_rejection_with(
+        "@ radix contract \"closing\"\n\
+         implendum Closable {\n\
+         \x20   functio close() → bivalens ⇥ textus\n\
+         }\n\
+         genus Connus implet Closable {\n\
+         \x20   varia numerus pes = 0\n\
+         \x20   functio close() → bivalens ⇥ textus {\n\
+         \x20       redde verum\n\
+         \x20   }\n\
+         }\n\
+         genus Holder {\n\
+         \x20   varia Connus connus\n\
+         }\n\
+         incipit {\n\
+         \x20   sit Holder h ← Holder { connus = Connus { pes = 1 } }\n\
+         \x20   varia Holder copied ← copy h\n\
+         \x20   nota copied.connus.pes\n\
+         }\n",
+        &[("path", "Holder.connus"), ("head", "Connus")],
+    );
+}
+
+#[test]
 fn value_side_copy_rebind_is_refused() {
     assert_one_rejection_with(
         "genus Capsa {\n\
