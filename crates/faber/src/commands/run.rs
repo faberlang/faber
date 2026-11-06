@@ -46,7 +46,7 @@ use radix::module::diagnostics::Diagnostic;
 use radix::module::mir::StdioHost;
 use radix::program::mir::DeviceSelection;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -286,11 +286,13 @@ enum EngineRoute {
 /// runs. `Interpret(Some(_))` names why the host half will execute on the slow MIR interpreter.
 /// An accepted JIT image owns the process and never returns.
 ///
-/// Options only the interpreter serves (statistics, shuffle seeds, and ZIP archives) skip the
-/// attempt with their reason. A program that declares an `@ cli` entry, or a lone file that imports
-/// a sibling module, is attempted too: the JIT route prepares it like the interpreter's package
-/// route, which binds the authored operands and options and links the imports, and a bad operand
-/// ends the run with the interpreter route's own report. Every other input is attempted: a program that declares kernels runs its host half on the JIT against
+/// Options only the interpreter serves (shuffle seeds and ZIP archives) skip the attempt with their
+/// reason. Statistics on kernel packages ride the JIT device-session bridge; kernel-free inputs
+/// with stats still use the interpreter's host meter. A program that declares an `@ cli` entry, or
+/// a lone file that imports a sibling module, is attempted too: the JIT route prepares it like the
+/// interpreter's package route, which binds the authored operands and options and links the
+/// imports, and a bad operand ends the run with the interpreter route's own report. Every other
+/// input is attempted: a program that declares kernels runs its host half on the JIT against
 /// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
 /// other program compiles as one host program. Nothing here prepares the package a second time to
 /// choose the route: the kernel route decides from its single preparation, and when it must
@@ -311,9 +313,6 @@ fn default_engine_route(
     };
     if selection == DeviceSelection::Reference {
         return EngineRoute::Interpret(None);
-    }
-    if args.stats || args.stats_file.is_some() {
-        return EngineRoute::Interpret(Some(HostFallback::Stats));
     }
     if args.shuffle_seed.is_some() {
         return EngineRoute::Interpret(Some(HostFallback::ShuffleSeed));
@@ -338,6 +337,64 @@ fn default_engine_route(
             return EngineRoute::Interpret(None);
         };
         let counters = || enable_device_counter_report(args.debug);
+        let stats_requested = args.stats || args.stats_file.is_some();
+        #[cfg(not(feature = "device-runtime"))]
+        if stats_requested {
+            return EngineRoute::Interpret(Some(HostFallback::Stats));
+        }
+        #[cfg(feature = "device-runtime")]
+        let stats_reporter = {
+            let stats_metadata = if stats_requested {
+                match run_stats::package_metadata(input_path) {
+                    Ok(metadata) => Some(metadata),
+                    Err(_) => return EngineRoute::Interpret(Some(HostFallback::Stats)),
+                }
+            } else {
+                None
+            };
+            let stats_started = Instant::now();
+            stats_metadata.map(|metadata| {
+                let stdout_stats = args.stats;
+                let stats_file = args.stats_file.clone();
+                let started = stats_started;
+                std::rc::Rc::new(
+                    move |device: package::mir::DeviceRunReceipt,
+                          host: Option<radix_mir_runner::RunnerStats>| {
+                        let mut artifact = RunStatsArtifact::new(
+                            metadata.clone(),
+                            host.unwrap_or_default(),
+                            elapsed_wall_ms(started),
+                            0,
+                        );
+                        artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
+                        let peak_note = format!(
+                            "device: peak allocated {} bytes",
+                            device.runtime.peak_allocated_bytes
+                        );
+                        if stdout_stats {
+                            let mut stdout = io::stdout().lock();
+                            let _ = writeln!(stdout, "device: dispatched (measured)");
+                            let _ = stdout.flush();
+                            eprintln!("{peak_note}");
+                        } else {
+                            println!("device: dispatched (measured)");
+                            println!("{peak_note}");
+                        }
+                        if let Err(error) =
+                            run_stats::emit(&artifact, stdout_stats, stats_file.as_ref())
+                        {
+                            run_stats::exit_for_emit_error("run statistics", &error);
+                        }
+                    },
+                )
+                    as std::rc::Rc<
+                        dyn Fn(
+                            package::mir::DeviceRunReceipt,
+                            Option<radix_mir_runner::RunnerStats>,
+                        ),
+                    >
+            })
+        };
         let rendering = package::FailureRendering {
             mode: if args.no_diagnostics {
                 radix::services::DiagnosticMode::Normal
@@ -353,6 +410,9 @@ fn default_engine_route(
             before_interpreter: &counters,
             package_prep: package_prep_reason(input_path),
             rendering: &rendering,
+            stats: stats_requested,
+            #[cfg(feature = "device-runtime")]
+            stats_reporter,
         };
         match package::run_default_engine_or_decline(
             input_path,

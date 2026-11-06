@@ -213,6 +213,26 @@ fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>
         stats_requested,
         shape,
     ) {
+        Ok(None) if stats_requested && selection != DeviceSelection::Auto => {
+            // An explicit GPU request with stats must not silently become an ordinary host run
+            // just because preparation found no kernels. Ask the device route to report its
+            // normal admission/no-admitted-kernel refusal; no program body has run and no stats
+            // artifact is emitted on this setup failure.
+            Some(
+                match package::mir::run_package_on_device_session_shaped(
+                    config,
+                    input,
+                    selection,
+                    registry.registry(),
+                    host,
+                    true,
+                    shape,
+                ) {
+                    Ok(run) => finish_device_run(run, metadata, started, stats, stats_file, out, 0),
+                    Err(failure) => Err(failure.diagnostics),
+                },
+            )
+        }
         Ok(None) => None,
         Ok(Some(run)) => Some(finish_device_run(
             run, metadata, started, stats, stats_file, out, 0,
