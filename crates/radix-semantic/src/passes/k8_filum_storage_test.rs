@@ -243,10 +243,9 @@ fn list_param_write_keeps_unknown_identity() {
 }
 
 #[test]
-fn call_from_the_body_stays_declined_with_param_roots() {
-    rejected(
-        &format!(
-            r"functio inner(in {GRID} out) → vacuum {{
+fn pure_ordinary_call_from_the_body_is_inlined_with_param_roots() {
+    accepted(&format!(
+        r"functio inner(in {GRID} out) → vacuum {{
 }}
 functio kernel(in {GRID} out, de {GRID} src) → vacuum {{
     itera ex src apud [i] filum lane sit value {{
@@ -256,9 +255,7 @@ functio kernel(in {GRID} out, de {GRID} src) → vacuum {{
 }}
 incipit {{
 }}"
-        ),
-        "unproved_call_effect",
-    );
+    ));
 }
 
 #[test]
