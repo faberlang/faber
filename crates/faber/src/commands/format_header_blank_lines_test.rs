@@ -252,6 +252,9 @@ locale = \"en\"
 [case.targets.runner]
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
++++ text stdout
+still opaque
+
 +++ faber
 main {
     let int x ← 1
@@ -269,6 +272,14 @@ outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 
 +++ faber
+main {
+    let int x ← 1
+    x ← 2
+    print x
+}
+
++++ text stdout
+still opaque
 ";
 
 #[test]
@@ -285,14 +296,15 @@ fn refused_program_still_formats_its_header() {
                 document.starts_with(REJECT_CASE_HEADER_CANONICAL),
                 "header must be canonical:\n{document}"
             );
-            // The program section's bytes stay byte-identical.
-            let program = REJECT_CASE
-                .split_once("+++ faber\n")
-                .expect("program split")
-                .1;
-            assert!(
-                document.ends_with(program),
-                "program bytes must be identical:\n{document}"
+            let original_body = radix::module::driver::split_frontmatter(REJECT_CASE)
+                .expect("original split")
+                .body;
+            let formatted_body = radix::module::driver::split_frontmatter(&document)
+                .expect("formatted split")
+                .body;
+            assert_eq!(
+                formatted_body, original_body,
+                "program bytes must be identical"
             );
         }
         FormatDoc::Full(_) => panic!("a refused program must not report a full format"),

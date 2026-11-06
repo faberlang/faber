@@ -40,6 +40,23 @@ fn formatter_reports_and_retains_an_unknown_section_format() {
 }
 
 #[test]
+fn unknown_section_names_are_preserved_as_opaque_anchors() {
+    let source = "+++ text stdout\nout\n\n+++ text extension\nopaque\n\n+++ faber\nmain {}\n";
+    let result = super::super::format::format_single_doc(
+        std::path::Path::new("unknown-section-name.fab"),
+        source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    )
+    .expect("unknown section names are retained");
+    let super::super::format::FormatDoc::Full(formatted) = result else {
+        panic!("unknown section output should be complete");
+    };
+    assert_eq!(formatted, source);
+}
+
+#[test]
 fn unknown_sections_are_reported_and_anchor_their_neighbours() {
     let source = "+++ text stdout\nout\n\n+++ custom metadata\nopaque\n\n+++ faber\nmain {}\n";
     let (actual, unknown) = canonicalize_sections(source);

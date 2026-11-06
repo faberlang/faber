@@ -593,9 +593,9 @@ pub(super) fn convert_single_doc(
 /// explicitly opts out of retaining authored annotation-style kernel heads. Neither this helper nor
 /// the wrap guard writes the supplied path; the caller decides whether to persist a replacement.
 ///
-/// A program section the re-emitter refuses (analysis-rejected reject programs, import-context
-/// refusals) yields [`FormatDoc::HeaderOnly`] instead of an error: the header still gets the
-/// canonical blank-line treatment with every other byte identical (operator ruling 2026-11-04).
+/// A program section the re-emitter refuses yields [`FormatDoc::HeaderOnly`] instead of an error:
+/// the original program bytes stay identical while the header and section layout are
+/// canonicalized.
 ///
 /// # Errors
 ///
@@ -612,17 +612,44 @@ pub(super) fn format_single_doc(
     normalize_kernel_heads: bool,
 ) -> Result<FormatDoc, i32> {
     let name = path.display().to_string();
-    if let Err(FrontmatterError::UnknownFormat { line, format }) = split_frontmatter(source) {
-        let (document, unknown) = super::format_sections::canonicalize_sections(source);
-        eprintln!(
-            "warning: {name}: unknown section format `{format}` on line {line}; opaque sections were retained"
-        );
-        for marker in unknown {
-            eprintln!(
-                "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
-            );
+    if let Err(error) = split_frontmatter(source) {
+        if matches!(
+            error,
+            FrontmatterError::UnknownFormat { .. }
+                | FrontmatterError::UnknownName { .. }
+                | FrontmatterError::EmptyTest { .. }
+                | FrontmatterError::DuplicateSection { .. }
+        ) {
+            let (document, unknown) = super::format_sections::canonicalize_sections(source);
+            if let FrontmatterError::UnknownFormat { line, format } = &error {
+                eprintln!(
+                    "warning: {name}: unknown section format `{format}` on line {line}; opaque sections were retained"
+                );
+            } else if let FrontmatterError::UnknownName {
+                format,
+                name: section,
+                line,
+            } = &error
+            {
+                eprintln!(
+                    "warning: {name}: unknown section name `{section}` for format `{format}` on line {line}; opaque sections were retained"
+                );
+            } else if let FrontmatterError::EmptyTest { .. } = &error {
+                eprintln!(
+                    "warning: {name}: empty test marker prevents code formatting; section layout was normalized without changing payloads"
+                );
+            } else {
+                eprintln!(
+                    "warning: {name}: duplicate section prevents code formatting; section layout was normalized without changing payloads"
+                );
+            }
+            for marker in unknown {
+                eprintln!(
+                    "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
+                );
+            }
+            return Ok(FormatDoc::Full(document));
         }
-        return Ok(FormatDoc::Full(document));
     }
     let context_path = format_context_path(path);
     let context_name = context_path.display().to_string();
@@ -634,10 +661,20 @@ pub(super) fn format_single_doc(
                 diagnostic_mode,
                 None,
             );
-            return Err(exit_status::status_for_diagnostic(&diagnostic));
+            match header_only_source_for_write(path, source) {
+                Ok(document) => {
+                    return Ok(FormatDoc::HeaderOnly {
+                        document,
+                        reason: diagnostic.message.clone(),
+                    });
+                }
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return Err(exit_status::status_for_diagnostic(&diagnostic));
+                }
+            }
         }
     };
-    // Formatter re-emission checks imported calls against their producer's
     // parameter access markers; omitting them turns valid `mut` calls into
     // read-only refusals.
     session.config.preserve_imported_param_access_markers = true;
@@ -717,29 +754,16 @@ pub(super) fn format_single_doc(
     }
 }
 
-/// Fall back to a header-only rewrite when the program section was refused.
+/// Fall back to a layout-only rewrite when the program section was refused.
 ///
-/// The program's refusals (analysis-rejected reject programs, import-context refusals) do not
-/// refuse the file: the header still gets the canonical blank-line treatment and the program
-/// section's bytes stay identical (operator ruling 2026-11-04 — "the program can't be properly
-/// extracted because it's designed to be broken, but the header should be valid TOML,
-/// regardless"). The formatter's own preservation refusals — `CODEGEN006` structure and
-/// construct-loss guards, phase `Codegen` — stay whole-file refusals as before: those programs
-/// are not designed to be broken, the re-emitter just cannot prove a round trip. A header that
-/// is not valid TOML refuses the whole file with the parse problem named.
+/// Program bytes stay identical, while the header and section layout are canonicalized. A
+/// non-TOML header still refuses the whole file with the parse problem named.
 #[cfg(feature = "hir-faber")]
 fn header_only_outcome(
     path: &Path,
     source: &str,
     diagnostics: &[radix::module::diagnostics::Diagnostic],
 ) -> Result<FormatDoc, i32> {
-    use radix::module::diagnostics::DiagnosticPhase;
-    if diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.is_error() && diagnostic.phase == DiagnosticPhase::Codegen)
-    {
-        return Err(exit_status::DATA_ERROR);
-    }
     let reason = diagnostics
         .iter()
         .find(|diagnostic| diagnostic.is_error())
@@ -1316,14 +1340,22 @@ fn canonical_header_blank_lines(toml: &str, kinds: &[HeaderLineKind]) -> String 
 pub(super) fn header_only_source_for_write(path: &Path, raw: &str) -> Result<String, String> {
     let name = path.display().to_string();
     let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
-    let Some(toml) = split.frontmatter_text else {
-        return Ok(raw.to_owned());
+    let document = if let Some(toml) = split.frontmatter_text {
+        radix::module::driver::parse_file_frontmatter(toml)
+            .map_err(|error| format!("{name}: header is not valid TOML: {error}"))?;
+        let body_start = split.body_byte_offset as usize;
+        let prefix = rewrite_header_prefix(&raw[..body_start], split.frontmatter_text);
+        format!("{prefix}{}", &raw[body_start..])
+    } else {
+        raw.to_owned()
     };
-    radix::module::driver::parse_file_frontmatter(toml)
-        .map_err(|error| format!("{name}: header is not valid TOML: {error}"))?;
-    let body_start = split.body_byte_offset as usize;
-    let prefix = rewrite_header_prefix(&raw[..body_start], split.frontmatter_text);
-    Ok(format!("{prefix}{}", &raw[body_start..]))
+    let (document, unknown) = super::format_sections::canonicalize_sections(&document);
+    for marker in unknown {
+        eprintln!(
+            "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
+        );
+    }
+    Ok(document)
 }
 
 /// Reconstruct converted text with a locale matching its target body surface, without writing it.
