@@ -108,6 +108,54 @@ macro_rules! decode_vec {
     }};
 }
 
+/// Why a byte image did not decode into a dense tensor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DenseDecodeError {
+    /// The byte count is not the shape's element count times the element width, or a count or
+    /// extent overflows. This is the recoverable length mismatch.
+    Length,
+    /// The shape's row-major strides are not representable.
+    Strides,
+}
+
+/// Decode a byte image into a contiguous row-major dense tensor of `kind` elements.
+///
+/// This is the one dense decoder: the interpreter's `octeti ↦ tensor` conversion and the device
+/// bridge both call it, so the two routes read the same bytes the same way. `big_endian` selects
+/// the byte order of wide elements (a one-byte element has none). The shape is taken as given: a
+/// negative extent counts as a length mismatch, and a zero extent requires an empty image. The
+/// result owns new storage with zero offset and no residency; a `u8` tensor takes the allocation
+/// itself. Floats are decoded without rejecting NaN or infinity.
+///
+/// # Errors
+///
+/// [`DenseDecodeError::Length`] when `bytes` is not exactly `shape` product times the element
+/// width long, [`DenseDecodeError::Strides`] when the shape has unrepresentable strides.
+pub fn decode_dense_tensor(
+    bytes: Vec<u8>,
+    kind: DenseKind,
+    big_endian: bool,
+    shape: Vec<i64>,
+) -> Result<TensorValue, DenseDecodeError> {
+    // The byte count also establishes the backing-length invariant that the tensor constructor
+    // does not check. Decode only after this proof, since chunk readers ignore an incomplete
+    // trailing element rather than returning an error.
+    shape
+        .iter()
+        .try_fold(kind.width(), |acc, dim| {
+            usize::try_from(*dim).ok().and_then(|d| acc.checked_mul(d))
+        })
+        .filter(|expected| *expected == bytes.len())
+        .ok_or(DenseDecodeError::Length)?;
+    let endian = if big_endian {
+        EndianHint::Be
+    } else {
+        EndianHint::Le
+    };
+    TensorValue::try_contiguous_typed(decode_dense(kind, bytes, endian), shape)
+        .ok_or(DenseDecodeError::Strides)
+}
+
 impl<H: Host + ?Sized> Runner<'_, H> {
     /// Decode an owned byte image into the resolved tensor type `target_ty`.
     ///
@@ -183,13 +231,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         if expected.is_none() {
             return self.recover_or_fail(recovery, span, trap_text::BYTES_TENSOR_LENGTH_MISMATCH);
         }
-        let storage = match element {
-            Element::Dense(kind) => decode_dense(kind, bytes, endian),
-            Element::Boxed(element) => decode_boxed(element, &bytes, endian),
+        let tensor = match element {
+            Element::Dense(kind) => {
+                decode_dense_tensor(bytes, kind, matches!(endian, EndianHint::Be), shape).map_err(
+                    |_| RunnerError::internal(span, "tensor shape has unrepresentable strides"),
+                )?
+            }
+            Element::Boxed(element) => {
+                TensorValue::try_contiguous_typed(decode_boxed(element, &bytes, endian), shape)
+                    .ok_or_else(|| {
+                        RunnerError::internal(span, "tensor shape has unrepresentable strides")
+                    })?
+            }
         };
-        let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
-            RunnerError::internal(span, "tensor shape has unrepresentable strides")
-        })?;
         Ok(Value::Tensor(Rc::new(RefCell::new(tensor))))
     }
 

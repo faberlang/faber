@@ -1,0 +1,262 @@
+//! The tensor registry behind the device bridge, with the root frames that keep it honest.
+//!
+//! Generated code names a tensor by a nonzero `i64` handle held in a variable. Nothing in the JIT
+//! image releases a handle, so the registry collects them itself: a handle stays registered while
+//! some generated frame still holds it, or while it is pinned, and every other handle is freed
+//! when a collection runs. Freeing drops the registry's reference to the host tensor, which lets
+//! the device session release the buffers behind it at its next dispatch, so the session's work
+//! follows the live tensors and not every tensor ever created.
+//!
+//! A handle packs a slot index with that slot's generation, so a handle that outlives its tensor
+//! is never mistaken for the tensor that later reuses the slot: the lookup fails and the run ends
+//! loudly instead of computing on the wrong data.
+//!
+//! The roots are published by generated code (see `radix_mir_clif::abi::device::FRAME_ENTER`):
+//! each function that holds a tensor opens a frame of words on the root stack, stores the handles
+//! it holds there before any call that can collect, and closes the frame when it returns. A handle
+//! stored into a runtime aggregate is pinned instead, because the aggregate lives in the run's
+//! arena, which nothing frees, and the collector does not scan it.
+
+use std::cell::RefCell;
+use std::ptr;
+use std::rc::Rc;
+
+use radix_mir_runner::value::TensorValue;
+
+/// A host tensor shared with the runner's own value cells.
+pub(super) type Tensor = Rc<RefCell<TensorValue>>;
+
+/// Registrations that must pass between collections, however few tensors are live.
+const COLLECT_FLOOR: usize = 64;
+
+/// Words on the root stack: eight megabytes of address space, committed only as frames use it.
+const ROOT_WORDS: usize = 1 << 20;
+
+/// One registry slot.
+struct Entry {
+    /// The registered tensor; `None` once freed.
+    tensor: Option<Tensor>,
+    /// Bumped each time the slot is freed, so an old handle to it stops resolving.
+    generation: u32,
+    /// Live for the rest of the run.
+    pinned: bool,
+    /// Reached from a root during the collection in progress.
+    marked: bool,
+}
+
+/// What a run did with the registry, reported under `--debug`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RegistryStats {
+    /// Tensors registered.
+    pub(super) created: u64,
+    /// Tensors freed by a collection.
+    pub(super) freed: u64,
+    /// The most tensors registered at once.
+    pub(super) peak: usize,
+    /// Collections run.
+    pub(super) collections: u64,
+    /// Tensors registered now.
+    pub(super) live: usize,
+}
+
+/// Handle-to-tensor registry with generation-checked handles and root-driven collection.
+pub(super) struct TensorRegistry {
+    entries: Vec<Entry>,
+    /// Indexes of freed entries, reused before the table grows.
+    free: Vec<usize>,
+    /// The handle of each registered tensor by allocation address, so a tensor that crosses the
+    /// bridge again keeps its handle. An entry is removed when its tensor is freed, so a reused
+    /// address never finds a stale handle.
+    handles: handroll::FxHashMap<usize, i64>,
+    /// Tensors registered after the last collection.
+    registered_since_collection: usize,
+    /// Tensors that survived the last collection.
+    survivors: usize,
+    stats: RegistryStats,
+}
+
+impl TensorRegistry {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            free: Vec::new(),
+            handles: handroll::FxHashMap::default(),
+            registered_since_collection: 0,
+            survivors: 0,
+            stats: RegistryStats::default(),
+        }
+    }
+
+    /// The handle for a tensor, registering it the first time it crosses the bridge.
+    pub(super) fn handle(&mut self, tensor: &Tensor) -> i64 {
+        let address = Rc::as_ptr(tensor) as usize;
+        if let Some(handle) = self.handles.get(&address) {
+            return *handle;
+        }
+        let index = if let Some(index) = self.free.pop() {
+            self.entries[index].tensor = Some(Rc::clone(tensor));
+            self.entries[index].pinned = false;
+            index
+        } else {
+            self.entries.push(Entry {
+                tensor: Some(Rc::clone(tensor)),
+                generation: 1,
+                pinned: false,
+                marked: false,
+            });
+            self.entries.len() - 1
+        };
+        let handle = pack(index, self.entries[index].generation);
+        self.handles.insert(address, handle);
+        self.registered_since_collection += 1;
+        self.stats.created += 1;
+        self.stats.live += 1;
+        self.stats.peak = self.stats.peak.max(self.stats.live);
+        handle
+    }
+
+    /// The tensor a handle names, or `None` for a handle that was never issued or has been freed.
+    pub(super) fn get(&self, handle: i64) -> Option<Tensor> {
+        self.entry_index(handle)
+            .and_then(|index| self.entries[index].tensor.clone())
+    }
+
+    /// Keep a tensor for the rest of the run; the zero handle (no tensor) is accepted and ignored.
+    /// Returns whether the handle was acceptable.
+    pub(super) fn pin(&mut self, handle: i64) -> bool {
+        if handle == 0 {
+            return true;
+        }
+        match self.entry_index(handle) {
+            Some(index) if self.entries[index].tensor.is_some() => {
+                self.entries[index].pinned = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether enough tensors were registered since the last collection to make one worthwhile:
+    /// as many as survived it, and at least [`COLLECT_FLOOR`], so a collection's cost stays
+    /// proportional to the registrations that paid for it.
+    pub(super) fn collection_due(&self) -> bool {
+        self.registered_since_collection >= COLLECT_FLOOR.max(self.survivors)
+    }
+
+    /// Free every unpinned tensor that no root names.
+    ///
+    /// Roots that are not live handles (zero, stale words in a frame, handles of freed tensors)
+    /// name nothing and are skipped.
+    pub(super) fn collect(&mut self, roots: impl IntoIterator<Item = i64>) {
+        for root in roots {
+            if let Some(index) = self.entry_index(root) {
+                self.entries[index].marked = true;
+            }
+        }
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            let reachable = std::mem::take(&mut entry.marked);
+            let Some(tensor) = entry.tensor.as_ref() else {
+                continue;
+            };
+            if reachable || entry.pinned {
+                continue;
+            }
+            self.handles.remove(&(Rc::as_ptr(tensor) as usize));
+            entry.tensor = None;
+            entry.generation = entry.generation.checked_add(1).unwrap_or(1);
+            self.free.push(index);
+            self.stats.freed += 1;
+            self.stats.live -= 1;
+        }
+        self.registered_since_collection = 0;
+        self.survivors = self.stats.live;
+        self.stats.collections += 1;
+    }
+
+    pub(super) fn stats(&self) -> RegistryStats {
+        self.stats
+    }
+
+    fn entry_index(&self, handle: i64) -> Option<usize> {
+        let (index, generation) = unpack(handle)?;
+        self.entries
+            .get(index)
+            .filter(|entry| entry.generation == generation)
+            .map(|_| index)
+    }
+}
+
+/// A handle: the slot's generation above, its one-based index below, so zero is never issued.
+fn pack(index: usize, generation: u32) -> i64 {
+    (i64::from(generation) << 32) | (index as i64 + 1)
+}
+
+fn unpack(handle: i64) -> Option<(usize, u32)> {
+    let index = usize::try_from(handle & 0xFFFF_FFFF).ok()?.checked_sub(1)?;
+    let generation = u32::try_from(handle >> 32).ok()?;
+    Some((index, generation))
+}
+
+/// The words generated code publishes its tensor handles in, one frame per live function.
+///
+/// Generated code writes the words through the addresses `enter` returned, so the storage is held
+/// as a raw allocation and every access goes through its pointer.
+pub(super) struct RootStack {
+    base: *mut i64,
+    top: usize,
+}
+
+impl RootStack {
+    pub(super) fn new() -> Self {
+        let words = vec![0i64; ROOT_WORDS].into_boxed_slice();
+        Self {
+            base: Box::into_raw(words).cast::<i64>(),
+            top: 0,
+        }
+    }
+
+    /// Open a zeroed frame of `count` words and return its address, or `None` when the stack is
+    /// exhausted.
+    pub(super) fn enter(&mut self, count: usize) -> Option<*mut i64> {
+        let end = self
+            .top
+            .checked_add(count)
+            .filter(|end| *end <= ROOT_WORDS)?;
+        // SAFETY: `top..end` is inside the allocation, checked above.
+        let frame = unsafe {
+            let frame = self.base.add(self.top);
+            ptr::write_bytes(frame, 0, count);
+            frame
+        };
+        self.top = end;
+        Some(frame)
+    }
+
+    /// Close the frame at `base` and every frame above it. An address outside the open frames
+    /// closes nothing.
+    pub(super) fn leave(&mut self, base: *mut i64) {
+        let start = self.base as usize;
+        let address = base as usize;
+        if address >= start && address <= start + self.top * size_of::<i64>() {
+            self.top = (address - start) / size_of::<i64>();
+        }
+    }
+
+    /// Every published word.
+    pub(super) fn words(&self) -> impl Iterator<Item = i64> + '_ {
+        // SAFETY: `index < top <= ROOT_WORDS`, inside the allocation; the volatile read keeps the
+        // compiler from assuming that no generated code wrote the word since this stack did.
+        (0..self.top).map(|index| unsafe { self.base.add(index).read_volatile() })
+    }
+}
+
+impl Drop for RootStack {
+    fn drop(&mut self) {
+        // SAFETY: `base` is the allocation `new` leaked, of exactly `ROOT_WORDS` words.
+        drop(unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(self.base, ROOT_WORDS)) });
+    }
+}
+
+#[cfg(test)]
+#[path = "clif_registry_test.rs"]
+mod tests;

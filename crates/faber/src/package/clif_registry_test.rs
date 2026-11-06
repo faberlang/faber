@@ -1,0 +1,187 @@
+//! Lifetime of bridged tensors: handles, roots, pins, and the root stack.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use radix_mir_runner::value::TensorValue;
+
+use super::*;
+
+fn tensor() -> Tensor {
+    Rc::new(RefCell::new(TensorValue::empty()))
+}
+
+#[test]
+fn a_tensor_keeps_one_handle_while_it_is_registered() {
+    let mut registry = TensorRegistry::new();
+    let held = tensor();
+    let handle = registry.handle(&held);
+    assert_ne!(handle, 0, "zero names no tensor");
+    assert_eq!(registry.handle(&held), handle);
+    assert!(Rc::ptr_eq(
+        &registry.get(handle).expect("registered"),
+        &held
+    ));
+    assert_eq!(
+        registry.stats().created,
+        1,
+        "the second crossing registered nothing"
+    );
+}
+
+#[test]
+fn a_collection_frees_what_no_root_names_and_keeps_the_rest() {
+    let mut registry = TensorRegistry::new();
+    let named = tensor();
+    let dropped = tensor();
+    let kept = registry.handle(&named);
+    let freed = registry.handle(&dropped);
+    registry.collect([kept]);
+    assert!(registry.get(kept).is_some(), "a rooted tensor survives");
+    assert!(registry.get(freed).is_none(), "an unrooted tensor is freed");
+    assert_eq!(registry.stats().live, 1);
+    assert_eq!(registry.stats().freed, 1);
+}
+
+#[test]
+fn freeing_drops_the_registrys_reference() {
+    let mut registry = TensorRegistry::new();
+    let held = tensor();
+    let weak = Rc::downgrade(&held);
+    registry.handle(&held);
+    drop(held);
+    assert!(
+        weak.upgrade().is_some(),
+        "the registry holds it until a collection"
+    );
+    registry.collect([]);
+    assert!(
+        weak.upgrade().is_none(),
+        "once the program drops its last reference, nothing else keeps the tensor alive"
+    );
+}
+
+#[test]
+fn a_pinned_tensor_outlives_every_collection() {
+    let mut registry = TensorRegistry::new();
+    let held = tensor();
+    let handle = registry.handle(&held);
+    assert!(registry.pin(handle));
+    registry.collect([]);
+    assert!(registry.get(handle).is_some());
+    assert!(
+        registry.pin(0),
+        "pinning the empty handle is a no-op, not a failure"
+    );
+    assert!(
+        !registry.pin(handle + (1 << 32)),
+        "a handle of another generation is refused"
+    );
+}
+
+#[test]
+fn a_handle_never_resolves_to_the_tensor_that_reuses_its_slot() {
+    let mut registry = TensorRegistry::new();
+    let first = tensor();
+    let old = registry.handle(&first);
+    registry.collect([]);
+    let second = tensor();
+    let new = registry.handle(&second);
+    assert_ne!(old, new, "the reused slot has a new generation");
+    assert!(registry.get(old).is_none(), "the old handle stays dead");
+    assert!(Rc::ptr_eq(&registry.get(new).expect("registered"), &second));
+    // A stale word in a frame must not keep the new tensor alive either.
+    registry.collect([old]);
+    assert!(registry.get(new).is_none());
+}
+
+#[test]
+fn roots_that_name_no_tensor_are_ignored() {
+    let mut registry = TensorRegistry::new();
+    let held = tensor();
+    let handle = registry.handle(&held);
+    registry.collect([0, -1, i64::MAX, handle + 1_000]);
+    assert!(registry.get(handle).is_none());
+}
+
+#[test]
+fn collection_follows_the_registrations_it_pays_for() {
+    let mut registry = TensorRegistry::new();
+    let keep = (0..200).map(|_| tensor()).collect::<Vec<_>>();
+    let handles = keep
+        .iter()
+        .map(|held| registry.handle(held))
+        .collect::<Vec<_>>();
+    assert!(registry.collection_due());
+    registry.collect(handles.iter().copied());
+    assert!(!registry.collection_due(), "nothing was registered since");
+    for _ in 0..199 {
+        registry.handle(&tensor());
+    }
+    assert!(
+        !registry.collection_due(),
+        "fewer registrations than survivors"
+    );
+    registry.handle(&tensor());
+    assert!(
+        registry.collection_due(),
+        "as many registrations as survivors"
+    );
+}
+
+#[test]
+fn a_long_loop_holds_a_bounded_number_of_tensors() {
+    let mut registry = TensorRegistry::new();
+    let mut stack = RootStack::new();
+    let frame = stack.enter(3).expect("frame");
+    // A host loop that keeps the last three tensors it made, in three slots.
+    for step in 0..50_000usize {
+        if registry.collection_due() {
+            registry.collect(stack.words());
+        }
+        let made = tensor();
+        let handle = registry.handle(&made);
+        // SAFETY: `frame` has three words.
+        unsafe { frame.add(step % 3).write(handle) };
+    }
+    let stats = registry.stats();
+    assert_eq!(stats.created, 50_000);
+    assert!(
+        stats.peak <= 70,
+        "a loop holding three tensors peaked at {} registered",
+        stats.peak
+    );
+    assert!(stats.freed >= 49_000, "freed only {}", stats.freed);
+}
+
+#[test]
+fn frames_open_zeroed_close_with_their_callees_and_report_their_words() {
+    let mut stack = RootStack::new();
+    let outer = stack.enter(2).expect("outer frame");
+    // SAFETY: two words.
+    unsafe {
+        outer.write(7);
+        outer.add(1).write(9);
+    }
+    let inner = stack.enter(3).expect("inner frame");
+    assert_eq!(stack.words().collect::<Vec<_>>(), [7, 9, 0, 0, 0]);
+    // SAFETY: three words.
+    unsafe { inner.write(11) };
+    stack.leave(inner);
+    assert_eq!(stack.words().collect::<Vec<_>>(), [7, 9]);
+    // A frame reopened over a closed one starts zeroed, not with the callee's stale words.
+    let again = stack.enter(3).expect("frame again");
+    assert_eq!(stack.words().collect::<Vec<_>>(), [7, 9, 0, 0, 0]);
+    // Closing the caller closes anything a callee left open.
+    stack.leave(outer);
+    assert_eq!(stack.words().count(), 0);
+    let _ = again;
+}
+
+#[test]
+fn the_root_stack_refuses_a_frame_it_cannot_hold() {
+    let mut stack = RootStack::new();
+    assert!(stack.enter(ROOT_WORDS + 1).is_none());
+    assert!(stack.enter(ROOT_WORDS).is_some());
+    assert!(stack.enter(1).is_none());
+}

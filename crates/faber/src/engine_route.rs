@@ -71,9 +71,11 @@ pub enum HostFallback {
     ShuffleSeed,
     /// The input is a zip archive, which is extracted and run as an interpreted package.
     Archive,
-    /// The program declares an `@ cli` entry, whose options the JIT does not bind.
+    /// The program declares an `@ cli` entry in a build with no device runtime: the JIT binds
+    /// its options through the device-session preparation, which such a build lacks.
     CliEntry,
-    /// A single file imports a sibling module, which only the interpreted package route links.
+    /// A single file imports a sibling module in a build with no device runtime: the JIT links
+    /// the import through the device-session preparation, which such a build lacks.
     FileImports,
     /// Cluster placement runs the host program on the interpreter.
     Cluster,
@@ -94,9 +96,12 @@ impl HostFallback {
             Self::Stats => "--stats and --stats-file need the interpreter".to_owned(),
             Self::ShuffleSeed => "--shuffle-seed needs the interpreter".to_owned(),
             Self::Archive => "zip archives run as an interpreted package".to_owned(),
-            Self::CliEntry => "CLI entry options are not bound by the JIT yet".to_owned(),
+            Self::CliEntry => {
+                "CLI entry options are bound through the device runtime, which this faber build lacks"
+                    .to_owned()
+            }
             Self::FileImports => {
-                "a single file with sibling imports links through the interpreted package route"
+                "a single file with sibling imports links through the device runtime, which this faber build lacks"
                     .to_owned()
             }
             Self::Cluster => {
