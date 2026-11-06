@@ -201,6 +201,7 @@ impl FunctionLower<'_, '_> {
     /// `Decline`.
     pub(super) fn plain_function_value(&mut self, function: MirFunctionId) -> Lowered<Value> {
         let shim = self.state.value_shim(function)?;
+        self.state.runtime_addresses.insert(shim);
         let reference = self
             .state
             .module
@@ -226,6 +227,9 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("closure environment representation"));
         }
         let reference = self.function_ref(closure.function)?;
+        if let Some(&function_id) = self.state.functions.get(&closure.function) {
+            self.state.runtime_addresses.insert(function_id);
+        }
         let pointer = self.state.pointer;
         let code = self.builder.ins().func_addr(pointer, reference);
         self.function_object(code, environment)

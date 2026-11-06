@@ -547,6 +547,8 @@ struct ModuleState<'a> {
     texts: FxHashMap<Vec<u8>, DataId>,
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
+    /// Local functions whose addresses are handed to runtime imports.
+    runtime_addresses: FxHashSet<FuncId>,
     sermo_handles: FxHashSet<TypeId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
     patterns: PatternFacts,
@@ -558,7 +560,7 @@ struct ModuleState<'a> {
 /// # Errors
 ///
 /// Returns `Decline` on unsupported shapes, missing/parameterized entry, Cranelift errors or
-/// non-local multi-return ABI. No rollback or repeated validation.
+/// a multi-return ABI crossing a runtime boundary. No rollback or repeated validation.
 ///
 /// # Panics
 ///
@@ -580,6 +582,7 @@ pub(super) fn lower_module(
         texts: FxHashMap::default(),
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
+        runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
     };
@@ -615,14 +618,21 @@ pub(super) fn lower_module(
         }
     }
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
-    check_runtime_boundary(state.module)?;
+    check_runtime_boundary(state.module, &state.runtime_addresses)?;
     Ok(incipit)
 }
 
-fn check_runtime_boundary(module: &dyn Module) -> Result<(), Decline> {
+fn check_runtime_boundary(
+    module: &dyn Module,
+    runtime_addresses: &FxHashSet<FuncId>,
+) -> Result<(), Decline> {
     // Imported and exported functions cross a runtime ABI that does not support multiple returns.
+    // Local functions are normally unrestricted; only those passed by address to runtime imports
+    // have the same boundary restriction.
     for (id, declaration) in module.declarations().get_functions() {
-        if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
+        let crosses_runtime =
+            declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);
+        if crosses_runtime && declaration.signature.returns.len() > 1 {
             return Err(Decline::new(format!(
                 "runtime boundary multi-return {}",
                 declaration.linkage_name(id)
