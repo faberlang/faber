@@ -34,7 +34,7 @@ fn rejects_with_issue(source: &str, issue: &str) {
 const REJECT_ISSUE: &str = "tensor_index_vector_integer_elements";
 
 #[test]
-fn accipe_accepts_lista_u32_bound_index() {
+fn get_accepts_list_u32_bound_index() {
     accepts(
         r"functio check(tf32[16] input, u32 id) → f32 {
     sit lista<u32> idx ← [id]
@@ -44,7 +44,7 @@ fn accipe_accepts_lista_u32_bound_index() {
 }
 
 #[test]
-fn accipe_accepts_lu32_lista_sugar_index() {
+fn get_accepts_lu32_list_sugar_index() {
     accepts(
         r"functio check(tf32[16] input, u32 id) → f32 {
     sit lu32 idx ← [id]
@@ -54,7 +54,7 @@ fn accipe_accepts_lu32_lista_sugar_index() {
 }
 
 #[test]
-fn accipe_accepts_inline_u32_index_literal() {
+fn get_accepts_inline_u32_index_literal() {
     accepts(
         r"functio check(tf32[16] input, u32 id) → f32 {
     redde input.accipe([id]) ⊥ 0.0
@@ -63,7 +63,7 @@ fn accipe_accepts_inline_u32_index_literal() {
 }
 
 #[test]
-fn accipe_accepts_lista_numerus_u32_spelling() {
+fn get_accepts_list_integer_u32_spelling() {
     accepts(
         r"functio check(tf32[16] input, u32 id) → f32 {
     sit lista<u32> idx ← [id]
@@ -73,7 +73,7 @@ fn accipe_accepts_lista_numerus_u32_spelling() {
 }
 
 #[test]
-fn accipe_accepts_lista_i32_index() {
+fn get_accepts_list_i32_index() {
     accepts(
         r"functio check(tf32[16] input, i32 id) → f32 {
     redde input.accipe([id]) ⊥ 0.0
@@ -82,7 +82,7 @@ fn accipe_accepts_lista_i32_index() {
 }
 
 #[test]
-fn ponde_accepts_lista_u32_index() {
+fn put_accepts_list_u32_index() {
     accepts(
         r"functio put(varia tf32[16] output, u32 id, f32 v) → vacuum ⇥ textus {
     sit lista<u32> idx ← [id]
@@ -92,7 +92,7 @@ fn ponde_accepts_lista_u32_index() {
 }
 
 #[test]
-fn accipe_rank2_accepts_lista_u32_origin() {
+fn get_rank2_accepts_list_u32_origin() {
     accepts(
         r"functio pick(tf32[4, 4] grid, u32 r, u32 c) → f32 {
     sit lista<u32> origin ← [r, c]
@@ -102,7 +102,7 @@ fn accipe_rank2_accepts_lista_u32_origin() {
 }
 
 #[test]
-fn forma_accepts_inline_shape_literal() {
+fn shape_accepts_inline_shape_literal() {
     accepts(
         r"incipit {
     sit tf32 seed ← vacua
@@ -113,7 +113,7 @@ fn forma_accepts_inline_shape_literal() {
 }
 
 #[test]
-fn accipe_rejects_float_index_list() {
+fn get_rejects_float_index_list() {
     rejects_with_issue(
         r"functio bad(tf32[16] input, lista<f32> idx) → f32 {
     redde input.accipe(idx) ⊥ 0.0
@@ -123,7 +123,7 @@ fn accipe_rejects_float_index_list() {
 }
 
 #[test]
-fn accipe_rejects_textus_index_list() {
+fn get_rejects_text_index_list() {
     rejects_with_issue(
         r"functio bad(tf32[16] input, lista<textus> idx) → f32 {
     redde input.accipe(idx) ⊥ 0.0
@@ -133,7 +133,7 @@ fn accipe_rejects_textus_index_list() {
 }
 
 #[test]
-fn accipe_rejects_scalar_non_list_index() {
+fn get_rejects_scalar_non_list_index() {
     rejects_with_issue(
         r"functio bad(tf32[16] input, textus idx) → f32 {
     redde input.accipe(idx) ⊥ 0.0
@@ -143,7 +143,7 @@ fn accipe_rejects_scalar_non_list_index() {
 }
 
 #[test]
-fn accipe_rejects_lista_u64_index() {
+fn get_rejects_list_u64_index() {
     rejects_with_issue(
         r"functio bad(tf32[16] input, u64 id) → f32 {
     sit lista<u64> idx ← [id]
@@ -154,7 +154,7 @@ fn accipe_rejects_lista_u64_index() {
 }
 
 #[test]
-fn accipe_accepts_empty_index_list() {
+fn get_accepts_empty_index_list() {
     accepts(
         r"functio check(tf32[16] input) → f32 {
     sit lista<u32> idx ← []
@@ -168,7 +168,7 @@ fn accipe_accepts_empty_index_list() {
 /// the i64 boundary; its element type resolves to the slot's canonical
 /// `numerus`).
 #[test]
-fn accipe_accepts_empty_inline_index_literal() {
+fn get_accepts_empty_inline_index_literal() {
     accepts(
         r"functio check(tf32[16] input) → f32 {
     redde input.accipe([]) ⊥ 0.0
@@ -177,7 +177,7 @@ fn accipe_accepts_empty_inline_index_literal() {
 }
 
 #[test]
-fn accipe_rejects_bool_index_list() {
+fn get_rejects_bool_index_list() {
     rejects_with_issue(
         r"functio bad(tf32[16] input) → f32 {
     sit lista<bivalens> idx ← [verum]
@@ -188,7 +188,7 @@ fn accipe_rejects_bool_index_list() {
 }
 
 #[test]
-fn ponde_rejects_float_index_list() {
+fn put_rejects_float_index_list() {
     rejects_with_issue(
         r"functio bad(varia tf32[16] output, lista<f32> idx, f32 v) → vacuum {
     output.ponde(idx, v)
@@ -201,7 +201,7 @@ fn ponde_rejects_float_index_list() {
 /// d11-6 U2: `u32` widens losslessly into `numerus`, so the binding is
 /// accepted; `u64` has no implicit signed target and stays a type error.
 #[test]
-fn numerus_list_binding_accepts_u32_element() {
+fn integer_list_binding_accepts_u32_element() {
     accepts(
         r"functio check(tf32[16] input, u32 id) → f32 {
     sit lista<numerus> idx ← [id]
@@ -211,7 +211,7 @@ fn numerus_list_binding_accepts_u32_element() {
 }
 
 #[test]
-fn numerus_list_binding_takes_a_u64_element_as_a_checked_store() {
+fn integer_list_binding_takes_a_u64_element_as_a_checked_store() {
     // d11-6 U4 (rulings 2, 17): an element stored into a declared `lista<numerus>`
     // is a store, so `u64 → numerus` narrows with a check instead of being
     // rejected. This inverts the pre-U4 pin (`initializer_annotation_mismatch`).

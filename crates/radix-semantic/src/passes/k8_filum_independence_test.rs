@@ -511,7 +511,7 @@ fn explicit_copied_storage_accepted() {
 }
 
 #[test]
-fn tensor_conversio_initializer_proves_fresh_storage() {
+fn tensor_conversion_initializer_proves_fresh_storage() {
     // `flat ↦ tensor` lowers through `TensorFromFlat` on a fresh aggregate,
     // so the conversion initializer proves like the factory methods do.
     accepted(
@@ -526,7 +526,7 @@ fn tensor_conversio_initializer_proves_fresh_storage() {
 }
 
 #[test]
-fn float_literal_conversio_initializer_proves_fresh_storage() {
+fn float_literal_conversion_initializer_proves_fresh_storage() {
     // An untyped float literal adopts the tensor element at the conversion
     // (`[1.0, 2.0] ↦ tf32[2]`): the list's own element type is not `f32`, but
     // the lowering still builds a fresh tensor, so the fact stands.
@@ -556,7 +556,7 @@ fn tensor_constructor_initializer_proves_fresh_storage() {
 }
 
 #[test]
-fn tensor_source_conversio_keeps_unknown_decline() {
+fn tensor_source_conversion_keeps_unknown_decline() {
     // A tensor source shares its buffer across the conversion, so the
     // result is not fresh and the unknown-identity decline stands.
     rejected(
@@ -593,7 +593,7 @@ fn iteration_local_update_accepted() {
 }
 
 #[test]
-fn ordinary_non_filum_loop_unchanged() {
+fn ordinary_non_thread_loop_unchanged() {
     accepted(
         r"incipit {
     varia tensor<numerus, [4]> grid ← vacua
@@ -607,14 +607,14 @@ fn ordinary_non_filum_loop_unchanged() {
 }
 
 #[test]
-fn failable_accipe_with_inline_default_accepted() {
+fn failable_get_with_inline_default_accepted() {
     // The `⊥` default makes the failure local: nothing escapes the lane.
     accepted(&body("grid[i] ← grid.accipe([i]) ⊥ 0"));
     accepted(&body("grid[i] ← grid.accipe([i]) ⊥ value"));
 }
 
 #[test]
-fn failable_accipe_with_default_keeps_neighbor_rule() {
+fn failable_get_with_default_keeps_neighbor_rule() {
     // The default does not excuse a neighbor read of a written tensor.
     rejected(
         &body("grid[i] ← grid.accipe([i + 1]) ⊥ 0"),

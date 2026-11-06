@@ -55,7 +55,7 @@ fn common_type_preserves_optionality_on_join() {
 
 // F-010: structural unify for Vector/Matrix/Sparsa/Atomic/Intervallum.
 #[test]
-fn unify_with_policy_handles_vector_matrix_sparsa_atomic_intervallum() {
+fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 

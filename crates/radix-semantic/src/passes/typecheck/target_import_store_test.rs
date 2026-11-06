@@ -27,7 +27,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_into_integer_cell_converts_for_the_import_target() {
+fn unknown_into_integer_cell_converts_for_the_import_target() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m
@@ -41,7 +41,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_into_float_cell_converts_for_the_import_target() {
+fn unknown_into_float_cell_converts_for_the_import_target() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m
@@ -55,7 +55,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_into_text_cell_converts_for_the_import_target() {
+fn unknown_into_text_cell_converts_for_the_import_target() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m
@@ -69,7 +69,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_into_bool_cell_converts_for_the_import_target() {
+fn unknown_into_bool_cell_converts_for_the_import_target() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m
@@ -83,7 +83,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_bridges_into_nullable_scalar_cells() {
+fn unknown_bridges_into_nullable_scalar_cells() {
     test_support::assert_accepts_for_target_la(
         r#"
 importa python "math" m

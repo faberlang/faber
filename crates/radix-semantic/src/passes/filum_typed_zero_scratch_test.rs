@@ -41,7 +41,7 @@ fn rejected(source: &str, issue: &str) {
 }
 
 #[test]
-fn vacua_scratch_is_iteration_local_storage() {
+fn empty_scratch_is_iteration_local_storage() {
     accepted(&kernel("vacua", "scratch[0] ← value"));
 }
 

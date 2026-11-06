@@ -69,7 +69,7 @@ fn resolve_interns_capacity_holes() {
 }
 
 #[test]
-fn lista_element_and_capacity_holes() {
+fn list_element_and_capacity_holes() {
     let (types, ty) = resolve_alias("typus X = lista<_, _>");
     assert!(
         matches!(

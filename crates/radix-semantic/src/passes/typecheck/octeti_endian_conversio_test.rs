@@ -5,7 +5,7 @@ use crate::test_support;
 // --- bounded `octeti<N> ↦ W via Be|Le` read -----------------
 
 #[test]
-fn bounded_octeti_endian_read_accepts_all_widths() {
+fn bounded_bytes_endian_read_accepts_all_widths() {
     for (ty, width) in [
         ("u16", 2),
         ("i16", 2),
@@ -26,7 +26,7 @@ fn bounded_octeti_endian_read_accepts_all_widths() {
 }
 
 #[test]
-fn bounded_octeti_endian_read_without_hint_rejects() {
+fn bounded_bytes_endian_read_without_hint_rejects() {
     test_support::assert_rejects_with_issue_la(
         "functio r(lista<b8, magnitudo 2> b) → u16 { redde b ↦ u16 }",
         "octeti_to_numerus_unspecified",
@@ -38,7 +38,7 @@ fn bounded_octeti_endian_read_without_hint_rejects() {
 }
 
 #[test]
-fn bounded_octeti_endian_read_too_small_capacity_rejects() {
+fn bounded_bytes_endian_read_too_small_capacity_rejects() {
     test_support::assert_rejects_with_issue_la(
         "functio r(lista<b8, magnitudo 2> b) → u32 { redde b ↦ u32 via Le }",
         "octeti_endian_width_mismatch",

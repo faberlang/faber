@@ -93,7 +93,7 @@ functio jobs() argumenta args {}
 }
 
 #[test]
-fn braced_and_sugar_bivalens_options_both_lower_as_flags() {
+fn braced_and_sugar_boolean_options_both_lower_as_flags() {
     let analysis = analyze_mounted(
         r#"
 @ imperium "jobs"

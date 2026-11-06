@@ -250,7 +250,7 @@ fn reports_mutable_borrow_conflict() {
 }
 
 #[test]
-fn allows_repoint_of_de_parameter() {
+fn allows_repoint_of_reference_parameter() {
     let types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let assign = HirExpression {
@@ -480,7 +480,7 @@ fn reports_use_after_move_in_assignment_index() {
 }
 
 #[test]
-fn reports_de_passed_to_in_position() {
+fn reports_reference_passed_to_in_position() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let callee_ty = types.function(FuncSig {
@@ -654,7 +654,7 @@ fn warns_when_in_parameter_is_never_mutated() {
 }
 
 #[test]
-fn warns_when_ex_parameter_is_never_consumed() {
+fn warns_when_from_parameter_is_never_consumed() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let read = HirExpression {
@@ -1321,7 +1321,7 @@ fn bodyless_function_with_in_param_has_no_warning() {
 }
 
 #[test]
-fn bodyless_function_with_ex_param_has_no_warning() {
+fn bodyless_function_with_from_param_has_no_warning() {
     let types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
 
@@ -1476,7 +1476,7 @@ fn empty_function_body_has_no_borrow_errors() {
 // ---- CDA-U5: `↤` routes through borrow/ownership rules like `←` ----
 
 #[test]
-fn reports_conversio_assign_through_ref_parameter() {
+fn reports_conversion_assign_through_ref_parameter() {
     // NO-BYPASS: `↤` stores through the target place exactly like `←`, so the
     // ownership-mode pass must flag an assignment through a `de` parameter
     // regardless of which operator was written.

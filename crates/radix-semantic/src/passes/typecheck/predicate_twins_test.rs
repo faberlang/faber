@@ -9,7 +9,7 @@ use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_loc
 use crate::{Primitive, Type};
 
 #[test]
-fn predicate_twins_accept_filtrata_shaped_lambdas_and_return_bool() {
+fn predicate_twins_accept_filter_shaped_lambdas_and_return_bool() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<numerus> xs ← vacua
@@ -34,7 +34,7 @@ fn predicate_twins_accept_filtrata_shaped_lambdas_and_return_bool() {
 }
 
 #[test]
-fn reperta_returns_the_option_of_the_element_type() {
+fn find_returns_the_option_of_the_element_type() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<numerus> xs ← vacua
@@ -57,7 +57,7 @@ fn reperta_returns_the_option_of_the_element_type() {
 }
 
 #[test]
-fn reperta_on_a_bounded_list_stays_optional() {
+fn find_on_a_bounded_list_stays_optional() {
     // A bounded list with a minimum size of one still has no guaranteed match.
     crate::test_support::assert_accepts_la(
         r"functio check(lista<numerus, magnitudo 1…4> xs) → numerus ∪ nihil {
@@ -73,7 +73,7 @@ fn reperta_on_a_bounded_list_stays_optional() {
 }
 
 #[test]
-fn list_reperta_and_regex_inventa_resolve_by_receiver_type() {
+fn list_find_and_regex_find_resolve_by_receiver_type() {
     // The regex `inventa` keeps its `match ∪ nihil` result next to the list
     // search; neither method is looked up under the other's receiver.
     crate::test_support::assert_accepts_la(

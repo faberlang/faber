@@ -39,7 +39,7 @@ fn module_constant_list_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn const_genus_shared_into_var_is_rejected() {
+fn const_record_shared_into_var_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia Custos d ← c\n    nota d\n}";
     let result = test_support::analyze_source(source);
     assert!(
@@ -52,7 +52,7 @@ fn const_genus_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn const_genus_field_shared_into_var_is_rejected() {
+fn const_record_field_shared_into_var_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia lista<numerus> ys ← c.res\n    ys.appende(3)\n    nota c\n}";
     let result = test_support::analyze_source(source);
     assert!(
@@ -65,7 +65,7 @@ fn const_genus_field_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn module_constant_genus_field_shared_into_var_is_rejected() {
+fn module_constant_record_field_shared_into_var_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n}\nfixum Custos C = Custos { res = [1, 2] }\nincipit {\n    varia lista<numerus> ys ← C.res\n    ys.appende(3)\n    nota C\n}";
     let result = test_support::analyze_source(source);
     assert!(
@@ -145,7 +145,7 @@ fn window_of_nested_list_elements_keeps_sem065() {
 }
 
 #[test]
-fn de_param_genus_shared_into_var_is_rejected() {
+fn reference_param_record_shared_into_var_is_rejected() {
     let source = "genus Punctum {\n    varia numerus x\n}\nfunctio prend(de Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     assert!(
@@ -158,7 +158,7 @@ fn de_param_genus_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn de_param_list_shared_into_var_is_rejected() {
+fn reference_param_list_shared_into_var_is_rejected() {
     let source = "functio prend(de lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     let found = result
@@ -180,7 +180,7 @@ fn de_param_list_shared_into_var_is_rejected() {
 }
 
 #[test]
-fn unmarked_param_genus_shared_into_var_is_rejected() {
+fn unmarked_param_record_shared_into_var_is_rejected() {
     let source = "genus Punctum {\n    varia numerus x\n}\nfunctio prend(Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     assert!(
@@ -239,7 +239,7 @@ fn const_local_source_arg_is_constant() {
 }
 
 #[test]
-fn itera_binder_source_over_parameter_is_parameter() {
+fn iteration_binder_source_over_parameter_is_parameter() {
     let source = "functio f(lista<lista<numerus>> xss) → numerus {\n    itera ex xss sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     let found = result
@@ -263,7 +263,7 @@ fn itera_binder_source_over_parameter_is_parameter() {
 }
 
 #[test]
-fn itera_binder_source_over_const_local_is_constant() {
+fn iteration_binder_source_over_const_local_is_constant() {
     let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n}";
     let result = test_support::analyze_source(source);
     let found = result
@@ -415,14 +415,14 @@ fn assert_method_source_into_var_rejected(source: &str) {
 }
 
 #[test]
-fn itera_method_source_binder_valores_over_parameter_is_rejected() {
+fn iteration_method_source_binder_values_over_parameter_is_rejected() {
     assert_method_source_into_var_rejected(
         "functio f(tabula<textus, lista<numerus>> p) → numerus {\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }",
     );
 }
 
 #[test]
-fn itera_method_source_binder_valores_over_const_local_is_rejected() {
+fn iteration_method_source_binder_values_over_const_local_is_rejected() {
     assert_method_source_into_var_rejected(
         "incipit {\n    sit tabula<textus, lista<numerus>> p ← vacua\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n}",
     );
@@ -465,7 +465,7 @@ fn values_view_detection_is_pack_first() {
 }
 
 #[test]
-fn itera_map_valores_alias_still_rejected_with_user_method_present() {
+fn iteration_map_values_alias_still_rejected_with_user_method_present() {
     let source = "genus Cista {\n    varia lista<numerus> res\n    functio valores() → lista<lista<numerus>> {\n        redde [[1]]\n    }\n}\nfunctio f(tabula<textus, lista<numerus>> m) → numerus {\n    itera ex m.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     assert!(
@@ -483,7 +483,7 @@ fn itera_map_valores_alias_still_rejected_with_user_method_present() {
 // read-only alias (SEM065). A plain `→ T` result stays a fresh value.
 
 #[test]
-fn de_result_alias_method_call_receiver_over_parameter_is_rejected() {
+fn reference_result_alias_method_call_receiver_over_parameter_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f(Custos p) → numerus {\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     assert!(
@@ -496,7 +496,7 @@ fn de_result_alias_method_call_receiver_over_parameter_is_rejected() {
 }
 
 #[test]
-fn de_result_alias_free_function_two_de_params_over_parameter_is_rejected() {
+fn reference_result_alias_free_function_two_reference_params_over_parameter_is_rejected() {
     let source = "functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {\n    redde a\n}\nfunctio f(lista<numerus> xs) → numerus {\n    sit lista<numerus> clean ← [1, 2]\n    varia lista<numerus> y ← pick(xs, clean)\n    redde y.longitudo()\n}\nincipit { }";
     let result = test_support::analyze_source(source);
     assert!(
@@ -509,14 +509,14 @@ fn de_result_alias_free_function_two_de_params_over_parameter_is_rejected() {
 }
 
 #[test]
-fn de_result_alias_free_function_two_de_params_over_fresh_locals_is_accepted() {
+fn reference_result_alias_free_function_two_reference_params_over_fresh_locals_is_accepted() {
     test_support::assert_accepts(
         "functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {\n    redde a\n}\nfunctio f() → numerus {\n    varia lista<numerus> a ← [1]\n    varia lista<numerus> b ← [2]\n    varia lista<numerus> y ← pick(a, b)\n    redde y.longitudo()\n}\nincipit { }",
     );
 }
 
 #[test]
-fn de_result_alias_method_call_over_fresh_receiver_is_accepted() {
+fn reference_result_alias_method_call_over_fresh_receiver_is_accepted() {
     test_support::assert_accepts(
         "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f() → numerus {\n    varia Custos p ← Custos { res = [1, 2] }\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }",
     );

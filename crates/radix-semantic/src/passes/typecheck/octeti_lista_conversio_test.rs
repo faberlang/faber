@@ -3,7 +3,7 @@
 use crate::test_support;
 
 #[test]
-fn octeti_bits_lists_require_endian_when_width_changes_both_directions() {
+fn bytes_bits_lists_require_endian_when_width_changes_both_directions() {
     for (_width, ty) in [(16, "b16"), (32, "b32"), (64, "b64")] {
         let octeti_decode = format!("incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> }}");
         test_support::assert_rejects_with_issue_la(&octeti_decode, "bits_via_clause_required");
@@ -35,7 +35,7 @@ fn octeti_bits_lists_require_endian_when_width_changes_both_directions() {
 }
 
 #[test]
-fn octeti_bits_same_width_accepts_without_hint_and_rejects_hint() {
+fn bytes_bits_same_width_accepts_without_hint_and_rejects_hint() {
     test_support::assert_accepts_la(
         "functio decode(lista<b8> o) → lista<b8> { redde o ↦ lista<b8> }",
     );
@@ -46,7 +46,7 @@ fn octeti_bits_same_width_accepts_without_hint_and_rejects_hint() {
 }
 
 #[test]
-fn octeti_lista_numeric_elements_accept_both_directions() {
+fn bytes_list_numeric_elements_accept_both_directions() {
     for (ty, width) in [
         ("u8", 1),
         ("i8", 1),
@@ -91,7 +91,7 @@ fn wider_bits_list_numeric_elements_require_endian() {
 }
 
 #[test]
-fn octeti_one_byte_numeric_lists_need_no_endian() {
+fn bytes_one_byte_numeric_lists_need_no_endian() {
     test_support::assert_accepts_la(
         "functio decode(lista<b8> o) → lista<i8> { redde o ↦ lista<i8> }",
     );
@@ -103,7 +103,7 @@ fn octeti_one_byte_numeric_lists_need_no_endian() {
 // --- write inverse: `W ↦ octeti<N> via Be|Le` -------------------------------
 
 #[test]
-fn scalar_to_octeti_all_widths_and_endians_accept() {
+fn scalar_to_bytes_all_widths_and_endians_accept() {
     for (ty, width) in [
         ("u16", 2),
         ("i16", 2),
@@ -126,7 +126,7 @@ fn scalar_to_octeti_all_widths_and_endians_accept() {
 // --- `lista<b8, magnitudo N>` is the bounded buffer spelling ----------
 
 #[test]
-fn lista_b8_n_write_row_all_widths_accept() {
+fn list_b8_n_write_row_all_widths_accept() {
     for (ty, width) in [
         ("u16", 2),
         ("i16", 2),
@@ -147,13 +147,13 @@ fn lista_b8_n_write_row_all_widths_accept() {
 }
 
 #[test]
-fn lista_b8_one_byte_is_b8_conversion() {
+fn list_b8_one_byte_is_b8_conversion() {
     test_support::assert_accepts_la("functio w(u8 n) → b8 { redde n ↦ b8 }");
     test_support::assert_accepts_la("functio w(i8 n) → b8 { redde n ↦ b8 }");
 }
 
 #[test]
-fn lista_b8_n_is_octeti_n() {
+fn list_b8_n_is_bytes_n() {
     test_support::assert_accepts_la(
         "functio w(lista<b8, magnitudo 2> o) → lista<b8, magnitudo 2> { redde o }",
     );

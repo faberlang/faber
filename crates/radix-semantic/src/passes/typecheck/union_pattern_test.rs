@@ -85,7 +85,7 @@ fn analyze_consumer_diagnostics(source: &str) -> Vec<crate::SemanticError> {
 }
 
 #[test]
-fn imported_union_consumer_match_via_discerne_path_pattern() {
+fn imported_union_consumer_match_via_match_path_pattern() {
     // uvf-u1 done_when (c): a consumer module importing a union can `match`
     // its variants with no `unknown_variant`.
     let source = r#"importa ex "./token" token
@@ -105,7 +105,7 @@ functio kind_name(token.TokenKind k) → textus {
 }
 
 #[test]
-fn imported_union_consumer_match_via_casu_value() {
+fn imported_union_consumer_match_via_case_value() {
     // The `elige`-style `casu` value surface (rivus `case token.TokenKind.X`).
     let source = r#"importa ex "./token" token
 
@@ -287,7 +287,7 @@ impl radix_hir::visit::HirVisitor for PatternVariantCollector {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn allows_real_imported_qualified_elige_casu_value() {
+fn allows_real_imported_qualified_match_case_value() {
     // CG2-R07 expression-position pin: a casu value qualified through a real
     // imported namespace (`token.TokenKind.Palabra`) checks green.
     let source = r#"importa ex "./token" token
@@ -307,7 +307,7 @@ functio is_palabra(token.TokenKind k) → bivalens {
 }
 
 #[test]
-fn elige_casu_reject_raises_resolve_stage_unknown_variant() {
+fn match_case_reject_raises_resolve_stage_unknown_variant() {
     // CG2-R07 expression-position mirror regression pin: the elige reject
     // must fire in the resolve pass (SEM001.unknown_variant), exactly like
     // the pattern-position mirror — not only at lowering (SEM008). A merge

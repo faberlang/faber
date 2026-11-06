@@ -48,7 +48,7 @@ incipit {
         instance
             .body
             .as_ref()
-            .is_some_and(|body| !contains_itera(body)),
+            .is_some_and(|body| !contains_iteration(body)),
         "instance was unrolled"
     );
 }
@@ -150,7 +150,7 @@ incipit {
                 function
                     .body
                     .as_ref()
-                    .is_some_and(|body| contains_itera(body))
+                    .is_some_and(|body| contains_iteration(body))
             })
             .count(),
         1,
@@ -215,7 +215,7 @@ incipit {
     );
 }
 
-fn contains_itera(block: &radix_hir::HirBlock) -> bool {
+fn contains_iteration(block: &radix_hir::HirBlock) -> bool {
     struct Find(bool);
     impl HirVisitor for Find {
         fn visit_expr(&mut self, expr: &HirExpression) {

@@ -28,7 +28,7 @@ fn at_read_default_types_as_the_element_type() {
 }
 
 #[test]
-fn at_read_cape_handler_checks() {
+fn at_read_catch_handler_checks() {
     let _ = crate::test_support::analyze_ok(
         "functio f(lista<numerus> xs) → numerus {\n    varia numerus n ← 0\n    fac {\n        n ← xs.apud(5)\n    } cape err {\n        n ← 9\n    }\n    redde n\n}\n",
     );
@@ -49,7 +49,7 @@ fn at_read_en_surface_shares_a_source_with_the_loop_clause() {
 
 // need: Matrix coordinate methods share Tensor's checked-index typing.
 #[test]
-fn matrix_method_accipe_is_nullable() {
+fn matrix_method_get_is_nullable() {
     let _ = crate::test_support::analyze_ok(
         "functio g(matrix<f32, [2, 2]> m) → f32 { redde m.accipe([0, 1]) vel 0.0 }\n",
     );
@@ -59,14 +59,14 @@ fn matrix_method_accipe_is_nullable() {
 }
 
 #[test]
-fn matrix_method_apud_default_types_as_the_element_type() {
+fn matrix_method_indexed_default_types_as_the_element_type() {
     let _ = crate::test_support::analyze_ok(
         "functio f(matrix<f32, [2, 2]> m, numerus i) → f32 { redde m.apud([i, 0]) ⊥ 0.0 }\n",
     );
 }
 
 #[test]
-fn matrix_method_ponde_accepts() {
+fn matrix_method_put_accepts() {
     let _ = crate::test_support::analyze_ok(
         "functio p(varia matrix<f32, [2, 2]> m) → vacuum { m.ponde([0, 1], 9.0) }\n",
     );

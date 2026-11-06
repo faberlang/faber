@@ -70,7 +70,7 @@ fn tensor_param_and_dynamic_shapes_decline_static_oob_check() {
 }
 
 #[test]
-fn tensor_structa_infers_shape_from_literal_shape_binding() {
+fn tensor_construct_infers_shape_from_literal_shape_binding() {
     accepts(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0]
@@ -82,7 +82,7 @@ fn tensor_structa_infers_shape_from_literal_shape_binding() {
 }
 
 #[test]
-fn tensor_forma_infers_output_shape() {
+fn tensor_shape_infers_output_shape() {
     accepts(
         r"incipit {
   sit tensor<f32, [2, 2]> grid ← vacua
@@ -144,7 +144,7 @@ fn tensor_shape_with_nested_infer_hole_rejects() {
 }
 
 #[test]
-fn sparsa_sugar_typechecks_with_intrinsics() {
+fn sparse_sugar_typechecks_with_intrinsics() {
     accepts(
         r"incipit {
   varia sf32[2, 3] grid ← vacua
@@ -168,7 +168,7 @@ fn standalone_f32_width_typechecks() {
 }
 
 #[test]
-fn lista_f32_literal_uses_declared_element_width() {
+fn list_f32_literal_uses_declared_element_width() {
     accepts(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0]
@@ -180,7 +180,7 @@ fn lista_f32_literal_uses_declared_element_width() {
 }
 
 #[test]
-fn tensor_sectio_infers_axis_zero_slice_shape() {
+fn tensor_slice_infers_axis_zero_slice_shape() {
     accepts(
         r"incipit {
   sit tensor<numerus, [3, 2]> grid ← vacua
@@ -191,7 +191,7 @@ fn tensor_sectio_infers_axis_zero_slice_shape() {
 }
 
 #[test]
-fn tensor_sectio_step_infers_strided_axis_zero_shape() {
+fn tensor_slice_step_infers_strided_axis_zero_shape() {
     accepts(
         r"incipit {
   sit tensor<numerus, [8, 2]> grid ← vacua
@@ -202,7 +202,7 @@ fn tensor_sectio_step_infers_strided_axis_zero_shape() {
 }
 
 #[test]
-fn tensor_expande_allows_inserted_and_singleton_stretch_axes() {
+fn tensor_expand_allows_inserted_and_singleton_stretch_axes() {
     accepts(
         r"incipit {
   sit tensor<numerus, [3]> row ← vacua
@@ -214,7 +214,7 @@ fn tensor_expande_allows_inserted_and_singleton_stretch_axes() {
 }
 
 #[test]
-fn tensor_expande_rejects_incompatible_non_singleton_axis() {
+fn tensor_expand_rejects_incompatible_non_singleton_axis() {
     rejects_with_issue(
         r"incipit {
   sit tensor<numerus, [2, 3]> grid ← vacua
@@ -280,7 +280,7 @@ fn tensor_arithmetic_incompatible_expansion_rejects() {
 }
 
 #[test]
-fn tensor_arithmetic_textus_element_rejects() {
+fn tensor_arithmetic_text_element_rejects() {
     rejects_with_issue(
         r"incipit {
   sit tensor<textus, [2]> a ← vacua
@@ -312,7 +312,7 @@ fn tensor_arithmetic_mixed_width_result_narrows_at_the_store() {
 // --- tensor reductions (Commit B: sum / media) ---
 
 #[test]
-fn tensor_reduction_summa_returns_element_type() {
+fn tensor_reduction_sum_returns_element_type() {
     accepts(
         r"incipit {
   sit tf32[2, 3] grid ← vacua
@@ -323,7 +323,7 @@ fn tensor_reduction_summa_returns_element_type() {
 }
 
 #[test]
-fn tensor_reduction_summa_integer_tensor_returns_numerus() {
+fn tensor_reduction_sum_integer_tensor_returns_integer() {
     accepts(
         r"incipit {
   sit tensor<numerus, [3]> grid ← vacua
@@ -334,7 +334,7 @@ fn tensor_reduction_summa_integer_tensor_returns_numerus() {
 }
 
 #[test]
-fn tensor_reduction_summa_on_numerus_i32_tensor() {
+fn tensor_reduction_sum_on_integer_i32_tensor() {
     // EDGE: explicit-width integer tensor sum keeps the element width.
     accepts(
         r"incipit {
@@ -346,7 +346,7 @@ fn tensor_reduction_summa_on_numerus_i32_tensor() {
 }
 
 #[test]
-fn tensor_reduction_media_numerus_family_returns_f64() {
+fn tensor_reduction_media_integer_family_returns_f64() {
     // WHY: media over an integer tensor must reduce to float<f64> so integer
     // division never silently truncates the mean.
     accepts(
@@ -359,7 +359,7 @@ fn tensor_reduction_media_numerus_family_returns_f64() {
 }
 
 #[test]
-fn tensor_reduction_media_fractus_f32_keeps_width() {
+fn tensor_reduction_media_float_f32_keeps_width() {
     accepts(
         r"incipit {
   sit tf32[2, 3] grid ← vacua
@@ -370,7 +370,7 @@ fn tensor_reduction_media_fractus_f32_keeps_width() {
 }
 
 #[test]
-fn tensor_reduction_media_numerus_rejects_integer_return() {
+fn tensor_reduction_media_integer_rejects_integer_return() {
     // media never returns an integer type; binding to number must fail.
     rejects_with_issue(
         r"incipit {
@@ -383,7 +383,7 @@ fn tensor_reduction_media_numerus_rejects_integer_return() {
 }
 
 #[test]
-fn tensor_reduction_textus_element_rejects() {
+fn tensor_reduction_text_element_rejects() {
     rejects_with_issue(
         r"incipit {
   sit tensor<textus, [2]> grid ← vacua
@@ -465,7 +465,7 @@ fn tensor_matmul_inner_dim_mismatch_rejects() {
 }
 
 #[test]
-fn tensor_matmul_textus_element_rejects() {
+fn tensor_matmul_text_element_rejects() {
     rejects_with_issue(
         r"incipit {
   sit tensor<textus, [2, 3]> a ← vacua
@@ -498,7 +498,7 @@ nota "symbolic matmul body ok"
 }
 
 #[test]
-fn tensor_transpone_symbolic_swaps_rank_two_dims() {
+fn tensor_transpose_symbolic_swaps_rank_two_dims() {
     // [R,C] → [C,R] with Param dims.
     accepts(
         r#"functio transpose_sym<magnitudo R, magnitudo C>(tensor<f32, [R, C]> grid) → tensor<f32, [C, R]> {
@@ -511,7 +511,7 @@ nota "symbolic transpose body ok"
 }
 
 #[test]
-fn tensor_transpone_rank_one_symbolic_is_identity() {
+fn tensor_transpose_rank_one_symbolic_is_identity() {
     // Rank-1 transpose is identity: [R] → [R].
     accepts(
         r#"functio transpose_rank1_sym<magnitudo R>(tensor<f32, [R]> v) → tensor<f32, [R]> {
@@ -1062,7 +1062,7 @@ fn tensor_shape_does_not_widen_to_an_unbounded_list_implicitly() {
 }
 
 #[test]
-fn tensor_shape_widens_to_an_unbounded_list_through_explicit_conversio() {
+fn tensor_shape_widens_to_an_unbounded_list_through_explicit_conversion() {
     accepts(
         r"incipit {
   sit tf32[2, 3] grid ← vacua
@@ -1090,7 +1090,7 @@ nota "generic shape keeps the unbounded list"
 }
 
 #[test]
-fn tensor_sectio_on_reduction_output_literal_shape_constrains_result() {
+fn tensor_slice_on_reduction_output_literal_shape_constrains_result() {
     rejects_with_issue(
         r"incipit {
   sit tensor<f32, [3, 2]> grid ← vacua
@@ -1103,7 +1103,7 @@ fn tensor_sectio_on_reduction_output_literal_shape_constrains_result() {
 }
 
 #[test]
-fn tensor_sectio_on_inferred_reduction_output_slices_the_kept_axis() {
+fn tensor_slice_on_inferred_reduction_output_slices_the_kept_axis() {
     // WHY: `summa(axis 1)` over `[3, 2]` keeps axis 0 as the result shape
     // itself (a rank-1 `Literal`, not a singleton tuple). `sectio(0, 2)` must
     // read that shape as one dim and constrain the result to `[2]`; before the

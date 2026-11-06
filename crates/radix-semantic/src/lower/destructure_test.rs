@@ -135,7 +135,7 @@ fn place_subject_is_not_hoisted_and_call_subject_is() {
 }
 
 #[test]
-fn ex_extraction_binds_each_field_and_the_rest_source() {
+fn from_extraction_binds_each_field_and_the_rest_source() {
     let unit = test_support::analyze_ok_la(
         "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
     );
@@ -160,7 +160,7 @@ fn ex_extraction_binds_each_field_and_the_rest_source() {
 }
 
 #[test]
-fn ex_extraction_calls_its_source_once() {
+fn from_extraction_calls_its_source_once() {
     let unit = test_support::analyze_ok_la(
         "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, y\n    nota x + y\n}\n",
     );
@@ -168,7 +168,7 @@ fn ex_extraction_calls_its_source_once() {
 }
 
 #[test]
-fn ex_extraction_with_rest_calls_its_source_once() {
+fn from_extraction_with_rest_calls_its_source_once() {
     let unit = test_support::analyze_ok_la(
         "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, ceteri r\n    nota x\n    nota r\n}\n",
     );
@@ -176,7 +176,7 @@ fn ex_extraction_with_rest_calls_its_source_once() {
 }
 
 #[test]
-fn guard_desugars_requirit_and_reice_to_opposite_si_conditions() {
+fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
     let unit = test_support::analyze_ok_la(
         "functio guardia() → numerus ⇥ textus {\n    requirit verum iace \"opus\"\n    reice falsum iace \"vitium\"\n    redde 1\n}\n",
     );

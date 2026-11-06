@@ -71,7 +71,7 @@ fn scan_fails_closed_when_the_walker_stops() {
 }
 
 #[test]
-fn frame_member_only_in_incipit_exitus_is_a_use() {
+fn frame_member_only_in_entrypoint_exit_is_a_use() {
     let mut interner = Interner::new();
     let exitus = Expr {
         id: 0,

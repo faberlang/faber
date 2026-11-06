@@ -7,7 +7,7 @@ use radix_hir::{
 };
 
 #[test]
-fn accepts_de_const_bindings_for_array_index_and_map_key() {
+fn accepts_reference_const_bindings_for_array_index_and_map_key() {
     let _ = test_support::analyze_ok(
         r"
 functio arrays(lista<numerus> ys) → vacuum {
@@ -26,7 +26,7 @@ functio maps(tabula<textus, numerus> values) → vacuum {
 }
 
 #[test]
-fn accepts_ex_var_element_binding() {
+fn accepts_from_var_element_binding() {
     let _ = test_support::analyze_ok(
         r"
 functio values(lista<numerus> ys) → vacuum {
@@ -296,7 +296,7 @@ functio cube(numerus m, numerus n, numerus k) → vacuum {
 }
 
 #[test]
-fn single_range_ab_stays_on_shared_itera_node() {
+fn single_range_from_stays_on_shared_iteration_node() {
     let unit = test_support::analyze_ok(
         r"
 functio line(numerus m) → vacuum {
@@ -395,7 +395,7 @@ functio zip() → vacuum {
 }
 
 #[test]
-fn accepts_filum_lane_binder_on_single_source_itera() {
+fn accepts_thread_lane_binder_on_single_source_iteration() {
     // BUG-4D4D0AE9 (K2): the lane binder lowers as declared metadata on the
     // single-source `Itera` node; the runner keeps plain-loop semantics.
     let _ = test_support::analyze_ok(

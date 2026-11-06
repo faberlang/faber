@@ -41,7 +41,7 @@ fn rejects_missing_return_on_fallthrough() {
 }
 
 #[test]
-fn rejects_value_return_with_no_redde() {
+fn rejects_value_return_with_no_return() {
     // A trailing expression does not satisfy the normal return channel in a
     // named function; every path must `redde`.
     assert_rejects(
@@ -65,7 +65,7 @@ fn rejects_when_only_one_branch_returns() {
 }
 
 #[test]
-fn rejects_non_exhaustive_value_discerne_without_trailing_return() {
+fn rejects_non_exhaustive_value_match_without_trailing_return() {
     // `elige` over a text is not provably exhaustive; the author must add a
     // trailing `redde` (as the `elige/in-functione` exemplum correctly does).
     assert_rejects(
@@ -129,7 +129,7 @@ fn diagnostic_uses_missing_return_kind() {
 // --- edge/sad path tests ----------------------------------------------------
 
 #[test]
-fn rejects_nested_si_both_branches_missing_return() {
+fn rejects_nested_if_both_branches_missing_return() {
     assert_rejects(
         "functio deep(bivalens a, bivalens b) → numerus {
             si a {
@@ -142,7 +142,7 @@ fn rejects_nested_si_both_branches_missing_return() {
 }
 
 #[test]
-fn rejects_si_secus_with_no_return_in_either_branch() {
+fn rejects_if_else_with_no_return_in_either_branch() {
     assert_rejects(
         "functio half(bivalens b) → numerus {
             si b {
@@ -155,7 +155,7 @@ fn rejects_si_secus_with_no_return_in_either_branch() {
 }
 
 #[test]
-fn rejects_enum_discerne_with_missing_variant_not_covered() {
+fn rejects_enum_match_with_missing_variant_not_covered() {
     // When a variant is left uncovered and there is no ceterum/catchall and no
     // trailing redde, the function must reject.
     assert_rejects(
@@ -179,7 +179,7 @@ fn rejects_early_throw_but_later_fallthrough() {
 }
 
 #[test]
-fn rejects_dum_verum_with_rumpe_in_si_cape() {
+fn rejects_while_true_with_break_in_if_catch() {
     // F-053: `contains_rumpe` must walk `then_catch` on the `Si` expression
     // arm. A `rumpe` inside the catch block of a `si` inside a `dum verum`
     // loop means the loop is not provably diverging.
@@ -197,7 +197,7 @@ fn rejects_dum_verum_with_rumpe_in_si_cape() {
 }
 
 #[test]
-fn rejects_dum_verum_with_rumpe_in_closure_body() {
+fn rejects_while_true_with_break_in_closure_body() {
     // F-078: `contains_rumpe_expr` must walk `Clausura` bodies. A `rumpe`
     // inside a closure nested in a `dum verum` loop means the loop is not
     // provably diverging, so the enclosing function must reject.
@@ -211,7 +211,7 @@ fn rejects_dum_verum_with_rumpe_in_closure_body() {
 }
 
 #[test]
-fn rejects_genus_method_with_value_return_and_no_redde() {
+fn rejects_record_method_with_value_return_and_no_return() {
     // A method owes the same normal-return contract as a free function. Before
     // the pass visited struct methods this passed `check` and only failed late
     // in MIR with "no-value return in value-returning function".
@@ -225,7 +225,7 @@ fn rejects_genus_method_with_value_return_and_no_redde() {
 }
 
 #[test]
-fn rejects_genus_method_when_only_one_branch_returns() {
+fn rejects_record_method_when_only_one_branch_returns() {
     assert_rejects(
         "genus Counter {
             functio half(numerus x) → numerus {
@@ -240,7 +240,7 @@ fn rejects_genus_method_when_only_one_branch_returns() {
 }
 
 #[test]
-fn rejects_fac_dum_conditional_tail_return() {
+fn rejects_try_while_conditional_tail_return() {
     // A non-constant do-while condition can exit before the body returns.
     assert_rejects(
         "functio f(numerus n) → numerus {
@@ -252,7 +252,7 @@ fn rejects_fac_dum_conditional_tail_return() {
 }
 
 #[test]
-fn rejects_fac_dum_verum_with_rumpe_in_body() {
+fn rejects_try_while_true_with_break_in_body() {
     // A user-written `rumpe` still escapes the loop, so the function can reach
     // its end without returning.
     assert_rejects(

@@ -47,7 +47,7 @@ fn nest(inner: &str) -> String {
 }
 
 #[test]
-fn legal_nested_filum_accepted() {
+fn legal_nested_thread_accepted() {
     accepted(&nest("grid[[i, j]] ← row + col"));
     accepted(&nest("grid.ponde([i, j], row + col)"));
     // The outer iteration may also write its own coordinate outside the inner

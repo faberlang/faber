@@ -554,7 +554,7 @@ fn tensor_param(
     }
 }
 
-fn magnitudo_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
+fn size_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
     radix_hir::HirTypeParam {
         def_id,
         kind: radix_syntax::GenericParamKind::Magnitudo,
@@ -583,7 +583,7 @@ fn entry_relation_count(device_function: bool, static_extent: bool) -> usize {
     let generics = if static_extent {
         vec![]
     } else {
-        vec![magnitudo_param(DefId(9), n)]
+        vec![size_param(DefId(9), n)]
     };
     checker.install_function_shape_sources(&generics, &[first, second]);
     checker

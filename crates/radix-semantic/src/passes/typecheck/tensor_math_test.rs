@@ -66,7 +66,7 @@ fn float_only_functions_reject_integer_elements() {
 }
 
 #[test]
-fn absolutum_takes_integer_elements_and_range_types_them() {
+fn absolute_takes_integer_elements_and_range_types_them() {
     // Scalar `absolutum` of an `i8` is a `u8` (the range rule); the tensor
     // lift is "the scalar operation per element", so the element follows.
     accepts("functio lifted(tensor<i8, [3]> x) → tensor<u8, [3]> {\n    redde x.absolutum()\n}");

@@ -37,7 +37,7 @@ impl HirVisitor for CountIteras {
     }
 }
 
-fn itera_count(hir: &HirModule) -> usize {
+fn iteration_count(hir: &HirModule) -> usize {
     let mut counter = CountIteras(0);
     walk_program(&mut counter, hir);
     counter.0
@@ -72,7 +72,7 @@ fn faber_target_keeps_the_authored_loop() {
         "admitted AIR loop must analyze clean: {:?}",
         result.diagnostics
     );
-    assert_eq!(itera_count(result.hir.as_ref().expect("typed HIR")), 1);
+    assert_eq!(iteration_count(result.hir.as_ref().expect("typed HIR")), 1);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn lowering_targets_still_unroll_in_place() {
     for target in [Target::MirWasm, Target::HirRust] {
         let result = analyze(ADMIT, target);
         assert_eq!(
-            itera_count(result.hir.as_ref().expect("typed HIR")),
+            iteration_count(result.hir.as_ref().expect("typed HIR")),
             0,
             "{target:?} must still unroll the admitted loop"
         );
@@ -95,5 +95,5 @@ fn faber_target_keeps_the_unroll_decline() {
         "decline must survive the clone: {:?}",
         result.diagnostics
     );
-    assert_eq!(itera_count(result.hir.as_ref().expect("typed HIR")), 1);
+    assert_eq!(iteration_count(result.hir.as_ref().expect("typed HIR")), 1);
 }

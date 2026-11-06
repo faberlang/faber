@@ -42,7 +42,7 @@ fn assert_clean(source: &str) {
 }
 
 #[test]
-fn block_level_constant_takes_a_praefixum_body() {
+fn block_level_constant_takes_a_prefix_body() {
     assert_clean(
         "incipit {\n    fixum numerus n = praefixum {\n        redde 7\n    }\n    nota n\n}\n",
     );
@@ -175,7 +175,7 @@ fn calling_a_generic_function_is_not_a_dependence() {
 }
 
 #[test]
-fn a_generic_genus_field_default_may_not_depend_on_its_parameter() {
+fn a_generic_record_field_default_may_not_depend_on_its_parameter() {
     let err = rejection(
         "genus Cista<T> {\n    sit lista<T> cellae = praefixum {\n        varia lista<T> r ← vacua\n        redde r\n    }\n}\n",
         "praefixum_type_parameter",
@@ -185,7 +185,7 @@ fn a_generic_genus_field_default_may_not_depend_on_its_parameter() {
 }
 
 #[test]
-fn a_generic_genus_field_default_without_the_parameter_is_accepted() {
+fn a_generic_record_field_default_without_the_parameter_is_accepted() {
     assert_clean(
         "genus Cista<T> {\n    sit numerus cap = praefixum {\n        redde 4\n    }\n    sit T item\n}\n",
     );

@@ -35,7 +35,7 @@ use radix_lexer::{Interner, Span};
 use radix_target::Target;
 
 #[test]
-fn textus_to_decimal_bare_arrow_requires_textus_channel() {
+fn text_to_decimal_bare_arrow_requires_text_channel() {
     test_support::assert_accepts("functio c(textus s) → d64 ⇥ textus { redde s ↦ d64 }");
     test_support::assert_rejects_with_issue(
         "functio c(textus s) → d64 ⇥ numerus { redde s ↦ d64 }",

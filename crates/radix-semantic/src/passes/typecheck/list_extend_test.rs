@@ -4,7 +4,7 @@
 use crate::test_support::assert_rejects_with_issue_la;
 
 #[test]
-fn extende_rejects_a_different_element_type() {
+fn extend_rejects_a_different_element_type() {
     assert_rejects_with_issue_la(
         r"functio bad(lista<textus> names) → lista<numerus> {
     varia lista<numerus> out ← vacua

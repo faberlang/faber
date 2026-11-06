@@ -15,7 +15,7 @@ use radix_diagnostics::DiagnosticArg;
 use crate::test_support;
 
 #[test]
-fn unknown_field_on_numerus_is_named() {
+fn unknown_field_on_integer_is_named() {
     test_support::assert_rejects_with_args(
         "functio f(numerus n) → numerus { redde n.nonsense }",
         &[
@@ -27,7 +27,7 @@ fn unknown_field_on_numerus_is_named() {
 }
 
 #[test]
-fn latin_longitudo_field_points_to_the_method() {
+fn latin_length_field_points_to_the_method() {
     test_support::assert_rejects_with_issue(
         "functio f(lista<numerus> xs) → numerus { redde xs.longitudo }",
         "length_is_method",
@@ -44,6 +44,6 @@ fn length_method_call_is_accepted() {
 /// PINNED EXCEPTION: `.nuntius` on `ignotum` (the caught-error value) is the
 /// same message hack and stays accepted.
 #[test]
-fn pinned_exception_nuntius_on_ignotum_is_accepted() {
+fn pinned_exception_message_on_unknown_is_accepted() {
     test_support::assert_accepts("functio f(ignotum e) → textus { redde e.nuntius }");
 }

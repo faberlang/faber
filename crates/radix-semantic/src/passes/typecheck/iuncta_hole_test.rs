@@ -4,7 +4,7 @@ use crate::passes::typecheck::test_support;
 use crate::{Primitive, Type};
 
 #[test]
-fn iuncta_element_hole_solves_from_constructor_witness() {
+fn tuple_element_hole_solves_from_constructor_witness() {
     let result = test_support::analyze_source_la(
         r"
 incipit {
@@ -33,7 +33,7 @@ incipit {
 }
 
 #[test]
-fn iuncta_element_hole_solves_from_callee_return_witness() {
+fn tuple_element_hole_solves_from_callee_return_witness() {
     let result = test_support::analyze_source_la(
         r"
 functio make_pair() → iuncta<f32, numerus> {
@@ -50,7 +50,7 @@ incipit {
 }
 
 #[test]
-fn lista_union_hole_keeps_existing_warn017_behavior() {
+fn list_union_hole_keeps_existing_warn017_behavior() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
 incipit {
@@ -74,7 +74,7 @@ incipit {
 }
 
 #[test]
-fn iuncta_binary_union_element_remains_legal() {
+fn tuple_binary_union_element_remains_legal() {
     let result = test_support::analyze_source_la(
         r#"
 incipit {
@@ -87,7 +87,7 @@ incipit {
 }
 
 #[test]
-fn iuncta_labeled_element_hole_remains_element_wise() {
+fn tuple_labeled_element_hole_remains_element_wise() {
     let result = test_support::analyze_source_la(
         r"
 incipit {

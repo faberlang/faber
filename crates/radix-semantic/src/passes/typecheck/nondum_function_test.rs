@@ -71,14 +71,14 @@ incipit {
 "#;
 
 #[test]
-fn direct_call_of_a_nondum_function_is_refused() {
+fn direct_call_of_a_unimplemented_function_is_refused() {
     let result = test_support::analyze_source_la(DIRECT_CALL);
     assert!(result.is_err());
     assert_refused_once(&result, "later", Some("pending host dispatch"));
 }
 
 #[test]
-fn nondum_function_used_as_a_value_is_refused() {
+fn unimplemented_function_used_as_a_value_is_refused() {
     let result = test_support::analyze_source_la(
         r#"
 @ nondum "pending host dispatch"
@@ -95,7 +95,7 @@ incipit {
 }
 
 #[test]
-fn nondum_function_passed_as_an_argument_is_refused() {
+fn unimplemented_function_passed_as_an_argument_is_refused() {
     let result = test_support::analyze_source_la(
         r#"
 @ nondum "pending host dispatch"
@@ -168,7 +168,7 @@ incipit {
 }
 
 #[test]
-fn a_nondum_function_with_a_body_is_refused_when_used() {
+fn a_unimplemented_function_with_a_body_is_refused_when_used() {
     let result = test_support::analyze_source_la(
         r#"
 @ nondum "withdrawn"
@@ -215,7 +215,7 @@ incipit {
 }
 
 #[test]
-fn an_unreferenced_nondum_declaration_compiles() {
+fn an_unreferenced_unimplemented_declaration_compiles() {
     for source in [
         "@ nondum \"later\"\nfunctio later(textus s) → textus\n\nincipit { tacet }\n",
         "@ nondum \"later\"\nfunctio later(textus s) → textus { redde s }\n\nincipit { tacet }\n",
@@ -232,7 +232,7 @@ fn an_unreferenced_nondum_declaration_compiles() {
 }
 
 #[test]
-fn an_unmarked_function_beside_a_nondum_one_still_compiles() {
+fn an_unmarked_function_beside_a_unimplemented_one_still_compiles() {
     let result = test_support::analyze_source_la(
         r#"
 @ nondum "later"
@@ -386,7 +386,7 @@ incipit {
 }
 
 #[test]
-fn importing_a_nondum_name_without_using_it_compiles() {
+fn importing_a_unimplemented_name_without_using_it_compiles() {
     for source in [
         r#"importa ex "./mod" mod
 incipit { nota mod.now("x") }"#,
@@ -403,7 +403,7 @@ incipit { nota now("x") }"#,
 }
 
 #[test]
-fn an_ungated_sibling_export_is_usable_beside_a_nondum_one() {
+fn an_ungated_sibling_export_is_usable_beside_a_unimplemented_one() {
     let result = analyze_import(
         r#"importa ex "./mod" mod
 incipit {
@@ -473,14 +473,14 @@ fn with_main(main: &str) -> String {
 }
 
 #[test]
-fn instance_call_of_a_nondum_method_is_refused() {
+fn instance_call_of_a_unimplemented_method_is_refused() {
     let result = test_support::analyze_source_la(&with_main("    n.mitte(\"x\")"));
     assert!(result.is_err());
     assert_refused_once(&result, "Nexus.mitte", Some("pending host dispatch"));
 }
 
 #[test]
-fn self_call_of_a_nondum_method_is_refused() {
+fn self_call_of_a_unimplemented_method_is_refused() {
     let source = r#"
 genus Nexus {
     varia textus nomen
@@ -498,13 +498,13 @@ genus Nexus {
 }
 
 #[test]
-fn a_nondum_method_does_not_block_its_siblings() {
+fn a_unimplemented_method_does_not_block_its_siblings() {
     let result = test_support::analyze_source_la(&with_main("    nota n.lege()"));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
 #[test]
-fn a_declared_but_uncalled_nondum_method_compiles() {
+fn a_declared_but_uncalled_unimplemented_method_compiles() {
     let result = test_support::analyze_source_la(&with_main("    nota n.nomen"));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
@@ -534,7 +534,7 @@ incipit {
 }
 
 #[test]
-fn a_nondum_method_on_one_genus_does_not_gate_a_same_named_method_elsewhere() {
+fn a_unimplemented_method_on_one_record_does_not_gate_a_same_named_method_elsewhere() {
     let source = r#"
 genus Nexus {
     varia textus nomen
@@ -567,7 +567,7 @@ incipit {
 /// member refuses the WHOLE call with a single SEM017 naming that member,
 /// whichever position it holds in the union.
 #[test]
-fn a_union_call_is_refused_when_any_member_is_nondum() {
+fn a_union_call_is_refused_when_any_member_is_unimplemented() {
     for union in ["Nexus ∪ Aliud", "Aliud ∪ Nexus"] {
         let source = format!(
             r#"
@@ -639,7 +639,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
     interface
 }
 
-fn analyze_imported_genus(
+fn analyze_imported_record(
     body: &str,
     target: Target,
     gates: Vec<InterfaceUnavailable>,
@@ -659,30 +659,30 @@ fn analyze_imported_genus(
 }
 
 #[test]
-fn call_of_an_imported_nondum_method_is_refused() {
-    let result = analyze_imported_genus("    n.claude()", Target::HirRust, host_gate());
+fn call_of_an_imported_unimplemented_method_is_refused() {
+    let result = analyze_imported_record("    n.claude()", Target::HirRust, host_gate());
     assert!(result.is_err());
     assert_refused_once(&result, "Nexus.claude", Some("pending host dispatch"));
 }
 
 #[test]
-fn an_imported_ungated_method_beside_a_nondum_one_is_usable() {
-    let result = analyze_imported_genus("    n.lege()", Target::HirRust, host_gate());
+fn an_imported_ungated_method_beside_a_unimplemented_one_is_usable() {
+    let result = analyze_imported_record("    n.lege()", Target::HirRust, host_gate());
     assert!(errors(&result).is_empty(), "{:?}", result.diagnostics);
 }
 
 #[test]
 fn an_imported_method_gate_with_a_target_refuses_only_on_that_target() {
     let gates = || vec![gate(Some("ts"), None)];
-    let on_ts = analyze_imported_genus("    n.claude()", Target::HirTypeScript, gates());
+    let on_ts = analyze_imported_record("    n.claude()", Target::HirTypeScript, gates());
     assert_refused_once(&on_ts, "Nexus.claude", None);
 
-    let on_rust = analyze_imported_genus("    n.claude()", Target::HirRust, gates());
+    let on_rust = analyze_imported_record("    n.claude()", Target::HirRust, gates());
     assert!(errors(&on_rust).is_empty(), "{:?}", on_rust.diagnostics);
 }
 
 #[test]
 fn an_imported_method_without_gates_changes_nothing() {
-    let result = analyze_imported_genus("    n.claude()", Target::HirRust, Vec::new());
+    let result = analyze_imported_record("    n.claude()", Target::HirRust, Vec::new());
     assert!(errors(&result).is_empty(), "{:?}", result.diagnostics);
 }

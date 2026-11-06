@@ -68,7 +68,7 @@ fn main_exit_expression_must_be_integer() {
 }
 
 #[test]
-fn omitted_return_effect_function_finalizes_to_vacuum() {
+fn omitted_return_effect_function_finalizes_to_unit() {
     // HIR version: effect-only function (⇥ text, no → ret) whose body
     // throws — the return type should be inferred as vacuum.
     let unit = analyze("functio f() ⇥ textus { iace \"bad\" }");
@@ -242,7 +242,7 @@ fn use_call() → Headers {
 }
 
 #[test]
-fn ignotum_receiver_method_call_still_infers() {
+fn unknown_receiver_method_call_still_infers() {
     // Dynamic/Ignotum receivers keep inferring unknown methods.
     test_support::assert_accepts("functio probe(ignotum s) → ignotum { redde s.from_flat(3) }");
 }
@@ -292,7 +292,7 @@ functio store() → promissum<numerus ⇥ textus> {
 }
 
 #[test]
-fn implendum_async_method_call_returns_promissum() {
+fn implendum_async_method_call_returns_promise() {
     test_support::assert_accepts(
         r"implendum Source {
   functio read() fiet → numerus
@@ -309,7 +309,7 @@ functio caller(Source source) → promissum<numerus> {
 // ===========================================================================
 
 #[test]
-fn rejects_reddet_in_async_stream_function() {
+fn rejects_return_in_async_stream_function() {
     test_support::assert_rejects_with_issue_for_target(
         r#"functio fetch() fiet → textus {
   redde "data"
@@ -324,7 +324,7 @@ functio stream() fient → textus {
 }
 
 #[test]
-fn fient_call_has_async_cursor_type_boundary() {
+fn future_call_has_async_cursor_type_boundary() {
     let unit = crate::test_support::analyze_source(
         r"functio stream() fient → numerus ⇥ textus {
   cede 1
@@ -1025,7 +1025,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
 // ===========================================================================
 
 #[test]
-fn structured_cape_consumes_local_iace_without_function_alternate_exit() {
+fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
     let result = crate::test_support::analyze_source(
         r#"functio handled() → numerus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#,
     );
@@ -1082,7 +1082,7 @@ functio helper() → u32 {
 }
 
 #[test]
-fn structured_cape_consumes_failable_direct_call() {
+fn structured_catch_consumes_failable_direct_call() {
     let result = crate::test_support::analyze_source(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
@@ -1097,7 +1097,7 @@ functio handled() → numerus { fac { redde fail() } cape err { redde 0 } }
 }
 
 #[test]
-fn structured_cape_rejects_incompatible_handler_error_types() {
+fn structured_catch_rejects_incompatible_handler_error_types() {
     let result = crate::test_support::analyze_source(
         r#"
 functio fail_text() → numerus ⇥ textus { iace "bad" }
@@ -1153,7 +1153,7 @@ functio caller() → numerus ⇥ numerus {
 }
 
 #[test]
-fn rejects_summa_on_non_numeric_lista_elements() {
+fn rejects_sum_on_non_numeric_list_elements() {
     let result = crate::test_support::analyze_source(
         r#"
 incipit {
@@ -1199,7 +1199,7 @@ functio choose(u32 id) → u32 {
 }
 
 #[test]
-fn failable_call_propagates_via_redde_in_failable_function() {
+fn failable_call_propagates_via_return_in_failable_function() {
     let result = crate::test_support::analyze_source(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
@@ -1292,7 +1292,7 @@ functio caller() → numerus ⇥ textus {
 // ===========================================================================
 
 #[test]
-fn iuncta_tuple_construction_typechecks() {
+fn tuple_construction_typechecks() {
     let source = r"
 functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
     redde iuncta<f32, f32> [a, b]
@@ -1302,7 +1302,7 @@ functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
 }
 
 #[test]
-fn iuncta_tuple_construction_rejects_wrong_arity() {
+fn tuple_construction_rejects_wrong_arity() {
     let result = crate::test_support::analyze_source(
         r"
 functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
@@ -1321,7 +1321,7 @@ functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
 }
 
 #[test]
-fn iuncta_tuple_index_access_typechecks() {
+fn tuple_index_access_typechecks() {
     let source = r"
 functio first(f32 a, f32 b) → f32 {
     sit iuncta<f32, f32> pair ← iuncta<f32, f32> [a, b]
@@ -1332,7 +1332,7 @@ functio first(f32 a, f32 b) → f32 {
 }
 
 #[test]
-fn iuncta_tuple_index_out_of_bounds() {
+fn tuple_index_out_of_bounds() {
     let result = crate::test_support::analyze_source(
         r"
 functio bad(f32 a, f32 b) → f32 {
@@ -1352,7 +1352,7 @@ functio bad(f32 a, f32 b) → f32 {
 }
 
 #[test]
-fn iuncta_tuple_variable_index_rejected() {
+fn tuple_variable_index_rejected() {
     let result = crate::test_support::analyze_source(
         r"
 functio bad(numerus i, iuncta<f32, f32> pair) → f32 {
@@ -1372,7 +1372,7 @@ functio bad(numerus i, iuncta<f32, f32> pair) → f32 {
 
 // F1 regression: explicit iuncta type args preserved when no contextual expected.
 #[test]
-fn iuncta_explicit_type_args_enforce_element_types() {
+fn tuple_explicit_type_args_enforce_element_types() {
     // With the F1 fix, explicit type args from `iuncta<numerus, numerus>` are
     // preserved through HIR lowering and used as element expected types when no
     // contextual expected tuple exists. Without the fix, element types are
@@ -1399,7 +1399,7 @@ functio bad() → ignotum {
 
 // F1 regression: explicit iuncta type args work in position without contextual expected.
 #[test]
-fn iuncta_explicit_type_args_accepted_with_ignotum_return() {
+fn tuple_explicit_type_args_accepted_with_unknown_return() {
     // Explicit type args match element types — should typecheck cleanly.
     let source = r"
 functio make() → ignotum {
@@ -1411,7 +1411,7 @@ functio make() → ignotum {
 
 // F2 regression: Option<iuncta<...>> is assignable to ignotum sink.
 #[test]
-fn option_iuncta_assignable_to_ignotum() {
+fn option_tuple_assignable_to_unknown() {
     // Before the F2 fix, the Option→Tuple rejection fired before the ignotum
     // catch-all, so `Option<iuncta<f32, f32>>` → `ignotum` was incorrectly
     // rejected. `make_opt_pair` returns `iuncta<f32, f32> ∪ nihil` which

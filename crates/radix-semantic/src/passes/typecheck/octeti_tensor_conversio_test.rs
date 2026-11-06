@@ -154,7 +154,7 @@ fn hex_hint_is_unspecified() {
 }
 
 #[test]
-fn code_hint_is_rejected_by_the_littera_code_gate() {
+fn code_hint_is_rejected_by_the_character_code_gate() {
     // `Code` is claimed first by the littera row check, which names every
     // non-code-point pair `code_hint_pair_mismatch`.
     assert_rejects_with_issue_la(&read("f32", "[1]", "Code"), "code_hint_pair_mismatch");
@@ -236,7 +236,7 @@ const TENSOR_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const TENSOR_ELEMENT: &str = "tensor_to_list_b8_element_unsupported";
 
 #[test]
-fn tensor_to_octeti_is_accepted_for_every_element_and_order_and_is_infallible() {
+fn tensor_to_bytes_is_accepted_for_every_element_and_order_and_is_infallible() {
     for element in [
         "u8", "i8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64",
     ] {
@@ -257,7 +257,7 @@ fn tensor_to_octeti_is_accepted_for_every_element_and_order_and_is_infallible() 
 }
 
 #[test]
-fn tensor_to_octeti_refuses_a_clause_on_one_byte_elements() {
+fn tensor_to_bytes_refuses_a_clause_on_one_byte_elements() {
     for element in ["u8", "i8"] {
         for hint in ["Le", "Be"] {
             assert_rejects_with_issue_la(
@@ -271,7 +271,7 @@ fn tensor_to_octeti_refuses_a_clause_on_one_byte_elements() {
 }
 
 #[test]
-fn tensor_to_octeti_without_a_hint_is_unspecified_even_for_one_byte_elements() {
+fn tensor_to_bytes_without_a_hint_is_unspecified_even_for_one_byte_elements() {
     // B6: an 8-bit element takes no clause, so it is no longer unspecified
     // without one; every wider element still is.
     assert_accepts_la("functio w(tensor<u8, [2]> t) → lista<b8> { redde t ↦ lista<b8> }");
@@ -285,7 +285,7 @@ fn tensor_to_octeti_without_a_hint_is_unspecified_even_for_one_byte_elements() {
 }
 
 #[test]
-fn tensor_to_octeti_with_an_unsupported_element_is_declined_by_name() {
+fn tensor_to_bytes_with_an_unsupported_element_is_declined_by_name() {
     let err = error_with_issue(
         "functio w(tensor<f16, [2]> t) → lista<b8> { redde t ↦ lista<b8> via Le }",
         TENSOR_ELEMENT,

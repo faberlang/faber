@@ -29,7 +29,7 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
 }
 
 #[test]
-fn tensor_textus_construction_and_accipe_typecheck() {
+fn tensor_text_construction_and_get_typecheck() {
     accepts(&compile(
         r#"incipit {
   sit lista<textus> flat ← ["a", "b", "c"]
@@ -41,7 +41,7 @@ fn tensor_textus_construction_and_accipe_typecheck() {
 }
 
 #[test]
-fn tensor_textus_plus_rejects() {
+fn tensor_text_plus_rejects() {
     rejects_with_issue(
         &compile(
             r#"incipit {

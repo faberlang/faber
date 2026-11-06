@@ -61,7 +61,7 @@ fn function(params: &str, ret: &str, body: &str) -> String {
 // --- `≡ ≢` compare whole values ------------------------------------------------
 
 #[test]
-fn tensor_equality_is_one_bivalens() {
+fn tensor_equality_is_one_boolean() {
     for op in ["≡", "≢"] {
         accepts(&function(
             &format!("{T} a, {T} b"),
@@ -129,7 +129,7 @@ fn a_scalar_is_never_equal_to_an_aggregate() {
 }
 
 #[test]
-fn a_nihil_test_on_an_aggregate_keeps_its_own_rule() {
+fn a_null_test_on_an_aggregate_keeps_its_own_rule() {
     accepts(&function(&format!("{T} a"), "bivalens", "a ≡ nulla"));
 }
 

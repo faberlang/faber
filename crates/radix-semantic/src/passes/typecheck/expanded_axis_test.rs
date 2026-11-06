@@ -66,7 +66,7 @@ fn expanded_axis_rank_mismatch_is_refused() {
 }
 
 #[test]
-fn bare_expande_without_axis_stays_the_ordinary_intrinsic() {
+fn bare_expand_without_axis_stays_the_ordinary_intrinsic() {
     accepts(
         r"incipit {
   sit tf32[2, 3] s ← vacua

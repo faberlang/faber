@@ -6,7 +6,7 @@
 use crate::passes::typecheck::test_support;
 
 #[test]
-fn ascii_to_regex_conversio_typechecks_via_textus_widening() {
+fn ascii_to_regex_conversion_typechecks_via_text_widening() {
     test_support::assert_accepts_la(r"incipit { sit _ r ← '(?g)\\d+' ↦ regex }");
 }
 
@@ -20,7 +20,7 @@ fn regex_literal_pattern_has_no_length_cap() {
 }
 
 #[test]
-fn numeric_truthiness_conversio_rejects_recovery_slot() {
+fn numeric_truthiness_conversion_rejects_recovery_slot() {
     for source in ["0 ↦ bivalens ⊥ verum", "0.0 ↦ bivalens ⊥ verum"] {
         test_support::assert_rejects_with_issue_la(
             &format!("incipit {{ sit _ b ← {source} }}"),
@@ -31,7 +31,7 @@ fn numeric_truthiness_conversio_rejects_recovery_slot() {
 
 /// Q-B4: a text or ASCII word parse is fallible, so an inline ⊥ default is legal even though numeric truthiness has nothing to recover.
 #[test]
-fn text_truthiness_conversio_accepts_recovery_slot() {
+fn text_truthiness_conversion_accepts_recovery_slot() {
     for source in ["\"salve\" ↦ bivalens ⊥ falsum", "'no' ↦ bivalens ⊥ falsum"] {
         test_support::assert_accepts_la(&format!("incipit {{ sit _ b ← {source} }}"));
     }
@@ -48,7 +48,7 @@ struct ConversioMatrixCase {
     expect: MatrixExpect,
 }
 
-fn primitive_conversio_matrix_cases() -> &'static [ConversioMatrixCase] {
+fn primitive_conversion_matrix_cases() -> &'static [ConversioMatrixCase] {
     &[
         ConversioMatrixCase {
             name: "numerus_to_fractus",
@@ -254,8 +254,8 @@ fn primitive_conversio_matrix_cases() -> &'static [ConversioMatrixCase] {
 }
 
 #[test]
-fn primitive_conversio_matrix_typecheck() {
-    for case in primitive_conversio_matrix_cases() {
+fn primitive_conversion_matrix_typecheck() {
+    for case in primitive_conversion_matrix_cases() {
         let result = test_support::compile_and_get_result_la(case.source);
         match case.expect {
             MatrixExpect::Accepts => {
@@ -283,7 +283,7 @@ struct CollectionMatrixCase {
     expect: MatrixExpect,
 }
 
-fn collection_conversio_matrix_cases() -> &'static [CollectionMatrixCase] {
+fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
     &[
         CollectionMatrixCase {
             name: "lista_to_copia",
@@ -376,7 +376,7 @@ struct TensorMatrixCase {
     expect: MatrixExpect,
 }
 
-fn tensor_conversio_matrix_cases() -> &'static [TensorMatrixCase] {
+fn tensor_conversion_matrix_cases() -> &'static [TensorMatrixCase] {
     &[
         TensorMatrixCase {
             name: "lista_to_tensor",
@@ -418,8 +418,8 @@ fn tensor_conversio_matrix_cases() -> &'static [TensorMatrixCase] {
 }
 
 #[test]
-fn tensor_conversio_matrix_typecheck() {
-    for case in tensor_conversio_matrix_cases() {
+fn tensor_conversion_matrix_typecheck() {
+    for case in tensor_conversion_matrix_cases() {
         let result = test_support::compile_and_get_result_la(case.source);
         match case.expect {
             MatrixExpect::Accepts => {
@@ -442,8 +442,8 @@ fn tensor_conversio_matrix_typecheck() {
 }
 
 #[test]
-fn collection_conversio_matrix_typecheck() {
-    for case in collection_conversio_matrix_cases() {
+fn collection_conversion_matrix_typecheck() {
+    for case in collection_conversion_matrix_cases() {
         let result = test_support::compile_and_get_result_la(case.source);
         match case.expect {
             MatrixExpect::Accepts => {
@@ -466,7 +466,7 @@ fn collection_conversio_matrix_typecheck() {
 }
 
 #[test]
-fn matrix_conversio_materialization_accepts_nested_lista_literal() {
+fn matrix_conversion_materialization_accepts_nested_list_literal() {
     // Semantic-only: Rust host still rejects matrix codegen until a host
     // representation exists; materialize is admitted at typecheck/MIR.
     let result = crate::test_support::analyze_source_la(
@@ -490,7 +490,7 @@ functio identitas() → matrix<f32, [2, 2]> {
 // Conversion-directed assignment (`↤`)
 
 #[test]
-fn conversio_assign_awaited_binding_initializer_rejects() {
+fn conversion_assign_awaited_binding_initializer_rejects() {
     // `figendum`/`variandum` retain `←`; combining implicit conversion and
     // await ordering requires a separate language decision.
     for source in [
@@ -502,7 +502,7 @@ fn conversio_assign_awaited_binding_initializer_rejects() {
 }
 
 #[test]
-fn conversio_assign_recovery_typed_before_storage() {
+fn conversion_assign_recovery_typed_before_storage() {
     // `⊥ fallback` is typed against the resolved destination type through the
     // same target-type rule as explicit `↦` recovery — a wrong-typed fallback
     // rejects before any store.
@@ -514,7 +514,7 @@ fn conversio_assign_recovery_typed_before_storage() {
 }
 
 #[test]
-fn conversio_assign_routes_through_live_tuus_cursor_escape_no_bypass() {
+fn conversion_assign_routes_through_live_input_cursor_escape_no_bypass() {
     // `↤` must not bypass the live-cursor escape pass. A live tuus cursor
     // destination reassigned via `↤` is the same `live_tuus_cursor_reassign`
     // error as ordinary `←`, and a live cursor source copied through `↤`
@@ -656,7 +656,7 @@ impl RowHarness {
     }
 }
 
-fn textus_literal_expr(id: u32) -> HirExpression {
+fn text_literal_expr(id: u32) -> HirExpression {
     HirExpression {
         id: HirId(id),
         kind: HirExpressionKind::Literal(HirLiteral::String(Symbol(7))),
@@ -867,7 +867,7 @@ fn local_handler_mismatch_keeps_handler_issue_not_registry_seam() {
 }
 
 #[test]
-fn iace_throw_never_consults_registry_seam() {
+fn raise_throw_never_consults_registry_seam() {
     // `iace` (and `requirit`, which lowers to `si non (cond) { iace err }`)
     // throws the payload straight into the channel: with a registered row
     // `textus → numerus` present, throwing a `textus` value into a
@@ -885,7 +885,7 @@ fn iace_throw_never_consults_registry_seam() {
     checker.functions.insert(row_fn, row_sig);
     checker.current_error = Some(super::ErrorSink::Function(numerus));
 
-    let thrown = textus_literal_expr(1);
+    let thrown = text_literal_expr(1);
     let mut throw_expr = HirExpression {
         id: HirId(2),
         kind: HirExpressionKind::Throw(Box::new(thrown)),
@@ -919,7 +919,7 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     checker.functions.insert(row_fn, row_sig);
     checker.current_error = Some(super::ErrorSink::Function(numerus));
 
-    let mut source = textus_literal_expr(1);
+    let mut source = text_literal_expr(1);
     let mut target = HirConversioTarget::Type(numerus);
     let result = checker.check_conversio(
         &mut source,
@@ -962,7 +962,7 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
     checker.functions.insert(row_fn, row_sig);
     checker.current_error = Some(super::ErrorSink::Function(numerus));
 
-    let mut source = textus_literal_expr(1);
+    let mut source = text_literal_expr(1);
     let mut target = HirConversioTarget::Type(numerus);
     let result = checker.check_conversio(
         &mut source,
@@ -999,7 +999,7 @@ fn inline_recovery_stays_target_typed() {
     checker.current_error = Some(super::ErrorSink::Function(numerus));
 
     // Target-typed recovery: `⊥ 0` (number) admits, despite the declared channel.
-    let mut source = textus_literal_expr(1);
+    let mut source = text_literal_expr(1);
     let mut target = HirConversioTarget::Type(numerus);
     let mut recovery = int_literal_expr(2, 0);
     let result = checker.check_conversio(
@@ -1019,7 +1019,7 @@ fn inline_recovery_stays_target_typed() {
 
     // Channel-typed recovery would be the wrong seam: `⊥ verum` (bivalens) is
     // rejected against the number target.
-    let mut source = textus_literal_expr(3);
+    let mut source = text_literal_expr(3);
     let mut target = HirConversioTarget::Type(numerus);
     let mut recovery = bool_literal_expr(4, true);
     checker.check_conversio(
@@ -1039,7 +1039,7 @@ fn inline_recovery_stays_target_typed() {
 }
 
 #[test]
-fn conversio_assign_composes_declared_channel_through_conversion_seam() {
+fn conversion_assign_composes_declared_channel_through_conversion_seam() {
     // `↤` routes through `check_conversio` (the conversion seam): a
     // `numerus` local receiving a `textus` value is admitted by the direct
     // row whose declared channel matches the use-site channel.
@@ -1062,7 +1062,7 @@ fn conversio_assign_composes_declared_channel_through_conversion_seam() {
         ty: None,
         span: crate::test_support::test_span(),
     };
-    let mut source = textus_literal_expr(2);
+    let mut source = text_literal_expr(2);
     let result = checker.check_conversio_assign(
         &mut target,
         &mut source,
@@ -1079,7 +1079,7 @@ fn conversio_assign_composes_declared_channel_through_conversion_seam() {
 }
 
 #[test]
-fn conversio_assign_channel_mismatch_keeps_sem010_shape() {
+fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     // A `↤` whose row declares `⇥ bivalens` against a `⇥ numerus` use-site
     // channel reports the SEM010-shaped mismatch — the conversion seam, not a
     // different failable-call diagnostic.
@@ -1103,7 +1103,7 @@ fn conversio_assign_channel_mismatch_keeps_sem010_shape() {
         ty: None,
         span: crate::test_support::test_span(),
     };
-    let mut source = textus_literal_expr(2);
+    let mut source = text_literal_expr(2);
     checker.check_conversio_assign(
         &mut target,
         &mut source,
@@ -1129,7 +1129,7 @@ fn conversio_assign_channel_mismatch_keeps_sem010_shape() {
 }
 
 #[test]
-fn verte_ascription_rejects_runtime_float_into_integer() {
+fn cast_ascription_rejects_runtime_float_into_integer() {
     // D1.11 (fi4): a run-time float cannot be proven to be an integer in
     // range; the conversion is `x ↦ numerus`, which fails or takes `⊥`.
     test_support::assert_rejects_with_issue_la(
@@ -1151,7 +1151,7 @@ functio truncate(fractus x) → u8 {
 }
 
 #[test]
-fn verte_ascription_keeps_provable_numeric_facts() {
+fn cast_ascription_keeps_provable_numeric_facts() {
     // The F3 fact cases: an in-range literal, i32→i64, f32→f64, and a
     // float literal the target width holds exactly.
     test_support::assert_accepts_la(r"incipit { sit u8 port ← 42 ∷ u8 }");
@@ -1176,7 +1176,7 @@ functio widen_fractus(f32 x) → fractus {
 // both sides.
 
 #[test]
-fn verte_ascription_rejects_unrelated_genus_pair() {
+fn cast_ascription_rejects_unrelated_record_pair() {
     test_support::assert_rejects_with_args_la(
         r"
 genus P { varia numerus x }
@@ -1196,7 +1196,7 @@ functio probe(P p) → Q {
 }
 
 #[test]
-fn verte_ascription_accepts_same_genus() {
+fn cast_ascription_accepts_same_record() {
     test_support::assert_accepts_la(
         r"
 genus P { varia numerus x }
@@ -1214,7 +1214,7 @@ functio probe(P p) → P {
 // the same genus, not an unprovable nominal pair.
 
 #[test]
-fn verte_ascription_accepts_inferred_generic_result() {
+fn cast_ascription_accepts_inferred_generic_result() {
     test_support::assert_accepts_la(
         r"
 genus Box<T> {
@@ -1238,7 +1238,7 @@ incipit {
 // statement of the fact.
 
 #[test]
-fn verte_ascription_accepts_inferred_generic_result_no_argument() {
+fn cast_ascription_accepts_inferred_generic_result_no_argument() {
     test_support::assert_accepts_la(
         r"
 genus Box<T> { }
@@ -1256,7 +1256,7 @@ incipit {
 }
 
 #[test]
-fn verte_ascription_accepts_narrowed_variant() {
+fn cast_ascription_accepts_narrowed_variant() {
     test_support::assert_accepts_la(
         r"
 discretio Forma {
@@ -1281,7 +1281,7 @@ functio probe(Forma f) → Forma {
 // nominal pair (D1.11).
 
 #[test]
-fn verte_ascription_accepts_narrowed_variant_est_refinement() {
+fn cast_ascription_accepts_narrowed_variant_is_refinement() {
     test_support::assert_accepts_la(
         r"
 discretio Forma {
@@ -1301,7 +1301,7 @@ functio probe(Forma f) → Forma {
 // cannot fail — no `⊥`, no failure channel, integer and `d64` sources only.
 
 #[test]
-fn policy_word_conversio_rejects_recovery_slot() {
+fn policy_word_conversion_rejects_recovery_slot() {
     for target in ["modulus<u8>", "saturatus<u8>"] {
         test_support::assert_rejects_with_issue_la(
             &format!("incipit {{ sit numerus x ← 300\nsit _ b ← x ↦ {target} ⊥ 0 }}"),
@@ -1311,7 +1311,7 @@ fn policy_word_conversio_rejects_recovery_slot() {
 }
 
 #[test]
-fn policy_word_conversio_rejects_float_and_text_sources() {
+fn policy_word_conversion_rejects_float_and_text_sources() {
     // Need: a float source names its rounding; text stays unsupported.
     for (source, target, issue) in [
         ("1.5", "modulus<u8>", "float_to_integer_requires_rounding"),
@@ -1327,7 +1327,7 @@ fn policy_word_conversio_rejects_float_and_text_sources() {
 }
 
 #[test]
-fn policy_word_conversio_accepts_a_rounded_float_source() {
+fn policy_word_conversion_accepts_a_rounded_float_source() {
     for target in ["modulus<u8>", "saturatus<u8>"] {
         test_support::assert_accepts_la(&format!(
             "incipit {{ sit _ b ← 1.5 ↦ {target} via Floor }}"
@@ -1354,7 +1354,7 @@ fn via_lowercase_policy_words_accepted() {
 }
 
 #[test]
-fn empty_list_conversio_to_valor_requires_element_annotation() {
+fn empty_list_conversion_to_value_requires_element_annotation() {
     let source = r#"incipit {
     varia tabula<textus, valor> raw ← {}
     raw.pone("headers", [] ↦ valor)
@@ -1381,7 +1381,7 @@ fn empty_list_conversio_to_valor_requires_element_annotation() {
 // type, equal static extents).
 
 #[test]
-fn tensor_family_conversio_tensor_to_vector_accepts() {
+fn tensor_family_conversion_tensor_to_vector_accepts() {
     test_support::assert_accepts_la(
         r"incipit {
   sit tf32[3] t ← vacua
@@ -1392,7 +1392,7 @@ fn tensor_family_conversio_tensor_to_vector_accepts() {
 }
 
 #[test]
-fn tensor_family_conversio_tensor_to_matrix_accepts() {
+fn tensor_family_conversion_tensor_to_matrix_accepts() {
     test_support::assert_accepts_la(
         r"incipit {
   sit tf32[2, 3] t ← vacua

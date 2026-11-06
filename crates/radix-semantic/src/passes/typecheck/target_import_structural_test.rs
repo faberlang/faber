@@ -9,7 +9,7 @@ use crate::test_support;
 use radix_target::Target;
 
 #[test]
-fn ignotum_into_lista_cell_is_refused_by_name() {
+fn unknown_into_list_cell_is_refused_by_name() {
     test_support::assert_rejects_with_issue_for_target_la(
         r#"
 importa python "math" m
@@ -24,7 +24,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_into_tensor_cell_is_refused_by_name() {
+fn unknown_into_tensor_cell_is_refused_by_name() {
     test_support::assert_rejects_with_issue_for_target_la(
         r#"
 importa python "math" m
@@ -39,7 +39,7 @@ incipit {
 }
 
 #[test]
-fn ignotum_into_map_cell_is_refused_by_name() {
+fn unknown_into_map_cell_is_refused_by_name() {
     test_support::assert_rejects_with_issue_for_target_la(
         r#"
 importa python "math" m

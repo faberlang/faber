@@ -41,7 +41,7 @@ fn assert_cli_accepts(source: &str) {
 }
 
 #[test]
-fn ratio_lowers_to_record() {
+fn anonymous_record_lowers_to_record() {
     let result = test_support::analyze_ok_la(
         r"
 incipit {
@@ -62,7 +62,7 @@ incipit {
 }
 
 #[test]
-fn ratio_to_genus_conversio_accepts_same_fields() {
+fn anonymous_to_named_record_conversion_accepts_same_fields() {
     test_support::assert_accepts_la(
         r"
 genus P {
@@ -80,7 +80,7 @@ incipit {
 }
 
 #[test]
-fn genus_to_ratio_conversio_accepts_same_fields() {
+fn named_to_anonymous_record_conversion_accepts_same_fields() {
     test_support::assert_accepts_la(
         r"
 genus P {
@@ -98,7 +98,7 @@ incipit {
 }
 
 #[test]
-fn identical_record_conversio_stays() {
+fn identical_record_conversion_stays() {
     test_support::assert_accepts_la(
         r"
 typus R = ratio<g: f32>
@@ -114,7 +114,7 @@ incipit {
 /// A CLI surface record converts to a genus field by field, like any record
 /// with the same fields and exact types (operator ruling 2026-10-14).
 #[test]
-fn args_to_genus_conversio_accepts_same_fields() {
+fn args_to_record_conversion_accepts_same_fields() {
     assert_cli_accepts(
         r#"
 genus P {

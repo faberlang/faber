@@ -37,7 +37,7 @@ fn with_orderable(body: &str) -> String {
 }
 
 #[test]
-fn genus_glyphs_order_through_compare() {
+fn record_glyphs_order_through_compare() {
     test_support::assert_accepts(&with_orderable(
         "incipit {\n\
          sit Persona a ← Persona { anni = 3 }\n\
@@ -49,7 +49,7 @@ fn genus_glyphs_order_through_compare() {
 }
 
 #[test]
-fn genus_glyph_is_rewritten_to_a_compare_call() {
+fn record_glyph_is_rewritten_to_a_compare_call() {
     let result = test_support::analyze_ok(&with_orderable(
         "incipit {\n\
          sit Persona a ← Persona { anni = 3 }\n\
@@ -79,7 +79,7 @@ fn genus_glyph_is_rewritten_to_a_compare_call() {
 }
 
 #[test]
-fn genus_without_the_contract_has_no_glyphs() {
+fn record_without_the_contract_has_no_glyphs() {
     let errors = test_support::compile_and_get_diagnostics(&with_orderable(
         "incipit {\n\
          sit Lapis a ← Lapis { massa = 3 }\n\
@@ -102,7 +102,7 @@ fn unbounded_parameter_has_no_glyphs() {
 }
 
 #[test]
-fn builtins_satisfy_the_bound_without_implet() {
+fn builtins_satisfy_the_bound_without_implements() {
     test_support::assert_accepts(&with_orderable(
         "incipit {\n\
          sit numerus n ← maior(3, 9)\n\
@@ -114,7 +114,7 @@ fn builtins_satisfy_the_bound_without_implet() {
 }
 
 #[test]
-fn genus_without_implet_does_not_satisfy_the_bound() {
+fn record_without_implements_does_not_satisfy_the_bound() {
     test_support::assert_rejects_with_issue(
         &with_orderable(
             "incipit {\n\
@@ -126,7 +126,7 @@ fn genus_without_implet_does_not_satisfy_the_bound() {
 }
 
 #[test]
-fn bivalens_does_not_conform() {
+fn boolean_does_not_conform() {
     test_support::assert_rejects_with_issue(
         &with_orderable("incipit {\n sit bivalens b ← maior(verum, falsum)\n}\n"),
         "generic_type_arg_bound",

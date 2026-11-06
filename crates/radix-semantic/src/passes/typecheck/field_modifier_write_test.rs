@@ -28,23 +28,21 @@ genus Punctum {
 
 ";
 
-fn punctum(body: &str) -> String {
+fn point(body: &str) -> String {
     format!("{PUNCTUM}{body}")
 }
 
 const NEW: &str = "varia Punctum p ← Punctum { x = 1, y = 2, w = 3, xs = [] }";
 
 #[test]
-fn fixum_field_is_set_by_construction() {
-    test_support::assert_accepts(&punctum(&format!(
-        "incipit {{\n    {NEW}\n    nota p.x\n}}"
-    )));
+fn constant_field_is_set_by_construction() {
+    test_support::assert_accepts(&point(&format!("incipit {{\n    {NEW}\n    nota p.x\n}}")));
 }
 
 #[test]
-fn fixum_field_reassignment_is_rejected() {
+fn constant_field_reassignment_is_rejected() {
     test_support::assert_rejects_with_args(
-        &punctum(&format!("incipit {{\n    {NEW}\n    p.x ← 5\n}}")),
+        &point(&format!("incipit {{\n    {NEW}\n    p.x ← 5\n}}")),
         &[
             DiagnosticArg::new("issue", "assignment_to_fixum_field"),
             DiagnosticArg::new("field", "x"),
@@ -53,9 +51,9 @@ fn fixum_field_reassignment_is_rejected() {
 }
 
 #[test]
-fn place_write_through_fixum_field_is_rejected_like_the_binding_form() {
+fn place_write_through_constant_field_is_rejected_like_the_binding_form() {
     test_support::assert_rejects_with_args(
-        &punctum(&format!("incipit {{\n    {NEW}\n    p.xs[0] ← 5\n}}")),
+        &point(&format!("incipit {{\n    {NEW}\n    p.xs[0] ← 5\n}}")),
         &[
             DiagnosticArg::new("issue", "assignment_to_fixum_field"),
             DiagnosticArg::new("field", "xs"),
@@ -75,21 +73,21 @@ fn place_write_through_fixum_field_is_rejected_like_the_binding_form() {
 }
 
 #[test]
-fn varia_fields_stay_writable() {
-    test_support::assert_accepts(&punctum(&format!(
+fn mutable_fields_stay_writable() {
+    test_support::assert_accepts(&point(&format!(
         "incipit {{\n    {NEW}\n    p.y ← 5\n    p.w ← 6\n    nota p.y\n}}"
     )));
 }
 
 #[test]
-fn fixum_list_field_contents_may_change() {
+fn constant_list_field_contents_may_change() {
     // Shallow like the binding form (mutability-engine D-1).
-    test_support::assert_accepts(&punctum(&format!(
+    test_support::assert_accepts(&point(&format!(
         "incipit {{\n    {NEW}\n    p.xs.appende(3)\n    nota p.xs\n}}"
     )));
 }
 
-fn figura(circulus: &str, quadratum: &str) -> String {
+fn function(circulus: &str, quadratum: &str) -> String {
     format!(
         "genus Circulus {{\n    {circulus}textus nomen\n}}\n\n\
          genus Quadratum {{\n    {quadratum}textus nomen\n}}\n\n\
@@ -98,14 +96,14 @@ fn figura(circulus: &str, quadratum: &str) -> String {
 }
 
 #[test]
-fn union_write_with_every_member_varia_is_accepted() {
-    test_support::assert_accepts(&figura("varia ", "varia "));
+fn union_write_with_every_member_mutable_is_accepted() {
+    test_support::assert_accepts(&function("varia ", "varia "));
 }
 
 #[test]
-fn union_write_names_the_member_that_is_not_varia() {
+fn union_write_names_the_member_that_is_not_mutable() {
     test_support::assert_rejects_with_args(
-        &figura("varia ", "sit "),
+        &function("varia ", "sit "),
         &[
             DiagnosticArg::new("issue", "union_member_not_varia"),
             DiagnosticArg::new("member", "nomen"),
@@ -115,7 +113,7 @@ fn union_write_names_the_member_that_is_not_varia() {
 }
 
 /// An imported genus keeps its field modifiers across the file interface.
-fn imported_punctum_interface() -> crate::file_interface::FileInterface {
+fn imported_point_interface() -> crate::file_interface::FileInterface {
     use crate::Primitive;
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceStructExport, InterfaceStructField,
@@ -160,12 +158,12 @@ fn analyze_importer(body: &str) -> crate::test_support::AnalyzedFixture {
             "forma".to_owned(),
             BTreeMap::from([("Punctum".to_owned(), VisibilityTier::Publica)]),
         )]),
-        BTreeMap::from([("forma".to_owned(), imported_punctum_interface())]),
+        BTreeMap::from([("forma".to_owned(), imported_point_interface())]),
     )
 }
 
 #[test]
-fn imported_fixum_field_reassignment_is_rejected() {
+fn imported_constant_field_reassignment_is_rejected() {
     let result = analyze_importer("    p.y ← 3\n    p.x ← 3");
     assert!(
         result

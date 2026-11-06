@@ -85,7 +85,7 @@ fn prefixed_inf_spellings_are_not_types() {
 }
 
 #[test]
-fn fractus_inf_is_a_retired_wrapper() {
+fn float_inf_is_a_retired_wrapper() {
     // `inf` is an integer-family marker; the wrapped `fractus<inf>` is gone
     // with the wrapped numeric spelling (N7d).
     expect_issue(

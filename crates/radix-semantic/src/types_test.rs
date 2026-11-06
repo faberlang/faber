@@ -15,7 +15,7 @@ use crate::index::IndexExpr;
 use radix_hir::DefId;
 
 #[test]
-fn allows_assigning_concrete_type_to_ignotum() {
+fn allows_assigning_concrete_type_to_unknown() {
     let types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
     let ignotum = types.primitive(Primitive::Ignotum);
@@ -24,7 +24,7 @@ fn allows_assigning_concrete_type_to_ignotum() {
 }
 
 #[test]
-fn rejects_assigning_ignotum_to_concrete_type() {
+fn rejects_assigning_unknown_to_concrete_type() {
     let types = TypeTable::new();
     let ignotum = types.primitive(Primitive::Ignotum);
     let textus = types.primitive(Primitive::Textus);
@@ -123,7 +123,7 @@ fn primitive_type_surface_tracks_canonical_rows_and_aliases() {
 }
 
 #[test]
-fn instans_precision_types_are_distinct_from_bare_instans() {
+fn decimal_precision_types_are_distinct_from_bare_decimal() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(crate::InstansPrecision::Millis);
@@ -131,7 +131,7 @@ fn instans_precision_types_are_distinct_from_bare_instans() {
 }
 
 #[test]
-fn instans_coarse_to_fine_widening_assignable() {
+fn decimal_coarse_to_fine_widening_assignable() {
     let mut types = TypeTable::new();
     let bare = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(crate::InstansPrecision::Millis);
@@ -161,7 +161,7 @@ fn collection_kind_lowers_collection_types() {
 }
 
 #[test]
-fn collection_kind_lowers_promissum_and_cursor() {
+fn collection_kind_lowers_promise_and_cursor() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
@@ -238,7 +238,7 @@ fn tensor_family_type_surface_is_closed_and_disjoint_from_collections() {
 }
 
 #[test]
-fn sparsa_with_shape_and_format_roundtrip() {
+fn sparse_with_shape_and_format_roundtrip() {
     let mut types = TypeTable::new();
     let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
@@ -316,7 +316,7 @@ fn atomic_element_type_accepts_only_i32_and_u32() {
 }
 
 #[test]
-fn intervallum_bound_type_accepts_numerus_and_instans() {
+fn interval_bound_type_accepts_integer_and_decimal() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -374,7 +374,7 @@ fn nullable_inner_resolves_option_union_and_alias() {
 }
 
 #[test]
-fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
+fn bytes_unifies_bidirectionally_with_list_integer_u8() {
     // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Both directions
     // must be assignable so bytes carries every `lista` method and either slot
     // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
@@ -394,7 +394,7 @@ fn octeti_unifies_bidirectionally_with_lista_numerus_u8() {
 }
 
 #[test]
-fn octeti_does_not_unify_with_non_u8_lista() {
+fn bytes_does_not_unify_with_non_u8_list() {
     // WHY: bytes is specifically `lista<numerus<u8>>`, not any list. Other
     // element widths and other element types must not silently cross over.
     let mut types = TypeTable::new();
@@ -435,7 +435,7 @@ fn find_sized_numeric_returns_existing_intern() {
 }
 
 #[test]
-fn sparsa_equals_compares_element_and_shape() {
+fn sparse_equals_compares_element_and_shape() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
@@ -458,7 +458,7 @@ fn sparsa_equals_compares_element_and_shape() {
 }
 
 #[test]
-fn nihil_is_not_assignable_to_non_nullable() {
+fn null_is_not_assignable_to_non_nullable() {
     let types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
     let textus = types.primitive(Primitive::Textus);
@@ -486,7 +486,7 @@ fn empty_union_equality() {
 }
 
 #[test]
-fn nihil_in_union_makes_assignable_to_nullable_union() {
+fn null_in_union_makes_assignable_to_nullable_union() {
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
     let textus = types.primitive(Primitive::Textus);

@@ -8,7 +8,7 @@ use crate::Type;
 use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
 
 #[test]
-fn argmaxima_resolves_on_numeric_lista_as_numerus_option() {
+fn argmax_resolves_on_numeric_list_as_integer_option() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<fractus> xs ← vacua
@@ -27,7 +27,7 @@ fn argmaxima_resolves_on_numeric_lista_as_numerus_option() {
 }
 
 #[test]
-fn argminima_mirrors_argmaxima_on_numeric_lista() {
+fn argmin_mirrors_argmax_on_numeric_list() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<fractus> xs ← vacua
@@ -45,7 +45,7 @@ fn argminima_mirrors_argmaxima_on_numeric_lista() {
 }
 
 #[test]
-fn argmaxima_rejects_non_numeric_lista_elements() {
+fn argmax_rejects_non_numeric_list_elements() {
     assert_rejects_with_issue_la(
         r"incipit {
     sit lista<textus> xs ← vacua

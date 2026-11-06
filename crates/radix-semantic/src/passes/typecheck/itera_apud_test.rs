@@ -51,7 +51,7 @@ fn assert_rejects_arity(source: &str, expected: &str, actual: &str) {
 }
 
 #[test]
-fn rank2_apud_single_coordinate_rejects_with_arity_issue() {
+fn rank2_indexed_single_coordinate_rejects_with_arity_issue() {
     assert_rejects_arity(
         r"
 functio grid(tensor<f32, [2, 3]> m) → vacuum {
@@ -65,7 +65,7 @@ functio grid(tensor<f32, [2, 3]> m) → vacuum {
 }
 
 #[test]
-fn rank2_tensor_without_apud_rejects_with_arity_issue() {
+fn rank2_tensor_without_indexed_rejects_with_arity_issue() {
     assert_rejects_arity(
         r"
 functio grid(tensor<f32, [2, 3]> m) → vacuum {
@@ -79,7 +79,7 @@ functio grid(tensor<f32, [2, 3]> m) → vacuum {
 }
 
 #[test]
-fn rank2_apud_three_coordinates_rejects_with_arity_issue() {
+fn rank2_indexed_three_coordinates_rejects_with_arity_issue() {
     assert_rejects_arity(
         r"
 functio grid(tensor<f32, [2, 3]> m) → vacuum {
@@ -93,7 +93,7 @@ functio grid(tensor<f32, [2, 3]> m) → vacuum {
 }
 
 #[test]
-fn matrix_apud_wrong_arity_rejects_with_arity_issue() {
+fn matrix_indexed_wrong_arity_rejects_with_arity_issue() {
     assert_rejects_arity(
         r"
 functio grid(matrix<f32, [2, 3]> m) → vacuum {
@@ -107,7 +107,7 @@ functio grid(matrix<f32, [2, 3]> m) → vacuum {
 }
 
 #[test]
-fn matrix_without_apud_rejects_with_arity_issue() {
+fn matrix_without_indexed_rejects_with_arity_issue() {
     assert_rejects_arity(
         r"
 functio grid(matrix<f32, [2, 3]> m) → vacuum {
@@ -121,7 +121,7 @@ functio grid(matrix<f32, [2, 3]> m) → vacuum {
 }
 
 #[test]
-fn apud_on_ab_rejects_with_mode_issue() {
+fn indexed_on_from_rejects_with_mode_issue() {
     let result = test_support::analyze_source(
         r"
 functio count() → vacuum {
@@ -141,7 +141,7 @@ functio count() → vacuum {
 }
 
 #[test]
-fn apud_on_de_rejects_with_mode_issue() {
+fn indexed_on_reference_rejects_with_mode_issue() {
     let result = test_support::analyze_source(
         r"
 functio indices(lista<numerus> xs) → vacuum {
@@ -161,7 +161,7 @@ functio indices(lista<numerus> xs) → vacuum {
 }
 
 #[test]
-fn apud_on_ragged_nested_list_rejects_with_rank1_arity() {
+fn indexed_on_ragged_nested_list_rejects_with_rank1_arity() {
     // D3.1: a list is rank 1 — `xs[i]` takes one index — so two names are
     // an arity mismatch, never a ragged rank-2 walk.
     assert_rejects_arity(
@@ -177,7 +177,7 @@ functio ragged(lista<lista<numerus>> pairs) → vacuum {
 }
 
 #[test]
-fn apud_on_tuple_key_tabula_with_one_name_rejects_arity() {
+fn indexed_on_tuple_key_map_with_one_name_rejects_arity() {
     assert_rejects_arity(
         r"
 functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
@@ -202,7 +202,7 @@ fn assert_rejects_indexed(source: &str) {
 }
 
 #[test]
-fn apud_on_copia_rejects_as_not_indexed() {
+fn indexed_on_set_rejects_as_not_indexed() {
     assert_rejects_indexed(
         r"
 functio members(copia<numerus> s) → vacuum {
@@ -214,7 +214,7 @@ functio members(copia<numerus> s) → vacuum {
 }
 
 #[test]
-fn apud_on_cursor_rejects_as_not_indexed() {
+fn indexed_on_cursor_rejects_as_not_indexed() {
     assert_rejects_indexed(
         r"
 functio stream(cursor<numerus> c) → vacuum {
@@ -226,7 +226,7 @@ functio stream(cursor<numerus> c) → vacuum {
 }
 
 #[test]
-fn apud_on_sparsa_rejects_fail_closed() {
+fn indexed_on_sparse_rejects_fail_closed() {
     assert_rejects_indexed(
         r"
 functio sparse(sparsa<f32, [2, 3]> s) → vacuum {

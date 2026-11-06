@@ -89,7 +89,7 @@ fn modulus_hole_solves_exact_width() {
 }
 
 #[test]
-fn instans_hole_solves_exact_precision() {
+fn decimal_hole_solves_exact_precision() {
     test_support::assert_analysis_accepts_la(
         r"functio pin(instans<ms> t) → instans<ms> {
     sit instans<_> hole ← t
@@ -116,7 +116,7 @@ fn modulus_hole_interns_u32() {
 }
 
 #[test]
-fn modulus_hole_rejects_signed_numerus() {
+fn modulus_hole_rejects_signed_integer() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"incipit {
     sit modulus<_> m ← 1 ∷ i32
@@ -127,7 +127,7 @@ fn modulus_hole_rejects_signed_numerus() {
 }
 
 #[test]
-fn instans_hole_interns_millis() {
+fn decimal_hole_interns_millis() {
     let unit = test_support::analyze_ok_la(
         r"functio pin(instans<ms> t) → vacuum {
     sit instans<_> hole ← t
@@ -153,7 +153,7 @@ fn instans_hole_interns_millis() {
 }
 
 #[test]
-fn instans_hole_from_bare_stays_seconds() {
+fn decimal_hole_from_bare_stays_seconds() {
     let unit = test_support::analyze_ok_la(
         r"functio pin(instans t) → vacuum {
     sit instans<_> hole ← t

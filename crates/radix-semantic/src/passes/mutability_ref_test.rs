@@ -120,7 +120,7 @@ incipit {
 }
 
 #[test]
-fn genus_field_projection_is_a_ref_view() {
+fn record_field_projection_is_a_ref_view() {
     let result = analyze_ok_la(
         r"
 genus Persona {
@@ -160,7 +160,7 @@ fn field_expr_ty(expr: &radix_hir::HirExpression) -> Option<crate::TypeId> {
 }
 
 #[test]
-fn genus_field_mutating_receiver_rejects() {
+fn record_field_mutating_receiver_rejects() {
     assert_rejects_with_issue_la(
         r"
 genus Persona {
@@ -176,7 +176,7 @@ incipit {
 }
 
 #[test]
-fn genus_field_projection_assignment_rejects() {
+fn record_field_projection_assignment_rejects() {
     assert_rejects_with_issue_la(
         r"
 genus Persona {
@@ -192,7 +192,7 @@ incipit {
 }
 
 #[test]
-fn ref_param_field_write_has_no_de_parameter_report() {
+fn ref_param_field_write_has_no_reference_parameter_report() {
     let src = "genus Punctum { varia numerus x }\nfunctio f(de Punctum p) → vacuum { p.x ← 1 }\nincipit { }";
     let result = crate::test_support::analyze_source_la(src);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();

@@ -15,7 +15,7 @@ use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind, HirId, HirLit
 use radix_lexer::Span;
 
 #[test]
-fn lista_tensor_conversio_resolves_literal_rank_one_shape() {
+fn list_tensor_conversion_resolves_literal_rank_one_shape() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let shape = types.intern_index(IndexExpr::Literal(3));
@@ -28,7 +28,7 @@ fn lista_tensor_conversio_resolves_literal_rank_one_shape() {
 }
 
 #[test]
-fn lista_tensor_conversio_resolves_literal_rank_two_shape() {
+fn list_tensor_conversion_resolves_literal_rank_two_shape() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, crate::NumericWidth::F32);
     let two = types.intern_index(IndexExpr::Literal(2));
@@ -43,7 +43,7 @@ fn lista_tensor_conversio_resolves_literal_rank_two_shape() {
 }
 
 #[test]
-fn lista_tensor_conversio_uses_infer_one_d_for_non_literal_shape() {
+fn list_tensor_conversion_uses_infer_one_d_for_non_literal_shape() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let shape = types.fresh_index_infer_var();
@@ -57,7 +57,7 @@ fn lista_tensor_conversio_uses_infer_one_d_for_non_literal_shape() {
 }
 
 #[test]
-fn lista_tensor_conversio_validates_flat_source() {
+fn list_tensor_conversion_validates_flat_source() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let lista = types.array(numerus);
@@ -71,7 +71,7 @@ fn lista_tensor_conversio_validates_flat_source() {
 }
 
 #[test]
-fn lista_tensor_conversio_rejects_nested_source() {
+fn list_tensor_conversion_rejects_nested_source() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let inner = types.array(numerus);
@@ -86,7 +86,7 @@ fn lista_tensor_conversio_rejects_nested_source() {
 }
 
 #[test]
-fn lista_tensor_conversio_ensures_shape_list_type() {
+fn list_tensor_conversion_ensures_shape_list_type() {
     let mut types = TypeTable::new();
     let shape_ty = ensure_lista_numerus_type(&mut types);
 
@@ -97,7 +97,7 @@ fn lista_tensor_conversio_ensures_shape_list_type() {
 }
 
 #[test]
-fn rectangular_lista_literal_analyzer_flattens_rank_two_literal() {
+fn rectangular_list_literal_analyzer_flattens_rank_two_literal() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let target = tensor_type(&mut types, numerus, &[2, 2]);
@@ -112,7 +112,7 @@ fn rectangular_lista_literal_analyzer_flattens_rank_two_literal() {
 }
 
 #[test]
-fn rectangular_lista_literal_analyzer_rejects_ragged_rows() {
+fn rectangular_list_literal_analyzer_rejects_ragged_rows() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let target = tensor_type(&mut types, numerus, &[2, 2]);
@@ -125,7 +125,7 @@ fn rectangular_lista_literal_analyzer_rejects_ragged_rows() {
 }
 
 #[test]
-fn rectangular_lista_literal_analyzer_rejects_shape_mismatch() {
+fn rectangular_list_literal_analyzer_rejects_shape_mismatch() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let target = tensor_type(&mut types, numerus, &[3, 3]);
@@ -138,7 +138,7 @@ fn rectangular_lista_literal_analyzer_rejects_shape_mismatch() {
 }
 
 #[test]
-fn rectangular_lista_literal_analyzer_sizes_from_walked_leaves_not_declared_dims() {
+fn rectangular_list_literal_analyzer_sizes_from_walked_leaves_not_declared_dims() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     // The declared col is a valid i64 dim, so it passes `dim_to_usize`; sizing
@@ -203,7 +203,7 @@ fn nested_int_literal(
     }
 }
 
-fn bounded_lista(types: &mut TypeTable, elem: TypeId, n: u64) -> TypeId {
+fn bounded_list(types: &mut TypeTable, elem: TypeId, n: u64) -> TypeId {
     let capacity = types.intern_index(IndexExpr::Literal(n));
     types.intern(Type::BoundedArray {
         element: elem,
@@ -212,10 +212,10 @@ fn bounded_lista(types: &mut TypeTable, elem: TypeId, n: u64) -> TypeId {
 }
 
 #[test]
-fn lista_tensor_conversio_admits_bounded_numeric_source() {
+fn list_tensor_conversion_admits_bounded_numeric_source() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, crate::NumericWidth::F32);
-    let lista = bounded_lista(&mut types, f32, 8);
+    let lista = bounded_list(&mut types, f32, 8);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = types.intern(Type::Tensor(f32, shape));
 
@@ -230,10 +230,10 @@ fn lista_tensor_conversio_admits_bounded_numeric_source() {
 }
 
 #[test]
-fn lista_tensor_conversio_rejects_bounded_non_numeric_source() {
+fn list_tensor_conversion_rejects_bounded_non_numeric_source() {
     let mut types = TypeTable::new();
     let textus = types.primitive(Primitive::Textus);
-    let lista = bounded_lista(&mut types, textus, 8);
+    let lista = bounded_list(&mut types, textus, 8);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = types.intern(Type::Tensor(textus, shape));
 
@@ -248,10 +248,10 @@ fn lista_tensor_conversio_rejects_bounded_non_numeric_source() {
 }
 
 #[test]
-fn lista_tensor_conversio_rejects_capacity_dim_mismatch() {
+fn list_tensor_conversion_rejects_capacity_dim_mismatch() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, crate::NumericWidth::F32);
-    let lista = bounded_lista(&mut types, f32, 8);
+    let lista = bounded_list(&mut types, f32, 8);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor = types.intern(Type::Tensor(f32, shape));
 
@@ -266,7 +266,7 @@ fn lista_tensor_conversio_rejects_capacity_dim_mismatch() {
 }
 
 #[test]
-fn lista_tensor_conversio_keeps_unbounded_source_on_flat_path() {
+fn list_tensor_conversion_keeps_unbounded_source_on_flat_path() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, crate::NumericWidth::F32);
     let lista = types.array(f32);
@@ -287,13 +287,13 @@ fn lista_tensor_conversio_keeps_unbounded_source_on_flat_path() {
 // type is authoritative, so one hole infers from the flat element count.
 
 #[test]
-fn lista_tensor_conversio_padded_shape_requires_matching_target_element() {
+fn list_tensor_conversion_padded_shape_requires_matching_target_element() {
     // The padded snapshot fills dead slots with source-element values, so a
     // target tensor of a different element type is not a padded snapshot.
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let textus = types.primitive(Primitive::Textus);
-    let lista = bounded_lista(&mut types, numerus, 8);
+    let lista = bounded_list(&mut types, numerus, 8);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = types.intern(Type::Tensor(textus, shape));
 
@@ -308,7 +308,7 @@ fn lista_tensor_conversio_padded_shape_requires_matching_target_element() {
 }
 
 #[test]
-fn lista_tensor_conversio_rejects_literal_list_for_text_tensor() {
+fn list_tensor_conversion_rejects_literal_list_for_text_tensor() {
     // A literal adopts the tensor element by store rules, so a numeric
     // literal cannot be stored into a `textus` element.
     let result = crate::test_support::analyze_source_la(
@@ -321,10 +321,10 @@ fn lista_tensor_conversio_rejects_literal_list_for_text_tensor() {
 }
 
 #[test]
-fn lista_tensor_conversio_rejects_rank_two_target_whose_leading_dim_matches_capacity() {
+fn list_tensor_conversion_rejects_rank_two_target_whose_leading_dim_matches_capacity() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, crate::NumericWidth::F32);
-    let lista = bounded_lista(&mut types, f32, 8);
+    let lista = bounded_list(&mut types, f32, 8);
     // `tensor<f32, [8, 3]>`: the leading dim equals the capacity, but the
     // padded snapshot only fills a rank-1 `[N]` tensor.
     let tensor = tensor_type(&mut types, f32, &[8, 3]);

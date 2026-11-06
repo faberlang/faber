@@ -27,7 +27,7 @@ fn rejects_with_issue(source: &str, issue: &str) {
 }
 
 #[test]
-fn generic_return_widening_rejects_unsound_conversio() {
+fn generic_return_widening_rejects_unsound_conversion() {
     rejects_with_issue(
         r"functio bad<T>(T x) → T {
     redde x ↦ textus
@@ -163,7 +163,7 @@ incipit {
 }
 
 #[test]
-fn magnitudo_param_lowers_in_vector_signature() {
+fn size_param_lowers_in_vector_signature() {
     accepts(
         r"functio same_width<elem, magnitudo N>(vector<elem, magnitudo N> v) → vector<elem, magnitudo N> {
     redde v

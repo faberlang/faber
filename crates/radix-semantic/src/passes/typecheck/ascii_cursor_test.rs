@@ -10,7 +10,7 @@ use radix_target::Target;
 
 /// Direct table pin: `ascii.cursor()` is `Type::Cursor` of `littera` (D10.1).
 #[test]
-fn ascii_cursor_type_is_cursor_of_littera() {
+fn ascii_cursor_type_is_cursor_of_character() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let interner = Interner::new();

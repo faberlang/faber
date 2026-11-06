@@ -15,7 +15,7 @@ fn en_pack() -> LocalePack {
 }
 
 #[test]
-fn set_filtrata_named_predicate_returns_set_of_element() {
+fn set_filter_named_predicate_returns_set_of_element() {
     crate::test_support::assert_accepts(
         r"functio keep(numerus n) → bivalens {
     redde n ≻ 2
@@ -28,7 +28,7 @@ functio large(copia<numerus> s) → copia<numerus> {
 }
 
 #[test]
-fn set_filtrata_inline_predicate_closure_typechecks() {
+fn set_filter_inline_predicate_closure_typechecks() {
     crate::test_support::assert_accepts(
         r"functio large(copia<numerus> s) → copia<numerus> {
     redde s.filtrata(_ n ∴ n ≻ 2)
@@ -37,7 +37,7 @@ fn set_filtrata_inline_predicate_closure_typechecks() {
 }
 
 #[test]
-fn set_filtrata_result_is_a_set_not_a_list() {
+fn set_filter_result_is_a_set_not_a_list() {
     let unit = crate::test_support::analyze_ok(
         r"functio large(copia<numerus> s) → copia<numerus> {
     redde s.filtrata(_ n ∴ n ≻ 2)
@@ -62,7 +62,7 @@ fn set_filtrata_result_is_a_set_not_a_list() {
 }
 
 #[test]
-fn en_set_filter_surface_resolves_to_filtrata() {
+fn english_set_filter_surface_resolves_to_latin_filter_method() {
     let source = r"fn keep(int n) → bool {
     return n ≻ 2
 }
@@ -103,7 +103,7 @@ fn bad(set<int> s) → list<int> {
 // set-construction site rides) accepts `U`; no new admission machinery.
 
 #[test]
-fn set_mappata_named_mapper_returns_set_of_mapped_element() {
+fn set_map_named_mapper_returns_set_of_mapped_element() {
     crate::test_support::assert_accepts(
         r#"functio label(numerus n) → textus {
     redde "§"(n)
@@ -116,7 +116,7 @@ functio labels(copia<numerus> s) → copia<textus> {
 }
 
 #[test]
-fn set_mappata_inline_mapper_closure_typechecks() {
+fn set_map_inline_mapper_closure_typechecks() {
     crate::test_support::assert_accepts(
         r"functio doubled(copia<numerus> s) → copia<numerus> {
     redde s.mappata(numerus n ∴ n * 2)
@@ -125,7 +125,7 @@ fn set_mappata_inline_mapper_closure_typechecks() {
 }
 
 #[test]
-fn set_mappata_result_is_a_set_of_mapped_type() {
+fn set_map_result_is_a_set_of_mapped_type() {
     let unit = crate::test_support::analyze_ok(
         r"functio doubled(copia<numerus> s) → copia<numerus> {
     redde s.mappata(numerus n ∴ n * 2)
@@ -150,7 +150,7 @@ fn set_mappata_result_is_a_set_of_mapped_type() {
 }
 
 #[test]
-fn en_set_map_surface_resolves_to_mappata() {
+fn english_set_map_surface_resolves_to_latin_map_method() {
     let source = r#"fn label(int n) → string {
     return "§"(n)
 }

@@ -783,7 +783,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
 
 #[cfg(feature = "hir-fhir")]
 #[test]
-fn resolver_snapshot_round_trips_nondum_gates_for_functions_and_methods() {
+fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods() {
     use radix_hir_fhir::artifact::{
         FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot, StructMethodSnapshot,
         UnavailableWire,
@@ -1123,7 +1123,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
 #[cfg(feature = "hir-fhir")]
 #[ignore = "A-189 blocked: imported_enum_variants/commune_fields need enum payload on the FHIR wire (ResolverSnapshot/FileExportSnapshot) = SCHEMA_VERSION bump, outside unit scope"]
 #[test]
-fn resolver_snapshot_round_trips_imported_enum_variants_and_commune_fields() {
+fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
     use crate::TypeTable;
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,

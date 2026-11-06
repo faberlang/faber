@@ -418,7 +418,7 @@ main {}
 }
 
 #[test]
-fn symbolic_apud_coordinate_is_retained_as_a_store_condition() {
+fn symbolic_indexed_coordinate_is_retained_as_a_store_condition() {
     let fixture = analyze_source(
         r"
 @ nucleum

@@ -335,7 +335,7 @@ fn a_wide_integer_capture_is_admitted() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn an_omnia_block_is_not_a_region() {
+fn an_all_block_is_not_a_region() {
     // `do all` is the host-resident deferral and carries no device legality.
     let unit = analyze(&region_program(
         "    do all {\n        let int q ← host_helper(3)\n        bump(z, mut t, 1)\n    }\n    catch e {\n        print \"x\"\n    }",

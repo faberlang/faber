@@ -25,7 +25,7 @@ functio maximum<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 }
 
 #[test]
-fn filum_placement_is_checked() {
+fn thread_placement_is_checked() {
     assert_accepts(
         r"
 @ nucleum
@@ -45,7 +45,7 @@ functio k(tensor<f32, [32]> xs) → f32 {
 }
 
 #[test]
-fn filum_admits_partial_literal_and_generic_extents() {
+fn thread_admits_partial_literal_and_generic_extents() {
     assert_accepts(
         r"
 @ nucleum

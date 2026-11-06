@@ -153,7 +153,7 @@ fn resolve_interns_bounded_forms() {
 }
 
 #[test]
-fn magnitudo_n_specializes_bounded_ascii() {
+fn size_n_specializes_bounded_ascii() {
     let mut parsed = parse(lex("typus X<magnitudo N> = ascii<magnitudo N>"));
     assert!(
         parsed.errors.is_empty(),

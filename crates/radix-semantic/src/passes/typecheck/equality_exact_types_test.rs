@@ -308,7 +308,7 @@ functio same(de textus value) → bivalens {
 }
 
 #[test]
-fn ascii_numerus_equality_rejects_with_sem010() {
+fn ascii_integer_equality_rejects_with_sem010() {
     let result = compile(
         r#"
 incipit {

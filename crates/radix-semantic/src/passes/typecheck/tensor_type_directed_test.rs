@@ -36,7 +36,7 @@ const IMPORT: &str = r#"importa ex "norma:tensor" tensor
 "#;
 
 #[test]
-fn static_tensor_creata_and_structa_accept_complete_type_args() {
+fn static_tensor_create_and_construct_accept_complete_type_args() {
     accepts(
         &(IMPORT.to_owned()
             + r"incipit {
@@ -50,7 +50,7 @@ fn static_tensor_creata_and_structa_accept_complete_type_args() {
 }
 
 #[test]
-fn static_tensor_formata_accepts_complete_type_arg() {
+fn static_tensor_reshape_accepts_complete_type_arg() {
     accepts(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
@@ -90,7 +90,7 @@ fn rejects_old_crea_argument_order() {
 }
 
 #[test]
-fn rejects_old_structa_receiver_name() {
+fn rejects_old_construct_receiver_name() {
     rejects_with_issue(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -102,7 +102,7 @@ fn rejects_old_structa_receiver_name() {
 }
 
 #[test]
-fn rejects_old_tensor_creata_with_runtime_shape() {
+fn rejects_old_tensor_create_with_runtime_shape() {
     rejects_with_issue(
         &(IMPORT.to_owned()
             + r"incipit {
@@ -113,7 +113,7 @@ fn rejects_old_tensor_creata_with_runtime_shape() {
 }
 
 #[test]
-fn rejects_old_tensor_creata_element_type_arg_with_runtime_shape() {
+fn rejects_old_tensor_create_element_type_arg_with_runtime_shape() {
     rejects_with_issue(
         &(IMPORT.to_owned()
             + r"incipit {
@@ -124,7 +124,7 @@ fn rejects_old_tensor_creata_element_type_arg_with_runtime_shape() {
 }
 
 #[test]
-fn rejects_element_only_tensor_creata_type_arg() {
+fn rejects_element_only_tensor_create_type_arg() {
     rejects_with_issue(
         &(IMPORT.to_owned()
             + r"incipit {
@@ -135,7 +135,7 @@ fn rejects_element_only_tensor_creata_type_arg() {
 }
 
 #[test]
-fn rejects_tensor_structa_forma() {
+fn rejects_tensor_construct_shape() {
     rejects_with_issue(
         &(IMPORT.to_owned()
             + r"incipit {
@@ -147,7 +147,7 @@ fn rejects_tensor_structa_forma() {
 }
 
 #[test]
-fn rejects_receiver_creata_with_type_args() {
+fn rejects_receiver_create_with_type_args() {
     rejects_with_issue(
         r"incipit {
   sit tf32[] seed ← vacua
@@ -158,7 +158,7 @@ fn rejects_receiver_creata_with_type_args() {
 }
 
 #[test]
-fn rejects_tensor_creata_without_complete_type_arg() {
+fn rejects_tensor_create_without_complete_type_arg() {
     rejects_with_issue(
         &(IMPORT.to_owned()
             + r"incipit {
@@ -169,7 +169,7 @@ fn rejects_tensor_creata_without_complete_type_arg() {
 }
 
 #[test]
-fn rejects_formata_without_complete_type_arg() {
+fn rejects_reshape_without_complete_type_arg() {
     rejects_with_issue(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -181,7 +181,7 @@ fn rejects_formata_without_complete_type_arg() {
 }
 
 #[test]
-fn rejects_formata_value_args() {
+fn rejects_reshape_value_args() {
     rejects_with_issue(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -193,7 +193,7 @@ fn rejects_formata_value_args() {
 }
 
 #[test]
-fn rejects_tensor_creata_element_type_mismatch_at_assignment() {
+fn rejects_tensor_create_element_type_mismatch_at_assignment() {
     rejects_with_issue(
         &(IMPORT.to_owned()
             + r#"incipit {
@@ -204,7 +204,7 @@ fn rejects_tensor_creata_element_type_mismatch_at_assignment() {
 }
 
 #[test]
-fn rejects_formata_element_type_mismatch_with_structured_issue_arg() {
+fn rejects_reshape_element_type_mismatch_with_structured_issue_arg() {
     rejects_with_issue(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -216,7 +216,7 @@ fn rejects_formata_element_type_mismatch_with_structured_issue_arg() {
 }
 
 #[test]
-fn rejects_formata_element_count_mismatch_with_structured_issue_arg() {
+fn rejects_reshape_element_count_mismatch_with_structured_issue_arg() {
     rejects_with_issue(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -228,7 +228,7 @@ fn rejects_formata_element_count_mismatch_with_structured_issue_arg() {
 }
 
 #[test]
-fn static_formata_accepts_equal_element_count_reshape() {
+fn static_reshape_accepts_equal_element_count_reshape() {
     accepts(
         r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
@@ -240,7 +240,7 @@ fn static_formata_accepts_equal_element_count_reshape() {
 }
 
 #[test]
-fn preserves_lista_to_tensor_conversion() {
+fn preserves_list_to_tensor_conversion() {
     accepts(
         r"incipit {
   sit lista<numerus> xs ← [1, 2, 3, 4]

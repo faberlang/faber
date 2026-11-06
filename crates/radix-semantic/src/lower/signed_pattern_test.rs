@@ -27,7 +27,7 @@ fn entry_match_patterns(source: &str) -> Vec<HirPattern> {
 }
 
 #[test]
-fn elige_accepts_negated_decimal_and_infinity_patterns() {
+fn match_accepts_negated_decimal_and_infinity_patterns() {
     let patterns = entry_match_patterns(
         "incipit {\n    sit fractus x ← -2.5\n    elige x {\n        casu -1.0 { tacet }\n        casu -2.5 { tacet }\n        casu -∞ { tacet }\n        ceterum { tacet }\n    }\n}",
     );
@@ -42,7 +42,7 @@ fn elige_accepts_negated_decimal_and_infinity_patterns() {
 }
 
 #[test]
-fn elige_accepts_negated_number_case_values() {
+fn match_accepts_negated_number_case_values() {
     let patterns = entry_match_patterns(
         "incipit {\n    sit numerus n ← -1\n    elige n {\n        casu -1 { tacet }\n        casu 0 { tacet }\n        ceterum { tacet }\n    }\n}",
     );
@@ -56,7 +56,7 @@ fn elige_accepts_negated_number_case_values() {
 }
 
 #[test]
-fn nan_pattern_is_rejected_in_elige() {
+fn nan_pattern_is_rejected_in_match() {
     assert_rejects_with_issue_la(
         "incipit {\n    sit fractus x ← nonnumerus\n    elige x {\n        casu nonnumerus { tacet }\n        ceterum { tacet }\n    }\n}",
         "nan_pattern",
