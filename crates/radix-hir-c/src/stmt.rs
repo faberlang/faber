@@ -1458,6 +1458,7 @@ impl Emitter<'_> {
                         ("%s", self.show_list(&value.text, elem)?)
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
+                    Value::Regex => ("%s", self.show(&value)?),
                     Value::Tensor(_) => return Err(unsupported("printing a tensor")),
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),

@@ -108,6 +108,8 @@ mod package_test;
 #[cfg(test)]
 mod range_test;
 #[cfg(test)]
+mod regex_test;
+#[cfg(test)]
 mod reject_test;
 #[cfg(test)]
 mod set_test;
@@ -759,6 +761,7 @@ impl Emitter<'_> {
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
+            Ty::Regex => self.support.need(crate::helpers::Helper::Regex),
             Ty::List(elem) | Ty::Set(elem) => {
                 self.support.need(crate::helpers::Helper::List(
                     elem,

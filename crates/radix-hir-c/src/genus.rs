@@ -1016,6 +1016,7 @@ impl Emitter<'_> {
                 // Text is immutable, so sharing the pointer is a copy; a
                 // scalar optional is a value struct.
                 Inner::Text
+                | Inner::Regex
                 | Inner::Int
                 | Inner::Bool
                 | Inner::Float
