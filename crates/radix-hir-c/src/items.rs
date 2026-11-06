@@ -959,11 +959,10 @@ impl Emitter<'_> {
             else {
                 return Err(unsupported("command function"));
             };
-            let Some((record, name)) = cli_param.split_once(' ') else {
+            let Some((_record, name)) = cli_param.split_once(' ') else {
                 return Err(unsupported("command parameter without a name"));
             };
             params.push(cli_param.clone());
-            let _ = record;
             self.cli_bindings
                 .insert(param.def_id, (surface.index, name.to_owned()));
         }

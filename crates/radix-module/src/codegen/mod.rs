@@ -1424,15 +1424,14 @@ fn generate_c_from_analyzed(
 ///
 /// Returns `CodegenError` if `hir-c` is disabled, shared type/leaf checks reject
 /// the input, or emission rejects a surface beyond the C narrow slice.
+#[cfg(feature = "hir-c")]
 pub fn generate_c_cli(
-    #[cfg_attr(not(feature = "hir-c"), allow(unused_variables))] hir: &HirModule,
-    #[cfg_attr(not(feature = "hir-c"), allow(unused_variables))] types: &TypeTable,
-    #[cfg_attr(not(feature = "hir-c"), allow(unused_variables))] interner: &Interner,
-    #[cfg_attr(not(feature = "hir-c"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
-    #[cfg_attr(not(feature = "hir-c"), allow(unused_variables))]
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    cli_program: &crate::cli::CliProgram,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::COutput, CodegenError> {
-    #[cfg(feature = "hir-c")]
     {
         radix_codegen_shared::reject_hir_errors(hir)?;
         radix_codegen_shared::reject_bits_type(types, Target::HirC)?;
@@ -1456,10 +1455,6 @@ pub fn generate_c_cli(
         r#gen.set_cli_plan(plan);
         let output = r#gen.generate_cli_unit(&hir, types)?;
         Ok(crate::COutput { code: output.code })
-    }
-    #[cfg(not(feature = "hir-c"))]
-    {
-        Err(unavailable_target_error(Target::HirC))
     }
 }
 

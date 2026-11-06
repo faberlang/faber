@@ -581,6 +581,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 Err(err) => compile_codegen_error(analysis, name, source, err.into()),
             }
         }
+        #[cfg(feature = "hir-c")]
         Target::HirC => {
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
