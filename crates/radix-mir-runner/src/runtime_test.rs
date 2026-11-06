@@ -27,6 +27,30 @@ fn float_sum_accumulates_f32_elements_wide_at_large_extent() {
     assert_eq!(got, 33_554_432.0);
 }
 
+#[test]
+fn float_sum_accumulator_rounds_exact_binary64_totals_once() {
+    let cancel = sum_float_values([1.0e16, 1.0, -1.0e16].map(Value::Float), Span::default())
+        .expect("finite binary64 cancellation sum");
+    assert_eq!(cancel, 1.0);
+
+    let tie_even = sum_float_values([1.0, 2.0_f64.powi(-53)].map(Value::Float), Span::default())
+        .expect("binary64 halfway sum");
+    assert_eq!(tie_even.to_bits(), 1.0_f64.to_bits());
+    let above_tie = sum_float_values(
+        [1.0, 2.0_f64.powi(-53), 2.0_f64.powi(-53)].map(Value::Float),
+        Span::default(),
+    )
+    .expect("binary64 sum above halfway");
+    assert_eq!(above_tie.to_bits(), (1.0_f64 + f64::EPSILON).to_bits());
+
+    let subnormal = sum_float_values(
+        [f64::from_bits(1), f64::from_bits(1)].map(Value::Float),
+        Span::default(),
+    )
+    .expect("subnormal exact sum");
+    assert_eq!(subnormal.to_bits(), 2);
+}
+
 fn eval_collection(op: MirCollectionOp, values: Vec<Value>) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
     let result_ty = types.primitive(Primitive::Valor);

@@ -42,6 +42,7 @@ mod panic;
 
 use super::cursor::GeneratorCursor;
 use super::dense::{DenseKind, DenseStorage, dense_kind_of_type};
+pub(super) use super::float_sum::{FloatSum, sum_float_values};
 use super::sermo::SermoView;
 use super::tensor_edge::{
     BuiltinEdgePolicy, CustomEdgePolicyId, CustomEdgeValueError, TensorEdgeResolution,
@@ -5785,7 +5786,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 other => Ok(other),
             };
         }
-        // F32 inputs widen exactly to f64; the final store handles rounding.
+        // Float carriers sum exactly as dyadic values, then the result store applies any declared
+        // element-width rounding.
         Ok(Value::Float(sum_float_values(values, span)?))
     }
 
@@ -7249,22 +7251,6 @@ fn matmul_values(
         }
     }
     Ok(out)
-}
-
-/// Fold Int/UInt/Float in f64 from zero; other carriers fail, integer precision may be lost.
-fn sum_float_values(
-    values: impl IntoIterator<Item = Value>,
-    span: Span,
-) -> Result<f64, RunnerError> {
-    values.into_iter().try_fold(0.0, |total, value| {
-        let value = match value {
-            Value::Int(value) => value as f64,
-            Value::UInt(value) => value as f64,
-            Value::Float(value) => value,
-            _ => return Err(RunnerError::internal(span, "sum element type mismatch")),
-        };
-        Ok(total + value)
-    })
 }
 
 /// Coerce Int/UInt/Float, possibly losing precision; other carriers fail.
