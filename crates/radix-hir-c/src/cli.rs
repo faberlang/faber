@@ -570,7 +570,7 @@ fn emit_help(
 /// declaration (sorted) order.
 fn record_initializer(surface: &CliSurfacePlan) -> String {
     let mut sorted = surface.fields.clone();
-    sorted.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    sorted.sort_by_key(CliField::sort_key);
     if sorted.is_empty() {
         // The placeholder byte the empty record declares.
         return "0".to_owned();
