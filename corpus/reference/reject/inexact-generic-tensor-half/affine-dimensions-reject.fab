@@ -10,6 +10,9 @@ related = ["tensor", "size", "generic"]
 locale = "en"
 diagnostics = ["SEM010:incompatible_tensor_index"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 fn pair_widths<size D>(tensor<f32, [D]> full, tensor<f32, [D / 2]> half) → void {

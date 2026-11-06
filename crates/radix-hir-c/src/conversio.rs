@@ -255,6 +255,9 @@ impl Emitter<'_> {
                 "tensor conversion outside the C carrier subset",
             ));
         }
+        if let Ok(Ty::Vector(element, width)) = classify(self.types, target) {
+            return self.vector_conversion(source, (element, width), params, recovery);
+        }
         if let Some((element, capacity)) = self.bounded_list_target(target) {
             let value = self.expr(source)?;
             let Value::List(elem) = value.value else {
@@ -333,6 +336,14 @@ impl Emitter<'_> {
             }
         }
         let class = classify(self.types, target)?;
+        if let (Some(source_ty), Ty::List(target_elem)) = (source.ty, class)
+            && let Ty::Vector(element, width) = classify(self.types, source_ty)?
+        {
+            if target_elem != crate::vector::list_element(element) {
+                return Err(unsupported("vector to list element mismatch"));
+            }
+            return self.vector_to_list(source, element, width);
+        }
         if class == Ty::Regex {
             if recovery.is_some() {
                 return Err(unsupported("regex conversion with recovery"));
@@ -1184,7 +1195,7 @@ impl Emitter<'_> {
     ///
     /// Shared hint classification recognizes `Be`/`be` and `Le`/`le`; unrelated hints are ignored,
     /// and contradictory later hints are not diagnosed by this probe.
-    fn endian_hint(&self, params: &[Symbol]) -> Option<bool> {
+    pub(crate) fn endian_hint(&self, params: &[Symbol]) -> Option<bool> {
         hints::endian_hint(params, |param| {
             hints::classify(self.names.resolve_symbol(*param))
         })

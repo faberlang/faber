@@ -11,6 +11,9 @@ aliases = ["optional", "voluntary"]
 related = ["vel", "nihil", "∪", "functio", "genus"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

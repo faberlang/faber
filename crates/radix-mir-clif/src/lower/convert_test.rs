@@ -101,8 +101,19 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     assert!(f.supported(i8_, u8_));
     assert!(f.supported(int, wrapping_i8));
     assert!(f.supported(int, saturating_u8));
-    // A wrapping u64 result leaves the i64 carrier.
-    assert!(!f.supported(int, wrapping_u64));
+    // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: an integer wraps into
+    // it, and it converts out only where the full unsigned value is read (a range-checked
+    // integer, a narrower word, the unbounded integer), never through a signed narrowing.
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let float = f.primitive(Primitive::Fractus);
+    let wrapping_u8 = f.modular(NumericWidth::U8);
+    assert!(f.supported(int, wrapping_u64));
+    assert!(f.supported(wrapping_u64, int));
+    assert!(f.supported(wrapping_u64, wrapping_u8));
+    assert!(f.supported(wrapping_u64, wrapping_u64));
+    assert!(f.supported(wrapping_u64, inf));
+    assert!(!f.supported(wrapping_u64, float));
+    assert!(!f.supported(wrapping_u64, saturating_u8));
 }
 
 #[test]

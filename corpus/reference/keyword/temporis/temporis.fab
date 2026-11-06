@@ -10,6 +10,9 @@ syntax = "temporis <number>"
 related = ["metior", "repete"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

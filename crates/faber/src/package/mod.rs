@@ -237,6 +237,13 @@ pub fn embedded_runtime_root() -> Option<PathBuf> {
     embedded_runtime::embedded_runtime_root()
 }
 
+/// The Faber cache directory, for build output that has no checkout to live in.
+/// A public wrapper for the CLI binary, like `embedded_runtime_root`.
+#[must_use]
+pub fn cache_dir() -> PathBuf {
+    embedded_runtime::cache_dir()
+}
+
 /// Resolve the analysis target used by a package execution route.
 ///
 /// A MIR-backed `config.target` wins; otherwise an existing manifest supplies

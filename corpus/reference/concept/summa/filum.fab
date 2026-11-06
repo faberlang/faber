@@ -9,6 +9,10 @@ syntax = "reducta via summa ex <tf32[32]> apud [i] filum f sit s { redde <term> 
 related = ["summa", "filum", "tensor"]
 locale = "la"
 no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # summa filum — distributed sum-reduce admit inside @ nucleum

@@ -32,9 +32,9 @@ GPU emitters). Do not look for them here and do not describe how they work.
 | MIR, the runner, the portable images | here | `crates/radix-mir*` |
 | `faber` CLI and package workflow | here | `crates/faber/` |
 | Grammar text | here | `grammar/sources/` |
-| Norma standard library | here | `lib/norma/{src,exempla,locale,proof}/` |
+| Norma standard library | here | `lib/norma/{src,exempla,locale}/`; proof packages `corpus/norma/` |
 | Locale packs | here | `locale/<id>/pack.toml`, `lib/norma/locale/` |
-| Corpus and corpus suite | here | `corpus/`, `corpus/product/`, `corpus-suites/public/` |
+| Corpus and corpus suites | here | `corpus/<suite>/` (each with its `corpus.toml`), `corpus/known-results.json` |
 
 ## Build and run
 
@@ -156,9 +156,9 @@ execution. Those belong to `faber`.
   `vi`, `zh-Hans`, `zh-Hant`. `en` and `la` change together in one change; the
   other packs follow as proposals. Library member rows live beside the library
   (`lib/norma/locale/{en,la}`).
-- Norma is `lib/norma/src/`, with exempla in `lib/norma/exempla/` and proofs in
-  `lib/norma/proof/`. Imports are flat `norma:*` modules with English names in
-  every locale (`norma:fs`, `norma:console`, `norma:json`, …), resolved from the
+- Norma is `lib/norma/src/`, with exempla in `lib/norma/exempla/`; its proof
+  packages are test programs and live in `corpus/norma/`. Imports are flat
+  `norma:*` modules with English names in every locale (`norma:fs`, `norma:console`, `norma:json`, …), resolved from the
   library embedded in the `faber` binary, so no sibling checkout or library-home
   setting is needed. The native I/O behind them is the shared crate
   `crates/faber-leaf`; there is no Rust crate for Norma. Compiler-owned
@@ -211,31 +211,33 @@ English fragments of the message and never add a shim.
   `related`, `locale`). A file owns the `faber explain` terms it lists, and each
   term has exactly one owner.
 - `corpus/product/<name>/` are packages with a `faber.toml`.
-- `corpus-suites/public/` is the verifier suite: `corpus.toml` holds the target
-  recipes and default expectations, and `cases/` holds one `case.toml` per case.
+- Each suite is a directory under `corpus/` with its own `corpus.toml`
+  (`reference`, `product`, `simulations`, `norma`, `behavior`, `acceptance`).
+  Cases are discovered: a `.fab` file or a `faber.toml` package is a case, its
+  oracle in its own header and sections. Targets use the harness default
+  recipes. Known per-target failures of the reference, product and simulation
+  cases live in `corpus/known-results.json`, keyed by path under `corpus/`.
 
 ```bash
-target/debug/faber corpus corpus-suites/public --target runner
-target/debug/faber corpus corpus-suites/public --target roundtrip
-target/debug/faber corpus corpus-suites/public --target runner --filter <substring>
+target/debug/faber corpus corpus/reference --target runner
+target/debug/faber corpus corpus/reference --target roundtrip
+target/debug/faber corpus corpus/reference --target runner --filter <substring>
 target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section
 ```
 
-Targets in `corpus.toml` are `runner`, `roundtrip` and `mir`. A pass is
-`failed: 0`. The run log is JSON lines and large: redirect it to a file and
-parse it, never print it.
+Targets are chosen per run (`--target`); the public build has `runner`,
+`roundtrip` and `mir`. A pass is `failed: 0`. The run log is JSON lines and
+large: redirect it to a file and parse it, never print it.
 
 Add an exemplar:
 
 1. Write `corpus/<term>/<name>.fab` with a `+++ text stdout` section for its expected stdout.
-2. Add `corpus-suites/public/cases/language/<term>/<name>.fab/case.toml`
-   (`id = "corpus/<term>/<name>.fab"`, `group = "language"`,
-   `input_root = "corpus"`, `input = "<term>/<name>.fab"`,
-   `[expect] check_only = false`). The case manifest names no stream file: the
-   expectation is the exemplar's own stdout section.
-3. A negative exemplar uses `[expect] check_only = true` and a
-   `[targets.<name>]` table per target with `outcome = "rejects"`, `phase` and
-   `diagnostic_contains = "<CODE>.<issue>"`.
+2. Nothing else to register: the reference suite discovers the file, and its
+   stdout section is the oracle. A target that cannot run it yet gets a row in
+   `corpus/known-results.json` (keyed `reference/<term>/<name>.fab`) with its
+   `known_fail_why`.
+3. A negative exemplar declares `diagnostics = ["CODE:issue"]` in its header
+   (and `[case.expect] check_only = true` when it must not run).
 4. Run the three targets above with `--filter <term>`.
 
 Product cases (`group = "product"`, `input_root = "product"`, `input = "<name>"`)
@@ -338,8 +340,8 @@ placement or runtime permission behavior.
 A language change is more than compiler code. Touch, as applicable:
 
 1. `grammar/sources/` (the generated grammar files follow, never by hand).
-2. `corpus/` exempla with a `+++ text stdout` section, negatives for new diagnostics, and the
-   matching `corpus-suites/public/cases/` entries.
+2. `corpus/` exempla with a `+++ text stdout` section, and negatives for new
+   diagnostics (a `diagnostics` header).
 3. Locale packs: `en` and `la` together.
 4. The formatter round trip in `radix-hir-faber`, proven by the `roundtrip`
    target above.

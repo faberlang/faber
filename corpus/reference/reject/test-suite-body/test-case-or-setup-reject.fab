@@ -9,6 +9,10 @@ related = ["probandum", "proba", "praepara"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:test_case_or_setup"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 describe "d" {

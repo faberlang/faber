@@ -9,6 +9,9 @@ related = ["own"]
 locale = "en"
 diagnostics = ["SEM050:use_after_move"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — grammar reject harness (MU-3)

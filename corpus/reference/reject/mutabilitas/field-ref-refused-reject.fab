@@ -9,6 +9,10 @@ related = ["sit", "varia", "de", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE010:ref_field_refused"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — ref is refused on fields

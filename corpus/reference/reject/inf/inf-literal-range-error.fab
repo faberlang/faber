@@ -10,6 +10,9 @@ related = ["inf", "numerus", "u64"]
 locale = "en"
 diagnostics = ["SEM010:numerus_literal_out_of_range"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # inf — a literal must fit its slot

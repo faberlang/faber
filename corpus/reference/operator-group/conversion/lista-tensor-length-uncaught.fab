@@ -9,6 +9,10 @@ syntax = "<lista> ↦ <tensor-type-with-literal-Figura>"
 related = ["↦", "⇥", "⊥", "fac", "cape", "tensor", "Figura"]
 locale = "en"
 no_expected = "traps-by-design"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ↦ — An unhandled length mismatch ends the run.

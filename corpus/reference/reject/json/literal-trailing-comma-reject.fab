@@ -10,6 +10,10 @@ related = ["json"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:item_list_trailing_comma"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # json — JSON follows RFC 8259: a comma before the closing brace rejects

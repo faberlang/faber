@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "package"
+
 +++ text stdout
 salve Faber
 machine 6

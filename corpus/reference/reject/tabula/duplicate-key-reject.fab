@@ -10,6 +10,10 @@ diagnostic = "SEM011:json_duplicate_key"
 summary = "A brace literal with a repeated key is refused at the second occurrence."
 syntax = "{ \"alpha\": 1, \"alpha\": 3 } — rejected"
 related = ["tabula", "json"]
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Rejects a brace literal that repeats an object key.
 # Duplicate keys are refused at the second occurrence.

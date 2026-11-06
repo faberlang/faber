@@ -8,6 +8,10 @@ summary = "Interval algebra: intersection, union, and span count."
 related = ["intersect", "union", "longitudo", "nihil"]
 locale = "en"
 no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # intervallum — Interval algebra: intersection, union, and span count

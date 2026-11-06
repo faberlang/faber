@@ -1,3 +1,11 @@
++++ toml
+[case]
+category = "testing"
+
+[case.expect]
+check_only = true
+
++++ faber
 # Proba canary package: tiny pure functions with colocated proba tests.
 # Stage 3 of ./scripta/test runs `faber test` on this package; it must stay
 # at 0 failed and 0 blocked.

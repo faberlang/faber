@@ -9,6 +9,10 @@ related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM056:assign_to_de_parameter"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — no write through a bare parameter

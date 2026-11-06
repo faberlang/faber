@@ -10,6 +10,9 @@ related = ["discerne", "casu", "est"]
 locale = "en"
 diagnostics = ["SEM010:discerne_pattern_not_in_closed_set"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # discerne matches a closed set: the members of a union, the variants of an
 # enum. It is not a generic "match this thing" keyword, so a pattern that is a

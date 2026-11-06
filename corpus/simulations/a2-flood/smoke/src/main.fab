@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
 a2-flood,grid,8,8,steps,20
 202
@@ -115,8 +119,8 @@ main {
     let params.Params p ← params.make_params(meta, params.flip_profile())
 
     # --- Device-resident state -----------------------------------------------
-    # a: the state; b: stage 1. Stage 2 updates a in place, so a and b never
-    # swap.
+    # a: the state; b: the first step's output. The second step updates a in
+    # place, so a and b never swap.
     let tensor<vector<f32, size 4>, [H, W]> a ← tensor<vector<f32, size 4>, [H, W]> {}
     let tensor<vector<f32, size 4>, [H, W]> b ← tensor<vector<f32, size 4>, [H, W]> {}
     let tensor<f32, [24]> clock ← tf32[24] {}
