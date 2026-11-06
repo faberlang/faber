@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn invalid_regex_literal_is_a_named_conversion_failure() {
+    let types = TypeTable::new();
+    let program = MirProgram::new();
+    let context = MirValidationContext::new(&types);
+    let mut interner = Interner::new();
+    let pattern = interner.intern("(");
+    let mut host = BufferHost::default();
+    let runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    let constant = MirConstant::Regex {
+        pattern,
+        flags: None,
+    };
+
+    let error = runner
+        .eval_constant(&constant, Span::default())
+        .expect_err("unbalanced regex literal fails at runtime");
+    assert_eq!(error.code, RUNNER_CODE_CONVERSION);
+    assert_eq!(error.issue, "runner_invalid_regex_literal");
+    assert_eq!(error.arg("construct"), Some("regex literal"));
+    assert!(
+        error
+            .arg("detail")
+            .is_some_and(|detail| detail.contains("syntax"))
+    );
+}
+
+#[test]
 fn regex_literal_keeps_double_backslash_raw() {
     let types = TypeTable::new();
     let program = MirProgram::new();

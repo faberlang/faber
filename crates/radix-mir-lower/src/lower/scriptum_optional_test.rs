@@ -121,10 +121,13 @@ fn optional_template_return_formats_as_textus_before_wrapping_and_validates() {
     let old_errors = fixture
         .validate(&old_mir)
         .expect_err("the former destination type is invalid");
+    let old_issue_slugs = old_errors
+        .iter()
+        .map(|error| mir_lower_issue("invalid_mir", &error.message))
+        .collect::<Vec<_>>();
     assert!(
-        old_errors
-            .iter()
-            .any(|error| { error.message == "format_string runtime call does not return textus" })
+        old_issue_slugs.contains(&"invalid_mir_format_string_runtime_call_does_not_return_textus".to_owned()),
+        "the former validation error maps to the recorded MIR issue slug"
     );
 
     let mut builder = fixture.builder();
