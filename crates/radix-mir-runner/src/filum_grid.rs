@@ -7,9 +7,9 @@
 //!
 //! Elements are read by logical linear index in row-major order. Scalar non-float reductions fold
 //! left to right; float grid sums and products fold row-major lanes in fixed blocks of 1,024, then
-//! fold block partials left to right. Supplied extents define traversal coordinates and count; scalar
-//! execution does not compare them with the source tensor's shape or require that the traversal
-//! consume every source element.
+//! fold block partials left to right. Kernel scans share that block width. Supplied extents define
+//! traversal coordinates and count; scalar execution does not compare them with the source tensor's
+//! shape or require that the traversal consume every source element.
 //! Scalar forms implement sum/product and extrema, with arg forms returning the winner's linear
 //! index. An identity supplies only the empty result, not the initial nonempty accumulator, but
 //! its operand is evaluated even when unused. Grouped sum/count instead build a typed,
@@ -32,7 +32,7 @@ use radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX;
 use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
 /// Canonical block size for float sum and product grid reductions.
-const FLOAT_GRID_REDUCE_BLOCK_SIZE: usize = 1_024;
+pub(super) const FLOAT_GRID_REDUCE_BLOCK_SIZE: usize = 1_024;
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Evaluate a grid- or nested-form reduction, delegating grouped metadata to bucket

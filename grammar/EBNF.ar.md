@@ -3464,13 +3464,13 @@ en reader spelling is "at": `كرر من grid عند [r, c]` reads as iterating
   (element iteration); `كرر نطاق` range loops and `كرر عن` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`خيط` lane binder (FLD K2).** An optional `خيط IDENTIFIER` clause
-  (`filum_clause`, shared with `اختزل`) follows the `عند` clause and
-  precedes the mutability marker: `كرر من t عند [i, j] خيط f ليكن v { … }`.
-  The clause also parses without `عند` (`كرر من t خيط f ليكن v { … }`).
-  The parser claims `خيط` only in that slot, so a binder named `خيط` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`خيط` binder/stores (FLD K2).** Optional `خيط IDENTIFIER` follows
+  `عند` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<توبل<K1, …, Kn>, V>`,

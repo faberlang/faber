@@ -10,6 +10,16 @@
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
+#[cfg(feature = "hir-ts")]
+use radix_codegen_shared::reject_tensor_lift;
+#[cfg(feature = "hir-ts")]
+use radix_hir::{
+    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirModule, HirStatement, HirStatementKind,
+};
+#[cfg(feature = "hir-ts")]
+use radix_lexer::{Interner, Span};
+#[cfg(feature = "hir-ts")]
+use radix_types::{IndexExpr, Primitive, TypeTable};
 
 const PRELUDE: &str = "sit vector<f32, magnitudo 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
 sit vector<f32, magnitudo 3> b ← [3.0, 2.0, 1.0] ↦ vector<f32, magnitudo 3>
@@ -182,6 +192,55 @@ fn typescript_rejects_the_lifted_register_forms() {
     for body in LIFTED_MATRIX {
         assert!(rejected_with(Target::HirTypeScript, body, MATRIX_ISSUE), "`{body}`");
     }
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+fn shared_gate_defers_register_policy_to_typescript_but_keeps_other_targets_gated() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Fractus);
+    let width = types.intern_index(IndexExpr::Literal(3));
+    let vector = types.vector_with_width(number, width);
+    let expression = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Add,
+            Box::new(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Path(radix_hir::DefId(1)),
+                ty: Some(vector),
+                span: Span::new(0, 0),
+            }),
+            Box::new(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Path(radix_hir::DefId(2)),
+                ty: Some(number),
+                span: Span::new(0, 0),
+            }),
+        ),
+        ty: Some(vector),
+        span: Span::new(0, 0),
+    };
+    let statement = HirStatement { id: HirId(2), kind: HirStatementKind::Expr(expression), span: Span::new(0, 0) };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(vec![statement], None, Span::new(0, 0))),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let interner = Interner::new();
+
+    reject_tensor_lift(&hir, &types, &interner, Target::HirTypeScript)
+        .expect("the TypeScript emitter owns its register-lift policy");
+    let error = reject_tensor_lift(&hir, &types, &interner, Target::HirHaskell)
+        .expect_err("the shared gate still decides for other source emitters");
+    let issue = error
+        .args
+        .iter()
+        .find(|arg| arg.name == "issue")
+        .map(|arg| arg.value.as_str());
+    assert_eq!(issue, Some(VECTOR_ISSUE));
 }
 
 /// The Go carrier spells the vector pair, scalar, unary, `÷` and extrema rows

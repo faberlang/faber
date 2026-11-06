@@ -3464,13 +3464,13 @@ en reader spelling is "at": `遍历 取自 grid 在 [r, c]` reads as iterating
   (element iteration); `遍历 范围` range loops and `遍历 借自` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`线程` lane binder (FLD K2).** An optional `线程 IDENTIFIER` clause
-  (`filum_clause`, shared with `归约`) follows the `在` clause and
-  precedes the mutability marker: `遍历 取自 t 在 [i, j] 线程 f 设 v { … }`.
-  The clause also parses without `在` (`遍历 取自 t 线程 f 设 v { … }`).
-  The parser claims `线程` only in that slot, so a binder named `线程` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`线程` binder/stores (FLD K2).** Optional `线程 IDENTIFIER` follows
+  `在` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<元组<K1, …, Kn>, V>`,

@@ -507,6 +507,135 @@ fn run_threads_clap_accepts_positive_and_rejects_zero() {
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
 }
 
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+#[test]
+fn strict_jit_stats_report_metal_runtime_counters_without_per_launch_timing() {
+    if radix_device_metal::system_devices().is_empty() {
+        eprintln!("no Metal device enumerated; skipping strict JIT statistics proof");
+        return;
+    }
+    const PROGRAM: &str = r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+main {
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> s ← tf32[4] {}
+    for range 0 ‥ 3 let n {
+        fill(d, mut s)
+    }
+    print s[[0]]
+}
+"#;
+    let dir = tempfile::tempdir().expect("private temp directory");
+    let entry = dir.path().join("main.fab");
+    std::fs::write(&entry, PROGRAM).expect("write launch-heavy program");
+
+    let strict = run_faber_binary(
+        dir.path(),
+        &["--device", "metal", "--strict-engine", "--stats"],
+    );
+    assert!(
+        strict.status.success(),
+        "{}",
+        String::from_utf8_lossy(&strict.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&strict.stderr);
+    assert!(
+        !stderr.contains("ENGINE001"),
+        "strict JIT run fell back: {stderr}"
+    );
+    let strict_stdout = String::from_utf8_lossy(&strict.stdout);
+    let marker = strict_stdout
+        .find(crate::commands::run_stats::STATS_MARKER)
+        .expect("--stats emits the run artifact");
+    let strict_json = strict_stdout[marker + crate::commands::run_stats::STATS_MARKER.len()..]
+        .trim()
+        .lines()
+        .next()
+        .expect("stats JSON line");
+    let strict_artifact: serde_json::Value =
+        serde_json::from_str(strict_json).expect("JIT stats JSON");
+
+    let file = dir.path().join("strict-stats.json");
+    let file_arg = file.to_str().expect("UTF-8 stats path");
+    let file_run = run_faber_binary(
+        dir.path(),
+        &[
+            "--device",
+            "metal",
+            "--strict-engine",
+            "--stats-file",
+            file_arg,
+        ],
+    );
+    assert!(
+        file_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&file_run.stderr)
+    );
+    assert!(file.exists(), "--stats-file writes the same run artifact");
+    let file_artifact: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).expect("read stats file"))
+            .expect("stats-file JSON");
+
+    let interpreted = run_faber_binary(
+        dir.path(),
+        &["--device", "metal", "--shuffle-seed", "0", "--stats"],
+    );
+    assert!(
+        interpreted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    let interpreted_stdout = String::from_utf8_lossy(&interpreted.stdout);
+    let interpreted_marker = interpreted_stdout
+        .find(crate::commands::run_stats::STATS_MARKER)
+        .expect("interpreted stats artifact");
+    let interpreted_artifact: serde_json::Value = serde_json::from_str(
+        interpreted_stdout[interpreted_marker + crate::commands::run_stats::STATS_MARKER.len()..]
+            .trim()
+            .lines()
+            .next()
+            .expect("interpreted stats JSON line"),
+    )
+    .expect("interpreted stats JSON");
+
+    let counters = |artifact: &serde_json::Value| {
+        let runtime = &artifact["device"]["runtime"];
+        (
+            runtime["launch_count"].as_u64().expect("launch count"),
+            runtime["command_submit_count"]
+                .as_u64()
+                .expect("submit count"),
+            runtime["blocking_wait_count"].as_u64().expect("wait count"),
+        )
+    };
+    let strict_counters = counters(&strict_artifact);
+    assert_eq!(strict_counters.0, 3, "three physical kernel launches");
+    assert!(
+        strict_counters.1 > 0,
+        "at least one command buffer was submitted"
+    );
+    assert!(
+        strict_counters.2 > 0,
+        "the host read back after device work"
+    );
+    assert!(
+        strict_artifact["device"]["runtime"]["blocking_wait_ns"]
+            .as_u64()
+            .is_some()
+    );
+    assert_eq!(strict_counters, counters(&file_artifact));
+    assert_eq!(strict_counters, counters(&interpreted_artifact));
+    assert_eq!(strict_artifact["device"]["timed_launches"], 0);
+    assert_eq!(strict_artifact["device"]["untimed_launches"], 3);
+}
+
 /// Drive the cargo-built `faber` binary (never PATH) for the process-level
 /// refusal proofs: nonzero exit, naming diagnostic, and no stats artifact.
 fn run_faber_binary(package: &Path, flags: &[&str]) -> std::process::Output {

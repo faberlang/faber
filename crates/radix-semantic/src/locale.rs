@@ -3531,5 +3531,9 @@ impl radix_lexer::KeywordPack for LocalePack {
 mod suggestion_tests;
 
 #[cfg(test)]
+#[path = "locale_schema_test.rs"]
+mod schema_tests;
+
+#[cfg(test)]
 #[path = "locale_diagnostics_test.rs"]
 mod diagnostic_tests;

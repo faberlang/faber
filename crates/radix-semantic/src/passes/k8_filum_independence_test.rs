@@ -30,6 +30,41 @@ fn rejected(source: &str, reason: &str) {
     );
 }
 
+fn accepted_lane(source: &str) {
+    let result = analyze_source_la(source);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+fn rejected_lane(source: &str, reason: &str) {
+    rejected(source, reason);
+}
+
+fn rejected_any_with_reason(source: &str, reason: &str) {
+    let result = analyze_source_la(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(!errors.is_empty(), "body unexpectedly certified");
+    assert!(
+        errors.iter().any(|error| error.issue() == Some(ISSUE)
+            && error
+                .args
+                .iter()
+                .any(|arg| arg.name == "reason" && arg.value == reason)),
+        "missing independence reason {reason}: {errors:?}"
+    );
+}
+
+fn rejected_issue(source: &str, expected_issue: &str) {
+    let result = analyze_source_la(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(!errors.is_empty(), "program unexpectedly accepted");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some(expected_issue)),
+        "missing issue {expected_issue}: {errors:?}"
+    );
+}
+
 fn body(statements: &str) -> String {
     format!(
         "incipit {{\n varia tensor<numerus, [4]> grid ← vacua\n itera ex grid apud [i] filum lane sit value {{\n {statements}\n }}\n }}"
@@ -46,6 +81,161 @@ fn own_coordinate_write_accepted() {
     }
     accepted(&source.replace("incipit", "functio host() → vacuum"));
     accepted(&body("grid.ponde([i], value + 1)"));
+}
+
+#[test]
+fn multidimensional_lane_permutations_need_an_exact_physical_bijection() {
+    let source = r"@ nucleum
+functio transpose_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v {
+        o[[p, i]] ← v
+    }
+}";
+    accepted_lane(source);
+    for target in [Target::MirMetal, Target::MirStepper] {
+        let result = analyze_source_for_target_la(source, target);
+        assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+    }
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o[[p, p]] ← v }
+}",
+        "write_not_own_coordinate",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o[[p + 1, i]] ← v }
+}",
+        "write_not_own_coordinate",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [N, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o[[p, i]] ← v }
+}",
+        "write_not_own_coordinate",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N>(tensor<numerus, [N, N]> src,
+        varia tensor<numerus, [N, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v {
+        o[[p, i]] ← v
+        o[[i, p]] ← v
+    }
+}",
+        "inconsistent_written_coordinate",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N>(tensor<numerus, [N, N, N]> src,
+        varia tensor<numerus, [N, N, N]> o) → vacuum {
+    itera ex src apud [i, p, q] filum lane sit v {
+        o[[p, q, i]] ← v
+        o[[q, i, p]] ← v
+    }
+}",
+        "inconsistent_written_coordinate",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v {
+        o[[p, i]] ← v
+        sit numerus neighbor ← o[[i, p]]
+    }
+}",
+        "written_storage_neighbor_read",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N>(varia tensor<numerus, [N, N]> src) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { src[[p, i]] ← v }
+}",
+        "write_not_own_coordinate",
+    );
+    rejected_lane(
+        r"@ nucleum
+functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N, 1]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o[[p, i, 0]] ← v }
+}",
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn lane_permutations_map_views_to_physical_coordinates() {
+    let view_store = r"@ nucleum
+functio view_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o.transpone()[[i, p]] ← v }
+}";
+    let view_result = analyze_source_la(view_store);
+    assert!(
+        view_result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("tensor_view_read_only")),
+        "the current view API refuses mutation: {:?}",
+        view_result.diagnostics
+    );
+    assert!(
+        !view_result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some(ISSUE)),
+        "physical transpose coordinates satisfy the same permutation proof as the direct store: {:?}",
+        view_result.diagnostics
+    );
+    accepted_lane(
+        r"@ nucleum
+functio direct_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o[[p, i]] ← v }
+}",
+    );
+    rejected_issue(
+        r"@ nucleum
+functio slice_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P + 1, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit v { o.sectio(1, P + 1)[[p, i]] ← v }
+}",
+        "tensor_view_read_only",
+    );
+    rejected_any_with_reason(
+        r"@ nucleum
+functio view_read<magnitudo N>(tensor<numerus, [N, N]> src,
+        varia tensor<numerus, [N, N]> o) → vacuum {
+    sit tensor<numerus, [N, N]> view ← o.transpone()
+    itera ex src apud [i, p] filum lane sit v {
+        o[[p, i]] ← v
+        sit numerus neighbor ← view[[p, i]]
+    }
+}",
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn nested_lane_permutations_keep_the_composed_coordinate_rule() {
+    rejected_lane(
+        r"@ nucleum
+functio nested<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
+        varia tensor<numerus, [P, N]> o) → vacuum {
+    itera ex src apud [i, p] filum lane sit outer {
+        itera ex src apud [j, q] filum lane sit inner { o[[q, j]] ← inner }
+    }
+}",
+        "write_not_own_coordinate",
+    );
 }
 
 #[test]
