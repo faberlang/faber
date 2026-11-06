@@ -725,8 +725,7 @@ pub struct CorpusArgs {
 /// reading and service failures are diagnosed by those adapters, not clap.
 #[derive(clap::Args, Debug)]
 pub struct InputArgs {
-    /// Compatibility option for an analyzed `.fhir` input. The `faber hir` adapter currently
-    /// rejects `Some` with usage guidance; the other inspection aliases do not consume it.
+    /// Load an analyzed `.fhir` unit instead of lowering source input (HIR only).
     /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,
