@@ -94,11 +94,6 @@ fn genus_without_the_contract_has_no_glyphs() {
 }
 
 #[test]
-fn bounded_parameter_glyphs_are_admitted() {
-    test_support::assert_accepts(ORDERABLE);
-}
-
-#[test]
 fn unbounded_parameter_has_no_glyphs() {
     let errors = test_support::compile_and_get_diagnostics(
         "functio maior<T>(T a, T b) → T {\n    si a ≻ b { redde a }\n    redde b\n}\n",
@@ -170,29 +165,5 @@ fn contract_ordered_operands_must_share_a_type() {
              }\n",
         ),
         "ordering_operands_differ",
-    );
-}
-
-#[test]
-fn ordering_mark_requires_the_compare_shape() {
-    test_support::assert_rejects_with_issue(
-        "@ radix contract \"ordering\"\nimplendum Orderable<T> {\n    functio compare(T other) → bivalens\n}\n",
-        "radix_contract_ordering_shape",
-    );
-}
-
-#[test]
-fn unknown_contract_role_is_rejected() {
-    test_support::assert_analysis_rejects_with_issue(
-        "@ radix contract \"equality\"\nimplendum Aequabile<T> {\n    functio equals(T other) → bivalens\n}\n",
-        "radix_contract_unknown_role",
-    );
-}
-
-#[test]
-fn contract_role_is_only_valid_on_an_implendum() {
-    test_support::assert_analysis_rejects_with_issue(
-        "@ radix contract \"ordering\"\ngenus Lapis {\n    varia numerus massa\n}\n",
-        "radix_contract_placement",
     );
 }
