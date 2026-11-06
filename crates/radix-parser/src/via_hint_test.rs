@@ -1,6 +1,6 @@
 //! D11.9 `via` convert-hint clause on a `↦` conversion.
 //!
-//! Contract: `conversio_expr ::= '↦' type via_clause? inline_default?` with
+//! Contract: `conversion_expr ::= '↦' type via_clause? inline_default?` with
 //! `via_clause ::= 'via' IDENTIFIER`. The clause binds tighter than the `⊥`
 //! default, chains left to right, and `via` stays an ordinary identifier
 //! everywhere the clause cannot start (it is contextual, never reserved).

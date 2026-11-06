@@ -1,4 +1,4 @@
-//! Parser contract for the `@ conversio` standalone-function marker.
+//! Parser contract for the `@ conversion` standalone-function marker.
 
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};

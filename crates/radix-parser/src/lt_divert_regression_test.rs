@@ -2,7 +2,7 @@
 //! (operator need, handle).
 //!
 //! Contextual-keyword law under test: an identifier stays ordinary unless
-//! grammatically in position. A conversio-type name followed by `<` is a
+//! grammatically in position. A conversion-type name followed by `<` is a
 //! type-argument tail only when the tail is well-formed (`<T,…>` or
 //! `<label: T,…>` for `ratio`) and followed by `(`; otherwise the `<` is a
 //! comparison operator.
@@ -24,7 +24,7 @@
 //! | `string(5)` (en pack) | parses; check-phase name resolution rejects the type-name callee |
 //! | undefined ordinary identifier + `<` | parses; definedness is a check-phase matter |
 //!
-//! Type-name call spellings parse as ordinary calls; the conversio surface is
+//! Type-name call spellings parse as ordinary calls; the conversion surface is
 //! `value ↦ Type`, and check-phase name resolution rejects a type-name callee
 //! under every locale spelling.
 

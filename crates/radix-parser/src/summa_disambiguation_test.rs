@@ -1,5 +1,5 @@
-//! K3 parser pins: a `summa` operator word stays an ordinary identifier,
-//! call, receiver, or intrinsic method outside the owned `reducta via` form.
+//! K3 parser pins: a `sum` operator word stays an ordinary identifier,
+//! call, receiver, or intrinsic method outside the owned `reduce via` form.
 
 use crate::test_support::{assert_parse_error_issue, parse_ok};
 
