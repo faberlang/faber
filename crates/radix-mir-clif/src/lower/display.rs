@@ -63,7 +63,7 @@ impl FunctionLower<'_, '_> {
         self.render_text_in(value, rep, narrow, false)
     }
 
-    /// As [`Self::render_text_at`], in the dynamic (`valor`/`json`) display when `dynamic`.
+    /// As [`Self::render_text_at`], in the dynamic (`value`/`json`) display when `dynamic`.
     pub(super) fn render_text_in(
         &mut self,
         value: Value,
@@ -136,7 +136,7 @@ impl FunctionLower<'_, '_> {
             let (value, rep) = self.scalar_wide(arg)?;
             self.refuse_nested_tuple_display(arg)?;
             let narrow = self.float_narrow(arg);
-            // A hole shows its argument exactly as `print` does, `valor` data included.
+            // A hole shows its argument exactly as `print` does, `value` data included.
             let dynamic = self.dynamic_display(arg);
             rendered.push(self.render_text_in(value, rep, narrow, dynamic)?);
         }
@@ -195,8 +195,8 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Text)
     }
 
-    /// Whether a displayed operand shows in the dynamic (`valor`/`json`) display: its static
-    /// type holds `valor`/`json` data through lists, maps or options, the runner's rule.
+    /// Whether a displayed operand shows in the dynamic (`value`/`json`) display: its static
+    /// type holds `value`/`json` data through lists, maps or options, the runner's rule.
     pub(super) fn dynamic_display(&self, operand: &MirOperand) -> bool {
         self.operand_type(operand)
             .is_ok_and(|ty| holds_dynamic_data(self.state.input.types, ty.semantic_id(), 0))

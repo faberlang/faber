@@ -89,7 +89,7 @@ pub(super) fn define_entry_shims(
             let entry_ref = state.module.declare_func_in_func(entry, builder.func);
             let call = builder.ins().call(entry_ref, &[arena]);
             if returns_status {
-                // MIR carries the status as `numerus`, but the incipit's host ABI returns i32;
+                // MIR carries the status as `number`, but the incipit's host ABI returns i32;
                 // truncation deliberately retains the low 32 bits instead of range-checking.
                 let code = builder.inst_results(call)[0];
                 status = builder.ins().ireduce(types::I32, code);
