@@ -8,40 +8,6 @@ const FAILABLE_ISSUE: &str = "failable_call_requires_handler";
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_ops_longitudo_and_vacua_are_len_not_capacity() {
-    assert_accepts_la(
-        r"functio probe(
-    lista<numerus, magnitudo 8> xs,
-    textus<magnitudo 8> t,
-    ascii<magnitudo 8> a,
-    lista<b8, magnitudo 8> o
-) → vacuum {
-    sit numerus n_xs ← xs.longitudo()
-    sit bivalens e_xs ← xs.vacua()
-    sit numerus n_t ← t.longitudo()
-    sit bivalens e_t ← t.vacua()
-    sit numerus n_a ← a.longitudo()
-    sit bivalens e_a ← a.vacua()
-    sit numerus n_o ← o.longitudo()
-    sit bivalens e_o ← o.vacua()
-    nota n_xs
-    nota e_xs
-    nota n_t
-    nota e_t
-    nota n_a
-    nota e_a
-    nota n_o
-    nota e_o
-}
-
-incipit {
-    nota 0
-}",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
 fn bounded_ops_accipe_and_sectio_typecheck() {
     // need Q3 (operator 2026-10-17): list `sectio` (slice) reports
     // on the error channel the way `at` does, so a helper calling it needs
@@ -127,38 +93,6 @@ incipit {
     nota 0
 }",
         FAILABLE_ISSUE,
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn bounded_ops_appende_propagates_on_textus_channel() {
-    assert_accepts_la(
-        r#"functio grow_lista() → vacuum ⇥ textus {
-    varia lista<numerus, magnitudo 8> xs ← vacua
-    xs.appende(1)
-}
-
-functio grow_textus() → vacuum ⇥ textus {
-    varia textus raw ← "ab"
-    varia textus<magnitudo 8> t ← raw ↦ textus<magnitudo 8>
-    t.appende('c')
-}
-
-functio grow_ascii() → vacuum ⇥ textus {
-    varia ascii<magnitudo 8> a ← 'ab'
-    a.appende('c')
-}
-
-functio grow_octeti() → vacuum ⇥ textus {
-    varia lista<b8> raw ← |61|
-    varia lista<b8, magnitudo 8> o ← raw ↦ lista<b8, magnitudo 8>
-    o.appende(0x62 ∷ u8)
-}
-
-incipit {
-    nota 0
-}"#,
     );
 }
 

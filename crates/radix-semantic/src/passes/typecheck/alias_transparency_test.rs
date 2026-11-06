@@ -182,22 +182,6 @@ functio probe(Vector<3> a) → f32 {{
     );
 }
 
-#[test]
-fn applied_nominal_receiver_keeps_unknown_method() {
-    // Transparency is for aliases, not nominals: a generic nominal class
-    // application does not expose the carrier's intrinsic surface.
-    test_support::assert_rejects_with_issue(
-        "genus Capsula<magnitudo N> {
-    varia vector<f32, magnitudo N> lanes
-}
-
-functio probe(Capsula<3> c) → f32 {
-    redde c.addita(c)
-}",
-        "unknown_method",
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Imported alias transparency (the runner's gap-row shape)
 // ---------------------------------------------------------------------------

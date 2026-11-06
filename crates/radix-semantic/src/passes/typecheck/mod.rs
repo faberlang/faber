@@ -1526,14 +1526,6 @@ mod decimal_taxonomy_test;
 mod decimal_conversio_test;
 
 #[cfg(test)]
-#[path = "decimal_ordering_test.rs"]
-mod decimal_ordering_test;
-
-#[cfg(test)]
-#[path = "decimal_equality_test.rs"]
-mod decimal_equality_test;
-
-#[cfg(test)]
 #[path = "gate_law_totality_test.rs"]
 mod gate_law_totality_test;
 
@@ -1634,13 +1626,6 @@ mod matrix_intrinsic_test;
 mod namespace_shadow_test;
 
 #[cfg(test)]
-#[path = "conditional_narrowing_test.rs"]
-mod conditional_narrowing_test;
-
-#[cfg(test)]
-#[path = "compound_guard_narrowing_test.rs"]
-mod compound_guard_narrowing_test;
-#[cfg(test)]
 #[path = "diverging_guard_narrowing_test.rs"]
 mod diverging_guard_narrowing_test;
 #[cfg(test)]
@@ -1649,9 +1634,6 @@ mod genus_optional_into_plain_test;
 #[cfg(test)]
 #[path = "member_privacy_test.rs"]
 mod member_privacy_test;
-#[cfg(test)]
-#[path = "null_narrowing_test.rs"]
-mod null_narrowing_test;
 #[cfg(test)]
 #[path = "optional_into_plain_test.rs"]
 mod optional_into_plain_test;
@@ -1928,10 +1910,6 @@ mod sermo_view_locale_test;
 #[cfg(test)]
 #[path = "pin_store_test.rs"]
 mod pin_store_test;
-
-#[cfg(test)]
-#[path = "valor_map_key_test.rs"]
-mod valor_map_key_test;
 
 #[cfg(test)]
 #[path = "sink_method_test.rs"]

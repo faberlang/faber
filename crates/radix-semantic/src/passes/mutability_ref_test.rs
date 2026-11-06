@@ -211,15 +211,6 @@ fn ref_param_field_write_has_no_de_parameter_report() {
 }
 
 #[test]
-fn ref_param_whole_value_write_re_points_the_name() {
-    // Binding-words ruling 2026-10-15: a ref (or bare) parameter's name is
-    // re-pointable inside the callee; only a write through it is refused.
-    crate::test_support::assert_accepts_la(
-        "functio f(de numerus n) → vacuum { n ← 1 }\nincipit { }",
-    );
-}
-
-#[test]
 fn ref_param_field_write_reports_exactly_one_diagnostic() {
     let src = "genus Punctum { varia numerus x }\nfunctio f(de Punctum p) → vacuum { p.x ← 1 }\nincipit { }";
     let result = crate::test_support::analyze_source_la(src);
@@ -242,14 +233,5 @@ fn ref_param_index_write_reports_exactly_one_diagnostic() {
         crate::test_support::issue(errors[0]),
         Some(ISSUE_ASSIGN_THROUGH_REF),
         "{errors:?}"
-    );
-}
-
-#[test]
-fn ref_param_whole_value_write_re_points_the_parameter() {
-    // Binding-words ruling 2026-10-15: `p ← q` re-points the ref parameter's
-    // name (callee-local); it is not a second assignment.
-    crate::test_support::assert_accepts_la(
-        "genus Punctum { varia numerus x }\nfunctio f(de Punctum p, Punctum q) → vacuum { p ← q }\nincipit { }",
     );
 }

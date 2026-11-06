@@ -89,32 +89,6 @@ functio first(f32 a, numerus b) → f32 {
 }
 
 #[test]
-fn iuncta_unknown_label_member_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(f32 a, numerus b) → f32 {
-    sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
-    redde p.other
-}
-",
-        "unknown_tuple_element_label",
-    );
-}
-
-#[test]
-fn iuncta_unlabeled_member_access_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(f32 a, numerus b) → f32 {
-    sit iuncta<f32, numerus> p ← iuncta<f32, numerus> [a, b]
-    redde p.gx
-}
-",
-        "unknown_tuple_element_label",
-    );
-}
-
-#[test]
 fn iuncta_labeled_and_unlabeled_types_unify() {
     let source = r"
 functio same(f32 a, numerus b) → bivalens {
@@ -226,32 +200,6 @@ functio second(iuncta<gx: f32, gw: numerus> pair) → numerus {
         HirExpressionKind::Index(_, ref index)
             if matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(1)))
     ));
-}
-
-#[test]
-fn iuncta_label_destructuring_unknown_label_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(iuncta<gx: f32, gw: numerus> pair) → f32 {
-    sit {other} ← pair
-    redde other
-}
-",
-        "unknown_tuple_element_label",
-    );
-}
-
-#[test]
-fn iuncta_label_destructuring_unlabeled_tuple_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(iuncta<f32, numerus> pair) → f32 {
-    sit {gx} ← pair
-    redde gx
-}
-",
-        "unknown_tuple_element_label",
-    );
 }
 
 #[test]

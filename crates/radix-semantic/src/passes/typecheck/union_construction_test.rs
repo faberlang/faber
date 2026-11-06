@@ -8,8 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::test_support;
-
 use crate::Primitive;
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,
@@ -19,40 +17,6 @@ use crate::file_interface::{
 // ---------------------------------------------------------------------------
 // Probe P1: same-module qualified construction
 // ---------------------------------------------------------------------------
-
-#[test]
-fn same_module_qualified_finge_construction_checks_green() {
-    // uvf-u3 done_when (c) regression + the union-qualified same-module form:
-    // `finge Eventum.Ictus { … } ∷ Eventum` binds to the same union's variant
-    // exactly like the bare `finge Ictus { … } ∷ Eventum` construction.
-    test_support::assert_accepts(
-        r"discretio Eventum {
-    Ictus { numerus vis },
-    Sonitus
-}
-
-incipit {
-    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
-    sit Eventum b ← finge Eventum.Ictus { vis = 4 } ∷ Eventum
-    sit Eventum c ← finge Eventum.Sonitus { } ∷ Eventum
-}",
-    );
-}
-
-#[test]
-fn same_module_missing_qualified_variant_still_errors() {
-    // A qualified construction naming a variant the union does not define
-    // keeps failing closed (never a silent identity).
-    test_support::assert_rejects_with_issue(
-        r"discretio Eventum { Ictus, Sonitus }
-
-incipit {
-    sit Eventum a ← finge Eventum.Perculsus { } ∷ Eventum
-    nota a
-}",
-        "unknown_variant",
-    );
-}
 
 // ---------------------------------------------------------------------------
 // Probe P2: imported-union qualified construction

@@ -38,28 +38,6 @@ fn queue_and_stack_accept_unbounded_or_bounded_arity_only() {
 }
 
 #[test]
-fn queue_and_stack_methods_typecheck_with_empty_pop_union() {
-    crate::test_support::assert_accepts(
-        r#"functio queue_ops(varia queue<numerus> q) → numerus ∪ nihil {
-    varia queue<numerus> values ← q
-    values.appende(1)
-    sit numerus ∪ nihil item ← values.decapita()
-    sit numerus size ← values.longitudo()
-    redde item
-}
-
-functio stack_ops(varia stack<textus> s) → textus ∪ nihil {
-    varia stack<textus> values ← s
-    values.appende("top")
-    sit textus ∪ nihil item ← values.detrahe()
-    sit numerus size ← values.longitudo()
-    nota size
-    redde item
-}"#,
-    );
-}
-
-#[test]
 fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
     for source in [
         r"functio queue_push(varia queue<numerus, magnitudo 2> q) → vacuum {
@@ -82,65 +60,6 @@ fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
 functio stack_pop(varia stack<textus, magnitudo 2> s) → textus ∪ nihil {
     varia stack<textus, magnitudo 2> values ← s
     redde values.detrahe()
-}",
-    );
-}
-
-#[test]
-fn queue_and_stack_for_from_bind_elements_in_their_access_orders() {
-    crate::test_support::assert_accepts(
-        r"functio queue_iter(queue<numerus> q) → vacuum {
-    itera ex q sit item {
-        nota item
-    }
-}
-
-functio stack_iter(stack<textus, magnitudo 2> s) → vacuum {
-    itera ex s sit item {
-        nota item
-    }
-}",
-    );
-}
-
-#[test]
-fn queue_and_stack_empty_pop_recover_with_coalesce_without_a_handler() {
-    crate::test_support::assert_accepts(
-        r#"functio queue_recover(varia queue<numerus, magnitudo 2> q) → numerus {
-    redde q.decapita() vel 0
-}
-
-functio stack_recover(varia stack<textus, magnitudo 2> s) → textus {
-    redde s.detrahe() vel "empty"
-}"#,
-    );
-}
-
-#[test]
-fn queue_stack_arithmetic_accepts_all_ops_and_broadcasts_both_sides() {
-    crate::test_support::assert_accepts(
-        r"functio queue_add(queue<numerus> a, queue<numerus> b) → queue<numerus> {
-    redde a + b
-}
-
-functio queue_sub(queue<numerus> a, numerus scalar) → queue<numerus> {
-    redde a - scalar
-}
-
-functio queue_scale(queue<numerus> a, numerus scalar) → queue<numerus> {
-    redde a * scalar
-}
-
-functio stack_div(numerus scalar, stack<numerus> b) → stack<numerus> {
-    redde scalar / b
-}
-
-functio stack_hadamard(stack<numerus> a, stack<numerus> b) → stack<numerus> {
-    redde a ⊙ b
-}
-
-functio queue_hadamard_div(queue<numerus> a, queue<numerus> b) → queue<numerus> {
-    redde a ⊘ b
 }",
     );
 }

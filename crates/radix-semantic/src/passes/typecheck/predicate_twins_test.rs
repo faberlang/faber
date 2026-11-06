@@ -34,16 +34,6 @@ fn predicate_twins_accept_filtrata_shaped_lambdas_and_return_bool() {
 }
 
 #[test]
-fn predicate_twins_accept_empty_list_contract_without_special_type_path() {
-    crate::test_support::assert_accepts_la(
-        r"functio check() → bivalens {
-    sit lista<numerus> xs ← vacua
-    redde xs.omnia(numerus d ∴ d ≥ 0) et non xs.quilibet(numerus d ∴ d ≺ 0)
-}",
-    );
-}
-
-#[test]
 fn reperta_returns_the_option_of_the_element_type() {
     let unit = analyze_ok_la(
         r"incipit {

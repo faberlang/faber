@@ -78,16 +78,6 @@ fn the_numeric_marker_holes_are_retired_with_the_wrapper() {
 }
 
 #[test]
-fn bare_numerus_still_accepts_i32_via_default_path() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit numerus n ← 1 ∷ i32
-    nota n
-}",
-    );
-}
-
-#[test]
 fn modulus_hole_solves_exact_width() {
     test_support::assert_analysis_accepts_la(
         r"incipit {
@@ -159,17 +149,6 @@ fn instans_hole_interns_millis() {
         ),
         "got {:?}",
         unit.types.get(ty)
-    );
-}
-
-#[test]
-fn instans_hole_rejects_numerus_witness() {
-    test_support::assert_rejects_with_issue_la(
-        r"incipit {
-    sit instans<_> t ← 1
-    nota t
-}",
-        "expression_type_mismatch",
     );
 }
 

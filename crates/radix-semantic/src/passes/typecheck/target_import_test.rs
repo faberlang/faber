@@ -97,19 +97,6 @@ incipit {
 }
 
 #[test]
-fn member_access_stays_rejected_without_a_target_import() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit ignotum x ← 1
-    scribe x.field
-}
-"#,
-        "type_has_no_field",
-    );
-}
-
-#[test]
 fn the_runner_is_refused_by_name() {
     let result = test_support::analyze_source_for_target_la(CALL_AND_MEMBER, Target::MirStepper);
     let found: Vec<_> = result

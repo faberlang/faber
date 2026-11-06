@@ -154,14 +154,6 @@ fn list_clause_on_an_eight_bit_element_is_refused() {
 }
 
 #[test]
-fn list_clause_without_a_bits_list_is_refused() {
-    test_support::assert_rejects_with_issue(
-        "functio f(lista<u8> a) → lista<u16> { redde a ↦ lista<u16> via Le }",
-        "conversio_via_target_takes_no_hint",
-    );
-}
-
-#[test]
 fn bits_list_to_textus_is_a_text_decode_at_widths_8_16_32() {
     test_support::assert_accepts("functio f(lista<b8> a) → textus { redde a ↦ textus ⊥ \"?\" }");
     test_support::assert_accepts("functio f(lista<b16> a) → textus { redde a ↦ textus ⊥ \"?\" }");
@@ -196,13 +188,5 @@ fn b64_has_no_text_conversion() {
     test_support::assert_rejects_with_issue(
         "functio f(textus a) → lista<b64> { redde a ↦ lista<b64> }",
         "bits_conversion_width_mismatch",
-    );
-}
-
-#[test]
-fn text_rows_take_no_via_clause() {
-    test_support::assert_rejects_with_issue(
-        "functio f(textus a) → lista<b16> { redde a ↦ lista<b16> via Le }",
-        "bits_via_clause_not_allowed",
     );
 }

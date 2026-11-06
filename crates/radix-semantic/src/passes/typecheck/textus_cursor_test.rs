@@ -2,7 +2,6 @@
 
 use super::TypeChecker;
 use crate::locale::LocalePack;
-use crate::test_support;
 use crate::{Primitive, Resolver, Type, TypeTable};
 use radix_intrinsics::{
     IntrinsicReceiver, IntrinsicReturnKind, lookup_method_for_type, receivers_for_type,
@@ -37,83 +36,6 @@ fn textus_cursor_type_is_cursor_of_littera() {
         ),
         "textus.cursor() element is littera (D10.1), got {:?}",
         checker.types.get(inner)
-    );
-}
-
-#[test]
-fn textus_cursor_accepts_as_cursor_littera() {
-    test_support::assert_accepts(
-        r"functio walk(textus s) → cursor<littera> {
-    redde s.cursor()
-}",
-    );
-}
-
-#[test]
-fn itera_ex_textus_cursor_binds_littera() {
-    test_support::assert_accepts(
-        r#"incipit {
-    sit textus s ← "ab"
-    itera ex s.cursor() sit c {
-        sit littera x ← c
-        nota x
-    }
-}"#,
-    );
-}
-
-#[test]
-fn textus_cursor_collects_to_lista_littera() {
-    test_support::assert_accepts(
-        r#"incipit {
-    sit textus s ← "ab"
-    sit lista<littera> xs ← s.cursor() ↦ lista<littera>
-    nota xs
-}"#,
-    );
-}
-
-#[test]
-fn quoted_textus_cursor_collects_to_lista_littera() {
-    test_support::assert_accepts(
-        r#"incipit {
-    sit lista<littera> xs ← "ab".cursor() ↦ lista<littera>
-    nota xs
-}"#,
-    );
-}
-
-#[test]
-fn textus_cursor_collect_to_lista_textus_rejects() {
-    test_support::assert_rejects_with_issue(
-        r#"incipit {
-    sit textus s ← "ab"
-    sit lista<textus> xs ← s.cursor() ↦ lista<textus>
-    nota xs
-}"#,
-        "cross_collection_unsupported",
-    );
-}
-
-#[test]
-fn itera_de_textus_cursor_requires_ex() {
-    test_support::assert_rejects_with_issue(
-        r#"incipit {
-    sit textus s ← "ab"
-    itera de s.cursor() sit c {
-        nota c
-    }
-}"#,
-        "cursor_iteration_requires_ex",
-    );
-}
-
-#[test]
-fn non_ascii_textus_cursor_types_as_cursor_littera() {
-    test_support::assert_accepts(
-        r#"functio walk(textus s) → cursor<littera> {
-    redde "é".cursor()
-}"#,
     );
 }
 

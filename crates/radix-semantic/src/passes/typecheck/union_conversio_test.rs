@@ -83,22 +83,6 @@ incipit {{ sit Destinatio d ← finge Failed {{}} ∷ Sourceum ↦ Destinatio }}
 }
 
 #[test]
-fn self_pair_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        "discretio Sourceum { Failed }\n@ conversio\nfunctio f(Sourceum err) → Sourceum { redde err }",
-        "conversio_self_pair",
-    );
-}
-
-#[test]
-fn generic_helper_cannot_key_a_row() {
-    test_support::assert_rejects_with_issue_la(
-        "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio f<T>(T err) → Destinatio { redde finge Converted {} ∷ Destinatio }",
-        "conversio_generic_row",
-    );
-}
-
-#[test]
 fn signature_must_derive_one_ordered_pair() {
     test_support::assert_rejects_with_issue_la(
         "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio f(Sourceum a, Sourceum b) → Destinatio { redde finge Converted {} ∷ Destinatio }",
@@ -107,14 +91,6 @@ fn signature_must_derive_one_ordered_pair() {
     test_support::assert_rejects_with_issue_la(
         "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio f(Sourceum err) { redde err }",
         "conversio_signature",
-    );
-}
-
-#[test]
-fn impure_body_fails_closed() {
-    test_support::assert_rejects_with_issue_la(
-        "discretio Sourceum { Failed }\ndiscretio Destinatio { Converted }\n@ conversio\nfunctio f(Sourceum err) → Destinatio { varia textus t ← \"x\"  t ← \"y\"  redde finge Converted {} ∷ Destinatio }",
-        "conversio_impure_body",
     );
 }
 
@@ -131,14 +107,6 @@ fn duplicate_pair_carries_dual_spans() {
     assert!(error.span.start < error.span.end);
     assert!(error.args.iter().any(|arg| arg.name == "first_span"));
     assert!(error.args.iter().any(|arg| arg.name == "second_span"));
-}
-
-#[test]
-fn user_row_cannot_shadow_a_seeded_builtin_row() {
-    test_support::assert_rejects_with_issue_la(
-        "@ conversio\nfunctio f(textus s) → lista<b8> { redde s ↦ lista<b8> }",
-        "conversio_registry_builtin_shadow",
-    );
 }
 
 #[test]

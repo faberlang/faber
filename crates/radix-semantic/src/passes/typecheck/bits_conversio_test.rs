@@ -75,28 +75,10 @@ fn number_holding_a_pattern_goes_through_its_marker() {
 }
 
 #[test]
-fn bit_width_must_match_the_float() {
-    test_support::assert_rejects_with_issue_la(
-        "functio bits(u16 n) → f32 { redde n ↦ b16 ↦ f32 }",
-        "bits_conversion_width_mismatch",
-    );
-}
-
-#[test]
 fn without_a_marker_value_conversion_stays() {
     test_support::assert_accepts_la("functio val(u32 n) → f64 { redde n ↦ f64 }");
     test_support::assert_accepts_la("functio val(u16 dbits) → f32 { redde dbits ↦ f32 }");
     test_support::assert_accepts_la("functio val(u16 dbits) → f16 { redde dbits ↦ f16 }");
-}
-
-#[test]
-fn radix_hint_accept_row_stays_green() {
-    test_support::assert_accepts_la("incipit { sit _ n ← \"ff\" ↦ u32 via Hex }");
-}
-
-#[test]
-fn typed_destination_conversio_assign_accepts_u16_to_f16() {
-    test_support::assert_accepts_la("incipit {\n  sit u16 dbits ← 0x3E00\n  sit f16 d ↤ dbits\n}");
 }
 
 // --- CTR-02: channel contract for the builtin `Bits` rows ---

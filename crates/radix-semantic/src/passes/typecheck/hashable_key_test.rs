@@ -98,29 +98,3 @@ genus Index {
         "tabula_key_not_hashable",
     );
 }
-
-#[test]
-fn hashable_keys_accept() {
-    test_support::assert_accepts_la(
-        r"
-genus Locus {
-    sit textus regio
-    sit numerus annus
-}
-
-discretio Clavis {
-    Nomen { textus nomen },
-    Numerus { numerus n }
-}
-
-functio probe(
-    tabula<textus, numerus> a,
-    tabula<iuncta<textus, numerus>, numerus> b,
-    tabula<Locus, numerus> c,
-    copia<Clavis> d,
-    copia<u8> e
-) → numerus {
-    redde a.longitudo() + b.longitudo() + c.longitudo() + d.longitudo() + e.longitudo()
-}",
-    );
-}

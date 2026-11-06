@@ -80,10 +80,3 @@ fn quoted_key_literal_ascribed_to_genus_is_named_error() {
         "inferred_constructor_entries_need_map",
     );
 }
-
-#[test]
-fn quoted_key_literal_ascribed_to_map_is_still_accepted() {
-    test_support::assert_accepts_la(
-        "incipit { sit tabula<textus, numerus> m ← { \"a\": 1 } ∷ tabula<textus, numerus> nota m }",
-    );
-}

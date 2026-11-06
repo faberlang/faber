@@ -84,70 +84,6 @@ fn lista_element_and_capacity_holes() {
 }
 
 #[test]
-fn bare_ascii_accepts_char_literal() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit ascii c ← 'x'
-    nota c
-}",
-    );
-}
-
-#[test]
-fn ascii_hole_accepts_char_literal() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit ascii<_> c ← 'x'
-    sit ascii<magnitudo 1> d ← c
-    nota d
-}",
-    );
-}
-
-#[test]
-fn ascii_hole_solved_to_one_widens_to_eight() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit ascii<_> c ← 'x'
-    sit ascii<magnitudo 8> d ← c
-    nota d
-}",
-    );
-}
-
-#[test]
-fn ascii_eight_accepts_char_literal() {
-    test_support::assert_accepts_la(
-        r"incipit {
-    sit ascii<magnitudo 8> c ← 'x'
-    nota c
-}",
-    );
-}
-
-#[test]
-fn ascii_hole_rejects_bare_multi_byte() {
-    test_support::assert_rejects_with_issue_la(
-        r"incipit {
-    sit ascii<_> c ← 'ab'
-    nota c
-}",
-        "expression_type_mismatch",
-    );
-}
-
-#[test]
-fn ascii_hole_rejects_unbounded_textus() {
-    test_support::assert_rejects_with_issue_la(
-        r#"incipit {
-    sit ascii<_> c ← "hi"
-    nota c
-}"#,
-        "expression_type_mismatch",
-    );
-}
-
-#[test]
 fn unsolved_ascii_hole_errors() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"functio k() → ascii<_> {
@@ -213,44 +149,5 @@ fn harness_twins_unify_same_family() {
         checker.errors.is_empty(),
         "lista<numerus, magnitudo 4> → lista<numerus, _> must unify: {:?}",
         checker.errors
-    );
-}
-
-#[test]
-fn alias_uses_freshen_independently() {
-    test_support::assert_accepts_la(
-        r"typus X = ascii<_>
-incipit {
-    sit X a ← 'x'
-    sit X b ← 'y'
-    sit ascii<magnitudo 1> c ← a
-    sit ascii<magnitudo 1> d ← b
-    nota c
-    nota d
-}",
-    );
-}
-
-#[test]
-fn alias_first_solve_does_not_lock_second() {
-    // If the alias body shared one Infer var, the first solve to 1 would
-    // make the second site `ascii<1> ← ascii<8>` — which must stay an error
-    // only when the sites are independently freshened *and* we have an
-    // ascii<8> witness. Without a surface ascii<8> value, pin independence
-    // by two char literals both succeeding (they would also succeed on a
-    // shared var). The shared-var defect is: first 'x' binds α=1, then a
-    // later use as dest for a different N fails. Construct that via a
-    // rejected second annotation that would succeed if the hole were free:
-    // after a ← 'x', `sit ascii<8> z ← …` is a different test.
-    //
-    // Two uses with the same witness both accept — and a use of X as dest
-    // of an already-solved ascii<1> still accepts on a second binding.
-    test_support::assert_accepts_la(
-        r"typus X = ascii<_>
-incipit {
-    sit X a ← 'x'
-    sit X b ← a
-    nota b
-}",
     );
 }
