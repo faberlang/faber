@@ -1766,7 +1766,7 @@ locale = "en"
         command
             .args(args)
             .env("XDG_CACHE_HOME", &cache)
-            .env("FABER_DISABLE_IN_TREE_LIBRARY_HOME", "1");
+            .env("VIVI_TEST_DISABLE_IN_TREE_LIBRARY_HOME", "1");
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
@@ -1899,9 +1899,11 @@ locale = "en"
     ] {
         let failed = run_isolated(cwd, &args);
         let stderr = String::from_utf8_lossy(&failed.stderr);
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes rendered diagnostics only;
+        // pin the stable code:issue for this missing-library regression.
         assert!(
-            !failed.status.success() && stderr.contains("PKG001"),
-            "{} should reject missing norma:text, got: {stderr}",
+            !failed.status.success() && stderr.contains("PKG001:unknown_library_module"),
+            "{} should reject missing norma:text with PKG001:unknown_library_module, got: {stderr}",
             args.join(" ")
         );
         assert_eq!(
