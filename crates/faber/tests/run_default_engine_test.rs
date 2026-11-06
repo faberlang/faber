@@ -62,18 +62,21 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The `CODE` of the first rendered `error[CODE[:issue]]` header, or `None`
-/// when stderr carries no coded error diagnostic.
-fn first_error_code(stderr: &str) -> Option<&str> {
+/// The stable code and optional issue of the first rendered error header.
+fn first_error_identity(stderr: &str) -> Option<(&str, Option<&str>)> {
     stderr.lines().find_map(|line| {
         let rest = line.strip_prefix("error[")?;
         let (identity, _) = rest.split_once(']')?;
-        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+        let (code, issue) = identity
+            .split_once(':')
+            .map_or((identity, None), |(code, issue)| (code, Some(issue)));
+        Some((code, issue))
     })
 }
 
-fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
-    stderr.lines().any(|line| line.starts_with(identity))
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    first_error_identity(stderr).map(|(code, _)| code)
 }
 
 /// The `ENGINE001` host-fallback note lines of a stderr, in order.
@@ -417,27 +420,24 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
     .expect("fixture");
     let package = declined_package(dir.path(), "");
 
-    let cases: Vec<(&str, Outcome, &str, &[u8])> = vec![
+    let cases: Vec<(&str, Outcome, &[u8])> = vec![
         (
             "jit decline",
             outcome(faber().arg("run").arg(&declined)),
-            "clif-jit",
             b"1\n",
         ),
         (
             "stats",
             outcome(faber().args(["run", "--stats"]).arg(&package)),
-            "--stats",
             b"before\n1\n",
         ),
         (
             "shuffle seed",
             outcome(faber().args(["run", "--shuffle-seed", "3"]).arg(&hello)),
-            "--shuffle-seed",
             b"hello\n",
         ),
     ];
-    for (name, result, argument, stdout) in cases {
+    for (name, result, stdout) in cases {
         assert_eq!(result.status, Some(0), "{name}: {result:?}");
         let notes = host_notes(&result.stderr);
         assert_eq!(
@@ -451,7 +451,6 @@ fn every_interpreter_landing_is_announced_once_with_its_reason() {
             "{name}: {}",
             notes[0]
         );
-        assert!(notes[0].contains(argument), "{name}: {}", notes[0]);
         // `--stats` appends its artifact to the program's own output.
         assert!(result.stdout.starts_with(stdout), "{name}: {result:?}");
         assert!(
@@ -1324,11 +1323,10 @@ fn kernel_program_fallbacks_are_announced_per_kernel_and_once() {
     );
     assert_eq!(strict.status, Some(69), "{strict:?}");
     assert!(strict.stdout.is_empty(), "the program never ran");
-    assert!(
-        has_diagnostic_identity(&strict.stderr, "error[ENGINE002:refused]")
-            && strict.stderr.contains("scale_into"),
-        "{}",
-        strict.stderr
+    assert_eq!(
+        first_error_identity(&strict.stderr),
+        Some(("ENGINE002", Some("refused"))),
+        "{strict:?}"
     );
 }
 

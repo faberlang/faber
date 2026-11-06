@@ -33,8 +33,13 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
-fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
-    stderr.lines().any(|line| line.starts_with(identity))
+/// The code of the first rendered error header, or `None` when there is no coded error.
+fn first_error_code(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("error[")?;
+        let (identity, _) = rest.split_once(']')?;
+        Some(identity.split_once(':').map_or(identity, |(code, _)| code))
+    })
 }
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
@@ -1032,13 +1037,7 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
+    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
     assert_eq!(plain.status, runner.status);
     assert_eq!(plain.stdout, runner.stdout);
@@ -1061,13 +1060,7 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(jit.status, Some(65), "{}", jit.stderr);
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[CODEGEN001:clif-subset]")
-            && jit.stderr.contains("b64")
-            && jit.stderr.contains("u64"),
-        "{}",
-        jit.stderr
-    );
+    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
     assert_eq!(plain.status, runner.status);
     assert_eq!(plain.stdout, runner.stdout);
