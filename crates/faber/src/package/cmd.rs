@@ -230,12 +230,14 @@ pub fn report_diagnostics_and_exit_mode(
 ///
 /// Package artifact routes may write MIR/FHIR images or a Wasm module set; source-target builders
 /// may assemble multi-file projects and run their toolchain. Rust package builds emit a generated
-/// crate plus dependency crates and hold a build lock through Cargo invocation. A non-package
-/// Rust input also uses Cargo when its analyzed runtime plan requires a generated crate. Other
-/// outputs are postprocessed and written as one file, except native `clif` objects, which are
-/// linked into an executable. Success therefore promises the selected route's artifact, not
-/// necessarily an executable. Output-directory overrides are interpreted by the selected builder,
-/// not uniformly by this dispatcher.
+/// crate plus dependency crates and hold a build lock through Cargo invocation. When `-o` is
+/// explicit, the completed Rust artifact is also copied there while generated sources and Cargo's
+/// original output remain under the package's `target/` tree. A non-package Rust input also uses
+/// Cargo when its analyzed runtime plan requires a generated crate. Other outputs are postprocessed
+/// and written as one file, except native `clif` objects, which are linked into an executable.
+/// Success therefore promises the selected route's artifact, not necessarily an executable.
+/// Output-directory overrides are interpreted by the selected builder, not uniformly by this
+/// dispatcher.
 ///
 /// `format` and `linter` request postprocessing on routes that support it; they do not change
 /// semantic analysis. Optional postprocessing failures warn and retain the last successful text.
@@ -783,7 +785,15 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
             &runtime_plan,
             command.release,
         );
-        println!("{}", binary_path.display());
+        let artifact_path = if command.out_dir_explicit {
+            match copy_package_rust_artifact(&binary_path, &command.out_dir) {
+                Ok(path) => path,
+                Err(diagnostic) => fail_with_diagnostic(&diagnostic),
+            }
+        } else {
+            binary_path
+        };
+        println!("{}", artifact_path.display());
         return;
     }
 
@@ -865,6 +875,49 @@ fn emit_crate_and_build(
         Ok(path) => path,
         Err(d) => fail_with_diagnostic(&d),
     }
+}
+
+/// Copy a completed package Rust artifact to an explicitly selected output directory.
+///
+/// This accepts both executable and library artifact paths. Cargo's package-local artifact and
+/// generated source tree are retained. If the requested destination is already the Cargo artifact,
+/// no self-copy is attempted. The returned path is the destination that the CLI reports.
+///
+/// # Errors
+///
+/// Returns a diagnostic if the artifact has no filename, the output directory cannot be created,
+/// or the artifact cannot be copied.
+#[cfg(feature = "hir-rust")]
+fn copy_package_rust_artifact(
+    artifact_path: &Path,
+    out_dir: &Path,
+) -> Result<PathBuf, Box<radix::module::Diagnostic>> {
+    let Some(file_name) = artifact_path.file_name() else {
+        return Err(Box::new(crate::package_diagnostic_error(format!(
+            "cannot publish Rust artifact without a filename: '{}'",
+            artifact_path.display()
+        ))));
+    };
+    let destination = out_dir.join(file_name);
+    if crate::package::absolutize_path(artifact_path)
+        == crate::package::absolutize_path(&destination)
+    {
+        return Ok(destination);
+    }
+    fs::create_dir_all(out_dir).map_err(|error| {
+        Box::new(crate::package_diagnostic_error(format!(
+            "failed to create Rust artifact output directory '{}': {error}",
+            out_dir.display()
+        )))
+    })?;
+    fs::copy(artifact_path, &destination).map_err(|error| {
+        Box::new(crate::package_diagnostic_error(format!(
+            "failed to copy Rust artifact '{}' to '{}': {error}",
+            artifact_path.display(),
+            destination.display()
+        )))
+    })?;
+    Ok(destination)
 }
 
 /// Create parent directories and overwrite a single output file with `bytes`.
