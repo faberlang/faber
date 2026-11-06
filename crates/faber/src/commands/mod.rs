@@ -18,6 +18,7 @@
 //! completion, not a reusable compilation result. Source emission continues in `emit`, rewriting
 //! in `format`/`convert`, and execution in the feature-gated `run` module.
 
+mod abi;
 mod archive;
 mod check_air;
 #[cfg(test)]
@@ -334,6 +335,23 @@ pub fn run() {
     dispatch(command);
 }
 
+/// Dispatch commands whose public spelling is intentionally limited to the developer namespace.
+fn dispatch_debug_command(command: crate::cli::DebugCommand) {
+    use crate::cli::DebugCommand;
+
+    match command {
+        DebugCommand::Lex(args) => cmd_inspect_lex(&args.input),
+        DebugCommand::Parse(args) => cmd_inspect_parse(&args.input),
+        DebugCommand::Hir(args) => cmd_inspect_hir(&args.input, args.load),
+        #[cfg(feature = "runner")]
+        DebugCommand::Mir(args) => cmd_inspect_mir(&args.input),
+        #[cfg(not(feature = "runner"))]
+        DebugCommand::Mir(_) => exit_runner_feature_unavailable("debug mir"),
+        DebugCommand::CliIr(args) => cmd_inspect_cli_ir(&args.input),
+        DebugCommand::Abi(args) => abi::cmd_abi(args),
+    }
+}
+
 /// Refuse an in-memory engine where build/emit requires an artifact to write.
 /// `None` and artifact-producing targets return unchanged; `clif-jit` and `runner` print usage
 /// guidance and exit. Backend availability is checked separately after route selection.
@@ -353,6 +371,29 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
         _ => {}
     }
     exit_status::exit_usage();
+}
+
+#[cfg(faber_nvvm_emit)]
+fn validate_cuda_descriptor_request(command: &EmitCommand) {
+    if command.cuda_descriptor.is_none() {
+        return;
+    }
+    if command.target.as_str() != "llvm-text" {
+        eprintln!("error: --cuda-descriptor requires --target llvm-text");
+        exit_status::exit_usage();
+    }
+    if command.input.is_empty() || command.input[0] == "-" {
+        eprintln!("error: --cuda-descriptor requires a file input (stdin cannot be re-read)");
+        exit_status::exit_usage();
+    }
+    if package::use_package_compiler_for_emit_from_args(
+        command.target,
+        &command.input,
+        command.package,
+    ) {
+        eprintln!("error: --cuda-descriptor requires a single-file input");
+        exit_status::exit_usage();
+    }
 }
 
 /// Install library lookup policy before any handler can analyze imports, then consume `command`.
@@ -463,6 +504,7 @@ fn dispatch(command: Command) {
             eprintln!("error: test requires the runner feature");
             exit_status::exit_unavailable();
         }
+        Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Lex(args) => cmd_inspect_lex(&args.input),
         Command::Parse(args) => cmd_inspect_parse(&args.input),
         Command::Hir(args) => cmd_inspect_hir(&args.input, args.load),
@@ -488,8 +530,10 @@ fn dispatch(command: Command) {
                 output_mode: radix::module::codegen::OutputMode::Application,
                 module_name: None,
                 #[cfg(feature = "mir-llvm")]
-                cuda_descriptor: None,
+                cuda_descriptor: args.cuda_descriptor,
             };
+            #[cfg(faber_nvvm_emit)]
+            validate_cuda_descriptor_request(&emit_command);
             // Availability is not a routing decision: even a known target can be absent from this
             // binary. Refuse it before choosing Faber-source, package, or single-file emission.
             if !package::target_gate::target_compiled_in(emit_command.target) {
