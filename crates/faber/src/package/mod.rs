@@ -70,6 +70,8 @@ mod go_build;
 mod go_recipe;
 #[cfg(feature = "device-runtime")]
 mod host_factory;
+#[cfg(feature = "runner")]
+mod host_run;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 #[cfg(feature = "mir-llvm")]
@@ -175,6 +177,8 @@ pub use go_build::go_program::cmd_run_go;
 #[cfg(test)]
 /// Test access to Go layout, source materialization, and builds owned by `go_build`.
 pub(crate) use go_build::{GoBuildLayout, emit_go_module, invoke_go_build_default};
+#[cfg(feature = "runner")]
+pub use host_run::{run_c as cmd_run_c, run_python as cmd_run_python, run_swift as cmd_run_swift};
 #[cfg(feature = "mir-llvm")]
 /// LLVM host toolchain discovery, runtime archives, building, and execution owned by `llvm_host`.
 pub use llvm_host::{
@@ -186,6 +190,8 @@ pub use llvm_host::{
 pub(crate) use manifest::manifest_device_inputs;
 /// Manifest reader-locale selection owned by `manifest`.
 pub(crate) use manifest::manifest_locale;
+/// Emitted-host worker resolution owned by `manifest`.
+pub use manifest::resolve_emitted_host_threads;
 /// Product manifest validation owned by `manifest`.
 pub(crate) use manifest::validate_manifest;
 /// Manifest data and product policy owned by `manifest`; the build-target helper is aliased here.

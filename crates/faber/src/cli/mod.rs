@@ -602,6 +602,12 @@ pub struct BuildArgs {
     #[arg(long)]
     pub release: bool,
 
+    /// Worker count baked into emitted host targets. With no explicit value,
+    /// `[device] threads` is used when configured; otherwise the generated
+    /// program chooses half of the available cores at runtime (minimum one).
+    #[arg(long = "threads", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub threads: Option<u32>,
+
     /// Run the target language's formatter on the emitted code before writing files
     #[arg(long)]
     pub format: bool,
@@ -963,6 +969,15 @@ pub enum RunTarget {
     /// Retired spelling retained only to provide a clear migration error.
     #[value(name = "runner", hide = true)]
     Runner,
+    /// Build and run the package as a Python program.
+    #[value(name = "python")]
+    Python,
+    /// Build and run the package as a C program.
+    #[value(name = "c")]
+    C,
+    /// Build and run the package as a Swift program.
+    #[value(name = "swift")]
+    Swift,
     /// Build the package as a Node project and run it with `node`.
     #[value(name = "ts")]
     Ts,
@@ -1050,12 +1065,13 @@ pub struct RunArgs {
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
-    /// Worker count for the `cpu` device. Without it the manifest
-    /// `[device] threads` applies, and without that the default is half the
-    /// available cores, minimum one. CPU workers run at reduced priority,
-    /// below interactive programs, whether the count is the default or given
-    /// here. Results are identical at any worker count. Valid only with
-    /// `--device cpu`.
+    /// Worker count for the `cpu` device, or the emitted host target selected by `--target`.
+    /// For `--device cpu`, the manifest `[device] threads` applies when absent, followed by
+    /// the CPU device's half-core default. For emitted host targets, the count is baked into the
+    /// program; absent a CLI or manifest count, it is computed at runtime. Valid for emitted
+    /// `python`, `c`, `swift`, `go`, and `ts` targets, or with `--device cpu`. With a fixed
+    /// count the emitted source gets that literal; otherwise it calculates half the host cores at
+    /// runtime, at least one. No environment variable participates.
     #[arg(long = "threads", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub threads: Option<u32>,
 
@@ -1074,7 +1090,9 @@ pub struct RunArgs {
     /// applied first), each with its own memory, and fewer devices than N
     /// fails closed naming both counts. CUDA partitions copy every buffer to
     /// every GPU through the host and do not yet split kernels, so this
-    /// proves placement and fail-closed admission, not a speedup.
+    /// proves placement and fail-closed admission, not a speedup. On emitted host targets
+    /// `python`, `c`, `swift`, `go`, and `ts`, partitions are accepted and ignored: emitted
+    /// programs do not select device clusters.
     #[arg(long = "partitions", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub partitions: Option<u32>,
 

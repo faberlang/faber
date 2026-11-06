@@ -38,6 +38,8 @@ pub mod entry_exit;
 pub mod frame;
 /// Resolved byte-order hint classification and first-match selection.
 pub mod hints;
+/// Target-neutral policy for emitted host-program worker counts.
+pub mod host_worker_count;
 /// Compiler-inserted spellings and per-function temporary allocation.
 pub mod hygiene;
 /// Lossy identifier cleanup and bounded static-name selection.
@@ -72,6 +74,8 @@ pub mod text_literal;
 pub mod unbounded_gate;
 /// Shared construction of target-specific unsupported-form errors.
 pub mod unsupported;
+/// Target-neutral generated-host worker policy.
+pub use host_worker_count::HostWorkerCount;
 /// Literal payload decoding, owned by [`text_literal`].
 pub use text_literal::unescape_faber_text;
 /// Poisoned-HIR detection before a leaf produces output.

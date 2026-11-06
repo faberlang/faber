@@ -169,6 +169,10 @@ pub struct BuildCommand {
     /// Whether to request a release build profile when applicable.
     pub release: bool,
 
+    /// Requested emitted-host worker count. Product policy resolves it against the manifest
+    /// after target selection; the compiler config distinguishes runtime default from fixed.
+    pub threads: Option<u32>,
+
     /// Requested build target, subject to manifest selection when
     /// `target_explicit` is false and to downstream capability checks.
     pub target: crate::codegen::Target,
