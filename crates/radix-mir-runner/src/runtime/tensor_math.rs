@@ -1,0 +1,430 @@
+//! Tensor reductions and activations: mean, rank, norm, extremum, unary math,
+//! `gelu`, `relu`, softmax variants, and cross entropy.
+
+use super::{
+    DenseKind, MirMathFunction, MirOperand, MirType, NUMERUS_OVERFLOW, NumericWidth, Rc, RefCell,
+    RowSoftmaxAccess, Runner, RunnerError, Span, TensorValue, Value, apply_math_function, gelu_f64,
+    numeric_as_f64, round_float, row_softmax, tensor_kind, tensor_value_kind, tensor_value_typed,
+};
+
+impl<H: crate::Host + ?Sized> Runner<'_, H> {
+    /// Average logical cells in f64; empty input yields NaN.
+    pub(super) fn tensor_mean(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor mean arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let mut sum = 0.0;
+        for value in &values {
+            sum += numeric_as_f64(value, span)?;
+        }
+        Ok(Value::Float(sum / values.len() as f64))
+    }
+
+    /// Return dimension count, not element count.
+    pub(super) fn tensor_rank(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor rank arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        Ok(Value::Int(tensor.borrow().shape.len() as i64))
+    }
+
+    /// Compute the Euclidean norm in f64. Float storage/boxed float cells return Float; U64 storage
+    /// casts to `UInt`, and other integer storage casts to Int, potentially truncating the norm.
+    pub(super) fn tensor_norm(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor norm arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        let kind = tensor_kind(&tensor);
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let mut sum = 0.0;
+        for value in &values {
+            let x = numeric_as_f64(value, span)?;
+            sum += x * x;
+        }
+        let norm = sum.sqrt();
+        if matches!(kind, Some(DenseKind::F32 | DenseKind::F64))
+            || (kind.is_none() && values.iter().any(|v| matches!(v, Value::Float(_))))
+        {
+            return Ok(Value::Float(norm));
+        }
+        Ok(match kind {
+            Some(DenseKind::U64) => Value::UInt(norm as u64),
+            _ => Value::Int(norm as i64),
+        })
+    }
+
+    /// Fold in f64; empty inputs yield the supplied identity or `Nil`.
+    pub(super) fn tensor_extremum(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        op: fn(f64, f64) -> f64,
+        label: &str,
+    ) -> Result<Value, RunnerError> {
+        let Some(receiver) = args.first() else {
+            return Err(RunnerError::internal(span, format!("tensor {label} arity")));
+        };
+        if args.len() > 2 {
+            return Err(RunnerError::internal(span, format!("tensor {label} arity")));
+        }
+        let identity = if let Some(identity) = args.get(1) {
+            Some(numeric_as_f64(&self.eval_operand(identity, span)?, span)?)
+        } else {
+            None
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let mut values = values.iter();
+        let Some(first) = values.next() else {
+            return Ok(match identity {
+                Some(identity) => Value::Float(identity),
+                None => Value::Nil,
+            });
+        };
+        let mut result = numeric_as_f64(first, span)?;
+        for value in values {
+            result = op(result, numeric_as_f64(value, span)?);
+        }
+        Ok(Value::Float(result))
+    }
+
+    /// Map logical cells into a fresh same-shape tensor; retain backing kind only if lossless.
+    ///
+    /// # Errors
+    ///
+    /// Propagates read, mapping, and construction errors.
+    pub(crate) fn map_tensor_unary(
+        &mut self,
+        tensor: &Rc<RefCell<TensorValue>>,
+        span: Span,
+        op: &mut dyn FnMut(&Value) -> Result<Value, RunnerError>,
+    ) -> Result<Value, RunnerError> {
+        let shape = tensor.borrow().shape.clone();
+        let values = self.tensor_logical_values(tensor, span)?;
+        let data = values.iter().map(&mut *op).collect::<Result<Vec<_>, _>>()?;
+        tensor_value_kind(data, tensor_kind(tensor), shape, span)
+    }
+
+    /// Negate Int/Float cells; other carriers fail. `i64::MIN` can panic with overflow checks
+    /// enabled.
+    pub(super) fn tensor_neg(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor neg arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        self.map_tensor_unary(&tensor, span, &mut |v| {
+            Ok(match v {
+                Value::Int(n) => Value::Int(-n),
+                Value::Float(f) => Value::Float(-f),
+                _ => {
+                    return Err(RunnerError::internal(
+                        span,
+                        "tensor neg element type mismatch",
+                    ));
+                }
+            })
+        })
+    }
+
+    /// Map host float math, or exact integer abs, across logical cells. Float results round at the
+    /// result element width; each cell then passes through the declared element's store policy.
+    /// Unsupported carriers and integer overflow return errors; float domain misses yield NaN.
+    pub(super) fn tensor_math(
+        &mut self,
+        function: MirMathFunction,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor math arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        let element = self.tensor_element_type(return_ty);
+        let width =
+            element.and_then(|element| self.prepared.width_facts.effective(self.types, element));
+        let int_width = width.unwrap_or(NumericWidth::I64);
+        let float_width = width
+            .filter(|width| width.is_float())
+            .unwrap_or(NumericWidth::F64);
+        let shape = tensor.borrow().shape.clone();
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let mut data = Vec::with_capacity(values.len());
+        for value in &values {
+            let mapped = match value {
+                Value::Float(number) => Value::Float(round_float(
+                    apply_math_function(function, *number),
+                    float_width,
+                )),
+                Value::Int(_) | Value::UInt(_) if function == MirMathFunction::Abs => {
+                    let exact = crate::exact_int::int_value(value)
+                        .ok_or_else(|| RunnerError::internal(span, "tensor abs element"))?
+                        .abs();
+                    crate::exact_int::exact_carrier(exact, int_width)
+                        .ok_or_else(|| RunnerError::internal(span, NUMERUS_OVERFLOW))?
+                }
+                _ => {
+                    return Err(RunnerError::internal(
+                        span,
+                        format!("tensor {} element type mismatch", function.name()),
+                    ));
+                }
+            };
+            data.push(match element {
+                Some(element) => self.store_tensor_element(element, mapped, span)?,
+                None => mapped,
+            });
+        }
+        tensor_value_typed(self.types, data, element, shape, span)
+    }
+
+    /// Apply host f64 math, rounding to declared width; domain misses yield NaN.
+    pub(super) fn scalar_math(
+        &mut self,
+        function: MirMathFunction,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "scalar math arity"));
+        };
+        let number = match self.eval_operand(receiver, span)? {
+            Value::Float(number) => number,
+            Value::Int(number) => number as f64,
+            Value::UInt(number) => number as f64,
+            _ => {
+                return Err(RunnerError::internal(
+                    span,
+                    format!("scalar {} receiver type mismatch", function.name()),
+                ));
+            }
+        };
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .filter(|width| width.is_float())
+            .unwrap_or(NumericWidth::F64);
+        Ok(Value::Float(round_float(
+            apply_math_function(function, number),
+            width,
+        )))
+    }
+
+    /// Map runner GELU over Float cells; retain shape/compatible backing kind.
+    pub(super) fn tensor_gelu(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor gelu arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        self.map_tensor_unary(&tensor, span, &mut |v| match v {
+            Value::Float(f) => Ok(Value::Float(gelu_f64(*f))),
+            _ => Err(RunnerError::internal(
+                span,
+                "tensor gelu element type mismatch",
+            )),
+        })
+    }
+
+    /// Map Int/Float cells to max with zero; reject other carriers.
+    pub(super) fn tensor_relu(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor relu arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        self.map_tensor_unary(&tensor, span, &mut |v| match v {
+            Value::Float(f) => Ok(Value::Float(f.max(0.0))),
+            Value::Int(i) => Ok(Value::Int((*i).max(0))),
+            _ => Err(RunnerError::internal(
+                span,
+                "tensor relu element type mismatch",
+            )),
+        })
+    }
+
+    /// Normalize each last-axis row; requires positive extents and rank at least one. Leading axes
+    /// form batches.
+    pub(super) fn tensor_softmax(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "tensor softmax arity"));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        let shape = tensor.borrow().shape.clone();
+
+        if shape.is_empty() {
+            return Err(RunnerError::internal(
+                span,
+                "tensor softmax requires non-empty tensor",
+            ));
+        }
+        if shape.contains(&0) {
+            return Err(RunnerError::internal(
+                span,
+                "tensor softmax requires all dimensions to be positive",
+            ));
+        }
+
+        let rank = shape.len();
+        let last_dim = shape[rank - 1] as usize;
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let batch = values.len() / last_dim;
+
+        let mut out_data = Vec::with_capacity(values.len());
+        for b in 0..batch {
+            let base = b * last_dim;
+            let row = row_softmax(&values, base, last_dim, RowSoftmaxAccess::Safe, span)?;
+            out_data.extend(row.into_iter().map(Value::Float));
+        }
+        tensor_value_kind(out_data, tensor_kind(&tensor), shape, span)
+    }
+
+    /// Normalize positive rank-two rows through the diagonal; later columns are zero.
+    pub(super) fn tensor_causal_masked_softmax(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(
+                span,
+                "tensor causal masked softmax arity",
+            ));
+        };
+        let tensor = self.tensor_arg(receiver, span)?;
+        let shape = tensor.borrow().shape.clone();
+        let [rows, cols] = shape.as_slice() else {
+            return Err(RunnerError::internal(
+                span,
+                "tensor causal masked softmax requires a rank-2 tensor",
+            ));
+        };
+        if *rows <= 0 || *cols <= 0 {
+            return Err(RunnerError::internal(
+                span,
+                "tensor causal masked softmax requires positive dimensions",
+            ));
+        }
+        let (rows, cols) = (*rows as usize, *cols as usize);
+
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let mut out_data = Vec::with_capacity(values.len());
+        for row_index in 0..rows {
+            let visible = (row_index + 1).min(cols);
+            let row = row_softmax(
+                &values,
+                row_index * cols,
+                visible,
+                RowSoftmaxAccess::Safe,
+                span,
+            )?;
+            out_data.extend(row.into_iter().map(Value::Float));
+            for _ in visible..cols {
+                out_data.push(Value::Float(0.0));
+            }
+        }
+        tensor_value_kind(out_data, tensor_kind(&tensor), shape, span)
+    }
+
+    /// Return `-sum(target * ln(softmax(logits) + 1e-7)) / batch` as Float. Inputs must have the
+    /// same positive rank-one/two shape. A vector is one batch; a matrix has one batch per row, so
+    /// normalization is by rows, not classes.
+    pub(super) fn tensor_crux_entropia(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [logits, targets] = args else {
+            return Err(RunnerError::internal(span, "tensor crux_entropia arity"));
+        };
+        let logits = self.tensor_arg(logits, span)?;
+        let targets = self.tensor_arg(targets, span)?;
+        let logits_shape = logits.borrow().shape.clone();
+        let targets_shape = targets.borrow().shape.clone();
+
+        let shape = &logits_shape;
+        if shape.is_empty() {
+            return Err(RunnerError::internal(
+                span,
+                "tensor crux_entropia requires non-empty tensor",
+            ));
+        }
+        if shape.len() > 2 {
+            return Err(RunnerError::internal(
+                span,
+                "tensor crux_entropia requires rank-1 or rank-2 tensor",
+            ));
+        }
+        if shape.contains(&0) {
+            return Err(RunnerError::internal(
+                span,
+                "tensor crux_entropia requires all dimensions to be positive",
+            ));
+        }
+        if logits_shape != targets_shape {
+            return Err(RunnerError::internal(
+                span,
+                "tensor crux_entropia shape mismatch",
+            ));
+        }
+
+        let rank = shape.len();
+        let last_dim = shape[rank - 1] as usize;
+        let logits_values = self.tensor_logical_values(&logits, span)?;
+        let target_values = self.tensor_logical_values(&targets, span)?;
+        let batch = logits_values.len() / last_dim;
+        let eps = 1e-7_f64;
+
+        let mut total_loss = 0.0_f64;
+        for b in 0..batch {
+            let base = b * last_dim;
+            let softmax = row_softmax(
+                &logits_values,
+                base,
+                last_dim,
+                RowSoftmaxAccess::Direct,
+                span,
+            )?;
+            let mut row_loss = 0.0_f64;
+            for (i, softmax_val) in softmax.iter().enumerate() {
+                let target = numeric_as_f64(&target_values[base + i], span)?;
+                row_loss -= target * (softmax_val + eps).ln();
+            }
+            total_loss += row_loss;
+        }
+        // A vector is one batch; a matrix averages row losses, not class losses.
+        Ok(Value::Float(total_loss / batch as f64))
+    }
+}
