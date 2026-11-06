@@ -25,7 +25,7 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 }
 
 #[test]
-fn conversio_with_up_tack_default_parses() {
+fn conversion_with_up_tack_default_parses() {
     // D17.7: `↦ T ⊥ value` populates the conversion's `recovery` slot.
     let result = parse_ok_la(r#"sit _ n ← "bad" ↦ numerus ⊥ 0"#);
     let program = result.program.as_ref().expect("program");
@@ -42,7 +42,7 @@ fn conversio_with_up_tack_default_parses() {
 }
 
 #[test]
-fn conversio_to_lista_bits_sugar_parses_as_explicit_type() {
+fn conversion_to_list_bits_sugar_parses_as_explicit_type() {
     for marker in ["b8", "b16", "b32", "b64"] {
         let result = parse_ok_la(&format!("sit _ bytes ← source ↦ l{marker} via Le"));
         let program = result.program.as_ref().expect("program");
@@ -68,7 +68,7 @@ fn conversio_to_lista_bits_sugar_parses_as_explicit_type() {
 }
 
 #[test]
-fn lista_bits_names_remain_value_index_receivers() {
+fn list_bits_names_remain_value_index_receivers() {
     for name in ["lb8", "lb16", "lb32", "lb64"] {
         let result = parse_ok_la(&format!("sit _ value ← {name}[0]"));
         let program = result.program.as_ref().expect("program");
@@ -107,7 +107,7 @@ fn expression_array_keeps_shape_inference_holes_structural() {
 }
 
 #[test]
-fn conversio_capitalized_user_type_target_parses_as_type() {
+fn conversion_capitalized_user_type_target_parses_as_type() {
     let result = parse_ok_la(r"sit _ person ← payload ↦ Persona");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -121,7 +121,7 @@ fn conversio_capitalized_user_type_target_parses_as_type() {
 }
 
 #[test]
-fn conversio_qualified_capitalized_user_type_target_parses_as_type() {
+fn conversion_qualified_capitalized_user_type_target_parses_as_type() {
     let result = parse_ok_la(r"sit _ person ← payload ↦ types.Person");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -141,7 +141,7 @@ fn conversio_qualified_capitalized_user_type_target_parses_as_type() {
 }
 
 #[test]
-fn conversio_to_tokenless_type_keyword_target_parses_as_type() {
+fn conversion_to_tokenless_type_keyword_target_parses_as_type() {
     // Batch A made `modulus`/`iuncta` tokenless; as conversio targets they must
     // still route to an explicit type, not the range fallback.
     let result = parse_ok_la(r"sit _ w ← checked ↦ modulus<u32>");
@@ -175,7 +175,7 @@ incipit {
 }
 
 #[test]
-fn conversio_tensor_sugar_target_parses_as_type() {
+fn conversion_tensor_sugar_target_parses_as_type() {
     let result = parse_ok_la(r"sit _ grid ← flat ↦ tf32[2, 2]");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -203,7 +203,7 @@ fn conversio_tensor_sugar_target_parses_as_type() {
 }
 
 #[test]
-fn conversio_lista_sugar_target_parses_as_type() {
+fn conversion_list_sugar_target_parses_as_type() {
     let result = parse_ok_la(r"sit _ xs ← wire ↦ lu32");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -227,7 +227,7 @@ fn conversio_lista_sugar_target_parses_as_type() {
 }
 
 #[test]
-fn conversio_followed_by_vel_parses_as_nullish_coalesce() {
+fn conversion_followed_by_vel_parses_as_nullish_coalesce() {
     let result = parse_ok_la(r"sit _ n ← (a ↦ numerus) vel 0");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -731,7 +731,7 @@ fn json_literal_of(source: &str) -> JsonValue {
 }
 
 #[test]
-fn json_literal_empty_object_is_valor() {
+fn json_literal_empty_object_is_value() {
     assert!(
         matches!(json_literal_of("sit _ e ← {}"), JsonValue::Object(members) if members.is_empty())
     );
@@ -751,7 +751,7 @@ fn json_literal_object_with_all_scalar_wire_tokens() {
 }
 
 #[test]
-fn json_literal_number_mapping_splits_numerus_and_fractus() {
+fn json_literal_number_mapping_splits_number_and_float() {
     // No `.` or `e` -> Numerus; with `.` or `e` -> Fractus (contract §5).
     let value =
         json_literal_of(r#"sit _ v ← { "int": 42, "float": 3.14, "big": 1000000, "exp": 1e5 }"#);
@@ -1076,7 +1076,7 @@ functio main() → vacuum {
 }
 
 #[test]
-fn vector_conversio_from_lista_literal_parses() {
+fn vector_conversion_from_list_literal_parses() {
     let result = parse_ok_la("sit _ v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1100,7 +1100,7 @@ fn vector_conversio_from_lista_literal_parses() {
 }
 
 #[test]
-fn matrix_conversio_from_nested_lista_literal_parses() {
+fn matrix_conversion_from_nested_list_literal_parses() {
     let result = parse_ok_la("sit _ m ← [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1124,7 +1124,7 @@ fn matrix_conversio_from_nested_lista_literal_parses() {
 }
 
 #[test]
-fn intervallum_materialize_conversio_parses_after_range() {
+fn intervallum_materialize_conversion_parses_after_range() {
     let result = parse_ok_la("sit _ xs ← 0‥10 ↦ lista<numerus>");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1142,7 +1142,7 @@ fn intervallum_materialize_conversio_parses_after_range() {
 // `(a ↦ T1) ↦ T2`, so `dbits ↦ f16 via Bits ↦ f32` applies
 // the widen hop to the Bits hop's result (no intermediate binding).
 #[test]
-fn conversio_chain_folds_left() {
+fn conversion_chain_folds_left() {
     let result = parse_ok_la("sit _ df ← dbits ↦ f16 via Bits ↦ f32");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1191,7 +1191,7 @@ fn conversio_chain_folds_left() {
 // =============================================================================
 
 #[test]
-fn conversio_lowercase_ident_range_target_parses_as_intervallum() {
+fn conversion_lowercase_ident_range_target_parses_as_intervallum() {
     // F-059: range tails after non-type idents in conversion target.
     // Lowercase identifiers that are not type keywords should be parsed
     // as range starts, producing an Intervallum target with the full range.
@@ -1220,7 +1220,7 @@ fn conversio_lowercase_ident_range_target_parses_as_intervallum() {
 }
 
 #[test]
-fn conversio_integer_non_range_does_not_discard_token() {
+fn conversion_integer_non_range_does_not_discard_token() {
     // F-060: speculative Integer/Float that does not form a range must
     // restore state so the token is not silently consumed. When followed
     // by a type keyword, the parser must not silently drop the Integer
@@ -1233,7 +1233,7 @@ fn conversio_integer_non_range_does_not_discard_token() {
 }
 
 #[test]
-fn parses_iuncta_construction_with_two_elements() {
+fn parses_tuple_construction_with_two_elements() {
     let result = parse_ok_la(r#"incipit { sit _ pair ← iuncta<textus, numerus> ["salve", 42] }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
@@ -1270,7 +1270,7 @@ fn parses_iuncta_construction_with_two_elements() {
 }
 
 #[test]
-fn parses_labeled_iuncta_construction() {
+fn parses_labeled_tuple_construction() {
     let result =
         parse_ok_la(r#"incipit { sit _ pair ← iuncta<gx: textus, gw: numerus> ["salve", 42] }"#);
     let program = result.program.as_ref().expect("program");
@@ -1301,7 +1301,7 @@ fn parses_labeled_iuncta_construction() {
 }
 
 #[test]
-fn parses_iuncta_construction_with_single_element() {
+fn parses_tuple_construction_with_single_element() {
     let result = parse_ok_la(r#"incipit { sit _ wrap ← iuncta<textus> ["solum"] }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
@@ -1322,7 +1322,7 @@ fn parses_iuncta_construction_with_single_element() {
 }
 
 #[test]
-fn parses_iuncta_construction_with_nested_types() {
+fn parses_tuple_construction_with_nested_types() {
     let result = parse_ok_la(
         r#"incipit { sit _ nested ← iuncta<iuncta<textus, numerus>, textus> [iuncta<textus, numerus> ["a", 1], "b"] }"#,
     );
@@ -1475,7 +1475,7 @@ fn expr_stmt(program: &radix_syntax::Program) -> &radix_syntax::ExprStmt {
 }
 
 #[test]
-fn conversio_assign_typed_fixum_initializer_parses_as_assignment() {
+fn conversion_assign_typed_fixum_initializer_parses_as_assignment() {
     let result = parse_ok_la(r#"sit numerus n ↤ "42""#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1493,7 +1493,7 @@ fn conversio_assign_typed_fixum_initializer_parses_as_assignment() {
 }
 
 #[test]
-fn conversio_assign_typed_varia_initializer_parses_as_assignment() {
+fn conversion_assign_typed_varia_initializer_parses_as_assignment() {
     let result = parse_ok_la(r#"varia numerus n ↤ "42""#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1508,7 +1508,7 @@ fn conversio_assign_typed_varia_initializer_parses_as_assignment() {
 }
 
 #[test]
-fn conversio_assign_via_hint_precedes_default_in_declaration() {
+fn conversion_assign_via_hint_precedes_default_in_declaration() {
     // Need: `a ↤ x via Trunc ⊥ 0` carries the hint on the assign
     // node, before the default, exactly as `x ↦ T via Trunc ⊥ 0` does.
     let result = parse_ok_la("sit numerus a ↤ x via Trunc ⊥ 0");
@@ -1523,7 +1523,7 @@ fn conversio_assign_via_hint_precedes_default_in_declaration() {
 }
 
 #[test]
-fn conversio_assign_via_hint_without_default_in_statement() {
+fn conversion_assign_via_hint_without_default_in_statement() {
     let result = parse_ok_la("a ↤ x via Floor");
     let program = result.program.as_ref().expect("program");
     let assign = assign_expr(&expr_stmt(program).expr);
@@ -1540,7 +1540,7 @@ fn plain_assign_has_no_via_hint() {
 }
 
 #[test]
-fn conversio_assign_has_same_precedence_as_assign() {
+fn conversion_assign_has_same_precedence_as_assign() {
     // `a ← b ↤ c` must bind as `a ← (b ↤ c)`: `↤` sits at the same
     // precedence level as `←`.
     let result = parse_ok_la("a ← b ↤ c");
@@ -1559,7 +1559,7 @@ fn conversio_assign_has_same_precedence_as_assign() {
 }
 
 #[test]
-fn conversio_assign_is_right_associative() {
+fn conversion_assign_is_right_associative() {
     // `a ↤ b ↤ c` must bind as `a ↤ (b ↤ c)` — right-associative like `←`.
     let result = parse_ok_la("a ↤ b ↤ c");
     let program = result.program.as_ref().expect("program");
@@ -1574,7 +1574,7 @@ fn conversio_assign_is_right_associative() {
 }
 
 #[test]
-fn conversio_assign_recovery_attaches_to_nearest_conversio_assign_in_chain() {
+fn conversion_assign_recovery_attaches_to_nearest_conversion_assign_in_chain() {
     // Contract (AC4/AC9): `a ↤ b ↤ c ⊥ d` must parse with `⊥ d` attached to
     // the NEAREST `↤` in the right-associated chain (the `b ↤ (c ⊥ d)` step).
     let result = parse_ok_la("a ↤ b ↤ c ⊥ d");
@@ -1596,7 +1596,7 @@ fn conversio_assign_recovery_attaches_to_nearest_conversio_assign_in_chain() {
 }
 
 #[test]
-fn conversio_assign_recovery_is_legal_on_conversio_assign() {
+fn conversion_assign_recovery_is_legal_on_conversion_assign() {
     // `a ↤ b ⊥ c` ≡ `a ← (b ↦ T ⊥ c)`: the default is an inline part of the
     // ↤ form and is carried through the syntax node's `recovery` slot.
     let result = parse_ok_la("a ↤ b ⊥ c");
@@ -1630,7 +1630,7 @@ fn exit_arrow_value_after_conversion_is_a_migration_diagnostic() {
 }
 
 #[test]
-fn exit_arrow_value_after_conversio_assign_is_a_migration_diagnostic() {
+fn exit_arrow_value_after_conversion_assign_is_a_migration_diagnostic() {
     // D17.2: `↤ … ⇥ value` is retired alongside `↦ T ⇥ value`.
     crate::test_support::assert_parse_error_issue_la("a ↤ b ⇥ c", "recovery_uses_exit_arrow");
 }
@@ -1722,7 +1722,7 @@ fn up_tack_call_default_with_propagation_is_rejected() {
 }
 
 #[test]
-fn conversio_assign_bare_json_right_side_is_grammar_driven_not_type_driven() {
+fn conversion_assign_bare_json_right_side_is_grammar_driven_not_type_driven() {
     // AC9: a bare `{ ... }` right side is JSON under the shipped bare-JSON
     // grammar. The parser never consults the destination's semantic type —
     // the destination here is `tabula<textus, numerus>`, which must not

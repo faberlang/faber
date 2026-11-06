@@ -126,12 +126,12 @@ fn ordinary_identifier_less_than_literal_parses() {
 }
 
 #[test]
-fn conversio_type_name_greater_than_parses_as_comparison() {
+fn conversion_type_name_greater_than_parses_as_comparison() {
     assert_init_is_binary("textus > 5");
 }
 
 #[test]
-fn conversio_type_name_less_than_parses_as_comparison() {
+fn conversion_type_name_less_than_parses_as_comparison() {
     // The retired-angle guard's speculative type-arg parse fails on the
     // malformed tail (`5` with no `>`); the error must restore the
     // checkpoint, not escape as PARSE001.
@@ -203,7 +203,7 @@ fn unmapped_record_stays_ordinary_on_latin_surface() {
 }
 
 #[test]
-fn iuncta_stays_rejected_as_declaration_name() {
+fn tuple_stays_rejected_as_declaration_name() {
     let result = crate::test_support::parse_program("varia iuncta ← 5");
     assert!(
         !result.success(),
