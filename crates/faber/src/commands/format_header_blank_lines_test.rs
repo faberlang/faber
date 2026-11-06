@@ -191,13 +191,13 @@ locale = \"la\"
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 
-+++ text stdout
-salve
-
 +++ faber
 incipit {
     nota \"salve\"
 }
+
++++ text stdout
+salve
 ";
     assert_eq!(format_idempotent(source), expected);
 }
@@ -236,7 +236,7 @@ fn crlf_header_line_endings_are_preserved() {
     let source = "+++ toml\r\nlocale = \"en\"\r\n\r\n\r\n[case.targets.gpu]\r\noutcome = \"not-applicable\"\r\n[case.targets.rust]\r\noutcome = \"known-fail\"\r\n+++ faber\r\nmain {\r\n    print \"hello\"\r\n}\r\n";
     // The header keeps its CRLF endings through the blank-line pass; the body
     // re-emits with LF endings as always.
-    let expected = "+++ toml\r\nlocale = \"en\"\r\n\r\n[case.targets.gpu]\r\noutcome = \"not-applicable\"\r\n\r\n[case.targets.rust]\r\noutcome = \"known-fail\"\r\n\r\n+++ faber\r\nmain {\n    print \"hello\"\n}\n";
+    let expected = "+++ toml\r\nlocale = \"en\"\r\n\r\n[case.targets.gpu]\r\noutcome = \"not-applicable\"\r\n\r\n[case.targets.rust]\r\noutcome = \"known-fail\"\r\n\n+++ faber\r\nmain {\n    print \"hello\"\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 

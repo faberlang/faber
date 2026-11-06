@@ -10,10 +10,10 @@
 //! Inputs are complete UTF-8 documents and optional filesystem context. Successful helpers return
 //! complete documents ready for comparison/write/stdout, not just emitted bodies. The compiler
 //! driver keeps HIR, presentation, and semantic arenas coherent internally; this layer never
-//! recombines them. Formatting keeps the raw frontmatter prefix — re-labelling a legacy bare
-//! `+++` pair only when stream sections follow it, and canonicalizing the header's blank lines
-//! (exactly one between top-level tables and before each `+++` marker; every other header byte
-//! preserved; operator ruling 2026-11-04); conversion updates its locale to
+//! recombines them. Formatting canonicalizes the header's blank lines, then writes sections in
+//! `toml`, `faber`, `faber test`, then stdin/stdout/stderr fixture order (fixture format does not
+//! affect stream position). Every section boundary has one empty separator line; further blank
+//! lines remain in the section above. Header TOML bytes are otherwise preserved; conversion updates its locale to
 //! match the output surface. A program section the re-emitter refuses does not refuse the file:
 //! its header is still canonicalized and the program bytes kept identical, while an invalid TOML
 //! header refuses the whole file. Changed width wrapping is accepted only if another re-emission
@@ -31,7 +31,9 @@
 
 use faber_cli::exit_status;
 use radix::module::codegen::Target;
-use radix::module::driver::{Config, Session, peel_raw_source, split_frontmatter};
+use radix::module::driver::{
+    Config, FrontmatterError, Session, peel_raw_source, split_frontmatter,
+};
 use std::fs;
 use std::io::Read;
 use std::num::NonZeroU32;
@@ -610,6 +612,18 @@ pub(super) fn format_single_doc(
     normalize_kernel_heads: bool,
 ) -> Result<FormatDoc, i32> {
     let name = path.display().to_string();
+    if let Err(FrontmatterError::UnknownFormat { line, format }) = split_frontmatter(source) {
+        let (document, unknown) = super::format_sections::canonicalize_sections(source);
+        eprintln!(
+            "warning: {name}: unknown section format `{format}` on line {line}; opaque sections were retained"
+        );
+        for marker in unknown {
+            eprintln!(
+                "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
+            );
+        }
+        return Ok(FormatDoc::Full(document));
+    }
     let context_path = format_context_path(path);
     let context_name = context_path.display().to_string();
     let mut session = match format_session(&context_path, None, source) {
@@ -867,16 +881,12 @@ fn source_locale_id(session: &Session) -> &str {
         .map_or("<unresolved>", |pack| pack.metadata.id.as_str())
 }
 
-/// Splice a canonical program into the original document, keeping every other section's bytes.
+/// Splice a canonical program into the original document, then sort the opaque section blocks.
 ///
-/// The raw bytes before the program (header, earlier sections, the `+++ faber` line) and after it
-/// (later sections) are kept exactly and in order; the formatter never reorders sections. Two
-/// exceptions, both header-only and both from corpus rulings (2026-11-04): a legacy bare
-/// `+++` … `+++` header is re-labelled `+++ toml` … `+++ faber` when the document also carries
-/// stream sections, because the bare pair is only for header-only files; and the header's blank
-/// lines are canonicalized — exactly one between top-level TOML tables and before the marker that
-/// follows the header, every other header byte preserved. Unmarked input returns only the
-/// normalized body.
+/// The reader's `body` excludes its separator line; the final section pass restores one empty
+/// line before every following marker and orders recognized sections canonically. Section payload
+/// bytes are retained unchanged by that pass. The existing header-specific blank-line treatment
+/// and legacy-header relabelling run before section ordering.
 /// This function never writes despite its name. Callers must supply a body emitted from this
 /// document, not section-inclusive output.
 /// Empty/newline-only bodies normalize to empty; nonempty bodies end with exactly one `\n`.
@@ -900,14 +910,16 @@ pub(super) fn formatted_source_for_write(
     let body_end = body_start + split.body.len();
     let prefix = rewrite_header_prefix(&raw[..body_start], split.frontmatter_text);
     let suffix = &raw[body_end..];
-    // WHY: blank lines between sections are free, so a program followed by a section is
-    // normalized to end with exactly one blank line before the next marker.
-    let separator = if suffix.is_empty() || body.is_empty() {
-        ""
-    } else {
-        "\n"
-    };
-    Ok(format!("{prefix}{body}{separator}{suffix}"))
+    // Rebuild the complete document first; the sibling section writer then canonicalizes every
+    // boundary and orders opaque section blocks without changing their payload bytes.
+    let document = format!("{prefix}{body}{suffix}");
+    let (document, unknown) = super::format_sections::canonicalize_sections(&document);
+    for marker in unknown {
+        eprintln!(
+            "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
+        );
+    }
+    Ok(document)
 }
 
 /// Re-label a legacy bare `+++` … `+++` header pair as `+++ toml` … `+++ faber`.
@@ -1030,11 +1042,18 @@ impl<'a> HeaderPrefixShape<'a> {
         if toml_end > close_start || &prefix[after_opener..toml_end] != toml {
             return None;
         }
+        let mut rest = &prefix[toml_end..close_start];
+        // The splitter excludes the one separator line from `toml`; it therefore sits at the
+        // beginning of this raw remainder. The header writer will recreate that separator.
+        rest = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix('\n'))
+            .unwrap_or(rest);
         Some(Self {
             opener_word,
             opener_ending,
             toml,
-            rest: &prefix[toml_end..close_start],
+            rest,
             close_word,
             close_ending,
         })
