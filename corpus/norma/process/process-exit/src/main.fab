@@ -1,6 +1,9 @@
 +++ toml
 locale = "en"
 
+[case.expect]
+exit = 3
+
 +++ text stdout
 before-exit
 

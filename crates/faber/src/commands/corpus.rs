@@ -100,6 +100,8 @@ use std::time::{Duration, Instant};
 
 /// File name that marks a directory as a case.
 const CASE_MANIFEST: &str = "case.toml";
+/// A directory holding one (and no `case.toml`) is a package case.
+const PACKAGE_MANIFEST: &str = "faber.toml";
 
 /// Default wall-clock bound, in seconds, for a case child; individual run pins may override it.
 /// Setup uses at least this bound, while process cleanup can add drain grace.
@@ -1413,14 +1415,18 @@ pub(super) fn suite_workspace(suite: &Path) -> PathBuf {
         .join(relative)
 }
 
-/// Collect the case paths under `dir`: a `case.toml` is a directory case, any other `.fab` file is
-/// a single-file case. A directory holding a `case.toml` is a case and is not descended into; any
-/// other directory is recursed into. A stray `.expected` outside a case directory is an error: a
+/// Collect the case paths under `dir`: a `case.toml` is a directory case, a directory holding a
+/// `faber.toml` (and no `case.toml`) is a package case, and any other `.fab` file is a single-file
+/// case. A case directory is not descended into; any other directory is recursed into. A stray `.expected` outside a case directory is an error: a
 /// sidecar the loader would otherwise silently ignore is surfaced instead.
 fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     let marker = dir.join(CASE_MANIFEST);
     if marker.is_file() {
         cases.push(marker);
+        return Ok(());
+    }
+    if dir.join(PACKAGE_MANIFEST).is_file() {
+        cases.push(dir.to_path_buf());
         return Ok(());
     }
     let unreadable = |message: String| SuiteError::with_status(exit_status::NO_INPUT, message);
@@ -1452,8 +1458,8 @@ fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     Ok(())
 }
 
-/// Load one case from its path: a `case.toml` goes to `parse_case`, any other file is a
-/// single-file case for `parse_source_case`. I/O errors on a manifest use `NO_INPUT` while parse
+/// Load one case from its path: a `case.toml` goes to `parse_case`, a package directory to
+/// `parse_package_case`, any other file is a single-file case for `parse_source_case`. I/O errors on a manifest use `NO_INPUT` while parse
 /// errors become `CONFIG`. The parsers can be exercised on text without a manifest file, but
 /// named-root input resolution inside `parse_case` still touches the filesystem.
 fn load_case(
@@ -1463,6 +1469,9 @@ fn load_case(
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
 ) -> Result<Case, SuiteError> {
+    if path.is_dir() {
+        return parse_package_case(path, cases_root, target, expectations);
+    }
     if path.file_name().is_none_or(|name| name != CASE_MANIFEST) {
         return Ok(parse_source_case(path, cases_root, target, expectations)?);
     }
@@ -1514,6 +1523,37 @@ fn parse_source_case(
     let sections = read_input_sections(source_path).map_err(|error| format!("{id}: {error}"))?;
     let spec = single_file_spec(id, source_path.to_path_buf(), dir, sections)?;
     resolve_case(spec, target, expectations)
+}
+
+/// Load a package case: the directory `package`, beneath `cases_root`, holds a `faber.toml` and is
+/// the case's input and working directory. Its id is its path relative to `cases_root`, and its
+/// entry unit's `[case]` header and sections supply everything a `case.toml` would, exactly as for
+/// a bare package input (`single_case`).
+///
+/// # Errors
+///
+/// Returns a classified diagnostic when the entry unit cannot be discovered, and a message for an
+/// unreadable entry, an invalid `[case]` table, or any pin the shared resolution refuses.
+fn parse_package_case(
+    package: &Path,
+    cases_root: &Path,
+    target: &str,
+    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+) -> Result<Case, SuiteError> {
+    let id = package
+        .strip_prefix(cases_root)
+        .map_err(|_| {
+            format!(
+                "{} is not inside the cases root {}",
+                package.display(),
+                cases_root.display()
+            )
+        })?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let sections = read_input_sections(&discover_entry(package)?)?;
+    let spec = single_file_spec(id, package.to_path_buf(), package.to_path_buf(), sections)?;
+    Ok(resolve_case(spec, target, expectations)?)
 }
 
 /// Resolve one `case.toml` for `target`, using an absolute `manifest_path` beneath `cases_root`.

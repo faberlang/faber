@@ -748,6 +748,48 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
 }
 
 #[test]
+fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let suite = dir.path().join("norma");
+    let package = suite.join("clock").join("clock-routes");
+    fs::create_dir_all(package.join("src")).expect("package dirs");
+    fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"clock-routes\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+         [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"rust\"\nkind = \"bin\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        package.join("src").join("main.fab"),
+        "+++ toml\n[case.expect]\nexit = 3\n\n+++ text stdout\ntick\n\n+++ faber\nincipit {\n}\n",
+    )
+    .expect("entry");
+    // A sibling source in the package is part of the package, not a case of its own.
+    fs::write(package.join("src").join("helper.fab"), "functio f() {\n}\n").expect("helper");
+    fs::write(
+        suite.join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
+    )
+    .expect("suite");
+    let loaded = super::load_suite(&suite, "runner")
+        .map_err(|error| error.message)
+        .expect("the package is a case");
+    assert_eq!(loaded.cases.len(), 1);
+    let case = &loaded.cases[0];
+    assert_eq!(case.id, "clock/clock-routes");
+    assert_eq!(case.input, package);
+    let expect = case
+        .expect
+        .as_ref()
+        .expect("the entry header's [case.expect]");
+    assert_eq!(expect.exit, 3);
+    assert!(
+        expect.stdout.is_some(),
+        "the entry's stdout section is the golden"
+    );
+}
+
+#[test]
 fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");

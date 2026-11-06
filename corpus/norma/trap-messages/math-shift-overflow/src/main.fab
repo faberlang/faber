@@ -1,6 +1,10 @@
 +++ toml
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "numerus overflow"
+
 +++ text stdout
 +++ faber
 import from "norma:math" math

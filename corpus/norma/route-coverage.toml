@@ -1,10 +1,7 @@
 # Public Norma routes with no proof case, and why. The generator
 # (scripta/generate-corpus-suite.py --suite norma --check) fails on a public
 # route that no case reaches and that is not recorded here, and on a record
-# whose route a case already covers. The same check also walks each core
-# target (rust, go, ts, python, clif, c): a cased route must have a covering
-# case that expects to pass on that target, or a named-reason pin
-# (known-fail / not-applicable) in every covering case's outcomes.json.
+# whose route a case already covers.
 #
 # A route belongs here only when no case can call it today. When a case lands
 # for it, delete the record.
