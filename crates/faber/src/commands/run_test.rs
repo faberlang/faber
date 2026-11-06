@@ -491,6 +491,63 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
 }
 
 #[test]
+fn run_emitted_host_target_accepts_threads_and_ignored_partitions() {
+    let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
+        "faber",
+        "run",
+        "--target",
+        "ts",
+        "x.fab",
+        "--threads",
+        "4",
+        "--partitions",
+        "3",
+    ])
+    .expect("emitted host targets accept --threads and --partitions");
+    let Some(crate::cli::Command::Run(args)) = parsed.command else {
+        panic!("expected run subcommand");
+    };
+    assert_eq!(args.threads, Some(4));
+    assert_eq!(args.partitions, Some(3));
+    assert_eq!(
+        resolve_emitted_host_workers(&args, &args.path),
+        radix::module::driver::HostWorkerCount::Fixed(std::num::NonZeroU32::new(4).unwrap()),
+    );
+}
+
+#[test]
+fn emitted_target_reference_device_refuses_threads_by_issue_name() {
+    let dir = temp_dir("emitted-reference-threads");
+    let source = dir.join("main.fab");
+    std::fs::write(&source, "main { print 1 }\n").expect("write entry");
+    let output = run_faber_binary(
+        &dir,
+        &["--target", "ts", "--device", "reference", "--threads", "2"],
+    );
+    assert!(!output.status.success(), "reference plus threads must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("E_THREADS_REQUIRES_CPU"), "{stderr}");
+}
+
+#[test]
+fn build_accepts_threads_for_emitted_targets() {
+    let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
+        "faber",
+        "build",
+        "-t",
+        "python",
+        "--threads",
+        "4",
+        "x.fab",
+    ])
+    .expect("build accepts emitted-host --threads");
+    let Some(crate::cli::Command::Build(args)) = parsed.command else {
+        panic!("expected build subcommand");
+    };
+    assert_eq!(args.threads, Some(4));
+}
+
+#[test]
 fn run_threads_clap_accepts_positive_and_rejects_zero() {
     let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
         "faber",

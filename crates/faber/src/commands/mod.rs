@@ -385,6 +385,7 @@ fn dispatch(command: Command) {
                     out_dir_explicit,
                     package: args.package,
                     release: args.release,
+                    threads: args.threads,
                     target: args
                         .target
                         .unwrap_or(crate::cli::FaberCliTarget::HirRust)

@@ -115,7 +115,7 @@ pub use codegen::Target;
 /// Diagnostic transport, conversion, and catalog queries exposed by `diagnostics`.
 pub use diagnostics::{Diagnostic, DiagnosticConvert, is_known_diagnostic_code};
 /// Driver configuration, explicit import requests, session memo scope, and warning policy.
-pub use driver::{Config, DeviceMode, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
+pub use driver::{Config, DeviceMode, HostWorkerCount, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
 
 /// Output and diagnostics from one compiler invocation.
 ///
