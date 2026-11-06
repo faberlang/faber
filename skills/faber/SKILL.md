@@ -41,10 +41,11 @@ members alike.
 
 Faber looks like other languages often enough to trigger wrong priors, and it
 is mechanically different often enough that those priors fail. The escape is
-always the same loop: check the construct in `grammar/EBNF.md` (generated
 from `grammar/sources/source.fg`), mirror a `corpus/reference/` exemplar, and
 confirm with `faber check`. Diagnostics teach
 the actual error; guessing the next spelling teaches nothing.
+
+Generated source uses `p_` for every parameter and `l_` for every local, regardless of whether the source spelling is a target keyword. These are binding-kind markers, not Faber syntax; other names retain target-specific naming rules. Swift keeps its caller label separately, and Python keyword-argument callers use the emitted `p_` parameter name.
 
 ## Common wrong guesses (mainstream-language priors)
 

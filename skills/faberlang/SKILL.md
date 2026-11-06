@@ -353,6 +353,11 @@ The public website https://faberlang.dev holds the language guide, reference, ch
 
 - `references/source-map.md` — first stops per concern, lookup and grep hints
 - `references/compiler-work.md` — parser, AST, diagnostics and lowering work: stance, workflow, review format
+
+When reading generated target code, parameters are emitted with `p_` and locals
+with `l_` unconditionally. The prefixes identify binding kind rather than
+Faber syntax or a source-name collision; consult target-specific naming rules
+for non-binding identifiers.
 - `references/compiler-source-presentation.md` — charters, roadsigns and rationale comments
 
 Read only the reference the task needs, then inspect the live paths.
