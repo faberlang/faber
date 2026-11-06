@@ -169,11 +169,11 @@ pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> b
     is_kernel_element_layout(layout)
 }
 
-/// Whether a semantic type is the unsized `fractus` default, following aliases.
+/// Whether a semantic type is the unsized `float` default, following aliases.
 ///
 /// Its inferred `f64` layout is not an explicit f64 representation and must not
 /// be treated as a supported kernel storage scalar. This follows aliases only; an explicitly
-/// sized numeric type, option, or tensor containing `fractus` is not the bare default.
+/// sized numeric type, option, or tensor containing `float` is not the bare default.
 ///
 /// # Panics
 /// Panics for type IDs outside the validation arena. Followed alias chains must terminate.

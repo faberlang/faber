@@ -16,12 +16,12 @@ use crate::{
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 
-/// f32 (`fractus<f32>`) — the fixture's scalar surface.
+/// f32 (`float<f32>`) — the fixture's scalar surface.
 fn f32(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
 }
 
-/// f16 (`fractus<f16>`) — a host value that widens into f32 in ordinary MIR
+/// f16 (`float<f16>`) — a host value that widens into f32 in ordinary MIR
 /// but carries the wrong element type at the typed boundary.
 fn f16(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F16))

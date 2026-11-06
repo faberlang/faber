@@ -157,7 +157,7 @@ fn scalar_shaped_kernel_carries_runtime_extent_in_launch_plan() {
     // carries a RuntimeExtent resource appended to extra_inputs, and the
     // launch plan enumerates it with the next-free binding.
     let mut types = TypeTable::new();
-    // The extent channel requires `numerus<u32>` to exist in the frozen
+    // The extent channel requires `number<u32>` to exist in the frozen
     // table (signature.rs `maybe_append_runtime_extent`); the registration
     // side effect is the point, not the returned id.
     let _extent_count_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);

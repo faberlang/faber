@@ -618,7 +618,7 @@ fn filum_declaration_launch_facts(
             let MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(filum),
+                        intrinsic: MirIntrinsic::FilumReduce(thread),
                         args,
                         ..
                     },
@@ -629,7 +629,7 @@ fn filum_declaration_launch_facts(
             };
             // The grid form has its own plan and launch split; it never
             // takes the declared sum's launch facts.
-            if filum.form != crate::MirFilumForm::Declared {
+            if thread.form != crate::MirFilumForm::Declared {
                 continue;
             }
             let Some(MirOperand::Place(place)) = args.first() else {
@@ -645,7 +645,7 @@ fn filum_declaration_launch_facts(
                 continue;
             };
             let length = device_view_element_count(param.ty, validation)?;
-            return Ok(Some((filum.lane_width, length)));
+            return Ok(Some((thread.lane_width, length)));
         }
     }
     Ok(None)

@@ -246,7 +246,7 @@ pub fn geometry_for_call(
                 ));
             }
             if let Some(workgroup) = nested_workgroup {
-                // Nested `filum` reduce: one workgroup per outer-coordinate element, whose lanes
+                // Nested `thread` reduce: one workgroup per outer-coordinate element, whose lanes
                 // stride the inner extent in chunks of the width. The dispatch is the thread
                 // count, so the shared ceil rule lands on exactly one workgroup per coordinate;
                 // unlike the generic policy there is no tail to guard, because every coordinate

@@ -198,7 +198,7 @@ impl<'a> MirNames<'a> {
     /// Select a synthetic entry without falling back to an authored ordinary function.
     ///
     /// Candidates have no source/name/parameters and are absent from the syntactic reference
-    /// set. Prefer a `vacuum` return (aliases allowed), otherwise `numerus` (aliases allowed).
+    /// set. Prefer a `vacuum` return (aliases allowed), otherwise `number` (aliases allowed).
     /// Within the chosen category, the greatest function ID wins, not the last vector element.
     /// Returns a borrowed program member, or `None` when neither category has a candidate.
     /// Body validity and device/async/error posture are not checked here.
@@ -223,11 +223,11 @@ impl<'a> MirNames<'a> {
             .max_by_key(|function| function.id.0)
     }
 
-    /// Whether the supplied function returns `numerus`, transparently through aliases.
+    /// Whether the supplied function returns `number`, transparently through aliases.
     ///
     /// Process-entry consumers may interpret that result as an exit status; this query neither
     /// proves entry membership nor exits a process. Other return types yield `false`, and
-    /// sized integer types are not treated as the primitive `numerus` type by this test.
+    /// sized integer types are not treated as the primitive `number` type by this test.
     ///
     /// # Panics
     /// Panics on out-of-range visited return type IDs. Return aliases must be acyclic.
@@ -308,7 +308,7 @@ impl<'a> MirNames<'a> {
         }
     }
 
-    /// Keep exit-status entry recognition restricted to primitive `numerus` through aliases,
+    /// Keep exit-status entry recognition restricted to primitive `number` through aliases,
     /// rather than admitting every sized or integer-like representation.
     fn is_numerus_ty(&self, ty: MirType) -> bool {
         match self.types.get(ty.semantic_id()) {
@@ -370,7 +370,7 @@ pub fn regex_literal_flags_suffix(flags: Option<Symbol>) -> String {
     flags.map_or_else(String::new, |flags| format!("_flags_{}", flags.0))
 }
 
-/// Encode octet-buffer content as a logical identity in the `octeti` family.
+/// Encode octet-buffer content as a logical identity in the `bytes` family.
 ///
 /// Nonempty identities contain the decimal byte length and every byte as underscore-separated
 /// two-digit lowercase hex; empty content uses `octeti_0_empty`. This is a lossless content

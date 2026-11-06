@@ -781,7 +781,7 @@ pub enum MirValueKind {
     },
     /// Perform an explicit nullable-value operation.
     Option(MirOptionOp),
-    /// Runtime extent of one axis of a tensor (`numerus`). Scalar and
+    /// Runtime extent of one axis of a tensor (`number`). Scalar and
     /// device-legal: a kernel reads a runtime-shaped tensor's extent through
     /// this value (never through a list). Emitters map it to a per-axis
     /// scalar launch argument.
@@ -996,7 +996,7 @@ impl MirProjection {
 pub enum MirConstant {
     /// Signed integer literal carried exactly in 64 bits.
     Int(i64),
-    /// Unsigned integer literal (`numerus<u64>` magnitude; never sign-encoded).
+    /// Unsigned integer literal (`number<u64>` magnitude; never sign-encoded).
     UInt(u64),
     /// Floating literal in the `f64` carrier. Derived equality uses floating comparison,
     /// not bit equality: signed zeros compare equal, and NaNs do not compare equal to themselves.
@@ -1405,15 +1405,15 @@ pub enum MirIntrinsic {
     Diagnostic(MirDiagnosticKind),
     /// Check a boolean with an optional message; a false condition follows the host abort policy.
     Assert,
-    /// Render arguments through an interned template and return `textus`.
+    /// Render arguments through an interned template and return `text`.
     FormatString {
         /// Interned template text interpreted by the runtime formatter.
         template: Symbol,
     },
-    /// `value ¶ "spec"`: render one built-in value as `textus`.
+    /// `value ¶ "spec"`: render one built-in value as `text`.
     ///
     /// `spec` is the validated spec literal's text; executors parse it with
-    /// `radix_types::format_spec`. One argument; returns `textus`.
+    /// `radix_types::format_spec`. One argument; returns `text`.
     FormatValue {
         /// Interned, semantically validated format specification, not an expression operand.
         spec: Symbol,
@@ -1442,7 +1442,7 @@ pub enum MirIntrinsic {
     Cede,
     /// Read one compiler-owned GPU execution builtin inside a device function.
     GpuBuiltin(MirKernelBuiltin),
-    /// Expose a `@ cursor` call as a `lista<T>`-typed stream for `itera ex` lowering;
+    /// Expose a `@ cursor` call as a `list<T>`-typed stream for `itera ex` lowering;
     /// the payload's `stepped` flag distinguishes lazy from materialized consumption.
     CursorStream(MirCursorStream),
     /// Gradient handle runtime operation (create, accumulate, read, zero).
@@ -1460,7 +1460,7 @@ pub enum MirIntrinsic {
     TensorShapeCheck(MirShapeCheck),
     /// Evaluate one runtime shape extent from explicit runtime operands.
     TensorShapeSize(MirShapeExpr),
-    /// Declared `filum` reduction. The runtime call IS the declaration site;
+    /// Declared `thread` reduction. The runtime call IS the declaration site;
     /// the kernel-plan pass resolves it from the carried facts, never by
     /// pattern recognition over the body.
     ///
@@ -1899,7 +1899,7 @@ pub struct MirFilumReduceOp {
     pub op: MirReduceOp,
     /// Declared sum, whole-grid lane region, or nested lane-region reduction.
     pub form: MirFilumForm,
-    /// The `filum f` lane binder's source name for emitter metadata; `None` carries no name.
+    /// The `thread f` lane binder's source name for emitter metadata; `None` carries no name.
     pub filum_binder: Option<Symbol>,
     /// The per-element term binder local the term body reads.
     pub term_binder: MirLocalId,
@@ -2095,7 +2095,7 @@ pub enum MirSermoOp {
     /// Whether the shared close/resource error mailbox contains an unconsumed message.
     /// Resource-ID failures also set it; reading this flag does not clear it.
     CloseFailed,
-    /// Take the shared close/resource error message as `textus`. Empty text can mean
+    /// Take the shared close/resource error message as `text`. Empty text can mean
     /// either no message or a stored empty message; inspect the failed flag first.
     /// Taking either error accessor clears the shared mailbox.
     CloseError,
@@ -2154,7 +2154,7 @@ impl MirSermoOp {
     }
 }
 
-/// `@ cursor` call: the generator's `cede` yields read as a `lista<T>`.
+/// `@ cursor` call: the generator's `cede` yields read as a `list<T>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirCursorStream {
     /// Generator definition resolved through the same signature/definition metadata as calls.
@@ -2216,7 +2216,7 @@ pub struct MirConversion {
     pub struct_defaults: Vec<MirStructFieldDefaults>,
 }
 
-/// Conversion-site defaults for `valor ↦ genus` extraction.
+/// Conversion-site defaults for `value ↦ genus` extraction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirStructFieldDefaults {
     /// Target struct definition whose fields these operands initialize.

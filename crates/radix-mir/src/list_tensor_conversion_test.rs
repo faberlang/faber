@@ -3,7 +3,7 @@ use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind, HirId, HirLit
 use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth};
 
-fn bounded_lista(types: &mut TypeTable, elem: TypeId, n: u64) -> TypeId {
+fn bounded_list(types: &mut TypeTable, elem: TypeId, n: u64) -> TypeId {
     let capacity = types.intern_index(IndexExpr::Literal(n));
     types.intern(Type::BoundedArray {
         element: elem,
@@ -15,16 +15,16 @@ fn bounded_lista(types: &mut TypeTable, elem: TypeId, n: u64) -> TypeId {
 fn bounded_numeric_source_admits_padded_snapshot() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let lista = bounded_lista(&mut types, f32, 8);
+    let list = bounded_list(&mut types, f32, 8);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = types.intern(Type::Tensor(f32, shape));
 
     assert_eq!(
-        validate_lista_to_tensor_source(lista, tensor, &types),
+        validate_list_to_tensor_source(list, tensor, &types),
         Ok(())
     );
     assert_eq!(
-        resolve_bounded_lista_padded_shape(lista, tensor, &types),
+        resolve_bounded_list_padded_shape(list, tensor, &types),
         Some((f32, 8))
     );
 }
@@ -32,14 +32,14 @@ fn bounded_numeric_source_admits_padded_snapshot() {
 #[test]
 fn bounded_non_numeric_source_rejects() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let lista = bounded_lista(&mut types, textus, 8);
+    let text = types.primitive(Primitive::Textus);
+    let list = bounded_list(&mut types, text, 8);
     let shape = types.intern_index(IndexExpr::Literal(8));
-    let tensor = types.intern(Type::Tensor(textus, shape));
+    let tensor = types.intern(Type::Tensor(text, shape));
 
     assert_eq!(
-        validate_lista_to_tensor_source(lista, tensor, &types),
-        Err(ListaToTensorError::NonNumericElement)
+        validate_list_to_tensor_source(list, tensor, &types),
+        Err(ListToTensorError::NonNumericElement)
     );
 }
 
@@ -47,13 +47,13 @@ fn bounded_non_numeric_source_rejects() {
 fn bounded_capacity_mismatch_rejects() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let lista = bounded_lista(&mut types, f32, 8);
+    let list = bounded_list(&mut types, f32, 8);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor = types.intern(Type::Tensor(f32, shape));
 
     assert_eq!(
-        validate_lista_to_tensor_source(lista, tensor, &types),
-        Err(ListaToTensorError::CapacityMismatch)
+        validate_list_to_tensor_source(list, tensor, &types),
+        Err(ListToTensorError::CapacityMismatch)
     );
 }
 
@@ -61,16 +61,16 @@ fn bounded_capacity_mismatch_rejects() {
 fn unbounded_source_stays_on_flat_path() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let lista = types.array(f32);
+    let list = types.array(f32);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = types.intern(Type::Tensor(f32, shape));
 
     assert_eq!(
-        validate_lista_to_tensor_source(lista, tensor, &types),
+        validate_list_to_tensor_source(list, tensor, &types),
         Ok(())
     );
     assert_eq!(
-        resolve_bounded_lista_padded_shape(lista, tensor, &types),
+        resolve_bounded_list_padded_shape(list, tensor, &types),
         None
     );
 }
@@ -78,15 +78,15 @@ fn unbounded_source_stays_on_flat_path() {
 #[test]
 fn rectangular_literal_analysis_sizes_from_walked_leaves_not_declared_dims() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     // The declared col is a valid i64 dim, so it passes `dim_to_usize`; sizing
     // the buffer from it aborts before the per-row mismatch is ever reported.
-    let target = tensor_type(&mut types, numerus, &[1, 9_223_372_036_854_775_800]);
-    let expr = nested_int_literal(&mut types, numerus, &[&[1]]);
+    let target = tensor_type(&mut types, number, &[1, 9_223_372_036_854_775_800]);
+    let expr = nested_int_literal(&mut types, number, &[&[1]]);
 
     assert!(matches!(
-        analyze_rectangular_lista_literal(&expr, target, &types),
-        Err(RectangularListaLiteralError::RowLengthMismatch)
+        analyze_rectangular_list_literal(&expr, target, &types),
+        Err(RectangularListLiteralError::RowLengthMismatch)
     ));
 }
 
@@ -141,17 +141,17 @@ fn nested_int_literal(types: &mut TypeTable, elem: TypeId, rows: &[&[u64]]) -> H
 fn bounded_source_rejects_rank_two_target_whose_leading_dim_matches_capacity() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let lista = bounded_lista(&mut types, f32, 8);
+    let list = bounded_list(&mut types, f32, 8);
     // `tensor<f32, [8, 3]>`: the leading dim equals the capacity, but the
     // padded snapshot only fills a rank-1 `[N]` tensor.
     let tensor = tensor_type(&mut types, f32, &[8, 3]);
 
     assert_eq!(
-        validate_lista_to_tensor_source(lista, tensor, &types),
-        Err(ListaToTensorError::CapacityMismatch)
+        validate_list_to_tensor_source(list, tensor, &types),
+        Err(ListToTensorError::CapacityMismatch)
     );
     assert_eq!(
-        resolve_bounded_lista_padded_shape(lista, tensor, &types),
+        resolve_bounded_list_padded_shape(list, tensor, &types),
         None
     );
 }

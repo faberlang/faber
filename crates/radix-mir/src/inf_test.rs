@@ -78,7 +78,7 @@ fn inf_resolves_to_the_unsized_magnus_scalar_layout() {
     assert_eq!(scalar.integer_bits(), None);
     assert!(!MirScalarLayout::U64.represents_integer(scalar));
     assert!(!scalar.represents_integer(MirScalarLayout::U8));
-    // A bounded width keeps its fixed scalar, and `fractus<inf>` is not a type.
+    // A bounded width keeps its fixed scalar, and `float<inf>` is not a type.
     let layout = table
         .layout_for_type(MirType::semantic(u8_ty))
         .expect("u8 layout");

@@ -70,7 +70,7 @@ fn rank3_tensor_ty(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)))
 }
 
-/// A rank-2 `fractus<f64>[M, N]` tensor type — the genuinely f64 operator-graph
+/// A rank-2 `float<f64>[M, N]` tensor type — the genuinely f64 operator-graph
 /// element that stays fail-closed (S5A-U2: no f64 scalar admits at the device
 /// boundary, whatever the tensor graph looks like).
 fn rank2_f64_tensor_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
@@ -1313,7 +1313,7 @@ fn add_mul_function(types: &mut TypeTable) -> MirFunction {
 /// seed (`s`) beyond the two recipe operands (`x`, `w`). The seed's type is
 /// the parameter: the generated companion types the seed from the primal's
 /// scalar return type (f32 in the fixed MLP fixture, f64 in the latent
-/// `fractus` variant), so the emission signature must admit the kernel
+/// `float` variant), so the emission signature must admit the kernel
 /// scalar surface and fail closed outside it.
 fn matmul_scalar_seed_function(types: &mut TypeTable, seed_ty: MirType) -> MirFunction {
     let tensor = rank2_tensor_ty(types, [4, 4]);
@@ -5021,7 +5021,7 @@ fn kernel_plan_for_function_derives_distributed_sum_plan() {
     assert_eq!(plan.length, 1024);
     assert_eq!(plan.workgroup_x, 32);
     assert_eq!(plan.partials, 32);
-    assert_eq!(plan.filum.lane_width, 32);
+    assert_eq!(plan.thread.lane_width, 32);
     derived
         .validate()
         .expect("declared distributed sum plan validates");

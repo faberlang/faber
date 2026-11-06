@@ -310,7 +310,7 @@ fn scan_tensor_element_count(
 /// Whole-grid reductions and scans are excluded even for singleton inputs: their dispatcher owns
 /// scratch and launch geometry, so an inserted count channel would shift collective bindings.
 ///
-/// Only an existing `numerus<u32>` type is used; if absent, leave the signature unchanged. This
+/// Only an existing `number<u32>` type is used; if absent, leave the signature unchanged. This
 /// fallback is deliberate here, unlike required tensor-axis/fault channels, which return errors.
 /// The type table is never extended, and callers must not invoke this twice on one signature.
 fn maybe_append_runtime_extent(
@@ -365,10 +365,10 @@ pub(crate) fn grid_reduce_node(
             let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
                 return None;
             };
-            let crate::MirIntrinsic::FilumReduce(filum) = &call.intrinsic else {
+            let crate::MirIntrinsic::FilumReduce(thread) = &call.intrinsic else {
                 return None;
             };
-            if filum.form != crate::MirFilumForm::Grid {
+            if thread.form != crate::MirFilumForm::Grid {
                 return None;
             }
             let Some(MirOperand::Place(place)) = call.args.first() else {
@@ -377,7 +377,7 @@ pub(crate) fn grid_reduce_node(
             let MirPlaceBase::Local(local) = place.base else {
                 return None;
             };
-            Some((filum, ParameterAliases::new(function).resolve(local)))
+            Some((thread, ParameterAliases::new(function).resolve(local)))
         })
 }
 
@@ -403,7 +403,7 @@ pub fn grid_reduce_helper_tensors(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Vec<MirLocalId> {
-    let Some((filum, _)) = grid_reduce_node(function) else {
+    let Some((thread, _)) = grid_reduce_node(function) else {
         return Vec::new();
     };
     let Some(call) = function
@@ -422,12 +422,12 @@ pub fn grid_reduce_helper_tensors(
         return Vec::new();
     };
     let args = &call.args;
-    let key_operands: usize = filum.group.as_ref().map_or(0, |group| {
+    let key_operands: usize = thread.group.as_ref().map_or(0, |group| {
         group.keys.iter().map(|key| key.captures as usize + 1).sum()
     });
     // Capture runs as `(start, count)` in the node's operand list.
     let mut runs = Vec::new();
-    if let Some(captures) = filum.term_captures {
+    if let Some(captures) = thread.term_captures {
         let captures = captures as usize;
         if let Some(function_at) = args.len().checked_sub(key_operands + 1)
             && let Some(start) = function_at.checked_sub(captures)
@@ -435,7 +435,7 @@ pub fn grid_reduce_helper_tensors(
             runs.push((start, captures));
         }
     }
-    if let Some(group) = &filum.group {
+    if let Some(group) = &thread.group {
         let mut at = args.len().saturating_sub(key_operands);
         for key in &group.keys {
             runs.push((at, key.captures as usize));
@@ -620,7 +620,7 @@ fn append_scan_scratch_resources(
 
 /// Choose an existing summary carrier without interning a new type.
 ///
-/// Count, all, and any require `numerus<u32>` or return an ABI error; other scans carry their
+/// Count, all, and any require `number<u32>` or return an ABI error; other scans carry their
 /// result element type, whose layout is checked separately by the scratch-layout caller.
 fn scan_partial_type(
     scan: &MirScanOp,
@@ -645,12 +645,12 @@ fn scan_partial_type(
 /// forms use the term type. Rank above 255 or a missing count carrier returns an error. Missing,
 /// non-scalar, or unsupported-width carrier layouts currently fall back to a four-byte value.
 pub(crate) fn grid_reduce_partial_layout(
-    filum: &crate::MirFilumReduceOp,
+    thread: &crate::MirFilumReduceOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<crate::kernel_plan::GridReducePartialLayout, MirAbiError> {
-    let rank = u8::try_from(filum.coordinates.len())
+    let rank = u8::try_from(thread.coordinates.len())
         .map_err(|_| MirAbiError::new("grid reduce rank exceeds 255"))?;
-    let partial_ty = match (filum.group.as_ref(), filum.op) {
+    let partial_ty = match (thread.group.as_ref(), thread.op) {
         (Some(group), crate::MirReduceOp::Sum) => group.result_element_ty,
         (Some(_), crate::MirReduceOp::Count) => MirType::semantic(
             validation
@@ -658,7 +658,7 @@ pub(crate) fn grid_reduce_partial_layout(
                 .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
                 .ok_or_else(|| MirAbiError::new("grouped count needs a u32 partial carrier"))?,
         ),
-        _ => filum.term_ty,
+        _ => thread.term_ty,
     };
     let value_bytes = match validation.layouts.layout_for_type(partial_ty) {
         Ok(layout) => match layout.kind {
@@ -670,7 +670,7 @@ pub(crate) fn grid_reduce_partial_layout(
         Err(_) => 4,
     };
     Ok(crate::kernel_plan::GridReducePartialLayout::for_op(
-        filum.op,
+        thread.op,
         value_bytes,
         rank,
     ))
@@ -686,11 +686,11 @@ fn append_partials_scratch_resource(
     signature: &mut MirKernelSignature,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
-    let Some((filum, _)) = grid_reduce_node(function) else {
+    let Some((thread, _)) = grid_reduce_node(function) else {
         return Ok(());
     };
-    let layout = grid_reduce_partial_layout(filum, validation)?;
-    let group_count = filum
+    let layout = grid_reduce_partial_layout(thread, validation)?;
+    let group_count = thread
         .group
         .as_ref()
         .map_or(Some(1), |group| {
@@ -704,7 +704,7 @@ fn append_partials_scratch_resource(
         .checked_mul(group_count)
         .and_then(|slots| u32::try_from(slots).ok())
         .ok_or_else(|| MirAbiError::new("grid reduction partial slot count overflows u32"))?;
-    let partial_ty = match (filum.group.as_ref(), filum.op) {
+    let partial_ty = match (thread.group.as_ref(), thread.op) {
         (Some(group), crate::MirReduceOp::Sum) => group.result_element_ty,
         (Some(_), crate::MirReduceOp::Count) => MirType::semantic(
             validation
@@ -712,7 +712,7 @@ fn append_partials_scratch_resource(
                 .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
                 .ok_or_else(|| MirAbiError::new("grouped count needs a u32 partial carrier"))?,
         ),
-        _ => filum.term_ty,
+        _ => thread.term_ty,
     };
     let binding = next_free_binding(signature);
     signature.extra_inputs.push(MirKernelResource {
@@ -1114,7 +1114,7 @@ pub(crate) fn append_tensor_axis_extent_resources(
 
 /// Append one read-only tensor-axis channel at the next binding after all existing resources.
 ///
-/// Requires an existing `numerus<u32>` type or returns an ABI error before mutation. The tensor
+/// Requires an existing `number<u32>` type or returns an ABI error before mutation. The tensor
 /// binding and zero-based axis are carried unchanged; their validity is the caller's obligation.
 fn push_axis_extent_resource(
     signature: &mut MirKernelSignature,
@@ -1430,7 +1430,7 @@ fn append_fault_resources(
     let vector_forms = super::unproven_vector_indexes(function, validation);
     let throws = super::throw_sites(function, &validation.types).map_or(0, |throws| throws.len());
     let group_axes = grid_reduce_node(function)
-        .and_then(|(filum, _)| filum.group.as_ref())
+        .and_then(|(thread, _)| thread.group.as_ref())
         .map_or(0, |group| group.keys.len())
         + scan_node(function)
             .and_then(|(scan, _)| scan.group.as_ref())
@@ -2017,10 +2017,10 @@ impl MirKernelSignature {
         interner: Option<&Interner>,
         allow_host_owned_tensor_entry: bool,
     ) -> Result<Option<Self>, MirAbiError> {
-        let Some((filum, _)) = grid_reduce_node(function) else {
+        let Some((thread, _)) = grid_reduce_node(function) else {
             return Ok(None);
         };
-        let Some(group) = filum.group.as_ref() else {
+        let Some(group) = thread.group.as_ref() else {
             return Ok(None);
         };
         let Type::Tensor(_, result_shape) = validation.types.get(function.return_ty.semantic_id())
@@ -2800,7 +2800,7 @@ impl MirKernelSignature {
         Ok(signature)
     }
 
-    /// Recognize a count-one kernel scalar, excluding the default `fractus` representation.
+    /// Recognize a count-one kernel scalar, excluding the default `float` representation.
     ///
     /// Layout lookup failure returns an ABI error; a resolved non-scalar or unsupported scalar
     /// yields `false`. This does not admit tensor device views or packed vector parameters.

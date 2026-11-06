@@ -73,7 +73,7 @@ fn tensor_ty(types: &mut TypeTable, dims: &[u64]) -> MirType {
 fn expansion_function(types: &mut TypeTable, shape_copy: bool) -> MirFunction {
     let scores = tensor_ty(types, &[5, 3, 1, 76]);
     let mask = tensor_ty(types, &[1, 76]);
-    let lista = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+    let list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
     let span = radix_lexer::Span::default();
     let mut statements = vec![MirStatement {
         kind: MirStatementKind::RuntimeCall {
@@ -81,7 +81,7 @@ fn expansion_function(types: &mut TypeTable, shape_copy: bool) -> MirFunction {
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorShape),
                 args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                return_ty: lista,
+                return_ty: list,
             },
         },
         span,
@@ -93,7 +93,7 @@ fn expansion_function(types: &mut TypeTable, shape_copy: bool) -> MirFunction {
                 value: MirValue {
                     id: MirValueId(0),
                     kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
-                    ty: lista,
+                    ty: list,
                     span,
                 },
             },
@@ -143,14 +143,14 @@ fn expansion_function(types: &mut TypeTable, shape_copy: bool) -> MirFunction {
             MirLocal {
                 id: MirLocalId(3),
                 name: None,
-                ty: lista,
+                ty: list,
                 mutable: false,
                 span,
             },
         ],
         temps: vec![MirTemp {
             id: MirTempId(0),
-            ty: lista,
+            ty: list,
             span,
         }],
         blocks: vec![MirBlock {
