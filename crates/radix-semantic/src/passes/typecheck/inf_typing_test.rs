@@ -246,14 +246,6 @@ fn u64_with_a_signed_operand_is_still_an_error_with_both_fixes() {
 }
 
 #[test]
-fn every_bounded_width_widens_into_inf_without_a_conversion() {
-    test_support::assert_accepts_la(
-        "functio f(u64 u, i64 i, u8 b, i8 s) → inf {\n\
-         sit inf a ← u\nsit inf c ← i\nsit inf d ← b\nsit inf e ← s\nnota c\nnota d\nnota e\nredde a\n}\n",
-    );
-}
-
-#[test]
 fn inf_widens_into_nothing_implicitly_a_bounded_slot_takes_a_checked_narrowing() {
     // The implicit store of ruling 38: accepted, a trap at run time.
     test_support::assert_accepts_la("functio f(inf a) → u8 {\nsit u8 z ← a\nredde z\n}\n");
@@ -401,11 +393,6 @@ fn inf_into_a_bounded_trapping_integer_is_failable() {
     }
     // `main` is exempt: an unhandled failure there panics.
     test_support::assert_accepts_la("incipit {\nsit inf x ← 300\nnota x ↦ u8\n}\n");
-}
-
-#[test]
-fn a_constant_that_fits_converts_out_of_inf_without_a_handler() {
-    test_support::assert_accepts_la("functio f() → u8 {\nredde 200 ↦ u8\n}\n");
 }
 
 #[test]

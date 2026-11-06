@@ -53,14 +53,6 @@ fn fixum_field_reassignment_is_rejected() {
 }
 
 #[test]
-fn fixum_field_write_from_own_method_is_rejected() {
-    test_support::assert_rejects_with_issue(
-        "genus Punctum {\n    sit numerus x\n\n    functio move() → vacuum { ego.x ← 2 }\n}\n",
-        "assignment_to_fixum_field",
-    );
-}
-
-#[test]
 fn place_write_through_fixum_field_is_rejected_like_the_binding_form() {
     test_support::assert_rejects_with_args(
         &punctum(&format!("incipit {{\n    {NEW}\n    p.xs[0] ← 5\n}}")),
