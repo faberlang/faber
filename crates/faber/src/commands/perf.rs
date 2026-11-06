@@ -1,11 +1,13 @@
 //! Per-directory performance manifest loading, release builds, and interleaved comparisons for
 //! `faber perf`.
 //!
-//! `perf.toml` has exactly these keys (unknown keys are refused). `[baseline]` requires `setup`
-//! and `run` shell commands; setup is invoked once per scenario and must be idempotent, and run
-//! receives `{input}`, `{output}`, and `{size}` substitutions. `[[variant]]` requires a unique
-//! `name`, a relative Faber package `directory`, and a `device` of `cpu` or `gpu`; optional
-//! `build_flags` is an array of extra arguments to `faber build` (which always gets `--release`).
+//! `perf.toml` is a strict version-1 manifest with `cases_dir` (relative root for package/input
+//! paths), `[baseline]`, `[[variant]]`, `[input]`, `[sizes.smoke|medium|large]`, `[check]`, and
+//! `[timing]`; unknown keys are rejected. `[baseline]` requires `setup` and `run` shell commands;
+//! setup is invoked once per scenario and must be idempotent, while run receives `{input}`,
+//! `{output}`, and `{size}` substitutions. `[[variant]]` requires a unique `name`, a relative Faber
+//! package `directory`, and a `device` of `cpu` or `gpu`; optional `build_flags` is an array of
+//! extra arguments to `faber build` (which always gets `--release`).
 //! `[input]` requires exactly one of `command` or `file`: command generates `{input}` and accepts
 //! `{output}` and `{size}`, while file is copied to a temporary input. `[sizes.smoke]`,
 //! `[sizes.medium]`, and `[sizes.large]` each require a `parameters` string. It is made available
@@ -24,19 +26,26 @@
 //! order. Warm-ups are discarded. Every generated output, including warm-ups and the reference,
 //! is checked outside its timed interval. Check failures are reported in the table and make the
 //! command fail; timing values are observations and never gate success. JSON output is JSONL, one
-//! row per variant, and carries all samples, summary statistics, commit, host, and start load.
+//! row per variant, and carries all samples, summary statistics, commit, host, and start load. The
+//! manifest loader, directory walker, bounded process-group runner, and JSONL writer are shared
+//! with `faber corpus`; timing, the comparison table, and performance-specific ratio summaries are
+//! owned by `faber perf`.
 
+use super::corpus::shared::{self, ChildError, directory_entries, parse_toml, run_bounded};
 use crate::cli::PerfArgs;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 use std::time::Instant;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    version: u32,
+    cases_dir: PathBuf,
     baseline: Baseline,
     variant: Vec<Variant>,
     input: Input,
@@ -122,12 +131,19 @@ struct JsonRow<'a> {
 
 /// Parse and reject malformed or incomplete scenario manifests before performing any effects.
 fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let manifest: Manifest = toml::from_str(text).map_err(|error| error.to_string())?;
+    let manifest: Manifest = parse_toml(text, "invalid perf.toml")?;
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
 
 fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
+    if manifest.version != 1 {
+        return Err(format!(
+            "unsupported perf.toml version {}",
+            manifest.version
+        ));
+    }
+    validate_cases_dir(&manifest.cases_dir)?;
     if manifest.baseline.setup.trim().is_empty() || manifest.baseline.run.trim().is_empty() {
         return Err("[baseline].setup and [baseline].run must not be empty".to_owned());
     }
@@ -187,6 +203,18 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_cases_dir(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty()
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return Err("cases_dir must be a relative path without traversal".to_owned());
+    }
+    Ok(())
+}
+
 fn validate_relative_path(path: &Path, key: &str) -> Result<(), String> {
     if path.as_os_str().is_empty()
         || path.is_absolute()
@@ -226,7 +254,7 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
     let host = host_name();
     let load_average = host_load_average();
     let mut results = Vec::new();
-    let mut json_rows = Vec::new();
+    let mut json_rows: Vec<serde_json::Value> = Vec::new();
     for manifest_path in manifests {
         let scenario_root = manifest_path
             .parent()
@@ -249,6 +277,9 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
             })
             .collect();
         if selected.is_empty() {
+            if args.variant.is_some() {
+                continue;
+            }
             return Err(format!(
                 "{} has no selected variant",
                 manifest_path.display()
@@ -274,13 +305,19 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
                 .find(|variant| variant.name == result.variant)
                 .ok_or_else(|| "internal variant selection mismatch".to_owned())?;
             let row = json_row(&result, &variant.device);
-            json_rows.push(serde_json::to_string(&row).map_err(|error| error.to_string())?);
+            json_rows.push(serde_json::to_value(row).map_err(|error| error.to_string())?);
             results.push(result);
         }
     }
+    if results.is_empty() {
+        return Err(format!(
+            "no matching variants found for {:?}",
+            args.variant.as_deref().unwrap_or("all")
+        ));
+    }
     print_table(&results);
     if let Some(path) = &args.json {
-        write_json_lines(path, &json_rows)?;
+        shared::write_jsonl(path, &json_rows)?;
     }
     if results.iter().any(|result| !result.passed) {
         return Err("one or more output checks failed".to_owned());
@@ -306,9 +343,9 @@ fn discover_manifests(path: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn discover_under(root: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries = fs::read_dir(root).map_err(|error| format!("{}: {error}", root.display()))?;
+    let entries =
+        directory_entries(root).map_err(|error| format!("{}: {error}", root.display()))?;
     for entry in entries {
-        let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
         let name = entry.file_name();
         if name == "target" || name == ".git" || name.to_string_lossy().starts_with('.') {
@@ -346,6 +383,7 @@ fn run_scenario(
         .map_err(|error| format!("cannot create TMPDIR scratch: {error}"))?;
     let input_path = scratch.path().join("input.dat");
     let reference_path = scratch.path().join("reference.out");
+    let cases_root = scenario_root.join(&manifest.cases_dir);
     execute_shell(
         &manifest.baseline.setup,
         scenario_root,
@@ -375,7 +413,7 @@ fn run_scenario(
     let compiler = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut built = Vec::new();
     for variant in variants {
-        let source = scenario_root.join(&variant.directory);
+        let source = cases_root.join(&variant.directory);
         if !source.join("faber.toml").is_file() {
             return Err(format!(
                 "variant {} package has no faber.toml: {}",
@@ -396,9 +434,9 @@ fn run_scenario(
         command.args(&variant.build_flags);
         command.current_dir(repo_root);
         command.env("CARGO_TARGET_DIR", scratch.path().join("cargo-target"));
-        let output = command
-            .output()
-            .map_err(|error| format!("cannot start release build for {}: {error}", variant.name))?;
+        let output = run_bounded(&mut command, Stdio::null(), Duration::from_secs(600)).map_err(
+            |error| describe_child(error, &format!("release build for {}", variant.name)),
+        )?;
         require_success(output, &format!("release build for {}", variant.name))?;
         let cargo_toml = fs::read_to_string(package.join("target/faber/Cargo.toml"))
             .map_err(|error| format!("{} generated no Cargo manifest: {error}", variant.name))?;
@@ -561,7 +599,8 @@ fn generate_input(
             command, scenario, scratch, input, input, size_name, parameters, root,
         )?;
     } else if let Some(file) = &manifest.input.file {
-        fs::copy(scenario.join(file), input)
+        let cases_root = scenario.join(&manifest.cases_dir);
+        fs::copy(cases_root.join(file), input)
             .map_err(|error| format!("copy input {}: {error}", file.display()))?;
     }
     Ok(())
@@ -609,9 +648,8 @@ fn run_binary(
         .args(args.split_whitespace())
         .current_dir(scenario)
         .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
-    let result = command
-        .output()
-        .map_err(|error| format!("cannot run {}: {error}", binary.display()))?;
+    let result = run_bounded(&mut command, Stdio::null(), Duration::from_secs(120))
+        .map_err(|error| describe_child(error, &format!("variant {}", binary.display())))?;
     let elapsed = started.elapsed().as_secs_f64();
     if !result.status.success() {
         return Err(format!(
@@ -639,6 +677,12 @@ fn check_one(
     let result = execute_shell_raw(
         command, scenario, scratch, input, output, reference, size_name, parameters, root,
     )?;
+    if !result.status.success() {
+        eprintln!(
+            "check command failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     Ok(result.status.success())
 }
 
@@ -701,13 +745,14 @@ fn execute_shell_raw(
     for (placeholder, value) in replacements {
         command = command.replace(placeholder, &value);
     }
-    let result = Command::new("sh")
+    let mut process = Command::new("sh");
+    process
         .arg("-c")
         .arg(&command)
         .current_dir(cwd)
-        .env("CARGO_TARGET_DIR", scratch.join("cargo-target"))
-        .output()
-        .map_err(|error| format!("cannot start command {command_text:?}: {error}"))?;
+        .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
+    let result = run_bounded(&mut process, Stdio::null(), Duration::from_secs(120))
+        .map_err(|error| describe_child(error, &format!("command {command_text:?}")))?;
     Ok(result)
 }
 
@@ -716,6 +761,10 @@ fn shell_quote(path: &Path) -> String {
 }
 fn shell_quote_text(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn describe_child(error: ChildError, what: &str) -> String {
+    error.describe(what)
 }
 
 fn require_success(output: Output, what: &str) -> Result<(), String> {
@@ -872,21 +921,6 @@ fn json_row<'a>(result: &'a ScenarioResult, device: &'a str) -> JsonRow<'a> {
         host: &result.host,
         load_average_at_start: &result.load_average,
     }
-}
-
-fn write_json_lines(path: &Path, rows: &[String]) -> Result<(), String> {
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
-    }
-    let mut text = String::new();
-    for row in rows {
-        text.push_str(row);
-        text.push('\n');
-    }
-    fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn git_value(root: &Path, args: &[&str]) -> Result<String, String> {
