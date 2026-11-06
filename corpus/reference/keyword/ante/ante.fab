@@ -10,12 +10,6 @@ syntax = "<expression> ante <expression>"
 related = ["usque", "‥"]
 locale = "en"
 
-+++ text stdout
-0
-1
-2
-3
-
 +++ faber
 # =============================================================================
 # ante — Creates an exclusive range with a Latin keyword.
@@ -49,3 +43,9 @@ main {
         print i
     }
 }
+
++++ text stdout
+0
+1
+2
+3

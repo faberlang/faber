@@ -150,7 +150,6 @@ fn shift_right(int a, int b) → int {
     return a ⇒ b
 }
 
-
 # -------------------------------------------------------------------------
 # Transcendentals (nominal catalog — range reduction + short series in Faber)
 # -------------------------------------------------------------------------

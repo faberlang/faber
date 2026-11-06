@@ -9,10 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-grp-repeat-last-iter:|ab|b|a
-grp-star-empty:||
-
 +++ faber
 # =============================================================================
 # group-repeat — regex conformance cell
@@ -63,3 +59,7 @@ main {
     print "grp-repeat-last-iter:" + groups("((a)|b)*", "ab", 2)
     print "grp-star-empty:" + groups("(a*)*", "b", 1)
 }
+
++++ text stdout
+grp-repeat-last-iter:|ab|b|a
+grp-star-empty:||

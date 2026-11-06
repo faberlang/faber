@@ -10,9 +10,6 @@ grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl",
 [case]
 args = ["3.0"]
 
-+++ text stdout
-1
-
 +++ faber
 # The condition door: a comparison over a target-native import value is
 # observed directly by `if`. The checker admits the `unknown` operand for
@@ -25,3 +22,6 @@ main {
         print 1
     }
 }
+
++++ text stdout
+1

@@ -9,11 +9,6 @@ syntax = "x.added(y) | acc.add(y)"
 related = ["numerus", "fractus", "mathesis"]
 locale = "en"
 
-+++ text stdout
-9.0
-15.0
-8
-
 +++ faber
 # =============================================================================
 # numeric-operator-methods — Receiver operator methods emit glyphs; imperativus mutates varia
@@ -47,3 +42,8 @@ main {
     print acc
     print bits
 }
+
++++ text stdout
+9.0
+15.0
+8

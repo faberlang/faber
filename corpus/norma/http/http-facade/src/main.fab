@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-http-facade-ok
-
 +++ faber
 
 # http-facade: the norma:http facade verbs, called through the facade rather
@@ -123,3 +120,6 @@ async_main {
 
     print "http-facade-ok"
 }
+
++++ text stdout
+http-facade-ok

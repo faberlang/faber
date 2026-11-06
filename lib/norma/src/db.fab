@@ -29,18 +29,7 @@ fn optional_integer(value raw) → int ∪ none {
 
 @ conversion
 fn db_fault_from_value(value raw) → DbFault {
-    return DbFault {
-        kind = value.get(raw, "kind") ↦ string ⊥ "Admission",
-        operation = value.get(raw, "operation") ↦ string ⊥ "db:fault",
-        source = optional_text(value.get(raw, "source")),
-        row = optional_integer(value.get(raw, "row")),
-        column = optional_text(value.get(raw, "column")),
-        expected = optional_text(value.get(raw, "expected")),
-        observed = optional_text(value.get(raw, "observed")),
-        primary_code = optional_integer(value.get(raw, "primary_code")),
-        extended_code = optional_integer(value.get(raw, "extended_code")),
-        message = optional_text(value.get(raw, "message"))
-    }
+    return DbFault { kind = value.get(raw, "kind") ↦ string ⊥ "Admission", operation = value.get(raw, "operation") ↦ string ⊥ "db:fault", source = optional_text(value.get(raw, "source")), row = optional_integer(value.get(raw, "row")), column = optional_text(value.get(raw, "column")), expected = optional_text(value.get(raw, "expected")), observed = optional_text(value.get(raw, "observed")), primary_code = optional_integer(value.get(raw, "primary_code")), extended_code = optional_integer(value.get(raw, "extended_code")), message = optional_text(value.get(raw, "message")) }
 }
 
 fn parse_integer(value raw) → int ⇥ string {
@@ -50,16 +39,17 @@ fn parse_integer(value raw) → int ⇥ string {
 fn checked_integer(value raw, string operation) → int ⇥ DbFault {
     do {
         return parse_integer(raw)
-    } catch invalid {
-        throw DbFault { kind = "Admission", operation = operation,
-            expected = "integer", observed = "invalid scalar" }
+    }
+    catch invalid {
+        throw DbFault { kind = "Admission", operation = operation, expected = "integer", observed = "invalid scalar" }
     }
 }
 
 fn identity(channel lease, string kind, string operation) → int ⇥ DbFault {
     do {
         return lease.resource_id(kind)
-    } catch closed {
+    }
+    catch closed {
         throw DbFault { kind = "Closed", operation = operation }
     }
 }
@@ -68,8 +58,7 @@ fn verify(channel lease, string kind, string operation) → void ⇥ DbFault {
     let int reported ← lease ↦ int
     let int authenticated ← identity(lease, kind, operation)
     if reported ≢ authenticated {
-        throw DbFault { kind = "Admission", operation = operation,
-            expected = "authenticated resource identity", observed = "mismatched result" }
+        throw DbFault { kind = "Admission", operation = operation, expected = "authenticated resource identity", observed = "mismatched result" }
     }
 }
 
@@ -94,9 +83,7 @@ class InsertResult {
 fn insertion_result(value raw) → InsertResult ⇥ DbFault {
     let int changed ← checked_integer(value.get(raw, "rows_changed"), "db:prepared_returning_id")
     let value returned ← value.get(raw, "returned_id")
-    if returned is none {
-        return InsertResult { rows_changed = changed, returned_id = null }
-    }
+    if returned is none then return InsertResult { rows_changed = changed, returned_id = null }
     let int id ← checked_integer(returned, "db:prepared_returning_id")
     return InsertResult { rows_changed = changed, returned_id = id }
 }
@@ -205,8 +192,7 @@ class PreparedWrite {
 
     fn execute_returning_id(list<value> parameters) → InsertResult ⇥ DbFault {
         if self.transaction is none {
-            throw DbFault { kind = "Bind", operation = "db:prepared_returning_id",
-                expected = "active transaction", observed = "connection statement" }
+            throw DbFault { kind = "Bind", operation = "db:prepared_returning_id", expected = "active transaction", observed = "connection statement" }
         }
         let int connection ← self.connection.native_id("db:prepared_returning_id")
         let int owner ← self.owner_id("db:prepared_returning_id")

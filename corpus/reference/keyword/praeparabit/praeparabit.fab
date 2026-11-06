@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # praeparabit — Registers an async before-each test hook.
@@ -51,3 +50,5 @@ describe "async hooks" {
         assert true
     }
 }
+
++++ text stdout

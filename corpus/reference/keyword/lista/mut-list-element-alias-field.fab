@@ -9,11 +9,6 @@ syntax = "mut T item ← box.items[index]; item.field ← value"
 related = ["lista", "mutabilitas", "genus"]
 locale = "en"
 
-+++ text stdout
-7
-1
-42
-
 +++ faber
 # =============================================================================
 # mut-list-element-alias-field — the element is reached through a record field.
@@ -43,3 +38,8 @@ main {
     d.cid ← 42
     print f.comps[0].cid
 }
+
++++ text stdout
+7
+1
+42

@@ -9,9 +9,6 @@ syntax = "fn print(string print) { print print }"
 related = ["nota", "functio"]
 locale = "en"
 
-+++ text stdout
-hello
-
 +++ faber
 # =============================================================================
 # keyword-as-ident — user function named `print`
@@ -50,3 +47,6 @@ fn print(string print) → void {
 main {
     print("hello")
 }
+
++++ text stdout
+hello

@@ -9,13 +9,6 @@ syntax = "[<name>, <name>]"
 related = ["lista", "inf", "textus"]
 locale = "en"
 
-+++ text stdout
-2
-5
-2
-hi
-3
-
 +++ faber
 # =============================================================================
 # lista — a list literal reuses a named local
@@ -51,3 +44,10 @@ main {
     print s
     print ss.length()
 }
+
++++ text stdout
+2
+5
+2
+hi
+3

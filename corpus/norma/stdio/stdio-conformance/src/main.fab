@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-stdio-ok
-
 +++ faber
 # N3 stdio leaf: TTY probes plus a write. Output must match under
 # `faber run` and a `faber build` Rust binary.
@@ -19,3 +16,6 @@ main {
     assert inn ≡ console.stdin_is_tty()
     console.write_line("stdio-ok")
 }
+
++++ text stdout
+stdio-ok

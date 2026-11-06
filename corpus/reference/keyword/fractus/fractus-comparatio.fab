@@ -11,9 +11,6 @@ aliases = ["float"]
 related = ["numerus", "↦"]
 locale = "en"
 
-+++ text stdout
-3.75 -1.0 -3.75 2.5
-
 +++ faber
 # =============================================================================
 # fractus — Primitive floating-point number type
@@ -50,3 +47,6 @@ main {
     let float maior ← value.maximum(2.5)
     print absolutus, signum, minor, maior
 }
+
++++ text stdout
+3.75 -1.0 -3.75 2.5

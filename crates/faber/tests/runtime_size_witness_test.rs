@@ -1,4 +1,4 @@
-//! Runtime size witnesses execute through the reference runner just like the legacy spelling.
+//! Runtime size witnesses execute through the reference runner.
 
 use std::fs;
 use std::process::Command;
@@ -30,5 +30,5 @@ fn let_size_witness_builds_and_prints_on_the_reference_runner() {
     let dir = tempfile::tempdir().expect("scratch directory");
     let (stdout, stderr, ok) = run_size_spelling(dir.path(), "let-size.fab", "let size R ← rows");
     assert!(ok, "let size runner failed:\n{stderr}");
-    assert!(!stdout.trim().is_empty(), "tensor output must be printed");
+    assert_eq!(stdout, "[0.0, 0.0]\n");
 }

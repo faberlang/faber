@@ -8,24 +8,6 @@ syntax = "<lista>.find(<predicate>)"
 related = ["quilibet", "omnia", "filtrata", "primus", "inventa"]
 locale = "en"
 
-+++ text stdout
-12
-false
-true
-none
-true
-false
-none
-true
-false
--1
-visit 3
-visit 12
-true
-visit 3
-visit 12
-12
-
 +++ faber
 # =============================================================================
 # reperta — list predicate search (en `find`).
@@ -86,3 +68,21 @@ main {
     let int ∪ none seen ← xs.find(int x ∴ watch(x))
     print seen
 }
+
++++ text stdout
+12
+false
+true
+none
+true
+false
+none
+true
+false
+-1
+visit 3
+visit 12
+true
+visit 3
+visit 12
+12

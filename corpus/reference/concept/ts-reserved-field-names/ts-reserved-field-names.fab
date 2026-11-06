@@ -9,21 +9,6 @@ syntax = "class Pouch { mut int yield; fn delete(int await) → int { let int le
 related = ["keyword-as-ident", "rust-reserved-names"]
 locale = "en"
 
-+++ text stdout
-1
-2
-3
-16
-22
-38
-3
-15
-34
-0
-1
-2
-Pouch { yield = 1, delete = 2, default = 3, static = 4, enum = 5, implements = 6, interface = 7, package = 8, private = 9, protected = 10, public = 11 }
-
 +++ faber
 # =============================================================================
 # ts-reserved-field-names — property names that look like JavaScript keywords
@@ -123,3 +108,18 @@ main {
     print new
     print b
 }
+
++++ text stdout
+1
+2
+3
+16
+22
+38
+3
+15
+34
+0
+1
+2
+Pouch { yield = 1, delete = 2, default = 3, static = 4, enum = 5, implements = 6, interface = 7, package = 8, private = 9, protected = 10, public = 11 }

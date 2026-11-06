@@ -9,20 +9,6 @@ syntax = "let b8 x ← 0xff | let b16 x ← 0b1010 | let b64 x ← 255"
 related = ["bits", "u8"]
 locale = "en"
 
-+++ text stdout
-0xff
-0xa5
-0xff
-0xffff
-0x000a
-0xffff
-0xffffffff
-0x00000001
-0xffffffff
-0xffffffffffffffff
-0x0000000000000008
-0x00000000000000ff
-
 +++ faber
 # =============================================================================
 # bits — Literals take the cell's type
@@ -69,3 +55,17 @@ main {
     print bin64
     print dec64
 }
+
++++ text stdout
+0xff
+0xa5
+0xff
+0xffff
+0x000a
+0xffff
+0xffffffff
+0x00000001
+0xffffffff
+0xffffffffffffffff
+0x0000000000000008
+0x00000000000000ff

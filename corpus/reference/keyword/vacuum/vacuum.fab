@@ -11,9 +11,6 @@ aliases = ["void", "unit"]
 related = ["functio", "redde"]
 locale = "en"
 
-+++ text stdout
-vacuum smoke
-
 +++ faber
 # =============================================================================
 # vacuum — Primitive no-value return type.
@@ -45,3 +42,6 @@ fn log(string message) → void {
 main {
     log("vacuum smoke")
 }
+
++++ text stdout
+vacuum smoke

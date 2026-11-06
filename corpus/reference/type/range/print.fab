@@ -8,12 +8,6 @@ syntax = "print <range>"
 related = ["range", "‥", "…", "range-of-value"]
 locale = "en"
 
-+++ text stdout
-2‥5
-2…5
-3‥3
-0…9 per 3
-
 +++ faber
 # =============================================================================
 # range — A range prints in its glyph form: `2‥5` for an exclusive end and `2…5` for an inclusive one.
@@ -47,3 +41,9 @@ main {
     let range<int, 3> stepped ← 0 … 9 step 3
     print stepped
 }
+
++++ text stdout
+2‥5
+2…5
+3‥3
+0…9 per 3

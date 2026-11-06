@@ -358,8 +358,15 @@ message = "التعليقات المضمنة غير مقبولة"
 help = "ضع تعليق # على سطره الخاص فوق الكود الذي يوثقه"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "تعليقات # يجب أن تبدأ سطرا؛ انقل هذا التعليق فوق الكود"
-help = "ضع تعليق # على سطره الخاص فوق الكود الذي يوثقه"
+message = "يجوز أن ينهي تعليق # سطرا ينهي تعليمة أو يفتح كتلة"
+help = "ضع التعليق بعد تعليمة مكتملة أو قوس فتح كتلة؛ ولا تضعه داخل تعبير غير مكتمل."
+[diagnostics.CODEGEN001]
+message = "تعذرت إعادة إصدار المصدر"
+help = "أصلح مشكلة إعادة الإصدار قبل التنسيق أو التحويل"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "لا يستطيع faber format وconvert حفظ تعليقات نهاية السطر المقبولة بعد"
+help = "اترك المصدر دون تغيير حتى تتوفر إعادة إصدار تحفظ التعليقات"
 
 [diagnostics.PARSE000]
 message = "خطأ في المحلل المعجمي أثناء التحليل"
@@ -4272,6 +4279,7 @@ help = "أغلق قائمة الإحداثيات بـ `]` بعد أسمائها.
 
 [diagnostics.PARSE001.issues.expected_keyword]
 message = "مطلوب '{keyword}'"
+help = "أضف '{keyword}' هنا"
 
 [diagnostics.PARSE001.issues.reducta_source]
 message = "مطلوب مصدر الاختزال بعد معامل الاختزال"
@@ -4741,3 +4749,23 @@ help = "استخدم عبارة نطاق {ab} أو مصادر قابلة للت�
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "لا يمكن لعبارة النطاق {ab} وصل المصادر باستخدام {et}"
 help = "اكتب كل نطاق في عبارة مستقلة بعد فاصلة"
+
+[diagnostics.ENGINE001]
+message = 'يعمل على مفسّر MIR (بطيء): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'رفض التشغيل على مفسّر MIR (وضع المحرّك الصارم): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'تعمل النواة `{kernel}` على محرّك المسارات المفسّر (بطيء): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'رفض تشغيل النواة `{kernel}` على محرّك المسارات المفسّر (وضع المحرّك الصارم): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'توقّع `{mori}` قبل رسالة {adfirma}'
+
+help = 'اكتب {adfirma} cond {mori} message'
+[diagnostics.PARSE001.issues.membership_keyword_retired]
+message = "`{keyword}` عامل عضوية متقاعد؛ تُكتب العضوية بالرمز `{glyph}`"
+help = "اكتب `{glyph}` (أو `∉` للنفي) بين العنصر والمجموعة أو النطاق"

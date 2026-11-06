@@ -41,8 +41,10 @@ fn block_with(expr: Expr) -> BlockStmt {
             span: Span::default(),
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
+            trailing_comment: None,
         }],
         end_trivia: Vec::new(),
+        opener_comment: None,
         span: Span::default(),
     }
 }

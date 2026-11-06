@@ -10,17 +10,6 @@ aliases = ["shared capture", "capture by reference"]
 related = ["clausura", "∴"]
 locale = "en"
 
-+++ text stdout
-5
-6
-1
-2
-1
-0
-10
-20
-6
-
 +++ faber
 # =============================================================================
 # clausura — shared capture (captured names are the enclosing bindings)
@@ -94,3 +83,14 @@ main {
     let (int) → int add5 ← adder(5)
     print add5(1)
 }
+
++++ text stdout
+5
+6
+1
+2
+1
+0
+10
+20
+6

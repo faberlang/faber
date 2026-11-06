@@ -8,9 +8,6 @@ syntax = "values[3 * node + component] | for from values let value"
 related = ["itera", "lista", "performance-fast-forms"]
 locale = "en"
 
-+++ text stdout
-179999700000
-
 +++ faber
 # Compare the same 600,000 values in a node/component layout and a direct walk.
 # The optional arguments select the measured form and 50-sweep benchmark mode;
@@ -52,7 +49,11 @@ main args args {
     }
     if args.length() ≻ 0 and args[0] ≡ "computed" {
         print sum_computed(values, 200000, repeats)
-    } else {
+    }
+    else {
         print sum_direct(values, repeats)
     }
 }
+
++++ text stdout
+179999700000

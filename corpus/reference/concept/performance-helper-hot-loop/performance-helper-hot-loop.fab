@@ -8,9 +8,6 @@ syntax = "for from values let value { helper(value) }"
 related = ["itera", "functio", "performance-fast-forms"]
 locale = "en"
 
-+++ text stdout
-14999950000
-
 +++ faber
 # Helper calls can be measurable, but compiler inlining is backend-dependent.
 fn adjust(int value) → int {
@@ -40,7 +37,11 @@ main args args {
     }
     if args.length() ≻ 0 and args[0] ≡ "helper" {
         print sum_with_helper(values)
-    } else {
+    }
+    else {
         print sum_inlined(values)
     }
 }
+
++++ text stdout
+14999950000

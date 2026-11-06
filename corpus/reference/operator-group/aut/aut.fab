@@ -9,9 +9,6 @@ syntax = "<expression> aut <expression>"
 related = ["et", "vel", "binarius"]
 locale = "en"
 
-+++ text stdout
-true
-
 +++ faber
 # =============================================================================
 # aut — Short-circuit logical or on bivalent operands.
@@ -48,3 +45,6 @@ main {
     let bool intrat ← invitatus or membrum
     print intrat
 }
+
++++ text stdout
+true

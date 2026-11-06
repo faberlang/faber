@@ -9,14 +9,6 @@ syntax = "list<b8>[lo‥hi] ↦ W via Be|Le"
 related = ["↦", "list<b8>", "int", "float"]
 locale = "en"
 
-+++ text stdout
-3735928559
-4022250974
-1.0
-1.0
-1.0
-1.0
-
 +++ faber
 # =============================================================================
 # ↦ — Endian integer unpack from a list<b8> window.
@@ -65,3 +57,11 @@ main {
     print f64_be
     print f64_le
 }
+
++++ text stdout
+3735928559
+4022250974
+1.0
+1.0
+1.0
+1.0

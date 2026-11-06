@@ -11,9 +11,6 @@ aliases = ["faber.toml", "package manifest"]
 related = ["targets", "cli", "incipit", "proba"]
 locale = "en"
 
-+++ text stdout
-manifest exemplum — configure packages via faber.toml
-
 +++ faber
 # =============================================================================
 # manifest — faber.toml package metadata for build, run, and test.
@@ -77,3 +74,6 @@ manifest exemplum — configure packages via faber.toml
 main {
     print "manifest exemplum — configure packages via faber.toml"
 }
+
++++ text stdout
+manifest exemplum — configure packages via faber.toml

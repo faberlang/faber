@@ -1,7 +1,3 @@
-+++ text stdout
-smoke tip displacement 0.0000014285714285714286
-smoke relative residual after 8 steps 0.0
-
 +++ faber
 # Route smoke for the structural fixture's solver workload, at the scale a
 # route fixture carries: the cantilever reduced to its axial bar chain, four
@@ -105,3 +101,7 @@ main {
     print "smoke tip displacement §"(u[nodes - 1])
     print "smoke relative residual after 8 steps §"(residual_norm(r) / initial)
 }
+
++++ text stdout
+smoke tip displacement 0.0000014285714285714286
+smoke relative residual after 8 steps 0.0

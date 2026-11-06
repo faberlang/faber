@@ -9,14 +9,6 @@ syntax = "trapping<f32> | saturating<f32>"
 related = ["f32", "f64", "inf", "↦", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-inf
-inf
-NaN
-inf
-inf
-inf
-
 +++ faber
 # =============================================================================
 # trapping, saturating — float cells: the width limit lives at the store
@@ -70,3 +62,11 @@ main {
     let trapping<f32> u ← t * t
     print u
 }
+
++++ text stdout
+inf
+inf
+NaN
+inf
+inf
+inf

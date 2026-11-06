@@ -10,12 +10,6 @@ syntax = "const <type> <name> = embed \"<path>\""
 related = ["fixum", "textus", "list<b8>", "praefixum"]
 locale = "en"
 
-+++ text stdout
-salve ex tabula
-15
-6
-42
-
 +++ faber
 # =============================================================================
 # insere — Embeds a package file into a module constant at build time.
@@ -66,3 +60,9 @@ main {
     print SIGNUM.length()
     print embed(21)
 }
+
++++ text stdout
+salve ex tabula
+15
+6
+42

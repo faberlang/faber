@@ -10,11 +10,6 @@ syntax = "<expression> ∨ <expression> | <expression> non est <expression>"
 related = ["∧", "⊻", "¬", "et", "aut", "vel", "non est", "est"]
 locale = "en"
 
-+++ text stdout
-14
-true
-false
-
 +++ faber
 # =============================================================================
 # ∨ — Bitwise or and est-negation operators.
@@ -57,3 +52,8 @@ main {
     # falsum
     print caretValorem
 }
+
++++ text stdout
+14
+true
+false

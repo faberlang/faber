@@ -8,9 +8,6 @@ summary = "Points to the coreutils application exempla workspace."
 related = ["cli", "argumenta", "operandus", "exitus"]
 locale = "en"
 
-+++ text stdout
-coreutils application exempla
-
 +++ faber
 # =============================================================================
 # applications — Points to the coreutils application exempla workspace.
@@ -35,3 +32,6 @@ coreutils application exempla
 main {
     print "coreutils application exempla"
 }
+
++++ text stdout
+coreutils application exempla

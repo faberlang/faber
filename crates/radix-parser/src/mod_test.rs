@@ -5000,7 +5000,7 @@ fn parses_variandum_await_binding() {
 }
 
 #[test]
-fn parses_await_directed_fixum_binding() {
+fn parses_await_directed_let_binding() {
     let result = parse_ok("functio f() fiet → vacuum { sit numerus x ↢ fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {

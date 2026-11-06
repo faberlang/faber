@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 main {
     print 0 - 9223372036854775807 - 1

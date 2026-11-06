@@ -9,9 +9,6 @@ syntax = "if i ≺ xs.length() { while … { xs.remove_last() }  xs[i] }"
 related = ["lista", "dum", "range-index-oob", "alias-length-index-trap"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 # =============================================================================
 # while-empties-list-index-trap — a guard is not a proof past a loop.
@@ -48,3 +45,6 @@ main {
     print at_after_drain(mut xs, 0)
     print "unreached"
 }
+
++++ text stdout
+before

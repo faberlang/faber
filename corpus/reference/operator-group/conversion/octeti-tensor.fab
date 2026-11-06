@@ -9,15 +9,6 @@ syntax = "list<b8> ↦ tensor<E, [shape]> via Be|Le"
 related = ["↦", "list<b8>", "tensor", "float"]
 locale = "en"
 
-+++ text stdout
-1.0
-2.0
-1.0
-2.0
-1.0
-4.0
-caught
-
 +++ faber
 # =============================================================================
 # ↦ — Bulk typed reinterpretation of list<b8> as a tensor via Be|Le.
@@ -77,3 +68,12 @@ main {
         print "caught"
     }
 }
+
++++ text stdout
+1.0
+2.0
+1.0
+2.0
+1.0
+4.0
+caught

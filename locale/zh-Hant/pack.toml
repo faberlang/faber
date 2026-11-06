@@ -358,8 +358,15 @@ message = "不接受行內註解"
 help = "將 # 註解放在其說明的程式碼上一行"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
-message = "# 註解必須獨占一行；請將註解移到程式碼上方"
-help = "將 # 註解放在其說明的程式碼上一行"
+message = "# 註解可以放在結束陳述式或開啟區塊的行尾"
+help = "請將註解放在完整陳述式或左大括號之後；不要放在尚未完成的運算式中。"
+[diagnostics.CODEGEN001]
+message = "無法重新產生原始碼"
+help = "請先修復重新產生問題，再進行格式化或轉換"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "faber format 和 convert 尚不能保留已接受的行尾註解"
+help = "在支援保留註解的重新產生之前，請保持原始碼不變"
 
 [diagnostics.PARSE000]
 message = "剖析時發生詞法分析器錯誤"
@@ -4594,3 +4601,55 @@ help = "使用範圍子句 {ab}，或在 {ex} 中僅使用可迭代來源"
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "範圍子句 {ab} 不能用 {et} 連接來源"
 help = "將每個範圍寫成逗號後的獨立子句"
+
+[diagnostics.ENGINE001]
+message = '正在 MIR 直譯器上執行（緩慢）：{detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = '拒絕在 MIR 直譯器上執行（嚴格引擎模式）：{detail}'
+
+[diagnostics.ENGINE002]
+message = '核心 `{kernel}` 正在直譯式 lane 引擎上執行（緩慢）：{detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = '拒絕在直譯式 lane 引擎上執行核心 `{kernel}`（嚴格引擎模式）：{detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = '{adfirma} 訊息前需要 `{mori}`'
+
+help = '寫成 {adfirma} cond {mori} message'
+
+[diagnostics.LOCALE003]
+message = 'frontmatter 中的 reader locale `{locale_id}` 未知或無效'
+
+help = '檢查 locale id 是否為標準程式庫 reader 路徑下有效的 reader locale 目錄名稱'
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = 'frontmatter 中的 locale `{locale_id}` 不是有效的 locale 識別碼；locale ids 必須是簡單目錄名稱'
+
+help = '在已設定的 reader-pack root 下使用單一目錄名稱，而非路徑。'
+
+[diagnostics.LOCALE003.issues.no_root]
+message = 'frontmatter 宣告 locale `{locale_id}`，但未設定 language-pack root'
+
+help = '設定 reader-pack root，然後選擇其下的 locale 目錄。'
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = 'frontmatter locale `{locale_id}` 解析到 language-pack root 之外'
+
+help = '檢查 locale 目錄及其符號連結；其 pack 必須解析於已設定的 reader-pack root 內。'
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = 'frontmatter 中的 reader locale `{locale_id}` 未知：{detail}'
+
+help = '檢查 locale 目錄是否包含可讀取且有效的 `pack.toml`。'
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = 'frontmatter 的 `locale` 鍵必須是字串'
+
+help = '將 `locale` 寫成加引號的字串，例如 `locale = "en"`。'
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = '此 source 的 reader locale 尚未解析'
+
+help = '檢查 locale id 是否為標準程式庫 reader 路徑下有效的 reader locale 目錄名稱'

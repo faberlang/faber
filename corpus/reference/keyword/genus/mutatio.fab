@@ -9,24 +9,6 @@ syntax = "<Genus> { <field> = <expr>, … } from <source>"
 related = ["genus", "ex"]
 locale = "en"
 
-+++ text stdout
-1
-2
-origo
-1
-9
-origo
-5
-9
-finis
-2
-1
-2
-origo
-7
-2
-origo
-
 +++ faber
 # =============================================================================
 # genus — Copy with changes
@@ -97,3 +79,21 @@ main {
     print t.gradus.length()
     print t.nomen
 }
+
++++ text stdout
+1
+2
+origo
+1
+9
+origo
+5
+9
+finis
+2
+1
+2
+origo
+7
+2
+origo

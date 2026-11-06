@@ -9,14 +9,6 @@ syntax = "Type name ← empty"
 related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-[2, 3]
-0.0
-[2]
-0.0
-[[0.0, 0.0], [0.0, 0.0]]
-0
-
 +++ faber
 # =============================================================================
 # tensor — empty at a dense tensor, vector, or matrix type is the typed zero of that type.
@@ -56,3 +48,11 @@ main {
     let tensor<f32, []> single ← empty
     print single.shape().length()
 }
+
++++ text stdout
+[2, 3]
+0.0
+[2]
+0.0
+[[0.0, 0.0], [0.0, 0.0]]
+0

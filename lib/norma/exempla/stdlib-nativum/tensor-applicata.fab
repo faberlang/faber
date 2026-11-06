@@ -7,6 +7,7 @@ summary = "norma:tensor apply map and sum reduction."
 syntax = "norma:tensor — apply | sum"
 related = ["tensor", "stdlib-nativum", "lista"]
 locale = "en"
+
 +++ faber
 # stdlib-nativum/tensor-applicata — loop-based map and intrinsic-backed sum
 #

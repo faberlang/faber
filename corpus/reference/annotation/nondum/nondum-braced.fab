@@ -9,9 +9,6 @@ syntax = "@ nondum { target = rs, ratio = \"…\" }"
 related = ["nondum", "annotation-sugar"]
 locale = "en"
 
-+++ text stdout
-nondum-braced
-
 +++ faber
 # =============================================================================
 # nondum — Braced canonical @ nondum availability record.
@@ -37,3 +34,6 @@ interface tempus {
 main {
     print "nondum-braced"
 }
+
++++ text stdout
+nondum-braced

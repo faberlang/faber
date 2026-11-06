@@ -9,10 +9,6 @@ syntax = "tensor.formata<figura>()"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
-+++ text stdout
-[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-
 +++ faber
 # =============================================================================
 # tensor — Tensor view reshape with static element-count checking.
@@ -58,3 +54,7 @@ main {
     let tf32[6] flat ← data.formata<tensor<f32, [6]>>()
     print flat.flatten()
 }
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]

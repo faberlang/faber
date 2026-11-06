@@ -9,10 +9,6 @@ syntax = "<text literal> ∈ <tabula> | <text literal> ∉ <tabula>"
 related = ["∈"]
 locale = "en"
 
-+++ text stdout
-literal key in
-literal key out
-
 +++ faber
 # =============================================================================
 # ∈ — Map-key membership with a literal key
@@ -39,3 +35,7 @@ main {
         print "literal key out"
     }
 }
+
++++ text stdout
+literal key in
+literal key out

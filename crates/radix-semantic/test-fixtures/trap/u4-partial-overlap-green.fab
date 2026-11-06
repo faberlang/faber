@@ -1,17 +1,19 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 # u4 — partial overlap: the success type is also a member of the error
 # channel. Legal; each slot keeps its own shape and the variants keep them
 # apart.
 
-fn partial() → int ⇥ int ∪ string {
+fn partial() → int ⇥ string ∪ int {
     return 1
 }
 
 main {
-    let _ r ← trap { partial() }
+    let _ r ← trap {
+        partial()
+    }
     match r {
         case returned let value {
             print value

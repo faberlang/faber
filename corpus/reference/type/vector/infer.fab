@@ -12,7 +12,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # vector — Vector width inference placeholder for generic vector return syntax.
@@ -37,3 +36,5 @@ fn make<elem, size N>() → vector<elem, _> {
 fn inferSmoke() → int {
     return 0
 }
+
++++ text stdout

@@ -10,7 +10,6 @@ syntax = "incipit argumenta <name> <block> | functio <name>() argumenta <name> <
 related = ["incipit", "cli", "imperium", "optio", "operandus"]
 locale = "en"
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # argumenta — Binds command-line arguments for an entry point.
@@ -44,3 +43,5 @@ locale = "en"
 @ description "argumenta exemplum"
 main args args {
 }
+
++++ text stdout

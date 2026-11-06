@@ -12,9 +12,6 @@ locale = "en"
 [case]
 args = ["a", "b"]
 
-+++ text stdout
-["a", "b"]
-
 +++ faber
 # =============================================================================
 # Raw entry arguments — the list holds the arguments, not the program name
@@ -36,3 +33,6 @@ args = ["a", "b"]
 main args args {
     print args
 }
+
++++ text stdout
+["a", "b"]

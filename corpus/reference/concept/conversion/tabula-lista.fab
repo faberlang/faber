@@ -9,12 +9,6 @@ syntax = "<tabula> ↦ <lista-type>"
 related = ["↦", "lista", "tabula"]
 locale = "en"
 
-+++ text stdout
-[5, 9]
-["x", "y"]
-["a", "b"]
-[1, 2]
-
 +++ faber
 # =============================================================================
 # ↦ — tabula ↦ lista projects keys or values by the target element type.
@@ -62,3 +56,9 @@ main {
     countValues.sort()
     print countValues
 }
+
++++ text stdout
+[5, 9]
+["x", "y"]
+["a", "b"]
+[1, 2]

@@ -9,8 +9,6 @@ syntax = "ad 'runtime:echo' (payload) ↦ numerus ⊥ fallback"
 related = ["ad", "conversio", "sermo"]
 locale = "en"
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # ad — ad sermo materialization can recover from a failed typed extraction with
@@ -39,3 +37,5 @@ main {
     let int n ← call 'runtime:echo' ("non-numeric") ↦ int ⊥ 0
     assert n ≡ 0
 }
+
++++ text stdout

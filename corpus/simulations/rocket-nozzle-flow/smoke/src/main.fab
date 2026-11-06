@@ -2,22 +2,6 @@
 [case]
 category = "simulation"
 
-+++ text stdout
-nozzle-smoke,case,p89,level,coarse,cells,64,steps,4
-nozzle-smoke,run,termination,segment_limit,classification,not_converged,complete,false,accepted_steps,4,retries,0
-nozzle-smoke,time,reached-over-t0-x1e5,14052,final-dt-over-t0-x1e3,34
-nozzle-smoke,residual,initial-x1e3,624,final-x1e3,572,ratio-x1e3,916,status,finite
-nozzle-smoke,terminal,residual-x1e3,572,exit-mass-flow-x1e8,17909,thrust-x1e3,33
-nozzle-smoke,stock,start-mass-x1e7,1005,end-mass-x1e7,1006,end-momentum-x1e10,251738,start-energy-x1e2,380,end-energy-x1e2,381
-nozzle-smoke,profile,start,cell,0,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,0,ux-x1,6,pressure-x1,6598,temperature-x1,54
-nozzle-smoke,profile,start,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,start,cell,32,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,32,ux-x1,-1,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,start,cell,63,ux-x1,0,pressure-x1,6197,temperature-x1,52
-nozzle-smoke,profile,end,cell,63,ux-x1,0,pressure-x1,6170,temperature-x1,52
-
 +++ faber
 # Route smoke for the rocket-nozzle-flow simulation member, in the a2-flood
 # pattern: a seconds-scale tiny slice through the package's own modules, not
@@ -268,3 +252,19 @@ fn emit_profile_row(
     )
     return
 }
+
++++ text stdout
+nozzle-smoke,case,p89,level,coarse,cells,64,steps,4
+nozzle-smoke,run,termination,segment_limit,classification,not_converged,complete,false,accepted_steps,4,retries,0
+nozzle-smoke,time,reached-over-t0-x1e5,14052,final-dt-over-t0-x1e3,34
+nozzle-smoke,residual,initial-x1e3,624,final-x1e3,572,ratio-x1e3,916,status,finite
+nozzle-smoke,terminal,residual-x1e3,572,exit-mass-flow-x1e8,17909,thrust-x1e3,33
+nozzle-smoke,stock,start-mass-x1e7,1005,end-mass-x1e7,1006,end-momentum-x1e10,251738,start-energy-x1e2,380,end-energy-x1e2,381
+nozzle-smoke,profile,start,cell,0,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,0,ux-x1,6,pressure-x1,6598,temperature-x1,54
+nozzle-smoke,profile,start,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,16,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,start,cell,32,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,32,ux-x1,-1,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,start,cell,63,ux-x1,0,pressure-x1,6197,temperature-x1,52
+nozzle-smoke,profile,end,cell,63,ux-x1,0,pressure-x1,6170,temperature-x1,52

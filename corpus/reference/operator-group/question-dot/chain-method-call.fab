@@ -8,12 +8,6 @@ syntax = "<expression>?.<method>(<args>)"
 related = ["?.", "?(", "?["]
 locale = "en"
 
-+++ text stdout
-greeting Brutus
-hello Brutus, I am Aelia
-none
-nobody
-
 +++ faber
 # =============================================================================
 # ?. — A `?.method()` call runs only when the receiver is present, and gives `none` when it is absent.
@@ -50,3 +44,9 @@ main {
     print gone?.greet("Brutus")
     print gone?.greet("Brutus") coalesce "nobody"
 }
+
++++ text stdout
+greeting Brutus
+hello Brutus, I am Aelia
+none
+nobody

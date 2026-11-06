@@ -9,13 +9,6 @@ syntax = "tuple<A, B> ∪ none <name> ← tuple<A, B> [<elements>]"
 related = ["iuncta", "optionalis"]
 locale = "en"
 
-+++ text stdout
-7
-3
-9
-5
--1
-
 +++ faber
 # =============================================================================
 # iuncta — a typed tuple in an optional slot
@@ -65,3 +58,10 @@ main {
     let tuple<int, int> ∪ none absent ← null
     print first(absent)
 }
+
++++ text stdout
+7
+3
+9
+5
+-1

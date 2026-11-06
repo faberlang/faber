@@ -9,13 +9,6 @@ syntax = "fac <block> dum <condition>"
 related = ["fac", "dum"]
 locale = "en"
 
-+++ text stdout
-Iteration 1
-Iteration 2
-Iteration 3
-Attempt 1
-Attempt 2
-
 +++ faber
 # =============================================================================
 # fac — Postfix dum loop attached to a fac block
@@ -53,3 +46,10 @@ main {
         print "Attempt §"(attempts)
     } while attempts ≺ 2
 }
+
++++ text stdout
+Iteration 1
+Iteration 2
+Iteration 3
+Attempt 1
+Attempt 2

@@ -9,12 +9,6 @@ syntax = "<Genus> { <field> = <expr>, … }"
 related = ["genus", "valor"]
 locale = "en"
 
-+++ text stdout
-10
-20
-Marcus
-0
-
 +++ faber
 # =============================================================================
 # genus — Genus literal instantiation with field overrides
@@ -61,3 +55,9 @@ main {
     print persona.nomen
     print persona.aetas
 }
+
++++ text stdout
+10
+20
+Marcus
+0

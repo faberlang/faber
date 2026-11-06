@@ -9,12 +9,6 @@ syntax = "whole ≅ half | whole ≤ half | whole ≥ half | whole ≇ half"
 related = ["instans", "conversio"]
 locale = "en"
 
-+++ text stdout
-true
-true
-true
-false
-
 +++ faber
 # =============================================================================
 # instans — Approximate equality and ordering across precisions
@@ -52,3 +46,9 @@ main {
     print atLeast
     print distinct
 }
+
++++ text stdout
+true
+true
+true
+false
