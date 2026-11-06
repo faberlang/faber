@@ -24,5 +24,8 @@ radix-mir = { path = "../radix-mir" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true
