@@ -5156,6 +5156,7 @@ pub(crate) fn validate_referential_integrity(
                 FileExportSnapshot::Struct {
                     def_id,
                     ty,
+                    type_params,
                     fields,
                     methods,
                     implements,
@@ -5163,6 +5164,9 @@ pub(crate) fn validate_referential_integrity(
                 } => {
                     checks.check_def(*def_id)?;
                     checks.check_type(*ty)?;
+                    for param in type_params {
+                        checks.check_symbol(*param)?;
+                    }
                     for field in fields {
                         checks.check_symbol(field.name)?;
                         checks.check_type(field.ty)?;

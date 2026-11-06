@@ -188,6 +188,11 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             .resolver
             .generated_companion_spellings(&analysis.interner),
     );
+    by_def.extend(
+        analysis
+            .radix_lanes
+            .generated_companion_spellings(&analysis.interner),
+    );
     by_def.extend(imported_contract_spellings(
         &analysis.hir,
         &analysis.resolver,
