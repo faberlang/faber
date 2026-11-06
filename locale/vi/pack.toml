@@ -382,8 +382,8 @@ message = "comment khối kiểu C chưa được kết thúc; Faber dùng # cho
 help = "đặt # trước comment thay cho // hoặc /* */"
 
 [diagnostics.LEX007]
-message = "không chấp nhận comment nội dòng"
-help = "đặt comment # trên dòng riêng phía trên đoạn mã mà nó mô tả"
+message = "comment # chỉ được ở cuối dòng kết thúc một câu lệnh hoàn chỉnh hoặc mở khối"
+help = "Đặt # sau câu lệnh hoàn chỉnh hoặc dấu ngoặc mở khối; không đặt trong biểu thức chưa hoàn chỉnh."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "comment # có thể ở cuối dòng kết thúc một câu lệnh hoặc mở một khối"

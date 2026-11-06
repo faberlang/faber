@@ -354,8 +354,8 @@ message = "未闭合 C 风格 block 注释；Faber 行注释使用 #"
 help = "注释请加 # 前缀，而不是 // 或 /* */"
 
 [diagnostics.LEX007]
-message = "不接受 inline 注释"
-help = "把 # 注释放在它所说明的代码上一行"
+message = "# 注释只能位于结束完整语句或开启代码块的行尾"
+help = "将 # 放在完整语句或左花括号之后；不要放在未完成的表达式中。"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# 注释可以放在结束语句或开启代码块的行尾"

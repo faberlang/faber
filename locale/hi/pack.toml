@@ -354,8 +354,8 @@ message = "समाप्त न हुई C-style block comment; Faber line co
 help = "comments के आगे // या /* */ के बजाय # लगाएं"
 
 [diagnostics.LEX007]
-message = "inline comments स्वीकार नहीं हैं"
-help = "# comment को जिस code का वर्णन करता है उसके ऊपर अलग पंक्ति पर रखें"
+message = "# comment केवल उसी पंक्ति के अंत में हो सकता है जो पूरी statement समाप्त करे या block खोले"
+help = "# को पूरी statement या opening brace के बाद रखें; अधूरी expression के भीतर कभी न रखें।"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# comment उस पंक्ति के अंत में हो सकता है जो statement समाप्त करती है या block खोलती है"

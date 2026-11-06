@@ -484,6 +484,39 @@ fn format_cli_comment_fixture_reparses() {
         .expect("reparse");
 }
 
+#[test]
+fn format_cli_refuses_inline_comments_instead_of_dropping_them() {
+    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
+    let path = dir.path().join("inline-comment.fab");
+    let source =
+        "+++\nlocale = \"en\"\n\n+++\nfn retained() → int {\n    return 1 # keep this comment\n}\n";
+    fs::write(&path, source).expect("write inline-comment fixture");
+
+    let output = run_faber_capture(
+        &["format", "--stdout", path.to_str().expect("utf8 path")],
+        None,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "format must refuse: {stderr}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(
+        stderr.contains("CODEGEN001"),
+        "named refusal code: {stderr}"
+    );
+    assert!(
+        stderr.contains("inline_comment_not_preserved"),
+        "format must name the comment-preservation refusal: {stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "refusal must not emit source text"
+    );
+    assert_eq!(
+        fs::read_to_string(path).expect("read unchanged source"),
+        source
+    );
+}
+
 /// `--stdin` reads exactly one source document from stdin and prints the
 /// formatted result to stdout — byte-identical to `--stdout` on the same
 /// source (the same canonical pipeline, different input mode).
