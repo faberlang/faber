@@ -627,7 +627,9 @@ impl Validator<'_, '_> {
                             self.error(span, "filum group key operand count overflows usize");
                             return;
                         };
-                        if rank == 0
+                        let flat_nested =
+                            op.form == MirFilumForm::Nested && rank == 0 && op.group.is_none();
+                        if (!flat_nested && rank == 0)
                             || ![
                                 1 + rank + term_operands + group_operands,
                                 2 + rank + term_operands + group_operands,
