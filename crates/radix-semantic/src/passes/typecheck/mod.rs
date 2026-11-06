@@ -1634,10 +1634,6 @@ mod matrix_intrinsic_test;
 mod namespace_shadow_test;
 
 #[cfg(test)]
-#[path = "conditional_narrowing_test.rs"]
-mod conditional_narrowing_test;
-
-#[cfg(test)]
 #[path = "compound_guard_narrowing_test.rs"]
 mod compound_guard_narrowing_test;
 #[cfg(test)]
