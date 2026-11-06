@@ -493,7 +493,7 @@ fn dispatch(command: Command) {
             }
             if emit::is_faber_emit(args.target) {
                 emit::cmd_emit_faber(emit_command, args.format, args.linter);
-            } else if package::use_package_compiler_from_args(
+            } else if package::use_package_compiler_for_emit_from_args(
                 emit_command.target,
                 &emit_command.input,
                 args.package,
