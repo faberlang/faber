@@ -54,6 +54,13 @@ const ISSUE_APPROX_REQUIRES_NUMERIC_OPERANDS: &str = "approx_requires_numeric_op
 /// Decimal elements have no `÷` yet.
 const ISSUE_LISTA_DECIMAL_ELEMENT: &str = "lista_decimal_element_unsupported";
 
+/// Result of pairing list capacities: diagnosed mismatch, unbounded left, or retained bound.
+enum ListaPairCapacity {
+    Mismatch,
+    Unbounded,
+    Bounded(radix_types::IndexId),
+}
+
 #[derive(Clone, Copy)]
 /// An ordinary or bounded list operand; a ranged list is not classified here.
 /// Both IDs refer to the checker's arenas, and capacity is not the live element count.
@@ -209,8 +216,10 @@ impl TypeChecker<'_> {
                     }
                     _ => {}
                 }
-                let Some(capacity) = self.lista_pair_capacity(left, right, span, op) else {
-                    return Some(self.error_type);
+                let capacity = match self.lista_pair_capacity(left, right, span, op) {
+                    ListaPairCapacity::Mismatch => return Some(self.error_type),
+                    ListaPairCapacity::Unbounded => None,
+                    ListaPairCapacity::Bounded(capacity) => Some(capacity),
                 };
                 let Some(element) =
                     self.lista_pair_element(op, lhs, rhs, left.element, right.element, span)
@@ -316,8 +325,10 @@ impl TypeChecker<'_> {
         }
         let (l_elem, r_elem, capacity) = match (left, right) {
             (Some(left), Some(right)) => {
-                let Some(capacity) = self.lista_pair_capacity(left, right, span, op) else {
-                    return Some(self.error_type);
+                let capacity = match self.lista_pair_capacity(left, right, span, op) {
+                    ListaPairCapacity::Mismatch => return Some(self.error_type),
+                    ListaPairCapacity::Unbounded => None,
+                    ListaPairCapacity::Bounded(capacity) => Some(capacity),
                 };
                 (left.element, right.element, capacity)
             }
@@ -360,8 +371,10 @@ impl TypeChecker<'_> {
             self.lista_arithmetic_shape(lhs_ty)?,
             self.lista_arithmetic_shape(rhs_ty)?,
         );
-        let Some(capacity) = self.lista_pair_capacity(left, right, span, op) else {
-            return Some(self.error_type);
+        let capacity = match self.lista_pair_capacity(left, right, span, op) {
+            ListaPairCapacity::Mismatch => return Some(self.error_type),
+            ListaPairCapacity::Unbounded => None,
+            ListaPairCapacity::Bounded(capacity) => Some(capacity),
         };
         if !self.is_numeric_lista_element(left.element)
             || !self.is_numeric_lista_element(right.element)
@@ -425,8 +438,10 @@ impl TypeChecker<'_> {
         let span = lhs.span;
         let (capacity, scalar_ty) = match (left, right) {
             (Some(left), Some(right)) => {
-                let Some(capacity) = self.lista_pair_capacity(left, right, span, op) else {
-                    return Some(self.error_type);
+                let capacity = match self.lista_pair_capacity(left, right, span, op) {
+                    ListaPairCapacity::Mismatch => return Some(self.error_type),
+                    ListaPairCapacity::Unbounded => None,
+                    ListaPairCapacity::Bounded(capacity) => Some(capacity),
                 };
                 (capacity, None)
             }
@@ -568,9 +583,6 @@ impl TypeChecker<'_> {
     }
 
     /// Validate known literal capacity agreement and return the left capacity.
-    ///
-    /// Outer `None` means unequal resolved literal bounds, already diagnosed. `Some(None)`
-    /// means an unbounded left operand; `Some(Some(bound))` keeps its original bound ID.
     /// A bounded right operand never supplies a missing left bound. Non-literal bounds
     /// are neither unified nor compared for conflict, and live lengths are not inspected.
     fn lista_pair_capacity(
@@ -579,7 +591,7 @@ impl TypeChecker<'_> {
         right: ListaArithmeticShape,
         span: radix_lexer::Span,
         op: HirBinOp,
-    ) -> Option<Option<radix_types::IndexId>> {
+    ) -> ListaPairCapacity {
         // Capacity is a type-level bound, not a length. Only two resolved literals can
         // trigger this diagnostic; symbolic agreement and runtime lengths are not proved.
         if let (Some(left_capacity), Some(right_capacity)) = (left.capacity, right.capacity) {
@@ -599,10 +611,13 @@ impl TypeChecker<'_> {
                         ("rhs", right_n.to_string()),
                     ],
                 );
-                return None;
+                return ListaPairCapacity::Mismatch;
             }
         }
-        Some(left.capacity)
+        match left.capacity {
+            Some(capacity) => ListaPairCapacity::Bounded(capacity),
+            None => ListaPairCapacity::Unbounded,
+        }
     }
 
     /// Select a typed-list pair element after numeric-shape agreement.
