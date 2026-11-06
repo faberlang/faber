@@ -1771,10 +1771,7 @@ locale = "en"
     fs::create_dir_all(&cache).expect("create isolated cache");
     let run_isolated = |cwd: Option<&Path>, args: &[&str]| {
         let mut command = Command::new(faber_binary());
-        command
-            .args(args)
-            .env("XDG_CACHE_HOME", &cache)
-            .env("VIVI_TEST_DISABLE_IN_TREE_LIBRARY_HOME", "1");
+        command.args(args).env("XDG_CACHE_HOME", &cache);
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
@@ -1852,6 +1849,9 @@ locale = "en"
     let module = runtime.join("lib/norma/src/text.fab");
     let module_source = fs::read_to_string(&module).expect("read embedded text module");
     fs::remove_file(&module).expect("remove embedded text module");
+    let in_tree_module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/text.fab");
+    let in_tree_source = fs::read_to_string(&in_tree_module).expect("read in-tree text module");
+    fs::remove_file(&in_tree_module).expect("temporarily hide in-tree text module");
     let single_before = fs::read(&single).expect("snapshot single source");
     let package_entry = source_dir.join("main.fab");
     let package_before = fs::read(&package_entry).expect("snapshot package source");
@@ -1907,10 +1907,13 @@ locale = "en"
     ] {
         let failed = run_isolated(cwd, &args);
         let stderr = String::from_utf8_lossy(&failed.stderr);
-        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes rendered diagnostics only;
-        // pin the stable code:issue for this missing-library regression.
+        let diagnostic_id = stderr.lines().find_map(|line| {
+            let identity = line.strip_prefix("error[")?.split(']').next()?;
+            let (code, issue) = identity.split_once(':')?;
+            Some((code, issue))
+        });
         assert!(
-            !failed.status.success() && stderr.contains("PKG001:unknown_library_module"),
+            !failed.status.success() && diagnostic_id == Some(("PKG001", "unknown_library_module")),
             "{} should reject missing norma:text with PKG001:unknown_library_module, got: {stderr}",
             args.join(" ")
         );
@@ -1922,6 +1925,7 @@ locale = "en"
         );
     }
     fs::write(&module, module_source).expect("restore embedded text module");
+    fs::write(&in_tree_module, in_tree_source).expect("restore in-tree text module");
 
     for args in [
         vec!["format"],
