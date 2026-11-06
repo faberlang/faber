@@ -1408,7 +1408,10 @@ main {{
     assert!(strict.stdout.is_empty(), "the program never ran");
     assert!(!written.exists(), "nothing ran before the refusal");
     assert!(
-        strict.stderr.contains("error[ENGINE001:refused]"),
+        strict
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("error[ENGINE001:refused]")),
         "{}",
         strict.stderr
     );
