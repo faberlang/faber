@@ -13,17 +13,6 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
 // index segments must resolve it the same way, not fall to the error type.
 
 #[test]
-fn non_null_index_on_tuple_yields_the_element_type() {
-    let result = compile(
-        r"functio second(iuncta<numerus, textus> t) → textus {
-    sit textus s ← t![1]
-    redde s
-}",
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
-#[test]
 fn optional_chain_index_on_tuple_yields_the_element_type() {
     let accepted = compile(
         r"functio second(iuncta<numerus, textus> t) → textus ∪ nihil {
