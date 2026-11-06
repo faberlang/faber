@@ -9,9 +9,6 @@ syntax = "import from <source> * as <alias>"
 related = ["importa", "publica", "ut"]
 locale = "en"
 
-+++ text stdout
-hi w!
-
 +++ faber
 # =============================================================================
 # importa — a wildcard import binds every exported member under one alias
@@ -46,3 +43,6 @@ import from "./lib" * as L
 main {
     print L.greet("w")
 }
+
++++ text stdout
+hi w!

@@ -9,12 +9,6 @@ syntax = "fn <name>(<params>) async → <type> ⇥ <error-type> <block>  |  awai
 related = ["functio", "⇥", "fiet", "figendum", "fac", "cape", "iace"]
 locale = "en"
 
-+++ text stdout
-4
-compute caught: too big
-5
-relay caught: too big
-
 +++ faber
 # =============================================================================
 # failable async function — a ⇥ failure leaves at await
@@ -72,3 +66,9 @@ async_main {
         print "relay caught: §"(e)
     }
 }
+
++++ text stdout
+4
+compute caught: too big
+5
+relay caught: too big

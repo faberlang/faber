@@ -14,7 +14,6 @@
 # cursor that drains indefinitely. This matches the HTTP server pattern —
 # the host is the event edge; Faber owns the iteration.
 
-
 # Why: Pad a single-digit field to two decimal characters for RFC3339 wire.
 @ private
 fn pad2(int n) → string {

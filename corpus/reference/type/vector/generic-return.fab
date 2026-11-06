@@ -9,11 +9,6 @@ syntax = "fn <name><size N>(vector<elem, size N> v) → vector<elem, size N>"
 related = ["vector", "generic", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-[3.0, 4.0, 0.0]
-[6.0, 8.0, 0.0]
-[6.0, 8.0, 0.0]
-
 +++ faber
 # =============================================================================
 # vector — a width-generic vector returned from a generic function
@@ -51,3 +46,8 @@ main {
     print w
     print dbl(idv(v))
 }
+
++++ text stdout
+[3.0, 4.0, 0.0]
+[6.0, 8.0, 0.0]
+[6.0, 8.0, 0.0]

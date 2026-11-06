@@ -10,11 +10,6 @@ aliases = ["shared"]
 related = ["discretio", "discerne", "finge"]
 locale = "en"
 
-+++ text stdout
-incompatible
-mismatch
-incompatible
-
 +++ faber
 # =============================================================================
 # commune — Declares shared fields once on a tagged union.
@@ -71,3 +66,8 @@ main {
     print describe(b)
     print render(a)
 }
+
++++ text stdout
+incompatible
+mismatch
+incompatible

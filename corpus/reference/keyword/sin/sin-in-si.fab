@@ -10,9 +10,6 @@ aliases = ["else if"]
 related = ["si", "secus"]
 locale = "en"
 
-+++ text stdout
-Afternoon
-
 +++ faber
 # =============================================================================
 # sin — Adds an else-if branch after a previous si branch.
@@ -62,3 +59,6 @@ main {
         print "Night"
     }
 }
+
++++ text stdout
+Afternoon

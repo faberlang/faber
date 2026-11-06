@@ -10,9 +10,6 @@ aliases = ["import"]
 related = ["ex", "privata", "annotation-sugar"]
 locale = "en"
 
-+++ text stdout
-laminim-atropmi
-
 +++ faber
 # =============================================================================
 # importa — Minimal import sugar with private binding inferred from the path
@@ -37,3 +34,6 @@ laminim-atropmi
 import from "norma:text" text
 
 print text.reverse("importa-minimal")
+
++++ text stdout
+laminim-atropmi

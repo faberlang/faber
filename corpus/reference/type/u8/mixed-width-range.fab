@@ -8,17 +8,6 @@ syntax = "<u8> + <i16>"
 related = ["u8", "i16", "numerus-widening", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-300
-20000
--150
--100
-150
-150
-150
--50
-19700
-
 +++ faber
 # =============================================================================
 # u8 — Mixed integer widths compute exactly, and the width is checked once, at the store.
@@ -61,3 +50,14 @@ main {
     let i16 mix ← a * b + c
     print mix
 }
+
++++ text stdout
+300
+20000
+-150
+-100
+150
+150
+150
+-50
+19700

@@ -8,9 +8,6 @@ syntax = "<expression> · <expression>"
 related = ["matrix", "vector", "tensor"]
 locale = "en"
 
-+++ text stdout
-[[2.0, 4.0, 6.0, 8.0], [4.0, 8.0, 12.0, 16.0], [6.0, 12.0, 18.0, 24.0]]
-
 +++ faber
 # =============================================================================
 # · — glyph matmul (matrix · matrix rank-2 inner product).
@@ -49,3 +46,6 @@ main {
     let matrix<f32, [3, 4]> product ← left · right
     print product
 }
+
++++ text stdout
+[[2.0, 4.0, 6.0, 8.0], [4.0, 8.0, 12.0, 16.0], [6.0, 12.0, 18.0, 24.0]]

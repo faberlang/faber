@@ -8,11 +8,6 @@ syntax = "lista<T> ↦ lista<T, magnitudo N> ⊥ [7, 8]"
 related = ["↦", "⊥", "lista", "bounded"]
 locale = "en"
 
-+++ text stdout
-[7, 8]
-2
-[4, 5]
-
 +++ faber
 # =============================================================================
 # bounded lista overflow — the length check runs at the conversion
@@ -36,3 +31,8 @@ main {
     let list<int, size 2> fits ← small ↦ list<int, size 2> ⊥ [7, 8]
     print fits
 }
+
++++ text stdout
+[7, 8]
+2
+[4, 5]

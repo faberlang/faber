@@ -10,10 +10,6 @@ syntax = "metior"
 related = ["temporis", "prima", "ultima"]
 locale = "en"
 
-+++ text stdout
-1 5 3
-5 false true
-
 +++ faber
 # =============================================================================
 # metior — Marks a test for metered or measured execution.
@@ -55,3 +51,7 @@ main {
     print primus, ultimus, tertius
     print longitudo, vacuaest, habettres
 }
+
++++ text stdout
+1 5 3
+5 false true

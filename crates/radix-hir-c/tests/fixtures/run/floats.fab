@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Floats (binary64): arithmetic, the runner's display rules, the floored %,
 # ÷ on integers, rounding (ties to even, saturating), exact int/float
@@ -55,6 +56,6 @@ main {
     print xs
     print mean(xs)
     print "b=§, n÷2=§"(b, n ÷ 2)
-    mut Reading r ← { value = 2.0 }
+    mut Reading r ← _ { value = 2.0 }
     print r
 }

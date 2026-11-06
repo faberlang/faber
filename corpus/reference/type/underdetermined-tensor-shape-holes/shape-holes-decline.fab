@@ -8,12 +8,6 @@ summary = "Reshape cardinality, an expected result shape, and a whole-shape list
 related = ["tensor", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-6
-6
-6
-2
-
 +++ faber
 fn dynamic_shape() → list<int> {
     return [2, 3]
@@ -33,3 +27,9 @@ main {
     print unknown_rank.length()
     print ordinary.length()
 }
+
++++ text stdout
+6
+6
+6
+2

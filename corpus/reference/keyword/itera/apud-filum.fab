@@ -9,11 +9,6 @@ syntax = "for from t at [i] thread f let cell { }"
 related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
-+++ text stdout
-0 1.0
-1 2.0
-2 3.0
-
 +++ faber
 # =============================================================================
 # apud filum — the `thread f` lane-binder clause after the coordinate clause.
@@ -56,3 +51,8 @@ main {
         print i, v
     }
 }
+
++++ text stdout
+0 1.0
+1 2.0
+2 3.0

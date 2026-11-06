@@ -11,33 +11,6 @@ aliases = ["or"]
 related = ["et", "vel", "⊻"]
 locale = "en"
 
-+++ text stdout
-15
-5
-50
-2
-1
-20
-true
-true
-true
-true
-true
-true
-true
-false
-false
-defectum
-inventum
-adultus
-B
-8
-14
-6
-16
-4
-false
-
 +++ faber
 fn carum() → bool {
     print "hoc non videatur"
@@ -155,3 +128,30 @@ main {
     let _ persona_vacua ← vexilla ∧ persona ≡ 0
     print persona_vacua
 }
+
++++ text stdout
+15
+5
+50
+2
+1
+20
+true
+true
+true
+true
+true
+true
+true
+false
+false
+defectum
+inventum
+adultus
+B
+8
+14
+6
+16
+4
+false

@@ -10,23 +10,6 @@ syntax = "modulus<u16>"
 related = ["numerus", "¬", "⇐", "⇒"]
 locale = "en"
 
-+++ text stdout
-0
-65535
-65534
-65535
-65535
-0
-0
-true
-0
-65535
-1
-1
-0
-0
-0
-
 +++ faber
 # =============================================================================
 # modulus<u16> — Unsigned 16-bit modular-word arithmetic and bit-pattern edges.
@@ -84,3 +67,20 @@ main {
     let list<wrapping<u16>> words ← [one, max]
     print words.get(1) coalesce 0 ∷ wrapping<u16>
 }
+
++++ text stdout
+0
+65535
+65534
+65535
+65535
+0
+0
+true
+0
+65535
+1
+1
+0
+0
+0

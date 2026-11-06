@@ -9,12 +9,6 @@ syntax = "Type {}"
 related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-[2, 3]
-0.0
-[2]
-0.0
-
 +++ faber
 # =============================================================================
 # tensor — The typed zero Type {}: a scalar-element tensor, a vector-element tensor, and a plain vector.
@@ -48,3 +42,9 @@ main {
     let vector<f32, size 4> v ← vector<f32, size 4> {}
     print v[3]
 }
+
++++ text stdout
+[2, 3]
+0.0
+[2]
+0.0

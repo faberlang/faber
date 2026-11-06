@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # Exact integer arithmetic over variables, both loop jumps, and the logical
 # operators. Values below are chosen so floor division and remainder differ
@@ -15,7 +16,8 @@ main {
         while n ≢ 1 {
             if n % 2 ≡ 0 {
                 n ← n / 2
-            } else {
+            }
+            else {
                 n ← 3 * n + 1
             }
             steps ← steps + 1

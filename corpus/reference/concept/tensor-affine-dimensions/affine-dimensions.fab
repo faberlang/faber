@@ -9,12 +9,6 @@ syntax = "fn drop_one<size N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1
 related = ["tensor", "size", "generic"]
 locale = "en"
 
-+++ text stdout
-3
-4
-0
-3
-
 +++ faber
 fn drop_one<size N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1]> {
     return value
@@ -50,3 +44,9 @@ main {
     let tensor<f32, [size (n - 1)]> dynamic_tail ← drop_one(dynamic)
     print dynamic_tail.shape()[0]
 }
+
++++ text stdout
+3
+4
+0
+3

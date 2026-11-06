@@ -9,10 +9,6 @@ syntax = "\"§0 and §\"(<value>) - WARN035 mixed_plain_numbered_template_holes"
 related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 
-+++ text stdout
-a and a
-a b a
-
 +++ faber
 # =============================================================================
 # scriptum — plain and numbered holes in one literal
@@ -42,3 +38,7 @@ main {
     print "§0 and §"("a")
     print "§ § §0"("a", "b")
 }
+
++++ text stdout
+a and a
+a b a

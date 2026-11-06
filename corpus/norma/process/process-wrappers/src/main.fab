@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-process-wrappers-ok
-
 +++ faber
 # norma:process wrapper routes called directly: spawn, wait, kill, detach,
 # capture, exec, cwd, chdir and argv. Child processes are `sh`/`sleep`, which
@@ -43,3 +40,6 @@ main {
     assert process.argv().length() ≥ 0
     print "process-wrappers-ok"
 }
+
++++ text stdout
+process-wrappers-ok

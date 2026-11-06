@@ -9,9 +9,6 @@ syntax = "case <Variant> let <field> as <alias>, <field> { ... }"
 related = ["discerne", "casu", "discretio", "ut"]
 locale = "en"
 
-+++ text stdout
-12
-
 +++ faber
 # =============================================================================
 # discerne — Payload field aliases rename the fields a casu arm binds.
@@ -64,3 +61,6 @@ main {
         }
     }
 }
+
++++ text stdout
+12

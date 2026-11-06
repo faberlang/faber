@@ -11,13 +11,6 @@ aliases = ["return"]
 related = ["→", "⇥", "ergo", "iace", "tacet"]
 locale = "en"
 
-+++ text stdout
-30
-Salve, Munde
-42
-0
-20
-
 +++ faber
 # =============================================================================
 # redde — Returns a value from a function.
@@ -78,3 +71,10 @@ main {
     print porta(-5)
     print porta(10)
 }
+
++++ text stdout
+30
+Salve, Munde
+42
+0
+20

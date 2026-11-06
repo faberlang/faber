@@ -11,9 +11,6 @@ aliases = ["promise"]
 related = ["fiet", "futura", "figendum", "tacebit"]
 locale = "en"
 
-+++ text stdout
-promissum typus notus
-
 +++ faber
 # =============================================================================
 # promissum — Promise-like result type associated with async finite functions.
@@ -50,3 +47,6 @@ fn compute() async → int {
 main {
     print "promissum typus notus"
 }
+
++++ text stdout
+promissum typus notus

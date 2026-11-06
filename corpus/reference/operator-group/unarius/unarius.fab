@@ -9,18 +9,6 @@ syntax = "-<expr> | non <expr> | <expr> > 0 | <expr> est nihil"
 related = ["non", "est", "non est"]
 locale = "en"
 
-+++ text stdout
--5
-false
-true
-false
-false
-true
-true
-false
-false
-true
-
 +++ faber
 # =============================================================================
 # unarius — Unary negation, logical not, sign comparisons, and optional presence tests.
@@ -84,3 +72,15 @@ main {
     # verum
     print adest not is none
 }
+
++++ text stdout
+-5
+false
+true
+false
+false
+true
+true
+false
+false
+true

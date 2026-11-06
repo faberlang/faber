@@ -9,15 +9,6 @@ syntax = "<textus> ↦ regex"
 related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
-+++ text stdout
-name-P: a
-name-angle: a
-name-unknown: none
-name-nonparticipating: none
-name-participating: b
-name-unicode: a
-name-numbering:|abc|a|b|c
-
 +++ faber
 # =============================================================================
 # named-groups — regex conformance cell
@@ -89,3 +80,12 @@ main {
     print "name-unicode: " + named("(?P<é>a)", "a", "é")
     print "name-numbering:" + groups("(a)(?P<n>b)(c)", "abc", 3)
 }
+
++++ text stdout
+name-P: a
+name-angle: a
+name-unknown: none
+name-nonparticipating: none
+name-participating: b
+name-unicode: a
+name-numbering:|abc|a|b|c

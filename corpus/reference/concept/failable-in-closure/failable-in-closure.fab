@@ -9,16 +9,6 @@ syntax = "(<T>) → <R> <name> ← <params> → <R> ∴ do { do { … risky(x) �
 related = ["clausura", "⇥", "fac", "cape"]
 locale = "en"
 
-+++ text stdout
-12
-caught: too big
-in 2
-1
--1
-in 3
-1
--1
-
 +++ faber
 # =============================================================================
 # failable-in-closure — closures inside failable functions, failable calls inside closures
@@ -112,3 +102,13 @@ main {
     print handled_free(3)
     print handled_free(9)
 }
+
++++ text stdout
+12
+caught: too big
+in 2
+1
+-1
+in 3
+1
+-1

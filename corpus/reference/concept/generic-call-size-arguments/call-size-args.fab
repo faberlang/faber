@@ -9,10 +9,6 @@ syntax = "take<size 2, size 2>(a)"
 related = ["tensor", "size", "generic"]
 locale = "en"
 
-+++ text stdout
-2
-2
-
 +++ faber
 fn take<size M, size N>(tensor<f32, [M, N]> value) → tensor<f32, [M, N]> {
     return value
@@ -25,3 +21,7 @@ main {
     print same.shape()[0]
     print same.shape()[1]
 }
+
++++ text stdout
+2
+2

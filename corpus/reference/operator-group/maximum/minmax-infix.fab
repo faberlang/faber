@@ -9,11 +9,6 @@ syntax = "<expression> ⤒ <expression> | <expression> ⤓ <expression>"
 related = ["⤒", "⤓", "maximus", "minimus", "lista", "tensor"]
 locale = "en"
 
-+++ text stdout
-5
-17
-1.5
-
 +++ faber
 # =============================================================================
 # ⤒ / ⤓ — maximum, minimum, and chained clamp.
@@ -42,3 +37,8 @@ main {
     let tf32[3] clamped_tensor ← values_tensor.maximum(0.0).minimum(1.0)
     print clamped_tensor.sum()
 }
+
++++ text stdout
+5
+17
+1.5

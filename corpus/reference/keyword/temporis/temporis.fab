@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # temporis — Sets a wall-clock timeout in seconds for a test modifier.
@@ -45,3 +44,5 @@ check_only = true
 test "timed case" timeout 5 {
     assert true
 }
+
++++ text stdout

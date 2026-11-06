@@ -8,10 +8,6 @@ syntax = "<expression>?(<args>)"
 related = ["?(", "?[", "?."]
 locale = "en"
 
-+++ text stdout
-1
-1
-
 +++ faber
 # A mut argument through an optional call updates its caller.
 
@@ -28,3 +24,7 @@ main {
     print f?(mut xs)
     print xs.length()
 }
+
++++ text stdout
+1
+1

@@ -8,19 +8,6 @@ syntax = "mut map<string, int> n ← m; mut map<string, int> o ← copy m"
 related = ["fixum", "lista", "tabula", "copia"]
 locale = "en"
 
-+++ text stdout
-2
-2
-2
-1
-1
-0
-[[1], [2]]
-[[1, 99], [77]]
-[1]
-[1, 2]
-1
-
 +++ faber
 # =============================================================================
 # mutabilitas — alias on bind vs deep copy (E9)
@@ -85,3 +72,16 @@ main {
     lc[0].add(5)
     print ls[0].length()
 }
+
++++ text stdout
+2
+2
+2
+1
+1
+0
+[[1], [2]]
+[[1, 99], [77]]
+[1]
+[1, 2]
+1

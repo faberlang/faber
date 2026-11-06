@@ -9,9 +9,6 @@ syntax = "box.values.append(value)"
 related = ["list<T, size N>", "append"]
 locale = "en"
 
-+++ text stdout
-before
-
 +++ faber
 class Box {
     mut list<int, size 1> values
@@ -23,3 +20,6 @@ main {
     box.values.append(2)
     print "after"
 }
+
++++ text stdout
+before

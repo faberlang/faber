@@ -11,9 +11,6 @@ aliases = ["else", "otherwise"]
 related = ["si", "sin"]
 locale = "en"
 
-+++ text stdout
-afternoon-or-later
-
 +++ faber
 # =============================================================================
 # secus — Runs the fallback branch when preceding conditional branches do not
@@ -52,3 +49,6 @@ main {
         print "afternoon-or-later"
     }
 }
+
++++ text stdout
+afternoon-or-later

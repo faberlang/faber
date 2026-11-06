@@ -8,9 +8,6 @@ syntax = "b ← a; b.append(4)"
 related = ["fixum", "lista"]
 locale = "en"
 
-+++ text stdout
-4
-
 +++ faber
 # =============================================================================
 # mutabilitas — alias on bind (D-1)
@@ -22,3 +19,6 @@ main {
     b.append(4)
     print a.length()
 }
+
++++ text stdout
+4

@@ -10,13 +10,6 @@ syntax = "itera ab <range> <binding>"
 related = ["itera", "ex", "de", "per", "ab pipeline"]
 locale = "en"
 
-+++ text stdout
-0
-2
-4
-6
-8
-
 +++ faber
 # =============================================================================
 # ab — Selects numeric range iteration in an itera loop.
@@ -47,3 +40,10 @@ main {
         print i
     }
 }
+
++++ text stdout
+0
+2
+4
+6
+8

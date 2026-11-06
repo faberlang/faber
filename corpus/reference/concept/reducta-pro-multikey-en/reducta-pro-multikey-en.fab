@@ -6,11 +6,6 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
 canonical = false
 
-+++ text stdout
-[6.0, 15.0, 24.0, 33.0]
-[0, 1, 3, 3]
-[6.0, 0.0, 2.0, 0.0, 7.0, 6.0]
-
 +++ faber
 # =============================================================================
 # reduce … per [i, j] — a grouped reduction with a rank-2 result
@@ -72,3 +67,8 @@ main {
     print big_per_cell(cube)
     print per_bucket(weights, rows, cols)
 }
+
++++ text stdout
+[6.0, 15.0, 24.0, 33.0]
+[0, 1, 3, 3]
+[6.0, 0.0, 2.0, 0.0, 7.0, 6.0]

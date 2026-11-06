@@ -1,7 +1,8 @@
-+++
++++ toml
 term = "frontmatter-demo"
 locale = "la"
-+++
+
++++ faber
 # leading doc comment
 functio summa(lista<numerus> valores) → numerus {
     varia numerus totalis ← 0

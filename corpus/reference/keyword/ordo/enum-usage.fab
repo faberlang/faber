@@ -9,19 +9,6 @@ syntax = "a ≡ Color.red"
 related = ["ordo", "genus"]
 locale = "en"
 
-+++ text stdout
-true
-false
-Color.red
-Color.blue
-true
-Color.red
-111
-true
-true
-S.off
-S.on
-
 +++ faber
 # =============================================================================
 # enum-usage — Enum values in use: compare, print, list, switch, class field.
@@ -107,3 +94,16 @@ main {
     l.state ← flip(l.state)
     print l.state
 }
+
++++ text stdout
+true
+false
+Color.red
+Color.blue
+true
+Color.red
+111
+true
+true
+S.off
+S.on

@@ -9,9 +9,6 @@ syntax = "ascii<size N> ↦ string"
 related = ["↦", "ascii", "textus"]
 locale = "en"
 
-+++ text stdout
-ab
-
 +++ faber
 # =============================================================================
 # ↦ — bounded ascii<size N> widens to unbounded textus
@@ -45,3 +42,6 @@ main {
     let string s ← a ↦ string
     print s
 }
+
++++ text stdout
+ab

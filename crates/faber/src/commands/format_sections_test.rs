@@ -1,0 +1,165 @@
+//! Unit tests for section ordering, stable unknown-section handling, separators, and payload fidelity.
+
+use super::canonicalize_sections;
+use radix::module::driver::{SectionFormat, SectionStream, split_frontmatter};
+
+fn format_twice(source: &str) -> String {
+    let (once, unknown) = canonicalize_sections(source);
+    assert!(unknown.is_empty(), "known fixture kinds only: {unknown:?}");
+    let (twice, unknown) = canonicalize_sections(&once);
+    assert!(unknown.is_empty(), "known fixture kinds only: {unknown:?}");
+    assert_eq!(once, twice, "section formatting must be idempotent");
+    once
+}
+
+#[test]
+fn every_section_kind_orders_by_data_flow_stream_and_preserves_repeated_kind_order() {
+    let source = "+++ text stderr\nerr\n\n+++ json stdout\n{\"n\": 1}\n\n+++ faber test\nfirst test\n\n+++ base64 stdout sha256:abc\nYWJj\n\n+++ faber\nmain {}\n\n+++ jsonl stdout\n{}\n\n+++ text stdin\nin\n\n+++ toml\nlocale = \"en\"\n\n+++ base64 stdin sha256:def\nZGVm\n";
+    let expected = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ faber test\nfirst test\n\n+++ text stdin\nin\n\n+++ base64 stdin sha256:def\nZGVm\n\n+++ json stdout\n{\"n\": 1}\n\n+++ base64 stdout sha256:abc\nYWJj\n\n+++ jsonl stdout\n{}\n\n+++ text stderr\nerr\n";
+    assert_eq!(format_twice(source), expected);
+}
+
+#[test]
+fn formatter_reports_and_retains_an_unknown_section_format() {
+    let source = "+++ text stderr\nerr\n\n+++ yaml stdout\nopaque\n\n+++ faber\nmain {}\n";
+    let result = super::super::format::format_single_doc(
+        std::path::Path::new("unknown-format-probe.fab"),
+        source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    )
+    .expect("opaque unknown kind is retained");
+    let super::super::format::FormatDoc::Full(formatted) = result else {
+        panic!("unknown-kind output should be complete");
+    };
+    assert_eq!(
+        formatted,
+        "+++ text stderr\nerr\n\n+++ yaml stdout\nopaque\n\n+++ faber\nmain {}\n"
+    );
+}
+
+#[test]
+fn unknown_section_names_are_preserved_as_opaque_anchors() {
+    let source = "+++ text stdout\nout\n\n+++ text extension\nopaque\n\n+++ faber\nmain {}\n";
+    let result = super::super::format::format_single_doc(
+        std::path::Path::new("unknown-section-name.fab"),
+        source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    )
+    .expect("unknown section names are retained");
+    let super::super::format::FormatDoc::Full(formatted) = result else {
+        panic!("unknown section output should be complete");
+    };
+    assert_eq!(formatted, source);
+}
+
+#[test]
+fn unknown_sections_are_reported_and_anchor_their_neighbours() {
+    let source = "+++ text stdout\nout\n\n+++ custom metadata\nopaque\n\n+++ faber\nmain {}\n";
+    let (actual, unknown) = canonicalize_sections(source);
+    assert_eq!(unknown, ["+++ custom metadata"]);
+    // Known sections are not moved across an unknown marker, and both opaque blocks survive.
+    assert_eq!(actual, source);
+    assert!(actual.contains("opaque\n"));
+}
+
+#[test]
+fn extra_blank_lines_before_a_marker_remain_in_the_section_above() {
+    let source = "+++ faber\nmain {}\n\n\n+++ text stdout\nout\n";
+    let (actual, _) = canonicalize_sections(source);
+    assert_eq!(actual, source);
+    let split = split_frontmatter(&actual).expect("split canonical output");
+    assert_eq!(split.body, "main {}\n\n");
+    assert_eq!(split.sections[0].content, "out\n");
+}
+
+#[test]
+fn stdout_that_ends_in_an_empty_line_keeps_that_line_as_content() {
+    let source = "+++ text stdout\nout\n\n\n+++ faber\nmain {}\n";
+    let actual = format_twice(source);
+    let split = split_frontmatter(&actual).expect("split canonical output");
+    let stdout = split
+        .sections
+        .iter()
+        .find(|section| section.stream == SectionStream::Stdout)
+        .expect("stdout section");
+    assert_eq!(stdout.content, "out\n\n");
+    assert_eq!(stdout.format, SectionFormat::Text);
+}
+
+#[test]
+fn markerless_code_is_unchanged_and_code_section_set_is_sorted() {
+    let code = "main { print 1 }\n";
+    assert_eq!(format_twice(code), code);
+
+    let sectioned = "+++ faber test\ntest \"case\" {}\n\n+++ faber\nmain { print 1 }\n\n+++ toml\nlocale = \"en\"\n";
+    let expected = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { print 1 }\n\n+++ faber test\ntest \"case\" {}\n";
+    assert_eq!(format_twice(sectioned), expected);
+}
+
+#[test]
+fn corpus_section_payloads_are_identical_before_and_after_ordering() {
+    let samples = [
+        include_str!("../../../../corpus/reference/case/line/all-three-sections.fab"),
+        include_str!("../../../../corpus/reference/case/sections/base64-streams.fab"),
+        include_str!("../../../../corpus/reference/case/sections/program-and-tests.fab"),
+    ];
+    for source in samples {
+        let before = split_frontmatter(source).expect("original corpus sections");
+        let (formatted, unknown) = canonicalize_sections(source);
+        assert!(unknown.is_empty());
+        let after = split_frontmatter(&formatted).expect("formatted corpus sections");
+        assert_eq!(after.frontmatter_text, before.frontmatter_text);
+        assert_eq!(after.body, before.body);
+        assert_eq!(
+            after.test.map(|section| section.content),
+            before.test.map(|section| section.content)
+        );
+        let section_payloads = |split: &radix::module::driver::SplitFrontmatter<'_>| {
+            let mut sections = split
+                .sections
+                .iter()
+                .map(|section| {
+                    (
+                        section.format.name().to_owned(),
+                        section.stream.name().to_owned(),
+                        section.content.to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            sections.sort();
+            sections
+        };
+        assert_eq!(section_payloads(&after), section_payloads(&before));
+    }
+}
+
+#[test]
+fn reader_excludes_one_separator_and_keeps_further_empty_lines_for_each_section_family() {
+    let source = "+++ toml\nkey = 1\n\n\n+++ faber\nmain {}\n\n\n+++ faber test\ntest \"case\" {}\n\n\n+++ text stdout\nout\n\n\n";
+    let split = split_frontmatter(source).expect("split sections");
+    assert_eq!(split.frontmatter_text, Some("key = 1\n\n"));
+    assert_eq!(split.body, "main {}\n\n");
+    assert_eq!(
+        split.test.expect("test payload").content,
+        "test \"case\" {}\n\n"
+    );
+    assert_eq!(split.sections[0].content, "out\n\n\n");
+}
+
+#[test]
+fn implicit_program_prefix_is_before_fixtures_after_canonicalization() {
+    let source = "main {}\n\n+++ text stderr\nerr\n\n+++ text stdin\nin\n";
+    let expected = "main {}\n\n+++ text stdin\nin\n\n+++ text stderr\nerr\n";
+    assert_eq!(format_twice(source), expected);
+}
+
+#[test]
+fn different_encodings_of_stdout_keep_their_relative_order() {
+    let source = "+++ json stdout\n{}\n\n+++ text stdout\ntext\n\n+++ faber\nmain {}\n";
+    let expected = "+++ faber\nmain {}\n\n+++ json stdout\n{}\n\n+++ text stdout\ntext\n";
+    assert_eq!(format_twice(source), expected);
+}

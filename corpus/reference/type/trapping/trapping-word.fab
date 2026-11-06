@@ -8,20 +8,6 @@ syntax = "trapping<u8> | trapping<i32>"
 related = ["trapping", "wrapping", "saturating", "numerus-overflow"]
 locale = "en"
 
-+++ text stdout
-200
-200
-400
-255
-0
-4000000000
-0
--4000000000
-15
-15000
--1999985000
-200
-
 +++ faber
 # =============================================================================
 # trapping — `trapping<u8>` and `trapping<i32>` cells accept every in-range store, and arithmetic over them is exact.
@@ -70,3 +56,17 @@ main {
     let u8 plain ← a + b - 200
     print plain
 }
+
++++ text stdout
+200
+200
+400
+255
+0
+4000000000
+0
+-4000000000
+15
+15000
+-1999985000
+200

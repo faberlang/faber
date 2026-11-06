@@ -14,7 +14,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # generics — Angle-bracket generic parameters on functions and declarations.
@@ -49,3 +48,5 @@ fn identitas<T>(T value) → T {
 fn primum<T>(list<T> res) → T ∪ none {
     return res.first()
 }
+
++++ text stdout

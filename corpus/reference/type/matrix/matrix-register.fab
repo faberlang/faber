@@ -12,8 +12,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
-
 +++ faber
 # =============================================================================
 # matrix — matrix<T, [R, C]> is a register-class type distinct from tensor
@@ -50,3 +48,5 @@ fn keep_matrix(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
 fn add_matrix(mf32[2, 2] left, mf32[2, 2] right) → mf32[2, 2] {
     return left.added(right)
 }
+
++++ text stdout
