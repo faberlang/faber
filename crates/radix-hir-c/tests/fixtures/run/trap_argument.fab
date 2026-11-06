@@ -2,7 +2,7 @@
 locale = "en"
 +++ faber
 # A call argument is checked like a store: the runner reports
-# `does not fit in `i64` (argument)` and exits 1.
+# `does not fit in `i64` (argument)` and exits 70.
 fn echo(int x) → int {
     return x
 }

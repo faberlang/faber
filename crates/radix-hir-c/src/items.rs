@@ -929,7 +929,13 @@ impl Emitter<'_> {
             .is_some_and(|statement| matches!(statement.kind, HirStatementKind::Redde(_)));
         if ret.is_some() && !ends_in_return {
             self.support.need(crate::helpers::Helper::Trap);
-            body.push_str("    faber_trap(\"function ended without a return\");\n");
+            body.push_str(&format!(
+                "    {};\n",
+                crate::trap::c_trap_lit(
+                    "function ended without a return",
+                    radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                )
+            ));
         }
         if err.is_some() && !crate::mentions_name(&body, "faber_fail") {
             // Keep the mandated failure label warning-free when the declared

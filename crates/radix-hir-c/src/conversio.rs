@@ -609,7 +609,10 @@ impl Emitter<'_> {
             ));
         }
         self.support.need(Helper::Trap);
-        Ok(format!("faber_trap({DECIMAL_STORE_OUT_OF_RANGE:?});"))
+        Ok(crate::trap::c_trap_lit(
+            DECIMAL_STORE_OUT_OF_RANGE,
+            radix_runtime_contract::trap::TrapKind::Conversion,
+        ) + ";")
     }
 
     /// Emit decimal and modular/saturating-word conversions, or delegate other pairs.
@@ -1041,7 +1044,11 @@ impl Emitter<'_> {
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
-                "if (!{s}) {{ faber_trap(\"ascii to bounded ascii conversion failed\"); }} {v};"
+                "if (!{s}) {{ {} }} {v};",
+                crate::trap::c_trap_lit(
+                    "ascii to bounded ascii conversion failed",
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                )
             ),
         };
         let text = format!(
@@ -1162,7 +1169,11 @@ impl Emitter<'_> {
                 format!("{s} ? {v} : {};", fallback.text)
             }
             None => format!(
-                "if (!{s}) {{ faber_trap(\"lista to bounded lista conversion failed\"); }} {v};"
+                "if (!{s}) {{ {} }} {v};",
+                crate::trap::c_trap_lit(
+                    "lista to bounded lista conversion failed",
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                )
             ),
         };
         let text =

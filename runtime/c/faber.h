@@ -12,7 +12,7 @@
  * numeric model, ruling 17a): intermediates are `faber_i128` inside the
  * representation cap [-2^63, 2^64 - 1], checked after every operation, and
  * the 64-bit width applies once, where a value is stored. A trap prints the
- * runner's `error: <reason>` text to stderr and exits with status 1. The MIR
+ * runner's `error: <reason>` text to stderr and exits with its sysexits class. The MIR
  * runner (`faber run`) is the oracle for every behavior here; the Rust
  * runtime (`runtime/rust/src/exact.rs`, `display.rs`) is the sibling.
  *
@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sysexits.h>
 
 /* No fused multiply-add contraction, in every language mode: clang honors
  * the standard pragma; gcc ignores it and contracts by default in its GNU
@@ -133,16 +134,23 @@ typedef const char *faber_text;
 /* Traps                                                                    */
 /* ------------------------------------------------------------------------ */
 
-static inline _Noreturn void faber_trap(const char *reason) {
+static inline _Noreturn void faber_trap_class(const char *reason, int exit_class) {
     fprintf(stderr, "error: %s\n", reason);
-    exit(1);
+    exit(exit_class);
 }
 
-/* A panic: the runner's `abort: <reason>` (a violated precondition rather than
- * a failed store), exit status 1. */
-static inline _Noreturn void faber_abort(const char *reason) {
+static inline _Noreturn void faber_trap(const char *reason) {
+    faber_trap_class(reason, EX_SOFTWARE);
+}
+
+static inline _Noreturn void faber_abort_class(const char *reason, int exit_class) {
     fprintf(stderr, "abort: %s\n", reason);
-    exit(1);
+    exit(exit_class);
+}
+
+/* The caller supplies fault-specific classes when it carries the shared fault table. */
+static inline _Noreturn void faber_abort(const char *reason) {
+    faber_abort_class(reason, EX_SOFTWARE);
 }
 
 /* Decimal text of an exact value into a caller buffer of at least 41 bytes
@@ -504,7 +512,7 @@ static inline int64_t faber_store_i64(faber_i128 value, const char *at) {
     if (value < INT64_MIN || value > INT64_MAX) {
         char text[41];
         fprintf(stderr, "error: %s does not fit in `i64` (%s)\n", faber_i128_text(value, text), at);
-        exit(1);
+        exit(EX_SOFTWARE);
     }
     return (int64_t)value;
 }
@@ -519,7 +527,7 @@ static inline int64_t faber_store_i64(faber_i128 value, const char *at) {
             char text[41];                                                           \
             fprintf(stderr, "error: %s does not fit in `" #NAME "` (%s)\n",          \
                     faber_i128_text(value, text), at);                               \
-            exit(1);                                                                 \
+            exit(EX_SOFTWARE);                                                        \
         }                                                                            \
         return (TYPE)value;                                                          \
     }                                                                                \
@@ -1818,7 +1826,7 @@ static inline int64_t faber_dec_store(faber_dec value, const char *at, const cha
         char text[48];
         fprintf(stderr, "error: %s does not fit in `d64` (%s)%s\n",
                 faber_dec_text_into(value, text), at, inferred);
-        exit(1);
+        exit(EX_SOFTWARE);
     }
     return stored;
 }
@@ -1908,7 +1916,7 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
             exp++;
         }
         if (*exp < '0' || *exp > '9') {
-            faber_trap("textus to numerus conversion failed");
+            faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
         }
         while (*exp >= '0' && *exp <= '9') {
             if (e > 100000000) {
@@ -1918,14 +1926,14 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
             exp++;
         }
         if (*exp != '\0') {
-            faber_trap("textus to numerus conversion failed");
+            faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
         }
         exp10 += sign * e;
     } else if (*rest != '\0') {
-        faber_trap("textus to numerus conversion failed");
+        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
     }
     if (!seen_digit) {
-        faber_trap("textus to numerus conversion failed");
+        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
     }
     if (negative) {
         mantissa = -mantissa;
@@ -3628,7 +3636,7 @@ static inline int64_t faber_text_count_cps(const char *from, size_t length) {
  * bounded-text store. */
 static inline faber_text faber_bounded_text(faber_text text, int64_t capacity) {
     if (faber_text_length(text) > capacity) {
-        faber_trap("textus to bounded textus conversion failed");
+        faber_trap_class("textus to bounded textus conversion failed", EX_DATAERR);
     }
     return text;
 }
@@ -3637,7 +3645,7 @@ static inline faber_text faber_bounded_text(faber_text text, int64_t capacity) {
  * capacity in code points, and the program ends otherwise. */
 static inline faber_text faber_bounded_ascii(faber_text text, int64_t capacity) {
     if (faber_text_length(text) > capacity) {
-        faber_trap("ascii to bounded ascii conversion failed");
+        faber_trap_class("ascii to bounded ascii conversion failed", EX_DATAERR);
     }
     return text;
 }
@@ -3868,21 +3876,23 @@ enum {
 static inline _Noreturn void faber_conv_fail(int kind, int why) {
     switch (kind) {
     case FABER_CONV_TEXT_INT:
-        faber_trap(why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
-                                            : "textus to numerus conversion out of range");
+        faber_trap_class(why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
+                                                   : "textus to numerus conversion out of range",
+                         EX_DATAERR);
     case FABER_CONV_TEXT_FLOAT:
-        faber_trap("textus to fractus conversion failed");
+        faber_trap_class("textus to fractus conversion failed", EX_DATAERR);
     case FABER_CONV_TEXT_BOOL:
-        faber_trap("text to bivalens conversion failed");
+        faber_trap_class("text to bivalens conversion failed", EX_DATAERR);
     case FABER_CONV_ASCII_PACK:
-        faber_trap(why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
-                                              : "ascii_pack_width_overflow");
+        faber_trap_class(why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
+                                                   : "ascii_pack_width_overflow",
+                         EX_DATAERR);
     case FABER_CONV_BYTES_TEXT:
-        faber_trap("list<b8> to textus conversion failed");
+        faber_trap_class("list<b8> to textus conversion failed", EX_DATAERR);
     case FABER_CONV_INT_INT:
-        faber_trap("numerus to numerus conversion out of range");
+        faber_trap_class("numerus to numerus conversion out of range", EX_DATAERR);
     default:
-        faber_trap("fractus to numerus conversion out of range");
+        faber_trap_class("fractus to numerus conversion out of range", EX_DATAERR);
     }
 }
 
