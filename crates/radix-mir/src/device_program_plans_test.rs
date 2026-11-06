@@ -5030,7 +5030,7 @@ fn kernel_plan_for_function_derives_distributed_sum_plan() {
 #[test]
 fn kernel_plan_for_function_reads_declared_filum_source_through_a_parameter_copy() {
     // Composition binds a callee's tensor parameter by a whole copy of the
-    // caller's, so a declared filum inlined from a kernel helper reads the
+    // caller's, so a declared thread inlined from a kernel helper reads the
     // copy. The copy is the parameter's storage: the plan must resolve to the
     // kernel's source buffer exactly as for the direct read.
     let mut types = TypeTable::new();

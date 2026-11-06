@@ -48,7 +48,7 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, Type, i64s_from_literal_in
 /// Storage family that elementwise operations must preserve, independently of length bounds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ElementwiseCollectionKind {
-    /// Unbounded, capacity-bounded, or ranged lista storage.
+    /// Unbounded, capacity-bounded, or ranged list storage.
     Array,
     /// Unbounded or capacity-bounded FIFO storage.
     Queue,
@@ -1135,7 +1135,7 @@ impl Validator<'_, '_> {
     /// Check sermo arities, nominal receivers, and represented storage/result constraints.
     ///
     /// Handle-taking operations must receive the corresponding conversation/view struct; finish
-    /// accepts either view. Resource-id lookup also requires a textus kind operand. Storage release
+    /// accepts either view. Resource-id lookup also requires a text kind operand. Storage release
     /// requires a temporary or an unprojected place and a `vacuum` result. Drain additionally
     /// requires a cursor/async-cursor receiver and an array result whose element can receive cursor
     /// elements. Receive accepts either `Option` or `Union` without proving its frame members.
@@ -2427,7 +2427,7 @@ impl Validator<'_, '_> {
                 let arg_ty = match self.type_kind(receiver_ty) {
                     Type::Primitive(Primitive::Numerus | Primitive::Fractus)
                     | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _) => receiver_ty,
-                    // Tensors returned above; a lista receiver clamps by its
+                    // Tensors returned above; a list receiver clamps by its
                     // element type.
                     Type::Array(element)
                     | Type::BoundedArray { element, .. }
@@ -2586,8 +2586,8 @@ impl Validator<'_, '_> {
                         "tensor shape receiver is not tensor, matrix or sparsa",
                     );
                 }
-                // Do not require an unbounded lista: a result can carry static rank in its
-                // bounds. This check establishes only the lista category, not the element
+                // Do not require an unbounded list: a result can carry static rank in its
+                // bounds. This check establishes only the list category, not the element
                 // type or agreement between its length and the receiver's rank.
                 if !matches!(
                     self.type_kind(call.return_ty),
@@ -2964,7 +2964,7 @@ impl Validator<'_, '_> {
                     .get(1)
                     .and_then(|arg| self.validate_operand(scope, arg, span))
                 {
-                    // IDs must be tensor storage with u32 elements, not an integer lista.
+                    // IDs must be tensor storage with u32 elements, not an integer list.
                     // A dynamic extent can still have a known rank; compare rank whenever
                     // the shape representation supplies it.
                     let is_u32_ids = matches!(
@@ -4189,7 +4189,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Reject an eligible, recovery-free lista-to-tensor conversion on the generic runtime route.
+    /// Reject an eligible, recovery-free list-to-tensor conversion on the generic runtime route.
     ///
     /// Eligibility comes from `validate_lista_to_tensor_source`, using the actual source operand
     /// type and declared target type in the context's arena. Eligible calls must use the
@@ -4233,7 +4233,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Classify top-level lista, queue, or stack types, ignoring capacity/range refinements.
+    /// Classify top-level list, queue, or stack types, ignoring capacity/range refinements.
     ///
     /// `None` excludes sets, tensors, and all other types. Unlike `collection_element_ty`, this
     /// narrower classification identifies only storage families supported by elementwise calls.
@@ -4251,9 +4251,9 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Return a semantic-only element type for lista, queue, stack, or set storage.
+    /// Return a semantic-only element type for list, queue, stack, or set storage.
     ///
-    /// Bounded/ranged lista and bounded queue/stack forms share their unbounded family's element
+    /// Bounded/ranged list and bounded queue/stack forms share their unbounded family's element
     /// rule. `None` means another outer type, including tensors and maps, not failed inference.
     /// Layout IDs and length refinements are not propagated; aliases are not unwrapped.
     pub(crate) fn collection_element_ty(&self, collection_ty: MirType) -> Option<MirType> {
