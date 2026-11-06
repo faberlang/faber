@@ -37,6 +37,8 @@
 //!   conversion or retagging. Zero means seconds, not unspecified precision.
 //! - [`FaberRtArrayRangeModeV1`] (`u32`) selects a copied array range; modes interpret the two
 //!   integer arguments as bounds or a count. None of its declared codes is zero.
+//! - [`FaberRtArrayLiftOpV1`] (`u32`) selects a binary or unary elementwise list lift. Codes 15–17
+//!   are boolean `AND`, `OR`, and `NOT`; the preceding arithmetic and comparison codes are stable.
 //! - [`FaberRtArrayOptionModeV1`] (`u32`) selects optional array access or removal. Missing
 //!   elements yield an absent option rather than a successful element; none of its declared codes
 //!   is zero.
@@ -527,6 +529,14 @@ abi_string_family! {
         SYMBOL_ARRAY_WINDOW = "__faber_rt_v1_array_window",
         // `(ctx, tensor) -> ptr_result`: materialize a rank-2 tensor with its axes transposed.
         SYMBOL_TENSOR_TRANSPOSE = "__faber_rt_v1_tensor_transpose",
+        // `(ctx, dest, src) -> status`: copy source cells into matching destination storage in place.
+        SYMBOL_TENSOR_COPY_INTO = "__faber_rt_v1_tensor_copy_into",
+        // `(ctx, lhs, rhs, op, result_kind) -> ptr_result`: pairwise elementwise lift of equal lists.
+        SYMBOL_ARRAY_LIFT_ZIP = "__faber_rt_v1_array_lift_zip",
+        // `(ctx, array, scalar, op, scalar_left, result_kind) -> ptr_result`: broadcast a scalar.
+        SYMBOL_ARRAY_LIFT_SCALAR = "__faber_rt_v1_array_lift_scalar",
+        // `(ctx, array, op) -> ptr_result`: unary elementwise lift of a list.
+        SYMBOL_ARRAY_LIFT_UNARY = "__faber_rt_v1_array_lift_unary",
     }
 }
 
@@ -702,6 +712,49 @@ abi_enum_family! {
         ARRAY_RANGE_TAKE_LAST = 3,
         // Copy the suffix after dropping up to `first` cells from the front.
         ARRAY_RANGE_DROP_FIRST = 4,
+    }
+}
+
+// FaberRtArrayLiftOpV1 selects an operation for the three SYMBOL_ARRAY_LIFT_* rows. The arithmetic
+// and comparison codes are stable; boolean ops are appended and only serve VALUE_KIND_I1 cells.
+abi_enum_family! {
+    ARRAY_LIFT_OP_ROWS: type FaberRtArrayLiftOpV1 = u32 {
+        // Elementwise addition.
+        ARRAY_LIFT_ADD = 0,
+        // Elementwise subtraction.
+        ARRAY_LIFT_SUB = 1,
+        // Elementwise multiplication.
+        ARRAY_LIFT_MUL = 2,
+        // Elementwise floored division.
+        ARRAY_LIFT_DIV = 3,
+        // Elementwise floored remainder.
+        ARRAY_LIFT_MOD = 4,
+        // Elementwise maximum.
+        ARRAY_LIFT_MAX = 5,
+        // Elementwise minimum.
+        ARRAY_LIFT_MIN = 6,
+        // Elementwise less-than comparison.
+        ARRAY_LIFT_LT = 7,
+        // Elementwise greater-than comparison.
+        ARRAY_LIFT_GT = 8,
+        // Elementwise less-than-or-equal comparison.
+        ARRAY_LIFT_LTE = 9,
+        // Elementwise greater-than-or-equal comparison.
+        ARRAY_LIFT_GTE = 10,
+        // Elementwise value equality comparison.
+        ARRAY_LIFT_VALUE_EQ = 11,
+        // Elementwise value inequality comparison.
+        ARRAY_LIFT_VALUE_NE = 12,
+        // Elementwise true division.
+        ARRAY_LIFT_TRUE_DIV = 13,
+        // Elementwise numeric negation.
+        ARRAY_LIFT_NEG = 14,
+        // Boolean conjunction over VALUE_KIND_I1 cells.
+        ARRAY_LIFT_AND = 15,
+        // Boolean disjunction over VALUE_KIND_I1 cells.
+        ARRAY_LIFT_OR = 16,
+        // Boolean negation over VALUE_KIND_I1 cells.
+        ARRAY_LIFT_NOT = 17,
     }
 }
 
