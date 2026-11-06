@@ -4420,6 +4420,7 @@ help = "Đóng danh sách tọa độ bằng `]` sau các tên."
 
 [diagnostics.PARSE001.issues.expected_keyword]
 message = "cần '{keyword}'"
+help = "thêm '{keyword}' vào đây"
 
 [diagnostics.PARSE001.issues.reducta_source]
 message = "cần nguồn reduction sau toán tử reduction"
@@ -4889,3 +4890,23 @@ help = "Dùng mệnh đề khoảng {ab} hoặc chỉ dùng nguồn có thể l�
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "Mệnh đề khoảng {ab} không thể nối các nguồn bằng {et}"
 help = "Viết mỗi khoảng thành một mệnh đề riêng sau dấu phẩy"
+
+[diagnostics.ENGINE001]
+message = 'đang chạy trên trình thông dịch MIR (chậm): {detail}'
+
+[diagnostics.ENGINE001.issues.refused]
+message = 'từ chối chạy trên trình thông dịch MIR (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.ENGINE002]
+message = 'kernel `{kernel}` chạy trên máy thực thi lane thông dịch (chậm): {detail}'
+
+[diagnostics.ENGINE002.issues.refused]
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch (chế độ máy thực thi nghiêm ngặt): {detail}'
+
+[diagnostics.PARSE001.issues.adfirma_message_particle]
+message = 'cần `{mori}` trước thông điệp {adfirma}'
+
+help = 'viết {adfirma} cond {mori} message'
+[diagnostics.PARSE001.issues.membership_keyword_retired]
+message = "`{keyword}` là toán tử membership đã bị loại bỏ; membership được viết bằng `{glyph}`"
+help = "viết `{glyph}` (hoặc `∉` để phủ định) giữa phần tử và tập hợp hoặc khoảng"
