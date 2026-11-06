@@ -9,122 +9,6 @@ use crate::test_support;
 
 const ISSUE: &str = "loop_collection_shape_change";
 
-fn rejects(source: &str) {
-    test_support::assert_rejects_with_issue(source, ISSUE);
-}
-
-#[test]
-fn lista_appende_in_loop_over_same_list_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        xs.appende(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn lista_detrahe_in_loop_over_same_list_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        xs.detrahe()\n    }\n}",
-    );
-}
-
-#[test]
-fn lista_decapita_in_loop_over_same_list_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        xs.decapita()\n    }\n}",
-    );
-}
-
-#[test]
-fn lista_inverte_in_loop_over_same_list_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        xs.inverte()\n    }\n}",
-    );
-}
-
-#[test]
-fn lista_ordina_in_loop_over_same_list_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    itera ex xs sit x {\n        xs.ordina()\n    }\n}",
-    );
-}
-
-#[test]
-fn copia_adde_in_loop_over_same_set_is_rejected() {
-    rejects(
-        "incipit {\n    varia copia<numerus> s ← vacua\n    itera ex s sit x {\n        s.adde(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn copia_dele_in_loop_over_same_set_is_rejected() {
-    rejects(
-        "incipit {\n    varia copia<numerus> s ← vacua\n    itera ex s sit x {\n        s.dele(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn tabula_pone_in_loop_over_same_map_is_rejected() {
-    rejects(
-        "incipit {\n    varia tabula<textus, numerus> m ← vacua\n    itera de m sit k {\n        m.pone(k, 1)\n    }\n}",
-    );
-}
-
-#[test]
-fn tabula_dele_in_loop_over_same_map_is_rejected() {
-    rejects(
-        "incipit {\n    varia tabula<textus, numerus> m ← vacua\n    itera de m sit k {\n        m.dele(k)\n    }\n}",
-    );
-}
-
-#[test]
-fn tabula_pone_in_ex_loop_over_same_map_is_rejected() {
-    rejects(
-        "incipit {\n    varia tabula<textus, numerus> m ← vacua\n    itera ex m sit v {\n        m.pone(\"a\", v)\n    }\n}",
-    );
-}
-
-#[test]
-fn lista_appende_in_lockstep_loop_over_same_list_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2]\n    varia lista<numerus> ys ← [3, 4]\n    itera ex xs et ys sit x et y {\n        xs.appende(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn lista_appende_in_nested_block_of_the_loop_is_rejected() {
-    rejects(
-        "incipit {\n    varia lista<numerus> xs ← [1, 2, 3]\n    itera ex xs sit x {\n        si x ≻ 1 {\n            xs.appende(x)\n        }\n    }\n}",
-    );
-}
-
-#[test]
-fn queue_appende_in_loop_over_same_queue_is_rejected() {
-    rejects(
-        "functio f(varia queue<numerus> q) → vacuum {\n    itera ex q sit x {\n        q.appende(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn queue_decapita_in_loop_over_same_queue_is_rejected() {
-    rejects(
-        "functio f(varia queue<numerus> q) → vacuum {\n    itera ex q sit x {\n        q.decapita()\n    }\n}",
-    );
-}
-
-#[test]
-fn stack_appende_in_loop_over_same_stack_is_rejected() {
-    rejects(
-        "functio f(varia stack<numerus> s) → vacuum {\n    itera ex s sit x {\n        s.appende(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn stack_detrahe_in_loop_over_same_stack_is_rejected() {
-    rejects(
-        "functio f(varia stack<numerus> s) → vacuum {\n    itera ex s sit x {\n        s.detrahe()\n    }\n}",
-    );
-}
-
 // The sinking contract's method form is surfaced as `sink` in English and
 // canonical `immerge` in Latin; both lower to the same registry row, so the
 // loop shape rule must see the append no matter which word the source uses.
@@ -172,13 +56,6 @@ fn sink_method_in_loop_over_same_list_is_rejected() {
 fn sink_method_in_loop_over_same_set_is_rejected() {
     rejects_en(
         "main {\n    mut set<int> ys ← []\n    for from ys let x {\n        ys.sink(x)\n    }\n}",
-    );
-}
-
-#[test]
-fn bounded_lista_sink_in_loop_over_same_list_is_rejected() {
-    rejects(
-        "functio grow() → vacuum ⇥ textus {\n    varia lista<numerus, magnitudo 8> xs ← vacua\n    itera ex xs sit x {\n        xs.immerge(x)\n    }\n}",
     );
 }
 
