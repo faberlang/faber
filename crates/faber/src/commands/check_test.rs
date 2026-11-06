@@ -110,7 +110,10 @@ fn single_file_check_honours_reader_locale_override() {
     std::fs::write(&file, "@ publica\nfunctio salve() { }\n").expect("write source");
 
     let (without_locale, stderr) = run_check(&[], &file);
-    assert!(!without_locale, "Latin syntax must fail under the default locale:\n{stderr}");
+    assert!(
+        !without_locale,
+        "Latin syntax must fail under the default locale:\n{stderr}"
+    );
 
     let (with_locale, stderr) = run_check(&["--locale", "la"], &file);
     assert!(with_locale, "--locale la must read Latin syntax:\n{stderr}");
@@ -124,9 +127,18 @@ fn single_file_check_honours_diagnostics_locale_override() {
 
     let (_, english) = run_check(&[], &file);
     let (_, latin) = run_check(&["--diagnostics-locale", "la"], &file);
-    assert!(english.contains("expected function body"), "English diagnostic:\n{english}");
-    assert_ne!(english, latin, "diagnostic locale must affect single-file output");
-    assert!(latin.contains("error[PARSE012]"), "diagnostic identity remains stable:\n{latin}");
+    assert!(
+        english.contains("expected function body"),
+        "English diagnostic:\n{english}"
+    );
+    assert_ne!(
+        english, latin,
+        "diagnostic locale must affect single-file output"
+    );
+    assert!(
+        latin.contains("error[PARSE012]"),
+        "diagnostic identity remains stable:\n{latin}"
+    );
 }
 
 fn run_check(args: &[&str], path: &std::path::Path) -> (bool, String) {
