@@ -698,7 +698,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
         // A bounded list is a list whose value carries its capacity at run
-        // time (`fixed`), so it is the same class. A list with `valor` elements
+        // time (`fixed`), so it is the same class. A list with dynamic-value elements
         // uses the tagged-tree carrier rather than a typed list family.
         Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
