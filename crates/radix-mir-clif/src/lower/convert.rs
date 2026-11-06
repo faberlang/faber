@@ -2612,17 +2612,17 @@ impl FunctionLower<'_, '_> {
     /// Emit a cold failure branch and continue in a fresh block when `failed` is false.
     ///
     /// A text error channel returns failure status, a zero normal result when needed, and the
-    /// message handle. No error channel calls the conversion trap and emits a terminal CLIF trap
-    /// as a backstop. An optional channel declines even before execution; any other channel type
-    /// ends the run with the interpreter's internal error when the failure happens.
+    /// message handle; an `ignotum` channel returns the same text boxed as open data. No error
+    /// channel calls the conversion trap and emits a terminal CLIF trap as a backstop. Any other
+    /// channel type ends the run with the interpreter's internal error when the failure happens.
     /// This return path currently omits the mutable-parameter write-back used by MIR terminators.
     /// Message materialization/import failures decline; arena setup must already have run.
     fn raise(&mut self, failed: Value, failure: Failure) -> Lowered<()> {
         // Only a textus-compatible channel carries a conversion failure. Any other channel type
         // ends the run as an internal error, as the interpreter does when the failure reaches
-        // such a function; an optional channel may be `ignotum`, which does carry it.
+        // such a function; `ignotum` is the open-data channel that carries the failure text.
         if let Some(rep) = self.error_rep
-            && !matches!(rep, Rep::Text | Rep::Opt)
+            && (!matches!(rep, Rep::Text | Rep::Opt) || (rep == Rep::Opt && !self.error_ignotum))
         {
             return self.trap_if(
                 failed,
@@ -2654,6 +2654,15 @@ impl FunctionLower<'_, '_> {
                 results.push(message);
                 self.leave_tensor_roots()?;
                 self.builder.ins().return_(&results);
+            }
+            Some(Rep::Opt) => {
+                // The `ignotum` channel carries the same failure text, as an open-data value.
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+                let bits = self.element_bits(message, Rep::Text);
+                let boxed = self
+                    .call_runtime(&abi::DYN_BOX, &[tag, bits])?
+                    .ok_or_else(|| Decline::new("open data failure payload"))?;
+                self.error_return(boxed, Rep::Opt)?;
             }
             None => {
                 let length = self

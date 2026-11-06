@@ -146,6 +146,8 @@ pub struct ClifCapability<'a> {
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
     /// (see `lower::bit_pattern_admitted`); a conversion outside one is a gap.
     bit_pattern_ok: bool,
+    /// Which functions pass an exact `u64` across a call as its pattern (see `PatternFacts`).
+    patterns: crate::lower::PatternFacts,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -288,6 +290,7 @@ impl<'a> ClifCapability<'a> {
             sermo_handles: FxHashSet::default(),
             gaps: Vec::new(),
             bit_pattern_ok: true,
+            patterns: crate::lower::PatternFacts::default(),
         }
     }
 
@@ -312,6 +315,7 @@ impl<'a> ClifCapability<'a> {
             .filter_map(|function| function.source)
             .collect();
         self.sermo_handles = sermo_handle_types(program);
+        self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
         if self.gaps.is_empty() {
             Lowerability::Capable
@@ -1040,7 +1044,8 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
-        self.bit_pattern_ok = crate::lower::bit_pattern_admitted(self.types, function);
+        self.bit_pattern_ok =
+            crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
             && !reachable.contains(&function.id)
         {

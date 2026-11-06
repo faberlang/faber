@@ -797,6 +797,138 @@ main {
 "#,
             0,
         ),
+        // The failable form of the same read, as modern library code writes it: inside a
+        // `do`/`catch`, with no `⊥`, each conversion is an outlined helper whose failure takes
+        // the catch. The `u64` crosses the helper boundary as its pattern, so a value above
+        // `i64::MAX` reaches the range-checked conversion exactly and fails there, in range
+        // (zero, one, `i64::MAX`), out of range (`2^63`, `2^64 - 1`) and of the wrong length.
+        (
+            "failable_u64_read_in_a_catch",
+            r#"union Bad {
+    @ shared
+    string message
+
+    BadBounds,
+    BadWire
+}
+
+fn decode_u64(list<b8> window) → int ⇥ Bad {
+    do {
+        return window ↦ u64 via Le ↦ int
+    }
+    catch err {
+        throw variant BadBounds { message = "exceeds" }
+    }
+}
+
+fn show(list<b8> window) → void {
+    do {
+        let int value ← decode_u64(window)
+        print value
+    }
+    catch err {
+        print "failed"
+    }
+}
+
+main {
+    show([1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 127] ↦ list<b8>)
+    show([0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>)
+    show([1, 2, 3] ↦ list<b8>)
+}
+"#,
+            0,
+        ),
+        // The same chain with the failure text observable: a catch that rethrows what it caught,
+        // two readers of one window, and both byte orders.
+        (
+            "failable_u64_read_failure_text",
+            r#"union Bad {
+    @ shared
+    string message
+
+    BadBounds,
+    BadWire
+}
+
+fn decode_u64(list<b8> window) → int ⇥ Bad {
+    do {
+        return window ↦ u64 via Le ↦ int
+    }
+    catch err {
+        throw variant BadBounds { message = err }
+    }
+}
+
+fn decode_big(list<b8> window) → int ⇥ Bad {
+    do {
+        let int value ← window ↦ u64 via Be ↦ int
+        return value
+    }
+    catch err {
+        throw variant BadWire { message = err }
+    }
+}
+
+fn show(list<b8> window) → void {
+    do {
+        let int value ← decode_u64(window)
+        print value
+        let int other ← decode_big(window)
+        print other
+    }
+    catch err {
+        print err.message
+    }
+}
+
+main {
+    show([1, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 127] ↦ list<b8>)
+    show([0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+    show([255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>)
+    show([1, 2, 3] ↦ list<b8>)
+    show([0, 0, 0, 0, 0, 0, 0, 1] ↦ list<b8>)
+    show([1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>)
+}
+"#,
+            0,
+        ),
+        // A conversion failing in a function whose alternate exit is `unknown` (the open-data
+        // channel) carries its text there, for a text parse and for the `u64` read alike.
+        (
+            "conversion_failure_in_an_unknown_channel",
+            r#"fn to_number(string token) → int ⇥ unknown {
+    return token ↦ int
+}
+
+fn lookup(list<b8> window) → int ⇥ unknown {
+    return window ↦ u64 via Le ↦ int
+}
+
+main {
+    do {
+        print to_number("12")
+        print to_number("x1")
+        print "unreachable"
+    }
+    catch err {
+        print err
+    }
+    do {
+        print lookup([1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>)
+        print lookup([0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>)
+        print "unreachable"
+    }
+    catch err {
+        print err
+    }
+}
+"#,
+            0,
+        ),
         // A difference below the exact interval is not a wrapped word until a store: the
         // expression traps in its own right, as it does on the runner.
         (

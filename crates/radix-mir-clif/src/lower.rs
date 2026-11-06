@@ -40,6 +40,7 @@ use radix_types::{
 };
 
 use crate::abi::{self, AbiTy, RuntimeSymbol};
+pub(crate) use wide::PatternFacts;
 
 mod closure;
 mod convert;
@@ -72,12 +73,21 @@ fn bit_pattern_plan(
     cells: &FxHashSet<Slot>,
     environments: &FxHashSet<Slot>,
     environment_local: Option<MirLocalId>,
+    facts: &PatternFacts,
+    may_return: bool,
 ) -> (FxHashSet<MirTempId>, Option<FxHashSet<Slot>>) {
-    let destinations = wide::bit_pattern_destinations(table, function);
+    let destinations = wide::bit_pattern_destinations(table, function, facts);
     let wide_temps = wide::wide_temps(table, function, &destinations.clone().unwrap_or_default());
     let plan = destinations
         .and_then(|destinations| {
-            wide::bit_pattern_flow(table, function, &destinations, &wide_temps)
+            wide::bit_pattern_flow(
+                table,
+                function,
+                &destinations,
+                &wide_temps,
+                facts,
+                may_return,
+            )
         })
         .filter(|plan| {
             plan.iter().all(|slot| {
@@ -97,14 +107,57 @@ fn bit_pattern_plan(
 
 /// Whether every `b64 ↦ u64` conversion in `function` keeps an exact flow, as lowering will plan
 /// it; the capability pass uses this to name the conversion a gap only where lowering declines it.
-pub(crate) fn bit_pattern_admitted(table: &TypeTable, function: &MirFunction) -> bool {
-    if wide::bit_pattern_destinations(table, function).is_some_and(|found| found.is_empty()) {
+pub(crate) fn bit_pattern_admitted(
+    table: &TypeTable,
+    function: &MirFunction,
+    facts: &PatternFacts,
+) -> bool {
+    if wide::bit_pattern_destinations(table, function, facts).is_some_and(|found| found.is_empty())
+    {
         return true;
     }
     let (cells, environments) = closure::construction_slots(function);
-    bit_pattern_plan(table, function, &cells, &environments, None)
-        .1
-        .is_some()
+    bit_pattern_plan(
+        table,
+        function,
+        &cells,
+        &environments,
+        None,
+        facts,
+        facts.returns(function.id),
+    )
+    .1
+    .is_some()
+}
+
+impl PatternFacts {
+    /// Collect the functions of `program` that pass an exact `u64` as its pattern.
+    ///
+    /// A parameter qualifies when it is read only by range-checked conversions to an integer; a
+    /// function returns a pattern when its result is an exact flow of a `b64 ↦ u64` conversion
+    /// or a byte-list read. Both are properties of the callee body alone, so the facts need no
+    /// fixed point; a caller that cannot keep the value exact declines instead.
+    pub(crate) fn of_program(table: &TypeTable, program: &MirProgram) -> Self {
+        let mut facts = Self::default();
+        for function in &program.functions {
+            let (cells, environments) = closure::construction_slots(function);
+            for index in 0..function.params.len() {
+                if wide::u64_pattern_param(table, function, index, &cells) {
+                    facts.params.insert((function.id, index));
+                }
+            }
+            if function.is_generator || !wide::is_u64_sized(table, function.return_ty) {
+                continue;
+            }
+            let none = Self::default();
+            let (_, plan) =
+                bit_pattern_plan(table, function, &cells, &environments, None, &none, true);
+            if plan.is_some_and(|plan| wide::returns_tracked(function, &plan)) {
+                facts.returns.insert(function.id);
+            }
+        }
+        facts
+    }
 }
 
 /// First lowering/dependency refusal; partial output must be discarded.
@@ -532,6 +585,8 @@ struct ModuleState<'a> {
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
     sermo_handles: FxHashSet<TypeId>,
+    /// Which functions pass an exact `u64` across a call as its pattern.
+    patterns: PatternFacts,
 }
 
 impl ModuleState<'_> {
@@ -776,6 +831,7 @@ pub(super) fn lower_module(
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
         sermo_handles: sermo_handle_types(input.program),
+        patterns: PatternFacts::of_program(input.types, input.program),
     };
 
     let entry = match input.entry {
@@ -869,6 +925,8 @@ struct FunctionLower<'f, 'a> {
     ret_narrow: bool,
     /// Alternate-exit carrier; `None` means an infallible function.
     error_rep: Option<Rep>,
+    /// Whether the alternate exit is `ignotum`, the open-data channel that carries failure text.
+    error_ignotum: bool,
     /// Computed value IDs, recorded before destination-store fitting; unit uses `None`.
     values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
     refs: FxHashMap<&'static str, FuncRef>,
@@ -886,6 +944,12 @@ struct FunctionLower<'f, 'a> {
     /// Whether this function's `b64 ↦ u64` conversions keep an exact flow (see
     /// `wide::bit_pattern_flow`); false declines them.
     bit_pattern_ok: bool,
+    /// The exact-value slots of that plan: the only values this function hands out as a pattern.
+    pattern_slots: handroll::FxHashSet<Slot>,
+    /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
+    pattern_params: handroll::FxHashSet<MirLocalId>,
+    /// Whether this function returns an exact `u64` as its pattern.
+    pattern_return: bool,
     narrow: handroll::FxHashSet<Value>,
     /// Unsigned constants beyond `i64`; narrowing declines rather than emitting a trap.
     huge: handroll::FxHashSet<Value>,
@@ -935,6 +999,12 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         .error_ty
         .map(|error_ty| rep_of(state.input.types, error_ty))
         .transpose()?;
+    let error_ignotum = function.error_ty.is_some_and(|error_ty| {
+        matches!(
+            resolve(state.input.types, error_ty.semantic_id()),
+            Type::Primitive(Primitive::Ignotum)
+        )
+    });
     let mut context = state.module.make_context();
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
@@ -949,6 +1019,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             ret_rep,
             ret_narrow,
             error_rep,
+            error_ignotum,
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
@@ -959,6 +1030,9 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             pointer_params: Vec::new(),
             wide_slots: handroll::FxHashSet::default(),
             bit_pattern_ok: false,
+            pattern_slots: handroll::FxHashSet::default(),
+            pattern_params: handroll::FxHashSet::default(),
+            pattern_return: false,
             narrow: handroll::FxHashSet::default(),
             huge: handroll::FxHashSet::default(),
             arena: None,
@@ -1124,15 +1198,24 @@ impl FunctionLower<'_, '_> {
         let environment_local = environment
             .as_ref()
             .map(|environment| environment.environment_local);
+        self.pattern_return = self.state.patterns.returns(function.id);
         let (wide_temps, bit_plan) = bit_pattern_plan(
             table,
             function,
             &self.cells,
             &environments,
             environment_local,
+            &self.state.patterns,
+            self.pattern_return,
         );
         self.bit_pattern_ok = bit_plan.is_some();
         let bit_plan = bit_plan.unwrap_or_default();
+        self.pattern_slots = bit_plan.clone();
+        for (index, param) in function.params.iter().enumerate() {
+            if self.state.patterns.param(function.id, index) {
+                self.pattern_params.insert(param.local);
+            }
+        }
         for local in &function.locals {
             let env_slot = environments.contains(&Slot::Local(local.id))
                 || environment
@@ -4358,6 +4441,22 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// The value a `return` hands over. A function that returns an exact `u64` as its pattern
+    /// hands over the pattern of a tracked exact value; every other integer narrows to `i64`.
+    fn returned_value(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
+        if self.pattern_return {
+            let tracked = match operand {
+                MirOperand::Temp(id) => self.pattern_slots.contains(&Slot::Temp(*id)),
+                MirOperand::Place(place) => self.pattern_slots.contains(&Self::base_slot(place)),
+                _ => false,
+            };
+            if tracked && let (Some(value), Rep::Int) = self.operand(operand)? {
+                return Ok((Some(self.u64_pattern(value)?), Rep::Int));
+            }
+        }
+        self.operand_narrow(operand)
+    }
+
     /// Keep unit; narrow integer intermediates to `i64`.
     fn operand_narrow(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         match self.operand(operand)? {
@@ -4384,10 +4483,37 @@ impl FunctionLower<'_, '_> {
     /// display and conversions; the slot holds the same bits in an `i64`.
     fn scalar_wide(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_pattern(operand)?;
-        if rep == Rep::Int && !self.is_wide(value) && self.u64_word_operand(operand) {
+        if rep == Rep::Int
+            && !self.is_wide(value)
+            && (self.u64_word_operand(operand) || self.pattern_param_operand(operand))
+        {
             return Ok((self.builder.ins().uextend(types::I128, value), rep));
         }
         Ok((value, rep))
+    }
+
+    /// Whether the operand reads a parameter that takes an exact `u64` as its pattern.
+    fn pattern_param_operand(&self, operand: &MirOperand) -> bool {
+        matches!(
+            operand,
+            MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(local),
+                projections,
+            }) if projections.is_empty() && self.pattern_params.contains(local)
+        )
+    }
+
+    /// The 64-bit pattern of an exact `u64` handed across a call: the value itself when it is
+    /// narrow, the low half of a wide one after checking it lies in `[0, 2^64)`.
+    fn u64_pattern(&mut self, value: Value) -> Lowered<Value> {
+        if !self.is_wide(value) {
+            return Ok(value);
+        }
+        let low = self.builder.ins().ireduce(types::I64, value);
+        let back = self.builder.ins().uextend(types::I128, low);
+        let differs = self.builder.ins().icmp(IntCC::NotEqual, back, value);
+        self.trap_if(differs, trap_text::NUMERUS_OVERFLOW)?;
+        Ok(low)
     }
 
     /// Reject unit; the operand's carrier value as stored, with no extension.
@@ -4643,7 +4769,7 @@ impl FunctionLower<'_, '_> {
         values.push(self.arena.expect("arena entry parameter"));
         values.extend(environment);
         let by_address = self.address_flags(id);
-        let returns = self.call_arguments(&by_address, args, &params, &mut values)?;
+        let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
         self.publish_tensors();
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
@@ -4652,9 +4778,20 @@ impl FunctionLower<'_, '_> {
             && let Some(result) = results.first()
         {
             let (variable, _) = self.place_slot(destination)?;
-            self.builder.def_var(variable, *result);
+            let result = self.pattern_result(destination, *result);
+            self.builder.def_var(variable, result);
         }
         Ok(())
+    }
+
+    /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
+    /// slot holds zero-extended.
+    fn pattern_result(&mut self, destination: &MirPlace, result: Value) -> Value {
+        if !self.is_wide(result) && self.wide_slots.contains(&Self::base_slot(destination)) {
+            self.builder.ins().uextend(types::I128, result)
+        } else {
+            result
+        }
     }
 
     /// Route one call to a dispatch target through the bridge's device-call symbol.
@@ -4883,7 +5020,11 @@ impl FunctionLower<'_, '_> {
             TryTarget::Direct(id, _) => self.address_flags(*id),
             TryTarget::Indirect(..) => indirect_flags.clone(),
         };
-        let returns = self.call_arguments(&by_address, args, &param_reps, &mut values)?;
+        let direct = match &target {
+            TryTarget::Direct(id, _) => Some(*id),
+            TryTarget::Indirect(..) => None,
+        };
+        let returns = self.call_arguments(&by_address, args, &param_reps, direct, &mut values)?;
         self.publish_tensors();
         let call = match target {
             TryTarget::Direct(id, _) => {
@@ -4919,6 +5060,7 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("failable call result"))?;
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
+            let result = self.pattern_result(destination, result);
             self.builder.def_var(variable, result);
         }
         self.builder.ins().jump(ok_target, &[]);
@@ -7753,11 +7895,24 @@ impl FunctionLower<'_, '_> {
         by_address: &[bool],
         args: &[MirOperand],
         param_reps: &[Rep],
+        callee: Option<MirFunctionId>,
         values: &mut Vec<Value>,
     ) -> Lowered<Vec<(StackSlot, usize, Rep)>> {
         let mut returns = Vec::new();
         for (position, arg) in args.iter().enumerate() {
-            let (value, have) = self.scalar(arg)?;
+            // A parameter that takes an exact `u64` as its pattern receives the pattern of the
+            // exact value, which no `i64` narrowing could carry.
+            let (value, have) = if callee.is_some_and(|id| self.state.patterns.param(id, position))
+            {
+                let (value, have) = self.scalar_wide(arg)?;
+                if have == Rep::Int {
+                    (self.u64_pattern(value)?, have)
+                } else {
+                    (value, have)
+                }
+            } else {
+                self.scalar(arg)?
+            };
             let value = match param_reps.get(position) {
                 Some(want) => self.coerce(value, have, *want)?,
                 None => value,
@@ -7838,7 +7993,7 @@ impl FunctionLower<'_, '_> {
                     results.push(self.builder.ins().iconst(types::I8, 0));
                 }
                 if let Some(operand) = value
-                    && let (Some(value), have) = self.operand_narrow(operand)?
+                    && let (Some(value), have) = self.returned_value(operand)?
                 {
                     let value = self.coerce(value, have, self.ret_rep)?;
                     let value = if self.ret_narrow {
