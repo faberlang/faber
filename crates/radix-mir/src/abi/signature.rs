@@ -29,10 +29,10 @@
 //! launch remain separate consumer responsibilities.
 
 use crate::{
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirFunction, MirIntrinsic,
-    MirLayoutKind, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase,
-    MirScalarLayout, MirScanOp, MirStatementKind, MirTerminatorKind, MirType, MirValidationContext,
-    MirValueKind,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirFunction,
+    MirIntrinsic, MirLayoutKind, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace,
+    MirPlaceBase, MirScalarLayout, MirScanOp, MirStatementKind, MirTerminatorKind, MirType,
+    MirValidationContext, MirValueKind,
 };
 use radix_lexer::Interner;
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
@@ -893,6 +893,8 @@ fn append_tensor_extent_resources(
     collect_matmul_runtime_reads(function, validation, &mut collected.reads);
     collect_gather_runtime_reads(function, validation, &mut collected.reads);
     collect_rowop_runtime_reads(function, validation, &mut collected.reads);
+    collect_attention_runtime_reads(function, validation, &mut collected.reads);
+    collect_elementwise_runtime_reads(function, validation, &mut collected.reads);
     if collected.non_parameter_operand {
         return Err(MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_OPERAND));
     }
@@ -990,7 +992,120 @@ fn append_tensor_extent_resources(
             .binding;
         push_axis_extent_resource(signature, tensor_binding, axis, validation)?;
     }
+    if kernel_has_collection_op(function, |op| op == MirCollectionOp::TensorBatchedAttention)
+        && signature
+            .resources()
+            .any(MirKernelResource::is_runtime_shaped)
+        && !signature
+            .resources()
+            .any(|resource| resource.kind == MirKernelResourceKind::RuntimeExtent)
+        && let Some(extent_ty) = validation
+            .types
+            .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+    {
+        let binding = next_free_binding(signature);
+        signature
+            .extra_inputs
+            .push(runtime_extent_resource(binding, extent_ty));
+    }
     Ok(())
+}
+
+/// Collect dynamic axes consumed by pointwise tensor operations. Runtime
+/// rank-extension broadcasts need the source's actual trailing width at
+/// the same launch as the output element count.
+fn collect_elementwise_runtime_reads(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    reads: &mut Vec<(MirLocalId, u32)>,
+) {
+    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+        let Some(op) = crate::collection_ops::statement_collection_op(statement) else {
+            continue;
+        };
+        if !matches!(
+            op,
+            MirCollectionOp::TensorAdd
+                | MirCollectionOp::TensorSub
+                | MirCollectionOp::TensorMul
+                | MirCollectionOp::TensorDiv
+        ) {
+            continue;
+        }
+        let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+            continue;
+        };
+        for operand in call.args.iter().take(2) {
+            let MirOperand::Place(place) = operand else {
+                continue;
+            };
+            if !place.projections.is_empty() {
+                continue;
+            }
+            let MirPlaceBase::Local(local) = place.base else {
+                continue;
+            };
+            let Some(ty) = crate::local_ty::local_ty(function, local) else {
+                continue;
+            };
+            let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+                continue;
+            };
+            for (axis, dim) in dims.iter().enumerate() {
+                if matches!(dim, crate::tensor_type::Dim::Runtime)
+                    && let Ok(axis) = u32::try_from(axis)
+                {
+                    reads.push((local, axis));
+                }
+            }
+        }
+    }
+}
+
+/// Collect every dynamic axis read by batched attention operands. Projection
+/// rows and fused-prefix Q/K/V shapes are consumed by the Metal body even
+/// though they are not explicit MIR `TensorExtent` reads.
+fn collect_attention_runtime_reads(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    reads: &mut Vec<(MirLocalId, u32)>,
+) {
+    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+        let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+            continue;
+        };
+        if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorBatchedAttention) {
+            continue;
+        }
+        for operand in call
+            .args
+            .iter()
+            .take_while(|operand| matches!(operand, MirOperand::Place(_)))
+        {
+            let MirOperand::Place(place) = operand else {
+                continue;
+            };
+            if !place.projections.is_empty() {
+                continue;
+            }
+            let MirPlaceBase::Local(local) = place.base else {
+                continue;
+            };
+            let Some(ty) = crate::local_ty::local_ty(function, local) else {
+                continue;
+            };
+            let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+                continue;
+            };
+            for (axis, dim) in dims.iter().enumerate() {
+                if matches!(dim, crate::tensor_type::Dim::Runtime)
+                    && let Ok(axis) = u32::try_from(axis)
+                {
+                    reads.push((local, axis));
+                }
+            }
+        }
+    }
 }
 
 /// Collect all tensor axes needed by a scan term/key capture into the enclosing kernel ABI.

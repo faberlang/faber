@@ -29,6 +29,8 @@ use crate::{
 use radix_lexer::Interner;
 use radix_types::NumericWidth;
 
+use crate::tensor_type::Dim;
+
 use super::{
     ERR_KERNEL_BUILTIN_DUPLICATE_NAME, ERR_KERNEL_BUILTIN_UNKNOWN_NAME, MirAbiError,
     MirKernelBufferBindingKind, MirKernelBuiltin, MirKernelBuiltinInput, MirKernelDispatchSize,
@@ -1438,40 +1440,63 @@ fn batched_attention_contract(
     // the seq const (which may be the N+1 conversation position on a
     // dense continuation while the step itself is a single decode row).
     let step_rows = if is_projection {
-        projection_step_rows(function, args, validation, hidden)?
+        Some(projection_step_rows(function, args, validation, hidden)?)
     } else {
-        seq
+        None
     };
     let output_ty = destination
         .and_then(crate::read_analysis::place_local_base)
         .and_then(|local| crate::local_ty::local_ty(function, local))
         .ok_or_else(|| MirAbiError::new("batched attention output has no typed local"))?;
-    let output_dims =
-        crate::tensor_type::tensor_literal_dims(output_ty, validation).map_err(MirAbiError::new)?;
+    let seq_dim = if let Some(rows) = step_rows {
+        rows
+    } else if matches!(
+        kind,
+        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor
+    ) {
+        attention_query_rows_dim(function, args, validation).unwrap_or(Dim::Literal(seq))
+    } else {
+        Dim::Literal(seq)
+    };
+    // Runtime row shapes are resolved from the call's TensorAxisExtent; the
+    // plan retains a positive placeholder only for its static structural facts.
+    let plan_seq = match seq_dim {
+        Dim::Literal(rows) => rows,
+        Dim::Runtime => 1,
+    };
     let expected = match kind {
-        crate::kernel_plan::BatchedAttentionKind::ProjectionQ
-        | crate::kernel_plan::BatchedAttentionKind::ProjectionK
+        crate::kernel_plan::BatchedAttentionKind::ProjectionQ => vec![
+            Dim::Literal(kv_heads),
+            Dim::Literal(q_per_kv),
+            seq_dim,
+            Dim::Literal(head_dim),
+        ],
+        crate::kernel_plan::BatchedAttentionKind::ProjectionK
         | crate::kernel_plan::BatchedAttentionKind::ProjectionV => {
-            // Keep Q explicit as [kv_group, query_head, M, head_dim]
-            // even when the physical projection has one contiguous head
-            // axis. The sentinel and context contract depend on this rank-4
-            // view, so no emitter may flatten the GQA mapping implicitly.
-            if matches!(kind, crate::kernel_plan::BatchedAttentionKind::ProjectionQ) {
-                vec![kv_heads, q_per_kv, step_rows, head_dim]
-            } else {
-                vec![kv_heads, step_rows, head_dim]
-            }
+            vec![Dim::Literal(kv_heads), seq_dim, Dim::Literal(head_dim)]
         }
         crate::kernel_plan::BatchedAttentionKind::Scores
-        | crate::kernel_plan::BatchedAttentionKind::Softmax => {
-            vec![kv_heads, q_per_kv, seq, seq]
+        | crate::kernel_plan::BatchedAttentionKind::Softmax => vec![
+            Dim::Literal(kv_heads),
+            Dim::Literal(q_per_kv),
+            Dim::Literal(seq),
+            Dim::Literal(seq),
+        ],
+        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor => {
+            vec![seq_dim, Dim::Literal(hidden)]
         }
-        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor => vec![seq, hidden],
     };
+    let output_dims =
+        crate::tensor_type::tensor_dims(output_ty, validation).map_err(MirAbiError::new)?;
     if output_dims != expected {
-        return Err(MirAbiError::new(format!(
-            "batched attention {kind:?} output dims {output_dims:?} do not match {expected:?}"
-        )));
+        let detail = format!("{kind:?} output dims {output_dims:?}, expected {expected:?}");
+        return Err(MirAbiError::with_detail(
+            format!(
+                "batched attention {kind:?} output dims {output_dims:?} do not match {expected:?}"
+            ),
+            "mir_batched_attention_output_dims_mismatch",
+            detail,
+        ));
     }
     let layout = if is_projection {
         Some(packed_layout_from_operand(
@@ -1494,15 +1519,24 @@ fn batched_attention_contract(
     } else {
         0
     };
-    let output_elements = expected.iter().try_fold(1u64, |product, dim| {
-        product
-            .checked_mul(*dim)
-            .ok_or_else(|| MirAbiError::new("batched attention output size overflow"))
-    })?;
-    // Expand only the enabled single-row launch domain. The logical destination shape was
-    // checked above and must remain unpadded for buffer sizing and subsequent attention steps.
+    let runtime_shape = expected.iter().any(|dim| matches!(dim, Dim::Runtime));
+    let output_elements = if runtime_shape {
+        crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+    } else {
+        expected.iter().try_fold(1u64, |product, dim| {
+            let Dim::Literal(dim) = dim else {
+                unreachable!("runtime shape was handled above")
+            };
+            product
+                .checked_mul(*dim)
+                .ok_or_else(|| MirAbiError::new("batched attention output size overflow"))
+        })?
+    };
+    // Expand only the enabled single-row launch domain. Runtime row counts
+    // retain the ordinary tiled body; their call-time size is not assumed to
+    // be one merely because the plan stores a structural placeholder.
     let output_elements = if is_projection
-        && step_rows == 1
+        && step_rows == Some(Dim::Literal(1))
         && crate::device_program_plans::DECODE_GEMV_SELECTION_ENABLED
     {
         output_elements
@@ -1515,7 +1549,7 @@ fn batched_attention_contract(
         kind,
         kv_heads,
         q_per_kv,
-        seq: step_rows,
+        seq: plan_seq,
         head_dim,
         hidden,
         layout,
@@ -1562,7 +1596,7 @@ fn projection_step_rows(
     args: &[MirOperand],
     validation: &MirValidationContext<'_>,
     hidden: u64,
-) -> Result<u64, MirAbiError> {
+) -> Result<Dim, MirAbiError> {
     let Some(input_ty) = args
         .first()
         .and_then(|arg| crate::local_ty::operand_ty(function, arg))
@@ -1571,25 +1605,39 @@ fn projection_step_rows(
             "batched projection requires a rank-2 input tensor",
         ));
     };
-    let dims =
-        crate::tensor_type::tensor_literal_dims(input_ty, validation).map_err(MirAbiError::new)?;
+    let dims = crate::tensor_type::tensor_dims(input_ty, validation).map_err(MirAbiError::new)?;
     if dims.len() != 2 {
         return Err(MirAbiError::new(
             "batched projection input must be rank-2 [M, hidden]",
         ));
     }
-    if dims[0] == 0 {
+    if dims[0] == Dim::Literal(0) {
         return Err(MirAbiError::new(
             "batched projection row count must be non-zero",
         ));
     }
-    if dims[1] != hidden {
+    if dims[1] != Dim::Literal(hidden) {
         return Err(MirAbiError::new(format!(
-            "batched projection input hidden {} does not match axis {hidden}",
+            "batched projection input hidden {:?} does not match axis {hidden}",
             dims[1]
         )));
     }
     Ok(dims[0])
+}
+
+/// Recover the query-row dimension for fused context attention. The rank-4
+/// query layout is `[kv_heads, q_per_kv, rows, head_dim]`; unknown/missing
+/// operands leave the call's explicit sequence constant authoritative.
+fn attention_query_rows_dim(
+    function: &MirFunction,
+    args: &[MirOperand],
+    validation: &MirValidationContext<'_>,
+) -> Option<Dim> {
+    let ty = args
+        .first()
+        .and_then(|arg| crate::local_ty::operand_ty(function, arg))?;
+    let dims = crate::tensor_type::tensor_dims(ty, validation).ok()?;
+    (dims.len() == 4).then_some(dims[2])
 }
 
 /// Read a signed nonnegative or unsigned constant at `index`; missing/noninteger values error.

@@ -472,6 +472,13 @@ fn extent_product_overflow_is_an_error() {
 }
 
 #[test]
+fn elementwise_runtime_bias_width_mismatch_is_recoverable_before_dispatch() {
+    let mismatch = geometry_for_call(&elementwise(), &[vec![3, 4], vec![5], vec![3, 4]])
+        .expect_err("a runtime bias width that differs from the result is not silently reshaped");
+    assert_eq!(mismatch.code, GEOMETRY_SHAPE_NOT_COVERED);
+}
+
+#[test]
 fn rms_normalization_generic_body_has_flat_output_geometry() {
     use MirKernelResourceAccess::{Read, Write};
 
