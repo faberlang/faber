@@ -1329,21 +1329,36 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         Ok((self.builder.ins().fcmp(cc, left, right), Carrier::Bool))
     }
 
-    /// The runner's extremum: a number beats NaN, the previous value is
-    /// retained on ties (`if !b.is_nan() && (a.is_nan() || wins) { b } else { a }`).
-    fn extremum_float(&mut self, a: Value, b: Value, take_greater: bool) -> Value {
-        let nan_a = self.builder.ins().fcmp(FloatCC::NotEqual, a, a);
-        let nan_b = self.builder.ins().fcmp(FloatCC::NotEqual, b, b);
+    /// Whether a new float is a winning arg-extremum candidate. The previous
+    /// winner survives ties and NaN candidates; a numeric candidate replaces a
+    /// NaN score, matching the interpreter's left-to-right fold.
+    fn arg_extremum_better_float(
+        &mut self,
+        previous: Value,
+        next: Value,
+        take_greater: bool,
+    ) -> Value {
+        let previous_nan = self
+            .builder
+            .ins()
+            .fcmp(FloatCC::NotEqual, previous, previous);
+        let next_nan = self.builder.ins().fcmp(FloatCC::NotEqual, next, next);
         let cc = if take_greater {
             FloatCC::GreaterThan
         } else {
             FloatCC::LessThan
         };
-        let wins = self.builder.ins().fcmp(cc, b, a);
+        let wins = self.builder.ins().fcmp(cc, next, previous);
         let one = self.builder.ins().iconst(types::I8, 1);
-        let b_number = self.builder.ins().bxor(nan_b, one);
-        let a_nan_or_wins = self.builder.ins().bor(nan_a, wins);
-        let take_b = self.builder.ins().band(b_number, a_nan_or_wins);
+        let next_number = self.builder.ins().bxor(next_nan, one);
+        let previous_nan_or_wins = self.builder.ins().bor(previous_nan, wins);
+        self.builder.ins().band(next_number, previous_nan_or_wins)
+    }
+
+    /// The runner's extremum: a number beats NaN, the previous value is
+    /// retained on ties (`if !b.is_nan() && (a.is_nan() || wins) { b } else { a }`).
+    fn extremum_float(&mut self, a: Value, b: Value, take_greater: bool) -> Value {
+        let take_b = self.arg_extremum_better_float(a, b, take_greater);
         self.builder.ins().select(take_b, b, a)
     }
 
@@ -1618,6 +1633,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
 
         let round_f32 = rounds_f32(self.types, op.term_ty);
+        let arg_extremum = matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin);
+        if arg_extremum && rank != 1 {
+            return Err("kernel arg-extremum requires rank one".to_owned());
+        }
         let blocked_float_reduce = op.form == radix_mir::MirFilumForm::Grid
             && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
             && matches!(
@@ -1670,7 +1689,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let partial_count_variable = self.builder.declare_var(types::I64);
         let supported = matches!(
             op.op,
-            MirReduceOp::Sum | MirReduceOp::Product | MirReduceOp::Max | MirReduceOp::Min
+            MirReduceOp::Sum
+                | MirReduceOp::Product
+                | MirReduceOp::Max
+                | MirReduceOp::Min
+                | MirReduceOp::ArgMax
+                | MirReduceOp::ArgMin
         );
         if !supported {
             return Err(format!("kernel reduce operator {:?}", op.op));
@@ -1729,7 +1753,25 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         match term.carrier {
             Carrier::Float => {
                 let previous = self.builder.use_var(acc_variable);
-                let combined = self.combine_float(op.op, previous, next, round_f32)?;
+                let better = if arg_extremum {
+                    Some(self.arg_extremum_better_float(
+                        previous,
+                        next,
+                        op.op == MirReduceOp::ArgMax,
+                    ))
+                } else {
+                    None
+                };
+                let combined = if let Some(better) = better {
+                    self.builder.ins().select(better, next, previous)
+                } else {
+                    self.combine_float(op.op, previous, next, round_f32)?
+                };
+                if let Some(better) = better {
+                    let winner = self.builder.use_var(winner_variable);
+                    let winner = self.builder.ins().select(better, index, winner);
+                    self.builder.def_var(winner_variable, winner);
+                }
                 if blocked_float_reduce {
                     let block_size = self.builder.ins().iconst(types::I64, 1_024);
                     let remainder = self.builder.ins().urem(next_index, block_size);
@@ -1817,8 +1859,22 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             _ => {
                 let previous = self.builder.use_var(acc_int_variable);
-                let combined = self.combine_int(op.op, previous, next)?;
-                self.builder.def_var(acc_int_variable, combined);
+                if arg_extremum {
+                    let cc = if op.op == MirReduceOp::ArgMax {
+                        IntCC::SignedGreaterThan
+                    } else {
+                        IntCC::SignedLessThan
+                    };
+                    let better = self.builder.ins().icmp(cc, next, previous);
+                    let combined = self.builder.ins().select(better, next, previous);
+                    self.builder.def_var(acc_int_variable, combined);
+                    let winner = self.builder.use_var(winner_variable);
+                    let winner = self.builder.ins().select(better, index, winner);
+                    self.builder.def_var(winner_variable, winner);
+                } else {
+                    let combined = self.combine_int(op.op, previous, next)?;
+                    self.builder.def_var(acc_int_variable, combined);
+                }
                 self.builder.def_var(index_variable, next_index);
                 self.builder.ins().jump(loop_head, &[]);
             }
@@ -1849,11 +1905,19 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.store_slot(destination, result, Carrier::Float)?;
             }
             Carrier::Float => {
-                let acc = self.builder.use_var(acc_variable);
-                self.store_slot(destination, acc, Carrier::Float)?;
+                let acc = if arg_extremum {
+                    self.builder.use_var(winner_variable)
+                } else {
+                    self.builder.use_var(acc_variable)
+                };
+                self.store_slot(destination, acc, Carrier::Int)?;
             }
             _ => {
-                let acc = self.builder.use_var(acc_int_variable);
+                let acc = if arg_extremum {
+                    self.builder.use_var(winner_variable)
+                } else {
+                    self.builder.use_var(acc_int_variable)
+                };
                 self.store_slot(destination, acc, Carrier::Int)?;
             }
         }
@@ -2674,3 +2738,7 @@ fn int_bounds_f64(width: NumericWidth) -> (f64, f64) {
         _ => (0.0, 18_446_744_073_709_551_616.0),
     }
 }
+
+#[cfg(test)]
+#[path = "lower_test.rs"]
+mod tests;
