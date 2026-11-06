@@ -96,8 +96,8 @@ target/debug/faber run --device reference corpus/simulations/rocket-nozzle-flow/
 target/debug/faber run --device cpu --threads 2 corpus/simulations/rocket-nozzle-flow/smoke
 ```
 
-The suite runs this case on the runner lane (`sim/rocket-nozzle-flow` in
-`corpus-suites/full/`). The smoke's wall time is dominated by the fixed
+The suite runs this case on the runner lane (`rocket-nozzle-flow/smoke` in
+`corpus/simulations/`). The smoke's wall time is dominated by the fixed
 per-invocation package analysis and device-image build of the q1D solver's
 kernel set; the four-step slice itself is milliseconds, and step count does
 not move the runtime. This smoke is short correctness coverage. It does not

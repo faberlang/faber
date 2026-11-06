@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
 h264-encoder,clip,16,16,frames,2,qp,28
 h264-encoder,stream-bytes,124

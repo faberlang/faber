@@ -46,9 +46,10 @@
 //!
 //! Effects include reading manifests and input files, locating or materializing runtimes, launching child
 //! commands, draining both output pipes, and killing process groups on timeout. Build executors may
-//! write under `<suite>/target/corpus/<lane>`. The runner caps concurrency and restores suite order
-//! before printing schema-1 JSON case rows and a final summary to stdout; its human summary goes to
-//! stderr. Other executors own their corresponding row and summary production.
+//! write under the suite workspace (`suite_workspace`: `<repo>/target/corpus/<suite path>/<lane>`,
+//! never inside the suite). The runner caps concurrency and restores suite order before printing
+//! schema-1 JSON case rows and a final summary to stdout; its human summary goes to stderr. Other
+//! executors own their corresponding row and summary production.
 //!
 //! Load/configuration failures stop before execution with classified exit statuses; `fail_*`
 //! helpers print a JSON error row. Missing features use the relevant feature gate. During runner
@@ -99,6 +100,8 @@ use std::time::{Duration, Instant};
 
 /// File name that marks a directory as a case.
 const CASE_MANIFEST: &str = "case.toml";
+/// A directory holding one (and no `case.toml`) is a package case.
+const PACKAGE_MANIFEST: &str = "faber.toml";
 
 /// Default wall-clock bound, in seconds, for a case child; individual run pins may override it.
 /// Setup uses at least this bound, while process cleanup can add drain grace.
@@ -125,6 +128,16 @@ struct SuiteManifest {
     /// (`../../corpus/behavior`) to serve a case container outside the suite; only an
     /// absolute path is refused.
     cases_dir: PathBuf,
+    /// Explicit case list, relative to `cases_dir`, used instead of discovery when non-empty: each
+    /// entry is a `.fab` file, a package directory, or a `case.toml` directory. For a container
+    /// whose cases sit inside larger packages (a simulation's `smoke/` package).
+    #[serde(default)]
+    cases: Vec<PathBuf>,
+    /// Shared known-results file, relative to the suite root (see `KnownResults`).
+    known_results: Option<PathBuf>,
+    /// Expectation group of the suite's self-describing cases whose header names none, so the
+    /// suite's `[expectations.<group>]` rows apply to them.
+    group: Option<String>,
     /// True when the `rust` and `canonical` lanes must run against the runtime
     /// embedded in this binary rather than a path the suite configures; the
     /// suite then must not set those targets' `runtime` at all.
@@ -314,6 +327,9 @@ struct CaseSpec {
     /// Reject-oracle tokens from a single-file header's top-level `diagnostics`
     /// key, in the written order; empty when the header carries no key.
     diagnostics: Vec<String>,
+    /// The input header's top-level `category` (reference frontmatter); it becomes the case's
+    /// category only in a suite that declares `[domains]` (`CaseOverlay`).
+    frontmatter_category: Option<String>,
     /// The streams the input file declares.
     sections: InputSections,
 }
@@ -1073,19 +1089,23 @@ fn single_file_spec(
     dir: PathBuf,
     sections: InputSections,
 ) -> Result<CaseSpec, String> {
-    let (header, diagnostics) = match sections.header.as_deref() {
-        None => (None, Vec::new()),
+    let (header, diagnostics, frontmatter_category) = match sections.header.as_deref() {
+        None => (None, Vec::new(), None),
         Some(text) => {
             let mut table: toml::Table = toml::from_str(text)
                 .map_err(|error| format!("{id}: invalid header in {}: {error}", input.display()))?;
             let diagnostics = header_diagnostics(&table)
                 .map_err(|reason| format!("{id}: {reason} in {}", input.display()))?;
+            let frontmatter_category = table
+                .get("category")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned);
             let header = table
                 .remove("case")
                 .map(toml::Value::try_into::<CaseHeader>)
                 .transpose()
                 .map_err(|error| format!("{id}: invalid [case] in {}: {error}", input.display()))?;
-            (header, diagnostics)
+            (header, diagnostics, frontmatter_category)
         }
     };
     let header = header.unwrap_or(CaseHeader {
@@ -1111,6 +1131,7 @@ fn single_file_spec(
         targets: header.targets,
         default: header.default,
         diagnostics,
+        frontmatter_category,
         sections,
     })
 }
@@ -1224,16 +1245,47 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         return Err(format!("cases directory is missing: {}", cases_root.display()).into());
     }
     let mut case_paths = Vec::new();
-    find_cases(&cases_root, &mut case_paths)?;
+    if suite.cases.is_empty() {
+        find_cases(&cases_root, &mut case_paths)?;
+    } else {
+        for case in &suite.cases {
+            case_paths.push(listed_case(&cases_root, case)?);
+        }
+    }
     // Directory order is filesystem order; sorting by path makes both the case
     // list and the JSONL stream deterministic across machines and runs.
     case_paths.sort();
     if case_paths.is_empty() {
         return Err(format!("no cases under {}", cases_root.display()).into());
     }
+    if suite
+        .known_results
+        .as_ref()
+        .is_some_and(|path| path.is_absolute())
+    {
+        return Err("known_results must stay relative".to_owned().into());
+    }
+    let overlay = CaseOverlay {
+        known: suite
+            .known_results
+            .as_ref()
+            .map(|path| KnownResults::load(&root.join(path)))
+            .transpose()?,
+        frontmatter_categories: !suite.domains.is_empty(),
+        group: suite.group.clone(),
+    };
     let mut cases = case_paths
         .iter()
-        .map(|path| load_case(path, &cases_root, target, &roots, &suite.expectations))
+        .map(|path| {
+            load_case(
+                path,
+                &cases_root,
+                target,
+                &roots,
+                &suite.expectations,
+                &overlay,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let domains = selection::DomainTable::from_manifest(suite.domains)
         .map_err(|message| format!("invalid {}: {message}", manifest_path.display()))?;
@@ -1393,14 +1445,37 @@ fn resolve_suite_roots(
         .collect()
 }
 
-/// Collect the case paths under `dir`: a `case.toml` is a directory case, any other `.fab` file is
-/// a single-file case. A directory holding a `case.toml` is a case and is not descended into; any
-/// other directory is recursed into. A stray `.expected` outside a case directory is an error: a
+/// Where a suite's lanes build: `<repo>/target/corpus/<suite path in repo>`, beside cargo's own
+/// output, so no build tree lands among sources. A suite outside any Git checkout builds under the
+/// Faber cache instead (`<cache>/corpus/<absolute suite path>`). Each lane takes its own
+/// subdirectory of the returned path.
+pub(super) fn suite_workspace(suite: &Path) -> PathBuf {
+    let suite = fs::canonicalize(suite).unwrap_or_else(|_| suite.to_path_buf());
+    if let Some(repo) = suite.ancestors().find(|dir| dir.join(".git").exists()) {
+        let relative = suite.strip_prefix(repo).unwrap_or(Path::new(""));
+        return repo.join("target").join("corpus").join(relative);
+    }
+    let relative: PathBuf = suite
+        .components()
+        .filter(|component| matches!(component, Component::Normal(_)))
+        .collect();
+    faber_cli::package::cache_dir()
+        .join("corpus")
+        .join(relative)
+}
+
+/// Collect the case paths under `dir`: a `case.toml` is a directory case, a directory holding a
+/// `faber.toml` (and no `case.toml`) is a package case, and any other `.fab` file is a single-file
+/// case. A case directory is not descended into; any other directory is recursed into. A stray `.expected` outside a case directory is an error: a
 /// sidecar the loader would otherwise silently ignore is surfaced instead.
 fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     let marker = dir.join(CASE_MANIFEST);
     if marker.is_file() {
         cases.push(marker);
+        return Ok(());
+    }
+    if dir.join(PACKAGE_MANIFEST).is_file() {
+        cases.push(dir.to_path_buf());
         return Ok(());
     }
     let unreadable = |message: String| SuiteError::with_status(exit_status::NO_INPUT, message);
@@ -1432,68 +1507,213 @@ fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
     Ok(())
 }
 
-/// Load one case from its path: a `case.toml` goes to `parse_case`, any other file is a
-/// single-file case for `parse_source_case`. I/O errors on a manifest use `NO_INPUT` while parse
-/// errors become `CONFIG`. The parsers can be exercised on text without a manifest file, but
-/// named-root input resolution inside `parse_case` still touches the filesystem.
+/// Load one case from its path: a `case.toml` goes to `parse_case`; a package directory
+/// (`package_case_spec`) or any other file (`source_case_spec`) is a self-describing case, which
+/// takes the suite's `overlay` before its pin is chosen. I/O errors on a manifest use `NO_INPUT`
+/// while parse errors become `CONFIG`. Named-root input resolution inside `parse_case` touches the
+/// filesystem.
 fn load_case(
     path: &Path,
     cases_root: &Path,
     target: &str,
     roots: &BTreeMap<String, PathBuf>,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    overlay: &CaseOverlay,
 ) -> Result<Case, SuiteError> {
-    if path.file_name().is_none_or(|name| name != CASE_MANIFEST) {
-        return Ok(parse_source_case(path, cases_root, target, expectations)?);
-    }
-    let text = fs::read_to_string(path).map_err(|error| {
-        SuiteError::with_status(
-            exit_status::NO_INPUT,
-            format!("cannot read {}: {error}", path.display()),
-        )
-    })?;
-    Ok(parse_case(
-        &text,
-        path,
-        cases_root,
-        target,
-        roots,
-        expectations,
-    )?)
+    let mut spec = if path.is_dir() {
+        package_case_spec(path, cases_root)?
+    } else if path.file_name().is_none_or(|name| name != CASE_MANIFEST) {
+        source_case_spec(path, cases_root)?
+    } else {
+        let text = fs::read_to_string(path).map_err(|error| {
+            SuiteError::with_status(
+                exit_status::NO_INPUT,
+                format!("cannot read {}: {error}", path.display()),
+            )
+        })?;
+        return Ok(parse_case(
+            &text,
+            path,
+            cases_root,
+            target,
+            roots,
+            expectations,
+        )?);
+    };
+    overlay.apply(&mut spec)?;
+    Ok(resolve_case(spec, target, expectations)?)
 }
 
-/// Load a single-file case: the `.fab` file at `source_path`, beneath `cases_root`, is the case. Its
-/// id is its path relative to `cases_root` with `/` separators, its working directory is its
-/// parent, and its `[case]` header and sections supply everything a `case.toml` would.
+/// A case's id: its path relative to `cases_root`, with `/` separators.
+fn case_id(path: &Path, cases_root: &Path) -> Result<String, String> {
+    Ok(path
+        .strip_prefix(cases_root)
+        .map_err(|_| {
+            format!(
+                "{} is not inside the cases root {}",
+                path.display(),
+                cases_root.display()
+            )
+        })?
+        .to_string_lossy()
+        .replace('\\', "/"))
+}
+
+/// The spec of a single-file case: the `.fab` file at `source_path`, beneath `cases_root`, is the
+/// case. Its working directory is its parent, and its `[case]` header and sections supply
+/// everything a `case.toml` would.
 ///
 /// # Errors
 ///
-/// Returns a message for an unreadable or unsplittable file, an invalid `[case]` table (unknown
-/// keys included), or any pin the shared resolution refuses. No program is run.
+/// Returns a message for an unreadable or unsplittable file or an invalid `[case]` table (unknown
+/// keys included). No program is run.
+fn source_case_spec(source_path: &Path, cases_root: &Path) -> Result<CaseSpec, String> {
+    let id = case_id(source_path, cases_root)?;
+    let dir = source_path
+        .parent()
+        .ok_or_else(|| format!("{id}: {} has no parent directory", source_path.display()))?
+        .to_path_buf();
+    let sections = read_input_sections(source_path).map_err(|error| format!("{id}: {error}"))?;
+    single_file_spec(id, source_path.to_path_buf(), dir, sections)
+}
+
+/// A single-file case resolved for `target` with no suite overlay.
+#[cfg(test)]
 fn parse_source_case(
     source_path: &Path,
     cases_root: &Path,
     target: &str,
     expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
 ) -> Result<Case, String> {
-    let id = source_path
-        .strip_prefix(cases_root)
-        .map_err(|_| {
-            format!(
-                "{} is not inside the cases root {}",
-                source_path.display(),
-                cases_root.display()
+    resolve_case(
+        source_case_spec(source_path, cases_root)?,
+        target,
+        expectations,
+    )
+}
+
+/// The spec of a package case: the directory `package`, beneath `cases_root`, holds a
+/// `faber.toml` and is the case's input and working directory. Its entry unit's `[case]` header and
+/// sections supply everything a `case.toml` would, exactly as for a bare package input
+/// (`single_case`).
+///
+/// # Errors
+///
+/// Returns a classified diagnostic when the entry unit cannot be discovered, and a message for an
+/// unreadable entry or an invalid `[case]` table.
+fn package_case_spec(package: &Path, cases_root: &Path) -> Result<CaseSpec, SuiteError> {
+    let id = case_id(package, cases_root)?;
+    let sections = read_input_sections(&discover_entry(package)?)?;
+    Ok(single_file_spec(
+        id,
+        package.to_path_buf(),
+        package.to_path_buf(),
+        sections,
+    )?)
+}
+
+/// What a suite lays over its self-describing cases (single files and packages) before a pin is
+/// chosen: its default expectation group, its shared known results, and the input header's own
+/// `category` when the suite declares `[domains]`. A `case.toml` case carries its own pins and category and is not touched.
+struct CaseOverlay {
+    known: Option<KnownResults>,
+    frontmatter_categories: bool,
+    group: Option<String>,
+}
+
+impl CaseOverlay {
+    /// Fill `spec` from the overlay. A known pin applies only to a target the case's header does
+    /// not pin itself (`[case.targets.<name>]` wins).
+    fn apply(&self, spec: &mut CaseSpec) -> Result<(), String> {
+        if spec.group.is_none() {
+            spec.group.clone_from(&self.group);
+        }
+        if self.frontmatter_categories && spec.category.is_none() {
+            spec.category = spec.frontmatter_category.take();
+        }
+        if let Some(known) = &self.known
+            && let Some(pins) = known.pins_for(&spec.input)?
+        {
+            for (target, pin) in pins {
+                spec.targets
+                    .entry(target.clone())
+                    .or_insert_with(|| pin.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Known per-target results kept in one shared file, named by a suite's `known_results`: a JSON
+/// object keyed by each case input's path relative to the file's own directory, whose values are
+/// `{"targets": {<target>: <pin>}}` with the pin shape of `[case.targets.<target>]`. Several suites
+/// may share one file. A key that names no existing path is stale and fails the load.
+struct KnownResults {
+    /// Canonical directory the keys are relative to.
+    dir: PathBuf,
+    cases: BTreeMap<String, KnownCase>,
+}
+
+/// One case's entry in a known-results file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnownCase {
+    targets: BTreeMap<String, TargetExpectation>,
+}
+
+impl KnownResults {
+    fn load(path: &Path) -> Result<Self, SuiteError> {
+        let text = fs::read_to_string(path).map_err(|error| {
+            SuiteError::with_status(
+                exit_status::NO_INPUT,
+                format!("cannot read {}: {error}", path.display()),
             )
-        })?
-        .to_string_lossy()
-        .replace('\\', "/");
-    let dir = source_path
-        .parent()
-        .ok_or_else(|| format!("{id}: {} has no parent directory", source_path.display()))?
-        .to_path_buf();
-    let sections = read_input_sections(source_path).map_err(|error| format!("{id}: {error}"))?;
-    let spec = single_file_spec(id, source_path.to_path_buf(), dir, sections)?;
-    resolve_case(spec, target, expectations)
+        })?;
+        let cases: BTreeMap<String, KnownCase> = serde_json::from_str(&text)
+            .map_err(|error| format!("invalid {}: {error}", path.display()))?;
+        let dir = path
+            .parent()
+            .and_then(|dir| fs::canonicalize(dir).ok())
+            .ok_or_else(|| format!("cannot resolve the directory of {}", path.display()))?;
+        if let Some(stale) = cases.keys().find(|key| !dir.join(key).exists()) {
+            return Err(format!("{}: `{stale}` names no case input", path.display()).into());
+        }
+        Ok(Self { dir, cases })
+    }
+
+    /// The known pins of the case whose input is `input`, if the file names it.
+    fn pins_for(
+        &self,
+        input: &Path,
+    ) -> Result<Option<&BTreeMap<String, TargetExpectation>>, String> {
+        let input = fs::canonicalize(input)
+            .map_err(|error| format!("cannot resolve {}: {error}", input.display()))?;
+        let Ok(relative) = input.strip_prefix(&self.dir) else {
+            return Ok(None);
+        };
+        let key = relative.to_string_lossy().replace('\\', "/");
+        Ok(self.cases.get(&key).map(|case| &case.targets))
+    }
+}
+
+/// Resolve one entry of a suite's explicit `cases` list to the path `load_case` expects.
+fn listed_case(cases_root: &Path, case: &Path) -> Result<PathBuf, String> {
+    if case.is_absolute() {
+        return Err(format!(
+            "listed case must stay relative: {}",
+            case.display()
+        ));
+    }
+    let path = cases_root.join(case);
+    if path.join(CASE_MANIFEST).is_file() {
+        Ok(path.join(CASE_MANIFEST))
+    } else if path.join(PACKAGE_MANIFEST).is_file()
+        || (path.is_file() && path.extension().is_some_and(|ext| ext == "fab"))
+    {
+        Ok(path)
+    } else {
+        Err(format!("listed case is not a case: {}", path.display()))
+    }
 }
 
 /// Resolve one `case.toml` for `target`, using an absolute `manifest_path` beneath `cases_root`.
@@ -1599,6 +1819,7 @@ fn parse_case(
             targets: manifest.targets,
             default: None,
             diagnostics: Vec::new(),
+            frontmatter_category: None,
             sections,
         },
         target,
@@ -1639,6 +1860,7 @@ fn resolve_case(
         mut targets,
         default,
         diagnostics,
+        frontmatter_category: _,
         sections,
     } = spec;
     let expectation = targets

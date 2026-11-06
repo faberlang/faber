@@ -9,6 +9,10 @@ related = ["proba", "fac", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:adfirma_else_rejected"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # adfirma — no else clause

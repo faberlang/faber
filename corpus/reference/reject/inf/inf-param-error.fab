@@ -10,6 +10,9 @@ related = ["inf", "nucleum", "publica"]
 locale = "en"
 diagnostics = ["SEM008:nucleum_host_type"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # inf — host-only in kernels

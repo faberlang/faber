@@ -11,6 +11,9 @@ locale = "en"
 diagnostic = "SEM010:axis_reduction_out_of_range"
 diagnostics = ["SEM010:axis_reduction_out_of_range"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # axis out of range: a rank-2 tensor has axes 0 and 1, so `axis 2` is refused.

@@ -10,6 +10,10 @@ related = ["discerne", "casu", "union"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM042:duplicate_variant"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

@@ -10,6 +10,10 @@ syntax = "instans | instans<ms> | instans<us> | instans<ns>"
 related = ["↦", "⊥", "textus"]
 locale = "en"
 no_expected = "nondeterministic-by-design"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # instans — Absolute point-in-time primitive with precision contract

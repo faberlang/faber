@@ -10,6 +10,9 @@ related = ["↦", "ascii"]
 locale = "en"
 diagnostics = ["SEM011:ascii_literal_too_long"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

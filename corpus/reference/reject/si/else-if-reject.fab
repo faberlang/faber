@@ -10,6 +10,10 @@ related = ["sin", "secus", "ergo"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:secus_si_else_if"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # si — the `else if` spelling is refused

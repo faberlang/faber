@@ -9,6 +9,10 @@ related = ["iace", "figendum", "async"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:await_bind_requires_async_context"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # iace — an await binder outside an async context is a check error

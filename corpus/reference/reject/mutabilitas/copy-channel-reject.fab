@@ -9,6 +9,10 @@ related = ["channel", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM066:copy_nonduplicable_member"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Copying a class would silently share its live channel. It is refused before
 # runtime, and the diagnostic names the field containing that identity-bearing

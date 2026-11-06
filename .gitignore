@@ -58,18 +58,11 @@ fons/nanus-go/nanus-go
 # the workspace keeps all hand-written Rust under crates/ or stdlib/.
 /*.rs
 
-# Local Codex worktrees
-.codex/worktrees/*
-!.codex/worktrees/.gitkeep
-
 # Claude Code local artifacts
 .claude/
 
 # Project-local Vivi mailspace (agent bus; do not commit)
 .vivi/
-
-# Generated website output (monorepo docs site)
-website/dist/
 
 # Local cargo config (shared target dir, machine-specific)
 /.cargo/

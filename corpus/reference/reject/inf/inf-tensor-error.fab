@@ -10,6 +10,9 @@ related = ["inf", "tensor", "lista"]
 locale = "en"
 diagnostics = ["SEM008:tensor_element_unbounded"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # inf — no tensor element

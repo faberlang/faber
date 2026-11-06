@@ -9,6 +9,10 @@ related = ["fac", "dum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM030:break_outside_breakable"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

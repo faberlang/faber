@@ -9,6 +9,9 @@ related = ["summa", "filum", "nucleum", "apud", "tensor"]
 locale = "la"
 diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

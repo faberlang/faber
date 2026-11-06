@@ -10,6 +10,10 @@ related = ["reice", "requirit", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:reice_iace"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # reice — a reject guard must name its payload

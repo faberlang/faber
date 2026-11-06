@@ -10,6 +10,10 @@ related = ["lista", "ex", "itera", "radix"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM059:itera_loop"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

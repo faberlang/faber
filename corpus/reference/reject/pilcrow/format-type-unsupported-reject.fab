@@ -11,6 +11,10 @@ related = ["scriptum", "textus", "instans"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:format_type_unsupported"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ¶ — a bool subject is unsupported

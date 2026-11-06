@@ -9,6 +9,10 @@ related = ["mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:call_marker_mismatch"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — call marker mismatch (SEM057)

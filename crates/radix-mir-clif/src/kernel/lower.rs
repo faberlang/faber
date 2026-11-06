@@ -886,6 +886,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             && let MirPlaceBase::Local(destination) = place.base
             && self.local_is_tensor(destination)
         {
+            // A tensor parameter is a launch binding, not a name: assigning to it moves data
+            // into the buffer the host reads back (`out ⇇ a`), which an alias would drop.
+            if self.tensors.contains_key(&destination) {
+                return Err("kernel tensor assignment to a parameter".to_owned());
+            }
             let MirValueKind::Operand(MirOperand::Place(source)) = &value.kind else {
                 return Err("kernel tensor rebind source".to_owned());
             };
@@ -1525,6 +1530,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// The runner's extremum: a number beats NaN, the previous value is
     /// retained on ties (`if !b.is_nan() && (a.is_nan() || wins) { b } else { a }`).
     fn extremum_float(&mut self, a: Value, b: Value, take_greater: bool) -> Value {
+        let take_b = self.takes_next_float(a, b, take_greater);
+        self.builder.ins().select(take_b, b, a)
+    }
+
+    /// Whether the next float replaces the running extremum: it must be a number, and either
+    /// beat the running value strictly or find it NaN. A tie keeps the earlier element.
+    fn takes_next_float(&mut self, a: Value, b: Value, take_greater: bool) -> Value {
         let nan_a = self.builder.ins().fcmp(FloatCC::NotEqual, a, a);
         let nan_b = self.builder.ins().fcmp(FloatCC::NotEqual, b, b);
         let cc = if take_greater {
@@ -1536,18 +1548,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let one = self.builder.ins().iconst(types::I8, 1);
         let b_number = self.builder.ins().bxor(nan_b, one);
         let a_nan_or_wins = self.builder.ins().bor(nan_a, wins);
-        let take_b = self.builder.ins().band(b_number, a_nan_or_wins);
-        self.builder.ins().select(take_b, b, a)
+        self.builder.ins().band(b_number, a_nan_or_wins)
     }
 
     fn extremum_int(&mut self, a: Value, b: Value, take_greater: bool) -> Value {
+        let wins = self.takes_next_int(a, b, take_greater);
+        self.builder.ins().select(wins, b, a)
+    }
+
+    /// Whether the next integer replaces the running extremum: strictly, so a tie keeps the
+    /// earlier element.
+    fn takes_next_int(&mut self, a: Value, b: Value, take_greater: bool) -> Value {
         let cc = if take_greater {
             IntCC::SignedGreaterThan
         } else {
             IntCC::SignedLessThan
         };
-        let wins = self.builder.ins().icmp(cc, b, a);
-        self.builder.ins().select(wins, b, a)
+        self.builder.ins().icmp(cc, b, a)
     }
 
     fn lower_runtime_call(
@@ -1863,11 +1880,31 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let partial_count_variable = self.builder.declare_var(types::I64);
         let supported = matches!(
             op.op,
-            MirReduceOp::Sum | MirReduceOp::Product | MirReduceOp::Max | MirReduceOp::Min
+            MirReduceOp::Sum
+                | MirReduceOp::Product
+                | MirReduceOp::Max
+                | MirReduceOp::Min
+                | MirReduceOp::ArgMax
+                | MirReduceOp::ArgMin
         );
         if !supported {
             return Err(format!("kernel reduce operator {:?}", op.op));
         }
+        // An arg reduction folds the extremum and reports where it last moved. The
+        // interpreter's fold is rank-agnostic in its linear index, but the coordinate result
+        // of a higher rank is a tuple, so only the rank-one index is modelled here.
+        let arg = matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin);
+        if arg && rank != 1 {
+            return Err(format!(
+                "kernel reduce operator {:?} over rank {rank}",
+                op.op
+            ));
+        }
+        let fold_op = match op.op {
+            MirReduceOp::ArgMax => MirReduceOp::Max,
+            MirReduceOp::ArgMin => MirReduceOp::Min,
+            other => other,
+        };
 
         // The loop.
         let term = TermCall {
@@ -1922,7 +1959,15 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         match term.carrier {
             Carrier::Float => {
                 let previous = self.builder.use_var(acc_variable);
-                let combined = self.combine_float(op.op, previous, next, round_f32)?;
+                if arg {
+                    // The index moves exactly when the extremum does: a tie keeps the earlier
+                    // element, and a number beats NaN.
+                    let takes = self.takes_next_float(previous, next, fold_op == MirReduceOp::Max);
+                    let winner = self.builder.use_var(winner_variable);
+                    let moved = self.builder.ins().select(takes, index, winner);
+                    self.builder.def_var(winner_variable, moved);
+                }
+                let combined = self.combine_float(fold_op, previous, next, round_f32)?;
                 if blocked_float_reduce {
                     let block_size = self.builder.ins().iconst(types::I64, 1_024);
                     let remainder = self.builder.ins().urem(next_index, block_size);
@@ -1964,7 +2009,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
                     self.builder.switch_to_block(append_partial_block);
                     let partial = self.builder.use_var(partial_variable);
-                    let folded = self.combine_float(op.op, partial, combined, round_f32)?;
+                    let folded = self.combine_float(fold_op, partial, combined, round_f32)?;
                     self.builder.def_var(partial_variable, folded);
                     self.builder.ins().jump(partial_join_block, &[]);
 
@@ -2010,7 +2055,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             _ => {
                 let previous = self.builder.use_var(acc_int_variable);
-                let combined = self.combine_int(op.op, previous, next)?;
+                if arg {
+                    let takes = self.takes_next_int(previous, next, fold_op == MirReduceOp::Max);
+                    let winner = self.builder.use_var(winner_variable);
+                    let moved = self.builder.ins().select(takes, index, winner);
+                    self.builder.def_var(winner_variable, moved);
+                }
+                let combined = self.combine_int(fold_op, previous, next)?;
                 self.builder.def_var(acc_int_variable, combined);
                 self.builder.def_var(index_variable, next_index);
                 self.builder.ins().jump(loop_head, &[]);
@@ -2020,34 +2071,39 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         // Both the folded and the empty-domain paths rejoin at `merge_block`,
         // where the statements after the reduction continue.
         self.builder.switch_to_block(done_block);
-        match term.carrier {
-            Carrier::Float if blocked_float_reduce => {
-                let current = self.builder.use_var(acc_variable);
-                let partial = self.builder.use_var(partial_variable);
-                let combined = self.combine_float(op.op, partial, current, round_f32)?;
-                let partial_count = self.builder.use_var(partial_count_variable);
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let has_partial = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::NotEqual, partial_count, zero);
-                let block_size = self.builder.ins().iconst(types::I64, 1_024);
-                let remainder = self.builder.ins().urem(total, block_size);
-                let incomplete = self.builder.ins().icmp(IntCC::NotEqual, remainder, zero);
-                let combine_partial = self.builder.ins().band(has_partial, incomplete);
-                let result = self
-                    .builder
-                    .ins()
-                    .select(combine_partial, combined, current);
-                self.store_slot(destination, result, Carrier::Float)?;
-            }
-            Carrier::Float => {
-                let acc = self.builder.use_var(acc_variable);
-                self.store_slot(destination, acc, Carrier::Float)?;
-            }
-            _ => {
-                let acc = self.builder.use_var(acc_int_variable);
-                self.store_slot(destination, acc, Carrier::Int)?;
+        if arg {
+            let winner = self.builder.use_var(winner_variable);
+            self.store_slot(destination, winner, Carrier::Int)?;
+        } else {
+            match term.carrier {
+                Carrier::Float if blocked_float_reduce => {
+                    let current = self.builder.use_var(acc_variable);
+                    let partial = self.builder.use_var(partial_variable);
+                    let combined = self.combine_float(fold_op, partial, current, round_f32)?;
+                    let partial_count = self.builder.use_var(partial_count_variable);
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let has_partial = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::NotEqual, partial_count, zero);
+                    let block_size = self.builder.ins().iconst(types::I64, 1_024);
+                    let remainder = self.builder.ins().urem(total, block_size);
+                    let incomplete = self.builder.ins().icmp(IntCC::NotEqual, remainder, zero);
+                    let combine_partial = self.builder.ins().band(has_partial, incomplete);
+                    let result = self
+                        .builder
+                        .ins()
+                        .select(combine_partial, combined, current);
+                    self.store_slot(destination, result, Carrier::Float)?;
+                }
+                Carrier::Float => {
+                    let acc = self.builder.use_var(acc_variable);
+                    self.store_slot(destination, acc, Carrier::Float)?;
+                }
+                _ => {
+                    let acc = self.builder.use_var(acc_int_variable);
+                    self.store_slot(destination, acc, Carrier::Int)?;
+                }
             }
         }
         self.builder.ins().jump(merge_block, &[]);

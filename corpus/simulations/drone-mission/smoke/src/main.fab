@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
 98.0
 

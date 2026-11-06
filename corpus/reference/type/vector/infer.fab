@@ -9,6 +9,9 @@ syntax = "vector<elem, _>"
 related = ["vector", "generic", "magnitudo"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

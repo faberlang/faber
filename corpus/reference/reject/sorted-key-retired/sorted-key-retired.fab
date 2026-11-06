@@ -10,6 +10,10 @@ related = ["ordina-clavis"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:sorted_key_retired"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # lista — the keyed .sorted(key) method is retired

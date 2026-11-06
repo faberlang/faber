@@ -6,6 +6,9 @@ category = "vector"
 summary = "vf32[4] width sugar in type position"
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

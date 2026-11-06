@@ -194,45 +194,21 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert!(!runner.status.success(), "runner's AIR lane restriction");
             assert!(String::from_utf8_lossy(&runner.stderr).contains("TARGETLANE001"));
         }
-        // The `full` suite is a private-tree fixture (it pins every target,
-        // device lanes included), so its leg compiles out of the public cut;
-        // the `public` suite leg runs everywhere.
-        #[cfg(feature = "device")]
-        {
-            let manifest = root().join(format!(
-                "corpus-suites/full/cases/language/{case}.fab/case.toml"
-            ));
-            let pin: toml::Value =
-                toml::from_str(&fs::read_to_string(manifest).expect("case pin")).expect("TOML");
-            assert_eq!(pin["targets"]["clif-jit"]["outcome"].as_str(), Some("pass"));
-            if case == "operator-group/conversion/conversio-lista-to-octeti" {
-                assert!(
-                    pin["targets"].get("runner").is_none(),
-                    "the runner is not pinned as a known failure for its matching bounded-byte display"
-                );
-            } else {
-                assert_eq!(
-                    pin["targets"]["runner"]["outcome"].as_str(),
-                    Some("known-fail")
-                );
-            }
-        }
-        let manifest = root().join(format!(
-            "corpus-suites/public/cases/language/{case}.fab/case.toml"
-        ));
-        let pin: toml::Value =
-            toml::from_str(&fs::read_to_string(manifest).expect("case pin")).expect("TOML");
-        assert_eq!(pin["targets"]["clif-jit"]["outcome"].as_str(), Some("pass"));
+        // The known result keeps the runner's failure pinned while clif-jit passes;
+        // the public export keeps these rows (both targets are public).
+        let known: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(root().join("corpus/known-results.json")).expect("known results"),
+        )
+        .expect("JSON");
+        let pin = &known[format!("reference/{case}.fab")]["targets"];
+        assert_eq!(pin["clif-jit"]["outcome"].as_str(), Some("pass"));
         if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert!(
-                pin["targets"].get("runner").is_none(),
+                pin.get("runner").is_none(),
                 "the runner is not pinned as a known failure for its matching bounded-byte display"
             );
         } else {
-            assert_eq!(
-                pin["targets"]["runner"]["outcome"].as_str(),
-                Some("known-fail")
-            );
+            assert_eq!(pin["runner"]["outcome"].as_str(), Some("known-fail"));
         }
     }
 }

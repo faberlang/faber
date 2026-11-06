@@ -8,6 +8,10 @@ canonical = false
 summary = "A class that implements an interface must declare every interface method."
 no_expected = "rejects"
 diagnostic = "SEM010:implet_missing_method"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `Circulus` implements

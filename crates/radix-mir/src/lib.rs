@@ -14,8 +14,7 @@
 //! target text emission (`radix-mir-wgsl`, `radix-mir-metal`, `radix-mir-llvm`,
 //! `radix-mir-clif`); those crates consume the model defined here. The
 //! `radix` façade package re-exports part of this surface for library
-//! consumers. `docs/internals/mir.md` is the prose companion: the owners
-//! table, the value-ordering invariant, and the validation boundary.
+//! consumers.
 //!
 //! Boundary and effects: the crate reads `radix-types` type tables and
 //! `radix-hir` facts (spans, store sites) and constructs its results in

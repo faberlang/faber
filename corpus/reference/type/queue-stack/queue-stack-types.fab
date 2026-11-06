@@ -9,6 +9,10 @@ syntax = "queue<T[, N]> / stack<T[, N]>"
 related = ["queue", "stack"]
 locale = "en"
 no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # queue<T[, N]> / stack<T[, N]> — C1 declaration surface
