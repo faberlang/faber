@@ -629,8 +629,8 @@ message = "unterminated C-style block comment; Faber uses # for line comments"
 help = "Faber has no block comments; rewrite the comment as lines beginning with `#`."
 
 [diagnostics.LEX007]
-message = "inline comments are not accepted"
-help = "put the # comment on its own line above the code it documents"
+message = "# comments may end a line only after a complete statement or block opener"
+help = "Put # after a complete statement or opening brace; never inside an unfinished expression."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# comments may end a line that ends a statement or opens a block"

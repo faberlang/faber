@@ -3292,16 +3292,27 @@ call, never the intrinsic.
 
 ### Comments
 
-Faber accepts **line comments only**: `#` through end of line. The `#` must be the
-first non-whitespace token on the logical line (optional leading ASCII spaces or
-tabs only — other Unicode space separators are not skipped by the lexer).
-A `#` that follows any other token on the same line is a **lex error** with the
-message `# comments must start a line; move this comment above the code`.
+Faber accepts line comments from `#` through the end of the line. A line-start
+comment (after optional ASCII spaces or tabs) attaches forward as
+`leading_trivia` to the next statement or declaration. An end-of-line comment
+is also accepted after code only when the code on that same line completes a
+statement or declaration, or ends at `{` opening a block. It attaches as
+trailing trivia to the completed statement/declaration or to the block opener;
+a comment after `}` belongs to the statement or declaration that closes the
+block. A comment inside a multi-line unfinished expression, or after an
+operator that leaves the expression unfinished, is refused with
+`LEX007:inline_hash_after_code`: “# comments may end a line that ends a
+statement or opens a block.”
 
-Valid line-start comments attach forward as `leading_trivia` on the following
-statement or declaration (see comment-preservation). `#` inside string literals,
-`ascii` literals, `forma` templates, and other delimited literals is **not** a
-comment.
+Placement shorthand (comments are trivia, not grammar tokens):
+
+```ebnf
+line-comment = '#' *(non-newline)
+inline-placement = line-start | complete-statement line-comment | block-opener line-comment
+```
+
+`#` inside string literals, `ascii` literals, `forma` templates, and other
+delimited literals is **not** a comment.
 
 ---
 

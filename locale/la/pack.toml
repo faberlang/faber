@@ -395,8 +395,8 @@ message = "unterminated C-style block comment; Faber uses # for line comments"
 help = "prefix comments with # instead of // or /* */"
 
 [diagnostics.LEX007]
-message = "inline comments are not accepted"
-help = "put the # comment on its own line above the code it documents"
+message = "Commentaria # in fine lineae tantum post sententiam perfectam vel aperturam corporis poni possunt"
+help = "Commentarium pone post sententiam perfectam vel aperturam corporis; intra expressionem imperfectam ne ponas."
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "Commentarium # in fine lineae poni potest, si linea sententiam finit vel corpus aperit"

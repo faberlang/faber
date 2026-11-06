@@ -354,8 +354,8 @@ message = "未結束的 C 風格區塊註解；Faber 的行註解使用 #"
 help = "註解請以 # 開頭，而不是 // 或 /* */"
 
 [diagnostics.LEX007]
-message = "不接受行內註解"
-help = "將 # 註解放在其說明的程式碼上一行"
+message = "# 註解只能位於結束完整陳述式或開啟區塊的行尾"
+help = "將 # 放在完整陳述式或左大括號之後；不要放在未完成的運算式中。"
 
 [diagnostics.LEX007.issues.inline_hash_after_code]
 message = "# 註解可以放在結束陳述式或開啟區塊的行尾"
