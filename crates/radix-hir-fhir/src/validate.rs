@@ -633,6 +633,30 @@ fn validate_short_numeric_child(
     Ok(())
 }
 
+/// Restrict a short array child to an argument-free short numeric or raw-bits width form.
+///
+/// Unlike tensor-family fused heads, fused list heads also admit raw `b8`-style bit widths.
+fn validate_short_array_child(
+    arg: &radix_hir::HirTypeFormArg,
+    site: &radix_hir::HirTypeSite,
+    types: &radix_types::TypeTableSnapshot,
+) -> Result<(), HirArtifactError> {
+    let radix_hir::HirTypeFormArg::Type(child) = arg else {
+        return Err(type_presentation_issue("short_child_kind", site));
+    };
+    if !matches!(
+        types.types().get(child.ty.0 as usize),
+        Some(radix_types::Type::SizedNumeric(_, _) | radix_types::Type::Bits(_))
+    ) || !matches!(
+        child.head,
+        radix_hir::HirTypeFormHead::Semantic(level) if level.0 == 1
+    ) || !child.args.is_empty()
+    {
+        return Err(type_presentation_issue("short_width_child", site));
+    }
+    Ok(())
+}
+
 /// Match a named authored path to a nominal or recorded transparent-alias witness.
 ///
 /// The path must be nonempty and its symbols valid; the designated definition,
@@ -843,6 +867,62 @@ fn transparent_alias_body_witness(
     })
 }
 
+fn alias_index_expression_matches(
+    types: &radix_types::TypeTableSnapshot,
+    left: radix_types::IndexId,
+    right: radix_types::IndexId,
+    seen: &mut FxHashSet<(radix_types::IndexId, radix_types::IndexId)>,
+) -> bool {
+    if left == right {
+        return true;
+    }
+    if !seen.insert((left, right)) {
+        return false;
+    }
+    let (Some(left), Some(right)) = (
+        types.indices().get(left.0 as usize),
+        types.indices().get(right.0 as usize),
+    ) else {
+        return false;
+    };
+    match (left, right) {
+        (
+            radix_types::IndexExpr::Affine {
+                base: left_base,
+                offset: left_offset,
+            },
+            radix_types::IndexExpr::Affine {
+                base: right_base,
+                offset: right_offset,
+            },
+        ) => {
+            left_offset == right_offset
+                && alias_index_expression_matches(types, *left_base, *right_base, seen)
+        }
+        (
+            radix_types::IndexExpr::Divide {
+                numerator: left_numerator,
+                divisor: left_divisor,
+            },
+            radix_types::IndexExpr::Divide {
+                numerator: right_numerator,
+                divisor: right_divisor,
+            },
+        ) => {
+            left_divisor == right_divisor
+                && alias_index_expression_matches(types, *left_numerator, *right_numerator, seen)
+        }
+        (radix_types::IndexExpr::Tuple(left), radix_types::IndexExpr::Tuple(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| alias_index_expression_matches(types, *left, *right, seen))
+        }
+        (left, right) => left == right,
+    }
+}
+
 /// Whether a recorded alias body names `target`, directly or through a chain of
 /// further transparent aliases.
 ///
@@ -851,10 +931,10 @@ fn transparent_alias_body_witness(
 /// alias-to-body fact. The body can also nest that chain inside a container
 /// (`type C = list<B>` records `Array(Alias(B, …))` while the site carries
 /// `Array(int)`), so the comparison strips aliases at every recursive level.
-/// Only the container and function arms below are compared structurally;
-/// other unequal IDs do not match. Reference arms compare referents without
-/// comparing access qualifiers. This is an authored-witness comparison, not
-/// general semantic type equivalence.
+/// Only the container, tensor-family, record, tuple, and function arms below are compared
+/// structurally; other unequal IDs do not match. Reference arms compare referents without
+/// comparing access qualifiers. This is an authored-witness comparison, not general semantic
+/// type equivalence.
 fn alias_body_matches(
     types: &radix_types::TypeTableSnapshot,
     body: radix_types::TypeId,
@@ -895,6 +975,56 @@ fn alias_body_matches(
             Some(radix_types::Type::AsyncCursor(left_key, left_value)),
             Some(radix_types::Type::AsyncCursor(right_key, right_value)),
         ) => pair(*left_key, *right_key) && pair(*left_value, *right_value),
+        (
+            Some(
+                radix_types::Type::Tensor(left, left_shape)
+                | radix_types::Type::Vector(left, left_shape)
+                | radix_types::Type::Matrix(left, left_shape)
+                | radix_types::Type::Sparsa(left, left_shape),
+            ),
+            Some(
+                radix_types::Type::Tensor(right, right_shape)
+                | radix_types::Type::Vector(right, right_shape)
+                | radix_types::Type::Matrix(right, right_shape)
+                | radix_types::Type::Sparsa(right, right_shape),
+            ),
+        ) => {
+            let same_variant = matches!(
+                (
+                    types.types().get(body.0 as usize),
+                    types.types().get(target.0 as usize),
+                ),
+                (
+                    Some(radix_types::Type::Tensor(..)),
+                    Some(radix_types::Type::Tensor(..)),
+                ) | (
+                    Some(radix_types::Type::Vector(..)),
+                    Some(radix_types::Type::Vector(..)),
+                ) | (
+                    Some(radix_types::Type::Matrix(..)),
+                    Some(radix_types::Type::Matrix(..)),
+                ) | (
+                    Some(radix_types::Type::Sparsa(..)),
+                    Some(radix_types::Type::Sparsa(..)),
+                )
+            );
+            same_variant
+                && alias_index_expression_matches(
+                    types,
+                    *left_shape,
+                    *right_shape,
+                    &mut FxHashSet::default(),
+                )
+                && pair(*left, *right)
+        }
+        (Some(radix_types::Type::Record(left)), Some(radix_types::Type::Record(right))) => {
+            left.len() == right.len()
+                && left.iter().all(|(label, left_ty)| {
+                    right
+                        .get(label)
+                        .is_some_and(|right_ty| pair(*left_ty, *right_ty))
+                })
+        }
         (Some(radix_types::Type::Tuple(left)), Some(radix_types::Type::Tuple(right))) => {
             left.len() == right.len()
                 && left
@@ -1560,7 +1690,7 @@ fn validate_type_form(
                         check_index,
                     )?;
                     if level.0 == 1 {
-                        validate_short_numeric_child(&form.args[0], site, types)?;
+                        validate_short_array_child(&form.args[0], site, types)?;
                     } else if level.0 != 0 {
                         return Err(type_presentation_issue("array_level", site));
                     }
