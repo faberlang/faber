@@ -214,11 +214,15 @@ for fab in ${rejects[@]+"${rejects[@]}"}; do
   fi
 done
 if [ "$check_traps" -eq 1 ]; then
+  trap_classes_seen=" "
+  trap_fixture_count=0
   for fab in "$here"/tests/fixtures/trap/*.fab; do
     [ -f "$fab" ] || continue
+    trap_fixture_count=$((trap_fixture_count + 1))
     checked=$((checked + 1))
     name=trap_$(basename "$fab" .fab)
-    rm -f "$work/$name" "$work/$name.c" "$work/$name.cc.out" "$work/$name.bin.out" "$work/$name.bin.err"
+    rm -f "$work/$name" "$work/$name.c" "$work/$name.cc.out" \
+      "$work/$name.bin.out" "$work/$name.bin.err" "$work/$name.run.out" "$work/$name.run.err"
     if ! "$faber" emit -t c "$fab" >"$work/$name.c" 2>"$work/$name.emit.err"; then
       echo "FAIL $name: emit rejected: $(head -c 300 "$work/$name.emit.err")"
       fail=$((fail + 1))
@@ -236,17 +240,62 @@ if [ "$check_traps" -eq 1 ]; then
     else
       trap_rc=$?
     fi
-    if [ "$trap_rc" -eq 1 ] \
-      && grep -qx 'error: collection allocation size overflow' "$work/$name.bin.err" \
-      && ! grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/$name.bin.err"; then
-      echo "ok   $name (emitted C reports the checked allocation failure)"
+    if [ "$name" = trap_list_capacity_overflow ]; then
+      # This direct runtime invariant is intentionally C-only: the runner does
+      # not allocate storage for an empty list's declared capacity. Its C
+      # implementation is a ProgramLogic trap and therefore exits EX_SOFTWARE.
+      trap_classes_seen="$trap_classes_seen 70 "
+      if [ "$trap_rc" -eq 70 ] \
+        && grep -qx 'error: collection allocation size overflow' "$work/$name.bin.err" \
+        && ! grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/$name.bin.err"; then
+        echo "ok   $name (sysexits 70)"
+        pass=$((pass + 1))
+      else
+        echo "FAIL $name: expected clean ProgramLogic exit 70, got $trap_rc"
+        head -n 12 "$work/$name.bin.err"
+        fail=$((fail + 1))
+      fi
+      continue
+    fi
+    if "$faber" run "$fab" >"$work/$name.run.out" 2>"$work/$name.run.err"; then
+      run_rc=0
+    else
+      run_rc=$?
+    fi
+    case "$run_rc" in
+      65|66|70|77) trap_classes_seen="$trap_classes_seen $run_rc " ;;
+      *)
+        echo "FAIL $name: runner returned non-sysexits trap status $run_rc"
+        fail=$((fail + 1))
+        continue
+        ;;
+    esac
+    if grep -qE 'runtime error:|ERROR: AddressSanitizer' "$work/$name.bin.err"; then
+      echo "FAIL $name: sanitizer report"
+      head -n 8 "$work/$name.bin.err"
+      fail=$((fail + 1))
+    elif [ "$trap_rc" -eq "$run_rc" ] \
+      && cmp -s "$work/$name.bin.out" "$work/$name.run.out" \
+      && cmp -s "$work/$name.bin.err" "$work/$name.run.err"; then
+      echo "ok   $name (sysexits $run_rc)"
       pass=$((pass + 1))
     else
-      echo "FAIL $name: emitted C did not fail cleanly (exit $trap_rc)"
-      head -n 12 "$work/$name.bin.err"
+      echo "FAIL $name: C exit $trap_rc, runner exit $run_rc or output differs"
+      diff -u "$work/$name.run.err" "$work/$name.bin.err" | head -n 10
       fail=$((fail + 1))
     fi
   done
+  if [ "$trap_fixture_count" -gt 0 ]; then
+    for class in 65 66 70 77; do
+      case "$trap_classes_seen" in
+        *" $class "*) ;;
+        *)
+          echo "FAIL trap fixtures: no fixture exercised sysexits class $class"
+          fail=$((fail + 1))
+          ;;
+      esac
+    done
+  fi
 fi
 if [ "$checked" -eq 0 ]; then
   echo "FAIL: no fixtures found; nothing was checked" >&2

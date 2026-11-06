@@ -52,8 +52,8 @@ enum Call {
     /// Replace nonoverlapping occurrences of one text with another. An empty search
     /// text matches at every code-point boundary, including both ends.
     Replace,
-    /// Copy a clamped, half-open code-point interval given two integer endpoints.
-    /// Negative endpoints trap; a nonincreasing interval returns empty text.
+    /// A checked half-open code-point window. Invalid endpoints take the
+    /// failable error channel; the runtime receives only a validated window.
     Slice,
     /// Read one code point as text; invalid positions trap in the runtime.
     At,
@@ -212,6 +212,9 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("text method outside the subset")),
         };
+        if matches!(call, Call::Slice) {
+            return self.text_slice_read(operands);
+        }
         let (value, helper) = call.result();
         self.support.need(helper);
         let effect = operands.iter().any(|operand| operand.effect);
@@ -224,6 +227,54 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(effect))
+    }
+
+    /// Emit a checked text window `slice(lo, hi)` with the runner's failable
+    /// `slice_out_of_range lo hi len` payload. Inputs are evaluated once, in
+    /// source order; only a valid code-point window reaches the runtime copier.
+    ///
+    /// # Errors
+    /// Propagates text-literal pooling and sequencing errors.
+    fn text_slice_read(&mut self, mut operands: Vec<Operand>) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::TextAlloc);
+        self.support.need(Helper::TextRead);
+        self.support.need(Helper::Join);
+        self.support.need(Helper::ExactText);
+        self.support.need(Helper::IntText);
+        let effect = operands.iter().any(|operand| operand.effect);
+        let prelude = self.sequence(&mut operands)?;
+        let base = operands[0].text.clone();
+        let from = operands[1].text.clone();
+        let to = operands[2].text.clone();
+        let from_name = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let to_name = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let length_name = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let prefix = self.text_literal("slice_out_of_range ")?;
+        let space = self.text_literal(" ")?;
+        let payload = format!(
+            "faber_join(faber_a, 6, {prefix}, faber_exact_text(faber_a, {from_name}), {space}, faber_exact_text(faber_a, {to_name}), {space}, faber_int_text(faber_a, {length_name}))"
+        );
+        let route = self.fault_route(&payload);
+        let body = format!(
+            "const faber_i128 {from_name} = (faber_i128)({from}); \
+             const faber_i128 {to_name} = (faber_i128)({to}); \
+             const int64_t {length_name} = faber_text_length({base}); \
+             const char *{slot} = NULL; \
+             if ({from_name} < 0 || {from_name} > {to_name} || \
+                 {to_name} > (faber_i128){length_name}) {{ {route} }} \
+             else {{ {slot} = faber_text_slice(faber_a, {base}, {from_name}, {to_name}); }} \
+             {slot};"
+        );
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Text,
+        )
+        .with_effect(effect))
     }
 
     /// Emit the failable text read `apud(i)`: a code-point bounds guard that

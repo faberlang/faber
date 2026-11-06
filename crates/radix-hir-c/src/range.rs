@@ -55,6 +55,8 @@ struct Axis {
     end: String,
     /// Runtime direction flag, or an empty string when `narrow` fixes direction at emit time.
     up: String,
+    /// Runtime completion flag for an exact walk, empty when the narrow proof makes it needless.
+    done: String,
     /// The stride magnitude: a variable for a written step, `1` otherwise.
     step: String,
     /// Include the far bound when true; otherwise stop before it in either direction.
@@ -84,6 +86,7 @@ impl Axis {
             start,
             end,
             up,
+            done,
             step,
             ..
         } = self;
@@ -98,8 +101,10 @@ impl Axis {
                 "for (int64_t {counter} = (int64_t){start}; {counter} {test} (int64_t){end}; {counter} {stride}) {{"
             );
         }
+        let done = done.as_str();
         format!(
-            "for (faber_i128 {counter} = {start}; {up} ? {counter} {below} {end} : {counter} {above} {end}; {counter} = {up} ? faber_add({counter}, {step}) : faber_sub({counter}, {step})) {{"
+            "for (faber_i128 {counter} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {}, &{done})) {{",
+            u8::from(self.inclusive),
         )
     }
 }
@@ -288,11 +293,19 @@ impl Emitter<'_> {
             );
             up
         };
+        let done = if narrow.is_none() {
+            let done = format!("faber_done{n}");
+            self.line(out, &format!("bool {done} = false;"));
+            done
+        } else {
+            String::new()
+        };
         Ok(Axis {
             counter: format!("faber_r{n}"),
             start: start_name,
             end: end_name,
             up,
+            done,
             step: step_text,
             inclusive: matches!(kind, HirRangeKind::Inclusive),
             fits: start.fits && end.fits,
