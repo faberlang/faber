@@ -813,6 +813,7 @@ pub(super) fn lower_module(
 }
 
 fn check_runtime_boundary(module: &dyn Module) -> Result<(), Decline> {
+    // Imported and exported functions cross a runtime ABI that does not support multiple returns.
     for (id, declaration) in module.declarations().get_functions() {
         if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
             return Err(Decline::new(format!(

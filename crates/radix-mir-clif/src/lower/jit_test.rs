@@ -14,7 +14,9 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 /// back through the hidden return area the flag installs. Without the flag
 /// the same module fails to compile with "Too many return values to fit in
 /// registers", the x86-64 failure this guards against: the flag is what lets
-/// a failable Faber function return status, result and error payload.
+/// a failable Faber function return status, result and error payload. The non-PIC JIT run
+/// compares every return by position; the PIC route is compiled to an object only because the
+/// arm64 JIT rejects `is_pic=true`.
 #[test]
 fn return_values_beyond_the_register_budget_round_trip() {
     let values: Vec<i64> = (0..10).map(|index| i64::from(index) * 7 + 1).collect();
@@ -49,7 +51,9 @@ fn compile_position_independent_object(values: &[i64]) {
         function.seal_all_blocks();
         function.finalize(module.isa().frontend_config());
     }
-    module.define_function(inner, &mut context).expect("define inner");
+    module
+        .define_function(inner, &mut context)
+        .expect("define inner");
 
     let mut entry_signature = module.make_signature();
     entry_signature.returns.push(AbiParam::new(types::I64));
@@ -75,7 +79,9 @@ fn compile_position_independent_object(values: &[i64]) {
         function.seal_all_blocks();
         function.finalize(module.isa().frontend_config());
     }
-    module.define_function(entry, &mut context).expect("define entry");
+    module
+        .define_function(entry, &mut context)
+        .expect("define entry");
     let bytes = module.finish().emit().expect("emit PIC object");
     assert!(!bytes.is_empty());
 }
@@ -83,8 +89,8 @@ fn compile_position_independent_object(values: &[i64]) {
 #[test]
 fn runtime_boundary_rejects_imported_multi_return_signature() {
     let isa = host_isa(true).expect("host isa");
-    let builder = ObjectBuilder::new(isa, "boundary-test", default_libcall_names())
-        .expect("object builder");
+    let builder =
+        ObjectBuilder::new(isa, "boundary-test", default_libcall_names()).expect("object builder");
     let mut module = ObjectModule::new(builder);
     let mut signature = module.make_signature();
     signature.returns.push(AbiParam::new(types::I64));
@@ -147,9 +153,12 @@ fn round_trip_values(values: &[i64], position_independent: bool) {
         let call = function.ins().call(reference, &[]);
         for (index, result) in function.inst_results(call).to_vec().into_iter().enumerate() {
             let address = function.ins().iadd_imm_s(output, (index * 8) as i64);
-            function
-                .ins()
-                .store(cranelift_codegen::ir::MemFlagsData::new(), result, address, 0);
+            function.ins().store(
+                cranelift_codegen::ir::MemFlagsData::new(),
+                result,
+                address,
+                0,
+            );
         }
         function.ins().return_(&[]);
         function.seal_all_blocks();
@@ -166,5 +175,8 @@ fn round_trip_values(values: &[i64], position_independent: bool) {
     let mut actual = vec![0; values.len()];
     // SAFETY: `actual` has enough aligned writable space and the image remains alive in `module`.
     unsafe { call(actual.as_mut_ptr()) };
-    assert_eq!(actual, values, "position_independent={position_independent}");
+    assert_eq!(
+        actual, values,
+        "position_independent={position_independent}"
+    );
 }
