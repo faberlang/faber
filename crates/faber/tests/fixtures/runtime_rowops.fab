@@ -12,14 +12,32 @@ fn softmax_rows<size R, size C>(tensor<f32, [R, C]> x) → tensor<f32, [R, C]> {
 
 @ kernel
 @ public
+fn softmax_rows_assign<size R, size C>(tensor<f32, [R, C]> x, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.softmax()
+}
+
+@ kernel
+@ public
 fn rms_rows<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> weight) → tensor<f32, [R, C]> {
     return x.norm_rms(axis 1, 0.00001, weight)
 }
 
 @ kernel
 @ public
+fn rms_rows_assign<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> weight, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.norm_rms(axis 1, 0.00001, weight)
+}
+
+@ kernel
+@ public
 fn layer_rows<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> weight, tensor<f32, [C]> bias) → tensor<f32, [R, C]> {
     return x.norm_layer(axis 1, 0.00001, weight, bias)
+}
+
+@ kernel
+@ public
+fn layer_rows_assign<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> weight, tensor<f32, [C]> bias, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.norm_layer(axis 1, 0.00001, weight, bias)
 }
 
 fn exercise(int rows, int cols) → void {
@@ -40,6 +58,7 @@ fn exercise(int rows, int cols) → void {
 
     let tensor<f32, [size R, size C]> probabilities ← softmax_rows(x)
     print "softmax"
+    print "return"
     print rows
     print cols
     for range 0 ‥ rows let i {
@@ -48,8 +67,21 @@ fn exercise(int rows, int cols) → void {
         }
     }
 
+    mut tensor<f32, [size R, size C]> o ← tf32[size R, size C] {}
+    softmax_rows_assign(x, mut o)
+    print "softmax"
+    print "assign"
+    print rows
+    print cols
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            print o[[i, j]]
+        }
+    }
+
     let tensor<f32, [size R, size C]> rms ← rms_rows(x, weight)
     print "norm_rms"
+    print "return"
     print rows
     print cols
     for range 0 ‥ rows let i {
@@ -58,13 +90,36 @@ fn exercise(int rows, int cols) → void {
         }
     }
 
+    rms_rows_assign(x, weight, mut o)
+    print "norm_rms"
+    print "assign"
+    print rows
+    print cols
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            print o[[i, j]]
+        }
+    }
+
     let tensor<f32, [size R, size C]> layer ← layer_rows(x, weight, bias)
     print "norm_layer"
+    print "return"
     print rows
     print cols
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print layer[[i, j]]
+        }
+    }
+
+    layer_rows_assign(x, weight, bias, mut o)
+    print "norm_layer"
+    print "assign"
+    print rows
+    print cols
+    for range 0 ‥ rows let i {
+        for range 0 ‥ cols let j {
+            print o[[i, j]]
         }
     }
 }
