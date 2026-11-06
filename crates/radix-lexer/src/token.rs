@@ -124,7 +124,7 @@ pub enum TokenKind {
         /// Separator-free decimal spelling, retaining the authored exponent marker and sign.
         text: Symbol,
     },
-    /// Raw double-quoted or guillemet-delimited `textus` contents, without delimiters.
+    /// Raw double-quoted or guillemet-delimited string contents, without delimiters.
     ///
     /// Escapes remain authored; an empty literal stores empty text. Consult the
     /// original source at the span to distinguish short from block delimiters.
