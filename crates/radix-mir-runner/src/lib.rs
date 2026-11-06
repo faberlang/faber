@@ -104,6 +104,7 @@ pub use capability::{RunnerDispatchStatus, classify_runner_lowerability, runner_
 pub use run_tier::{classify_run_tier, classify_run_tier_with_kernel_execution};
 
 /// Host capability contract and buffered/process implementations, defined in `host.rs`.
+pub use conversio::{DenseDecodeError, decode_dense_tensor};
 pub use host::{BufferHost, Host, StdioHost};
 /// Integer resource limits and their stable failure identity, defined in [`inf`].
 pub use inf::{

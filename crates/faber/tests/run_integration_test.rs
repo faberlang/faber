@@ -4122,12 +4122,12 @@ fn run_metal_device_kernel_fault_still_writes_the_stats_file() {
 /// program ran on the device session and is never run again on another route.
 /// The once-proof is the one backend-selection receipt (a re-run admits a
 /// second session) plus the stats artifact's launch count: kernel `k0`
-/// launched exactly once. Mode 2 never reads `dst` on the host, but the
-/// session reads ObservationPoint values back at the producing call, and that
-/// readback is the first host read of the launch's output: the fault is
-/// delivered there, so the body prints nothing before the run ends (the host
-/// synchronizes only at observation points and explicit host reads). Skips
-/// without a Metal device.
+/// launched exactly once. Mode 2 never reads `dst` on the host, and the
+/// output stays on the device until the host observes it. The body's first
+/// print is such an observation: the session delivers the fault there, so
+/// the body prints nothing before the run ends (the host synchronizes at
+/// explicit host reads, flushes and printed output). Skips without a Metal
+/// device.
 #[test]
 fn run_auto_device_kernel_fault_runs_the_program_once() {
     let path = repo_root()
@@ -4158,9 +4158,9 @@ fn run_auto_device_kernel_fault_runs_the_program_once() {
         return;
     }
     assert_eq!(status.code(), Some(70), "{stderr}");
-    // The observation-point readback of `dst` at the producing call delivers
-    // the fault before the `do all` body continues, so neither print runs; a
-    // completed line here would mean the fault was deferred past the readback.
+    // The `do all` body's print delivers the fault before it writes anything, so
+    // neither print runs; a completed line here would mean the fault was
+    // deferred past the output.
     assert_eq!(
         stdout.lines().filter(|l| *l == "completed").count(),
         0,

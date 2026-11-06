@@ -177,3 +177,467 @@ fn clif_jit_builds_nothing_and_says_so_by_name() {
         );
     }
 }
+
+/// A CLI entry with a flag, a valued option, two operands and a rest list.
+const CLI_PROGRAM: &str = "@ cli { name = \"cli-args\" }
+@ option { binding = verbose, short = \"v\", long = \"verbose\", type = bool, description = \"Verbose mode\" }
+@ option { binding = count, long = \"count\", type = int, description = \"Repeat count\" }
+@ operand { type = string, binding = name, description = \"Name\" }
+@ operand { type = int, binding = times, description = \"Times\" }
+@ operand { rest = true, type = string, binding = files, description = \"Extra files\" }
+main args args {
+    print args.name
+    print args.times * 2
+    print args.verbose
+    print args.count
+    for from args.files let f {
+        print f
+    }
+}
+";
+
+/// A CLI entry with a constant exit status.
+const CLI_EXIT_PROGRAM: &str = "@ cli { name = \"cli-exit\" }
+@ operand { type = int, binding = code, description = \"Code\" }
+main args args exit 3 {
+    print args.code
+}
+";
+
+/// `faber run --target clif-jit` binds a CLI entry's operands and options from the program
+/// arguments exactly as the runner's package route does, and a bad operand ends the run with the
+/// runner's own report and exit status rather than running with defaults.
+#[test]
+fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    for (name, text, runs) in [
+        (
+            "cli_args",
+            CLI_PROGRAM,
+            vec![
+                (vec!["bob", "4"], 0),
+                (vec!["bob", "4", "x", "y"], 0),
+                (vec!["--verbose", "--count", "3", "bob", "4"], 0),
+                (vec!["-v", "bob", "7", "z"], 0),
+                (vec!["bob"], 1),
+                (vec!["bob", "x"], 1),
+                (vec!["--nope", "bob", "4"], 1),
+                (vec![], 1),
+            ],
+        ),
+        (
+            "cli_exit",
+            CLI_EXIT_PROGRAM,
+            vec![(vec!["5"], 3), (vec!["nine"], 1), (vec![], 1)],
+        ),
+    ] {
+        let source = write(dir.path(), name, text);
+        for (arguments, status) in runs {
+            let label = format!("{name} {arguments:?}");
+            let runner = outcome(
+                faber()
+                    .args(["run", "--device", "reference"])
+                    .arg(&source)
+                    .arg("--")
+                    .args(&arguments),
+            );
+            let jit = outcome(
+                faber()
+                    .args(["run", "--target", "clif-jit"])
+                    .arg(&source)
+                    .arg("--")
+                    .args(&arguments),
+            );
+            assert_eq!(runner.status, Some(status), "{label}: runner status");
+            assert_eq!(jit.stdout, runner.stdout, "{label}: stdout");
+            assert_eq!(jit.stderr, runner.stderr, "{label}: stderr");
+            assert_eq!(jit.status, runner.status, "{label}: exit status");
+            if status != 0 && name == "cli_args" {
+                assert!(
+                    runner.stdout.is_empty(),
+                    "{label}: a bad operand must precede all output"
+                );
+            }
+        }
+    }
+}
+
+/// The default engine runs a CLI entry on the JIT: strict engine mode, which refuses any
+/// interpreter fallback, completes with the bound operands.
+#[test]
+fn the_default_engine_runs_a_cli_entry_on_the_jit() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(dir.path(), "cli_args", CLI_PROGRAM);
+    let ok = outcome(
+        faber()
+            .args(["run", "--strict-engine"])
+            .arg(&source)
+            .args(["--", "bob", "4", "x"]),
+    );
+    assert_eq!(ok.status, Some(0), "stderr: {}", ok.stderr);
+    assert_eq!(ok.stdout, "bob\n8\nfalse\nnone\nx\n");
+    assert!(
+        !ok.stderr.contains("ENGINE001"),
+        "no interpreter fallback: {}",
+        ok.stderr
+    );
+    // A bad operand is the interpreter route's report, not a JIT fallback note or a default run.
+    let bad = outcome(
+        faber()
+            .args(["run", "--strict-engine"])
+            .arg(&source)
+            .args(["--", "bob"]),
+    );
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "reference"])
+            .arg(&source)
+            .args(["--", "bob"]),
+    );
+    assert_eq!(bad.stdout, runner.stdout);
+    assert_eq!(bad.stderr, runner.stderr);
+    assert_eq!(bad.status, runner.status);
+}
+
+/// `(name, source, expected exit status)` for the open-data and text conversions the JIT runs
+/// natively: a `value` map read back out, `valor` read as `json` and back, a `valor` list copied
+/// out, a text parsed into an unbounded integer, a raw 64-bit pattern read as `u64` where every
+/// derived value stays exact (the `finite` idiom: shift, mask, compare), and a bounded literal
+/// read as a byte list. Each source includes the conversion's failure paths (the `⊥` recovery
+/// and the fatal report).
+fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
+    vec![
+        (
+            "value_map_get",
+            r#"main {
+    mut map<string, value> m ← empty
+    m.put("n", 7 ↦ value)
+    m.put("t", "s" ↦ value)
+    let value n ← m.get("n")
+    print n is int
+    print n
+    let value t ← m.get("t")
+    print t is string
+    print t
+    let value missing ← m.get("q")
+    print missing is int
+    mut list<value> xs ← empty
+    xs.append(7 ↦ value)
+    let value x ← xs[0]
+    print x is int
+}
+"#,
+            0,
+        ),
+        (
+            "valor_as_json",
+            r#"main {
+    mut map<string, value> m ← empty
+    m.put("n", 7 ↦ value)
+    m.put("f", 2.5 ↦ value)
+    let value doc ← m ↦ value
+    let json wire ← doc ↦ json
+    let value back ← wire ↦ value
+    print back is map<string, value>
+    let map<string, value> fields ← back ↦ map<string, value> ⊥ empty
+    print fields.length()
+    let value scalar ← 5 ↦ value
+    let json fallback ← scalar ↦ json ⊥ wire
+    let value again ← fallback ↦ value
+    print again is map<string, value>
+    mut map<string, value> bad ← empty
+    bad.put("x", (0.0 / 0.0) ↦ value)
+    let value broken ← bad ↦ value
+    let json nothing ← broken ↦ json ⊥ wire
+    let value seen ← nothing ↦ value
+    let map<string, value> kept ← seen ↦ map<string, value> ⊥ empty
+    print kept.length()
+    print "before"
+    let json unreachable ← scalar ↦ json
+    print unreachable ↦ value
+    print "after"
+}
+"#,
+            65,
+        ),
+        (
+            "valor_as_list",
+            r#"main {
+    mut list<value> xs ← empty
+    xs.append(1 ↦ value)
+    xs.append("two" ↦ value)
+    xs.append(3.5 ↦ value)
+    let value doc ← xs ↦ value
+    mut list<value> copy ← doc ↦ list<value> ⊥ empty
+    print copy.length()
+    copy.append(4 ↦ value)
+    print copy.length()
+    let list<value> again ← doc ↦ list<value> ⊥ empty
+    print again.length()
+    let value first ← again[0]
+    print first is int
+    let value scalar ← 5 ↦ value
+    let list<value> missing ← scalar ↦ list<value> ⊥ empty
+    print missing.length()
+    print "before"
+    let list<value> strict ← scalar ↦ list<value>
+    print strict.length()
+}
+"#,
+            65,
+        ),
+        (
+            "text_to_inf",
+            r#"fn parse(string token) → inf ⇥ string {
+    return token ↦ inf
+}
+
+main {
+    do {
+        print parse("12345")
+        print parse("-123456789012345678901234567890")
+        print parse("+42")
+        print "ff" ↦ inf via Hex
+        print "101" ↦ inf via Bin
+        print "777" ↦ inf via Oct
+        let inf big ← parse("99999999999999999999")
+        print big + 1
+        print "x1" ↦ inf ⊥ 7
+        print "" ↦ inf ⊥ 8
+        print "before"
+        print parse("12x")
+        print "after"
+    }
+    catch err {
+        print "caught " + err
+    }
+    print "-" ↦ inf
+}
+"#,
+            65,
+        ),
+        (
+            "bit_pattern_as_u64_stays_exact",
+            r#"fn finite_f64(f64 number) → bool {
+    let u64 bits ← (number ↦ b64) ↦ u64
+    let u64 exponent ← bits ⇒ 52 ∧ 2047 ∷ u64
+    return exponent ≢ 2047 ∷ u64
+}
+
+fn negative(f64 number) → bool {
+    let u64 bits ← (number ↦ b64) ↦ u64
+    let u64 top ← bits ⇒ 63
+    return top ≡ 1 ∷ u64
+}
+
+fn same_sign(f64 a, f64 b) → bool {
+    let u64 left ← (a ↦ b64) ↦ u64
+    let u64 right ← (b ↦ b64) ↦ u64
+    let u64 mixed ← left ⊻ right
+    let u64 top ← mixed ⇒ 63
+    return top ≡ 0 ∷ u64
+}
+
+fn mantissa_zero(f64 number) → bool {
+    let u64 bits ← (number ↦ b64) ↦ u64
+    mut u64 rest ← bits
+    rest ← rest ∧ 4503599627370495 ∷ u64
+    return rest ≡ 0 ∷ u64
+}
+
+fn finite_f32(f32 value) → bool {
+    let u32 raw_bits ← (value ↦ b32) ↦ u32
+    let u32 exponent_bits ← raw_bits ⇒ 23 ∧ 255 ∷ u32
+    return exponent_bits ≢ 255 ∷ u32
+}
+
+main {
+    let list<f64> samples ← [0.0, -0.0, 1.5, -1.5, 1.0e300, -1.0e300, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 5.0e-324]
+    for from samples let x {
+        print finite_f64(x)
+        print negative(x)
+        print mantissa_zero(x)
+        print same_sign(x, 2.0)
+    }
+    print finite_f32(1.5)
+    print finite_f32(-3.0e38)
+}
+"#,
+            0,
+        ),
+        (
+            "bounded_literal_as_bytes",
+            r#"fn control(int code) → string {
+    let list<b8> units ← [code] ↦ list<b8>
+    return units ↦ string ⊥ ""
+}
+
+main {
+    let list<b8> bell ← [8] ↦ list<b8>
+    print bell
+    let string text ← bell ↦ string ⊥ ""
+    print text.length()
+    let list<b8> letters ← [65, 66, 67] ↦ list<b8>
+    print letters
+    let string word ← letters ↦ string ⊥ ""
+    print word
+    print control(10).length()
+    print control(300).length()
+}
+"#,
+            0,
+        ),
+        (
+            "byte_list_as_u64_stays_exact",
+            r#"fn count(list<b8> window) → int {
+    return window ↦ u64 via Le ↦ int ⊥ 0
+}
+
+fn top_bit(list<b8> window) → bool {
+    let u64 n ← window ↦ u64 via Le
+    let u64 top ← n ⇒ 63
+    return top ≡ 1 ∷ u64
+}
+
+main {
+    let list<b8> one ← [1, 0, 0, 0, 0, 0, 0, 0] ↦ list<b8>
+    let list<b8> mid ← [0, 0, 0, 0, 1, 0, 0, 0] ↦ list<b8>
+    let list<b8> edge ← [255, 255, 255, 255, 255, 255, 255, 127] ↦ list<b8>
+    let list<b8> big ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>
+    let list<b8> sign ← [0, 0, 0, 0, 0, 0, 0, 128] ↦ list<b8>
+    print count(one)
+    print count(mid)
+    print count(edge)
+    print count(big)
+    print count(sign)
+    print top_bit(one)
+    print top_bit(edge)
+    print top_bit(big)
+    print top_bit(sign)
+    let list<b8> ordered ← [1, 2, 3, 4, 5, 6, 7, 8] ↦ list<b8>
+    let int network ← ordered ↦ u64 via Be ↦ int ⊥ 0
+    print network
+    let list<b8> short ← [1, 2] ↦ list<b8>
+    print "before"
+    print count(short)
+    print "after"
+}
+"#,
+            65,
+        ),
+        (
+            "integer_lists_widen_by_copy",
+            r#"main {
+    mut list<u8> bytes ← empty
+    bytes.append(7)
+    bytes.append(200)
+    bytes.append(255)
+    let list<int> wide ← bytes ↦ list<int>
+    mut int total ← 0
+    for from wide let x {
+        total ← total + x
+    }
+    print total
+    print wide.length()
+    mut list<i8> small ← empty
+    small.append(-3)
+    small.append(100)
+    let list<int> signed ← small ↦ list<int>
+    print signed[0]
+    print signed[1]
+    mut list<i32> mids ← empty
+    mids.append(-70000)
+    let list<int> back ← mids ↦ list<int>
+    print back[0]
+    mut list<int> grown ← bytes ↦ list<int>
+    grown.append(1000)
+    print grown.length()
+    print bytes.length()
+}
+"#,
+            0,
+        ),
+    ]
+}
+
+#[test]
+fn clif_jit_open_data_and_text_conversions_match_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    for (name, text, status) in conversion_cases() {
+        let source = write(dir.path(), name, text);
+        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+        assert_eq!(runner.status, Some(status), "{name}: runner status");
+        assert!(
+            !runner.stdout.is_empty(),
+            "{name}: the runner printed nothing: {}",
+            runner.stderr
+        );
+        assert_eq!(jit.stdout, runner.stdout, "{name}: stdout");
+        assert_eq!(jit.status, runner.status, "{name}: exit status");
+        let first = |text: &str| {
+            text.lines()
+                .find(|line| line.starts_with("error:"))
+                .map(str::to_owned)
+        };
+        assert_eq!(
+            first(&jit.stderr),
+            first(&runner.stderr),
+            "{name}: error line"
+        );
+    }
+}
+
+/// A byte list read as `u64` that reaches a consumer which would narrow it (a print) has no exact
+/// flow either: the JIT declines it by name before running anything, and the default engine runs
+/// it on the interpreter, which prints the full unsigned value.
+#[test]
+fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "narrowed_bytes",
+        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "{}", runner.stderr);
+    assert_eq!(runner.stdout, "before\n18446744073709551615\n");
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
+    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
+    assert!(
+        jit.stderr.contains("CODEGEN001") && jit.stderr.contains("b64 to u64 conversion"),
+        "{}",
+        jit.stderr
+    );
+    let plain = outcome(faber().arg("run").arg(&source));
+    assert_eq!(plain.status, runner.status);
+    assert_eq!(plain.stdout, runner.stdout);
+}
+
+/// A raw 64-bit pattern read as `u64` that reaches a consumer which would narrow it (a print)
+/// has no exact flow: the JIT declines it by name before running anything, and the default
+/// engine runs it on the interpreter, which prints the full unsigned value.
+#[test]
+fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "narrowed",
+        "main {\n    print \"before\"\n    let f64 x ← -2.5\n    let u64 n ← (x ↦ b64) ↦ u64\n    print n\n}\n",
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "{}", runner.stderr);
+    assert_eq!(runner.stdout, "before\n13836183955189006336\n");
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
+    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
+    assert!(
+        jit.stderr.contains("CODEGEN001") && jit.stderr.contains("b64 to u64 conversion"),
+        "{}",
+        jit.stderr
+    );
+    let plain = outcome(faber().arg("run").arg(&source));
+    assert_eq!(plain.status, runner.status);
+    assert_eq!(plain.stdout, runner.stdout);
+}

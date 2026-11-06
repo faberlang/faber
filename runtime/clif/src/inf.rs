@@ -93,6 +93,48 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_digits(
     }
 }
 
+/// The longest digit token a text-to-inf parse accepts, excluding one leading sign: the
+/// runner's own ceiling, so both engines refuse the same inputs.
+const PARSE_DIGIT_CEILING: usize = 1 << 17;
+
+/// An inf parsed from `text` in `radix` (16, 8, 2, otherwise 10), or null for malformed text.
+/// Sets the parse status to 0 or 1.
+///
+/// # Safety
+///
+/// `text` is a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_parse(
+    arena: *const super::Arena,
+    text: *const u8,
+    radix: i32,
+) -> *const u8 {
+    let source = super::text_str(unsafe { super::text_bytes(text) });
+    let digits = source.strip_prefix(['-', '+']).unwrap_or(&source);
+    if digits.len() > PARSE_DIGIT_CEILING {
+        exact_trap(&format!(
+            "inf size exhausted in textus to inf: the digit token exceeds the runner ceiling of \
+             {PARSE_DIGIT_CEILING} digits"
+        ));
+    }
+    let radix = match radix {
+        16 => Radix::Hex,
+        8 => Radix::Oct,
+        2 => Radix::Bin,
+        _ => Radix::Dec,
+    };
+    match Magnus::parse_radix(&source, radix) {
+        Ok(value) => {
+            super::PARSE_STATUS.store(0, std::sync::atomic::Ordering::Relaxed);
+            make(arena, value)
+        }
+        Err(_) => {
+            super::PARSE_STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
+            std::ptr::null()
+        }
+    }
+}
+
 /// `left op right` for `op` 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`.
 ///
 /// # Safety

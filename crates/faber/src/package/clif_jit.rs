@@ -112,7 +112,14 @@ fn compile_jit(
 ///
 /// A compile failure, including a shape the CLIF subset declines, prints the
 /// diagnostics and exits exactly as `faber build --target clif` does. The
-/// explicit target never falls back. Configuration failures also report and exit.
+/// explicit target never falls back to running the program elsewhere. Configuration failures
+/// also report and exit.
+///
+/// `package_prep` marks an entry that declares an `@ cli` surface or a lone file importing a
+/// sibling module: such a unit is prepared like the interpreter's package route, which binds the
+/// operands and options and links the imports. If that preparation fails (a missing or malformed
+/// operand), nothing has run and this function *returns*: the caller's interpreter route then
+/// reports the same failure with the oracle's text and exit status. Every other path diverges.
 /// `locale` overrides source-reader selection, `diagnostics_locale` selects message
 /// rendering, and `None` leaves each to product configuration policy. Relative
 /// `input` paths are accepted; package routing normalizes them before compilation.
@@ -137,9 +144,10 @@ pub fn cmd_run_clif_jit(
         radix::module::driver::Config,
         Option<radix::module::locale::LocalePack>,
     )>,
+    package_prep: bool,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
-) -> ! {
+) {
     // Kernel packages take the device-session bridge route: the host half
     // JIT-compiles against the bridge symbols and kernels dispatch through the
     // same CPU session the interpreted device route drives. Preparation runs
@@ -148,14 +156,19 @@ pub fn cmd_run_clif_jit(
     // a compute-stage function claims the route; anything else falls through
     // to the generic kernel-free JIT compile unchanged. Claimed failures are
     // final on this explicit target.
-    let _ = try_kernel_route(
+    if try_kernel_route(
         KernelEntry::Explicit {
             analysis,
             diagnostic_mode,
+            package_prep,
         },
         input,
         program_args,
-    );
+    )
+    .is_err()
+    {
+        return;
+    }
     match compile_jit(input, locale, diagnostics_locale, device_mode) {
         JitCompile::ConfigFailed(diagnostic) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&*diagnostic),
@@ -209,6 +222,16 @@ pub enum DefaultDecline {
     Interpreted(Result<(), Vec<Diagnostic>>),
 }
 
+/// How a device failure raised while the JIT image runs is rendered: the same diagnostic mode and
+/// locale pack the interpreted device route prints its failures with.
+#[derive(Clone)]
+pub struct FailureRendering {
+    /// Expanded or compact diagnostics.
+    pub mode: radix::services::DiagnosticMode,
+    /// The diagnostics locale pack, or the embedded default.
+    pub pack: Option<radix::module::locale::LocalePack>,
+}
+
 /// Kernel-package routing facts for the default engine: the interpreter-shaped configuration the
 /// device route prepares with, the resolved device selection and the worker/partition shape.
 pub struct KernelRouting<'a> {
@@ -221,6 +244,15 @@ pub struct KernelRouting<'a> {
     /// Product setup the interpreter route performs before it starts. It runs only if the JIT
     /// refuses the host half and the interpreter takes over, so a JIT run never sees it.
     pub before_interpreter: &'a dyn Fn(),
+    /// Why the JIT must prepare this unit like the interpreter's package route (it declares an
+    /// `@ cli` entry, or is a lone file importing a sibling module), or `None`. A kernel-free
+    /// program is then compiled over that preparation instead of the generic compile, which binds
+    /// no operands and links no sibling imports. A build with no device runtime has no such route
+    /// and declines with this reason.
+    pub package_prep: Option<crate::engine_route::HostFallback>,
+    /// How a device failure the JIT-run program raises is rendered, as the interpreter's route
+    /// renders it.
+    pub rendering: &'a FailureRendering,
 }
 
 /// The clif-jit half of `faber run` without `--target`.
@@ -326,6 +358,8 @@ enum KernelEntry<'a> {
         )>,
         /// How a claimed failure's diagnostics are rendered.
         diagnostic_mode: radix::services::DiagnosticMode,
+        /// The entry declares an `@ cli` surface the JIT must bind.
+        package_prep: bool,
     },
     /// The default engine: a refused host half is announced and interpreted.
     Default {
@@ -359,8 +393,17 @@ fn try_kernel_route(
             KernelEntry::Explicit {
                 analysis,
                 diagnostic_mode,
+                package_prep,
             } => {
-                run_if_kernel_package(analysis, input, program_args, diagnostic_mode);
+                if run_if_kernel_package(
+                    analysis,
+                    input,
+                    program_args,
+                    diagnostic_mode,
+                    package_prep,
+                ) {
+                    return Err(DefaultDecline::Silent);
+                }
                 Ok(())
             }
             KernelEntry::Default { routing, note } => match run_default_kernel_package(
@@ -370,11 +413,21 @@ fn try_kernel_route(
                 routing.selection,
                 routing.shape,
                 note,
+                routing.rendering,
                 routing.before_interpreter,
+                routing.package_prep.is_some(),
             ) {
                 DefaultKernelRoute::NotClaimed => Ok(()),
                 DefaultKernelRoute::Deferred => Err(DefaultDecline::Silent),
                 DefaultKernelRoute::Interpreted(result) => Err(DefaultDecline::Interpreted(result)),
+                DefaultKernelRoute::HostDeclined(diagnostics) => Err(DefaultDecline::Announce(
+                    crate::engine_route::HostFallback::JitDeclined(
+                        diagnostics.first().map_or_else(
+                            || "the JIT refused the host program".to_owned(),
+                            |diagnostic| diagnostic.message.clone(),
+                        ),
+                    ),
+                )),
             },
         };
     }
@@ -384,6 +437,10 @@ fn try_kernel_route(
         match entry {
             KernelEntry::Explicit { .. } => Ok(()),
             KernelEntry::Default { routing, .. } => {
+                // Only the device-session preparation binds `@ cli` operands and links imports for the JIT.
+                if let Some(reason) = &routing.package_prep {
+                    return Err(DefaultDecline::Announce(reason.clone()));
+                }
                 match super::mir::package_declares_kernels(routing.config, input) {
                     Ok(true) => Err(DefaultDecline::Announce(
                         crate::engine_route::HostFallback::NoDeviceRuntime,
