@@ -247,10 +247,7 @@ impl Emitter<'_> {
         };
         let value = self.expr(init)?;
         let value = if copy { self.copy_value(value)? } else { value };
-        let value = self.settle(value, class)?;
-        if value.value != Value::from(class) {
-            return Err(unsupported("value stored without a store check"));
-        }
+        let value = self.store_value(value, class)?;
         self.need_class(class);
         let Some(kind) = self.names.binding_kind(local.def_id) else {
             return Err(unsupported("local the name catalog does not classify"));
@@ -1415,10 +1412,7 @@ impl Emitter<'_> {
         };
         let (name, class) = (local.name.clone(), local.ty);
         let value = self.expr(value)?;
-        let value = self.settle(value, class)?;
-        if value.value != Value::from(class) {
-            return Err(unsupported("value stored without a store check"));
-        }
+        let value = self.store_value(value, class)?;
         // A `ref`/`mut` scalar parameter stores through the caller's pointer.
         let target = if self.ref_params.contains(def_id) {
             format!("(*{name})")

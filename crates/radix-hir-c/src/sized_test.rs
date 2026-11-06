@@ -82,6 +82,28 @@ fn an_element_store_into_a_sized_list_checks_the_range() {
     );
 }
 
+/// In-place numeric twins lower to an indexed store, which must use the same
+/// destination settlement as a binding store.
+#[test]
+fn an_in_place_twin_on_a_sized_list_checks_the_element_width() {
+    let code = emitted(
+        "main {\n    mut list<i32> xs ← [1, 2, 3]\n    xs[1].multiply(10)\n    print xs[1]\n}",
+    );
+    assert!(code.contains("faber_store_i32("), "{code}");
+    assert!(code.contains("faber_list_i32_set("), "{code}");
+}
+
+/// The checked indexed store retains the runtime trap for an overflowing product.
+#[test]
+fn an_in_place_twin_overflowing_a_sized_list_traps_at_the_store() {
+    let code = emitted(
+        "main {\n    mut list<i32> xs ← [50000]\n    xs[0].multiply(50000)\n}",
+    );
+    assert!(code.contains("faber_store_i32("), "{code}");
+    assert!(code.contains("faber_mul("), "{code}");
+    assert!(code.contains("\"assignment\""), "{code}");
+}
+
 /// An exact element (no store node, because typecheck proved its range)
 /// narrows through the fit check, and a written element store traps with the
 /// runner's wording.

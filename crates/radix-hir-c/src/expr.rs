@@ -2944,6 +2944,16 @@ impl Emitter<'_> {
         operand
     }
 
+    /// Apply the destination's store policy and verify the resulting read carrier.
+    /// Binding and aggregate writes share this gate so no place skips narrowing.
+    pub(crate) fn store_value(&mut self, value: Operand, class: Ty) -> Result<Operand, CodegenError> {
+        let value = self.settle(value, class)?;
+        if value.value != Value::from(class) {
+            return Err(unsupported("value stored without a store check"));
+        }
+        Ok(value)
+    }
+
     /// Reconcile a value with a destination class when no explicit store node did so.
     ///
     /// Integer fit checks use the inferred-overflow helpers rather than a named store;

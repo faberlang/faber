@@ -291,22 +291,22 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let operand = self.expr(value)?;
         let operand = match elem {
-            Elem::Int => self.fit(operand)?,
+            Elem::Int => self.store_value(operand, Ty::Int)?,
             // A sized element keeps the sized store rule: the typechecker's
             // element store (an `Element` site) already checked the range, and
             // an exact value that arrives with no store node narrows through
             // the fit check, never a truncation.
-            Elem::Sized(width) => self.settle(operand, Ty::Sized(width))?,
+            Elem::Sized(width) => self.store_value(operand, Ty::Sized(width))?,
             // A modular word reduces modulo 2^W at the element store, exactly
             // as a scalar store does; a value that already carries the class
             // is left alone.
-            Elem::Modular(width) => self.settle(operand, Ty::Modular(width))?,
+            Elem::Modular(width) => self.store_value(operand, Ty::Modular(width))?,
             // Optional integer elements store the optional struct, wrapping plain
             // payloads and preserving already-optional values.
-            Elem::OptionalInt => self.settle(operand, Ty::Opt(Inner::Int))?,
+            Elem::OptionalInt => self.store_value(operand, Ty::Opt(Inner::Int))?,
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
-            Elem::Bits(width) => self.settle(operand, Ty::Bits(width))?,
+            Elem::Bits(width) => self.store_value(operand, Ty::Bits(width))?,
             _ => operand,
         };
         if operand.value != Value::from(elem.ty()) {
