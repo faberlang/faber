@@ -255,12 +255,17 @@ impl Validator<'_, '_> {
                 );
             }
             MirIntrinsic::FormatString { .. } => {
-                self.require_exact(
-                    call.return_ty,
-                    self.primitive(Primitive::Textus),
-                    span,
-                    "format_string runtime call does not return textus",
-                );
+                let expected = self.primitive(Primitive::Textus);
+                if call.return_ty.semantic_id() != expected.semantic_id() {
+                    // Unlike the fallback message-derived identities, this intrinsic contract
+                    // keeps a fixed issue so callers can distinguish a bad format result from
+                    // wording changes.
+                    self.errors.push(MirValidationError::with_issue(
+                        span,
+                        "mir_validation_format_string_runtime_call_does_not_return_textus",
+                        "format_string runtime call does not return textus",
+                    ));
+                }
             }
             MirIntrinsic::FormatValue { .. } => {
                 if call.args.len() != 1 {
