@@ -140,6 +140,22 @@ pub(super) fn cmd_run(args: RunArgs) {
         // An explicit interpreter and a default-engine decline converge here; keep their execution
         // and failure handling shared so fallback cannot acquire different semantics.
         Some(crate::cli::RunTarget::Runner) => None,
+        #[cfg(feature = "hir-python")]
+        Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            &args.args,
+            diagnostic_mode,
+        ),
+        #[cfg(not(feature = "hir-python"))]
+        Some(crate::cli::RunTarget::Python) => {
+            eprintln!(
+                "error: this faber build has no Python target; rebuild with feature `hir-python`"
+            );
+            exit_status::exit_usage();
+        }
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,

@@ -85,6 +85,10 @@ mod packed_projection;
 mod product;
 #[cfg(feature = "hir-python")]
 mod python_build;
+#[cfg(feature = "hir-python")]
+mod python_program;
+/// Supported-version check and interpreter discovery for emitted Python programs.
+pub mod python_version;
 #[cfg(feature = "hir-rust")]
 mod runtime_dependency;
 #[cfg(any(feature = "hir-rust", feature = "hir-go", feature = "hir-ts"))]
@@ -211,6 +215,9 @@ pub(crate) use product::build_browser_product_with_postprocess;
 #[cfg(feature = "hir-ts")]
 /// Browser product test entry points owned by `product`.
 pub(crate) use product::{build_browser_product, build_browser_product_static_assets};
+#[cfg(feature = "hir-python")]
+/// Generated Python program execution owned by `python_program`.
+pub use python_program::cmd_run_python;
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::Config;

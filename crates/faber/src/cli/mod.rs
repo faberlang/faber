@@ -964,6 +964,9 @@ pub enum RunTarget {
     /// Retired spelling retained only to provide a clear migration error.
     #[value(name = "runner", hide = true)]
     Runner,
+    /// Build the package as a Python program and run it with `python3`.
+    #[value(name = "python")]
+    Python,
     /// Build the package as a Node project and run it with `node`.
     #[value(name = "ts")]
     Ts,

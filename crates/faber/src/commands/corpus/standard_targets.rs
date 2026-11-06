@@ -286,15 +286,20 @@ fn python_recipe() -> SuiteTarget {
     let mut recipe = shell(None);
     recipe.emit = Some("python".to_owned());
     recipe.extension = Some("py".to_owned());
-    // `list[str]` annotations emitted by the Python CLI backend require Python 3.9.
-    const MINIMUM_PYTHON: &str = "3.9";
+    // Python 3.9 is the minimum declared by the shared python target contract.
     let check_and_run = format!(
-        "import runpy,sys; required=tuple(map(int, {MINIMUM_PYTHON:?}.split('.'))); found=sys.version_info[:2]; exec(\"if found < required:\\n print('faber python target requires Python %d.%d or newer; found %d.%d' % (required[0],required[1],found[0],found[1]), file=sys.stderr); sys.exit(1)\"); path=sys.argv[1]; sys.argv=sys.argv[1:]; runpy.run_path(path, run_name='__main__')"
+        "interpreter=$(command -v python3) || {{ printf 'faber python target requires Python {minimum} or newer; found no python3 on PATH\\n' >&2; exit 1; }}; version=$(\"$interpreter\" -c 'import sys; print(\"%d.%d\" % (sys.version_info[0], sys.version_info[1]))') || exit $?; major=${{version%%.*}}; minor=${{version#*.}}; if [ \"$major\" -lt 3 ] || {{ [ \"$major\" -eq 3 ] && [ \"$minor\" -lt {minimum_minor} ]; }}; then printf 'faber python target requires Python {minimum} or newer; found %s\\n' \"$version\" >&2; exit 1; fi; exec \"$interpreter\" \"$@\"",
+        minimum = faber_cli::package::python_version::MINIMUM_PYTHON_VERSION,
+        minimum_minor = faber_cli::package::python_version::MINIMUM_PYTHON_VERSION
+            .split('.')
+            .nth(1)
+            .expect("minimum Python version has a minor version"),
     );
     recipe.run = vec![
-        "python3".to_owned(),
+        "sh".to_owned(),
         "-c".to_owned(),
         check_and_run,
+        "faber-python".to_owned(),
         "{source}".to_owned(),
     ];
     recipe

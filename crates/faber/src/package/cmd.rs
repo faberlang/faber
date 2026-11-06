@@ -274,6 +274,11 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     if !super::target_gate::target_compiled_in(target) {
         super::target_gate::exit_target_not_in_this_build(target);
     }
+    if target == Target::HirPython {
+        if let Err(diagnostic) = super::python_version::check_python_interpreter() {
+            fail_with_diagnostic(&diagnostic);
+        }
+    }
     if target == Target::MirEvm {
         eprintln!(
             "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
