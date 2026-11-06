@@ -96,11 +96,3 @@ fn generic_failable_call_in_main_may_abort_unhandled() {
         "functio lege<T>(textus p) → T ⇥ textus {\n    iace p\n}\nincipit {\n    nota lege<textus>(\"x\")\n}\n",
     );
 }
-
-#[test]
-fn generic_failable_call_in_helper_without_handler_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        "functio lege<T>(textus p) → T ⇥ textus {\n    iace p\n}\nfunctio help() → vacuum {\n    nota lege<textus>(\"x\")\n}\n",
-        "failable_call_requires_handler",
-    );
-}

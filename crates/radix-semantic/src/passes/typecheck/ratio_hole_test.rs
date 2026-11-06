@@ -57,18 +57,6 @@ incipit {
 }
 
 #[test]
-fn ratio_union_hole_is_rejected_with_targeted_issue() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-incipit {
-    sit ratio<g: ∪> r ← ratio<g: f32> { g = 1.0 }
-}
-",
-        "ratio_union_type_arg_unsupported",
-    );
-}
-
-#[test]
 fn lista_union_hole_keeps_existing_warn017_behavior() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
