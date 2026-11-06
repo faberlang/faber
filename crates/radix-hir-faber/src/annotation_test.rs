@@ -53,16 +53,18 @@ fn empty_annotation_record_emits_bare_for_both_brace_spellings() {
     for family in ["name", "name"] {
         let mut interner = Interner::new();
         let types = TypeTable::new();
-        let mut annotation = HirAnnotation::with_fields(
-            interner.intern(family),
-            vec![],
-            Span::new(0, 0),
-        );
+        let mut annotation =
+            HirAnnotation::with_fields(interner.intern(family), vec![], Span::new(0, 0));
         annotation.brace_authored = true;
         let codegen = FaberCodegen::new(&types, &interner);
         let mut writer = CodeWriter::new();
         codegen.write_hir_annotation(
-            &annotation, None, 0, &FxHashMap::default(), &PlainSurface, &mut writer,
+            &annotation,
+            None,
+            0,
+            &FxHashMap::default(),
+            &PlainSurface,
+            &mut writer,
         );
         let output = writer.finish();
         assert_eq!(output, "@ name");
@@ -70,7 +72,12 @@ fn empty_annotation_record_emits_bare_for_both_brace_spellings() {
         annotation.brace_authored = false;
         let mut writer = CodeWriter::new();
         codegen.write_hir_annotation(
-            &annotation, None, 0, &FxHashMap::default(), &PlainSurface, &mut writer,
+            &annotation,
+            None,
+            0,
+            &FxHashMap::default(),
+            &PlainSurface,
+            &mut writer,
         );
         assert_eq!(writer.finish(), output);
     }

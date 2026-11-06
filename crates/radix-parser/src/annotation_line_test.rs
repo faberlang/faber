@@ -87,9 +87,10 @@ fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
             AnnotationKind::Statement(stmt) => {
                 (symbol_name(&result, stmt.name.name).to_owned(), true)
             }
-            AnnotationKind::Braced(braced) => {
-                (symbol_name(&result, braced.name.name).to_owned(), braced.fields.is_empty())
-            }
+            AnnotationKind::Braced(braced) => (
+                symbol_name(&result, braced.name.name).to_owned(),
+                braced.fields.is_empty(),
+            ),
             other => panic!("expected annotation, got {other:?}"),
         }
     }
