@@ -2873,6 +2873,17 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
         })
         .collect();
 
+    for fault in radix_runtime_contract::fault_codes::FAULT_CODES {
+        templates.insert(
+            fault.code.to_string(),
+            DiagnosticTemplate {
+                message: fault.code.to_string(),
+                help: None,
+                issues: BTreeMap::new(),
+            },
+        );
+    }
+
     // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
     // its stable code-only parent so the scaffold matches the installed Latin
     // pack without claiming the envelope belongs to the general catalog.

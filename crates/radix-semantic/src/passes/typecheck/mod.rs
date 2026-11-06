@@ -410,6 +410,8 @@ pub(crate) enum ErrorSink {
 
 /// Main's explicit exit value is a process status and must have an integer type.
 const ISSUE_MAIN_EXIT_REQUIRES_INTEGER: &str = "main_exit_requires_integer";
+/// A compile-time-known main process status must be representable by POSIX.
+const ISSUE_MAIN_EXIT_OUT_OF_RANGE: &str = "main_exit_out_of_range";
 
 /// Mutable state for one HIR typecheck run.
 ///
@@ -1026,6 +1028,15 @@ pub(crate) fn typecheck_with_config(
 }
 
 impl<'a> TypeChecker<'a> {
+    /// Whether the explicit entry result folds to an exact integer outside POSIX status range.
+    fn main_exit_is_const_out_of_range(&self, expr: &HirExpression) -> bool {
+        if let Some(value) = integer_range::const_int_exact(expr) {
+            return value.is_negative() || value.to_i128().is_none_or(|value| value > 255);
+        }
+        integer_range::const_int_value_resolved(expr, &self.const_int_values)
+            .is_some_and(|value| !(0..=255).contains(&value))
+    }
+
     /// Create empty per-module checking state over a coherent resolver, type arena, and interner.
     ///
     /// Interns the error sentinel and bootstraps index inference from existing table entries;
@@ -1368,14 +1379,20 @@ impl<'a> TypeChecker<'a> {
             self.current_await_return_context = false;
             self.in_main_frame = true;
             let entry_ty = self.check_block(entry, None);
-            if let Some(exit_expr) = entry.expr.as_deref()
-                && !self.is_integer(entry_ty)
-            {
-                self.error_issue(
-                    SemanticErrorKind::TypeMismatch,
-                    ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
-                    exit_expr.span,
-                );
+            if let Some(exit_expr) = entry.expr.as_deref() {
+                if !self.is_integer(entry_ty) {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
+                        exit_expr.span,
+                    );
+                } else if self.main_exit_is_const_out_of_range(exit_expr) {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_MAIN_EXIT_OUT_OF_RANGE,
+                        exit_expr.span,
+                    );
+                }
             }
             self.in_main_frame = false;
             self.current_await_context = prev_await_context;

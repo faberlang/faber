@@ -7,10 +7,11 @@
 //!
 //! The entry must need only the hidden arena argument: user parameters are refused in
 //! `lower_module`, while generator/closure hidden parameters remain a caller precondition here.
-//! No entry is valid and returns status zero; an entry with an initial `i64` return supplies its
-//! low 32 bits as status, otherwise status is zero. This is an ABI convention, not signature
-//! validation or alternate-exit handling. The incipit always attempts token installation; the
-//! runtime's one-time token storage keeps the first installed vocabulary across repeated calls.
+//! No entry is valid and returns status zero; an entry with an initial `i64` return supplies a
+//! POSIX status only after a signed 0..=255 check. Out-of-range values call the runtime logic-trap
+//! route instead of being truncated. This is an ABI convention, not signature validation or
+//! alternate-exit handling. The incipit always attempts token installation; the runtime's
+//! one-time token storage keeps the first installed vocabulary across repeated calls.
 //!
 //! Emission interns token bytes and mutates module declarations/definitions, returning `Decline`
 //! on runtime-import or Cranelift failures without rollback. It does not run the entry, print
@@ -19,7 +20,7 @@
 
 use super::{
     AbiParam, DataId, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext, InstBuilder,
-    Linkage, Lowered, ModuleState, abi, cranelift_error, types,
+    IntCC, Linkage, Lowered, ModuleState, TrapCode, abi, cranelift_error, types,
 };
 
 /// Define the incipit and, in process mode, C `main`; return the incipit's module-local ID.
@@ -89,9 +90,31 @@ pub(super) fn define_entry_shims(
             let entry_ref = state.module.declare_func_in_func(entry, builder.func);
             let call = builder.ins().call(entry_ref, &[arena]);
             if returns_status {
-                // MIR carries the status as `number`, but the incipit's host ABI returns i32;
-                // truncation deliberately retains the low 32 bits instead of range-checking.
                 let code = builder.inst_results(call)[0];
+                let zero = builder.ins().iconst(types::I64, 0);
+                let upper = builder.ins().iconst(types::I64, 255);
+                let negative = builder.ins().icmp(IntCC::SignedLessThan, code, zero);
+                let too_large = builder.ins().icmp(IntCC::SignedGreaterThan, code, upper);
+                let invalid = builder.ins().bor(negative, too_large);
+                let trap_block = builder.create_block();
+                builder.set_cold_block(trap_block);
+                let valid_block = builder.create_block();
+                builder
+                    .ins()
+                    .brif(invalid, trap_block, &[], valid_block, &[]);
+                builder.switch_to_block(trap_block);
+                let text = "main exit code outside 0..255";
+                let data = state.string_data(text.as_bytes())?;
+                let global = state.module.declare_data_in_func(data, builder.func);
+                let pointer = builder.ins().symbol_value(state.pointer, global);
+                let length = builder
+                    .ins()
+                    .iconst(types::I64, i64::try_from(text.len()).unwrap_or(0));
+                let trap = state.runtime_id(&abi::TRAP)?;
+                let trap_ref = state.module.declare_func_in_func(trap, builder.func);
+                builder.ins().call(trap_ref, &[arena, pointer, length]);
+                builder.ins().trap(TrapCode::unwrap_user(1));
+                builder.switch_to_block(valid_block);
                 status = builder.ins().ireduce(types::I32, code);
             }
         }

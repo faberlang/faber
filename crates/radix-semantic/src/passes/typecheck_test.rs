@@ -50,7 +50,7 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
 // ===========================================================================
 
 #[test]
-fn main_exit_expression_must_be_integer() {
+fn main_exit_expression_must_be_integer_and_posix_range() {
     for expression in ["\"x\"", "3.5"] {
         let source = format!("incipit exitus {expression} {{ }}");
         let diagnostics = compile_and_diagnostics(&source);
@@ -64,7 +64,38 @@ fn main_exit_expression_must_be_integer() {
         );
     }
 
-    test_support::assert_accepts("incipit exitus 3 { }");
+    for expression in ["256", "-1", "200 + 56"] {
+        let source = format!("incipit exitus {expression} {{ }}");
+        let diagnostics = compile_and_diagnostics(&source);
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.is_error()
+                    && diagnostic.kind == SemanticErrorKind::TypeMismatch
+                    && test_support::issue(diagnostic) == Some("main_exit_out_of_range")
+            }),
+            "expected SEM010:main_exit_out_of_range for {source:?}, got: {diagnostics:?}"
+        );
+    }
+
+    for source in [
+        "incipit exitus 0 { }",
+        "incipit exitus 255 { }",
+        "functio status() → numerus { redde 256 }\nincipit exitus status() { }",
+    ] {
+        test_support::assert_accepts(source);
+    }
+}
+
+#[test]
+fn main_exit_out_of_range_diagnostic_is_localized_in_latin() {
+    let diagnostics = compile_and_diagnostics("incipit exitus 256 { }");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && test_support::issue(diagnostic) == Some("main_exit_out_of_range")
+        }),
+        "expected localized SEM010:main_exit_out_of_range, got: {diagnostics:?}"
+    );
 }
 
 #[test]

@@ -1972,6 +1972,10 @@ help = "使運算式型別符合預期型別"
 message = "main 結束運算式必須是整數型別"
 help = "為 main 結束碼使用整數運算式"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main 結束值必須在 POSIX 範圍 0..255 內'
+help = '使用 0 到 255 之間的 main 結束值'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知型別的外部值（{found}）不能存入型別為 {expected} 的儲存格"
 help = "用轉換強制完成信任轉移：`value ↦ {expected}`"

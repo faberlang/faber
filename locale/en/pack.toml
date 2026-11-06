@@ -2794,6 +2794,10 @@ help = "provide a value of the required type, or convert it with `↦` when supp
 message = "main exit expression must have an integer type"
 help = "use an integer expression for the main exit code"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main exit value must be in the POSIX range 0..255'
+help = 'use a main exit value from 0 through 255'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "a foreign value of unknown type ({found}) cannot be stored in a cell of {expected}"
 help = "convert the imported value explicitly before storing it: `value ↦ {expected}`"

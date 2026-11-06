@@ -2444,6 +2444,10 @@ help = "make the expression type match the expected type"
 message = "main exit expression must have an integer type"
 help = "use an integer expression for the main exit code"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main exit value must be in the POSIX range 0..255'
+help = 'use a main exit value from 0 through 255'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "valor peregrinus ignoti generis ({found}) in cellam {expected} reponi non potest"
 help = "translationem fidei per conversionem coge: `valor ↦ {expected}`"

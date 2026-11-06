@@ -1947,6 +1947,10 @@ help = "ทำให้ชนิดของ expression ตรงกับชน
 message = "นิพจน์รหัสออกของ main ต้องมีชนิดเป็นจำนวนเต็ม"
 help = "ใช้นิพจน์จำนวนเต็มสำหรับรหัสออกของ main"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'ค่าออกจาก main ต้องอยู่ในช่วง POSIX 0..255'
+help = 'ใช้ค่าออกจาก main ตั้งแต่ 0 ถึง 255'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "ค่าแปลกปลอมที่ไม่ทราบชนิด ({found}) ไม่สามารถเก็บลงในเซลล์ชนิด {expected} ได้"
 help = "บังคับการถ่ายโอนความไว้วางใจด้วยการแปลง: `value ↦ {expected}`"
