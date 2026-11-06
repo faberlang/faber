@@ -1562,9 +1562,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.store_slot(destination, selected, Carrier::Int)
     }
 
-    /// Grid reduction: the interpreter's sequential row-major fold with its
-    /// exact rounding and tie posture (`filum_grid.rs`). The term function is
-    /// a compiled internal helper called with captures, then per-axis
+    /// Grid reduction: the interpreter's row-major fold with exact rounding and tie posture
+    /// (`filum_grid.rs`), including its fixed 1,024-element partial order for float sums/products.
+    /// The term function is a compiled internal helper called with captures, then per-axis
     /// coordinates, then the element.
     fn lower_filum_reduce(
         &mut self,
@@ -1618,6 +1618,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
 
         let round_f32 = rounds_f32(self.types, op.term_ty);
+        let blocked_float_reduce = op.form == radix_mir::MirFilumForm::Grid
+            && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
+            && matches!(
+                self.types.get(op.term_ty.semantic_id()),
+                SemanticType::Primitive(Primitive::Fractus)
+                    | SemanticType::SizedNumeric(Primitive::Fractus, _)
+            );
         // Function-term form only: the interpreter refuses flat inline bodies.
         let Some(MirOperand::Constant(MirConstant::Function(term_id))) = args.last() else {
             return Err("kernel reduce term body".to_owned());
@@ -1659,6 +1666,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let acc_int_variable = self.builder.declare_var(types::I64);
         let index_variable = self.builder.declare_var(types::I64);
         let winner_variable = self.builder.declare_var(types::I64);
+        let partial_variable = self.builder.declare_var(types::F64);
+        let partial_count_variable = self.builder.declare_var(types::I64);
         let supported = matches!(
             op.op,
             MirReduceOp::Sum | MirReduceOp::Product | MirReduceOp::Max | MirReduceOp::Min
@@ -1689,6 +1698,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             Carrier::Float => self.builder.def_var(acc_variable, first),
             _ => self.builder.def_var(acc_int_variable, first),
         }
+        let partial_identity = if op.op == MirReduceOp::Product {
+            self.builder.ins().f64const(1.0)
+        } else {
+            self.builder.ins().f64const(0.0)
+        };
+        self.builder.def_var(partial_variable, partial_identity);
+        let zero_count = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(partial_count_variable, zero_count);
         self.builder.def_var(winner_variable, zero);
         let one = self.builder.ins().iconst(types::I64, 1);
         self.builder.def_var(index_variable, one);
@@ -1707,37 +1724,139 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.switch_to_block(loop_body);
         let index = self.builder.use_var(index_variable);
         let next = self.element_term_value(&binding, &extents, &term, index)?;
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let next_index = self.builder.ins().iadd(index, one);
         match term.carrier {
             Carrier::Float => {
                 let previous = self.builder.use_var(acc_variable);
                 let combined = self.combine_float(op.op, previous, next, round_f32)?;
-                self.builder.def_var(acc_variable, combined);
+                if blocked_float_reduce {
+                    let block_size = self.builder.ins().iconst(types::I64, 1_024);
+                    let remainder = self.builder.ins().urem(next_index, block_size);
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let boundary = self.builder.ins().icmp(IntCC::Equal, remainder, zero);
+                    let fold_in_block = self.builder.create_block();
+                    let finish_block = self.builder.create_block();
+                    let ordinary_block = self.builder.create_block();
+                    self.builder
+                        .ins()
+                        .brif(boundary, fold_in_block, &[], ordinary_block, &[]);
+
+                    self.builder.switch_to_block(ordinary_block);
+                    self.builder.def_var(acc_variable, combined);
+                    self.builder.def_var(index_variable, next_index);
+                    self.builder.ins().jump(loop_head, &[]);
+
+                    self.builder.switch_to_block(fold_in_block);
+                    let partial_count = self.builder.use_var(partial_count_variable);
+                    let zero_count = self.builder.ins().iconst(types::I64, 0);
+                    let first_partial =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::Equal, partial_count, zero_count);
+                    let first_partial_block = self.builder.create_block();
+                    let append_partial_block = self.builder.create_block();
+                    let partial_join_block = self.builder.create_block();
+                    self.builder.ins().brif(
+                        first_partial,
+                        first_partial_block,
+                        &[],
+                        append_partial_block,
+                        &[],
+                    );
+
+                    self.builder.switch_to_block(first_partial_block);
+                    self.builder.def_var(partial_variable, combined);
+                    self.builder.ins().jump(partial_join_block, &[]);
+
+                    self.builder.switch_to_block(append_partial_block);
+                    let partial = self.builder.use_var(partial_variable);
+                    let folded = self.combine_float(op.op, partial, combined, round_f32)?;
+                    self.builder.def_var(partial_variable, folded);
+                    self.builder.ins().jump(partial_join_block, &[]);
+
+                    self.builder.switch_to_block(partial_join_block);
+                    self.builder.seal_block(partial_join_block);
+                    let partial_count = self.builder.use_var(partial_count_variable);
+                    let one = self.builder.ins().iconst(types::I64, 1);
+                    let partial_count = self.builder.ins().iadd(partial_count, one);
+                    self.builder.def_var(partial_count_variable, partial_count);
+                    let more = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::UnsignedLessThan, next_index, total);
+                    let continue_block = self.builder.create_block();
+                    self.builder
+                        .ins()
+                        .brif(more, continue_block, &[], finish_block, &[]);
+
+                    self.builder.switch_to_block(continue_block);
+                    let first_next =
+                        self.element_term_value(&binding, &extents, &term, next_index)?;
+                    let first_next = if round_f32 {
+                        self.round_f32(first_next)
+                    } else {
+                        first_next
+                    };
+                    self.builder.def_var(acc_variable, first_next);
+                    let one = self.builder.ins().iconst(types::I64, 1);
+                    let after_first = self.builder.ins().iadd(next_index, one);
+                    self.builder.def_var(index_variable, after_first);
+                    self.builder.ins().jump(loop_head, &[]);
+
+                    self.builder.switch_to_block(finish_block);
+                    let partial = self.builder.use_var(partial_variable);
+                    self.builder.def_var(acc_variable, partial);
+                    self.builder.def_var(index_variable, next_index);
+                    self.builder.ins().jump(loop_head, &[]);
+                } else {
+                    self.builder.def_var(acc_variable, combined);
+                    self.builder.def_var(index_variable, next_index);
+                    self.builder.ins().jump(loop_head, &[]);
+                }
             }
             _ => {
                 let previous = self.builder.use_var(acc_int_variable);
                 let combined = self.combine_int(op.op, previous, next)?;
                 self.builder.def_var(acc_int_variable, combined);
+                self.builder.def_var(index_variable, next_index);
+                self.builder.ins().jump(loop_head, &[]);
             }
         }
-        let index = self.builder.use_var(index_variable);
-        let one = self.builder.ins().iconst(types::I64, 1);
-        let next_index = self.builder.ins().iadd(index, one);
-        self.builder.def_var(index_variable, next_index);
-        self.builder.ins().jump(loop_head, &[]);
 
         // Both the folded and the empty-domain paths rejoin at `merge_block`,
         // where the statements after the reduction continue.
         self.builder.switch_to_block(done_block);
         match term.carrier {
+            Carrier::Float if blocked_float_reduce => {
+                let current = self.builder.use_var(acc_variable);
+                let partial = self.builder.use_var(partial_variable);
+                let combined = self.combine_float(op.op, partial, current, round_f32)?;
+                let partial_count = self.builder.use_var(partial_count_variable);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let has_partial = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::NotEqual, partial_count, zero);
+                let block_size = self.builder.ins().iconst(types::I64, 1_024);
+                let remainder = self.builder.ins().urem(total, block_size);
+                let incomplete = self.builder.ins().icmp(IntCC::NotEqual, remainder, zero);
+                let combine_partial = self.builder.ins().band(has_partial, incomplete);
+                let result = self
+                    .builder
+                    .ins()
+                    .select(combine_partial, combined, current);
+                self.store_slot(destination, result, Carrier::Float)?;
+            }
             Carrier::Float => {
                 let acc = self.builder.use_var(acc_variable);
-                self.store_slot(destination, acc, Carrier::Float)
+                self.store_slot(destination, acc, Carrier::Float)?;
             }
             _ => {
                 let acc = self.builder.use_var(acc_int_variable);
-                self.store_slot(destination, acc, Carrier::Int)
+                self.store_slot(destination, acc, Carrier::Int)?;
             }
-        }?;
+        }
         self.builder.ins().jump(merge_block, &[]);
 
         self.builder.switch_to_block(empty_block);
