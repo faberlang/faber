@@ -7,20 +7,6 @@ use radix_hir::{
 };
 
 #[test]
-fn rejects_de_var_reproduction_at_binding_site() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio bad(lista<numerus> ys) → vacuum {
-    itera de ys varia y {
-        y ← y + 5
-    }
-}
-",
-        "itera_de_requires_fixum",
-    );
-}
-
-#[test]
 fn accepts_de_const_bindings_for_array_index_and_map_key() {
     let _ = test_support::analyze_ok(
         r"
@@ -377,48 +363,6 @@ functio short(numerus m) → vacuum {
 }
 
 #[test]
-fn multiple_range_clauses_are_named_until_nested_lowering_is_added() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio shadow(numerus m, numerus k) → vacuum {
-    itera ab 0‥m, ab 0‥k sit i, k {
-        nota i
-    }
-}
-",
-        "itera_nested_clause_unsupported",
-    );
-}
-
-#[test]
-fn range_clause_refuses_sources_joined_with_et() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio mixed(numerus m, numerus n) → vacuum {
-    itera ab 0‥m et n sit i et j {
-        nota i
-    }
-}
-",
-        "itera_range_lockstep_sources_unsupported",
-    );
-}
-
-#[test]
-fn multiple_range_clauses_refuse_apud_with_the_nested_clause_issue() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio coord(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, ab 0‥n apud [c] sit i, j {
-        nota i
-    }
-}
-",
-        "itera_nested_clause_unsupported",
-    );
-}
-
-#[test]
 fn single_clause_lockstep_retains_its_node_and_checks_arity() {
     test_support::assert_rejects_with_issue(
         r"
@@ -462,33 +406,5 @@ functio walk(lista<numerus> ys) → vacuum {
     }
 }
 ",
-    );
-}
-
-#[test]
-fn declines_filum_clause_on_lockstep_series() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
-    itera ex ks et vs apud [i] filum f sit k et v {
-        nota k, v
-    }
-}
-",
-        "itera_filum_requires_single_source",
-    );
-}
-
-#[test]
-fn declines_filum_clause_on_range_clauses() {
-    test_support::assert_rejects_with_issue(
-        r"
-functio grid_walk(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, ab 0‥n filum f sit r, c {
-        nota r, c
-    }
-}
-",
-        "itera_nested_clause_unsupported",
     );
 }

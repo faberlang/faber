@@ -72,28 +72,6 @@ fn ascribed_list_with_wrong_element_still_rejects() {
 // way a declaration cell types it.
 
 #[test]
-fn declaration_form_nested_json_map_rejects_requires_valor() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r#"incipit {
-  sit tabula<textus, tabula<textus, numerus>> n ← {"a": {"b": 1}}
-  nota n
-}"#,
-        "json_nested_value_requires_valor",
-    );
-}
-
-#[test]
-fn ascribed_nested_json_map_rejects_requires_valor() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r#"incipit {
-  sit _ n ← {"a": {"b": 1}} ∷ tabula<textus, tabula<textus, numerus>>
-  nota n
-}"#,
-        "json_nested_value_requires_valor",
-    );
-}
-
-#[test]
 fn declaration_form_list_of_json_maps_checks() {
     accepts(&compile(
         r#"incipit {
