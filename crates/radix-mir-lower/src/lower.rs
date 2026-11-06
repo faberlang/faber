@@ -69,6 +69,7 @@ use std::sync::{Arc, Mutex};
 mod aggregate;
 mod async_surface;
 mod callable;
+mod checked_runtime;
 mod collection_higher_order;
 
 mod context;

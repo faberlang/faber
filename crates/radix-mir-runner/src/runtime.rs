@@ -37,9 +37,12 @@
 
 #[path = "runtime_fast_tensor_read.rs"]
 mod fast_tensor_read;
+#[path = "runtime_panic.rs"]
+mod panic;
 
 use super::cursor::GeneratorCursor;
 use super::dense::{DenseKind, DenseStorage, dense_kind_of_type};
+pub(super) use super::float_sum::{FloatSum, sum_float_values};
 use super::sermo::SermoView;
 use super::tensor_edge::{
     BuiltinEdgePolicy, CustomEdgePolicyId, CustomEdgeValueError, TensorEdgeResolution,
@@ -170,6 +173,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .with_bits(self.operand_bits_width(arg))
                     .with_interval(self.operand_holds_interval(arg));
                 let text = value.display_typed(self.interner, order, span, float_width)?;
+                // Host output is a delivery point: a fault an earlier launch recorded surfaces
+                // before any later output, however late the launch's results are read back.
+                self.flush_dispatcher()?;
                 self.host.scribe(*kind, &text)?;
                 Ok(Value::Unit)
             }
@@ -246,11 +252,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
             MirIntrinsic::Assert => self.eval_assert(&call.args, span),
-            MirIntrinsic::Panic => self.eval_panic(&call.args, span),
+            MirIntrinsic::Panic => {
+                // The abort message is observable output: a pending device fault comes first.
+                self.flush_dispatcher()?;
+                self.eval_panic(&call.args, span)
+            }
             MirIntrinsic::ReadLine => {
                 if !call.args.is_empty() {
                     return Err(RunnerError::internal(span, "read_line runtime arity"));
                 }
+                // Reading input is a host effect: deliver pending device faults first.
+                self.flush_dispatcher()?;
                 match self.host.read_line()? {
                     Some(line) => Ok(Value::Str(line.into())),
                     None => Ok(Value::Nil),
@@ -260,6 +272,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 if !call.args.is_empty() {
                     return Err(RunnerError::internal(span, "read_all runtime arity"));
                 }
+                self.flush_dispatcher()?;
                 match self.host.read_all()? {
                     Some(text) => Ok(Value::Str(text.into())),
                     None => Ok(Value::Nil),
@@ -1325,30 +1338,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             self.host.abort(&message);
         }
         Ok(Value::Unit)
-    }
-
-    /// Render and abort, prefixing registered enum faults with their stable code.
-    fn eval_panic(&mut self, args: &[MirOperand], span: Span) -> Result<Value, RunnerError> {
-        let [arg] = args else {
-            return Err(RunnerError::internal(span, "panic runtime arity"));
-        };
-        let message = self.eval_operand(arg, span)?;
-        // Prefix registered faults with their stable code without rewriting the variant display.
-        let fault_code = match &message {
-            Value::EnumVariant(def, _) => self
-                .context
-                .display_names
-                .get(def)
-                .and_then(|name| fault_code_for_display_name(name)),
-            _ => None,
-        };
-        let message = self.prepare_tensor_escape(message, span)?;
-        let message = message.display(self.interner, self.field_order(), span)?;
-        let message = match fault_code {
-            Some(code) => format!("{code} {message}"),
-            None => message,
-        };
-        self.host.abort(&message);
     }
 
     // COLLECTION DISPATCH
@@ -4900,25 +4889,24 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     };
                     field_ty.semantic_id()
                 }
-                MirProjection::Index(MirOperand::Constant(MirConstant::Int(position)))
-                | MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(position)))
-                    if let Type::Tuple(parts) = self.types.get(payload) =>
-                {
-                    let Ok(position) = usize::try_from(*position) else {
-                        return Ok(None);
-                    };
-                    let Some(part) = parts.get(position) else {
-                        return Ok(None);
-                    };
-                    *part
-                }
-                MirProjection::Index(_) | MirProjection::ProvenIndex(_) => {
-                    match radix_mir::ty::index_projection_result_ty(
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
+                    if let Some((_, projected)) = radix_mir::ty::tuple_index_projection(
+                        index,
                         MirType::semantic(payload),
                         self.types,
-                    ) {
-                        Ok(projected) => projected.semantic_id(),
-                        Err(_) => return Ok(None),
+                    )
+                    .ok()
+                    .flatten()
+                    {
+                        projected.semantic_id()
+                    } else {
+                        match radix_mir::ty::index_projection_result_ty(
+                            MirType::semantic(payload),
+                            self.types,
+                        ) {
+                            Ok(projected) => projected.semantic_id(),
+                            Err(_) => return Ok(None),
+                        }
                     }
                 }
                 MirProjection::SharedCell => payload,
@@ -5798,7 +5786,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 other => Ok(other),
             };
         }
-        // F32 inputs widen exactly to f64; the final store handles rounding.
+        // Float carriers sum exactly as dyadic values, then the result store applies any declared
+        // element-width rounding.
         Ok(Value::Float(sum_float_values(values, span)?))
     }
 
@@ -6217,6 +6206,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             )
             .with_provider_identity(&identity));
         }
+        // A host provider is a host effect (a write, a spawn, a sleep, a send): deliver pending
+        // device faults before it runs, so a faulted program performs no later effect.
+        self.flush_dispatcher()?;
         self.host
             .provider(provider)
             .map_err(|error| error.with_provider_identity(&identity))
@@ -7259,22 +7251,6 @@ fn matmul_values(
         }
     }
     Ok(out)
-}
-
-/// Fold Int/UInt/Float in f64 from zero; other carriers fail, integer precision may be lost.
-fn sum_float_values(
-    values: impl IntoIterator<Item = Value>,
-    span: Span,
-) -> Result<f64, RunnerError> {
-    values.into_iter().try_fold(0.0, |total, value| {
-        let value = match value {
-            Value::Int(value) => value as f64,
-            Value::UInt(value) => value as f64,
-            Value::Float(value) => value,
-            _ => return Err(RunnerError::internal(span, "sum element type mismatch")),
-        };
-        Ok(total + value)
-    })
 }
 
 /// Coerce Int/UInt/Float, possibly losing precision; other carriers fail.

@@ -4,6 +4,24 @@
 
 use super::*;
 
+/// Part 1 parses nested clauses but intentionally stops at their named
+/// lowering refusal. Runtime order proofs belong to the later lowering part.
+fn assert_nested_range_refused(name: &str, source: &str) {
+    use crate::mir::{BufferHost, RunSourceError, run_source};
+
+    let session = Session::new(la_config().with_target(Target::HirTypeScript));
+    let mut host = BufferHost::default();
+    match run_source(&session, name, source, &mut host) {
+        Err(RunSourceError::Frontend(diagnostics)) => assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
+            "expected the nested-clause refusal: {diagnostics:?}"
+        ),
+        other => panic!("expected nested-clause refusal, got {other:?}"),
+    }
+}
+
 #[test]
 // ===========================================================================
 // Section E: Discerne & enum variant operations
@@ -579,7 +597,7 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
     let dump = dump_source(
         r"functio summaVecta(lista<numerus> ks, lista<numerus> vs) → numerus {
   varia numerus total ← 0
-  itera ex ks, vs sit k, v {
+  itera ex ks et vs sit k et v {
     total ← total + k + v
   }
   redde total
@@ -612,7 +630,7 @@ fn lockstep_itera_unequal_lengths_abort_fail_closed() {
             r"incipit {
   varia lista<numerus> ks ← [1, 2, 3]
   varia lista<numerus> vs ← [10, 20]
-  itera ex ks, vs sit k, v {
+  itera ex ks et vs sit k et v {
     nota k + v
   }
 }",
@@ -637,10 +655,10 @@ fn lockstep_itera_runs_aligned_walks_with_shared_coordinate() {
   varia lista<numerus> ks ← [1, 2, 3]
   varia lista<numerus> vs ← [10, 20, 30]
   varia lista<textus> ts ← ["a", "b", "c"]
-  itera ex ks, vs sit k, v {
+  itera ex ks et vs sit k et v {
     nota k + v
   }
-  itera ex ks, vs, ts apud [i] sit k, v, t {
+  itera ex ks et vs et ts apud [i] sit k et v et t {
     nota t
   }
 }"#,
@@ -651,151 +669,71 @@ fn lockstep_itera_runs_aligned_walks_with_shared_coordinate() {
 }
 
 #[test]
-fn range_product_two_axes_walk_row_major_leftmost_outermost() {
-    // NR-3: the range product is one ordered Cartesian construct — the first
-    // range is the outer axis, so (i, j) visits row-major leftmost-outermost.
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
+fn two_range_clauses_remain_named_until_lowering() {
+    assert_nested_range_refused(
         "range-product-n2.fab",
         r"incipit {
-  itera ab 0‥2, 0‥3 sit i, j {
+  itera ab 0‥2, ab 0‥3 sit i, j {
     nota i * 10 + j
   }
 }",
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("range product must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["0", "1", "2", "10", "11", "12"]);
+    );
 }
-
 #[test]
-fn range_product_three_axes_preserve_every_binder() {
-    // NR-3: all N binders stay live in the single shared body — the encoded
-    // row proves i, j, and p each contribute their axis digit.
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
+fn three_range_clauses_remain_named_until_lowering() {
+    assert_nested_range_refused(
         "range-product-n3.fab",
         r"incipit {
-  itera ab 0‥2, 0‥2, 0‥2 sit i, j, p {
+  itera ab 0‥2, ab 0‥2, ab 0‥2 sit i, j, p {
     nota i * 100 + j * 10 + p
   }
 }",
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("three-axis range product must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["0", "1", "10", "11", "100", "101", "110", "111"]);
+    );
 }
-
 #[test]
-fn range_product_keeps_per_axis_step_and_inclusive_bounds() {
-    // NR-3: each axis retains the single-range semantics — axis 0 is an
-    // exclusive stepped walk (0, 2), axis 1 is inclusive (0, 1, 2).
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
+fn mixed_range_clauses_remain_named_until_lowering() {
+    assert_nested_range_refused(
         "range-product-semantics.fab",
         r"incipit {
-  itera ab 0‥4 per 2, 0…2 sit i, j {
+  itera ab 0‥4 per 2, ab 0…2 sit i, j {
     nota i * 10 + j
   }
 }",
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("mixed-bounds range product must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["0", "1", "2", "20", "21", "22"]);
+    );
 }
-
 #[test]
-fn range_product_lowers_as_ordered_nest_without_zip_guard() {
-    // NR-3 keep-class: the product lowers through per-axis range CFG only —
-    // no lockstep walk, no list length read, no equal-length admission.
-    let dump = dump_source(
+fn range_clause_lowering_is_named_until_nested_lowering() {
+    assert_nested_range_refused(
+        "range-product-dump.fab",
         r"functio grid(numerus m, numerus n) → vacuum {
-  itera ab 0‥m, 0‥n sit i, j {
+  itera ab 0‥m, ab 0‥n sit i, j {
     nota i
     nota j
   }
 }",
     );
-    assert!(
-        !dump.contains("range-product itera"),
-        "the product must lower instead of declining: {dump}"
-    );
-    assert!(!dump.contains("lockstep"), "a range product is never a zip: {dump}");
-    assert!(
-        !dump.contains("runtime collection length"),
-        "no list length read feeds a range product: {dump}"
-    );
-    assert!(!dump.contains("panic"), "no equal-length guard guards a range product: {dump}");
-    assert!(
-        dump.matches("branch ").count() >= 6,
-        "two axes need their own sign-split condition CFG: {dump}"
-    );
 }
-
 #[test]
-fn range_product_rumpe_exits_innermost_axis_and_perge_continues_it() {
-    // NR-4R decision test — design ruling (2026-08-26): for the
-    // N-ary range PRODUCT, `rumpe`/`perge` bind the INNERMOST axis — the
-    // hand-nested-loop reading matching the leftmost-outermost row-major
-    // contract; outer axes continue after a break. `for from` (zip) keeps
-    // whole-construct exit. NR-3's MIR routes `rumpe_target` at the innermost
-    // level (control.rs pushes the breakable context only there); this pins
-    // that routing as the contract.
-    //
-    // Discrimination: if `rumpe` bound the whole product, the first break
-    // would end the walk and rows "10"/"11" could never print — the second
-    // row's presence proves the outer axis advanced through its increment
-    // after the break. If `perge` bound an outer axis, the inner axis would
-    // restart from its start instead of skipping one inner value, so "0"
-    // would print again where "2" appears.
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
+fn nested_range_control_transfers_wait_for_nested_lowering() {
+    assert_nested_range_refused(
         "range-product-rumpe.fab",
         r"incipit {
-  itera ab 0‥2, 0‥3 sit i, j {
-    si j ≡ 2 {
-      rumpe
-    }
+  itera ab 0‥2, ab 0‥3 sit i, j {
+    si j ≡ 2 { rumpe }
     nota i * 10 + j
   }
 }",
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("rumpe range product must run: {error:?}"));
-    assert_eq!(
-        host.stdout_lines,
-        ["0", "1", "10", "11"],
-        "rumpe exits only the innermost axis; the outer axis continues: {:?}",
-        host.stdout_lines
     );
-
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
+    assert_nested_range_refused(
         "range-product-perge.fab",
         r"incipit {
-  itera ab 0‥2, 0‥3 sit i, j {
-    si j ≡ 1 {
-      perge
-    }
+  itera ab 0‥2, ab 0‥3 sit i, j {
+    si j ≡ 1 { perge }
     nota i * 10 + j
   }
 }",
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("perge range product must run: {error:?}"));
-    assert_eq!(
-        host.stdout_lines,
-        ["0", "2", "10", "12"],
-        "perge continues the innermost axis only, skipping one inner value per row: {:?}",
-        host.stdout_lines
     );
 }
-
 #[test]
 fn borrowed_receiver_itera_ex_lowers_by_pointee_with_by_value_identical_dump() {
     // MRL-2 flip of MRL-1's decline pins: a borrowed receiver (`de` param,

@@ -1311,7 +1311,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it.
+The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it. For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
 
 Decision tree for a conversion unit:
 

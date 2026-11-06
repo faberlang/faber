@@ -186,6 +186,9 @@ pub struct Parser {
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
     conversio_postfix_enabled: bool,
+    /// Expression-context depth at which loop-head `and` is a source separator.
+    /// Parenthesized expressions enter a deeper context and keep logical `and`.
+    itera_source_and_barred_at: Option<u32>,
     /// Expression-context depth at which a sort expression may not claim a
     /// `sit`/`varia` key binder followed by a body.
     ///
@@ -458,6 +461,7 @@ impl Parser {
             folded_operators: 0,
             expression_contexts: 0,
             conversio_postfix_enabled: true,
+            itera_source_and_barred_at: None,
             sort_body_barred_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,

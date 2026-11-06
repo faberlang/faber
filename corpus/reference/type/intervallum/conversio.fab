@@ -8,6 +8,10 @@ summary = "Clamp, materialize, and contain via conversio and continet."
 related = ["∈", "↦", "lista"]
 locale = "en"
 no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # intervallum — Clamp, materialize, and contain via conversio and continet

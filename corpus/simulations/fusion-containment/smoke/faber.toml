@@ -7,8 +7,17 @@ edition = "2026"
 source = "src"
 entry = "main.fab"
 
+# The smoke reaches the simulation package's own solver modules through the
+# manifest-declared template base, so the suite case, the route smokes and a
+# plain `faber run` all execute the same checked orbita.integra kernel and the
+# checked reduction kernels instead of copies of them.
+[paths.templates]
+fusion = "../src"
+
 [build]
 kind = "bin"
 
+# The imported solver sources are Latin; the smoke driver is Latin too, so the
+# whole package stays on one locale surface.
 [locale]
-locale = "en"
+locale = "la"

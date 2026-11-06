@@ -10,6 +10,10 @@ related = ["⇜"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:sink_into_value_used"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # Rule 5: sink-into is a statement, not an expression that yields a value.
 

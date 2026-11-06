@@ -9,6 +9,10 @@ related = ["own", "mut", "copy"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM057:mut_into_own"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # mutabilitas — mut into own bind (MU-3)

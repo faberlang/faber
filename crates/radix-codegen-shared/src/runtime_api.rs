@@ -179,6 +179,13 @@ pub const EXACT_CMP_INT_FLOAT: RuntimeItem = exact_row("cmp_int_float", RuntimeK
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
 pub const EXACT_DIV: RuntimeItem = exact_row_for("div", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// `exact.div_m`: wrapping-word (`modulus<W>`) division; the zero divisor
+/// takes the word's own wording (`modulus division failed`), not the numerus
+/// one. Go-only; the value math is the exact-carrier division.
+pub const EXACT_DIV_M: RuntimeItem = exact_row_for("div_m", RuntimeKind::Fn, EXACT_GO);
+/// `exact.mod_m`: wrapping-word (`modulus<W>`) remainder, same wording rule
+/// as [`EXACT_DIV_M`]. Go-only.
+pub const EXACT_MOD_M: RuntimeItem = exact_row_for("mod_m", RuntimeKind::Fn, EXACT_GO);
 /// `exact.fit`: Representation-fit entry, classified as an ordinary function rather than a store.
 pub const EXACT_FIT: RuntimeItem = exact_row("fit", RuntimeKind::Fn);
 /// `exact.int`: Integer-construction entry in the Rust exact family.
@@ -273,6 +280,17 @@ pub const EXACT_CLAMP_U: RuntimeItem = exact_row_for("clamp_u", RuntimeKind::Sto
 
 /// `exact.chk`: Representation-range check in the TypeScript exact family, not a store-site check.
 pub const EXACT_CHK: RuntimeItem = exact_row_for("chk", RuntimeKind::Fn, EXACT_TS);
+/// `float.potentia`: IEEE-conforming fractus power (JS `Math.pow` keeps two
+/// historical NaNs the runner does not).
+pub const FLOAT_POTENTIA: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "potentia",
+    kind: RuntimeKind::Fn,
+    targets: &[Target::HirTypeScript],
+};
+
+/// `exact.chk_literal`: the literal-past-carrier trap, spelled like `store` spells it.
+pub const EXACT_CHK_LITERAL: RuntimeItem = exact_row_for("chk_literal", RuntimeKind::Fn, EXACT_TS);
 /// `exact.hi`: High-part extraction for TypeScript exact bitwise operations.
 pub const EXACT_HI: RuntimeItem = exact_row_for("hi", RuntimeKind::Fn, EXACT_TS);
 /// `exact.lo`: Low-part extraction for TypeScript exact bitwise operations.
@@ -792,17 +810,74 @@ pub const SPARSA_SPARSA: RuntimeItem = RuntimeItem {
     targets: &[Target::HirGo, Target::HirTypeScript],
     ..shaped_row(Namespace::Sparsa, "Sparsa", RuntimeKind::Type)
 };
-/// `matrix.Matrix`: TypeScript matrix carrier type.
+/// `matrix.Matrix`: Matrix carrier type shared by the Go and TypeScript entries.
 pub const MATRIX_MATRIX: RuntimeItem = RuntimeItem {
     ns: Namespace::Matrix,
     name: "Matrix",
     kind: RuntimeKind::Type,
-    targets: &[Target::HirTypeScript],
+    targets: EXACT_GO_TS,
 };
+/// `matrix.New`: Go zero-filled matrix constructor.
+pub const MATRIX_NEW: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "New",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.FromList`: Go row-major matrix constructor with a checked cell count.
+pub const MATRIX_FROM_LIST: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "FromList",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.Index`: Go row/column selector used by matrix bracket ranges.
+pub const MATRIX_INDEX: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "Index",
+    kind: RuntimeKind::Type,
+    targets: EXACT_GO,
+};
+/// `matrix.IndexValue`: Go scalar coordinate selector.
+pub const MATRIX_INDEX_VALUE: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "IndexValue",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.IndexRange`: Go axis-range selector.
+pub const MATRIX_INDEX_RANGE: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "IndexRange",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.Select`: Go checked matrix coordinate/range selection.
+pub const MATRIX_SELECT: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "Select",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+/// `matrix.ElementCount`: Go checked row/column element-count helper.
+pub const MATRIX_ELEMENT_COUNT: RuntimeItem = RuntimeItem {
+    ns: Namespace::Matrix,
+    name: "ElementCount",
+    kind: RuntimeKind::Fn,
+    targets: EXACT_GO,
+};
+
 /// `vector.normalize`: TypeScript vector normalization free-function entry, not a prototype method.
 pub const VECTOR_NORMALIZE: RuntimeItem = RuntimeItem {
     ns: Namespace::Vector,
     name: "normalize",
+    kind: RuntimeKind::Fn,
+    targets: &[Target::HirTypeScript],
+};
+/// `vector.norm`: TypeScript vector Euclidean norm free-function entry, not a prototype method.
+pub const VECTOR_NORM: RuntimeItem = RuntimeItem {
+    ns: Namespace::Vector,
+    name: "norm",
     kind: RuntimeKind::Fn,
     targets: &[Target::HirTypeScript],
 };
@@ -1248,6 +1323,10 @@ pub const TABLE: &[RuntimeItem] = &[
     modulus_ts_row("mod_i64"),
     modulus_ts_row("shl_i64"),
     modulus_ts_row("shr_i64"),
+    // The checked word stores: an exact total landing in a 64-bit word slot
+    // traps past the word's range instead of wrapping (the summa seam).
+    modulus_ts_row("store_u64"),
+    modulus_ts_row("store_i64"),
     DEC_CARRIER,
     DEC_ADD,
     DEC_CMP,
@@ -1301,6 +1380,8 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CMP_INT_FLOAT,
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
+    EXACT_DIV_M,
+    EXACT_MOD_M,
     EXACT_FIT,
     EXACT_INT,
     EXACT_MUL,
@@ -1342,6 +1423,8 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_STORE_INFERRED,
     EXACT_SUB,
     EXACT_CHK,
+    FLOAT_POTENTIA,
+    EXACT_CHK_LITERAL,
     EXACT_HI,
     EXACT_LO,
     EXACT_JOIN,
@@ -1456,7 +1539,15 @@ pub const TABLE: &[RuntimeItem] = &[
     ATOMIC_ATOMIC,
     TENSOR_TENSOR,
     MATRIX_MATRIX,
+    MATRIX_NEW,
+    MATRIX_FROM_LIST,
+    MATRIX_INDEX,
+    MATRIX_INDEX_VALUE,
+    MATRIX_INDEX_RANGE,
+    MATRIX_SELECT,
+    MATRIX_ELEMENT_COUNT,
     VECTOR_NORMALIZE,
+    VECTOR_NORM,
     TENSOR_ELEMENT_COUNT,
     TENSOR_TO_SPARSA,
     VECTOR_VECTOR,

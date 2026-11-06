@@ -22,7 +22,7 @@
 //! traps, arena operations, and error-channel transfers happen in the C program.
 
 use crate::error::unsupported;
-use crate::expr::{Operand, Value, construct_name};
+use crate::expr::{Operand, Value, construct_name, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::items::Returns;
 use crate::ty::{Ty, classify, int_width_of_bits};
@@ -34,7 +34,7 @@ use radix_hir::{
     HirScribeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::Symbol;
-use radix_types::BitsWidth;
+use radix_types::{BitsWidth, Primitive, Type};
 
 impl Emitter<'_> {
     /// Append an effect-position block at one additional indentation level.
@@ -366,9 +366,10 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
-            } if coordinates.len() <= 1 => self.itera(
+                ..
+            } => self.itera(
                 out,
-                coordinates.first().copied(),
+                coordinates,
                 (*binding, *binding_name),
                 iter,
                 body,
@@ -383,6 +384,7 @@ impl Emitter<'_> {
                 iter,
                 body,
                 mutable,
+                ..
             } if coordinates.is_empty() => {
                 self.range_loop(out, (*binding, *binding_name), iter, body, *mutable)
             }
@@ -407,6 +409,7 @@ impl Emitter<'_> {
             } => self.switch(out, scrutinees, arms),
             HirExpressionKind::Block(block) => self.plain_block(out, block),
             HirExpressionKind::Handled { body, catch } => self.handled(out, body, catch),
+            HirExpressionKind::SinkInto { sink, item } => self.sink_into(out, sink, item),
             HirExpressionKind::Loop(block) => self.loop_block(out, block),
             HirExpressionKind::Panic(message) => {
                 let message = self.expr(message)?;
@@ -422,6 +425,62 @@ impl Emitter<'_> {
             }
             other => Err(unsupported(construct_name(other))),
         }
+    }
+
+    /// Emit `place ⇜ item` as one mutation statement: an append for a list
+    /// (duplicates kept) and an insert for a set (no-op when present). The
+    /// item follows the receiver's element store rule; receiver and item are
+    /// sequenced so the sink order stays left to right. A bounded receiver's
+    /// capacity is not rechecked here: the sink family's contract rules are
+    /// analysis-side, and the runtime push covers the admitted element.
+    ///
+    /// # Errors
+    /// Rejects a sink place that is not a list or a set; propagates item
+    /// store and sequencing errors.
+    fn sink_into(
+        &mut self,
+        out: &mut String,
+        sink: &HirExpression,
+        item: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        let place = self.expr(sink)?;
+        let (call, prelude) = match place.value {
+            Value::List(elem) => {
+                let item = self.element(item, elem)?;
+                let mut operands = [place, item];
+                let prelude = self.sequence(&mut operands)?;
+                let [place, item] = operands;
+                self.support.need(Helper::List(elem, ListOp::Push));
+                (
+                    format!(
+                        "faber_list_{}_push(faber_a, {}, {});",
+                        self.elem_suffix(elem)?,
+                        place.text,
+                        item.text
+                    ),
+                    prelude,
+                )
+            }
+            Value::Set(elem) => {
+                let item = self.element(item, elem)?;
+                let mut operands = [place, item];
+                let prelude = self.sequence(&mut operands)?;
+                let [place, item] = operands;
+                self.support.need(Helper::List(elem, ListOp::New));
+                (
+                    format!(
+                        "faber_set_{}_add(faber_a, {}, {});",
+                        self.elem_suffix(elem)?,
+                        place.text,
+                        item.text
+                    ),
+                    prelude,
+                )
+            }
+            _ => return Err(unsupported("sink into a place that is not a list or a set")),
+        };
+        self.line(out, &wrap(&prelude, &call));
+        Ok(())
     }
 
     /// Settle an error payload and leave through the nearest installed channel.
@@ -522,6 +581,19 @@ impl Emitter<'_> {
         let Some(ty) = catch.binding_ty else {
             return Err(unsupported("catch binding without a resolved type"));
         };
+        // An unpinned payload (the analysis's ignotum) has no C carrier to
+        // declare. Leave the name out of the locals: a handler that reads it
+        // refuses by name, and a handler that only runs on the fault — the
+        // loop-continue shape — needs nothing.
+        {
+            let mut raw = self.types.peel_access_marker(ty).1;
+            while let Type::Alias(_, inner) = self.types.get(raw) {
+                raw = *inner;
+            }
+            if matches!(self.types.get(raw), Type::Primitive(Primitive::Ignotum)) {
+                return Ok(());
+            }
+        }
         let class = classify(self.types, ty)?;
         self.need_class(class);
         let c_type = self.c_type(class)?;
@@ -749,17 +821,30 @@ impl Emitter<'_> {
     fn itera(
         &mut self,
         out: &mut String,
-        coordinate: Option<(radix_hir::DefId, radix_lexer::Symbol)>,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
         (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
         iter: &HirExpression,
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
         let list = self.expr(iter)?;
+        if let Value::Tensor(elem) = list.value {
+            return self.itera_tensor(
+                out,
+                coordinates,
+                (binding, binding_name),
+                (iter, &list, elem),
+                body,
+                mutable,
+            );
+        }
+        if coordinates.len() > 1 {
+            return Err(unsupported("collection iteration with several coordinates"));
+        }
         if let Value::Map(k, v) = list.value {
             return self.itera_map(
                 out,
-                coordinate,
+                coordinates.first().copied(),
                 (binding, binding_name),
                 &list,
                 k,
@@ -808,7 +893,7 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
-        if let Some((position, position_name)) = coordinate {
+        if let Some((position, position_name)) = coordinates.first().copied() {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
                     "loop coordinate the name catalog does not classify",
@@ -839,6 +924,118 @@ impl Emitter<'_> {
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        Ok(())
+    }
+
+    /// Walk tensor elements in row-major order. Tensor coordinates, when present, bind one
+    /// integer per axis; without them only rank-one tensors are admitted by the analyzer.
+    fn itera_tensor(
+        &mut self,
+        out: &mut String,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        source: (&HirExpression, &Operand, crate::ty::TensorElem),
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let (iter, tensor, elem) = source;
+        let Some(iter_ty) = iter.ty else {
+            return Err(unsupported(
+                "tensor iteration without a resolved source type",
+            ));
+        };
+        let Some(rank) = crate::tensor::tensor_shape_rank(self.types, iter_ty) else {
+            return Err(unsupported("tensor iteration with an unresolved rank"));
+        };
+        if (coordinates.is_empty() && rank != 1)
+            || (!coordinates.is_empty() && coordinates.len() != rank)
+        {
+            return Err(unsupported("tensor iteration coordinate count mismatch"));
+        }
+        let Some(binding_kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let item_name = self.scope.claim(&prefixed_binding_name(binding_kind, raw));
+        let class = elem.ty();
+        self.need_class(class);
+        self.support.need(Helper::Tensor(elem.family()));
+        let source = format!("faber_t{}", self.temps);
+        let flat = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let mut coordinate_locals = Vec::with_capacity(coordinates.len());
+        for (axis, (def_id, symbol)) in coordinates.iter().enumerate() {
+            let Some(kind) = self.names.binding_kind(*def_id) else {
+                return Err(unsupported(
+                    "loop coordinate the name catalog does not classify",
+                ));
+            };
+            let raw = self.names.resolve_symbol(*symbol);
+            let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+            coordinate_locals.push((*def_id, axis, name));
+        }
+
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("faber_tensor_{} {source} = {};", elem.marker(), tensor.text),
+        );
+        self.line(out, &format!("int64_t {flat};"));
+        self.line(
+            out,
+            &format!(
+                "for ({flat} = 0; {flat} < faber_tensor_{}_length({source}); {flat}++) {{",
+                elem.marker()
+            ),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!(
+                "{} = faber_tensor_{}_flat_at({source}, {flat});",
+                self.declare(class, &item_name, mutable)?,
+                elem.marker()
+            ),
+        );
+        for (def_id, axis, name) in &coordinate_locals {
+            let mut stride = "INT64_C(1)".to_owned();
+            for trailing in ((*axis + 1)..rank).rev() {
+                stride = format!("({stride} * {source}.storage->shape[{trailing}])");
+            }
+            let declaration = self.declare(Ty::Int, name, false)?;
+            self.line(
+                out,
+                &format!(
+                    "{declaration} = (({flat} / {stride}) % {source}.storage->shape[{axis}]);"
+                ),
+            );
+            self.locals.insert(
+                *def_id,
+                Local {
+                    name: name.clone(),
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+        }
+        self.locals.insert(
+            binding,
+            Local {
+                name: item_name,
+                ty: class,
+                constant: None,
+            },
+        );
+        self.loops += 1;
+        self.block(out, body)?;
+        self.loops -= 1;
+        self.depth -= 1;
         self.line(out, "}");
         self.depth -= 1;
         self.line(out, "}");
@@ -1189,6 +1386,20 @@ impl Emitter<'_> {
             return Ok(());
         }
         if let HirExpressionKind::Index(base, index) = &place.kind {
+            if let Some(Ty::Tensor(elem)) =
+                base.ty.map(|ty| classify(self.types, ty)).transpose()?
+            {
+                let line = self.tensor_index_write(base, index, value, elem)?;
+                self.line(out, &line);
+                return Ok(());
+            }
+            if let Some(Ty::Vector(element, width)) =
+                base.ty.map(|ty| classify(self.types, ty)).transpose()?
+            {
+                let line = self.vector_write(base, index, value, element, width)?;
+                self.line(out, &line);
+                return Ok(());
+            }
             let line = match crate::map::map_class(self.types, base.ty) {
                 Some((k, v)) => self.map_write(base, index, value, k, v)?,
                 None => self.list_write(base, index, value)?,
@@ -1371,6 +1582,19 @@ impl Emitter<'_> {
                         )
                     }
                     Value::Text => ("%s", value.text),
+                    Value::Valor => {
+                        self.support.need(Helper::Valor);
+                        (
+                            "%s",
+                            format!(
+                                "faber_valor_show(faber_a, {}, {}, {}, {})",
+                                value.text,
+                                yes,
+                                no,
+                                self.text_literal(&tokens.none)?
+                            ),
+                        )
+                    }
                     // The module's locale words: `true` / `false` for an `en`
                     // program, `verum` / `falsum` for a `la` one.
                     Value::Truth => ("%s", format!("({} ? {yes} : {no})", value.text)),
@@ -1378,6 +1602,11 @@ impl Emitter<'_> {
                         ("%s", self.show_list(&value.text, elem)?)
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
+                    Value::Regex => ("%s", self.show(&value)?),
+                    Value::Tensor(_) => return Err(unsupported("printing a tensor")),
+                    Value::Vector(element, width) => {
+                        ("%s", self.vector_show(&value, element, width)?)
+                    }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (

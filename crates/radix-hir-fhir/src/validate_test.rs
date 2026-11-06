@@ -1078,6 +1078,107 @@ fn generic_alias_named_form_wrong_arg_fails_closed() {
     );
 }
 
+fn transparent_tensor_record_alias_artifact(witness_width: u64) -> crate::artifact::HirArtifact {
+    let mut artifact = stub_artifact();
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let body_dim = types.intern_index(IndexExpr::Literal(4));
+    let body_shape = types.intern_index(IndexExpr::Tuple(vec![body_dim]));
+    let body_tensor = types.tensor_with_shape(f32_ty, body_shape);
+    let body_record = types.record([(Symbol(3), body_tensor)]);
+    let witness_dim = types.intern_index(IndexExpr::Literal(witness_width));
+    let witness_shape = types.intern_index(IndexExpr::Tuple(vec![witness_dim]));
+    let witness_tensor = types.tensor_with_shape(f32_ty, witness_shape);
+    let witness_record = types.record([(Symbol(3), witness_tensor)]);
+    let alias_def = DefId(USER_DEF_ID_BASE + 40);
+    let local_def = DefId(USER_DEF_ID_BASE + 41);
+    let _alias = types.intern(Type::Alias(alias_def, body_record));
+
+    artifact.interner = vec![
+        "main".to_owned(),
+        "Weights".to_owned(),
+        "weights".to_owned(),
+        "w".to_owned(),
+    ];
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    function.body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(1),
+            kind: HirStatementKind::Local(radix_hir::HirLocal {
+                def_id: local_def,
+                name: Symbol(2),
+                ty: Some(witness_record),
+                init: None,
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size_decl: false,
+                size_static: false,
+            }),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    artifact.hir.items.push(radix_hir::HirItem {
+        annotations: Vec::new(),
+        id: HirId(2),
+        def_id: alias_def,
+        kind: radix_hir::HirItemKind::TypeAlias(radix_hir::HirTypeAlias {
+            name: Symbol(1),
+            type_params: Vec::new(),
+            ty: body_record,
+        }),
+        span: Span::default(),
+    });
+    artifact.types = types.snapshot();
+    artifact.presentation.authored_types = vec![radix_hir::HirAuthoredTypeUse {
+        site: radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Def(local_def),
+            slot: radix_hir::HirTypeSlot::Declared,
+        },
+        form: radix_hir::HirTypeForm {
+            ty: witness_record,
+            head: radix_hir::HirTypeFormHead::Named {
+                def_id: alias_def,
+                path: vec![Symbol(1)],
+            },
+            args: Vec::new(),
+            label: None,
+        },
+    }];
+    artifact
+}
+
+#[test]
+fn transparent_alias_record_tensor_equal_shapes_validate() {
+    // Alias body and site each carry their own tuple/dimension index IDs, but
+    // the tensor extent expression is structurally identical.
+    let artifact = transparent_tensor_record_alias_artifact(4);
+    crate::decode(&crate::encode(&artifact).expect("encode alias artifact"))
+        .unwrap_or_else(|err| panic!("a structurally equal tensor alias must load: {err:?}"));
+}
+
+#[test]
+fn transparent_alias_record_tensor_wrong_shape_fails_closed() {
+    let artifact = transparent_tensor_record_alias_artifact(5);
+    let err = crate::decode(&crate::encode(&artifact).expect("encode mismatched alias artifact"))
+        .expect_err("a different tensor extent must not match the alias body");
+    assert!(
+        matches!(
+            err,
+            crate::error::HirArtifactError::InvalidPresentation {
+                issue: "named_witness_not_named",
+                ..
+            }
+        ),
+        "different tensor extents must not match through the named alias: {err:?}"
+    );
+}
+
 /// Artifact with one generic transparent alias `type Pairs<T> = list<T>` and
 /// one declared local whose finalized witness is `list<element>`; the authored
 /// form names the alias head and carries `u32` as its one type argument.
@@ -1212,6 +1313,67 @@ fn authored_types_v9_round_trip_preserves_nested_forms() {
     assert_eq!(
         decoded_msgpack.presentation.authored_types,
         artifact.presentation.authored_types
+    );
+}
+
+fn short_b8_array_artifact() -> crate::artifact::HirArtifact {
+    let mut artifact = authored_type_artifact();
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore type table");
+    let b8 = types.intern(Type::Bits(BitsWidth::B8));
+    let array = types.array(b8);
+    artifact.types = types.snapshot();
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    function.ret_ty = Some(array);
+    artifact.presentation.authored_types[1].form = radix_hir::HirTypeForm {
+        ty: array,
+        head: radix_hir::HirTypeFormHead::Semantic(TypeFormLevel::SHORT),
+        args: vec![bits_child(b8)],
+        label: None,
+    };
+    artifact
+}
+
+#[test]
+fn short_raw_bits_array_child_validates() {
+    // The fused short list form admits raw bit widths as well as numeric widths:
+    // `lb8` is the byte-list spelling used by tensor byte conversion.
+    let artifact = short_b8_array_artifact();
+    crate::decode(&crate::encode(&artifact).expect("encode short byte-list artifact"))
+        .unwrap_or_else(|err| panic!("a short raw-bits list child is legal: {err:?}"));
+}
+
+#[test]
+fn short_raw_bits_tensor_child_still_fails_closed() {
+    let mut artifact = authored_type_artifact();
+    let mut types = TypeTable::from_snapshot(artifact.types.clone()).expect("restore type table");
+    let b8 = types.intern(Type::Bits(BitsWidth::B8));
+    let dim = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = types.tensor_with_shape(b8, shape);
+    artifact.types = types.snapshot();
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    function.ret_ty = Some(tensor);
+    artifact.presentation.authored_types[1].form = radix_hir::HirTypeForm {
+        ty: tensor,
+        head: radix_hir::HirTypeFormHead::Semantic(TypeFormLevel::SHORT),
+        args: vec![bits_child(b8), radix_hir::HirTypeFormArg::Size(shape)],
+        label: None,
+    };
+    let err = crate::decode(&crate::encode(&artifact).expect("encode malformed tensor artifact"))
+        .expect_err("a fused short tensor needs a sized-numeric child");
+    assert!(
+        matches!(
+            err,
+            crate::error::HirArtifactError::InvalidPresentation {
+                issue: "short_width_child",
+                ..
+            }
+        ),
+        "raw bits must remain illegal as a fused tensor width child: {err:?}"
     );
 }
 

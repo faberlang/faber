@@ -47,6 +47,8 @@ pub(crate) mod clif_build;
 mod clif_device;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 mod clif_jit;
+#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+mod clif_registry;
 #[cfg(feature = "device-runtime")]
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
 pub mod cluster;
@@ -148,7 +150,10 @@ pub(crate) use cargo::{
 pub use cargo::emit_generated_crate;
 #[cfg(all(feature = "mir-clif", feature = "runner"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
-pub use clif_jit::{cmd_run_clif_jit, run_default_engine_or_decline};
+pub use clif_jit::{
+    DefaultDecline, FailureRendering, KernelRouting, cmd_run_clif_jit,
+    run_default_engine_or_decline,
+};
 #[cfg(feature = "mir-clif")]
 /// Cranelift package compilation entry point owned by `cmd`.
 pub use cmd::compile_clif_package_input;
@@ -188,7 +193,7 @@ pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
     ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
-    resolve_format_width, resolve_safe_kernels,
+    resolve_format_width, resolve_safe_kernels, resolve_strict_engine,
 };
 #[cfg(feature = "runner")]
 /// Runner device/provider configuration resolution owned by `manifest`.
@@ -230,6 +235,13 @@ pub use ts_build::cmd_run_ts;
 #[must_use]
 pub fn embedded_runtime_root() -> Option<PathBuf> {
     embedded_runtime::embedded_runtime_root()
+}
+
+/// The Faber cache directory, for build output that has no checkout to live in.
+/// A public wrapper for the CLI binary, like `embedded_runtime_root`.
+#[must_use]
+pub fn cache_dir() -> PathBuf {
+    embedded_runtime::cache_dir()
 }
 
 /// Resolve the analysis target used by a package execution route.
@@ -482,15 +494,23 @@ fn is_test_source_file(path: &Path) -> bool {
             .is_some_and(|ext| ext == "fab" || ext == "proba")
 }
 
+/// Recognize a standalone legacy `.proba` source, which has no embedded Faber section.
+fn is_legacy_proba_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext == "proba")
+}
+
 /// Select the `faber test` route for `path`.
 ///
-/// A single `.fab`/`.proba` under a discoverable package root uses package
-/// analysis so in-package imports resolve. A standalone source file with no
-/// package root does too: the file's own directory acts as a legacy package, so
-/// the file's `+++ faber test` section and sibling imports lower as in-package
-/// modules instead of runner-refused provider calls. `--no-package` keeps the
-/// bare single-file route. A directory without `faber.toml` is rejected with
-/// [`MANIFEST_LESS_TEST_MESSAGE`] instead of the legacy `main.fab` fallback.
+/// A single `.fab`/`.proba` under a discoverable manifest-backed package root uses package
+/// analysis so in-package imports resolve. A standalone legacy `.proba` outside a manifest keeps
+/// the bare single-file route; a standalone `.fab` retains its legacy package analysis. The
+/// `--no-package` override forces the single-file route for source-file inputs. A directory without
+/// `faber.toml` is rejected with [`MANIFEST_LESS_TEST_MESSAGE`] instead of the legacy `main.fab`
+/// fallback.
 ///
 /// The override applies only to existing source files. Discovery errors fall
 /// back to `SingleFile` for such files and `Package` for other inputs, allowing
@@ -502,6 +522,7 @@ pub fn test_input_route(path: &Path, no_package: bool) -> TestInputRoute {
     }
     match discover_package(&path) {
         Ok(spec) if spec.manifest_backed => TestInputRoute::Package,
+        Ok(_) if is_legacy_proba_file(&path) => TestInputRoute::SingleFile,
         Ok(_) if is_test_source_file(&path) => TestInputRoute::Package,
         Ok(_) if path.is_dir() => TestInputRoute::ManifestLessDirectory,
         _ if is_test_source_file(&path) => TestInputRoute::SingleFile,

@@ -345,9 +345,9 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirTypeScript))
         .collect();
-    // The 24 exact-integer helpers of `exact.ts`: 16 shared with Rust or Go and
-    // 8 of the TypeScript runtime's own.
-    assert_eq!(rows.len(), 24);
+    // The exact-integer helpers of `exact.ts`: the 24 arithmetic rows plus
+    // the literal-past-carrier trap the `number` carrier needs.
+    assert_eq!(rows.len(), 25);
     let mut spelled: Vec<String> = rows
         .iter()
         .map(|row| spell_any(Target::HirTypeScript, row))
@@ -358,6 +358,7 @@ fn the_exact_rows_spell_as_exact_namespace_members_in_typescript() {
         "add",
         "and",
         "chk",
+        "chkLiteral",
         "clamp",
         "div",
         "floatRem",
@@ -584,8 +585,8 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirGo))
         .collect();
-    // 37 functions and the `ExactX` carrier type.
-    assert_eq!(go_rows.len(), 38);
+    // 39 functions and the `ExactX` carrier type.
+    assert_eq!(go_rows.len(), 40);
     assert_eq!(
         go_rows
             .iter()
@@ -599,6 +600,8 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
         (&EXACT_MUL, "rt.ExactMul"),
         (&EXACT_MOD, "rt.ExactMod"),
         (&EXACT_DIV, "rt.ExactDiv"),
+        (&EXACT_DIV_M, "rt.ExactDivM"),
+        (&EXACT_MOD_M, "rt.ExactModM"),
         (&EXACT_POW, "rt.ExactPow"),
         (&EXACT_LT_F, "rt.ExactLtF"),
         (&EXACT_FROM_W, "rt.ExactFromW"),
@@ -646,6 +649,34 @@ fn the_go_tensor_vector_and_sparsa_rows_spell_as_the_flat_rt_names() {
     ] {
         assert_eq!(spell_any(Target::HirGo, row), spelled);
     }
+}
+
+#[test]
+fn the_go_matrix_rows_spell_as_rt_carrier_and_selection_names() {
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_MATRIX), "rt.MatrixMatrix");
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_NEW), "rt.MatrixNew");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_FROM_LIST),
+        "rt.MatrixFromList"
+    );
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_INDEX), "rt.MatrixIndex");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_INDEX_VALUE),
+        "rt.MatrixIndexValue"
+    );
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_INDEX_RANGE),
+        "rt.MatrixIndexRange"
+    );
+    assert_eq!(spell_any(Target::HirGo, &MATRIX_SELECT), "rt.MatrixSelect");
+    assert_eq!(
+        spell_any(Target::HirGo, &MATRIX_ELEMENT_COUNT),
+        "rt.MatrixElementCount"
+    );
+    assert_eq!(
+        spell(Target::HirTypeScript, &MATRIX_MATRIX).as_deref(),
+        Ok("matrix.Matrix")
+    );
 }
 
 #[test]
@@ -1081,7 +1112,8 @@ fn modulus_rows_cover_every_ring_operation_and_width_for_typescript() {
         .iter()
         .filter(|item| item.ns == Namespace::Modulus)
         .collect();
-    assert_eq!(rows.len(), 96);
+    // 12 ring operations per width plus the two checked 64-bit stores.
+    assert_eq!(rows.len(), 98);
     let refs = RuntimeRefs::default();
     for width in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] {
         for operation in [

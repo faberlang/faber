@@ -10,6 +10,10 @@ related = ["tensor", "vector", "⊙", "·"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:vector_multiply_requires_glyph"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # =============================================================================

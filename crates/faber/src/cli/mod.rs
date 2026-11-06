@@ -590,9 +590,10 @@ pub struct BuildArgs {
     #[arg(long)]
     pub safe: bool,
 
-    /// Output directory for generated files
-    #[arg(short = 'o', long = "out-dir", default_value = ".")]
-    pub out_dir: PathBuf,
+    /// Output directory for build artifacts; when supplied for a package Rust build, the final
+    /// artifact is copied here while generated sources remain with the package.
+    #[arg(short = 'o', long = "out-dir")]
+    pub out_dir: Option<PathBuf>,
 
     /// Force package compilation mode
     #[arg(long)]
@@ -1103,6 +1104,19 @@ pub struct RunArgs {
     /// changes program output
     #[arg(long)]
     pub debug: bool,
+
+    /// Refuse every slow engine fallback instead of announcing it. By default a run that
+    /// the JIT declines, or that uses an option only the interpreter serves
+    /// (`--shuffle-seed`, a zip archive, an `@ cli` entry), prints one
+    /// `ENGINE001` line and runs on the slow MIR interpreter; `--stats` on a kernel
+    /// package stays on the JIT host and reports device-runtime counters without
+    /// enabling per-launch GPU timing. A CPU kernel the native compiler declines prints one
+    /// `ENGINE002` line per kernel. With this flag each fallback is an error with the same reason
+    /// and exit status 69, before the program runs. `--device reference` is the interpreter by
+    /// request and is never refused. `[run] strict-engine = true` in `faber.toml` sets it for the
+    /// package.
+    #[arg(long = "strict-engine")]
+    pub strict_engine: bool,
 
     /// Promote all warning diagnostics to errors
     #[arg(long)]

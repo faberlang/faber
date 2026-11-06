@@ -47,6 +47,10 @@ const SUPPLIED: &[(&str, &[&str])] = &[
     // faber package/device/split_advice.rs: advice_diagnostic passes the
     // kernel name and the advised device on every INFO001 row.
     ("INFO001", &["kernel", "device"]),
+    // faber engine_route.rs: every ENGINE001 row passes the cause as `detail`;
+    // every ENGINE002 row also passes the kernel's source name.
+    ("ENGINE001", &["detail"]),
+    ("ENGINE002", &["kernel", "detail"]),
     // radix-semantic lower/expr.rs: lower_template_application passes the
     // plain holes' `<hole>=§<position>` list on every WARN035 row.
     ("WARN035", &["reads"]),
@@ -60,8 +64,9 @@ const KNOWN_GAPS: &[(&str, &str)] = &[];
 /// packs legitimately miss LOCALE003 (reader-locale coverage gap recorded in
 /// radix-module `locale_test.rs`); a missing row there renders the base message.
 /// INFO001 is `la`/`en` only for the same reason: the six others count its rows
-/// into `locale/absent-rows-budget.toml`.
-const ROW_IN_LA_AND_EN_ONLY: &[&str] = &["LOCALE003", "INFO001"];
+/// into `locale/absent-rows-budget.toml`. ENGINE001 and ENGINE002 are `la`/`en` only
+/// likewise.
+const ROW_IN_LA_AND_EN_ONLY: &[&str] = &["LOCALE003", "INFO001", "ENGINE001", "ENGINE002"];
 
 fn load_pack(locale: &str) -> LocalePack {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

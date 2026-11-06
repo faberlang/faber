@@ -41,6 +41,7 @@ fn substitute_function_rewrites_generic_call_type_args() {
     };
     let mut state = PackageInstantiate {
         types: &mut types,
+        type_index: radix_mir::generic::ExistingTypeIndex::default(),
         interner: &interner,
         struct_metadata: None,
         templates: FxHashMap::default(),
@@ -1442,6 +1443,7 @@ fn runtime_shape_key_distinguishes_caller_formal_axes_from_local_bindings() {
     }));
     let mut state = PackageInstantiate {
         types: &mut types,
+        type_index: radix_mir::generic::ExistingTypeIndex::default(),
         interner: &interner,
         struct_metadata: None,
         templates: FxHashMap::default(),

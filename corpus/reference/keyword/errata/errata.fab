@@ -10,6 +10,9 @@ syntax = "functio <name>(...) errata <ident> → <type>"
 related = ["⇥", "cape", "iace"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

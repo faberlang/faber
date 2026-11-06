@@ -1924,6 +1924,10 @@ help = "ทำให้ชนิดของ expression ตรงกับชน
 message = "ชนิดของ expression ไม่ตรงกัน"
 help = "ทำให้ชนิดของ expression ตรงกับชนิดที่คาดไว้"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "นิพจน์รหัสออกของ main ต้องมีชนิดเป็นจำนวนเต็ม"
+help = "ใช้นิพจน์จำนวนเต็มสำหรับรหัสออกของ main"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "ค่าแปลกปลอมที่ไม่ทราบชนิด ({found}) ไม่สามารถเก็บลงในเซลล์ชนิด {expected} ได้"
 help = "บังคับการถ่ายโอนความไว้วางใจด้วยการแปลง: `value ↦ {expected}`"
@@ -4563,3 +4567,36 @@ help = "รันขอบเขตของ resource ด้วย runner หร
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "ยังพิสูจน์ไม่ได้ว่าแหล่งเทนเซอร์ที่วนพร้อมกันมีรูปร่างเท่ากัน"
 help = "ใช้แหล่งเทนเซอร์ที่มีอันดับที่ทราบเท่ากัน และพิสูจน์ได้ว่าทุกแกนมีขนาดเท่ากัน จำนวนสมาชิกเท่ากันเพียงอย่างเดียวไม่เพียงพอ"
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "เครื่องหมายจุลภาคในส่วนหัว itera ต้องตามด้วยอนุประโยค {ex} หรือ {ab} ใหม่"
+help = "ใช้ {et} คั่นแหล่งข้อมูลที่เดินพร้อมกัน หรือเขียน {ex} / {ab} ซ้ำหลังจุลภาค"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "การวนซ้ำ de รับแหล่งข้อมูลเดียวและไม่รับอนุประโยคที่คั่นด้วยจุลภาค"
+help = "ใช้แหล่ง de เพียงแหล่งเดียว อย่ารวม de กับอนุประโยคซ้อน"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "กลุ่มตัวผูกของการวนซ้ำมีจำนวนไม่ตรงกับอนุประโยค"
+help = "เขียนกลุ่มตัวผูกคั่นด้วยจุลภาคหนึ่งกลุ่มต่อหนึ่งอนุประโยคของลูป"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "ยังไม่รองรับอนุประโยคของลูปซ้อน"
+help = "ใช้อนุประโยคของลูปเพียงรายการเดียวในขณะนี้"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "พิสูจน์ไม่ได้ว่าแหล่งข้อมูลที่เดินพร้อมกันมีความยาวเท่ากัน"
+help = "ใช้แหล่งข้อมูลที่มีความยาวเท่ากันซึ่งทราบได้แบบสถิต"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "ไม่รองรับแผนที่และเซตเป็นแหล่งข้อมูลที่เดินพร้อมกัน"
+help = "ใช้แหล่งข้อมูลแบบรายการที่เชื่อมด้วย {et}"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "อนุประโยค {ex} แบบเดินพร้อมกันไม่สามารถผสมช่วงกับแหล่งข้อมูลที่วนซ้ำได้"
+help = "ใช้อนุประโยคช่วง {ab} หรือใช้เฉพาะแหล่งข้อมูลที่วนซ้ำกับ {ex}"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "อนุประโยคช่วง {ab} ไม่สามารถเชื่อมแหล่งข้อมูลด้วย {et}"
+help = "เขียนแต่ละช่วงเป็นอนุประโยคแยกหลังจุลภาค"

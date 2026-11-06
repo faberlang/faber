@@ -13,8 +13,12 @@
 //! key-domain checks reject malformed input with `RunnerError`; exclusive extrema are explicitly
 //! unsupported because this implementation has no identity for them. Scalar combination is owned
 //! by `filum_grid::combine`, not the general arithmetic/store-policy machinery. Helper execution
-//! and tensor reads use the normal runner paths, so their failures and effects propagate without
-//! rollback. This module performs no direct host I/O and does not implement a parallel algorithm.
+//! and tensor reads use the normal runner paths, so failures and effects propagate without rollback.
+//! A two-pass blocked scan (local block scans, block-prefix fold, then offset application) uses the
+//! same fixed 1,024-lane block width as float grid products. Float sums instead use one exact
+//! per-key accumulator and round each requested prefix once. Within other reductions, terms are
+//! combined left to right; reverse traversal preserves output positions. This module performs no
+//! direct host I/O and does not implement a parallel algorithm.
 
 use super::{Runner, RunnerError, Value};
 use radix_lexer::Span;
@@ -22,11 +26,18 @@ use radix_mir::{MirConstant, MirFunctionId, MirOperand, MirReduceOp, MirScanOp, 
 use radix_types::{NumericWidth, Primitive, Type};
 use std::collections::BTreeMap;
 
+use super::filum_grid::FLOAT_GRID_REDUCE_BLOCK_SIZE;
+use super::runtime::FloatSum;
+
 /// Captures evaluated once at scan entry, followed by a program-local helper function identity.
 type Helper = (Vec<Value>, MirFunctionId);
 
 impl<H: super::Host + ?Sized> Runner<'_, H> {
-    /// Evaluate a scan in traversal order and place each prefix at its original logical position.
+    /// Evaluate a scan in the canonical two-pass blocked order and place each prefix at its
+    /// original logical position. Terms and grouping keys are evaluated once in traversal order;
+    /// each 1,024-term block is scanned locally, block totals are folded into exclusive offsets,
+    /// then offsets are combined with each local result. The CPU device engine invokes this whole
+    /// call in the chunk owning workgroup zero for every worker count.
     ///
     /// `args` is the source followed by term captures/function, then one captures/function group
     /// per key axis. No trailing arguments are accepted. An absent group uses the empty key, giving
@@ -39,19 +50,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// including for exclusive prefixes. A failing key can therefore follow observable term
     /// effects. The caller must provide a live runner frame for helper invocation.
     ///
-    /// Sum/product start with a floating identity only for a direct `fractus<f32>` result element
-    /// type, and otherwise with a signed-integer identity. Combination does not promote mixed
-    /// carriers: `Value::UInt` terms and floating terms without that f32 identity fail on first
-    /// combine. Extrema seed from their first term instead. These paths do not apply narrow integer
-    /// store policies or decimal/bignum arithmetic.
+    /// Sum uses a floating identity for every float result width; float prefixes are computed
+    /// exactly and rounded at each stored prefix. Other reductions use the blocked scalar combiner,
+    /// which only explicitly rounds binary32 operations. Extrema seed from their first term.
     ///
     /// # Errors
     ///
     /// Returns unsupported for exclusive min/max, internal errors for inconsistent descriptors,
     /// unsupported accumulator carriers or checked arithmetic overflow, and propagates operand,
     /// helper, source-read and result-construction failures. Out-of-domain keys use the tensor
-    /// invalid-index message. Floating sum/product combines round to binary32 only for the direct
-    /// `fractus<f32>` result element type; extrema keep the selected operand unchanged.
+    /// invalid-index message. Non-sum float combinations round to binary32 only for direct f32;
+    /// float sums use the exact shared accumulator and declared result width.
     pub(crate) fn eval_scan(
         &mut self,
         op: &MirScanOp,
@@ -94,15 +103,21 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if offset != args.len() {
             return Err(invalid());
         }
-        let float = matches!(
-            self.types.get(op.result_element_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
-        );
-        let identity = scan_identity(op.op, float);
-        // Group keys need not be adjacent in traversal order: retain independent prefix state for
-        // each tuple rather than resetting when the next element has a different key.
-        let mut states: BTreeMap<Vec<i128>, Value> = BTreeMap::new();
-        let mut output = vec![Value::Nil; length];
+        let result_type = self.types.get(op.result_element_ty.semantic_id());
+        let float_width = match result_type {
+            Type::Primitive(Primitive::Fractus) => Some(NumericWidth::F64),
+            Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
+                if width.is_float() =>
+            {
+                Some(*width)
+            }
+            _ => None,
+        };
+        let identity = scan_identity(op.op, result_type);
+        // Evaluate source terms and keys once in traversal order. Arithmetic is then performed in
+        // fixed-size blocks, preserving the helper call order while making the scan's numeric order
+        // independent of CPU worker partitioning.
+        let mut terms = Vec::with_capacity(length);
         let mut key = Vec::with_capacity(keys.len());
         for position in 0..length {
             let linear = if op.reverse {
@@ -150,28 +165,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     key.push(index);
                 }
             }
-            // Extrema seed from the first term, while identity-bearing reductions can also produce
-            // an exclusive prefix before incorporating the current term.
-            let previous = states.get_mut(key.as_slice());
-            let previous_value = previous.as_deref().cloned().or_else(|| identity.clone());
-            if op.total == MirScanTotal::Exclusive {
-                output[linear] = previous_value.clone().ok_or_else(invalid)?;
-            }
-            let next = match previous_value {
-                Some(previous) => {
-                    scan_combine(op.op, previous, value, float).ok_or_else(invalid)?
-                }
-                None => value,
-            };
-            if op.total == MirScanTotal::Inclusive {
-                output[linear] = next.clone();
-            }
-            if let Some(state) = previous {
-                *state = next;
-            } else {
-                states.insert(key.clone(), next);
-            }
+            terms.push((linear, key.clone(), value));
         }
+        let output = blocked_scan(op.op, op.total, terms, length, identity, float_width)
+            .ok_or_else(invalid)?;
         super::runtime::tensor_value_typed(
             self.types,
             output,
@@ -211,15 +208,135 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
+/// Execute the canonical scan order on pre-evaluated terms in traversal order. A floating sum
+/// computes each inclusive or exclusive prefix exactly in the shared float accumulator, then rounds
+/// at the declared width. Other operators use the canonical blocked scan order and scalar combiner.
+fn blocked_scan(
+    op: MirReduceOp,
+    total: MirScanTotal,
+    terms: Vec<(usize, Vec<i128>, Value)>,
+    length: usize,
+    identity: Option<Value>,
+    float_width: Option<NumericWidth>,
+) -> Option<Vec<Value>> {
+    let mut output = vec![Value::Nil; length];
+    if op == MirReduceOp::Sum
+        && let Some(width) = float_width
+    {
+        let mut sums: BTreeMap<Vec<i128>, FloatSum> = BTreeMap::new();
+        for (position, key, value) in terms {
+            let sum = sums.entry(key).or_default();
+            if total == MirScanTotal::Exclusive {
+                output[position] =
+                    Value::Float(super::value::round_float_at_slot(sum.total()?, width));
+            }
+            sum.add(&value)?;
+            if total == MirScanTotal::Inclusive {
+                output[position] =
+                    Value::Float(super::value::round_float_at_slot(sum.total()?, width));
+            }
+        }
+        return Some(output);
+    }
+    let round_f32 = float_width == Some(NumericWidth::F32);
+    let mut block_totals = Vec::with_capacity(terms.len().div_ceil(FLOAT_GRID_REDUCE_BLOCK_SIZE));
+
+    for block in terms.chunks(FLOAT_GRID_REDUCE_BLOCK_SIZE) {
+        let mut states: BTreeMap<Vec<i128>, Value> = BTreeMap::new();
+        for (position, key, value) in block {
+            let previous = states
+                .get(key.as_slice())
+                .cloned()
+                .or_else(|| identity.clone());
+            if total == MirScanTotal::Exclusive {
+                output[*position] = previous.clone()?;
+            }
+            let next = match previous {
+                Some(previous) => scan_combine(op, previous, value.clone(), round_f32)?,
+                None => value.clone(),
+            };
+            if total == MirScanTotal::Inclusive {
+                output[*position] = next.clone();
+            }
+            states.insert(key.clone(), next);
+        }
+        block_totals.push(states);
+    }
+
+    // At each block boundary, snapshot the exclusive prefix for keys present in this block, then
+    // fold this block's totals into the running prefix. Binary32 operations round in scan_combine
+    // at every prefix and offset addition, just as they do in each local block.
+    let mut prefixes: BTreeMap<Vec<i128>, Value> = BTreeMap::new();
+    let mut block_offsets = Vec::with_capacity(block_totals.len());
+    for totals in &block_totals {
+        let mut offsets = BTreeMap::new();
+        for key in totals.keys() {
+            if let Some(offset) = prefixes
+                .get(key.as_slice())
+                .cloned()
+                .or_else(|| identity.clone())
+            {
+                offsets.insert(key.clone(), offset);
+            }
+        }
+        for (key, block_total) in totals {
+            let next = match prefixes
+                .get(key.as_slice())
+                .cloned()
+                .or_else(|| identity.clone())
+            {
+                Some(previous) => scan_combine(op, previous, block_total.clone(), round_f32)?,
+                None => block_total.clone(),
+            };
+            prefixes.insert(key.clone(), next);
+        }
+        block_offsets.push(offsets);
+    }
+
+    for (block_index, block) in terms.chunks(FLOAT_GRID_REDUCE_BLOCK_SIZE).enumerate() {
+        let offsets = block_offsets.get(block_index)?;
+        for (position, key, _) in block {
+            if let Some(offset) = offsets.get(key.as_slice()) {
+                output[*position] =
+                    scan_combine(op, offset.clone(), output[*position].clone(), round_f32)?;
+            }
+        }
+    }
+    Some(output)
+}
+
+#[cfg(test)]
+#[path = "scan_test.rs"]
+mod tests;
+
 /// Initial prefix for supported identity-bearing reductions; `None` for extrema and other
-/// operators. `float` selects both the sum/product identity carrier and binary32 combination path,
-/// not a general numeric-type classification. Count always starts with a signed integer; its
-/// boolean term is converted to zero or one by `scan_combine`.
-fn scan_identity(op: MirReduceOp, float: bool) -> Option<Value> {
+/// operators. Floating result types use float identities, unsigned numeric and word types use
+/// `UInt`, and the remaining numeric carriers (including decimal D64) use `Int`. Binary32
+/// rounding is selected separately by `scan_combine`; count always starts with a signed integer.
+fn scan_identity(op: MirReduceOp, result_type: &Type) -> Option<Value> {
+    let float = matches!(
+        result_type,
+        Type::Primitive(Primitive::Fractus)
+            | Type::SizedNumeric(Primitive::Fractus, _)
+            | Type::PolicyFloat(_, _)
+    );
+    let unsigned = matches!(
+        result_type,
+        Type::SizedNumeric(
+            Primitive::Numerus,
+            NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
+        ) | Type::ModularWord(
+            NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
+        ) | Type::SaturatingWord(
+            NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
+        )
+    );
     Some(match op {
         MirReduceOp::Sum if float => Value::Float(0.0),
+        MirReduceOp::Sum if unsigned => Value::UInt(0),
         MirReduceOp::Sum | MirReduceOp::Count => Value::Int(0),
         MirReduceOp::Product if float => Value::Float(1.0),
+        MirReduceOp::Product if unsigned => Value::UInt(1),
         MirReduceOp::Product => Value::Int(1),
         MirReduceOp::All => Value::Bool(true),
         MirReduceOp::Any => Value::Bool(false),
@@ -234,6 +351,9 @@ fn scan_combine(op: MirReduceOp, previous: Value, next: Value, float: bool) -> O
     match (op, previous, next) {
         (MirReduceOp::Count, Value::Int(count), Value::Bool(term)) => {
             Some(Value::Int(count.checked_add(i64::from(term))?))
+        }
+        (MirReduceOp::Count, Value::Int(count), Value::Int(partial)) => {
+            Some(Value::Int(count.checked_add(partial)?))
         }
         (MirReduceOp::All, Value::Bool(a), Value::Bool(b)) => Some(Value::Bool(a && b)),
         (MirReduceOp::Any, Value::Bool(a), Value::Bool(b)) => Some(Value::Bool(a || b)),

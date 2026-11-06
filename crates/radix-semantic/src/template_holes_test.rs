@@ -48,6 +48,15 @@ fn explicit_index_before_named_hole_keeps_existing_auto_positioning() {
 }
 
 #[test]
+fn oversized_numbered_slot_is_literal_and_does_not_consume_an_auto_position() {
+    let analysis = analyze_template("§18446744073709551616 then §");
+
+    assert_eq!(analysis.holes, vec![hole(HoleKind::Auto, 0)]);
+    assert_eq!(analysis.erased, "§18446744073709551616 then §");
+    assert_eq!(analysis.value_slots(), (1, 1));
+}
+
+#[test]
 fn explicit_index_can_address_a_named_hole_position() {
     let analysis = analyze_template("§{greet} §0");
 

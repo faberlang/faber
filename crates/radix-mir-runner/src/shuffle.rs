@@ -25,6 +25,7 @@ static SEED: OnceLock<Option<u64>> = OnceLock::new();
 thread_local! {
     /// Per-thread override: `None` inherits the process seed, `Some(None)` disables shuffling,
     /// and `Some(Some(seed))` pins that seed without changing process configuration.
+    // Nested options directly encode override absence versus an explicitly disabled seed.
     static OVERRIDE: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) };
 }
 

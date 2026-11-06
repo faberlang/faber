@@ -99,6 +99,11 @@ fn capture_arguments(argument_count: i32, argument_values: *const *const c_char)
         .collect()
 }
 
+/// Flush buffered stdout for an embedder that ends the process itself.
+pub fn flush_output() {
+    flush();
+}
+
 /// Flush buffered stdout. Called before every exit path.
 fn flush() {
     if let Ok(mut buffer) = OUT.lock() {
@@ -365,11 +370,7 @@ unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
 /// One text handle: `[len: i64][bytes...]` in the arena, the layout the
 /// generated literals are baked in.
 fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
-    let mut buffer = Vec::with_capacity(8 + bytes.len());
-    buffer.extend_from_slice(&i64::try_from(bytes.len()).unwrap_or(0).to_ne_bytes());
-    buffer.extend_from_slice(bytes);
-    let stored = arena.put_slice(buffer.as_slice());
-    stored.cast::<u8>()
+    arena.put_text(bytes)
 }
 
 fn text_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -822,6 +823,37 @@ pub unsafe extern "C" fn __faber_clif_v1_map_get_opt(
         Some(at) => {
             let (_, _, tag, bits) = map.entries[at];
             arena.put(Present { tag, bits })
+        }
+        None => std::ptr::null(),
+    }
+}
+
+/// Value of an open-data map (`map<textus, valor>`) as open data.
+///
+/// An entry stored as an optional cell (`TAG_OPT`, as native code puts a `valor`) already is the
+/// box, so it is returned as it is: wrapping it again would hide its payload tag from a type test.
+/// An entry with a raw tag (a host reply or a parsed document keeps its values raw) is boxed. A
+/// missing key is none.
+///
+/// # Safety
+///
+/// `map` is a live runtime map.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_map_get_open(
+    arena: *const Arena,
+    map: *const Map,
+    key_tag: i32,
+    key: i64,
+) -> *const Present {
+    let map = unsafe { &*map };
+    match map_find(map, key_tag, key) {
+        Some(at) => {
+            let (_, _, tag, bits) = map.entries[at];
+            if tag == TAG_OPT {
+                bits as *const Present
+            } else {
+                arena.put(Present { tag, bits })
+            }
         }
         None => std::ptr::null(),
     }
@@ -2954,10 +2986,18 @@ pub unsafe extern "C" fn __faber_clif_v1_list_decode(
     list: *const List,
     mode: i32,
 ) -> *const u8 {
+    // A unit keeps only its code-unit width, as the runner reads it: a cell holding a wider
+    // integer (a bounded literal read as a byte list keeps its integer cells) decodes by its
+    // low bits.
+    let width_mask: u64 = match mode {
+        8 | 1 => 0xff,
+        16 => 0xffff,
+        _ => 0xffff_ffff,
+    };
     let units: Vec<u64> = unsafe { list_ref(list) }
         .items
         .iter()
-        .map(|&(_, bits)| u64::from_ne_bytes(bits.to_ne_bytes()))
+        .map(|&(_, bits)| u64::from_ne_bytes(bits.to_ne_bytes()) & width_mask)
         .collect();
     let decoded: Option<String> = match mode {
         8 | 1 => units
@@ -3107,6 +3147,126 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_box(
 ) -> *const Present {
     let (_, boxed) = box_open_element(arena, tag, bits);
     boxed as *const Present
+}
+
+/// An open-data list as a fresh list sharing its element cells, or null when the box is absent
+/// or holds another payload. This is the `valor ↦ lista<valor>` extraction: the result is its
+/// own list, so growing it never changes the document it came from.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_list(
+    arena: *const Arena,
+    handle: *const Present,
+) -> *mut List {
+    match unsafe { handle.as_ref() } {
+        Some(present) if present.tag == TAG_LIST => {
+            let items: Vec<(i32, i64)> = unsafe { list_ref(present.bits as *const List) }
+                .items
+                .iter()
+                .copied()
+                .collect();
+            list_new_from(arena, &items)
+        }
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// An open-data list of byte values as a fresh `b8` list, or null when the box is absent, holds
+/// another payload, or has an element that is not an integer or bit pattern in `0..=255`. This
+/// is the `valor ↦ list<b8>` extraction: the elements are open-data boxes or raw cells, and each
+/// is read by value, so the result is its own list.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
+    arena: *const Arena,
+    handle: *const Present,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let mut bytes = Vec::new();
+    for &(tag, bits) in unsafe { list_ref(present.bits as *const List) }
+        .items
+        .iter()
+    {
+        let (tag, bits) = match tag {
+            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+                Some(inner) => (inner.tag, inner.bits),
+                None => return std::ptr::null_mut(),
+            },
+            tag => (tag, bits),
+        };
+        let pattern = match tag {
+            TAG_INT => u64::try_from(bits).ok(),
+            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits as u64),
+            _ => None,
+        };
+        match pattern.and_then(|pattern| u8::try_from(pattern).ok()) {
+            Some(byte) => bytes.push((TAG_BITS, i64::from(byte))),
+            None => return std::ptr::null_mut(),
+        }
+    }
+    list_new_from(arena, &bytes)
+}
+
+/// Whether one open-data cell is a supported, finite json node. A cell is raw (a number, text,
+/// list or map payload) or a boxed `TAG_OPT` payload; an absent box is `null`, which is finite.
+fn json_cell_is_finite(tag: i32, bits: i64) -> bool {
+    match tag {
+        TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+            Some(present) => json_cell_is_finite(present.tag, present.bits),
+            None => true,
+        },
+        tag if is_float_tag(tag) => {
+            f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())).is_finite()
+        }
+        TAG_LIST => unsafe { list_ref(bits as *const List) }
+            .items
+            .iter()
+            .all(|&(tag, bits)| json_cell_is_finite(tag, bits)),
+        TAG_MAP => {
+            let map = unsafe { &*(bits as *const Map) };
+            if map.set {
+                exact_trap("value variant is outside kernel valor bridge");
+            }
+            map.entries
+                .iter()
+                .all(|&(key_tag, _, value_tag, value_bits)| {
+                    if key_tag != TAG_TEXT {
+                        exact_trap("map key is not textus valor");
+                    }
+                    json_cell_is_finite(value_tag, value_bits)
+                })
+        }
+        _ => true,
+    }
+}
+
+/// Whether an open-data box is a json document: an object root whose descendants hold only
+/// finite numbers. This is the `valor ↦ json` check; it returns 1 for a document and 0 for an
+/// absent box, a non-object root or a non-finite number, and never changes the box.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_json(
+    _arena: *const Arena,
+    handle: *const Present,
+) -> i32 {
+    match unsafe { handle.as_ref() } {
+        Some(present) if present.tag == TAG_MAP => {
+            i32::from(json_cell_is_finite(present.tag, present.bits))
+        }
+        _ => 0,
+    }
 }
 
 #[cfg(test)]

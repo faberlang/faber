@@ -10,6 +10,10 @@ related = ["privata", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM063:member_private_read"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # privata — private field read from outside the type

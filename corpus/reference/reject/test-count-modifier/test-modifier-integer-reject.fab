@@ -9,6 +9,10 @@ related = ["proba", "repete", "temporis", "fragilis"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:test_modifier_integer"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 test "t" repeat {

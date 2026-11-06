@@ -1,33 +1,59 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
-h264 fixture luma checksum 1140.0
+h264-encoder,clip,16,16,frames,2,qp,28
+h264-encoder,stream-bytes,124
+h264-encoder,stream-hex,0000000167424028da7a6880000003008000001e420000000168ce09c800000001658884affffd451aaaa825d810812ec085ea097604204bb021102043a0f51c80d4c8a8cc00000001419a22b0884429aaaa811e98074047ac03a94f8109408f58074047a601d4a7c08529f02172186e4d913e9e0caa6c93f57a22c7
+h264-encoder,recon-bytes,768
+h264-encoder,recon-sum,92794
+h264-encoder,moving-blocks,1
 
 +++ faber
-# Read four luma samples from the checked translation fixture and run the
-# same deterministic tensor checksum on the reference and CPU device routes.
-import from "norma:fs" fs
+# Suite smoke for the h264-encoder simulation member: a self-contained
+# seconds-scale encode. The checked translation clip (the acceptance fixture
+# producer's `translation` kind, seed 20261030) is generated in code by the
+# package's own generator module, encoded by the package's own serial host
+# path — the same per-macroblock I4/P16x16/CAVLC process as the native
+# conversation path, byte-identical to it at every worker count — and
+# summarized. The stream-hex line above is the full Annex-B stream, equal to
+# the checked `expected/translation-16x16-2.264` artifact, whose decoded
+# pixels FFmpeg matched to the checked reconstruction (see PROVENANCE.md).
+#
+#   faber run corpus/simulations/h264-encoder/smoke
 
-@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
-    output ⇇ input * factor
-}
+import from "§h264/clipgen" clipgen
 
-fn checksum(tf32[4] values) → f32 {
-    let f32 zero ← 0.0
-    mut f32 total ← 0.0
-    for range 0 ‥ 4 let i {
-        total ← total + values[[i]] coalesce zero * ((i + 1) ↦ f32)
+import from "§h264/serial" serial
+
+const list<string> HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+fn hex_of(list<b8> values) → string {
+    mut string text ← ""
+    for from values let value {
+        let int byte ← (value ↦ u8) ↦ int
+        text ← text + HEX[byte / 16] + HEX[byte ∧ 15]
     }
-    return total
+    return text
 }
 
 main {
-    let list<b8> bytes ← fs.read_bytes("corpus/simulations/h264-encoder/fixtures/translation-16x16-2.yuv") ⊥ empty
-    if bytes.length() ≢ 768 {
-        panic "expected the checked 16x16 two-frame YUV420 fixture"
+    mut list<b8> clip ← empty
+    clipgen.make_frame(mut clip, 16, 16, 0, 20261030)
+    clipgen.make_frame(mut clip, 16, 16, 1, 20261030)
+    if clip.length() ≢ 768 {
+        panic "expected the 16x16 two-frame synthetic clip"
     }
-    let list<f32> samples ← [((bytes[0] ↦ u8) ↦ int) ↦ f32, ((bytes[1] ↦ u8) ↦ int) ↦ f32, ((bytes[2] ↦ u8) ↦ int) ↦ f32, ((bytes[3] ↦ u8) ↦ int) ↦ f32]
-    let tf32[4] input ← samples ↦ tensor<f32, [4]>
-    mut tf32[4] output ← tf32[4] {}
-    scale_into(input, 1.0, mut output)
-    print "h264 fixture luma checksum §"(checksum(output))
+    let serial.SerialEncoded result ← serial.encode_serial_frames(clip, 16, 16, 2, 28)
+    mut int recon_sum ← 0
+    for from result.reconstruction let sample {
+        recon_sum ← recon_sum + ((sample ↦ u8) ↦ int)
+    }
+    print "h264-encoder,clip,16,16,frames,2,qp,28"
+    print "h264-encoder,stream-bytes,§"(result.stream.length())
+    print "h264-encoder,stream-hex,§"(hex_of(result.stream))
+    print "h264-encoder,recon-bytes,§"(result.reconstruction.length())
+    print "h264-encoder,recon-sum,§"(recon_sum)
+    print "h264-encoder,moving-blocks,§"(result.moving_blocks)
 }

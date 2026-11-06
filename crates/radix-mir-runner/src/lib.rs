@@ -64,6 +64,7 @@ mod filum_grid;
 #[cfg(test)]
 #[path = "filum_grid_test.rs"]
 mod filum_grid_tests;
+mod float_sum;
 mod host;
 /// Exact arbitrary-precision integer carriers, operations, and resource ceilings.
 pub mod inf;
@@ -104,6 +105,7 @@ pub use capability::{RunnerDispatchStatus, classify_runner_lowerability, runner_
 pub use run_tier::{classify_run_tier, classify_run_tier_with_kernel_execution};
 
 /// Host capability contract and buffered/process implementations, defined in `host.rs`.
+pub use conversio::{DenseDecodeError, decode_dense_tensor};
 pub use host::{BufferHost, Host, StdioHost};
 /// Integer resource limits and their stable failure identity, defined in [`inf`].
 pub use inf::{
@@ -4112,22 +4114,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                                 .get(field)?
                                 .semantic_id()
                         }
-                        // An element of a tuple is its declared part.
-                        MirProjection::Index(MirOperand::Constant(MirConstant::Int(position)))
-                        | MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(
-                            position,
-                        ))) if matches!(self.types.get(ty), Type::Tuple(_)) => {
-                            let Type::Tuple(parts) = self.types.get(ty) else {
-                                return None;
-                            };
-                            *parts.get(usize::try_from(*position).ok()?)?
+                        MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
+                            match radix_mir::ty::tuple_index_projection(
+                                index,
+                                MirType::semantic(ty),
+                                self.types,
+                            )
+                            .ok()?
+                            {
+                                Some((_, element_ty)) => element_ty.semantic_id(),
+                                None => ty,
+                            }
                         }
                         // An element of a numeric collection renders at the
                         // collection's element width.
-                        MirProjection::Index(_)
-                        | MirProjection::ProvenIndex(_)
-                        | MirProjection::VectorLane(_)
-                        | MirProjection::MatrixCell { .. } => ty,
+                        MirProjection::VectorLane(_) | MirProjection::MatrixCell { .. } => ty,
                         _ => return None,
                     };
                 }
@@ -4310,7 +4311,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         flags.map(|flags| self.interner.resolve(flags)),
                     );
                     let program = RegexProgram::compile(&pattern_text).map_err(|payload| {
-                        RunnerError::internal(span, format!("constant regex is invalid: {payload}"))
+                        let mut error = RunnerError::conversion_with_issue(
+                            span,
+                            format!("invalid regex literal: {payload}"),
+                            "runner_invalid_regex_literal",
+                        );
+                        error
+                            .args
+                            .push(("construct".to_owned(), "regex literal".to_owned()));
+                        error.args.push(("detail".to_owned(), payload));
+                        error
                     })?;
                     let program = Rc::new(program);
                     self.regex_literals

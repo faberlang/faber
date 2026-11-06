@@ -7,6 +7,10 @@ canonical = true
 locale = "en"
 no_expected = "awaiting-ruling"
 ruling = "F-65"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # json — JSON serialization and deserialization

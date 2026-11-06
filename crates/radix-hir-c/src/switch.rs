@@ -105,6 +105,8 @@ impl Emitter<'_> {
             let ty = match operand.value {
                 Value::Int => Ty::Int,
                 Value::Text => Ty::Text,
+                Value::Valor => return Err(unsupported("switch over a valor value")),
+                Value::Regex => return Err(unsupported("switch over a regex value")),
                 Value::Truth => Ty::Bool,
                 Value::Float => Ty::Float,
                 Value::Float32 => Ty::Float32,
@@ -114,6 +116,12 @@ impl Emitter<'_> {
                 Value::Map(k, v) => Ty::Map(k, v),
                 Value::Genus(def_id) => Ty::Genus(def_id),
                 Value::Opt(inner) => Ty::Opt(inner),
+                Value::Tensor(_) => {
+                    return Err(unsupported("switch over a tensor value"));
+                }
+                Value::Vector(_, _) => {
+                    return Err(unsupported("switch over a vector value"));
+                }
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }

@@ -203,6 +203,16 @@ fn run_ungrouped(
     source_values: Vec<Value>,
     store_result: bool,
 ) -> Result<Value, RunnerError> {
+    run_ungrouped_with_op(MirReduceOp::Sum, form, width, source_values, store_result)
+}
+
+fn run_ungrouped_with_op(
+    op: MirReduceOp,
+    form: MirFilumForm,
+    width: NumericWidth,
+    source_values: Vec<Value>,
+    store_result: bool,
+) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
     let primitive = if width.is_float() {
         Primitive::Fractus
@@ -221,16 +231,22 @@ fn run_ungrouped(
         source_values,
         vec![extent],
     ))));
+    let flat_nested = form == MirFilumForm::Nested;
+    let coordinates = if flat_nested {
+        Vec::new()
+    } else {
+        vec![MirFilumCoordinate {
+            local: MirLocalId(0),
+            name: None,
+        }]
+    };
     let filum = MirFilumReduceOp {
-        op: MirReduceOp::Sum,
+        op,
         form,
         filum_binder: None,
         term_binder: MirLocalId(1),
         term_binder_name: None,
-        coordinates: vec![MirFilumCoordinate {
-            local: MirLocalId(0),
-            name: None,
-        }],
+        coordinates,
         lane_width: radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP,
         term_body: Vec::new(),
         term_captures: None,
@@ -238,12 +254,13 @@ fn run_ungrouped(
         term_ty: result_ty,
         group: None,
     };
+    let mut args = vec![MirOperand::Value(MirValueId(0))];
+    if !flat_nested {
+        args.push(MirOperand::Constant(radix_mir::MirConstant::Int(extent)));
+    }
     let call = MirRuntimeCall {
         intrinsic: MirIntrinsic::FilumReduce(filum),
-        args: vec![
-            MirOperand::Value(MirValueId(0)),
-            MirOperand::Constant(radix_mir::MirConstant::Int(extent)),
-        ],
+        args,
         return_ty: result_ty,
     };
     let mut program = MirProgram::new();
@@ -287,6 +304,236 @@ fn run_ungrouped(
     } else {
         Ok(result)
     }
+}
+
+#[test]
+fn float_grid_sum_uses_shared_exact_float_accumulator() {
+    let f64_values = std::iter::once(1.0e16)
+        .chain(std::iter::repeat(1.0).take(2046))
+        .chain(std::iter::once(-1.0e16))
+        .collect::<Vec<_>>();
+    let mut f64_left = 0.0_f64;
+    for value in &f64_values {
+        f64_left += value;
+    }
+    let f64_result = run_ungrouped_with_op(
+        MirReduceOp::Sum,
+        MirFilumForm::Grid,
+        NumericWidth::F64,
+        f64_values.into_iter().map(Value::Float).collect(),
+        false,
+    )
+    .expect("f64 grid sum");
+    let Value::Float(f64_result) = f64_result else {
+        panic!("f64 grid sum returned a non-float");
+    };
+    assert_eq!(f64_result.to_bits(), 2046.0_f64.to_bits());
+    assert_ne!(f64_result.to_bits(), f64_left.to_bits());
+    assert_eq!(f64_left.to_bits(), 0.0_f64.to_bits());
+
+    let f32_values = std::iter::once(100_000_000.0_f32)
+        .chain(std::iter::repeat(1.0_f32).take(2046))
+        .chain(std::iter::once(-100_000_000.0_f32))
+        .collect::<Vec<_>>();
+    let mut f32_left = 0.0_f32;
+    for value in &f32_values {
+        f32_left += value;
+    }
+    let f32_result = run_ungrouped_with_op(
+        MirReduceOp::Sum,
+        MirFilumForm::Grid,
+        NumericWidth::F32,
+        f32_values
+            .into_iter()
+            .map(|value| Value::Float(f64::from(value)))
+            .collect(),
+        false,
+    )
+    .expect("f32 grid sum");
+    let Value::Float(f32_result) = f32_result else {
+        panic!("f32 grid sum returned a non-float");
+    };
+    assert_eq!((f32_result as f32).to_bits(), 2046.0_f32.to_bits());
+    assert_ne!((f32_result as f32).to_bits(), f32_left.to_bits());
+    assert_eq!(f32_left.to_bits(), 0.0_f32.to_bits());
+}
+
+#[test]
+fn float_filum_sum_rounds_exact_total_once_for_grid_and_host_routes() {
+    let square_values = (0..1_048_576_usize)
+        .map(|index| {
+            let value = (index % 97) as f32;
+            Value::Float(f64::from(value * value))
+        })
+        .collect::<Vec<_>>();
+    let cancellation_values = (0..1_048_576_usize)
+        .map(|index| match index % 3 {
+            0 => Value::Float(100_000_000.0),
+            1 => Value::Float(1.0),
+            _ => Value::Float(-100_000_000.0),
+        })
+        .collect::<Vec<_>>();
+    let expected_squares = 3_237_984_300.0_f32;
+    let expected_cancellation = 100_349_525.0_f32;
+
+    for form in [MirFilumForm::Grid, MirFilumForm::Nested] {
+        let result = run_ungrouped(form, NumericWidth::F32, square_values.clone(), false)
+            .expect("float reduce sums the f32 terms exactly before rounding");
+        assert_eq!(
+            result,
+            Value::Float(f64::from(expected_squares)),
+            "square sum in {form:?} form"
+        );
+        let result = run_ungrouped(form, NumericWidth::F32, cancellation_values.clone(), false)
+            .expect("cancellation sum rounds only after exact accumulation");
+        assert_eq!(
+            result,
+            Value::Float(f64::from(expected_cancellation)),
+            "cancellation sum in {form:?} form"
+        );
+    }
+}
+
+#[test]
+fn flat_nested_host_sum_invokes_the_term_helper_and_accumulates_exactly() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let _source_ty = tensor_type(&mut types, f32_ty, 3);
+    let source = Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
+        vec![
+            Value::Float(100_000_000.0),
+            Value::Float(1.0),
+            Value::Float(-100_000_000.0),
+        ],
+        vec![3],
+    ))));
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: Vec::new(),
+        return_ty: MirType::semantic(f32_ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    program.functions.push(function(
+        1,
+        vec![parameter(0, MirType::semantic(f32_ty))],
+        MirType::semantic(f32_ty),
+        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+    ));
+    let filum = MirFilumReduceOp {
+        op: MirReduceOp::Sum,
+        form: MirFilumForm::Nested,
+        filum_binder: None,
+        term_binder: MirLocalId(1),
+        term_binder_name: None,
+        coordinates: Vec::new(),
+        lane_width: radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP,
+        term_body: Vec::new(),
+        term_captures: Some(0),
+        term_result: MirLocalId(1),
+        term_ty: MirType::semantic(f32_ty),
+        group: None,
+    };
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::FilumReduce(filum),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Constant(radix_mir::MirConstant::Function(MirFunctionId(1))),
+        ],
+        return_ty: MirType::semantic(f32_ty),
+    };
+    let context = MirValidationContext::new(&types);
+    let interner = Interner::new();
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    runner
+        .frames
+        .last_mut()
+        .expect("flat nested reducer frame")
+        .values
+        .insert(MirValueId(0), source);
+    assert_eq!(
+        runner
+            .eval_runtime_call(&call, Span::default())
+            .expect("flat nested sum with term helper"),
+        Value::Float(1.0)
+    );
+}
+
+#[test]
+fn float_filum_sum_uses_exact_accumulation_for_f16_bf16_and_f64() {
+    for (width, values) in [
+        (
+            NumericWidth::F16,
+            vec![
+                Value::Float(65_504.0),
+                Value::Float(1.0),
+                Value::Float(-65_504.0),
+            ],
+        ),
+        (
+            NumericWidth::BF16,
+            vec![Value::Float(256.0), Value::Float(1.0), Value::Float(-256.0)],
+        ),
+        (
+            NumericWidth::F64,
+            vec![
+                Value::Float(1.0e16),
+                Value::Float(1.0),
+                Value::Float(-1.0e16),
+            ],
+        ),
+    ] {
+        for form in [MirFilumForm::Grid, MirFilumForm::Nested] {
+            let result = run_ungrouped(form, width, values.clone(), false)
+                .expect("float reduction supports exact finite accumulation");
+            assert_eq!(result, Value::Float(1.0), "{width:?} in {form:?} form");
+        }
+    }
+}
+
+#[test]
+fn grouped_float_sum_keeps_each_bucket_exact_until_its_result_rounding() {
+    let result = run_grouped(
+        MirReduceOp::Sum,
+        vec![
+            Value::Float(100_000_000.0),
+            Value::Float(1.0),
+            Value::Float(-100_000_000.0),
+            Value::Float(256.0),
+            Value::Float(1.0),
+        ],
+        vec![
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(1),
+            Value::Int(1),
+        ],
+    )
+    .expect("grouped float sum");
+    let Value::Tensor(result) = result else {
+        panic!("grouped float sum returned a non-tensor");
+    };
+    assert_eq!(
+        result.borrow().data.to_values(),
+        vec![
+            Value::Float(1.0),
+            Value::Float(257.0),
+            Value::Float(0.0),
+            Value::Float(0.0),
+        ]
+    );
 }
 
 #[test]

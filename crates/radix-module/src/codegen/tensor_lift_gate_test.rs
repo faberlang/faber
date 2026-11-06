@@ -1,14 +1,91 @@
-//! K4: the elementwise tensor lift has only the MIR runner as its executor.
-//! Every HIR-backed source target rejects the lifted forms with the named
-//! `tensor_lift_unsupported_on_target` diagnostic instead of printing the
-//! scalar operator between tensor values.
+//! The shared gate rejects shaped forms only for targets whose emitters do not
+//! own that policy; TypeScript checks its own lowering subset and uses the same
+//! diagnostic identities for forms it cannot emit.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
+use radix_codegen_shared::{CodegenError, reject_tensor_lift};
+use radix_hir::{
+    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirModule, HirStatement, HirStatementKind,
+};
+use radix_lexer::{Interner, Span};
+use radix_types::{Primitive, TypeTable};
 
 const PRELUDE: &str = "sit tensor<f32, [2]> a ← [1.0, 2.0] ↦ tensor<f32, [2]>
 sit tensor<f32, [2]> b ← [2.0, 1.0] ↦ tensor<f32, [2]>
 ";
+
+#[cfg(feature = "hir-ts")]
+fn emits(target: Target, body: &str) -> bool {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(target)
+            .with_dev_locale_root(),
+    );
+    let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default())
+        .output
+        .is_some()
+}
+
+#[cfg(feature = "hir-ts")]
+fn reject_tensor_lift_gate_module(expression: HirExpression) -> HirModule {
+    let statement = HirStatement { id: HirId(2), kind: HirStatementKind::Expr(expression), span: Span::new(0, 0) };
+    HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(vec![statement], None, Span::new(0, 0))),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    }
+}
+
+#[cfg(feature = "hir-ts")]
+fn issue_of(error: &CodegenError) -> Option<&str> {
+    error
+        .args
+        .iter()
+        .find(|arg| arg.name == "issue")
+        .map(|arg| arg.value.as_str())
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+fn shared_gate_defers_tensor_policy_to_typescript_but_keeps_other_targets_gated() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let shape = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = types.tensor_with_shape(element, shape);
+    let expression = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Mul,
+            Box::new(HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Path(radix_hir::DefId(1)),
+                ty: Some(tensor),
+                span: Span::new(0, 0),
+            }),
+            Box::new(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Path(radix_hir::DefId(2)),
+                ty: Some(tensor),
+                span: Span::new(0, 0),
+            }),
+        ),
+        ty: Some(tensor),
+        span: Span::new(0, 0),
+    };
+    let hir = reject_tensor_lift_gate_module(expression);
+    let interner = Interner::new();
+
+    reject_tensor_lift(&hir, &types, &interner, Target::HirTypeScript)
+        .expect("the TypeScript emitter owns its shaped-lift policy");
+    let error = reject_tensor_lift(&hir, &types, &interner, Target::HirHaskell)
+        .expect_err("the shared gate still decides for other source emitters");
+    assert_eq!(issue_of(&error), Some("tensor_lift_unsupported_on_target"));
+}
 
 fn issues(target: Target, body: &str) -> Vec<String> {
     let session = Session::new(
@@ -34,7 +111,7 @@ fn assert_rejected(target: Target, body: &str) {
         found
             .iter()
             .any(|issue| issue == "tensor_lift_unsupported_on_target"),
-        "{target:?} `{body}` was not rejected by the lift gate: {found:?}"
+        "{target:?} `{body}` was not rejected with the shared tensor-lift issue: {found:?}"
     );
 }
 
@@ -50,7 +127,7 @@ const LIFTED: &[&str] = &[
 /// The forms the TypeScript carrier lifts itself (`Tensor.lift`, `map`,
 /// `select`): every entry of `LIFTED` plus the remaining scalar, logic and
 /// `vel` forms.
-#[cfg(feature = "hir-ts")]
+#[cfg(any(feature = "hir-ts", feature = "hir-go"))]
 const TS_LIFTED: &[&str] = &[
     "sit tensor<f32, [2]> r ← a * 0.5",
     "sit tensor<f32, [2]> r ← 10.0 - a",
@@ -83,14 +160,54 @@ fn typescript_admits_the_whole_tensor_lift() {
                 .any(|issue| issue == "tensor_lift_unsupported_on_target"),
             "TypeScript `{body}` is gated: {found:?}"
         );
+        assert!(emits(Target::HirTypeScript, body), "TypeScript `{body}` did not emit");
     }
+}
+
+/// The Go carrier spells the tensor arithmetic, comparison, fuzzy, remainder
+/// and extrema rows; the select and boolean-logic lifts stay gated by name.
+#[cfg(feature = "hir-go")]
+const GO_GATED: &[&str] = &[
+    "sit tensor<f32, [2]> r ← (a ≻ b) ✓ a ✗ b",
+    "sit tensor<f32, [2]> r ← (a ≻ b) ✓ 1.0 ✗ 0.0",
+    "sit tensor<bivalens, [2]> r ← non (a ≻ b)",
+    "sit tensor<bivalens, [2]> r ← (a ≺ 2.0) aut (a ≻ 3.0)",
+    "sit tensor<bivalens, [2]> r ← (a ≻ 1.0) et (a ≤ b)",
+];
+
+#[cfg(feature = "hir-go")]
+fn go_emits(body: &str) -> bool {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirGo)
+            .with_dev_locale_root(),
+    );
+    let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default())
+        .output
+        .is_some()
 }
 
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_rejects_the_lifted_forms() {
-    for body in LIFTED {
+    for body in GO_GATED {
         assert_rejected(Target::HirGo, body);
+    }
+    for body in LIFTED
+        .iter()
+        .chain(TS_LIFTED)
+        .filter(|body| !GO_GATED.contains(body))
+    {
+        let found = issues(Target::HirGo, body);
+        assert!(
+            !found
+                .iter()
+                .any(|issue| issue == "tensor_lift_unsupported_on_target"),
+            "Go `{body}` is gated: {found:?}"
+        );
+        assert!(go_emits(body), "Go `{body}` did not emit");
     }
 }
 
@@ -112,11 +229,10 @@ fn rust_emits_the_lifted_forms() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_python_and_haskell_reject_the_lifted_forms() {
-    for target in [Target::HirSwift, Target::HirPython, Target::HirHaskell] {
+fn swift_and_haskell_reject_the_lifted_forms() {
+    for target in [Target::HirSwift, Target::HirHaskell] {
         for body in &LIFTED[1..] {
-            // Swift and Python may stop earlier on the tensor type itself;
-            // they must still fail, never emit.
+            // Swift may stop earlier on the tensor type itself; it must still fail, never emit.
             let session = Session::new(
                 Config::default()
                     .with_latin_locale()
@@ -170,29 +286,13 @@ fn typescript_still_rejects_coalesce_over_a_shifted_view() {
 }
 
 /// `≡ ≢` between two tensors compare whole values; the runner, the
-/// TypeScript emitter and the Rust runtime are their executors, so every other
-/// HIR-backed target names `tensor_equality_unsupported_on_target`.
+/// TypeScript and Go emitters and the Rust runtime are their executors, so
+/// every other HIR-backed target names `tensor_equality_unsupported_on_target`.
 const WHOLE_EQUALITY: &[&str] = &[
     "sit bivalens r ← a ≡ b",
     "sit bivalens r ← a ≢ b",
     "sit bivalens r ← a ≡ a",
 ];
-
-fn assert_equality_rejected(target: Target, body: &str) {
-    let found = issues(target, body);
-    assert!(
-        found
-            .iter()
-            .any(|issue| issue == "tensor_equality_unsupported_on_target"),
-        "{target:?} `{body}` was not rejected by the equality gate: {found:?}"
-    );
-    assert!(
-        !found
-            .iter()
-            .any(|issue| issue == "tensor_lift_unsupported_on_target"),
-        "{target:?} `{body}` is not an elementwise lift: {found:?}"
-    );
-}
 
 #[cfg(feature = "hir-ts")]
 #[test]
@@ -208,11 +308,19 @@ fn typescript_emits_whole_tensor_equality() {
     }
 }
 
+/// The Go carrier compares whole tensors through `Aequa`.
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_rejects_whole_tensor_equality_by_name() {
+fn go_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
-        assert_equality_rejected(Target::HirGo, body);
+        let found = issues(Target::HirGo, body);
+        assert!(
+            !found
+                .iter()
+                .any(|issue| issue == "tensor_equality_unsupported_on_target"),
+            "Go `{body}` is gated: {found:?}"
+        );
+        assert!(go_emits(body), "Go `{body}` did not emit");
     }
 }
 
@@ -232,8 +340,8 @@ fn rust_emits_whole_tensor_equality() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_python_and_haskell_never_emit_whole_tensor_equality() {
-    for target in [Target::HirSwift, Target::HirPython, Target::HirHaskell] {
+fn swift_and_haskell_never_emit_whole_tensor_equality() {
+    for target in [Target::HirSwift, Target::HirHaskell] {
         for body in WHOLE_EQUALITY {
             let session = Session::new(
                 Config::default()

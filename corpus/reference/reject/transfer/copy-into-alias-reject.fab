@@ -10,6 +10,9 @@ related = ["tensor", "⇇"]
 locale = "en"
 diagnostics = ["SEM057:copy_into_alias"]
 
+[case.expect]
+check_only = true
+
 +++ faber
 
 # R3: the right side may be a view but must not alias the left; a view of the target (or a `←` alias of it) is rejected.

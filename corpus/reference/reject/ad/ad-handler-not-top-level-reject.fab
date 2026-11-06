@@ -9,6 +9,10 @@ related = ["ad", "call", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:ad_handler_not_top_level_functio"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ad — a handler is a top-level function, never a class method

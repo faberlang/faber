@@ -4,9 +4,9 @@ use crate::{AstMutability, ExField, PathPattern};
 use crate::{
     AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CapeClause, CasuArm, ClausuraBody,
     ClausuraExpr, ContractRefExpr, DiscerneStmt, Expr, ExprKind, FacStmt, FuncDecl, FuncTypeExpr,
-    GenericParamDefault, GenericParamKind, Ident, IfBody, IteraMode, IteraStmt, Literal, Param,
-    Pattern, PatternBind, ProbandumBody, ProbandumDecl, SecusClause, SiStmt, Stmt, StmtKind,
-    TypeExpr, TypeExprKind, TypeParam,
+    GenericParamDefault, GenericParamKind, Ident, IfBody, IteraClause, IteraMode, IteraStmt,
+    Literal, Param, Pattern, PatternBind, ProbandumBody, ProbandumDecl, SecusClause, SiStmt, Stmt,
+    StmtKind, TypeExpr, TypeExprKind, TypeParam,
 };
 use crate::{PraeparaBlock, PraeparaKind};
 use radix_lexer::{Span, Symbol};
@@ -559,12 +559,14 @@ fn plain_param(ty: u32, name: u32) -> Param {
 #[test]
 fn walk_itera_walks_apud_and_filum_idents() {
     let itera = IteraStmt {
-        mode: IteraMode::Ex,
-        sources: vec![lit_expr(0)],
-        apud: vec![test_ident(10), test_ident(11)],
+        clauses: vec![IteraClause {
+            mode: IteraMode::Ex,
+            sources: vec![lit_expr(0)],
+        }],
+        apud: vec![vec![test_ident(10), test_ident(11)]],
         filum: Some(test_ident(12)),
         mutability: AstMutability::Immutable,
-        bindings: vec![BindingPattern::Ident(test_ident(13))],
+        bindings: vec![vec![BindingPattern::Ident(test_ident(13))]],
         body: IfBody::Block(test_block()),
         catch: None,
     };

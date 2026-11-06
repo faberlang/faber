@@ -33,8 +33,9 @@ use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::device::MirDeviceFunctionMetadataMap;
 use radix_mir::generic::{
-    MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index, function_contains_shape_size,
-    instantiate_existing_generic_type, instantiate_generic_type_with_shapes, substitute_shape_size_constants,
+    ExistingTypeIndex, MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index,
+    function_contains_shape_size, instantiate_existing_generic_type_with_index,
+    instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
     substitute_tensor_from_flat_shape_size_constants,
 };
 use radix_mir::{
@@ -451,6 +452,7 @@ pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
         .collect();
     let mut state = PackageInstantiate {
         types,
+        type_index: ExistingTypeIndex::default(),
         interner,
         struct_metadata,
         templates: templates
@@ -614,6 +616,10 @@ pub struct PackageInstantiate<'a> {
     /// Merged semantic type/index arena; finalization and field substitution may intern new
     /// entries.
     pub types: &'a mut TypeTable,
+    /// Candidate lookup shared by every substitution in this pass, so a lookup costs a hash probe
+    /// rather than a scan of the whole arena. It follows `types` as the arena grows and may start
+    /// as `ExistingTypeIndex::default()`; it must not be paired with a different table.
+    pub type_index: ExistingTypeIndex,
     /// Interner owning every symbol in the templates, generic declarations, and metadata.
     pub interner: &'a Interner,
     /// Field-typing facts in the merged namespace; `None` disables field-projection witnesses.
@@ -1353,8 +1359,7 @@ impl PackageInstantiate<'_> {
             self.types,
             &mut instance,
             self.interner,
-            type_bindings,
-            &shape_bindings,
+            FinalizeBindings { types: type_bindings, shapes: &shape_bindings, index: &self.type_index },
             &mut self.errors,
         ) {
             return None;
@@ -1443,8 +1448,7 @@ impl PackageInstantiate<'_> {
             self.types,
             &mut clone,
             self.interner,
-            bindings,
-            &shape_bindings,
+            FinalizeBindings { types: bindings, shapes: &shape_bindings, index: &self.type_index },
             &mut self.errors,
         ) {
             return false;
@@ -1733,7 +1737,14 @@ impl PackageInstantiate<'_> {
         if !type_contains_param(self.types, ty.semantic_id()) {
             return Some(ty);
         }
-        match instantiate_existing_generic_type(self.types, ty, bindings, span) {
+        match instantiate_existing_generic_type_with_index(
+            self.types,
+            ty,
+            bindings,
+            &MirShapeBindings::default(),
+            span,
+            &self.type_index,
+        ) {
             Ok(ty) => Some(ty),
             // The concrete instantiation is well formed but not interned yet:
             // its shape (magnitudo) argument binds from the call-site witness,
@@ -1846,12 +1857,19 @@ impl PackageInstantiate<'_> {
                         }
                     }
                 }
-                instantiate_generic_type_with_shapes(self.types, field_ty, &type_bindings, &shape_bindings, span)
-                    .map_err(|error| {
-                        self.errors
-                            .push(MirError::validation(error.span, error.message));
-                    })
-                    .ok()
+                instantiate_generic_type_with_shapes_with_index(
+                    self.types,
+                    field_ty,
+                    &type_bindings,
+                    &shape_bindings,
+                    span,
+                    &self.type_index,
+                )
+                .map_err(|error| {
+                    self.errors
+                        .push(MirError::validation(error.span, error.message));
+                })
+                .ok()
             }
             Type::Alias(_, target) => self.field_projection_ty(MirType::semantic(*target), field, span),
             _ => None,
@@ -1925,8 +1943,7 @@ impl PackageInstantiate<'_> {
                 self.types,
                 function,
                 self.interner,
-                &type_bindings,
-                &shape_bindings,
+                FinalizeBindings { types: &type_bindings, shapes: &shape_bindings, index: &self.type_index },
                 &mut self.errors,
             ) {
                 continue;
@@ -2148,6 +2165,15 @@ fn tensor_shape_for_operand(
     }
 }
 
+/// The substitution environment for finalizing one function: type and size bindings, plus the
+/// candidate lookup shared by the whole pass so each type costs a hash probe, not an arena scan.
+#[derive(Clone, Copy)]
+struct FinalizeBindings<'a> {
+    types: &'a MirGenericBindings,
+    shapes: &'a MirShapeBindings,
+    index: &'a ExistingTypeIndex,
+}
+
 /// Intern shape/type substitutions throughout a cloned body, then fold shape-dependent operations.
 ///
 /// Repairs constants only after their source tensor types are finalized, and folds static shape
@@ -2160,35 +2186,34 @@ fn finalize_function(
     types: &mut TypeTable,
     function: &mut MirFunction,
     interner: &Interner,
-    type_bindings: &MirGenericBindings,
-    shape_bindings: &MirShapeBindings,
+    bindings: FinalizeBindings<'_>,
     errors: &mut Vec<MirError>,
 ) -> bool {
     let span = function.span;
     for param in &mut function.params {
-        param.ty = match finalize_ty(types, param.ty, type_bindings, shape_bindings, span, errors) {
+        param.ty = match finalize_ty(types, param.ty, bindings, span, errors) {
             Some(ty) => ty,
             None => return false,
         };
     }
     for local in &mut function.locals {
-        local.ty = match finalize_ty(types, local.ty, type_bindings, shape_bindings, span, errors) {
+        local.ty = match finalize_ty(types, local.ty, bindings, span, errors) {
             Some(ty) => ty,
             None => return false,
         };
     }
     for temp in &mut function.temps {
-        temp.ty = match finalize_ty(types, temp.ty, type_bindings, shape_bindings, span, errors) {
+        temp.ty = match finalize_ty(types, temp.ty, bindings, span, errors) {
             Some(ty) => ty,
             None => return false,
         };
     }
-    function.return_ty = match finalize_ty(types, function.return_ty, type_bindings, shape_bindings, span, errors) {
+    function.return_ty = match finalize_ty(types, function.return_ty, bindings, span, errors) {
         Some(ty) => ty,
         None => return false,
     };
     if let Some(error_ty) = function.error_ty {
-        function.error_ty = match finalize_ty(types, error_ty, type_bindings, shape_bindings, span, errors) {
+        function.error_ty = match finalize_ty(types, error_ty, bindings, span, errors) {
             Some(ty) => Some(ty),
             None => return false,
         };
@@ -2197,50 +2222,45 @@ fn finalize_function(
         for statement in &mut block.statements {
             match &mut statement.kind {
                 MirStatementKind::Assign { value, .. } => {
-                    value.ty = match finalize_ty(types, value.ty, type_bindings, shape_bindings, span, errors) {
+                    value.ty = match finalize_ty(types, value.ty, bindings, span, errors) {
                         Some(ty) => ty,
                         None => return false,
                     };
                 }
                 MirStatementKind::RuntimeCall { call, .. } => {
-                    call.return_ty =
-                        match finalize_ty(types, call.return_ty, type_bindings, shape_bindings, span, errors) {
-                            Some(ty) => ty,
-                            None => return false,
-                        };
+                    call.return_ty = match finalize_ty(types, call.return_ty, bindings, span, errors) {
+                        Some(ty) => ty,
+                        None => return false,
+                    };
                     // Conversions carry their own source/target payload
                     // types; finalize them with the same shape bindings as
                     // the operands (unit `finalize_statement_shapes` parity).
                     if let radix_mir::MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
-                        conversion.source_ty =
-                            match finalize_ty(types, conversion.source_ty, type_bindings, shape_bindings, span, errors)
-                            {
-                                Some(ty) => ty,
-                                None => return false,
-                            };
-                        conversion.target_ty =
-                            match finalize_ty(types, conversion.target_ty, type_bindings, shape_bindings, span, errors)
-                            {
-                                Some(ty) => ty,
-                                None => return false,
-                            };
+                        conversion.source_ty = match finalize_ty(types, conversion.source_ty, bindings, span, errors) {
+                            Some(ty) => ty,
+                            None => return false,
+                        };
+                        conversion.target_ty = match finalize_ty(types, conversion.target_ty, bindings, span, errors) {
+                            Some(ty) => ty,
+                            None => return false,
+                        };
                     }
                 }
                 MirStatementKind::Construct { aggregate, .. } => {
-                    aggregate.ty = match finalize_ty(types, aggregate.ty, type_bindings, shape_bindings, span, errors) {
+                    aggregate.ty = match finalize_ty(types, aggregate.ty, bindings, span, errors) {
                         Some(ty) => ty,
                         None => return false,
                     };
                 }
                 MirStatementKind::Call { callee, .. } => {
-                    if !finalize_callee(types, callee, interner, type_bindings, shape_bindings, span, errors) {
+                    if !finalize_callee(types, callee, interner, bindings, span, errors) {
                         return false;
                     }
                 }
             }
         }
         if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-            && !finalize_callee(types, callee, interner, type_bindings, shape_bindings, span, errors)
+            && !finalize_callee(types, callee, interner, bindings, span, errors)
         {
             return false;
         }
@@ -2249,8 +2269,8 @@ fn finalize_function(
     // Repair those indices before folding; unresolved terms deliberately survive to the common
     // post-finalization diagnostic rather than each folding helper reporting its own failure.
     repair_mean_shape_size_constants(types, function);
-    let _ = substitute_tensor_from_flat_shape_size_constants(types, function, shape_bindings);
-    let _ = substitute_shape_size_constants(types, function, shape_bindings);
+    let _ = substitute_tensor_from_flat_shape_size_constants(types, function, bindings.shapes);
+    let _ = substitute_shape_size_constants(types, function, bindings.shapes);
     super::monomorphize::fold_static_shape_checks(types, function);
     super::expand_deferred_vector_ops(types, function, errors);
     true
@@ -2262,8 +2282,7 @@ fn finalize_callee(
     types: &mut TypeTable,
     callee: &mut MirCallee,
     interner: &Interner,
-    type_bindings: &MirGenericBindings,
-    shape_bindings: &MirShapeBindings,
+    bindings: FinalizeBindings<'_>,
     span: Span,
     errors: &mut Vec<MirError>,
 ) -> bool {
@@ -2278,7 +2297,7 @@ fn finalize_callee(
         {
             continue;
         }
-        *type_arg = match finalize_ty(types, *type_arg, type_bindings, shape_bindings, span, errors) {
+        *type_arg = match finalize_ty(types, *type_arg, bindings, span, errors) {
             Some(ty) => ty,
             None => return false,
         };
@@ -2291,12 +2310,18 @@ fn finalize_callee(
 fn finalize_ty(
     types: &mut TypeTable,
     ty: MirType,
-    type_bindings: &MirGenericBindings,
-    shape_bindings: &MirShapeBindings,
+    bindings: FinalizeBindings<'_>,
     span: Span,
     errors: &mut Vec<MirError>,
 ) -> Option<MirType> {
-    match instantiate_generic_type_with_shapes(types, ty, type_bindings, shape_bindings, span) {
+    match instantiate_generic_type_with_shapes_with_index(
+        types,
+        ty,
+        bindings.types,
+        bindings.shapes,
+        span,
+        bindings.index,
+    ) {
         Ok(ty) => Some(ty),
         Err(error) => {
             errors.push(MirError::validation(error.span, error.message));

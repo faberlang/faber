@@ -1544,7 +1544,9 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         },
         WarningKind::UnusedFunction => DiagnosticSpec {
             code: "WARN003",
-            help: Some("remove the function or mark it as used"),
+            help: Some(
+                "remove the function, mark it `@ publica` if it belongs in the module's public API, or use a conversion through `↦` (which counts as use)",
+            ),
         },
         WarningKind::UnreachableCode => DiagnosticSpec {
             code: "WARN004",

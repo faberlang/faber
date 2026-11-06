@@ -9,6 +9,127 @@ on the CPU worker device or the Metal GPU. This is one host's CPU or one GPU,
 not a multi-node/multi-GPU claim. The Latin source files and the existing Latin
 README remain below; `src/magna.fab` is the small same-source route example.
 
+## Performance versus optimized Python (2026-11-04)
+
+The kernel-cost fix and the head-to-head comparison below were measured on
+one host (Apple M5 Max, 6 P-cores + 12 E-cores, macOS, AC power) with a
+release build of this checkout; every run is a fresh process, competitors
+were interleaved, and the full distribution is in the retained receipt
+[`corpus/acceptance/fusion-containment/receipts/perf-2026-11-04/`](../../corpus/acceptance/fusion-containment/receipts/perf-2026-11-04/).
+The comparison answers one question: for the identical `magna.fab` workload
+(same field table, seeds, Boris rotation, wall rule, float32 arithmetic and
+output classes), how does Faber's execution compare with what a Python
+practitioner writes — vectorized NumPy, or Numba (`@njit`, float32,
+`prange`, IEEE semantics, `error_model='numpy'`)?
+
+**Kernel cost fix, output-identical.** `src/orbita.fab` computed each grid
+cell index with a linear search of up to 31 compared iterations per call,
+twice per particle-step, because kernels previously lacked the f32→i32
+floor conversion. The conversion is now lowered on every route, and the
+kernel uses it directly. Outputs are byte-identical on the 256-particle
+fixture (matching `fixtures/magna-256.expected`) and on 4,096- and
+1,048,576-particle runs; gains: **CPU device 1.80×**, **Metal 1.37×**
+(51.3 ms → 37.5 ms GPU time at 1,048,576 particles), reference 1.18×.
+
+**Head-to-head at 1,048,576 particles (≈394.9M particle-steps).** All
+competitors produce identical wall-class counts; see the receipt for every
+sample.
+
+| Competitor | Kernel time (best) | Process wall (best) |
+| --- | ---: | ---: |
+| Faber `--device metal` | **0.036 s** (GPU busy; 0.18 s device execution incl. transfers) | **0.27 s** |
+| Numba, 18 threads (full CPU) | 0.615 s | 1.98 s |
+| Numba, 8 threads | 1.289 s | 3.36 s |
+| Numba, 1 thread | 10.20 s | 20.9 s |
+| NumPy vectorized | 26.3 s | 51.8 s |
+| Faber `--device cpu`, 8 threads (4,096 particles) | 4.9–11.0 s | 5.0–11.0 s |
+
+Kernel-to-kernel, the Metal route is **17× faster than full-pool Numba,
+36× faster than 8-thread Numba, and 727× faster than vectorized NumPy**;
+end-to-end (process wall) it is 7.4×–195× ahead of the Python routes.
+The CPU device route is honestly slower than Numba at matched thread
+counts (≈1,000× at 8 threads): it is an interpreted MIR execution used
+for portability and verification, not the performance path; Metal is.
+A GPU-Python route (for example MLX) would also use the GPU but cannot
+express this algorithm's per-particle early exit without the same masked
+stepping the NumPy vector path uses, which measured 727× slower than the
+Faber Metal kernel here; no MLX comparison is claimed.
+
+**Native-compilation CPU routes** (probed 2026-11-04, receipt
+`receipts/perf-2026-11-04/native-cpu-routes/`): the Cranelift `clif`
+target fail-closes on this package — kernels, device values and lane
+reductions are named gaps — so CraneLift cannot run this workload. The
+`llvm-host` route is blocked by an upstream defect (the `faber-host-llvm`
+runtime archive does not compile at this tip: `?` in a non-`Result`
+closure, rustc E0277), recorded as a named incomplete result. The
+compiled-to-Rust target does run: `faber build --target rust` emits a
+cargo project whose release build executes the same workload natively,
+single-threaded — 0.29 s at 4,096 particles (summary identical to the
+device routes) and 74.4 s at 1,048,576 (wall-class counts and energy max
+identical to Metal; total steps diverge 0.105% on the Rust codegen's
+float-rounding path). That is ~7× slower than serial Numba (188 ns vs
+26 ns per particle-step; the generated code carries per-access guards)
+but ~17× faster than the interpreted CPU device projected to the same
+workload — a native CPU fallback between the two, not a Numba competitor
+on this kernel-shaped loop.
+
+**Where the 7× goes, and the ceiling for proof-driven emission**
+(receipt `receipts/perf-2026-11-04/rust-route-decomposition/`). The
+runtime `Tensor` accessor costs 7.3 ns per element access, of which the
+per-access mutex is ~5.5 ns and the checking layer ~1.8 ns; the hot loop
+additionally spends 18 `exact` i128 round-trips and 3 defensive tensor
+clones per particle-step on facts the compiler can prove (the table is
+never written during the loop, its shape is literal, and its indices are
+clamped into range). A hand-patch of the generated artifact that ONLY
+hoists the table into a one-time flat copy with unchecked interpolation —
+outputs byte-identical at 256/4,096/1,048,576 — runs the same workload in
+**10.6 s (7.0× faster, Numba-serial parity)**. The compiler already owns
+both halves of realizing this generally: the `exact_int_range` interval
+prover (needs min/max-with-literal clamp facts) and the
+`TensorLoopAccess` borrow-hoisting machinery (needs its admission
+generalized to proven read-only tensors, including small pure callees).
+Checks belong exactly where the compiler is unsure; none of this moves a
+trap or changes a result.
+
+Two numerical footnotes. Total steps differ from Faber by 131 of
+394,946,100 (3×10⁻⁷ relative): Faber's default kernel tier contracts FMAs
+and Numba does not, so a handful of wall-boundary decisions fall one step
+earlier or later; wall classes, energies and all compared observables are
+unaffected. At 1,048,576 particles exactly one seeded particle starts with
+zero velocity (a CRT coincidence of the three seed congruences), making its
+energy drift 0/0 = NaN; Faber's Metal max-reduction drops the NaN and
+NumPy's `nanmax`-equivalent reports 5.8×10⁻⁶ vs Faber's 5.9×10⁻⁶ — same
+order, FMA-level difference.
+
+Reproduce with
+`corpus/acceptance/fusion-containment/perf/run_headtohead.py` (Faber
+release binary plus the pinned Numba environment: numba 0.61.2, numpy
+2.2.6, llvmlite 0.44.0 under an ignored `target/` venv) and
+`corpus/acceptance/fusion-containment/perf/baseline_orbit.py` (also
+self-checks against the 256-particle fixture numbers). These are same-host
+ratios under the measurement rules of `performance/README.md`; they are
+not a general language-performance score.
+
+## Reference baselines and harnesses (`reference/`)
+
+The sim tree carries its own Python-family reference under
+[`reference/`](reference/): `orbit_baseline.py` implements the same
+simulation process as `src/{magna,orbita}.fab` twice — a vectorized NumPy
+path (masked stepping over the alive population) and a Numba `@njit` path
+(one lane per particle, `prange`, a `--single` serial mode,
+`error_model='numpy'`) — in binary32 with the Faber kernel's operand order.
+`compare_baseline.py` states and checks the agreement tolerance against any
+Faber transcript (wall-class counts exact, per-sample steps within one,
+totals within 10⁻⁶ relative, positions 5×10⁻⁴ absolute at equal steps,
+energy drift 10⁻⁴ absolute; the documented FMA wall-boundary flips are
+reported, never gated away). `bench_routes.py` times the same workload
+across routes in fresh interleaved processes (warmup discarded, medians with
+p10/p90, environment recorded) and refuses to write its output inside the
+repository: run outcomes and timing tables are report material, never
+commits. The baseline agrees with the fixture transcript at 256 particles
+and with the Metal and rust routes at 1,048,576 inside that tolerance; the
+retained 2026-11-04 receipts above remain the historical record.
+
 ## Published equilibrium field probe
 
 [`src/campus_publicus.fab`](src/campus_publicus.fab) reads the vendored
@@ -65,16 +186,24 @@ python3 corpus/acceptance/fusion-containment/run_partitions.py \
 ```
 
 `--device reference` is the plain sequential oracle route. The CPU and Metal
-device routes need the released Faber binary: `crates/faber/src/package/device/`
-is excluded from the open-source export. The installed Faber 1.17.0 executable
-reported the Metal and CUDA device paths, and the reference, CPU and Metal
-fixture runs passed. CUDA was not run on an NVIDIA host and is not claimed for
-this example. This checkout does not contain a 1.18.0 released archive, so the
-retained route receipt verifies the installed 1.17.0 executable only.
+device routes run from the build in this repository: the `cargo build -p faber`
+above produces the `target/debug/faber` that serves them, and timed runs use
+the release build (`cargo build -p faber --release`, then
+`target/release/faber ...`). All three fixture routes were verified with that
+in-repo build of this tree (2026-11-05 simulation lane, worktree compiler at
+the frozen base). CUDA was not run on an NVIDIA host and is not claimed for
+this example. The older instruction that device routes "need the released
+Faber binary" described the October pre-reorg state, when the device seam was
+excluded from the open-source export; it is history, not instruction, and the
+retained route receipt verifies that historical installed 1.17.0 executable
+only.
 
 The single timing table below reports end-to-end process wall time, not kernel
-time or a portable performance claim. The first three rows use the released 1.17.0 executable and the 256-particle
-fixture. The partition-driver rows use the in-tree debug executable and the
+time or a portable performance claim. The first three rows are the retained
+2026-10-30 measurements made with the then-released 1.17.0 executable on the
+256-particle fixture — historical evidence, kept as captured; the current
+in-repo build serves all three routes. The partition-driver rows use the
+in-tree debug executable and the
 same `magna.fab` source with 1,024 particles: they all produced wall-bin counts
 `[142, 387, 334, 13, 148]` and matched the sampled binary64 oracle. The
 partition driver retained stdout, stderr, stats and a hash-bound receipt.
@@ -100,31 +229,35 @@ population result—not that partitioning increases hardware count.
 The primary package sources remain Latin. A converter-generated English-reader
 rendering of the canonical-momentum diagnostic, converted from
 [`src/canonical.fab`](src/canonical.fab), is available at
-[`english/canonical.fab`](english/canonical.fab). It is kept outside `src/` so
-the package continues to compile its Latin sources as the primary program; it
-was generated with `faber convert --from la --to en --stdout
-corpus/simulations/fusion-containment/src/canonical.fab`. The main package entry
-`src/main.fab` still cannot be converted by the current converter:
+[`english/canonical.fab`](english/canonical.fab). It was generated with
 `faber convert --from la --to en --stdout
-corpus/simulations/fusion-containment/src/main.fab` reports
-`SEM057.call_marker_on_read_only` at its mutable output arguments. No hand
-translation was substituted for that blocked conversion; this converter gap
-needs compiler-tooling follow-up, not a Faber language change.
+corpus/simulations/fusion-containment/src/canonical.fab`.
+
+The main package entry `src/main.fab` also converts with:
+`faber convert --from la --to en --stdout
+corpus/simulations/fusion-containment/src/main.fab`.
+The converter now retains mutable parameter access markers from imported
+signatures during analysis. This lets `varia` output arguments passed to
+`orbita.integra` match the callee's mutability, as in `faber check` and
+`faber run`, closing the former converter gap without changing Faber syntax.
+The Latin files in `src/` remain the package's primary program.
 
 ## Quick route smoke
 
-The small route package reads the existing `fixtures/magna-256.args` values
-and performs a deterministic four-lane device checksum. It is a cheap check of
-the reference, CPU, and Metal routes; the full 256-particle integration remains
-covered by the commands above. Run these from the repository root:
+The smoke package runs the checked 256-particle fixture workload
+(`fixtures/magna-256.args` = `256 1 0`) through the package's own solver
+modules over a manifest template base — `magna.fab`'s launch graph with the
+fixture operands in place of the CLI arguments — and pins the fixture
+transcript as the `+++ text stdout` oracle inside `smoke/src/main.fab`. It is
+the served `sim/fusion-containment` case of the full corpus suite and a cheap
+check of the reference, CPU, and Metal routes; all three print the same
+nine-line transcript byte-identically. Run these from the repository root:
 
 ```sh
 target/debug/faber run --device reference corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device metal corpus/simulations/fusion-containment/smoke
 ```
-
-All routes print `fusion fixture workload checksum 258.2`.
 
 ---
 

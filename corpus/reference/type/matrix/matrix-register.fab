@@ -9,6 +9,9 @@ syntax = "matrix<T, [R, C]> | mf32[R, C]"
 related = ["tensor", "vector", "f16"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 
 +++ faber

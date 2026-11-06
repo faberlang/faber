@@ -485,7 +485,10 @@ impl Emitter<'_> {
                 self.support.need_stdio();
                 Ok(format!("(strcmp({a}, {b}) == 0)"))
             }
+            Ty::Regex => Err(unsupported("equality of a union with a regex payload")),
             Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
+            Ty::Tensor(_) => Err(unsupported("equality of a union with a tensor payload")),
+            Ty::Vector(..) => Err(unsupported("equality of a union with a vector payload")),
             Ty::Float
             | Ty::Float32
             | Ty::Opt(_)
@@ -493,6 +496,7 @@ impl Emitter<'_> {
             | Ty::Set(_)
             | Ty::Map(..)
             | Ty::Decimal
+            | Ty::Valor
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)

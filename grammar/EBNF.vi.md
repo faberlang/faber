@@ -293,11 +293,11 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [141] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [142] itera_stmt
-itera_stmt ::= 'lặp' (itera_clause ((',' | 'và') itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('đặt' | 'biến') itera_binding (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('đặt' | 'biến') itera_binding (block_stmt | ergo_joint statement) cape_clause?
 # [143] itera_clause
-itera_clause ::= ('từ' | 'khoảng') expression
+itera_clause ::= ('từ' | 'khoảng') expression ('và' expression)*
 # [144] itera_binding
-itera_binding ::= array_pattern | object_pattern | IDENTIFIER (',' IDENTIFIER)*
+itera_binding ::= array_pattern | object_pattern | IDENTIFIER (('và' IDENTIFIER) | (',' IDENTIFIER))*
 # [145] apud_clause
 apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [146] elige_stmt
@@ -1558,8 +1558,7 @@ rewrite the annotation form to the keyword head. A declaration carrying both
 the kernel annotation and the keyword head is a named error, never a silent
 merge.
 
-A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28,
-`docs/factory/faber-language-decisions/kernel-math-tiers-ruling-2026-10-28.md`).
+A kernel runs at one of three ordered safety tiers (operator ruling 2026-10-28).
 `hạt_nhân name(...) { ... }` is the default tier.
 `hạt_nhân name(...) nới_lỏng { ... }` (en `kernel name(...) relaxed { ... }`) adds
 approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float
@@ -1793,9 +1792,8 @@ Faber-preferred for language, stdlib, host routes, or compiler-owned intrinsic A
 Prefer one word. If one word cannot carry the meaning, use snake_case only in
 rare cases. If neither shape works, the method probably does not belong in the
 core surface unless it is critical. Stdlib encode/decode uses the
-mechanical verb trio `pange` / `solve` / `tempta` across modules — see
-`docs/stdlib/stdlib-mechanical-verbs.md`. The public text library is
-`norma:chorda` — see `docs/stdlib/chorda-methods.md`.
+mechanical verb trio `pange` / `solve` / `tempta` across modules. The public
+text library is `norma:text`.
 
 ### Modules (`vùng`)
 
@@ -2024,8 +2022,7 @@ happens in the ether): `(a + b) / 2` with `wrapping<u8>` 200 and 100 is
 `+ - * ⇐ ∧ ∨ ⊻ ¬` that feed a store directly, reducing once at the end equals
 reducing each step, so, for number types, a backend may keep per-operation
 modular arithmetic there, where no one can observe the difference (raw bits
-`b8`..`b64` are not numbers and act at their width, `docs/design/numeric-model.md`
-section 8); the operand of `⇒`, `/`, `%`
+`b8`..`b64` are not numbers and act at their width); the operand of `⇒`, `/`, `%`
 and a comparison is read, so it is exact. Ported hash and crypto code keeps its
 results by storing into a `wrapping<W>` slot before dividing, shifting right or
 comparing. Within one policy
@@ -2033,8 +2030,7 @@ family a store into a narrower width applies the slot's policy
 (`wrapping<u32>` into `wrapping<u8>` reduces); crossing policy families needs
 `↦` (superseded 2026-10-27 by ruling 51, ruled and not yet built: a value read
 from any cell is a number and the destination's policy applies to the exact
-value whatever the source's policy; `docs/design/numeric-model.md` section 8,
-*Store policy belongs to the destination*; until it is built the compiler still
+value whatever the source's policy; until it is built the compiler still
 refuses a store from another policy). A constant stored with `←` follows the slot's policy
 (`saturating<u8> w ← 300` is 255, `wrapping<u8> w ← -1` is 255, and a trapping
 slot's certain trap is a compile error); a constant in an `=` position
@@ -2150,8 +2146,8 @@ from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
 `u8`. Only trapping types grow. A `môđun<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
-mid-expression (number types only: raw bits `b8`..`b64` act at their width,
-`docs/design/numeric-model.md` section 8). Growth stops at the 64-bit containers: past them the
+mid-expression (number types only: raw bits `b8`..`b64` act at their width).
+Growth stops at the 64-bit containers: past them the
 type keeps the sign of the range (`i64` if it can be negative, else `u64`), so
 `u64 - u64` is `i64` (operator ruling 2026-09-30: it does not become `inf`;
 write `a ↦ inf - b` for the exact difference). `_` slots take the expression's
@@ -2241,7 +2237,7 @@ width, NaN converting to `0` (the cross-tier Rust `as` status quo); integer
 `W` arithmetic traps on overflow while float→integer conversion
 clamps. Overflow policy lives in the type. For number types there are no per-operation
 checked, wrapping, or saturating method families (raw bits `b8`..`b64` act at
-their width, `docs/design/numeric-model.md` section 8). To ask "does this fit?" of untrusted
+their width). To ask "does this fit?" of untrusted
 input, convert it to the narrow type with `↦` and handle the failure through the
 error channel. The `inf` rows are in The unbounded integer `inf`.
 
@@ -2408,7 +2404,7 @@ Construct multi-dimensional tensors via `structa` / `↦`, or build the typed ze
 
 Tensor index/shape intrinsic slots (`accipe`, `ponde`, `forma`, `crea`, `structa`) accept integer lists that fit the canonical `lista<numerus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
 
-Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant (see `docs/design/type-hole-union.md`). Tagged unions use `hợp_nhất`.
+Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant. Tagged unions use `hợp_nhất`.
 `copia.unio()` is a set method, not a type constructor.
 
 ### Type Sugar
@@ -2490,7 +2486,7 @@ prefer sugar. Choose per module or file.
 
 
 - `trong_khi` = while
-- `lặp` has explicit source clauses: every clause starts with `từ` or `khoảng`; comma-separated clauses mean nested loops, while `và` (en `and`) joins sources into one lockstep walk. A bare comma-separated expression is not a source clause. For example, `lặp khoảng r1, khoảng r2 đặt i, j { … }` is nested range iteration, while `lặp từ a và từ b đặt x, y { … }` walks both sources together. `lặp ra …` remains unary key iteration. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
+- `lặp` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `từ`/`from` clause, one or more list sources are joined lockstep by `và`/`and`, with one same-clause binder per source joined by `và`/`and`. An `khoảng`/`range` clause is one range; joining ranges with `và` is refused by name. `tại`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `biến`/`let mut` makes every head binder mutable. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`và` is the source separator. `ra` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
 - In an `lặp ... sợi` lane body, `trả sợi` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `trả` stays forbidden there; `trả sợi` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `tiếp` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `qua`).** The bounds alone pick the
@@ -3464,13 +3460,13 @@ en reader spelling is "at": `lặp từ grid tại [r, c]` reads as iterating
   (element iteration); `lặp khoảng` range loops and `lặp ra` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`sợi` lane binder (FLD K2).** An optional `sợi IDENTIFIER` clause
-  (`filum_clause`, shared with `rút_gọn`) follows the `tại` clause and
-  precedes the mutability marker: `lặp từ t tại [i, j] sợi f đặt v { … }`.
-  The clause also parses without `tại` (`lặp từ t sợi f đặt v { … }`).
-  The parser claims `sợi` only in that slot, so a binder named `sợi` after
-  the mutability marker stays an ordinary name. The binder is declared
-  metadata; semantic passes own what it binds.
+- **`sợi` binder/stores (FLD K2).** Optional `sợi IDENTIFIER` follows
+  `tại` (optional) and precedes mutability; only there is it a clause. At
+  depth one, stores may permute every bare lane binder exactly once
+  (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
+  under that permutation. All other accesses use it. This proves a bijection;
+  arithmetic, extra coordinates, mismatched extents and nested lane
+  permutations remain refused. Existing own-row stores are unchanged.
 
 **Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<bộ<K1, …, Kn>, V>`,

@@ -3,7 +3,9 @@
 //! Allocation initially reserves zeroed coordinator bytes within the aggregate logical
 //! budget. Compiler-provided element width/count and access facts later select contiguous
 //! shards (with halo capacity) or full replicas. Successful materialization uploads initial
-//! bytes, drops staging, and retains logical handles plus private allocation metadata.
+//! bytes, drops staging, and retains logical handles plus private allocation metadata. A
+//! later launch proving a wider read radius grows a shard's windows in place under the same
+//! partition budgets; owned bytes and versions survive the swap.
 //!
 //! Ownership and halo plans use element ranges; private offsets, capacities, and host I/O
 //! use bytes. Shards publish one authoritative version per owned range, while replicas keep
@@ -92,12 +94,17 @@ impl ClusterRuntime {
     /// Establish a private layout once from typed width/count and sharding facts.
     ///
     /// Width must be nonzero and width times elements must equal the logical extent. Reuse must
-    /// match width/count and sharding, and cannot increase the stored radius; a fault-observation
-    /// request is sticky. New shards reserve at least one halo element per side where possible,
-    /// replicas none. Empty owned ranges create no private allocation.
+    /// match width/count and sharding. Replicas cannot gain a halo radius. Sharded reuse may
+    /// grow the stored radius through `grow_private_layout`: every partition preflights at the
+    /// peak footprint, wider windows replace the old ones as a unit, and owned bytes survive at
+    /// their producing version. Radius never shrinks an allocation; narrower reuse simply
+    /// exposes a narrower window. A fault-observation request is sticky. New shards reserve at
+    /// least one halo element per side where possible, replicas none. Empty owned ranges create
+    /// no private allocation.
     ///
-    /// All partition byte budgets are preflighted before allocation. Initial worker contents and
-    /// validity start at version zero; staging is discarded only after all uploads succeed.
+    /// All partition byte budgets are preflighted before allocation, both on first use and on
+    /// growth. Initial worker contents and validity start at version zero; staging is discarded
+    /// only after all uploads succeed.
     ///
     /// # Errors
     /// Returns absent buffers/placement, overflow, incompatible layout, partition out-of-memory,
@@ -116,6 +123,7 @@ impl ClusterRuntime {
             .buffers
             .remove(&id)
             .ok_or_else(|| failure("logical buffer is absent"))?;
+        let mut grew = false;
         let result = (|| {
             let bytes = width
                 .checked_mul(elements)
@@ -129,12 +137,23 @@ impl ClusterRuntime {
                 if distributed.width != width
                     || distributed.elements != elements
                     || distributed.ownership.is_some() != sharded
-                    || radius > distributed.radius
+                    || (radius > distributed.radius && distributed.ownership.is_none())
                 {
                     return Err(HostError::device_unsupported(
                         "logical buffer is reused with incompatible private layout facts",
                     ));
                 }
+            }
+            let needs_growth = buffer
+                .distributed
+                .as_ref()
+                .is_some_and(|distributed| radius > distributed.radius);
+            if needs_growth {
+                self.grow_private_layout(&mut buffer, radius, fault)?;
+                grew = true;
+                return Ok(());
+            }
+            if let Some(distributed) = &mut buffer.distributed {
                 distributed.fault |= fault;
                 return Ok(());
             }
@@ -262,6 +281,225 @@ impl ClusterRuntime {
         // not implied by reinsertion; the caller decides whether the job can remain active.
         self.buffers.insert(id, buffer);
         result
+    }
+
+    /// Grow an established sharded layout to a wider proven read radius in place.
+    ///
+    /// Every partition is preflighted against its budget at the peak footprint — the old
+    /// allocation keeps living while the wider window is built, so both count against the
+    /// budget — before any new allocation. The wider windows are then allocated, the
+    /// authoritative owned bytes are copied at their producing version, the record swaps to
+    /// the new windows as one unit, and only then are the old allocations released. Halo
+    /// validity is dropped with the layout, so the triggering launch re-plans the full new
+    /// radius through the ordinary halo path at the unchanged distributed version. Owned
+    /// bytes, versions, and the authoritative version are preserved by the swap.
+    ///
+    /// A failure before the swap releases the new allocations and leaves the established
+    /// layout untouched. A release failure after a successful swap leaks old allocations
+    /// under the same terminal-failure policy as every other unrolled remote effect.
+    /// `finish_halos` observes every asynchronous halo transfer within its own launch, so
+    /// between launches no peer write can still target an old allocation, and endpoint
+    /// releases are stream-ordered behind earlier effects exactly as `release_buffer` and
+    /// the between-launch `write_logical` republication already rely on.
+    ///
+    /// # Errors
+    /// Returns partition out-of-memory at the honest peak requirement, identity exhaustion,
+    /// or worker allocate/read/write/release errors.
+    fn grow_private_layout(
+        &mut self,
+        buffer: &mut LogicalBuffer,
+        radius: u64,
+        fault: bool,
+    ) -> HostResult<()> {
+        let Some(distributed) = buffer.distributed.as_mut() else {
+            return Err(failure("logical buffer is not materialized"));
+        };
+        let Some(ownership) = distributed.ownership.clone() else {
+            return Err(failure("replica layouts have no halo radius to grow"));
+        };
+        let width = distributed.width;
+        let elements = distributed.elements;
+        let old = distributed.physical.clone();
+        let mut spans = Vec::new();
+        for (index, entry) in ownership.ranges().iter().enumerate() {
+            let owned = entry.range();
+            if owned.is_empty() {
+                continue;
+            }
+            let partition = u32::try_from(index).map_err(failure)?;
+            let start = owned.start().saturating_sub(radius);
+            let end = owned.end().saturating_add(radius).min(elements);
+            let needed = (end - start)
+                .checked_mul(width)
+                .ok_or_else(|| failure("private extent overflows"))?;
+            let worker = self.endpoint_for_partition(partition)?;
+            let budget = self.config.workers[worker]
+                .partitions
+                .iter()
+                .find(|entry| entry.id == partition)
+                .ok_or_else(|| failure("partition budget is absent"))?
+                .budget_bytes;
+            let peer_bytes = self
+                .buffers
+                .values()
+                .filter_map(|buffer| buffer.distributed.as_ref())
+                .flat_map(|distributed| &distributed.physical)
+                .filter(|physical| physical.partition == partition)
+                .try_fold(0u64, |used, physical| used.checked_add(physical.bytes))
+                .ok_or_else(|| failure("private byte total overflows"))?;
+            let old_bytes = old
+                .iter()
+                .find(|physical| physical.partition == partition)
+                .map(|physical| physical.bytes)
+                .unwrap_or(0);
+            let used = peer_bytes
+                .checked_add(old_bytes)
+                .ok_or_else(|| failure("private byte total overflows"))?;
+            if used.checked_add(needed).is_none_or(|total| total > budget) {
+                return Err(HostError::device_out_of_memory(needed, budget));
+            }
+            spans.push((partition, worker, start, end, needed));
+        }
+        let mut allocated = Vec::new();
+        let mut grown = Vec::new();
+        let mut growth_error = None;
+        for (partition, worker, start, end, needed) in spans {
+            match self.allocate_grown_window(partition, worker, start, end, needed, width, &old) {
+                Ok(physical) => {
+                    allocated.push((worker, physical.remote.clone()));
+                    grown.push(physical);
+                }
+                Err(error) => {
+                    growth_error = Some(error);
+                    break;
+                }
+            }
+        }
+        if let Some(error) = growth_error {
+            for (worker, remote) in allocated {
+                let _ = self.endpoints[worker].release(remote);
+            }
+            return Err(error);
+        }
+        let distributed = buffer
+            .distributed
+            .as_mut()
+            .ok_or_else(|| failure("logical buffer is not materialized"))?;
+        distributed.physical = grown;
+        distributed.radius = radius;
+        distributed.fault |= fault;
+        distributed.valid = self.owned_valid_ranges(distributed)?;
+        for physical in old {
+            self.endpoints[physical.worker]
+                .release(physical.remote)
+                .map_err(failure)?;
+        }
+        #[cfg(debug_assertions)]
+        {
+            // Tripwire for the swap: each worker's live private bytes must equal the
+            // coordinator's metadata, proving the old windows were actually freed and
+            // nothing allocated behind the runtime's back during the growth.
+            let grown = buffer
+                .distributed
+                .as_ref()
+                .ok_or_else(|| failure("logical buffer is not materialized"))?
+                .physical
+                .clone();
+            for (index, endpoint) in self.endpoints.iter_mut().enumerate() {
+                let mut expected: u64 = grown
+                    .iter()
+                    .filter(|physical| physical.worker == index)
+                    .map(|physical| physical.bytes)
+                    .sum();
+                for physical in self
+                    .buffers
+                    .values()
+                    .filter_map(|buffer| buffer.distributed.as_ref())
+                    .flat_map(|distributed| &distributed.physical)
+                    .filter(|physical| physical.worker == index)
+                {
+                    expected = expected.saturating_add(physical.bytes);
+                }
+                let observed = endpoint.inspect().map_err(failure)?.resource_bytes;
+                assert_eq!(
+                    observed, expected,
+                    "worker {index} private bytes diverge from coordinator metadata after growth"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Allocate one wider window and fill it with the old window's authoritative owned bytes.
+    ///
+    /// The read waits on the old window's producer dependency, so the copy observes the
+    /// completed producing launch even when retirement has not caught up. The new window
+    /// starts with no producer dependency: its owned bytes are already current, and its
+    /// halo bytes are refilled by the triggering launch's halo plan before any consumer.
+    ///
+    /// # Errors
+    /// Returns identity exhaustion or worker allocate/read/write errors; a failed effect
+    /// leaves the new allocation in place for the caller's best-effort release.
+    fn allocate_grown_window(
+        &mut self,
+        partition: u32,
+        worker: usize,
+        start: u64,
+        end: u64,
+        needed: u64,
+        width: u64,
+        old: &[Physical],
+    ) -> HostResult<Physical> {
+        let previous = old
+            .iter()
+            .find(|physical| physical.partition == partition)
+            .ok_or_else(|| failure("the grown partition had no previous allocation"))?;
+        let origin = start
+            .checked_mul(width)
+            .ok_or_else(|| failure("private origin overflows"))?;
+        let remote = wire::RemoteHandle {
+            worker: self.config.workers[worker].worker,
+            incarnation: self.config.workers[worker].incarnation,
+            id: self.id()?,
+            generation: 1,
+        };
+        self.endpoints[worker]
+            .allocate(partition, remote, needed)
+            .map_err(failure)?;
+        let owned_bytes = self.endpoints[previous.worker]
+            .read(
+                previous.remote,
+                previous.owned.start - previous.origin,
+                previous.owned.end - previous.owned.start,
+                previous.version,
+                previous.after,
+            )
+            .map_err(failure)?;
+        // The old owned bytes live at `owned.start * width`, which is never before the
+        // new window origin because the old radius was at most the new radius.
+        self.endpoints[worker]
+            .write(
+                remote,
+                previous.owned.start - origin,
+                previous.version,
+                &owned_bytes,
+            )
+            .map_err(failure)?;
+        Ok(Physical {
+            worker,
+            partition,
+            remote,
+            origin,
+            bytes: needed,
+            owned: previous.owned.clone(),
+            version: previous.version,
+            after: 0,
+            halo_waits: vec![],
+            versions: vec![RangeVersion {
+                range: 0..needed,
+                version: previous.version,
+            }],
+        })
     }
 
     /// Write a checked logical byte range to staging or publish a new distributed version.

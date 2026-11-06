@@ -1953,6 +1953,10 @@ help = "使表达式类型与期望类型一致"
 message = "表达式类型不匹配"
 help = "使表达式类型与期望类型一致"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main 退出運算式必須是整數型別"
+help = "為 main 退出碼使用整數運算式"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知类型的外部值（{found}）不能存入类型为 {expected} 的单元"
 help = "用转换强制完成信任转移：`value ↦ {expected}`"
@@ -4548,3 +4552,36 @@ help = "用 runner 或生成的 Rust 执行资源作用域"
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "无法证明同步遍历的张量源形状相等"
 help = "使用已知秩相同且每个轴的长度均已证明相等的张量源；仅元素总数相同并不足够。"
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "itera 头部中的逗号后必须跟一个新的 {ex} 或 {ab} 子句"
+help = "锁步源之间使用 {et}，或在逗号后重复写入 {ex} / {ab}"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "de 迭代头只能有一个源，不能带逗号子句"
+help = "保留一个 de 源；不要将 de 与嵌套子句组合"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "迭代绑定组的数量与子句数不匹配"
+help = "每个循环子句写一个逗号分隔的绑定组"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "暂不支持嵌套循环子句"
+help = "目前请使用一个循环子句"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "无法证明锁步源的长度相等"
+help = "使用静态可知长度相等的源"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "锁步源不支持映射和集合"
+help = "使用由 {et} 连接的列表源"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "锁步 {ex} 子句不能将范围与可迭代源混合"
+help = "使用范围子句 {ab}，或在 {ex} 中仅使用可迭代源"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "范围子句 {ab} 不能用 {et} 连接源"
+help = "将每个范围写成逗号后的独立子句"

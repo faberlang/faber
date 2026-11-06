@@ -412,23 +412,22 @@ fn build_and_run(
     )
     .expect("object emission succeeds");
 
-    // The scratch directory must be private to this process. The four tests in
-    // this binary differ by `name`, but every process that runs them on the
-    // host shares the same `temp_dir()`, so a fixed path lets a concurrent
-    // `cargo` pass in another checkout overwrite `program.o`, the archive
-    // snapshot or the linked `program` between the write and the execute.
-    let dir = std::env::temp_dir().join(format!("radix-mir-clif-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let object_path = dir.join("program.o");
+    // tempfile gives each concurrent test process a private scratch directory
+    // and removes the whole tree on success or when an assertion unwinds.
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("radix-mir-clif-{name}-"))
+        .tempdir()
+        .expect("temp dir");
+    let object_path = dir.path().join("program.o");
     std::fs::write(&object_path, &object.bytes).expect("write object");
-    let executable = dir.join("program");
+    let executable = dir.path().join("program");
 
     // Link a snapshot of the runtime archive, never the shared
     // `<target>/<profile>/libfaber_rt_clif.a` itself. Any concurrent `cargo`
     // pass in this target directory can replace or momentarily remove that
     // archive between `build_archive()` returning and `cc` opening it, which
     // fails the link; a private copy cannot be pulled out from under `cc`.
-    let archive = dir.join("libfaber_rt_clif.a");
+    let archive = dir.path().join("libfaber_rt_clif.a");
     snapshot_archive(&build_archive(), &archive);
 
     // The platform dead-strip flag is load-bearing (design review):

@@ -225,20 +225,24 @@ fn rowop_runtime_geometry() {
 
     // A single run-time plan handles different row counts and widths on successive calls.
     for (rows, width) in [(3, 960), (5, 2560)] {
-        let expected = Ok(CallGeometry {
+        let layer_expected = Ok(CallGeometry {
+            grid: [(rows * width) as u32, 1, 1],
+            block: [1, 1, 1],
+        });
+        let row_expected = Ok(CallGeometry {
             grid: [rows as u32, 1, 1],
             block: [row_workgroup.x, 1, 1],
         });
         assert_eq!(
             geometry_for_call(&layer_unit, &[vec![rows, width], vec![rows, width]]),
-            expected
+            layer_expected
         );
         assert_eq!(
             geometry_for_call(
                 &rms_unit,
                 &[vec![rows, width], vec![width], vec![rows, width],],
             ),
-            expected
+            row_expected
         );
     }
 
@@ -298,8 +302,8 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
     assert_eq!(
         geometry_for_call(&stale_row_workgroup, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [1, 1, 1],
-            block: [crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X, 1, 1],
+            grid: [6, 1, 1],
+            block: [1, 1, 1],
         })
     );
 

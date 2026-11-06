@@ -219,11 +219,9 @@ pub struct Config {
     /// `praefixum` evaluation on a non-source-preserving target.
     pub keep_authored_constants: bool,
 
-    /// Keep the parameter access markers in AST-built import signatures.
-    /// Faber formatting requires these markers to validate imported mutable
-    /// calls. File-at-a-time locale conversion retains its historical
-    /// incomplete-import refusal behavior and disables this only for its
-    /// re-emission session.
+    /// Keep parameter access markers in AST-built import signatures.
+    /// Faber formatting, conversion, and checking need these markers to
+    /// validate imported mutable calls against the producer declaration.
     pub preserve_imported_param_access_markers: bool,
 
     /// Leave `praefixum` bodies that reach an import for the package layer.

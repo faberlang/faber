@@ -94,7 +94,8 @@ struct Distributed {
     physical: Vec<Physical>,
     /// Current authoritative publication version; replicas additionally track individual ranges.
     version: u64,
-    /// Materialized halo radius in elements; later reuse cannot increase it.
+    /// Materialized halo radius in elements; sharded reuse can grow it through re-layout,
+    /// and the allocation itself never shrinks.
     radius: u64,
     /// Observe replicas as aligned u32 fault words, choosing the lowest nonzero word.
     fault: bool,

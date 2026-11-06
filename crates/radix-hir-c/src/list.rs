@@ -25,11 +25,11 @@
 
 use crate::Emitter;
 use crate::error::unsupported;
-use crate::expr::{Operand, Value, wrap};
+use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirArrayElement, HirCallArg, HirExpression};
+use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
 use radix_lexer::octeti_literal::decode_octeti_hex;
@@ -334,6 +334,9 @@ impl Emitter<'_> {
         let Value::List(elem) = list.value else {
             return Err(unsupported("index access on a value that is not a list"));
         };
+        if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
+            return self.list_window(list, elem, index);
+        }
         let position = self.expr(index)?;
         if !matches!(position.value, Value::Int | Value::Exact) {
             return Err(unsupported("list index that is not an integer"));
@@ -373,6 +376,240 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+    }
+
+    /// Emit the list window `xs[start ‥ end]` / `xs[start … end]` with an
+    /// optional step as a fresh growable list. Without a step the header's
+    /// slicing helper carries the bounds policy itself: negative bounds trap
+    /// and the upper bound clamps to the length. A stepped window copies
+    /// admitted positions in a loop, one element at a time; a step that cannot
+    /// advance yields an empty list rather than a hang. The window is a copy:
+    /// the source list is read, never aliased.
+    ///
+    /// # Errors
+    /// Rejects a step or bound that is not an integer; propagates sequencing
+    /// and element errors.
+    pub(crate) fn list_window(
+        &mut self,
+        list: Operand,
+        elem: Elem,
+        index: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Intervallum {
+            start,
+            end,
+            step,
+            kind,
+        } = &index.kind
+        else {
+            return Err(unsupported("list window with a non-interval index"));
+        };
+        let from = self.expr(start)?;
+        let to = self.expr(end)?;
+        if !matches!(from.value, Value::Int | Value::Exact)
+            || !matches!(to.value, Value::Int | Value::Exact)
+        {
+            return Err(unsupported("list window bound that is not an integer"));
+        }
+        let stride = match step {
+            Some(expr) => {
+                let operand = self.expr(expr)?;
+                if !matches!(operand.value, Value::Int | Value::Exact) {
+                    return Err(unsupported("list window step that is not an integer"));
+                }
+                Some(operand)
+            }
+            None => None,
+        };
+        self.support.need(Helper::List(elem, ListOp::New));
+        let suffix = self.elem_suffix(elem)?;
+        let c_type = self.elem_list_c_pointer(elem)?;
+        let inclusive = matches!(kind, HirRangeKind::Inclusive);
+        let mut operands = match stride {
+            Some(operand) => vec![list, from, to, operand],
+            None => vec![list, from, to],
+        };
+        let prelude = self.sequence(&mut operands)?;
+        let [list, from, to] = [
+            operands[0].text.clone(),
+            operands[1].text.clone(),
+            operands[2].text.clone(),
+        ];
+        let stride = operands.get(3).map(|operand| operand.text.clone());
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let text = match stride {
+            None => {
+                // The inclusive end address is one past the included index;
+                // the helper's own clamp keeps it inside the storage.
+                let upper = if inclusive { format!("({to}) + 1") } else { to };
+                format!("({c_type})faber_list_{suffix}_slice(faber_a, {list}, {from}, {upper})")
+            }
+            Some(stride) => {
+                // The r-temp number stays reserved so the names after it do not shift.
+                self.temps += 1;
+                let cursor = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let step_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let from_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let to_cell = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                let comparison = if inclusive { "<=" } else { "<" };
+                format!(
+                    "(__extension__ ({{ {prelude}\
+                    int64_t {from_cell} = (int64_t)({from}); int64_t {to_cell} = (int64_t)({to}); \
+                    int64_t {step_cell} = (int64_t)({stride}); \
+                    faber_list_{suffix} *{slot} = faber_list_{suffix}_new(faber_a, 0); \
+                    if ({step_cell} > 0) {{ \
+                        for (int64_t {cursor} = {from_cell}; {cursor} {comparison} {to_cell}; {cursor} += {step_cell}) {{ \
+                            faber_list_{suffix}_push(faber_a, {slot}, faber_list_{suffix}_at({list}, {cursor})); \
+                        }} \
+                    }} \
+                    {slot}; }}))"
+                )
+            }
+        };
+        Ok(Operand::new(text, Value::List(elem)).with_effect(true))
+    }
+
+    /// Emit the failable element read `apud(i)`: a guarded read that faults the
+    /// channel with the MIR lowering's report text instead of trapping. The guard
+    /// mirrors the trapping helper's own bounds, so the read helper never sees an
+    /// index the runner would have reported; the route decides handler,
+    /// propagation, or trap with the exact payload.
+    ///
+    /// # Errors
+    /// Rejects a noninteger position; propagates sequencing and element errors.
+    pub(crate) fn list_at_read(
+        &mut self,
+        list: Operand,
+        elem: Elem,
+        index: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let position = self.expr(index)?;
+        if !matches!(position.value, Value::Int | Value::Exact) {
+            return Err(unsupported("list position that is not an integer"));
+        }
+        let mut operands = [list, position];
+        let prelude = self.sequence(&mut operands)?;
+        let [list, position] = operands;
+        let effect = list.effect || position.effect;
+        let (list, position) = (list.text, position.text);
+        self.support.need(Helper::List(elem, ListOp::At));
+        let payload = self.text_literal(AT_OUT_OF_RANGE)?;
+        let route = self.fault_route(&payload);
+        let suffix = self.elem_suffix(elem)?;
+        let c_type = self.elem_c_type(elem)?;
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let call = format!("faber_list_{suffix}_at({list}, {position})");
+        let text = format!(
+            "(__extension__ ({{ {prelude}{c_type} {slot} = 0; \
+            if (({position}) < 0 || ({position}) >= ({list})->len) {{ {route} }} \
+            else {{ {slot} = {call}; }} {slot}; }}))"
+        );
+        // A statement body is only an expression through the extension wrapper,
+        // even when the sequencing prelude is empty.
+        Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+    }
+
+    /// Emit the failable window reads: `sectio(lo, hi)` and `prima(n)` (as
+    /// `0..n`). The guard admits only `0 <= lo <= hi <= len` and reports
+    /// `slice_out_of_range lo hi len` / `take_out_of_range n len` — the bounds
+    /// as data, the payload the MIR lowering builds — through the channel
+    /// route, so the admitted window alone reaches the slicing helper.
+    ///
+    /// # Errors
+    /// Rejects a noninteger bound; propagates sequencing and element errors.
+    pub(crate) fn checked_list_window(
+        &mut self,
+        list: Operand,
+        elem: Elem,
+        first: &HirExpression,
+        second: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let lo = self.expr(first)?;
+        if !matches!(lo.value, Value::Int | Value::Exact) {
+            return Err(unsupported("list position that is not an integer"));
+        }
+        let hi = match second {
+            Some(expr) => {
+                let operand = self.expr(expr)?;
+                if !matches!(operand.value, Value::Int | Value::Exact) {
+                    return Err(unsupported("list position that is not an integer"));
+                }
+                Some(operand)
+            }
+            None => None,
+        };
+        self.support.need(Helper::List(elem, ListOp::New));
+        self.support.need(Helper::Join);
+        self.support.need(Helper::IntText);
+        let suffix = self.elem_suffix(elem)?;
+        let c_type = self.elem_list_c_pointer(elem)?;
+        let mut operands = match hi {
+            Some(operand) => vec![list, lo, operand],
+            None => vec![list, lo],
+        };
+        let prelude = self.sequence(&mut operands)?;
+        let [list, lo] = [operands[0].text.clone(), operands[1].text.clone()];
+        let hi = operands.get(2).map(|operand| operand.text.clone());
+        // The bounds are single cells: the guard and the payload read the same
+        // values, and the payload prints them exactly as the runner reports.
+        let start = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let len = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let end_decl = match &hi {
+            Some(bound) => {
+                let end = format!("faber_w{}", self.temps);
+                self.temps += 1;
+                format!("int64_t {end} = (int64_t)({bound}); ")
+            }
+            None => String::new(),
+        };
+        let end = match &hi {
+            Some(_) => format!("faber_w{}", self.temps - 1),
+            None => String::new(),
+        };
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let guard = match &hi {
+            Some(_) => format!("!({start} >= 0 && {start} <= {end} && {end} <= {len})"),
+            None => format!("!({start} >= 0 && {start} <= {len})"),
+        };
+        let opening = self.text_literal(if hi.is_some() {
+            "slice_out_of_range "
+        } else {
+            "take_out_of_range "
+        })?;
+        let space = self.text_literal(" ")?;
+        let mut pieces = vec![opening, format!("faber_int_text(faber_a, {start})")];
+        if hi.is_some() {
+            pieces.push(space.clone());
+            pieces.push(format!("faber_int_text(faber_a, {end})"));
+        }
+        pieces.push(space);
+        pieces.push(format!("faber_int_text(faber_a, {len})"));
+        let payload = format!(
+            "faber_join(faber_a, {}, {})",
+            pieces.len(),
+            pieces.join(", ")
+        );
+        let route = self.fault_route(&payload);
+        let read = match hi.as_deref() {
+            Some(_) => format!("faber_list_{suffix}_slice(faber_a, {list}, {start}, {end})"),
+            None => format!("faber_list_{suffix}_slice(faber_a, {list}, 0, {start})"),
+        };
+        let text = format!(
+            "(__extension__ ({{ {prelude}int64_t {start} = (int64_t)({}); \
+            int64_t {len} = ({list})->len; {end_decl}{c_type} {slot} = 0; \
+            if ({guard}) {{ {route} }} else {{ {slot} = {read}; }} {slot}; }}))",
+            lo
+        );
+        Ok(Operand::new(text, Value::List(elem)).with_effect(true))
     }
 
     /// Emit an indexed list assignment as one semicolon-terminated statement.
@@ -472,6 +709,18 @@ impl Emitter<'_> {
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
             return Err(unsupported("named, spread, or marked argument"));
+        }
+        // The failable reads (`apud`, `sectio`, `prima`) fault the channel with
+        // the MIR lowering's payload instead of trapping, so a handler or a
+        // `⊥` default takes the failure exactly as the runner reports it.
+        if entry.failable && entry.faber_name == "apud" && args.len() == 1 {
+            return self.list_at_read(list, elem, &args[0].expr);
+        }
+        if entry.failable && entry.faber_name == "sectio" && args.len() == 2 {
+            return self.checked_list_window(list, elem, &args[0].expr, Some(&args[1].expr));
+        }
+        if entry.failable && entry.faber_name == "prima" && args.len() == 1 {
+            return self.checked_list_window(list, elem, &args[0].expr, None);
         }
         match entry.mir_kind {
             IntrinsicMirKind::HigherOrderAll

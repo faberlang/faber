@@ -25,7 +25,8 @@
 use crate::error::unsupported;
 use radix_codegen_shared::CodegenError;
 use radix_types::{
-    BitsWidth, DefId, FuncSig, NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable,
+    BitsWidth, DefId, FuncSig, IndexExpr, NumericWidth, Primitive, SemanticMutability, Type,
+    TypeId, TypeTable,
 };
 
 /// Integer storage widths other than the signed 64-bit `Ty::Int` cell.
@@ -105,6 +106,8 @@ pub(crate) enum Inner {
     Int,
     /// Nullable counted UTF-8 text pointer.
     Text,
+    /// Nullable regex carrier pointer.
+    Regex,
     /// Truth value in `faber_opt_bool`.
     Bool,
     /// Binary64 payload in `faber_opt_f64`.
@@ -134,6 +137,7 @@ impl Inner {
         match self {
             Inner::Int => Ty::Int,
             Inner::Text => Ty::Text,
+            Inner::Regex => Ty::Regex,
             Inner::Bool => Ty::Bool,
             Inner::Float => Ty::Float,
             Inner::Float32 => Ty::Float32,
@@ -154,6 +158,7 @@ impl Inner {
         match ty {
             Ty::Int => Some(Inner::Int),
             Ty::Text => Some(Inner::Text),
+            Ty::Regex => Some(Inner::Regex),
             Ty::Bool => Some(Inner::Bool),
             Ty::Float => Some(Inner::Float),
             Ty::Float32 => Some(Inner::Float32),
@@ -167,6 +172,9 @@ impl Inner {
             | Ty::Opt(_)
             | Ty::None
             | Ty::Decimal
+            | Ty::Valor
+            | Ty::Tensor(_)
+            | Ty::Vector(..)
             | Ty::Set(_)
             | Ty::Func(_) => None,
         }
@@ -179,7 +187,7 @@ impl Inner {
     pub(crate) fn is_pointer(self) -> bool {
         matches!(
             self,
-            Inner::Text | Inner::List(_) | Inner::Genus(_) | Inner::Map(..)
+            Inner::Text | Inner::Regex | Inner::List(_) | Inner::Genus(_) | Inner::Map(..)
         )
     }
 
@@ -193,7 +201,7 @@ impl Inner {
             Inner::Int | Inner::Modular(_) | Inner::Bits(_) => Some("faber_opt_i64"),
             Inner::Bool => Some("faber_opt_bool"),
             Inner::Float | Inner::Float32 => Some("faber_opt_f64"),
-            Inner::Text | Inner::List(_) | Inner::Genus(_) | Inner::Map(..) => None,
+            Inner::Text | Inner::Regex | Inner::List(_) | Inner::Genus(_) | Inner::Map(..) => None,
         }
     }
 }
@@ -232,6 +240,10 @@ pub(crate) enum Ty {
     /// count header immediately before them. Text literals containing NUL are
     /// rejected by `c_string` in `expr.rs`. This is not an arbitrary C string.
     Text,
+    /// `valor`: a pointer to an arena-allocated dynamically tagged value tree.
+    Valor,
+    /// `regex`: a pointer to an arena-owned pattern-and-flags carrier.
+    Regex,
     /// `bool`: C `bool` from `<stdbool.h>`.
     Bool,
     /// `float` (binary64): C `double`.
@@ -242,6 +254,10 @@ pub(crate) enum Ty {
     /// A pointer to an arena-allocated `faber_list_<elem>` family; ordinary
     /// bindings alias it. `Elem` retains the element's storage width and identity.
     List(Elem),
+    /// A flat, shape-carrying tensor handle with an element-specific heap family.
+    Tensor(TensorElem),
+    /// A by-value fixed-lane vector struct; the width is part of its C carrier.
+    Vector(TensorElem, u8),
     /// Set semantics over list-family storage (`add` unique, `delete` by value).
     /// Only the element classes accepted by the `Type::Set` classification apply.
     Set(Elem),
@@ -367,6 +383,7 @@ impl Ty {
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
             // Raw bits live in the unsigned C cell of their own width.
             Ty::Bits(width) => Some(int_width_of_bits(width).c_type()),
+            Ty::Tensor(_) | Ty::Vector(..) => None,
             Ty::Opt(Inner::Genus(_)) | Ty::Genus(_) | Ty::Func(_) | Ty::List(_) | Ty::Set(_) => {
                 None
             }
@@ -374,6 +391,8 @@ impl Ty {
                 .scalar_struct()
                 .or_else(|| inner.ty().builtin_c_type()),
             Ty::Text => Some("const char *"),
+            Ty::Valor => Some("faber_valor *"),
+            Ty::Regex => Some("faber_regex *"),
             Ty::Bool => Some("bool"),
             Ty::Float => Some("double"),
             Ty::Float32 => Some("float"),
@@ -499,9 +518,11 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // instead need a pointer to a cell, handled only by `classify_ref` at
         // signature boundaries; treating them as scalar values would lose writes.
         Type::Ref(_, inner) => match classify(types, *inner)? {
-            shared @ (Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text) => {
-                Ok(shared)
-            }
+            shared @ (Ty::List(_)
+            | Ty::Genus(_)
+            | Ty::Opt(Inner::Genus(_))
+            | Ty::Text
+            | Ty::Regex) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
         Type::Primitive(Primitive::Numerus)
@@ -526,6 +547,9 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             None => Err(unsupported(describe(types.get(ty)))),
         },
         Type::Bits(width) => Ok(Ty::Bits(*width)),
+        Type::Primitive(Primitive::Valor) => Ok(Ty::Valor),
+        Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
+        Type::Primitive(Primitive::Match) => Err(unsupported("regex match type")),
         // Capacity and ASCII restrictions do not select a different C cell;
         // conversion emission and the runtime own the checks on these texts.
         Type::Primitive(Primitive::Textus | Primitive::Ascii)
@@ -540,13 +564,16 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
         // A bounded list is a list whose value carries its capacity at run
-        // time (`fixed`), so it is the same class.
+        // time (`fixed`), so it is the same class. A list with `valor` elements
+        // uses the tagged-tree carrier rather than a typed list family.
         Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
+                Ty::Valor => Ok(Ty::Valor),
                 Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
                 Ty::Text => Ok(Ty::List(Elem::Text)),
+                Ty::Regex => Err(unsupported("list of regex values")),
                 Ty::Bool => Ok(Ty::List(Elem::Bool)),
                 Ty::Float => Ok(Ty::List(Elem::Float)),
                 Ty::Float32 => Ok(Ty::List(Elem::Float32)),
@@ -562,6 +589,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::None => Err(unsupported("list of none")),
                 Ty::Set(_) => Err(unsupported("list of sets")),
                 Ty::Map(..) => Err(unsupported("list of maps")),
+                Ty::Tensor(_) => Err(unsupported("list of tensors")),
+                Ty::Vector(..) => Err(unsupported("list of vectors")),
                 Ty::Func(_) => Err(unsupported("list of function values")),
             }
         }
@@ -570,6 +599,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Set(inner) => match classify(types, *inner)? {
             Ty::Int => Ok(Ty::Set(Elem::Int)),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
+            Ty::Regex => Err(unsupported("set of regex values")),
             Ty::Bool => Ok(Ty::Set(Elem::Bool)),
             Ty::Float => Ok(Ty::Set(Elem::Float)),
             Ty::Float32 => Err(unsupported("set of f32")),
@@ -584,17 +614,46 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Decimal => Err(unsupported("set of decimals")),
             Ty::None => Err(unsupported("set of none")),
             Ty::Map(..) => Err(unsupported("set of maps")),
+            Ty::Tensor(_) => Err(unsupported("set of tensors")),
+            Ty::Vector(..) => Err(unsupported("set of vectors")),
             Ty::Func(_) => Err(unsupported("set of function values")),
+            Ty::Valor => Err(unsupported("set of valor values")),
         },
-        // The runtime map families use parallel lists and implement only these
-        // key/value classes; accepting other `Elem`s would leave no C spelling.
+        // Text-keyed tables with dynamic values are represented by the tagged
+        // tree itself; the static map families below continue to support int/text.
         Type::Map(key, value) => {
-            let k = map_elem(classify(types, *key)?)
-                .ok_or_else(|| unsupported("map with a key class outside int/text"))?;
-            let v = map_elem(classify(types, *value)?)
-                .ok_or_else(|| unsupported("map with a value class outside int/text"))?;
-            Ok(Ty::Map(k, v))
+            let key_class = classify(types, *key)?;
+            let value_class = classify(types, *value)?;
+            if key_class == Ty::Text && value_class == Ty::Valor {
+                Ok(Ty::Valor)
+            } else {
+                let k = map_elem(key_class)
+                    .ok_or_else(|| unsupported("map with a key class outside int/text"))?;
+                let v = map_elem(value_class)
+                    .ok_or_else(|| unsupported("map with a value class outside int/text"))?;
+                Ok(Ty::Map(k, v))
+            }
         }
+        Type::Tensor(element, _) => {
+            let element = classify(types, *element)
+                .ok()
+                .and_then(tensor_elem)
+                .ok_or_else(|| unsupported("tensor element type outside the C carrier family"))?;
+            Ok(Ty::Tensor(element))
+        }
+        Type::Vector(element, width) => {
+            let element = classify(types, *element)
+                .ok()
+                .and_then(tensor_elem)
+                .ok_or_else(|| unsupported("vector element type outside the C carrier family"))?;
+            let width = vector_width(types, *width)
+                .filter(|width| *width > 0)
+                .ok_or_else(|| unsupported("vector width outside the fixed C carrier family"))?;
+            Ok(Ty::Vector(element, width))
+        }
+        Type::Matrix(..) => Err(unsupported("matrix type")),
+        Type::Sparsa(..) => Err(unsupported("sparsa type")),
+        Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
         // An enumeration is a genus-shaped value: a tagged pointer.
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Genus(*def_id)),
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
@@ -651,7 +710,9 @@ pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, 
         Type::Alias(_, inner) => classify_ref(types, *inner),
         Type::Ref(SemanticMutability::Copy, _) => Ok(None),
         Type::Ref(_, inner) => match classify(types, *inner)? {
-            Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text => Ok(None),
+            Ty::List(_) | Ty::Genus(_) | Ty::Opt(Inner::Genus(_)) | Ty::Text | Ty::Regex => {
+                Ok(None)
+            }
             class => Ok(Some(class)),
         },
         _ => Ok(None),
@@ -713,11 +774,102 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Saturating(_)
         | Ty::Bits(_)
         | Ty::Text
+        | Ty::Valor
+        | Ty::Regex
         | Ty::Bool
         | Ty::Float
         | Ty::Float32
+        | Ty::Tensor(_)
+        | Ty::Vector(..)
         | Ty::None
         | Ty::Func(_) => false,
+    }
+}
+
+fn vector_width(types: &TypeTable, index: radix_types::IndexId) -> Option<u8> {
+    let index = match types.get_index(index) {
+        IndexExpr::Tuple(dimensions) if dimensions.len() == 1 => dimensions[0],
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified => return None,
+        _ => index,
+    };
+    let width = radix_types::evaluate_index_dimension(index, types).ok()??;
+    u8::try_from(width).ok()
+}
+
+fn tensor_elem(class: Ty) -> Option<TensorElem> {
+    match class {
+        Ty::Int => Some(TensorElem::Int),
+        Ty::Float => Some(TensorElem::Float),
+        Ty::Float32 => Some(TensorElem::Float32),
+        Ty::Sized(width) => Some(TensorElem::Sized(width)),
+        Ty::Modular(width) => Some(TensorElem::Modular(width)),
+        Ty::Bits(width) => Some(TensorElem::Bits(width)),
+        _ => None,
+    }
+}
+
+/// Element classes that have a concrete C tensor carrier family.
+///
+/// This is deliberately narrower than `Elem`: tensors do not inherit text, bool, or genus
+/// collection storage merely because those types have list families.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TensorElem {
+    /// Signed 64-bit integer cell.
+    Int,
+    /// Binary64 float cell.
+    Float,
+    /// Binary32 float cell.
+    Float32,
+    /// Fixed-width checked integer cell.
+    Sized(IntWidth),
+    /// Fixed-width modular integer cell.
+    Modular(IntWidth),
+    /// Unsigned raw-bits cell.
+    Bits(BitsWidth),
+}
+
+impl TensorElem {
+    /// Canonical family identity for classes with the same C storage type and suffix.
+    /// Checked and modular words share a family; their distinct store policy is not a carrier.
+    pub(crate) fn family(self) -> Self {
+        match self {
+            Self::Modular(width) => Self::Sized(width),
+            other => other,
+        }
+    }
+
+    /// The semantic element class stored by this tensor carrier family.
+    pub(crate) fn ty(self) -> Ty {
+        match self {
+            Self::Int => Ty::Int,
+            Self::Float => Ty::Float,
+            Self::Float32 => Ty::Float32,
+            Self::Sized(width) => Ty::Sized(width),
+            Self::Modular(width) => Ty::Modular(width),
+            Self::Bits(width) => Ty::Bits(width),
+        }
+    }
+
+    /// C family suffix matching the runtime's `FABER_TENSOR(NAME, ELEM)` invocation.
+    pub(crate) fn marker(self) -> &'static str {
+        match self {
+            Self::Int => "i64",
+            Self::Float => "f64",
+            Self::Float32 => "f32",
+            Self::Sized(width) | Self::Modular(width) => width.marker(),
+            Self::Bits(width) => width.faber_marker(),
+        }
+    }
+
+    /// Element C cell spelling used by the family macro.
+    pub(crate) fn c_type(self) -> &'static str {
+        match self {
+            Self::Int => "int64_t",
+            Self::Float => "double",
+            Self::Float32 => "float",
+            Self::Sized(width) | Self::Modular(width) => width.c_type(),
+            Self::Bits(width) => int_width_of_bits(width).c_type(),
+        }
     }
 }
 
@@ -733,7 +885,7 @@ fn describe(ty: &Type) -> &'static str {
             "float width other than f64"
         }
         Type::Primitive(Primitive::Vacuum) => "value-less type",
-        Type::Primitive(Primitive::Regex | Primitive::Match) => "regex type",
+        Type::Primitive(Primitive::Match) => "regex match type",
         Type::Primitive(Primitive::Ascii) => "ascii text type",
         Type::Primitive(Primitive::Littera) => "character type",
         Type::Primitive(Primitive::Octeti) => "byte buffer type",
@@ -749,11 +901,11 @@ fn describe(ty: &Type) -> &'static str {
             "wrapping, saturating, or policy numeric type"
         }
         Type::Map(..) | Type::Ledger(..) => "map type",
-        Type::Tensor(..)
-        | Type::Vector(..)
-        | Type::Matrix(..)
-        | Type::Sparsa(..)
-        | Type::TensorEdgePolicy(_) => "tensor type",
+        Type::Tensor(..) => "tensor type",
+        Type::Vector(..) => "vector type",
+        Type::Matrix(..) => "matrix type",
+        Type::Sparsa(..) => "sparsa type",
+        Type::TensorEdgePolicy(_) => "tensor edge policy type",
         Type::BoundedTextus { .. } | Type::BoundedAscii { .. } | Type::BoundedOcteti { .. } => {
             "bounded text or byte type"
         }

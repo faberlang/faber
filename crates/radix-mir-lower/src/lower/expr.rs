@@ -29,6 +29,34 @@
 use super::*;
 use radix_hir::HirCallArg;
 
+impl FunctionBuilder<'_> {
+    /// Emit a template-format intrinsic after evaluating arguments in order.
+    ///
+    /// `template` must belong to the context interner and have been checked against the argument
+    /// list. The intrinsic always writes plain `textus`; a nullable expected result is constructed
+    /// around that value only after formatting. Empty arguments are allowed; child/type failures
+    /// return `None`.
+    pub(super) fn lower_scriptum(
+        &mut self,
+        template: Symbol,
+        args: &[HirExpression],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let mut lowered_args = Vec::with_capacity(args.len());
+        for arg in args {
+            lowered_args.push(self.lower_expr_value(arg)?);
+        }
+        let ty = self.expr_ty(expr)?;
+        let text_ty = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let formatted =
+            self.runtime_call_value(MirIntrinsic::FormatString { template }, lowered_args, text_ty, expr.span);
+        if ty != text_ty && self.types.nullable_inner(ty.semantic_id()) == Some(text_ty.semantic_id()) {
+            return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(formatted)), ty, expr.span));
+        }
+        Some(formatted)
+    }
+}
+
 /// Expression-to-operand dispatch with overridable hooks for individual HIR shapes.
 ///
 /// Callers provide analyzed HIR and coherent semantic context. The default dispatcher

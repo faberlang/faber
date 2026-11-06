@@ -10,6 +10,10 @@ related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:mixed_template_actuals_unsupported"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # scriptum — mixed labeled and positional actuals

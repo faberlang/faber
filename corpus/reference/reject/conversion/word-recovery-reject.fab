@@ -10,6 +10,10 @@ summary = "A conversion into a policy word is total, so a recovery slot is not a
 syntax = "n ↦ wrapping<u8> ⊥ 0 — rejected; wrapping and saturating conversions are total"
 related = ["↦", "⊥", "wrapping", "saturating"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # Policy-word recovery — total conversions have no failure to recover from.

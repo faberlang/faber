@@ -2,11 +2,12 @@
 // Test fixtures: exact float expectations and small, known-in-range numeric casts.
 #![allow(clippy::float_cmp, clippy::cast_possible_truncation)]
 
-use crate::dense::{DenseCell, DenseElement, DenseKind, DenseStorage};
+use crate::dense::{DenseCell, DenseElement, DenseKind, DenseStorage, ReleaseQueue};
 use crate::value::Value;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use std::sync::Arc;
 
 const ALL_KINDS: [DenseKind; 8] = [
     DenseKind::F32,
@@ -928,4 +929,55 @@ fn deferred_record_zeros_read_and_materialize_like_record_zeros() {
     ));
     let fresh = DenseCell::new(DenseStorage::fresh_zeros_record(layout, 3));
     assert_eq!(fresh, zeros, "deferred record zeros equal record zeros");
+}
+
+#[test]
+fn a_watched_backing_reports_its_current_token_when_dropped() {
+    let queue = Arc::new(ReleaseQueue::new());
+    let cell = DenseCell::zeros(DenseKind::F32, 4);
+    cell.watch_release(&queue, 7);
+    assert!(
+        queue.take().is_empty(),
+        "nothing is reported while it lives"
+    );
+    // The device moving the buffer re-keys the report.
+    cell.watch_release(&queue, 9);
+    drop(cell);
+    assert_eq!(queue.take(), [9]);
+    assert!(queue.take().is_empty(), "a report is delivered once");
+}
+
+#[test]
+fn an_unwatched_backing_reports_nothing() {
+    let queue = Arc::new(ReleaseQueue::new());
+    drop(DenseCell::zeros(DenseKind::F32, 4));
+    assert!(queue.take().is_empty());
+}
+
+#[test]
+fn releases_arrive_in_drop_order() {
+    let queue = Arc::new(ReleaseQueue::new());
+    let cells = (1..=3)
+        .map(|token| {
+            let cell = DenseCell::zeros(DenseKind::I32, 2);
+            cell.watch_release(&queue, token);
+            cell
+        })
+        .collect::<Vec<_>>();
+    let mut cells = cells.into_iter().collect::<Vec<_>>();
+    drop(cells.remove(1));
+    drop(cells.remove(1));
+    assert_eq!(queue.take(), [2, 3]);
+    drop(cells);
+    assert_eq!(queue.take(), [1]);
+}
+
+#[test]
+fn consuming_a_watched_cell_still_yields_its_backing_and_reports() {
+    let queue = Arc::new(ReleaseQueue::new());
+    let cell = DenseCell::zeros(DenseKind::U8, 3);
+    cell.watch_release(&queue, 5);
+    let storage = cell.into_inner();
+    assert_eq!(storage.len(), 3);
+    assert_eq!(queue.take(), [5]);
 }

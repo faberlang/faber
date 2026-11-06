@@ -9,6 +9,10 @@ related = ["numerus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM008:atomic_element"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # atomic — atomic<T> v1 accepts only i32 and u32 elements

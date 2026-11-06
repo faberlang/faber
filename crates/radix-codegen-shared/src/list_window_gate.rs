@@ -39,6 +39,7 @@ fn target_admits_list_window(target: Target) -> bool {
             | Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython
+            | Target::HirC
     )
 }
 
@@ -53,6 +54,7 @@ fn target_admits_byte_window(target: Target) -> bool {
             | Target::HirTypeScript
             | Target::HirSwift
             | Target::HirPython
+            | Target::HirC
     )
 }
 

@@ -14,8 +14,7 @@
 //! target text emission (`radix-mir-wgsl`, `radix-mir-metal`, `radix-mir-llvm`,
 //! `radix-mir-clif`); those crates consume the model defined here. The
 //! `radix` façade package re-exports part of this surface for library
-//! consumers. `docs/internals/mir.md` is the prose companion: the owners
-//! table, the value-ordering invariant, and the validation boundary.
+//! consumers.
 //!
 //! Boundary and effects: the crate reads `radix-types` type tables and
 //! `radix-hir` facts (spans, store sites) and constructs its results in
@@ -111,6 +110,8 @@ mod read_analysis;
 mod struct_layout_test;
 #[cfg(test)]
 mod structurize_test;
+#[cfg(test)]
+mod ty_test;
 #[cfg(test)]
 mod vector_expand_test;
 #[cfg(test)]
@@ -315,7 +316,7 @@ pub use tensor_systems_target::{
 // Shared type-resolution helpers for the text probes.
 pub use ty::{
     MirTypeError, MirTypeLookup, constant_ty, index_projection_result_ty, option_chain_base_ty,
-    option_payload_ty, place_base_ty,
+    option_payload_ty, place_base_ty, tuple_index_projection,
 };
 // Validation entry points, the validation context, and the proof token.
 pub use validate::{

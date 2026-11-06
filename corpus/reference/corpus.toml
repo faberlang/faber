@@ -1,0 +1,22 @@
+# The reference suite: every language exemplum in this tree is one single-file case.
+# Run it as `faber corpus corpus/reference --target <t>`; targets use the harness
+# default recipes. Per-case known results live in ../known-results.json, shared with
+# the product and simulation suites; the group rows below apply to every case.
+version = 1
+cases_dir = "."
+known_results = "../known-results.json"
+group = "language"
+
+[domains]
+numerics = ["arithmetic", "comparison", "conversion", "bits"]
+text = ["text", "literal", "format", "regex"]
+collections = ["list", "map", "set", "sort", "reduction", "range"]
+tensors = ["tensor", "vector"]
+types = ["type", "variant", "class", "generic", "binding"]
+functions = ["function", "async"]
+control = ["branch", "loop", "jump", "logic", "error"]
+io = ["console", "endpoint"]
+gpu = ["kernel", "device"]
+program = ["package", "cli", "annotation", "testing", "comptime", "integration", "identifier"]
+locales = ["locale"]
+simulations = ["simulation"]

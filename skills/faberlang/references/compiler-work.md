@@ -111,7 +111,7 @@ Smallest proof first, then widen:
 - targeted `_test.rs` files in the owning crate
 - `cargo test -p <owning-crate>`
 - `faber parse|check|emit` on `corpus/` files that exercise the construct
-- `faber corpus corpus-suites/public --target runner` and `--target roundtrip`
+- `faber corpus corpus/reference --target runner` and `--target roundtrip`
   when behavior crosses phases or the formatter
 
 Validate both directions: valid exempla still flow through, and malformed input

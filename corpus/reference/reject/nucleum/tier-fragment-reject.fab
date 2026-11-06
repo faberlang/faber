@@ -9,6 +9,10 @@ related = ["nucleum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE018:nucleum_tier_on_fragment"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # nucleum — A kernel fragment takes no tier: it uses the tier of the entry that composes it.

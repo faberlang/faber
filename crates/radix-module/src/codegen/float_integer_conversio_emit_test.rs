@@ -81,7 +81,10 @@ fn swift_checks_float_truncation_and_honors_recovery() {
         "{code}"
     );
     assert!(code.contains("else { return 7 }; return UInt8(t) })(l_d)"), "{code}");
-    assert!(code.contains(&format!("fatalError(\"{MESSAGE}\")")), "{code}");
+    // The unrecovered failure is the runner's conversion fault: its wording
+    // through `faberFail`, exit class 65 (a value could not be converted).
+    assert!(code.contains(&format!("faberFail(\"{MESSAGE}\", 65)")), "{code}");
+    assert!(!code.contains("fatalError("), "{code}");
     assert!(!code.contains("UInt8(l_d)"), "no trapping native initializer: {code}");
 }
 

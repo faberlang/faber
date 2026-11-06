@@ -372,11 +372,16 @@ fn dispatch(command: Command) {
             );
             let target_explicit = args.target.is_some();
             validate_deny_codes(&args.deny);
+            let out_dir_explicit = args.out_dir.is_some();
+            let out_dir = args
+                .out_dir
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
             package::cmd_build(
                 BuildCommand {
                     device_mode: args.device_mode.to_compiler(),
                     input: args.input,
-                    out_dir: args.out_dir,
+                    out_dir,
+                    out_dir_explicit,
                     package: args.package,
                     release: args.release,
                     target: args

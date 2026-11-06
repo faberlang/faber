@@ -676,6 +676,107 @@ fn guarded_radius_one_reads_produce_a_symmetric_lane_window_and_keep_bounds_guar
 }
 
 #[test]
+fn a_complete_transposed_lane_store_is_reported_as_not_a_lane_slice() {
+    let mut fixture = fixture(false);
+    let two = fixture.types.intern_index(IndexExpr::Literal(2));
+    let three = fixture.types.intern_index(IndexExpr::Literal(3));
+    let source_shape = fixture
+        .types
+        .intern_index(IndexExpr::Tuple(vec![two, three]));
+    let output_shape = fixture
+        .types
+        .intern_index(IndexExpr::Tuple(vec![three, two]));
+    let scalar = fixture
+        .types
+        .sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty = MirType::semantic(fixture.types.tensor_with_shape(scalar, source_shape));
+    let output_ty = MirType::semantic(fixture.types.tensor_with_shape(scalar, output_shape));
+    fixture.function.params[0].ty = source_ty;
+    fixture.function.params[1].ty = output_ty;
+    fixture.signature.dispatch_size.x = 6;
+    fixture.function.blocks[0].statements[0] = assign(
+        MirPlace::temp(MirTempId(0)),
+        MirValueId(0),
+        fixture.scalar_ty,
+        MirValueKind::Binary {
+            op: MirBinOp::GtEq,
+            lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+            rhs: MirOperand::Constant(MirConstant::Int(6)),
+        },
+    );
+    for id in 11..=14 {
+        fixture.function.temps.push(MirTemp {
+            id: MirTempId(id),
+            ty: fixture.scalar_ty,
+            span: Span::default(),
+        });
+    }
+    let lane = MirOperand::Place(MirPlace::local(MirLocalId(2)));
+    let coordinates = [
+        (MirTempId(11), MirValueId(13), MirBinOp::Mod, 3),
+        (MirTempId(12), MirValueId(14), MirBinOp::Div, 3),
+    ];
+    for (temp, value, op, extent) in coordinates {
+        fixture.function.blocks[2].statements.push(assign(
+            MirPlace::temp(temp),
+            value,
+            fixture.scalar_ty,
+            MirValueKind::Binary {
+                op,
+                lhs: lane.clone(),
+                rhs: MirOperand::Constant(MirConstant::Int(extent)),
+            },
+        ));
+    }
+    fixture.function.blocks[2].statements.push(assign(
+        MirPlace::temp(MirTempId(13)),
+        MirValueId(15),
+        fixture.scalar_ty,
+        MirValueKind::Binary {
+            op: MirBinOp::Mul,
+            lhs: MirOperand::Temp(MirTempId(11)),
+            rhs: MirOperand::Constant(MirConstant::Int(2)),
+        },
+    ));
+    fixture.function.blocks[2].statements.push(assign(
+        MirPlace::temp(MirTempId(14)),
+        MirValueId(16),
+        fixture.scalar_ty,
+        MirValueKind::Binary {
+            op: MirBinOp::Add,
+            lhs: MirOperand::Temp(MirTempId(13)),
+            rhs: MirOperand::Temp(MirTempId(12)),
+        },
+    ));
+    for block in [3, 4] {
+        let store = fixture.function.blocks[block]
+            .statements
+            .iter_mut()
+            .find(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { place, .. }
+                        if matches!(place.base, MirPlaceBase::Local(MirLocalId(1)))
+                )
+            })
+            .expect("fixture output store");
+        let MirStatementKind::Assign { place, .. } = &mut store.kind else {
+            unreachable!("filtered output store")
+        };
+        *place = indexed(MirLocalId(1), MirOperand::Temp(MirTempId(14)));
+    }
+    let validation = MirValidationContext::new(&fixture.types);
+    let maps = lane_write_maps(
+        &fixture.function,
+        &validation,
+        &fixture.signature,
+        MirLocalId(0),
+    )
+    .expect("recognized transposed write, but not a lane slice");
+    assert!(maps.is_empty());
+}
+
+#[test]
 fn a_conditional_store_does_not_prove_full_lane_coverage() {
     let mut fixture = fixture(false);
     fixture.function.blocks[4].statements.clear();
@@ -912,4 +1013,369 @@ fn an_unrelated_tensor_temp_index_is_not_silently_ignored() {
         span: Span::default(),
     });
     assert!(analyze(&fixture).is_none());
+}
+
+struct RankNFixture {
+    types: TypeTable,
+    function: MirFunction,
+    signature: MirKernelSignature,
+}
+
+/// Build a rank-N stencil kernel over literal `[dims]` i32 tensors: one flat
+/// lane iteration read, one composite read per `read_deltas` tuple (per-axis
+/// deltas beyond the rank are ignored), and a full-domain `ProvenIndex` write
+/// at the canonical coordinates. `generic_axis` interns that axis as a size
+/// parameter instead of a literal extent; `literal_axis` replaces the first
+/// read's coordinate on that axis with the literal zero, the absolute-position
+/// form the analysis must refuse.
+fn rank_n_fixture(
+    dims: &[u64],
+    generic_axis: Option<usize>,
+    literal_axis: Option<usize>,
+    read_deltas: &[(i64, i64, i64)],
+) -> RankNFixture {
+    struct Builder {
+        temps: Vec<MirTemp>,
+        body: Vec<MirStatement>,
+        next_temp: u32,
+        next_value: u32,
+        scalar_ty: MirType,
+        span: Span,
+    }
+
+    impl Builder {
+        fn temp(&mut self, kind: MirValueKind) -> MirTempId {
+            let id = MirTempId(self.next_temp);
+            self.next_temp += 1;
+            let value_id = MirValueId(self.next_value);
+            self.next_value += 1;
+            self.temps.push(MirTemp {
+                id,
+                ty: self.scalar_ty,
+                span: self.span,
+            });
+            self.body
+                .push(assign(MirPlace::temp(id), value_id, self.scalar_ty, kind));
+            id
+        }
+
+        fn binary(&mut self, op: MirBinOp, lhs: MirOperand, rhs: MirOperand) -> MirTempId {
+            self.temp(MirValueKind::Binary { op, lhs, rhs })
+        }
+
+        /// One composite index over `coords` with per-axis `deltas`, or the
+        /// literal zero on `literal_axis`.
+        fn composite(
+            &mut self,
+            dims: &[u64],
+            coords: &[MirTempId],
+            deltas: &[i64],
+            literal_axis: Option<usize>,
+        ) -> MirOperand {
+            let coordinate = |builder: &mut Builder, axis: usize| -> MirOperand {
+                if literal_axis == Some(axis) {
+                    return MirOperand::Constant(MirConstant::Int(0));
+                }
+                match deltas.get(axis).copied().unwrap_or(0) {
+                    0 => MirOperand::Temp(coords[axis]),
+                    delta => {
+                        let offset = i64::try_from(delta.unsigned_abs()).expect("small delta");
+                        let op = if delta > 0 {
+                            MirBinOp::Add
+                        } else {
+                            MirBinOp::Sub
+                        };
+                        MirOperand::Temp(builder.binary(
+                            op,
+                            MirOperand::Temp(coords[axis]),
+                            MirOperand::Constant(MirConstant::Int(offset)),
+                        ))
+                    }
+                }
+            };
+            let mut acc = coordinate(self, 0);
+            for axis in 1..dims.len() {
+                let extent = i64::try_from(dims[axis]).expect("small extent");
+                let next = coordinate(self, axis);
+                let scaled = self.binary(
+                    MirBinOp::Mul,
+                    acc,
+                    MirOperand::Constant(MirConstant::Int(extent)),
+                );
+                acc = MirOperand::Temp(self.binary(MirBinOp::Add, MirOperand::Temp(scaled), next));
+            }
+            acc
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let scalar_ty = MirType::semantic(scalar);
+    let span = Span::default();
+    let rank = dims.len();
+    let mut dim_ids = Vec::with_capacity(rank);
+    for (axis, extent) in dims.iter().enumerate() {
+        let id = if generic_axis == Some(axis) {
+            types.intern_index(IndexExpr::Param(radix_lexer::Symbol(
+                200 + u32::try_from(axis).expect("small axis"),
+            )))
+        } else {
+            types.intern_index(IndexExpr::Literal(*extent))
+        };
+        dim_ids.push(id);
+    }
+    let shape = types.intern_index(IndexExpr::Tuple(dim_ids));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(scalar, shape));
+    let input = MirLocalId(0);
+    let output = MirLocalId(1);
+    let lane = MirLocalId(2);
+    let lane_operand = MirOperand::Place(MirPlace::local(lane));
+    let product: u64 = dims.iter().product();
+
+    let mut builder = Builder {
+        temps: Vec::new(),
+        body: Vec::new(),
+        next_temp: 0,
+        next_value: 0,
+        scalar_ty,
+        span,
+    };
+
+    // Canonical per-axis coordinates, built in the lowering's division order.
+    let mut coords: Vec<MirTempId> = Vec::new();
+    for axis in 0..rank {
+        let mut base = lane_operand.clone();
+        for later in (axis + 1..rank).rev() {
+            let extent = i64::try_from(dims[later]).expect("small extent");
+            base = MirOperand::Temp(builder.binary(
+                MirBinOp::Div,
+                base,
+                MirOperand::Constant(MirConstant::Int(extent)),
+            ));
+        }
+        if axis > 0 {
+            let extent = i64::try_from(dims[axis]).expect("small extent");
+            base = MirOperand::Temp(builder.binary(
+                MirBinOp::Mod,
+                base,
+                MirOperand::Constant(MirConstant::Int(extent)),
+            ));
+        }
+        let coord = match base {
+            MirOperand::Temp(temp) => temp,
+            other => builder.temp(MirValueKind::Operand(other)),
+        };
+        coords.push(coord);
+    }
+
+    for deltas in read_deltas {
+        let tuple = [deltas.0, deltas.1, deltas.2];
+        let acc = builder.composite(dims, &coords, &tuple, literal_axis);
+        builder.temp(MirValueKind::Operand(MirOperand::Place(indexed(
+            input, acc,
+        ))));
+    }
+    builder.temp(MirValueKind::Operand(MirOperand::Place(indexed(
+        input,
+        lane_operand.clone(),
+    ))));
+    let write_index = builder.composite(dims, &coords, &[], None);
+    let value_id = MirValueId(builder.next_value);
+    builder.next_value += 1;
+    builder.body.push(assign(
+        MirPlace {
+            base: MirPlaceBase::Local(output),
+            projections: vec![MirProjection::ProvenIndex(write_index)],
+        },
+        value_id,
+        scalar_ty,
+        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+    ));
+
+    let total = i64::try_from(product).expect("small extent product");
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: input,
+                name: None,
+                ty: tensor_ty,
+                mode: MirParamMode::Owned,
+                span,
+            },
+            MirParam {
+                local: output,
+                name: None,
+                ty: tensor_ty,
+                mode: MirParamMode::MutRef,
+                span,
+            },
+            MirParam {
+                local: lane,
+                name: None,
+                ty: scalar_ty,
+                mode: MirParamMode::Lane,
+                span,
+            },
+        ],
+        locals: Vec::new(),
+        temps: builder.temps,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![assign(
+                    MirPlace::temp(MirTempId(u32::MAX - 1)),
+                    MirValueId(builder.next_value),
+                    scalar_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::GtEq,
+                        lhs: lane_operand,
+                        rhs: MirOperand::Constant(MirConstant::Int(total)),
+                    },
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(u32::MAX - 1)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: builder.body,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            },
+        ],
+        return_ty: scalar_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let signature = MirKernelSignature {
+        function: function.id,
+        input: MirKernelResource {
+            group: 0,
+            binding: 0,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Input,
+            access: MirKernelResourceAccess::Read,
+            element_ty: scalar_ty,
+            element_count: product,
+            source_local: Some(input),
+            source_name: None,
+            reduced_projection: None,
+        },
+        extra_inputs: Vec::new(),
+        output: MirKernelResource {
+            group: 0,
+            binding: 1,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Output,
+            access: MirKernelResourceAccess::Write,
+            element_ty: scalar_ty,
+            element_count: product,
+            source_local: Some(output),
+            source_name: None,
+            reduced_projection: None,
+        },
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    RankNFixture {
+        types,
+        function,
+        signature,
+    }
+}
+
+fn analyze_rank_n(fixture: &RankNFixture) -> Option<Vec<LaneReadMap>> {
+    let validation = MirValidationContext::new(&fixture.types);
+    lane_read_maps(
+        &fixture.function,
+        &validation,
+        &fixture.signature,
+        MirLocalId(1),
+    )
+}
+
+#[test]
+fn rank_two_stencil_offsets_form_the_linear_envelope() {
+    let fixture = rank_n_fixture(
+        &[9, 13],
+        None,
+        None,
+        &[(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0)],
+    );
+    let maps = analyze_rank_n(&fixture).expect("rank-two stencil reduces to linear offsets");
+    let input = maps.iter().find(|map| map.binding == 0).expect("input map");
+    assert_eq!(input.min_offset, Some(-13));
+    assert_eq!(input.max_offset, Some(13));
+    let output = maps
+        .iter()
+        .find(|map| map.binding == 1)
+        .expect("output map");
+    assert_eq!(output.min_offset, None);
+    assert_eq!(output.max_offset, None);
+    assert!(output.writes_full_lane_domain);
+}
+
+#[test]
+fn rank_three_stencil_offsets_combine_axis_strides() {
+    // [r + 1, c - 1, d + 2] over [2, 3, 5] is +15 - 5 + 2 = +12; the mirrored
+    // read is -12.
+    let fixture = rank_n_fixture(&[2, 3, 5], None, None, &[(1, -1, 2), (-1, 1, -2)]);
+    let maps = analyze_rank_n(&fixture).expect("rank-three stencil reduces to linear offsets");
+    let input = maps.iter().find(|map| map.binding == 0).expect("input map");
+    assert_eq!(input.min_offset, Some(-12));
+    assert_eq!(input.max_offset, Some(12));
+}
+
+#[test]
+fn a_flat_lane_iteration_read_is_offset_zero_at_any_rank() {
+    let fixture = rank_n_fixture(&[9, 13], None, None, &[]);
+    let maps = analyze_rank_n(&fixture).expect("the iteration read alone is a footprint");
+    let input = maps.iter().find(|map| map.binding == 0).expect("input map");
+    assert_eq!(input.min_offset, Some(0));
+    assert_eq!(input.max_offset, Some(0));
+}
+
+#[test]
+fn literal_axis_coordinates_are_absolute_positions_and_refuse_the_result() {
+    for literal_axis in [Some(0), Some(1)] {
+        let fixture = rank_n_fixture(&[9, 13], None, literal_axis, &[(0, 0, 0)]);
+        assert!(
+            analyze_rank_n(&fixture).is_none(),
+            "a literal coordinate on axis {literal_axis:?} is not a lane-relative offset"
+        );
+    }
+}
+
+#[test]
+fn a_generic_extent_cannot_form_a_constant_envelope() {
+    let fixture = rank_n_fixture(&[9, 13], Some(1), None, &[(-1, 0, 0)]);
+    assert!(analyze_rank_n(&fixture).is_none(), "generic extents refuse");
 }

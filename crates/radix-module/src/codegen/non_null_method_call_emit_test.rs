@@ -70,35 +70,61 @@ fn rust_emits_method_calls_on_the_asserted_payload() {
 #[test]
 fn ts_emits_method_calls_on_the_asserted_payload() {
     let code = emit(Target::HirTypeScript);
-    assert!(code.contains("l_xs!.push(3);"), "{code}");
+    // The assertion aborts with the runner's `unwrap of nihil` line (a throw
+    // flagged as an abort) and then the method runs on the narrowed payload.
+    let unwrap = |name: &str, ty: &str| {
+        format!(
+            r#"(({name}) ?? (() => {{ throw Object.assign(new Error("unwrap of nihil"), {{ __faberAbort: true }}); }})()) as {ty})"#
+        )
+    };
+    let xs = unwrap("l_xs", "Array<number>");
+    let t = unwrap("l_t", "string");
+    assert!(code.contains(&format!("({xs}.push(3);")), "{code}");
     // A list length stays `.length`; a text length counts Unicode characters
     // on every target, so the asserted text payload is walked by code point.
-    assert!(code.contains("l_xs!.length"), "{code}");
-    assert!(code.contains("Array.from(l_t!).length"), "{code}");
-    assert!(!code.contains("l_t!.length"), "{code}");
+    assert!(code.contains(&format!("({xs}.length")), "{code}");
+    assert!(code.contains(&format!("Array.from(({t}).length")), "{code}");
+    assert!(!code.contains("l_xs!"), "{code}");
+    assert!(!code.contains("l_t!"), "{code}");
     assert!(!code.contains(".length()"), "{code}");
 }
 
 #[test]
 fn go_emits_method_calls_through_the_pointer_storage() {
     let code = emit(Target::HirGo);
+    // A mutating receiver writes through the pointer storage.
     assert!(code.contains("(*l_xs) = append((*l_xs), 3)"), "{code}");
-    assert!(code.contains("len((*l_xs))"), "{code}");
-    assert!(code.contains("len([]rune((*l_t)))"), "{code}");
-    // Indexing an optional list dereferences the pointer too.
-    assert!(code.contains("(*l_xs)[0]"), "{code}");
+    // A read asserts the pointer first, aborting with the runner's
+    // `unwrap of nihil` line, then dereferences the checked pointer.
+    let unwrap = |name: &str, ty: &str| {
+        format!(
+            r#"(*func() *{ty} {{ p := {name}; if p == nil {{ panic(rt.TrapAbort("unwrap of nihil")) }}; return p }}())"#
+        )
+    };
+    let xs = unwrap("l_xs", "[]int");
+    let t = unwrap("l_t", "string");
+    assert!(code.contains(&format!("len({xs})")), "{code}");
+    assert!(code.contains(&format!("len([]rune({t}))")), "{code}");
+    // Indexing an optional list dereferences the checked pointer too.
+    assert!(code.contains(&format!("{xs}[0]")), "{code}");
     assert!(!code.contains(".Length()"), "{code}");
 }
 
 #[test]
-fn swift_emits_the_assertion_as_a_force_unwrap() {
-    // Operator ruling 2026-10-02: an explicit source assertion is Swift's `!`,
-    // including a mutating receiver (`xs!.append(3)` mutates in place).
+fn swift_emits_the_assertion_through_the_unwrap_property() {
+    // The asserted payload aborts with the runner's `unwrap of nihil` line
+    // (the trap contract) through the `faberUnwrapped` property, whose
+    // `_modify` accessor keeps a mutating receiver mutating in place
+    // (`xs!.append(3)`); a helper function would return an immutable copy
+    // and not compile. The index form keeps Swift's `!` place.
     let code = emit(Target::HirSwift);
-    assert!(code.contains("xs!.append(3)"), "{code}");
-    assert!(code.contains("xs!.count"), "{code}");
-    assert!(code.contains("xs![0]"), "{code}");
-    assert!(code.contains("t!.unicodeScalars.count"), "{code}");
+    assert!(code.contains("l_xs.faberUnwrapped.append(3)"), "{code}");
+    assert!(code.contains("l_xs.faberUnwrapped.count"), "{code}");
+    assert!(code.contains("l_xs![0]"), "{code}");
+    assert!(code.contains("l_t.faberUnwrapped.unicodeScalars.count"), "{code}");
+    assert!(code.contains("var faberUnwrapped: Wrapped"), "{code}");
+    assert!(code.contains("_modify"), "{code}");
+    assert!(code.contains("faberAbort(\"unwrap of nihil\")"), "{code}");
 }
 
 #[test]

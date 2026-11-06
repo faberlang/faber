@@ -9,6 +9,10 @@ related = ["fixum", "genus"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM020:assignment_to_const_member"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # class constant store — a store into a const member is a check error

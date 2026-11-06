@@ -78,6 +78,10 @@ impl ModuleState<'_> {
         if let Some(found) = self.shims.get(&function) {
             return Ok(*found);
         }
+        // A function value is called through paths that read its result as a signed `i64`.
+        if self.patterns.returns(function) {
+            return Err(Decline::new("function value of a u64 pattern"));
+        }
         let target = self
             .input
             .program
@@ -291,8 +295,9 @@ impl FunctionLower<'_, '_> {
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
         values.push(environment);
-        let returns = self.call_arguments(&flags, args, &wanted, &mut values)?;
+        let returns = self.call_arguments(&flags, args, &wanted, None, &mut values)?;
         let signature_ref = self.builder.import_signature(abi_signature);
+        self.publish_tensors();
         let call = self
             .builder
             .ins()

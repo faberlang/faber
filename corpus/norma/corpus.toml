@@ -1,0 +1,4 @@
+version = 1
+cases_dir = "."
+embedded_only = true
+

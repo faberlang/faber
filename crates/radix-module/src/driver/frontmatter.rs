@@ -373,7 +373,9 @@ impl std::fmt::Display for FrontmatterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ByteOrderMark => f.write_str("a byte order mark is not allowed at the start of a source file"),
-            Self::UnterminatedLegacyHeader => f.write_str("the bare +++ header on line 1 is never closed"),
+            Self::UnterminatedLegacyHeader => {
+                f.write_str("unterminated frontmatter: the bare +++ header on line 1 is never closed")
+            }
             Self::SourceTooLarge => f.write_str("a section offset exceeds the 4 GiB source limit"),
             Self::MalformedMarker { line, marker } => write!(f, "line {line}: malformed section marker `{marker}`"),
             Self::UnknownFormat { line, format } => write!(f, "line {line}: unknown section format `{format}`"),

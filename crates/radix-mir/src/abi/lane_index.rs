@@ -50,7 +50,7 @@ mod counter;
 /// `Dim` holds an index-arena ID from the proof's validation context, not a runtime extent value.
 /// Equality is structural except for the explicit folding and row-major simplification below.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Sym {
+pub(crate) enum Sym {
     /// The recognized lane parameter, before any local definition overrides it.
     Lane,
     /// Signed integer used for literals and folded arithmetic/product factors.
@@ -557,7 +557,7 @@ impl<'a> LaneIndexProof<'a> {
     /// Each result pairs a coordinate with its recombination extent operand; axis zero uses
     /// `None` because no leading stride multiplies it. Returns `None` for rank below two or any
     /// expression that does not match the exact row-major add/multiply shape and extent order.
-    fn coordinates(
+    pub(crate) fn coordinates(
         &self,
         index: &MirOperand,
         dims: &[Sym],

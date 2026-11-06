@@ -1909,6 +1909,10 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 message = "عدم تطابق في expression type"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "يجب أن يكون تعبير رمز خروج main من نوع عدد صحيح"
+help = "استخدم تعبيرا من نوع عدد صحيح لرمز خروج main"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "لا يمكن تخزين قيمة أجنبية من نوع غير معروف ({found}) في خلية من النوع {expected}"
 help = "افرض نقل الثقة بتحويل: `value ↦ {expected}`"
@@ -4692,3 +4696,36 @@ help = "نفِّذ نطاقات الموارد على المشغِّل أو عل
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "لم يثبت تساوي أشكال مصادر الموترات في التكرار المتزامن"
 help = "استخدم مصادر موترات ذات رتبة معلومة واحدة وامتداد متساوٍ مثبت على كل محور؛ تساوي عدد العناصر لا يكفي."
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "يجب أن تتبع الفاصلة في رأس itera عبارة {ex} أو {ab} جديدة"
+help = "استخدم {et} بين المصادر المتزامنة، أو كرر {ex} أو {ab} بعد الفاصلة"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "تكرار de يقبل مصدرًا واحدًا ولا يقبل عبارة بفاصلة"
+help = "استخدم مصدر de واحدًا؛ لا تجمع de مع عبارات متداخلة"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "مجموعات روابط التكرار لا تطابق عدد العبارات"
+help = "اكتب مجموعة روابط مفصولة بفواصل لكل عبارة حلقة"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "العبارات المتداخلة في الحلقة غير مدعومة بعد"
+help = "استخدم عبارة حلقة واحدة في الوقت الحالي"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "لا يمكن إثبات تساوي أطوال مصادر السير المتزامن"
+help = "استخدم مصادر ذات أطوال متساوية معروفة ساكنًا"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "لا تدعم الخرائط والمجموعات كمصادر للسير المتزامن"
+help = "استخدم مصادر القوائم الموصولة بـ {et}"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "لا يمكن لعبارة {ex} المتزامنة مزج نطاق مع مصادر قابلة للتكرار"
+help = "استخدم عبارة نطاق {ab} أو مصادر قابلة للتكرار فقط مع {ex}"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "لا يمكن لعبارة النطاق {ab} وصل المصادر باستخدام {et}"
+help = "اكتب كل نطاق في عبارة مستقلة بعد فاصلة"

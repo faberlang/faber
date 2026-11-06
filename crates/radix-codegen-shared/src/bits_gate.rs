@@ -22,8 +22,9 @@ const ISSUE: &str = "bits_type_unsupported_on_target";
 /// Target identities exempt from the authored-bits rejection.
 ///
 /// This is independent of feature availability and does not inspect lowering.
-/// C uses unsigned fixed-width carriers; the Faber path preserves source form,
-/// and the interpreter route does not use HIR source emission.
+/// C and Metal validate their supported carriers and conversions in their
+/// respective backends; the Faber path preserves source form, and the
+/// interpreter route does not use HIR source emission.
 fn target_admits_bits(target: Target) -> bool {
     matches!(
         target,
@@ -39,6 +40,7 @@ fn target_admits_bits(target: Target) -> bool {
             | Target::MirWasm
             | Target::MirLlvm
             | Target::MirClif
+            | Target::MirMetal
     )
 }
 

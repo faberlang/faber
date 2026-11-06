@@ -10,6 +10,10 @@ related = ["requirit", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE001:requirit_iace"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # requirit — a require guard must name its payload

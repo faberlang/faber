@@ -40,21 +40,127 @@ use radix_types::{
 };
 
 use crate::abi::{self, AbiTy, RuntimeSymbol};
+pub(crate) use wide::PatternFacts;
 
 mod closure;
+mod collections;
 mod convert;
 mod decimal_methods;
 mod entry_shims;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
 mod lift;
+mod place;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
-pub(crate) use convert::{byte_element, member_tests, numeric_conversion, sequence_conversion};
+pub(crate) use convert::{
+    byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
+    numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
+};
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
 pub use jit::{JitProgram, lower_program, lower_program_jit};
+
+/// The exact-value plan for a function's `b64 ↦ u64` conversions, with the temporaries that stay
+/// `I128` (`wide_temps`) and, when every conversion's flow stays exact, the slots of the plan.
+///
+/// A raw 64-bit pattern read as `u64` can exceed `i64::MAX`, so the conversion is admitted only
+/// where `wide::bit_pattern_flow` shows the value reaches nothing that would narrow it. The plan
+/// is void if one of its slots is a parameter, a closure cell or an environment slot, none of
+/// which can be declared `I128`. A function with no such conversion has an empty plan.
+fn bit_pattern_plan(
+    table: &TypeTable,
+    function: &MirFunction,
+    cells: &FxHashSet<Slot>,
+    environments: &FxHashSet<Slot>,
+    environment_local: Option<MirLocalId>,
+    facts: &PatternFacts,
+    may_return: bool,
+) -> (FxHashSet<MirTempId>, Option<FxHashSet<Slot>>) {
+    let destinations = wide::bit_pattern_destinations(table, function, facts);
+    let wide_temps = wide::wide_temps(table, function, &destinations.clone().unwrap_or_default());
+    let plan = destinations
+        .and_then(|destinations| {
+            wide::bit_pattern_flow(
+                table,
+                function,
+                &destinations,
+                &wide_temps,
+                facts,
+                may_return,
+            )
+        })
+        .filter(|plan| {
+            plan.iter().all(|slot| {
+                !cells.contains(slot)
+                    && !environments.contains(slot)
+                    && match slot {
+                        Slot::Local(id) => {
+                            !function.params.iter().any(|param| param.local == *id)
+                                && environment_local != Some(*id)
+                        }
+                        Slot::Temp(_) => true,
+                    }
+            })
+        });
+    (wide_temps, plan)
+}
+
+/// Whether every `b64 ↦ u64` conversion in `function` keeps an exact flow, as lowering will plan
+/// it; the capability pass uses this to name the conversion a gap only where lowering declines it.
+pub(crate) fn bit_pattern_admitted(
+    table: &TypeTable,
+    function: &MirFunction,
+    facts: &PatternFacts,
+) -> bool {
+    if wide::bit_pattern_destinations(table, function, facts).is_some_and(|found| found.is_empty())
+    {
+        return true;
+    }
+    let (cells, environments) = closure::construction_slots(function);
+    bit_pattern_plan(
+        table,
+        function,
+        &cells,
+        &environments,
+        None,
+        facts,
+        facts.returns(function.id),
+    )
+    .1
+    .is_some()
+}
+
+impl PatternFacts {
+    /// Collect the functions of `program` that pass an exact `u64` as its pattern.
+    ///
+    /// A parameter qualifies when it is read only by range-checked conversions to an integer; a
+    /// function returns a pattern when its result is an exact flow of a `b64 ↦ u64` conversion
+    /// or a byte-list read. Both are properties of the callee body alone, so the facts need no
+    /// fixed point; a caller that cannot keep the value exact declines instead.
+    pub(crate) fn of_program(table: &TypeTable, program: &MirProgram) -> Self {
+        let mut facts = Self::default();
+        for function in &program.functions {
+            let (cells, environments) = closure::construction_slots(function);
+            for index in 0..function.params.len() {
+                if wide::u64_pattern_param(table, function, index, &cells) {
+                    facts.params.insert((function.id, index));
+                }
+            }
+            if function.is_generator || !wide::is_u64_sized(table, function.return_ty) {
+                continue;
+            }
+            let none = Self::default();
+            let (_, plan) =
+                bit_pattern_plan(table, function, &cells, &environments, None, &none, true);
+            if plan.is_some_and(|plan| wide::returns_tracked(function, &plan)) {
+                facts.returns.insert(function.id);
+            }
+        }
+        facts
+    }
+}
 
 /// First lowering/dependency refusal; partial output must be discarded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +197,9 @@ pub struct StructMeta {
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
     /// Display names by definition ID; absent names use `def` plus the numeric ID.
     pub names: FxHashMap<radix_hir::DefId, String>,
+    /// JSON field keys by definition ID, including name overrides; a struct with no entry (or a
+    /// field with none) keys its fields by their declared names.
+    pub json_keys: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, String>>,
     /// Variant IDs by enum, for shared-field position checks.
     pub enum_variants: FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
     /// Optional types by function/zero-based parameter index. Absence retains the declared type;
@@ -478,6 +587,8 @@ struct ModuleState<'a> {
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
     sermo_handles: FxHashSet<TypeId>,
+    /// Which functions pass an exact `u64` across a call as its pattern.
+    patterns: PatternFacts,
 }
 
 impl ModuleState<'_> {
@@ -722,6 +833,7 @@ pub(super) fn lower_module(
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
         sermo_handles: sermo_handle_types(input.program),
+        patterns: PatternFacts::of_program(input.types, input.program),
     };
 
     let entry = match input.entry {
@@ -755,8 +867,12 @@ pub(super) fn lower_module(
         }
     }
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
-    // Implicit-sret uses a Cranelift-only hidden pointer; a multi-return runtime ABI would
-    // misinterpret it. Keep every non-local signature within the ordinary C convention.
+    check_runtime_boundary(state.module)?;
+    Ok(incipit)
+}
+
+fn check_runtime_boundary(module: &dyn Module) -> Result<(), Decline> {
+    // Imported and exported functions cross a runtime ABI that does not support multiple returns.
     for (id, declaration) in module.declarations().get_functions() {
         if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
             return Err(Decline::new(format!(
@@ -765,7 +881,7 @@ pub(super) fn lower_module(
             )));
         }
     }
-    Ok(incipit)
+    Ok(())
 }
 
 /// Mask or sign-extension recipe for modular representatives.
@@ -775,6 +891,9 @@ enum Reduction {
     Mask(i64),
     /// Sign-extend the declared signed bit width.
     Sign(u32),
+    /// The full 64-bit unsigned pattern: no bits to drop, but division, remainder and right
+    /// shifts read it unsigned.
+    Pattern64,
 }
 
 /// Integer policy applied at a typed store, separately from expression arithmetic.
@@ -812,6 +931,8 @@ struct FunctionLower<'f, 'a> {
     ret_narrow: bool,
     /// Alternate-exit carrier; `None` means an infallible function.
     error_rep: Option<Rep>,
+    /// Whether the alternate exit is `ignotum`, the open-data channel that carries failure text.
+    error_ignotum: bool,
     /// Computed value IDs, recorded before destination-store fitting; unit uses `None`.
     values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
     refs: FxHashMap<&'static str, FuncRef>,
@@ -826,11 +947,46 @@ struct FunctionLower<'f, 'a> {
     scratch_floor: u32,
     pointer_params: Vec<(Slot, Variable)>,
     wide_slots: handroll::FxHashSet<Slot>,
+    /// Whether this function's `b64 ↦ u64` conversions keep an exact flow (see
+    /// `wide::bit_pattern_flow`); false declines them.
+    bit_pattern_ok: bool,
+    /// The exact-value slots of that plan: the only values this function hands out as a pattern.
+    pattern_slots: handroll::FxHashSet<Slot>,
+    /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
+    pattern_params: handroll::FxHashSet<MirLocalId>,
+    /// Whether this function returns an exact `u64` as its pattern.
+    pattern_return: bool,
     narrow: handroll::FxHashSet<Value>,
     /// Unsigned constants beyond `i64`; narrowing declines rather than emitting a trap.
     huge: handroll::FxHashSet<Value>,
     /// Recovery-temp to detached-root map; conversion failure adds the missing CFG edge.
     recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
+    /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
+    /// so these are the roots the function publishes (see [`TensorRoots`]).
+    tensor_slots: Vec<Slot>,
+    /// The root frame of a function that holds tensor slots; `None` for every other function.
+    roots: Option<TensorRoots>,
+    /// Tensor values computed so far in the current block. A value is block-local and may be the
+    /// only name of a tensor between its definition and its store, so it is published as well.
+    block_tensors: Vec<Value>,
+}
+
+/// The shadow-stack frame through which generated code publishes the tensors it holds.
+///
+/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A function
+/// with tensor slots opens a frame of words on entry, stores each tensor handle there before any
+/// call that can collect (a tensor creation, a device call, or any call into generated code, which
+/// may reach one), and closes the frame on every return. The prologue is emitted last, because the
+/// frame size is known only once the body has been lowered.
+struct TensorRoots {
+    /// The frame address, defined by the prologue.
+    base: Variable,
+    /// The block that opens the frame and enters the body.
+    prologue: Block,
+    /// The body's first block.
+    body: Block,
+    /// The most words any publication needed.
+    words: usize,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -849,6 +1005,12 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         .error_ty
         .map(|error_ty| rep_of(state.input.types, error_ty))
         .transpose()?;
+    let error_ignotum = function.error_ty.is_some_and(|error_ty| {
+        matches!(
+            resolve(state.input.types, error_ty.semantic_id()),
+            Type::Primitive(Primitive::Ignotum)
+        )
+    });
     let mut context = state.module.make_context();
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
@@ -863,6 +1025,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             ret_rep,
             ret_narrow,
             error_rep,
+            error_ignotum,
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
@@ -872,10 +1035,17 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             scratch_floor: 0,
             pointer_params: Vec::new(),
             wide_slots: handroll::FxHashSet::default(),
+            bit_pattern_ok: false,
+            pattern_slots: handroll::FxHashSet::default(),
+            pattern_params: handroll::FxHashSet::default(),
+            pattern_return: false,
             narrow: handroll::FxHashSet::default(),
             huge: handroll::FxHashSet::default(),
             arena: None,
             recovery_regions: handroll::FxHashMap::default(),
+            tensor_slots: Vec::new(),
+            roots: None,
+            block_tensors: Vec::new(),
         };
         lower.run(function)?;
         lower.builder.seal_all_blocks();
@@ -912,13 +1082,17 @@ impl FunctionLower<'_, '_> {
         let environment = self.state.closure_environment(function.id);
         self.declare_function_slots(function, environment.as_ref())?;
         self.bind_function_params(function, entry, environment.as_ref())?;
+        self.begin_tensor_roots(function, entry);
 
         let reachable = self.reachable_blocks(function);
         for (position, block) in function.blocks.iter().enumerate() {
             let created = self.blocks[&block.id];
-            if position != 0 {
+            // With a root frame the entry block only declares and binds, then jumps to the
+            // prologue; the first MIR block's statements start in the body block.
+            if position != 0 || self.roots.is_some() {
                 self.builder.switch_to_block(created);
             }
+            self.block_tensors.clear();
             if !reachable.contains(&block.id) {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
@@ -928,6 +1102,90 @@ impl FunctionLower<'_, '_> {
             }
             self.terminator(&block.terminator)?;
         }
+        self.finish_tensor_roots()
+    }
+
+    /// Give a function that declares tensor slots a root frame (see [`TensorRoots`]).
+    ///
+    /// The entry block jumps to a prologue that is filled in last; the first MIR block moves to a
+    /// fresh body block so the prologue runs once, before any statement.
+    fn begin_tensor_roots(&mut self, function: &MirFunction, entry: Block) {
+        if self.tensor_slots.is_empty() {
+            return;
+        }
+        let base = self.builder.declare_var(types::I64);
+        let prologue = self.builder.create_block();
+        let body = self.builder.create_block();
+        self.builder.ins().jump(prologue, &[]);
+        if let Some(first) = function.blocks.first() {
+            debug_assert_eq!(self.blocks.get(&first.id), Some(&entry));
+            self.blocks.insert(first.id, body);
+        }
+        self.roots = Some(TensorRoots {
+            base,
+            prologue,
+            body,
+            words: 0,
+        });
+    }
+
+    /// Emit the prologue: open the frame at its final size and enter the body.
+    fn finish_tensor_roots(&mut self) -> Lowered<()> {
+        let Some(roots) = self.roots.as_ref() else {
+            return Ok(());
+        };
+        let (base, prologue, body, words) = (roots.base, roots.prologue, roots.body, roots.words);
+        self.builder.switch_to_block(prologue);
+        let count = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(words).unwrap_or(i64::MAX));
+        let frame = self
+            .call_unrooted(&abi::device::FRAME_ENTER, &[count])?
+            .ok_or_else(|| Decline::new("frame address"))?;
+        self.builder.def_var(base, frame);
+        self.builder.ins().jump(body, &[]);
+        Ok(())
+    }
+
+    /// Store the handle of every tensor this function holds into its root frame.
+    ///
+    /// Slots keep one word each for the whole function; the tensor values of the current block
+    /// follow them. Emitted before each call that can collect, so a handle the collector must keep
+    /// is in the frame whenever it runs.
+    fn publish_tensors(&mut self) {
+        let Some(roots) = self.roots.as_ref() else {
+            return;
+        };
+        let base = self.builder.use_var(roots.base);
+        let mut word = 0i32;
+        for slot in self.tensor_slots.clone() {
+            if let Some(&(variable, Rep::Tensor)) = self.slots.get(&slot) {
+                let handle = self.builder.use_var(variable);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), handle, base, word * 8);
+            }
+            word += 1;
+        }
+        for handle in self.block_tensors.clone() {
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), handle, base, word * 8);
+            word += 1;
+        }
+        if let Some(roots) = self.roots.as_mut() {
+            roots.words = roots.words.max(usize::try_from(word).unwrap_or(usize::MAX));
+        }
+    }
+
+    /// Close this function's root frame; emitted before every return.
+    fn leave_tensor_roots(&mut self) -> Lowered<()> {
+        let Some(roots) = self.roots.as_ref() else {
+            return Ok(());
+        };
+        let base = self.builder.use_var(roots.base);
+        self.call_unrooted(&abi::device::FRAME_LEAVE, &[base])?;
         Ok(())
     }
 
@@ -940,6 +1198,30 @@ impl FunctionLower<'_, '_> {
         let table = self.state.input.types;
         let (cells, environments) = closure::construction_slots(function);
         self.cells = cells;
+        // The exact-value plan for `b64 ↦ u64` conversions: its slots stay `I128`, so a pattern
+        // above `i64::MAX` is never narrowed. A slot that cannot be declared wide voids the plan,
+        // and the conversion declines.
+        let environment_local = environment
+            .as_ref()
+            .map(|environment| environment.environment_local);
+        self.pattern_return = self.state.patterns.returns(function.id);
+        let (wide_temps, bit_plan) = bit_pattern_plan(
+            table,
+            function,
+            &self.cells,
+            &environments,
+            environment_local,
+            &self.state.patterns,
+            self.pattern_return,
+        );
+        self.bit_pattern_ok = bit_plan.is_some();
+        let bit_plan = bit_plan.unwrap_or_default();
+        self.pattern_slots = bit_plan.clone();
+        for (index, param) in function.params.iter().enumerate() {
+            if self.state.patterns.param(function.id, index) {
+                self.pattern_params.insert(param.local);
+            }
+        }
         for local in &function.locals {
             let env_slot = environments.contains(&Slot::Local(local.id))
                 || environment
@@ -953,6 +1235,13 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
+            if bit_plan.contains(&slot) {
+                let variable = self.builder.declare_var(types::I128);
+                self.slots.insert(slot, (variable, Rep::Int));
+                self.slot_tys.insert(slot, declared);
+                self.wide_slots.insert(slot);
+                continue;
+            }
             let rep = if self.cells.contains(&slot) {
                 Rep::List
             } else if env_slot {
@@ -963,7 +1252,6 @@ impl FunctionLower<'_, '_> {
             self.declare(slot, rep);
             self.slot_tys.insert(slot, declared);
         }
-        let wide_temps = wide::wide_temps(table, function);
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
             if wide_temps.contains(&temp.id)
@@ -1227,6 +1515,9 @@ impl FunctionLower<'_, '_> {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
             self.slots.insert(slot, (variable, rep));
+            if rep == Rep::Tensor {
+                self.tensor_slots.push(slot);
+            }
         } else {
             let variable = self.builder.declare_var(types::I8);
             self.slots.insert(slot, (variable, Rep::Unit));
@@ -1387,7 +1678,17 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Prepend arena; void gives `None`. Panics before arena binding.
+    ///
+    /// The calls that can collect tensors publish this function's tensors first.
     fn call_runtime(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Option<Value>> {
+        if abi::device::collects_tensors(symbol) {
+            self.publish_tensors();
+        }
+        self.call_unrooted(symbol, args)
+    }
+
+    /// A runtime call that never collects, so it needs no publication.
+    fn call_unrooted(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Option<Value>> {
         let reference = self.runtime_ref(symbol)?;
         let mut values = Vec::with_capacity(args.len() + 1);
         values.push(self.arena.expect("arena entry parameter"));
@@ -1532,15 +1833,13 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Map(_, value) => Ok(MirType::semantic(*value)),
-                    Type::Tuple(elements) => match index {
-                        MirOperand::Constant(MirConstant::Int(position)) => {
-                            usize::try_from(*position)
-                                .ok()
-                                .and_then(|position| elements.get(position))
-                                .map(|element| MirType::semantic(*element))
-                                .ok_or_else(|| Decline::new("tuple index"))
-                        }
-                        _ => Err(Decline::new("tuple index")),
+                    Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
+                        index,
+                        ty,
+                        self.state.input.types,
+                    ) {
+                        Ok(Some((_, element))) => Ok(element),
+                        Ok(None) | Err(_) => Err(Decline::new("tuple index")),
                     },
                     _ => self.element_type(ty),
                 }
@@ -1624,7 +1923,20 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Encode float/bool payloads as 64 bits.
+    ///
+    /// A tensor handle encoded as an aggregate payload is pinned: the aggregate lives in the
+    /// arena, which nothing frees during a run, and the collector does not scan it. A transient
+    /// argument list uses [`Self::element_bits_unpinned`].
     fn element_bits(&mut self, value: Value, rep: Rep) -> Value {
+        if rep == Rep::Tensor {
+            self.call_unrooted(&abi::device::TENSOR_PIN, &[value])
+                .expect("tensor pin symbol");
+        }
+        self.element_bits_unpinned(value, rep)
+    }
+
+    /// Encode a payload that is not stored in a long-lived aggregate.
+    fn element_bits_unpinned(&mut self, value: Value, rep: Rep) -> Value {
         match rep {
             Rep::Float => self
                 .builder
@@ -1938,2017 +2250,6 @@ impl FunctionLower<'_, '_> {
         Ok((current, current_rep))
     }
 
-    /// Mutate the final cell after reading its container prefix.
-    fn write_projected(&mut self, place: &MirPlace, value: Value, rep: Rep) -> Lowered<()> {
-        let Some((last, prefix)) = place.projections.split_last() else {
-            return Err(Decline::new("place projection write without projections"));
-        };
-        let container = MirPlace {
-            base: place.base.clone(),
-            projections: prefix.to_vec(),
-        };
-        let container_ty = self.place_type(&container)?;
-        let cell_ty = self.place_type(place)?;
-        let (handle, handle_rep) = if prefix.is_empty() {
-            let (variable, rep) = self.place_slot(&container)?;
-            (self.builder.use_var(variable), rep)
-        } else {
-            self.read_projected(&container)?
-        };
-        let value = if rep == Rep::Float {
-            self.round_float_cell(value, cell_ty)
-        } else {
-            value
-        };
-        let tag = self.cell_tag_value(rep, cell_ty)?;
-        let bits = self.element_bits(value, rep);
-        match last {
-            MirProjection::VectorLane(lane) => {
-                if handle_rep != Rep::List {
-                    return Err(Decline::new("lane of a non-vector"));
-                }
-                let lane = self.builder.ins().iconst(types::I64, i64::from(*lane));
-                self.call_runtime(&abi::LIST_SET, &[handle, lane, tag, bits])?;
-            }
-            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
-                if handle_rep == Rep::Map =>
-            {
-                let (key_ty, _) = self.map_types(container_ty)?;
-                let (key, key_rep) = self.element_operand(last_index, key_ty)?;
-                let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-                let key = self.element_bits(key, key_rep);
-                self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, tag, bits])?;
-            }
-            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
-                if handle_rep != Rep::List {
-                    return Err(Decline::new("index of a non-list"));
-                }
-                let (index, index_rep) = self.scalar(last_index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("list index representation"));
-                }
-                self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
-            }
-            MirProjection::Field(name) => {
-                if handle_rep != Rep::Record {
-                    return Err(Decline::new("field of a non-genus"));
-                }
-                let (position, _) = self.field_slot(container_ty, *name)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
-                let field = self.state.input.interner.resolve(*name).to_owned();
-                let field = self.text_literal(field.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, field, tag, bits])?;
-            }
-            MirProjection::SharedCell => {
-                if handle_rep != Rep::List {
-                    return Err(Decline::new("cell projection of a non-cell"));
-                }
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                self.call_runtime(&abi::LIST_SET, &[handle, zero, tag, bits])?;
-            }
-            MirProjection::VariantField { variant, field } => {
-                if handle_rep != Rep::Record {
-                    return Err(Decline::new("variant field of a non-enum"));
-                }
-                let (position, _) = self.variant_slot(*variant, *field)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
-                let name = self.state.input.interner.resolve(*field).to_owned();
-                let name = self.text_literal(name.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
-            }
-            _ => return Err(Decline::new(format!("place projection {last:?} write"))),
-        }
-        Ok(())
-    }
-
-    /// Preserve item order; spread requires lists, destination a whole slot.
-    fn construct_array(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {
-        let element = self.element_type(aggregate.ty)?;
-        let element_rep = rep_of(self.state.input.types, element)?;
-        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
-            return Err(Decline::new("list fields"));
-        };
-        let list = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .ok_or_else(|| Decline::new("list new result"))?;
-        for item in items {
-            match item {
-                MirAggregateItem::Operand(operand) => {
-                    let (value, rep) = self.element_operand(operand, element)?;
-                    let tag = self.cell_tag_value(element_rep, element)?;
-                    let bits = self.element_bits(value, rep);
-                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
-                }
-                MirAggregateItem::Spread(operand) => {
-                    let (source, rep) = self.scalar(operand)?;
-                    if rep != Rep::List {
-                        return Err(Decline::new("spread of a non-list"));
-                    }
-                    self.call_runtime(&abi::LIST_EXTEND, &[list, source])?;
-                }
-            }
-        }
-        let (variable, slot_rep) = self.place_slot(destination)?;
-        if slot_rep != Rep::List {
-            return Err(Decline::new("list destination representation"));
-        }
-        self.builder.def_var(variable, list);
-        Ok(())
-    }
-
-    /// Require exact heterogeneous arity; tuple spreads decline.
-    fn construct_tuple(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {
-        let Type::Tuple(elements) = resolve(self.state.input.types, aggregate.ty.semantic_id())
-        else {
-            return Err(Decline::new("tuple type"));
-        };
-        let elements = elements.clone();
-        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
-            return Err(Decline::new("tuple fields"));
-        };
-        if items.len() != elements.len() {
-            return Err(Decline::new("tuple arity"));
-        }
-        let list = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .ok_or_else(|| Decline::new("list new result"))?;
-        for (item, element) in items.iter().zip(elements) {
-            let MirAggregateItem::Operand(operand) = item else {
-                return Err(Decline::new("tuple spread"));
-            };
-            let element_ty = MirType::semantic(element);
-            let (value, rep) = self.element_operand(operand, element_ty)?;
-            let tag = self.cell_tag_value(rep, element_ty)?;
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
-        }
-        let (variable, slot_rep) = self.place_slot(destination)?;
-        if slot_rep != Rep::Tuple {
-            return Err(Decline::new("tuple destination representation"));
-        }
-        self.builder.def_var(variable, list);
-        Ok(())
-    }
-
-    /// Integer `[start, end, inclusive]`; reversed bounds trap.
-    fn construct_interval(
-        &mut self,
-        destination: &MirPlace,
-        aggregate: &MirAggregate,
-    ) -> Lowered<()> {
-        let MirAggregateKind::Interval { inclusive } = aggregate.kind else {
-            return Err(Decline::new("interval kind"));
-        };
-        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
-            return Err(Decline::new("interval fields"));
-        };
-        let [
-            MirAggregateItem::Operand(start),
-            MirAggregateItem::Operand(end),
-        ] = items.as_slice()
-        else {
-            return Err(Decline::new("stepped interval"));
-        };
-        let (start, start_rep) = self.scalar(start)?;
-        let (end, end_rep) = self.scalar(end)?;
-        if start_rep != Rep::Int || end_rep != Rep::Int {
-            return Err(Decline::new("interval bound representation"));
-        }
-        let reversed = self
-            .builder
-            .ins()
-            .icmp(IntCC::SignedGreaterThan, start, end);
-        self.trap_if(reversed, "interval bounds must be monotonic (start ≤ end)")?;
-        let list = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .ok_or_else(|| Decline::new("list new result"))?;
-        let flag = self.builder.ins().iconst(types::I64, i64::from(inclusive));
-        for (rep, bits) in [(Rep::Int, start), (Rep::Int, end), (Rep::Bool, flag)] {
-            let tag = self
-                .builder
-                .ins()
-                .iconst(types::I32, Self::element_tag(rep)?);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
-        }
-        let (variable, slot_rep) = self.place_slot(destination)?;
-        if slot_rep != Rep::Tuple {
-            return Err(Decline::new("interval destination representation"));
-        }
-        self.builder.def_var(variable, list);
-        Ok(())
-    }
-
-    /// Build maps/sets/open objects; set values are dummy zeros.
-    fn construct_map(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {
-        let is_set = aggregate.kind == MirAggregateKind::Set;
-        let dynamic = matches!(
-            resolve(self.state.input.types, aggregate.ty.semantic_id()),
-            Type::Primitive(Primitive::Json | Primitive::Valor)
-        );
-        let flag = self.builder.ins().iconst(types::I32, i64::from(is_set));
-        let map = self
-            .call_runtime(&abi::MAP_NEW, &[flag])?
-            .ok_or_else(|| Decline::new("map new result"))?;
-        if is_set {
-            let element = match resolve(self.state.input.types, aggregate.ty.semantic_id()) {
-                Type::Set(element) => MirType::semantic(*element),
-                _ => return Err(Decline::new("set type")),
-            };
-            let MirAggregateFields::Ordered(items) = &aggregate.fields else {
-                return Err(Decline::new("set fields"));
-            };
-            for item in items {
-                let MirAggregateItem::Operand(operand) = item else {
-                    return Err(Decline::new("set spread"));
-                };
-                let (value, rep) = self.element_operand(operand, element)?;
-                let tag = self.cell_tag_value(rep, element)?;
-                let bits = self.element_bits(value, rep);
-                let zero_tag = self.builder.ins().iconst(types::I32, 0);
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                self.call_runtime(&abi::MAP_SET, &[map, tag, bits, zero_tag, zero])?;
-            }
-        } else {
-            let (key_ty, value_ty) = if dynamic {
-                (
-                    MirType::semantic(self.state.input.types.primitive(Primitive::Textus)),
-                    aggregate.ty,
-                )
-            } else {
-                self.map_types(aggregate.ty)?
-            };
-            let MirAggregateFields::Keyed(entries) = &aggregate.fields else {
-                return Err(Decline::new("map fields"));
-            };
-            for entry in entries {
-                let (key, key_rep) = self.element_operand(&entry.key, key_ty)?;
-                let (value, value_rep) = self.element_operand(&entry.value, value_ty)?;
-                let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-                let key = self.element_bits(key, key_rep);
-                let value_tag = self.cell_tag_value(value_rep, value_ty)?;
-                let value = self.element_bits(value, value_rep);
-                self.call_runtime(&abi::MAP_SET, &[map, key_tag, key, value_tag, value])?;
-            }
-        }
-        let (variable, slot_rep) = self.place_slot(destination)?;
-        if dynamic && slot_rep == Rep::Opt && !is_set {
-            let boxed = self.wrap_some(map, Rep::Map)?;
-            self.builder.def_var(variable, boxed);
-            return Ok(());
-        }
-        if slot_rep != (if is_set { Rep::Set } else { Rep::Map }) {
-            return Err(Decline::new("map destination representation"));
-        }
-        self.builder.def_var(variable, map);
-        Ok(())
-    }
-
-    /// Use sorted-name layout; every field needs a value.
-    fn construct_anonymous(
-        &mut self,
-        destination: &MirPlace,
-        aggregate: &MirAggregate,
-    ) -> Lowered<()> {
-        let MirAggregateFields::Named(supplied) = &aggregate.fields else {
-            return Err(Decline::new("record fields"));
-        };
-        let fields = self
-            .anonymous_fields(aggregate.ty)
-            .ok_or_else(|| Decline::new("record type"))?;
-        let name = self.text_literal(b"")?;
-        let variant_flag = self.builder.ins().iconst(types::I32, 0);
-        let record = self
-            .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
-            .ok_or_else(|| Decline::new("record new result"))?;
-        for (position, (field, field_ty)) in fields.iter().enumerate() {
-            let Some(item) = supplied
-                .iter()
-                .find(|item| self.state.input.interner.resolve(item.name) == field.as_str())
-            else {
-                return Err(Decline::new("record field without a value"));
-            };
-            let field_ty = MirType::semantic(*field_ty);
-            let (value, rep) = self.element_operand(&item.value, field_ty)?;
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-            );
-            let text = self.text_literal(field.as_bytes())?;
-            let tag = self.cell_tag_value(rep, field_ty)?;
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
-        }
-        let (variable, slot_rep) = self.place_slot(destination)?;
-        if slot_rep != Rep::Record {
-            return Err(Decline::new("record destination representation"));
-        }
-        self.builder.def_var(variable, record);
-        Ok(())
-    }
-
-    /// Use metadata field order; omitted optionals become none.
-    fn construct_struct(
-        &mut self,
-        destination: &MirPlace,
-        aggregate: &MirAggregate,
-    ) -> Lowered<()> {
-        if aggregate.kind == MirAggregateKind::Record {
-            return self.construct_anonymous(destination, aggregate);
-        }
-        let (def, variant) = match aggregate.kind {
-            MirAggregateKind::Struct(def) => (def, false),
-            MirAggregateKind::EnumVariant(def) => (def, true),
-            _ => return Err(Decline::new("struct kind")),
-        };
-        let supplied: &[MirNamedOperand] = match &aggregate.fields {
-            MirAggregateFields::Named(supplied) => supplied,
-            MirAggregateFields::Ordered(items) if items.is_empty() => &[],
-            _ => return Err(Decline::new("struct fields")),
-        };
-        let meta = self.state.input.structs;
-        let order = match meta.order.get(&def) {
-            Some(order) => order.clone(),
-            None if variant => Vec::new(),
-            None => return Err(Decline::new("unknown genus")),
-        };
-        let name = meta
-            .names
-            .get(&def)
-            .cloned()
-            .unwrap_or_else(|| format!("def{}", def.0));
-        let name = self.text_literal(name.as_bytes())?;
-        let variant_flag = self.builder.ins().iconst(types::I32, i64::from(variant));
-        let record = self
-            .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
-            .ok_or_else(|| Decline::new("record new result"))?;
-        for (position, field) in order.iter().enumerate() {
-            let field_ty = if variant {
-                self.variant_slot(def, *field)?.1
-            } else {
-                self.field_slot(aggregate.ty, *field)?.1
-            };
-            let (value, rep) = match supplied.iter().find(|item| item.name == *field) {
-                Some(item) => self.element_operand(&item.value, field_ty)?,
-                None if rep_of(self.state.input.types, field_ty)? == Rep::Opt => {
-                    (self.builder.ins().iconst(types::I64, 0), Rep::Opt)
-                }
-                None => return Err(Decline::new("genus field without a value")),
-            };
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-            );
-            let text = self.state.input.interner.resolve(*field).to_owned();
-            let text = self.text_literal(text.as_bytes())?;
-            let tag = self.cell_tag_value(rep, field_ty)?;
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
-        }
-        let (variable, slot_rep) = self.place_slot(destination)?;
-        if slot_rep != Rep::Record {
-            return Err(Decline::new("genus destination representation"));
-        }
-        self.builder.def_var(variable, record);
-        Ok(())
-    }
-
-    /// Dispatch lifts then carrier families. Helpers check arity/carriers; discarding destinations
-    /// retains effects, not values.
-    fn collection_op(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-    ) -> Lowered<()> {
-        let Some(receiver) = args.first() else {
-            return Err(Decline::new("collection arity"));
-        };
-        if let Some(lift) = lift::list_lift(op) {
-            return self.list_lift(destination, lift, args);
-        }
-        let (handle, rep) = self.scalar(receiver)?;
-        self.collection_scalar(destination, op, args, receiver, handle, rep)
-    }
-
-    /// Numeric methods precede nonnumeric dispatch.
-    fn collection_scalar(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (
-                MirCollectionOp::Absolute
-                | MirCollectionOp::Signum
-                | MirCollectionOp::Minimum
-                | MirCollectionOp::Maximum,
-                Rep::Dec,
-            ) => self.collection_decimal(destination, op, args, handle),
-            (
-                MirCollectionOp::Floor
-                | MirCollectionOp::Ceiling
-                | MirCollectionOp::Round
-                | MirCollectionOp::Truncate,
-                Rep::Float,
-            ) => self.collection_floor_scalar(destination, op, handle),
-            (MirCollectionOp::Absolute, Rep::Int) => {
-                self.collection_absolute_int(destination, handle)
-            }
-            (MirCollectionOp::Absolute, Rep::Float) => {
-                self.collection_absolute_float(destination, handle)
-            }
-            (MirCollectionOp::Signum, Rep::Int) => self.collection_signum_int(destination, handle),
-            (MirCollectionOp::Minimum | MirCollectionOp::Maximum, Rep::Int | Rep::Float) => {
-                self.collection_minimum_scalar(destination, op, args, handle, rep)
-            }
-            (MirCollectionOp::Compare, Rep::Int | Rep::Float | Rep::Text) => {
-                self.collection_compare_scalar(destination, args, handle, rep)
-            }
-            (MirCollectionOp::Signum, Rep::Float) => {
-                self.collection_signum_float(destination, handle)
-            }
-            (MirCollectionOp::ScalarMath(function), Rep::Float | Rep::Int) => {
-                self.collection_scalar_math(destination, handle, rep, function)
-            }
-            (MirCollectionOp::Approximate, Rep::Float | Rep::Int) => {
-                self.collection_approximate_scalar(destination, args)
-            }
-            _ => self.collection_pattern(destination, op, args, receiver, handle, rep),
-        }
-    }
-
-    /// Regex/match methods precede interval dispatch.
-    fn collection_pattern(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (
-                MirCollectionOp::RegexMatches
-                | MirCollectionOp::RegexFind
-                | MirCollectionOp::RegexFindAll
-                | MirCollectionOp::RegexSplit,
-                Rep::Regex,
-            ) => self.collection_query_regex(destination, op, args, handle),
-            (MirCollectionOp::RegexReplace | MirCollectionOp::RegexReplaceEach, Rep::Regex) => {
-                self.collection_replace_regex(destination, op, args, handle)
-            }
-            (
-                MirCollectionOp::MatchText
-                | MirCollectionOp::MatchStart
-                | MirCollectionOp::MatchEnd,
-                Rep::Match,
-            ) => self.collection_query_match(destination, op, handle),
-            (MirCollectionOp::MatchGroup | MirCollectionOp::MatchNamed, Rep::Match) => {
-                self.collection_select_match(destination, op, args, handle)
-            }
-            _ => self.collection_interval(destination, op, args, receiver, handle, rep),
-        }
-    }
-
-    /// Integer/interval methods precede list dispatch.
-    fn collection_interval(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (MirCollectionOp::IntervalClamp, Rep::Int) => {
-                self.collection_clamp_int(destination, args, handle)
-            }
-            (MirCollectionOp::IntervalClamp, Rep::Tuple) => {
-                self.collection_interval_clamp(destination, args, handle)
-            }
-            (MirCollectionOp::IntervalLength | MirCollectionOp::IntervalContains, Rep::Tuple) => {
-                self.collection_query_interval(destination, op, args, handle)
-            }
-            (MirCollectionOp::IntervalIntersect | MirCollectionOp::IntervalUnion, Rep::Tuple) => {
-                self.collection_combine_intervals(destination, op, args, handle)
-            }
-            (MirCollectionOp::IntervalMaterialize, Rep::Tuple) => {
-                self.collection_materialize_interval(destination, handle)
-            }
-            _ => self.collection_list(destination, op, args, receiver, handle, rep),
-        }
-    }
-
-    /// List methods precede map/set dispatch.
-    fn collection_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (MirCollectionOp::Length, Rep::List) => {
-                self.collection_length_list(destination, handle)
-            }
-            (MirCollectionOp::Minimum | MirCollectionOp::Maximum, Rep::List) => {
-                self.collection_minimum_list(destination, op, args, receiver, handle)
-            }
-            (MirCollectionOp::Index, Rep::List) => {
-                self.collection_index_list(destination, args, handle)
-            }
-            (MirCollectionOp::Append, Rep::List) => {
-                self.collection_append_list(args, receiver, handle)
-            }
-            (MirCollectionOp::Contains, Rep::List) => {
-                self.collection_contains_list(destination, args, receiver, handle)
-            }
-            (MirCollectionOp::Sum, Rep::List) => {
-                self.collection_sum_list(destination, receiver, handle)
-            }
-            (MirCollectionOp::SortByKeys, Rep::List) => {
-                self.collection_sort_list_by_keys(destination, args, handle)
-            }
-            (MirCollectionOp::AppendImmutable, Rep::List) => {
-                self.collection_append_list_copy(destination, args, receiver, handle)
-            }
-            (
-                MirCollectionOp::Take | MirCollectionOp::TakeLast | MirCollectionOp::DropFirst,
-                Rep::List,
-            ) => self.collection_take_list(destination, op, args, handle),
-            (MirCollectionOp::First | MirCollectionOp::Last, Rep::List) => {
-                self.collection_first_list(destination, op, handle)
-            }
-            (MirCollectionOp::RemoveFirst | MirCollectionOp::RemoveLast, Rep::List) => {
-                self.collection_remove_list_end(destination, op, handle)
-            }
-            (MirCollectionOp::ReverseInPlace, Rep::List) => {
-                self.collection_reverse_list_in_place(handle)
-            }
-            (MirCollectionOp::Compare, Rep::Tuple | Rep::List) => {
-                self.collection_compare_list(destination, args, handle, rep)
-            }
-            (MirCollectionOp::ArgMax | MirCollectionOp::ArgMin, Rep::List) => {
-                self.collection_arg_extremum_list(destination, op, handle)
-            }
-            (MirCollectionOp::Reverse, Rep::List) => {
-                self.collection_reverse_list(destination, handle)
-            }
-            (MirCollectionOp::Sort, Rep::List) => self.collection_sort_list(destination, handle),
-            _ => self.collection_map(destination, op, args, receiver, handle, rep),
-        }
-    }
-
-    /// Map/set methods precede text dispatch.
-    fn collection_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (MirCollectionOp::Length, Rep::Map | Rep::Set) => {
-                self.collection_length_map(destination, handle)
-            }
-            (MirCollectionOp::IsEmpty, Rep::Map | Rep::Set) => {
-                self.collection_is_empty_map(destination, handle)
-            }
-            (MirCollectionOp::Index, Rep::Map) => {
-                self.collection_index_map(destination, args, receiver, handle)
-            }
-            (MirCollectionOp::Contains | MirCollectionOp::Delete, Rep::Map | Rep::Set) => {
-                self.collection_contains_map(destination, op, args, receiver, handle)
-            }
-            (MirCollectionOp::Put, Rep::Map) => self.collection_put_map(args, receiver, handle),
-            (MirCollectionOp::Append, Rep::Set) => {
-                self.collection_append_set(args, receiver, handle)
-            }
-            (MirCollectionOp::Keys, Rep::Map) => self.collection_keys_map(destination, handle),
-            (MirCollectionOp::Values, Rep::Map) => self.collection_values_map(destination, handle),
-            (
-                MirCollectionOp::Union
-                | MirCollectionOp::Intersection
-                | MirCollectionOp::Difference
-                | MirCollectionOp::SymmetricDifference,
-                Rep::Set,
-            ) => self.collection_set_algebra(destination, op, args, handle),
-            (MirCollectionOp::IsSubset | MirCollectionOp::IsSuperset, Rep::Set) => {
-                self.collection_set_relation(destination, op, args, handle)
-            }
-            _ => self.collection_text(destination, op, args, handle, rep),
-        }
-    }
-
-    /// Text-only methods precede shared sequence dispatch.
-    fn collection_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (MirCollectionOp::Length, Rep::Text) => {
-                self.collection_length_text(destination, handle)
-            }
-            (MirCollectionOp::TextEscape, Rep::Text) => {
-                self.collection_escape_text(destination, handle)
-            }
-            (MirCollectionOp::Index, Rep::Text) => {
-                self.collection_index_text(destination, args, handle)
-            }
-            (
-                MirCollectionOp::Uppercase | MirCollectionOp::Lowercase | MirCollectionOp::Trim,
-                Rep::Text,
-            ) => self.collection_map_text(destination, op, handle),
-            (
-                MirCollectionOp::StartsWith | MirCollectionOp::EndsWith | MirCollectionOp::Contains,
-                Rep::Text,
-            ) => self.collection_test_text(destination, op, args, handle),
-            (MirCollectionOp::Split, Rep::Text) => {
-                self.collection_split_text(destination, args, handle)
-            }
-            (MirCollectionOp::Replace, Rep::Text) => {
-                self.collection_replace_text(destination, args, handle)
-            }
-            _ => self.collection_shared(destination, op, args, handle, rep),
-        }
-    }
-
-    /// Refuse unmatched operation/carrier pairs after shared methods.
-    fn collection_shared(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        match (op, rep) {
-            (MirCollectionOp::IsEmpty, Rep::Text | Rep::List) => {
-                self.collection_is_empty_sequence(destination, handle, rep)
-            }
-            (MirCollectionOp::Slice, Rep::List | Rep::Text) => {
-                self.collection_slice_shared(destination, args, handle, rep)
-            }
-            _ => Err(Decline::new(format!(
-                "collection operation {op:?} on {rep:?}"
-            ))),
-        }
-    }
-
-    /// Store only with both destination and value; effects remain otherwise.
-    fn finish_collection(
-        &mut self,
-        destination: Option<&MirPlace>,
-        result: (Option<Value>, Rep),
-    ) -> Lowered<()> {
-        match (destination, result.0) {
-            (Some(destination), value @ Some(_)) => {
-                self.define_result(destination, value, result.1)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Text length is not the header's byte length.
-    fn collection_length_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::TEXT_LEN, &[handle])?, Rep::Int) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Read runtime length even for a discarded result.
-    fn collection_length_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::LIST_LEN, &[handle])?, Rep::Int) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Text/list emptiness uses the corresponding length ABI.
-    fn collection_is_empty_sequence(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        let result = {
-            let symbol = if rep == Rep::Text {
-                &abi::TEXT_LEN
-            } else {
-                &abi::LIST_LEN
-            };
-            let length = self
-                .call_runtime(symbol, &[handle])?
-                .ok_or_else(|| Decline::new("length result"))?;
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            (
-                Some(self.builder.ins().icmp(IntCC::Equal, length, zero)),
-                Rep::Bool,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Rounded floats use trapping conversion to `i64`.
-    fn collection_floor_scalar(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let rounded = match op {
-                MirCollectionOp::Floor => self.builder.ins().floor(handle),
-                MirCollectionOp::Ceiling => self.builder.ins().ceil(handle),
-                MirCollectionOp::Round => self.builder.ins().nearest(handle),
-                _ => self.builder.ins().trunc(handle),
-            };
-            (
-                Some(self.builder.ins().fcvt_to_sint(types::I64, rounded)),
-                Rep::Int,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Select unchecked negation for a negative integer.
-    fn collection_absolute_int(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            let negative = self.builder.ins().icmp(IntCC::SignedLessThan, handle, zero);
-            let flipped = self.builder.ins().ineg(handle);
-            (
-                Some(self.builder.ins().select(negative, flipped, handle)),
-                Rep::Int,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Clear the sign without integer conversion.
-    fn collection_absolute_float(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (Some(self.builder.ins().fabs(handle)), Rep::Float) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Signed comparison flags produce -1/0/1.
-    fn collection_signum_int(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            let positive = self
-                .builder
-                .ins()
-                .icmp(IntCC::SignedGreaterThan, handle, zero);
-            let negative = self.builder.ins().icmp(IntCC::SignedLessThan, handle, zero);
-            let positive = self.builder.ins().uextend(types::I64, positive);
-            let negative = self.builder.ins().uextend(types::I64, negative);
-            (Some(self.builder.ins().isub(positive, negative)), Rep::Int)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Require matching carriers for integer/float min/max.
-    fn collection_minimum_scalar(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("minimum arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != rep {
-                return Err(Decline::new("minimum operand representation"));
-            }
-            let smallest = op == MirCollectionOp::Minimum;
-            let picked = match (rep, smallest) {
-                (Rep::Int, true) => self.builder.ins().smin(handle, other),
-                (Rep::Int, false) => self.builder.ins().smax(handle, other),
-                (_, true) => self.builder.ins().fmin(handle, other),
-                (_, false) => self.builder.ins().fmax(handle, other),
-            };
-            (Some(picked), rep)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Numeric modes apply min/max bounds elementwise.
-    fn collection_minimum_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, bound] = args else {
-                return Err(Decline::new("list extremum arity"));
-            };
-            let element = self.element_type(self.operand_type(receiver)?)?;
-            let element_rep = rep_of(self.state.input.types, element)?;
-            let (bound, bound_rep) = self.scalar(bound)?;
-            if bound_rep != element_rep {
-                return Err(Decline::new("list extremum bound representation"));
-            }
-            let mode = match (element_rep, op == MirCollectionOp::Minimum) {
-                (Rep::Int, true) => 0,
-                (Rep::Int, false) => 1,
-                (Rep::Float, true) => 2,
-                (Rep::Float, false) => 3,
-                _ => return Err(Decline::new("list extremum over a non-number list")),
-            };
-            let bound = self.element_bits(bound, element_rep);
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            (
-                self.call_runtime(&abi::LIST_EXTREMUM, &[handle, bound, mode])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Delegate escaping to the text runtime.
-    fn collection_escape_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::TEXT_ESCAPE, &[handle])?, Rep::Text) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Query kind selects bool/optional/list; require text input.
-    fn collection_query_regex(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, text] = args else {
-                return Err(Decline::new("regex operation arity"));
-            };
-            let (text, text_rep) = self.scalar(text)?;
-            if !matches!(text_rep, Rep::Text | Rep::Char) {
-                return Err(Decline::new("regex operation on a non-text"));
-            }
-            let (symbol, result) = match op {
-                MirCollectionOp::RegexMatches => (&abi::REGEX_MATCHES, Rep::Bool),
-                MirCollectionOp::RegexFind => (&abi::REGEX_FIND, Rep::Opt),
-                MirCollectionOp::RegexFindAll => (&abi::REGEX_FIND_ALL, Rep::List),
-                _ => (&abi::REGEX_SPLIT, Rep::List),
-            };
-            (self.call_runtime(symbol, &[handle, text])?, result)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Operation selects text or replacement-list input.
-    fn collection_replace_regex(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, text, replacement] = args else {
-                return Err(Decline::new("regex replace arity"));
-            };
-            let (text, text_rep) = self.scalar(text)?;
-            let (replacement, replacement_rep) = self.scalar(replacement)?;
-            let wanted = if op == MirCollectionOp::RegexReplace {
-                Rep::Text
-            } else {
-                Rep::List
-            };
-            if !matches!(text_rep, Rep::Text | Rep::Char)
-                || (replacement_rep != wanted
-                    && !(wanted == Rep::Text && replacement_rep == Rep::Char))
-            {
-                return Err(Decline::new("regex replace operands"));
-            }
-            let symbol = if op == MirCollectionOp::RegexReplace {
-                &abi::REGEX_REPLACE
-            } else {
-                &abi::REGEX_REPLACE_EACH
-            };
-            (
-                self.call_runtime(symbol, &[handle, text, replacement])?,
-                Rep::Text,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Read stored match text or bounds.
-    fn collection_query_match(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let (symbol, result) = match op {
-                MirCollectionOp::MatchText => (&abi::MATCH_TEXT, Rep::Text),
-                MirCollectionOp::MatchStart => (&abi::MATCH_START, Rep::Int),
-                _ => (&abi::MATCH_END, Rep::Int),
-            };
-            (self.call_runtime(symbol, &[handle])?, result)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Number/name selection returns optional groups.
-    fn collection_select_match(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, selector] = args else {
-                return Err(Decline::new("match group arity"));
-            };
-            let (selector, selector_rep) = self.scalar(selector)?;
-            let symbol = match (op, selector_rep) {
-                (MirCollectionOp::MatchGroup, Rep::Int) => &abi::MATCH_GROUP,
-                (MirCollectionOp::MatchNamed, Rep::Text | Rep::Char) => &abi::MATCH_NAMED,
-                _ => return Err(Decline::new("match group selector")),
-            };
-            (self.call_runtime(symbol, &[handle, selector])?, Rep::Opt)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Optional destinations select non-trapping lookup.
-    fn collection_index_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, index] = args else {
-                return Err(Decline::new("index arity"));
-            };
-            let (index, index_rep) = self.scalar(index)?;
-            if index_rep != Rep::Int {
-                return Err(Decline::new("text index representation"));
-            }
-            let optional = match destination {
-                Some(destination) => {
-                    let ty = self.place_type(destination)?;
-                    rep_of(self.state.input.types, ty)? == Rep::Opt
-                }
-                None => false,
-            };
-            if optional {
-                let found = self
-                    .call_runtime(&abi::TEXT_INDEX_OPT, &[handle, index])?
-                    .ok_or_else(|| Decline::new("text index result"))?;
-                (Some(found), Rep::Opt)
-            } else {
-                let character = self
-                    .call_runtime(&abi::TEXT_INDEX, &[handle, index])?
-                    .ok_or_else(|| Decline::new("text index result"))?;
-                (Some(character), Rep::Text)
-            }
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Integer clamp uses interval query mode.
-    fn collection_clamp_int(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, target] = args else {
-                return Err(Decline::new("interval clamp arity"));
-            };
-            let (target, target_rep) = self.scalar(target)?;
-            if target_rep != Rep::Tuple {
-                return Err(Decline::new("interval clamp representation"));
-            }
-            let mode = self.builder.ins().iconst(types::I32, 2);
-            (
-                self.call_runtime(&abi::INTERVAL_QUERY, &[mode, target, handle])?,
-                Rep::Int,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Empty intersection traps rather than returning none.
-    fn collection_interval_clamp(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("interval clamp arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != Rep::Tuple {
-                return Err(Decline::new("interval clamp representation"));
-            }
-            let mode = self.builder.ins().iconst(types::I32, 0);
-            let boxed = self
-                .call_runtime(&abi::INTERVAL_COMBINE, &[mode, handle, other])?
-                .ok_or_else(|| Decline::new("interval clamp result"))?;
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            let empty = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
-            self.trap_if(empty, "interval clamp produced an empty interval")?;
-            (self.call_runtime(&abi::OPT_BITS, &[boxed])?, Rep::Tuple)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Normalize runtime containment results to `i8` booleans.
-    fn collection_query_interval(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let (mode, value) = if op == MirCollectionOp::IntervalLength {
-                (0, self.builder.ins().iconst(types::I64, 0))
-            } else {
-                let [_, value] = args else {
-                    return Err(Decline::new("interval query arity"));
-                };
-                let (value, value_rep) = self.scalar(value)?;
-                if value_rep != Rep::Int {
-                    return Err(Decline::new("interval query representation"));
-                }
-                (
-                    if op == MirCollectionOp::IntervalContains {
-                        1
-                    } else {
-                        2
-                    },
-                    value,
-                )
-            };
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            let answer = self
-                .call_runtime(&abi::INTERVAL_QUERY, &[mode, handle, value])?
-                .ok_or_else(|| Decline::new("interval query result"))?;
-            if op == MirCollectionOp::IntervalContains {
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                (
-                    Some(self.builder.ins().icmp(IntCC::NotEqual, answer, zero)),
-                    Rep::Bool,
-                )
-            } else {
-                (Some(answer), Rep::Int)
-            }
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Return optional intersection/union handles.
-    fn collection_combine_intervals(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("interval combine arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != Rep::Tuple {
-                return Err(Decline::new("interval combine representation"));
-            }
-            let mode = self
-                .builder
-                .ins()
-                .iconst(types::I32, i64::from(op == MirCollectionOp::IntervalUnion));
-            (
-                self.call_runtime(&abi::INTERVAL_COMBINE, &[mode, handle, other])?,
-                Rep::Opt,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Require a list destination if present.
-    fn collection_materialize_interval(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            if let Some(destination) = destination {
-                let ty = self.place_type(destination)?;
-                if rep_of(self.state.input.types, ty)? != Rep::List {
-                    return Err(Decline::new("interval materialized as a non-list"));
-                }
-            }
-            (
-                self.call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Windows return lists; scalar indices need a destination for decoding.
-    fn collection_index_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, index] = args else {
-                return Err(Decline::new("index arity"));
-            };
-            let (index, index_rep) = self.scalar(index)?;
-            if index_rep == Rep::Tuple {
-                let window = self
-                    .call_runtime(&abi::LIST_RANGE, &[handle, index])?
-                    .ok_or_else(|| Decline::new("list window result"))?;
-                let Some(destination) = destination else {
-                    return Ok(());
-                };
-                return self.define_result(destination, Some(window), Rep::List);
-            }
-            if index_rep != Rep::Int {
-                return Err(Decline::new("list index representation"));
-            }
-            let Some(destination) = destination else {
-                return Err(Decline::new("index without destination"));
-            };
-            let element = self.place_type(destination)?;
-            let element_rep = rep_of(self.state.input.types, element)?;
-            let list_element = self.element_type(self.operand_type(&args[0])?)?;
-            if element_rep == Rep::Opt && rep_of(self.state.input.types, list_element)? != Rep::Opt
-            {
-                let found = self
-                    .call_runtime(&abi::LIST_GET_OPT, &[handle, index])?
-                    .ok_or_else(|| Decline::new("list get result"))?;
-                (Some(found), Rep::Opt)
-            } else {
-                let bits = self
-                    .call_runtime(&abi::LIST_GET, &[handle, index])?
-                    .ok_or_else(|| Decline::new("list get result"))?;
-                (Some(self.element_value(bits, element_rep)), element_rep)
-            }
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Guard literal capacity before mutation; computed capacities decline.
-    fn collection_append_list(
-        &mut self,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let [_, item] = args else {
-            return Err(Decline::new("append arity"));
-        };
-        if let Type::BoundedArray { capacity, .. } = resolve(
-            self.state.input.types,
-            self.operand_type(receiver)?.semantic_id(),
-        ) {
-            let radix_types::IndexExpr::Literal(bound) =
-                self.state.input.types.get_index(*capacity)
-            else {
-                return Err(Decline::new("append to a list of computed capacity"));
-            };
-            let bound = i64::try_from(*bound).map_err(|_| Decline::new("bounded list capacity"))?;
-            let live = self
-                .call_runtime(&abi::LIST_LEN, &[handle])?
-                .ok_or_else(|| Decline::new("length result"))?;
-            let limit = self.builder.ins().iconst(types::I64, bound);
-            let full = self
-                .builder
-                .ins()
-                .icmp(IntCC::SignedGreaterThanOrEqual, live, limit);
-            self.trap_if(full, "bounded collection push at capacity")?;
-        }
-        let element = self.element_type(self.operand_type(receiver)?)?;
-        let (value, item_rep) = self.element_operand(item, element)?;
-        let tag = self.cell_tag_value(item_rep, element)?;
-        let bits = self.element_bits(value, item_rep);
-        self.call_runtime(&abi::LIST_PUSH, &[handle, tag, bits])?;
-        Ok(())
-    }
-
-    /// Use declared element width for the search tag.
-    fn collection_contains_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, item] = args else {
-                return Err(Decline::new("contains arity"));
-            };
-            let element = self.element_type(self.operand_type(receiver)?)?;
-            let (value, item_rep) = self.element_operand(item, element)?;
-            let tag = self.cell_tag_value(item_rep, element)?;
-            let bits = self.element_bits(value, item_rep);
-            (
-                self.call_runtime(&abi::LIST_CONTAINS, &[handle, tag, bits])?,
-                Rep::Bool,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Use the common map/set entry count ABI.
-    fn collection_length_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::MAP_LEN, &[handle])?, Rep::Int) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Map/set emptiness shares the count ABI.
-    fn collection_is_empty_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let length = self
-                .call_runtime(&abi::MAP_LEN, &[handle])?
-                .ok_or_else(|| Decline::new("length result"))?;
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            (
-                Some(self.builder.ins().icmp(IntCC::Equal, length, zero)),
-                Rep::Bool,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Destination optionality selects lookup ABI.
-    fn collection_index_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, key] = args else {
-                return Err(Decline::new("index arity"));
-            };
-            let Some(destination) = destination else {
-                return Err(Decline::new("index without destination"));
-            };
-            let (key_ty, _) = self.map_types(self.operand_type(receiver)?)?;
-            let (key, key_rep) = self.element_operand(key, key_ty)?;
-            let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-            let key = self.element_bits(key, key_rep);
-            let result_rep = rep_of(self.state.input.types, self.place_type(destination)?)?;
-            if result_rep == Rep::Opt {
-                (
-                    self.call_runtime(&abi::MAP_GET_OPT, &[handle, key_tag, key])?,
-                    Rep::Opt,
-                )
-            } else {
-                let bits = self
-                    .call_runtime(&abi::MAP_GET, &[handle, key_tag, key])?
-                    .ok_or_else(|| Decline::new("map get result"))?;
-                (Some(self.element_value(bits, result_rep)), result_rep)
-            }
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Membership/deletion share tagged keys and boolean results.
-    fn collection_contains_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, key] = args else {
-                return Err(Decline::new("key arity"));
-            };
-            let key_ty = match resolve(
-                self.state.input.types,
-                self.operand_type(receiver)?.semantic_id(),
-            ) {
-                Type::Map(key, _) | Type::Set(key) => MirType::semantic(*key),
-                _ => return Err(Decline::new("key access of a non-map")),
-            };
-            let (key, key_rep) = self.element_operand(key, key_ty)?;
-            let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-            let key = self.element_bits(key, key_rep);
-            let symbol = if op == MirCollectionOp::Delete {
-                &abi::MAP_REMOVE
-            } else {
-                &abi::MAP_HAS
-            };
-            (
-                self.call_runtime(symbol, &[handle, key_tag, key])?,
-                Rep::Bool,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Coerce/tag keys and values independently.
-    fn collection_put_map(
-        &mut self,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let [_, key, value] = args else {
-            return Err(Decline::new("put arity"));
-        };
-        let (key_ty, value_ty) = self.map_types(self.operand_type(receiver)?)?;
-        let (key, key_rep) = self.element_operand(key, key_ty)?;
-        let (value, value_rep) = self.element_operand(value, value_ty)?;
-        let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits(key, key_rep);
-        let value_tag = self.cell_tag_value(value_rep, value_ty)?;
-        let value = self.element_bits(value, value_rep);
-        self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, value_tag, value])?;
-        Ok(())
-    }
-
-    /// Store a tagged key with unused zero value.
-    fn collection_append_set(
-        &mut self,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let [_, item] = args else {
-            return Err(Decline::new("append arity"));
-        };
-        let element = match resolve(
-            self.state.input.types,
-            self.operand_type(receiver)?.semantic_id(),
-        ) {
-            Type::Set(element) => MirType::semantic(*element),
-            _ => return Err(Decline::new("set type")),
-        };
-        let (value, rep) = self.element_operand(item, element)?;
-        let tag = self.cell_tag_value(rep, element)?;
-        let bits = self.element_bits(value, rep);
-        let zero_tag = self.builder.ins().iconst(types::I32, 0);
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        self.call_runtime(&abi::MAP_SET, &[handle, tag, bits, zero_tag, zero])?;
-        Ok(())
-    }
-
-    /// Return keys retaining stored tags.
-    fn collection_keys_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::MAP_KEYS, &[handle])?, Rep::List) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Return values retaining stored tags.
-    fn collection_values_map(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::MAP_VALUES, &[handle])?, Rep::List) };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Case/trim operations use runtime modes.
-    fn collection_map_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let mode = match op {
-                MirCollectionOp::Uppercase => 0,
-                MirCollectionOp::Lowercase => 1,
-                _ => 2,
-            };
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            (
-                self.call_runtime(&abi::TEXT_MAP, &[handle, mode])?,
-                Rep::Text,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Prefix/suffix/containment require a text needle.
-    fn collection_test_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("text test arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != Rep::Text {
-                return Err(Decline::new("text test operand"));
-            }
-            let mode = match op {
-                MirCollectionOp::StartsWith => 0,
-                MirCollectionOp::EndsWith => 1,
-                _ => 2,
-            };
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            (
-                self.call_runtime(&abi::TEXT_TEST, &[handle, other, mode])?,
-                Rep::Bool,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Require a text delimiter; return a list.
-    fn collection_split_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, delimiter] = args else {
-                return Err(Decline::new("split arity"));
-            };
-            let (delimiter, delimiter_rep) = self.scalar(delimiter)?;
-            if delimiter_rep != Rep::Text {
-                return Err(Decline::new("split delimiter"));
-            }
-            (
-                self.call_runtime(&abi::TEXT_SPLIT, &[handle, delimiter])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Require text search/replacement operands.
-    fn collection_replace_text(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, from, to] = args else {
-                return Err(Decline::new("replace arity"));
-            };
-            let (from, from_rep) = self.scalar(from)?;
-            let (to, to_rep) = self.scalar(to)?;
-            if from_rep != Rep::Text || to_rep != Rep::Text {
-                return Err(Decline::new("replace operands"));
-            }
-            (
-                self.call_runtime(&abi::TEXT_REPLACE, &[handle, from, to])?,
-                Rep::Text,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Element type selects int/float/exact-decimal sum.
-    fn collection_sum_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let element = self.element_type(self.operand_type(receiver)?)?;
-            match rep_of(self.state.input.types, element)? {
-                Rep::Int => (self.call_runtime(&abi::LIST_SUM_I64, &[handle])?, Rep::Int),
-                Rep::Float => (
-                    self.call_runtime(&abi::LIST_SUM_F64, &[handle])?,
-                    Rep::Float,
-                ),
-                Rep::Dec => (self.call_runtime(&abi::LIST_SUM_DEC, &[handle])?, Rep::Dec),
-                _ => return Err(Decline::new("sum of a non-number list")),
-            }
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Same-carrier -1/0/1 ordering; unordered floats give zero.
-    fn collection_compare_scalar(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("compare arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != rep {
-                return Err(Decline::new("compare operand representation"));
-            }
-            let ordering = match rep {
-                Rep::Text => self
-                    .call_runtime(&abi::TEXT_CMP, &[handle, other])?
-                    .ok_or_else(|| Decline::new("compare result"))?,
-                Rep::Int => {
-                    let less = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::SignedLessThan, handle, other);
-                    let more = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::SignedGreaterThan, handle, other);
-                    let less = self.builder.ins().uextend(types::I64, less);
-                    let more = self.builder.ins().uextend(types::I64, more);
-                    self.builder.ins().isub(more, less)
-                }
-                _ => {
-                    let less = self.builder.ins().fcmp(FloatCC::LessThan, handle, other);
-                    let more = self.builder.ins().fcmp(FloatCC::GreaterThan, handle, other);
-                    let less = self.builder.ins().uextend(types::I64, less);
-                    let more = self.builder.ins().uextend(types::I64, more);
-                    self.builder.ins().isub(more, less)
-                }
-            };
-            (Some(ordering), Rep::Int)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Paired ordering requires list keys.
-    fn collection_sort_list_by_keys(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, keys] = args else {
-                return Err(Decline::new("sort by keys arity"));
-            };
-            let (keys, keys_rep) = self.scalar(keys)?;
-            if keys_rep != Rep::List {
-                return Err(Decline::new("sort keys representation"));
-            }
-            (
-                self.call_runtime(&abi::LIST_SORTED_BY_KEYS, &[handle, keys])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Coerce/tag an item for copy-on-append.
-    fn collection_append_list_copy(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, item] = args else {
-                return Err(Decline::new("append arity"));
-            };
-            let element = self.element_type(self.operand_type(receiver)?)?;
-            let (value, item_rep) = self.element_operand(item, element)?;
-            let tag = self.cell_tag_value(item_rep, element)?;
-            let bits = self.element_bits(value, item_rep);
-            (
-                self.call_runtime(&abi::LIST_APPENDED, &[handle, tag, bits])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Text/list slicing requires integer half-open bounds.
-    fn collection_slice_shared(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, start, end] = args else {
-                return Err(Decline::new("slice arity"));
-            };
-            let (start, start_rep) = self.scalar(start)?;
-            let (end, end_rep) = self.scalar(end)?;
-            if start_rep != Rep::Int || end_rep != Rep::Int {
-                return Err(Decline::new("slice bound representation"));
-            }
-            let symbol = if rep == Rep::Text {
-                &abi::TEXT_SLICE
-            } else {
-                &abi::LIST_SLICE
-            };
-            (self.call_runtime(symbol, &[handle, start, end])?, rep)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Integer count plus mode selects take/drop window.
-    fn collection_take_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, count] = args else {
-                return Err(Decline::new("window arity"));
-            };
-            let (count, count_rep) = self.scalar(count)?;
-            if count_rep != Rep::Int {
-                return Err(Decline::new("window count representation"));
-            }
-            let mode = match op {
-                MirCollectionOp::Take => 0,
-                MirCollectionOp::TakeLast => 1,
-                _ => 2,
-            };
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            (
-                self.call_runtime(&abi::LIST_WINDOW, &[handle, mode, count])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Optional endpoint lookup makes empty lists yield none.
-    fn collection_first_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let index = if op == MirCollectionOp::First {
-                self.builder.ins().iconst(types::I64, 0)
-            } else {
-                let length = self
-                    .call_runtime(&abi::LIST_LEN, &[handle])?
-                    .ok_or_else(|| Decline::new("length result"))?;
-                let one = self.builder.ins().iconst(types::I64, 1);
-                self.builder.ins().isub(length, one)
-            };
-            (
-                self.call_runtime(&abi::LIST_GET_OPT, &[handle, index])?,
-                Rep::Opt,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Return the optional removed endpoint.
-    fn collection_remove_list_end(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let symbol = if op == MirCollectionOp::RemoveFirst {
-                &abi::LIST_REMOVE_FIRST
-            } else {
-                &abi::LIST_REMOVE_LAST
-            };
-            (self.call_runtime(symbol, &[handle])?, Rep::Opt)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Reversal mutates without a result slot.
-    fn collection_reverse_list_in_place(&mut self, handle: Value) -> Lowered<()> {
-        self.call_runtime(&abi::LIST_REVERSE_IN_PLACE, &[handle])?;
-        Ok(())
-    }
-
-    /// Retain NaN and signed-zero sign, like `f64::signum`.
-    fn collection_signum_float(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let one = self.builder.ins().f64const(1.0);
-            let signed = self.builder.ins().fcopysign(one, handle);
-            let nan = self.builder.ins().fcmp(FloatCC::Unordered, handle, handle);
-            (
-                Some(self.builder.ins().select(nan, handle, signed)),
-                Rep::Float,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Lexicographic ordering requires matching carriers.
-    fn collection_compare_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-        handle: Value,
-        rep: Rep,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("compare arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != rep {
-                return Err(Decline::new("compare operand representation"));
-            }
-            (
-                self.call_runtime(&abi::LIST_COMPARE, &[handle, other])?,
-                Rep::Int,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Compute as float; round to destination width.
-    fn collection_scalar_math(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-        rep: Rep,
-        function: MirMathFunction,
-    ) -> Lowered<()> {
-        let result = {
-            let Some(destination) = destination else {
-                return Err(Decline::new("scalar math without destination"));
-            };
-            let number = if rep == Rep::Int {
-                self.builder.ins().fcvt_from_sint(types::F64, handle)
-            } else {
-                handle
-            };
-            let computed = match function {
-                MirMathFunction::Abs => self.builder.ins().fabs(number),
-                MirMathFunction::Sqrt => self.builder.ins().sqrt(number),
-                other => {
-                    let code = match other {
-                        MirMathFunction::Exp => 0,
-                        MirMathFunction::Ln => 1,
-                        MirMathFunction::Log10 => 2,
-                        MirMathFunction::Sin => 3,
-                        MirMathFunction::Cos => 4,
-                        MirMathFunction::Cbrt => 6,
-                        _ => 5,
-                    };
-                    let code = self.builder.ins().iconst(types::I32, code);
-                    self.call_runtime(&abi::MATH_F64, &[code, number])?
-                        .ok_or_else(|| Decline::new("math result"))?
-                }
-            };
-            let rounded = if self.float_narrow_place(destination) == 1 {
-                let narrow = self.builder.ins().fdemote(types::F32, computed);
-                self.builder.ins().fpromote(types::F64, narrow)
-            } else {
-                computed
-            };
-            (Some(rounded), Rep::Float)
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Use the common destination/discard path for tolerance tests.
-    fn collection_approximate_scalar(
-        &mut self,
-        destination: Option<&MirPlace>,
-        args: &[MirOperand],
-    ) -> Lowered<()> {
-        let result = { self.approximate(args)? };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Argmin/argmax returns an optional index.
-    fn collection_arg_extremum_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let flag = i64::from(op == MirCollectionOp::ArgMax);
-            let flag = self.builder.ins().iconst(types::I32, flag);
-            (
-                self.call_runtime(&abi::LIST_ARG_EXTREMUM, &[handle, flag])?,
-                Rep::Opt,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Set algebra requires another set operand.
-    fn collection_set_algebra(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("set algebra arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != Rep::Set {
-                return Err(Decline::new("set algebra operand"));
-            }
-            let code = match op {
-                MirCollectionOp::Union => 0,
-                MirCollectionOp::Intersection => 1,
-                MirCollectionOp::Difference => 2,
-                _ => 3,
-            };
-            let code = self.builder.ins().iconst(types::I32, code);
-            (
-                self.call_runtime(&abi::SET_ALGEBRA, &[handle, other, code])?,
-                Rep::Set,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Subset/superset testing requires another set.
-    fn collection_set_relation(
-        &mut self,
-        destination: Option<&MirPlace>,
-        op: MirCollectionOp,
-        args: &[MirOperand],
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            let [_, other] = args else {
-                return Err(Decline::new("set algebra arity"));
-            };
-            let (other, other_rep) = self.scalar(other)?;
-            if other_rep != Rep::Set {
-                return Err(Decline::new("set algebra operand"));
-            }
-            let mode = i64::from(op == MirCollectionOp::IsSuperset);
-            let mode = self.builder.ins().iconst(types::I32, mode);
-            (
-                self.call_runtime(&abi::SET_SUBSET, &[handle, other, mode])?,
-                Rep::Bool,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Request a reversed copy, not mutation.
-    fn collection_reverse_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = {
-            (
-                self.call_runtime(&abi::LIST_REVERSED, &[handle])?,
-                Rep::List,
-            )
-        };
-
-        self.finish_collection(destination, result)
-    }
-
-    /// Request a sorted copy using tagged ordering.
-    fn collection_sort_list(
-        &mut self,
-        destination: Option<&MirPlace>,
-        handle: Value,
-    ) -> Lowered<()> {
-        let result = { (self.call_runtime(&abi::LIST_SORTED, &[handle])?, Rep::List) };
-
-        self.finish_collection(destination, result)
-    }
-
     /// 1 for narrow float places; unknown/non-float types give 0.
     fn float_narrow_place(&self, place: &MirPlace) -> i64 {
         let Ok(ty) = self.place_type(place) else {
@@ -4119,6 +2420,22 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// The value a `return` hands over. A function that returns an exact `u64` as its pattern
+    /// hands over the pattern of a tracked exact value; every other integer narrows to `i64`.
+    fn returned_value(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
+        if self.pattern_return {
+            let tracked = match operand {
+                MirOperand::Temp(id) => self.pattern_slots.contains(&Slot::Temp(*id)),
+                MirOperand::Place(place) => self.pattern_slots.contains(&Self::base_slot(place)),
+                _ => false,
+            };
+            if tracked && let (Some(value), Rep::Int) = self.operand(operand)? {
+                return Ok((Some(self.u64_pattern(value)?), Rep::Int));
+            }
+        }
+        self.operand_narrow(operand)
+    }
+
     /// Keep unit; narrow integer intermediates to `i64`.
     fn operand_narrow(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         match self.operand(operand)? {
@@ -4127,21 +2444,78 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Reject unit; narrowing traps overflow or declines huge constants.
+    /// Reject unit; narrowing traps overflow or declines huge constants. A `wrapping<u64>` keeps
+    /// its raw 64-bit pattern: it is a bit pattern in the `i64` carrier, not a signed value.
     fn scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
-        let (value, rep) = self.scalar_wide(operand)?;
+        let (value, rep) = self.scalar_pattern(operand)?;
         if rep == Rep::Int {
+            if self.u64_word_operand(operand) && self.is_wide(value) {
+                return Ok((self.builder.ins().ireduce(types::I64, value), rep));
+            }
             return Ok((self.narrow(value)?, rep));
         }
         Ok((value, rep))
     }
 
-    /// Reject unit but retain `i128` intermediates.
+    /// Reject unit but retain `i128` intermediates. A `wrapping<u64>` zero-extends as it is
+    /// read, so its exact value in `[0, 2^64)` takes part in exact arithmetic, ordering,
+    /// display and conversions; the slot holds the same bits in an `i64`.
     fn scalar_wide(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
+        let (value, rep) = self.scalar_pattern(operand)?;
+        if rep == Rep::Int
+            && !self.is_wide(value)
+            && (self.u64_word_operand(operand) || self.pattern_param_operand(operand))
+        {
+            return Ok((self.builder.ins().uextend(types::I128, value), rep));
+        }
+        Ok((value, rep))
+    }
+
+    /// Whether the operand reads a parameter that takes an exact `u64` as its pattern.
+    fn pattern_param_operand(&self, operand: &MirOperand) -> bool {
+        matches!(
+            operand,
+            MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(local),
+                projections,
+            }) if projections.is_empty() && self.pattern_params.contains(local)
+        )
+    }
+
+    /// The 64-bit pattern of an exact `u64` handed across a call: the value itself when it is
+    /// narrow, the low half of a wide one after checking it lies in `[0, 2^64)`.
+    fn u64_pattern(&mut self, value: Value) -> Lowered<Value> {
+        if !self.is_wide(value) {
+            return Ok(value);
+        }
+        let low = self.builder.ins().ireduce(types::I64, value);
+        let back = self.builder.ins().uextend(types::I128, low);
+        let differs = self.builder.ins().icmp(IntCC::NotEqual, back, value);
+        self.trap_if(differs, trap_text::NUMERUS_OVERFLOW)?;
+        Ok(low)
+    }
+
+    /// Reject unit; the operand's carrier value as stored, with no extension.
+    fn scalar_pattern(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         match self.operand(operand)? {
             (Some(value), rep) => Ok((value, rep)),
             (None, _) => Err(Decline::new("unit operand")),
         }
+    }
+
+    /// The width of a `wrapping<W>` operand, by its static type; `None` for any other operand.
+    fn operand_word_width(&self, operand: &MirOperand) -> Option<NumericWidth> {
+        let ty = self.operand_type(operand).ok()?;
+        match resolve(self.state.input.types, ty.semantic_id()) {
+            Type::ModularWord(width) => Some(*width),
+            _ => None,
+        }
+    }
+
+    /// Whether the operand is statically a `wrapping<u64>`: an unsigned 64-bit pattern whose
+    /// exact value needs a zero extension.
+    fn u64_word_operand(&self, operand: &MirOperand) -> bool {
+        self.operand_word_width(operand) == Some(NumericWidth::U64)
     }
 
     /// Record before fitting storage; copy vectors, unbox proven union reads.
@@ -4154,11 +2528,31 @@ impl FunctionLower<'_, '_> {
             _ => self.value(value)?,
         };
         self.values.insert(value.id, (computed, rep));
+        if rep == Rep::Tensor
+            && let Some(handle) = computed
+        {
+            self.block_tensors.push(handle);
+        }
         let computed = match computed {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
                 let wide = place.projections.is_empty()
                     && self.wide_slots.contains(&Self::base_slot(place));
-                Some(self.fit_int(computed, wide)?)
+                // A `wrapping<u64>` slot holds the low 64 bits of an exact wide value: the
+                // store's wrap, which the checked narrowing would refuse.
+                let pattern = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(
+                            self.state.input.types,
+                            self.place_type(place)?.semantic_id()
+                        ),
+                        Type::ModularWord(NumericWidth::U64)
+                    );
+                if pattern {
+                    Some(self.builder.ins().ireduce(types::I64, computed))
+                } else {
+                    Some(self.fit_int(computed, wide)?)
+                }
             }
             other => other,
         };
@@ -4354,7 +2748,8 @@ impl FunctionLower<'_, '_> {
         values.push(self.arena.expect("arena entry parameter"));
         values.extend(environment);
         let by_address = self.address_flags(id);
-        let returns = self.call_arguments(&by_address, args, &params, &mut values)?;
+        let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
+        self.publish_tensors();
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(args, &returns)?;
@@ -4362,9 +2757,20 @@ impl FunctionLower<'_, '_> {
             && let Some(result) = results.first()
         {
             let (variable, _) = self.place_slot(destination)?;
-            self.builder.def_var(variable, *result);
+            let result = self.pattern_result(destination, *result);
+            self.builder.def_var(variable, result);
         }
         Ok(())
+    }
+
+    /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
+    /// slot holds zero-extended.
+    fn pattern_result(&mut self, destination: &MirPlace, result: Value) -> Value {
+        if !self.is_wide(result) && self.wide_slots.contains(&Self::base_slot(destination)) {
+            self.builder.ins().uextend(types::I128, result)
+        } else {
+            result
+        }
     }
 
     /// Route one call to a dispatch target through the bridge's device-call symbol.
@@ -4424,7 +2830,9 @@ impl FunctionLower<'_, '_> {
             // A float argument carries the value its own store already rounded; the tag
             // alone records the declared width for the bridge's cell decode.
             let tag = self.cell_tag_value(rep, ty)?;
-            let bits = self.element_bits(value, rep);
+            // The argument list lives for this call only, and its tensors are named by the
+            // caller's slots, so the handles are not pinned.
+            let bits = self.element_bits_unpinned(value, rep);
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         }
         let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
@@ -4460,8 +2868,12 @@ impl FunctionLower<'_, '_> {
             let MirOperand::Place(place) = arg else {
                 return Err(Decline::new("device call mutable argument place"));
             };
-            let (variable, _) = self.place_slot(place)?;
-            self.builder.def_var(variable, value);
+            if place.projections.is_empty() {
+                let (variable, _) = self.place_slot(place)?;
+                self.builder.def_var(variable, value);
+            } else {
+                self.write_projected(place, value, rep)?;
+            }
         }
         let result_rep = (destination.is_some())
             .then(|| rep_of(self.state.input.types, callee.return_ty))
@@ -4531,6 +2943,7 @@ impl FunctionLower<'_, '_> {
             };
             values.push(value);
         }
+        self.publish_tensors();
         self.builder.ins().call(reference, &values);
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::List {
@@ -4590,7 +3003,12 @@ impl FunctionLower<'_, '_> {
             TryTarget::Direct(id, _) => self.address_flags(*id),
             TryTarget::Indirect(..) => indirect_flags.clone(),
         };
-        let returns = self.call_arguments(&by_address, args, &param_reps, &mut values)?;
+        let direct = match &target {
+            TryTarget::Direct(id, _) => Some(*id),
+            TryTarget::Indirect(..) => None,
+        };
+        let returns = self.call_arguments(&by_address, args, &param_reps, direct, &mut values)?;
+        self.publish_tensors();
         let call = match target {
             TryTarget::Direct(id, _) => {
                 let reference = self.function_ref(id)?;
@@ -4625,6 +3043,7 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("failable call result"))?;
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
+            let result = self.pattern_result(destination, result);
             self.builder.def_var(variable, result);
         }
         self.builder.ins().jump(ok_target, &[]);
@@ -4816,10 +3235,16 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::SermoSetOpener => self.runtime_sermo_set_opener(call),
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorCreate
+                | MirCollectionOp::TensorFlatten
+                | MirCollectionOp::TensorFromFlat
                 | MirCollectionOp::TensorGet
-                | MirCollectionOp::TensorSet),
+                | MirCollectionOp::TensorSet
+                | MirCollectionOp::TensorShape),
             ) => self.tensor_collection(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
+            MirIntrinsic::TensorShapeSize(expression) => {
+                self.tensor_shape_size(destination, expression, &call.args)
+            }
             MirIntrinsic::Provider(provider)
                 if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
                     && self.state.input.interner.resolve(provider.name) == "argv" =>
@@ -4858,6 +3283,8 @@ impl FunctionLower<'_, '_> {
                 };
                 let (value, rep) = self.scalar(argument)?;
                 let message = self.render_text(value, rep)?;
+                // The abort message is observable output: a pending device fault comes first.
+                self.device_barrier()?;
                 self.abort_with(message)?;
                 // Continue in a dead block because MIR still supplies a terminator after panic.
                 let dead = self.builder.create_block();
@@ -4881,6 +3308,19 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         match op {
+            MirCollectionOp::TensorShape => {
+                let ([receiver], Some(destination)) = (args, destination) else {
+                    return Err(Decline::new("tensor shape shape"));
+                };
+                let (handle, handle_rep) = self.scalar(receiver)?;
+                if handle_rep != Rep::Tensor {
+                    return Err(Decline::new("tensor shape receiver"));
+                }
+                let extents = self
+                    .call_runtime(&abi::device::TENSOR_SHAPE, &[handle])?
+                    .expect("tensor shape returns a list");
+                self.define_result(destination, Some(extents), Rep::List)
+            }
             MirCollectionOp::TensorCreate => {
                 let [_, fill, shape] = args else {
                     return Err(Decline::new("tensor create arity"));
@@ -4958,29 +3398,95 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::device::TENSOR_SET, &[handle, index, tag, bits])?;
                 Ok(())
             }
+            MirCollectionOp::TensorFlatten => {
+                let ([receiver], Some(destination)) = (args, destination) else {
+                    return Err(Decline::new("tensor flatten shape"));
+                };
+                let Type::Array(element) = self.state.input.types.get(call.return_ty.semantic_id())
+                else {
+                    return Err(Decline::new("tensor flatten result type"));
+                };
+                let element = *element;
+                self.tensor_to_list(destination, receiver, element)
+            }
+            MirCollectionOp::TensorFromFlat => {
+                let (flat, shape, fill) = match args {
+                    [_, flat, shape] => (flat, shape, None),
+                    [_, flat, shape, fill] => (flat, shape, Some(fill)),
+                    _ => return Err(Decline::new("tensor from flat arity")),
+                };
+                let Some(destination) = destination else {
+                    return Err(Decline::new("tensor from flat without destination"));
+                };
+                let Type::Tensor(element, _) =
+                    self.state.input.types.get(call.return_ty.semantic_id())
+                else {
+                    return Err(Decline::new("tensor from flat result type"));
+                };
+                let element_ty = MirType::semantic(*element);
+                let kind = self.flat_kind(*element, "tensor from flat")?;
+                let (list, list_rep) = self.scalar(flat)?;
+                if list_rep != Rep::List {
+                    return Err(Decline::new("tensor from flat source"));
+                }
+                let extents =
+                    self.tensor_extents(call.return_ty, Some(shape), "tensor from flat")?;
+                let (fill_tag, fill_bits, flags) = match fill {
+                    Some(fill) => {
+                        let (value, rep) = self.element_operand(fill, element_ty)?;
+                        let tag = self.cell_tag_value(rep, element_ty)?;
+                        let bits = self.element_bits_unpinned(value, rep);
+                        (tag, bits, 1)
+                    }
+                    None => (
+                        self.builder.ins().iconst(types::I32, 0),
+                        self.builder.ins().iconst(types::I64, 0),
+                        0,
+                    ),
+                };
+                let kind = self.builder.ins().iconst(types::I64, kind);
+                let flags_value = self.builder.ins().iconst(types::I32, flags);
+                let handle = self
+                    .call_runtime(
+                        &abi::device::TENSOR_FROM_FLAT,
+                        &[list, extents, kind, fill_tag, fill_bits, flags_value],
+                    )?
+                    .ok_or_else(|| Decline::new("tensor from flat result"))?;
+                // The exact form fails on a count mismatch as any conversion does; the padded
+                // form has no recoverable failure.
+                let handle = if flags == 0 {
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+                    self.finish_conversion(
+                        handle,
+                        Some((
+                            failed,
+                            convert::Failure::Call(&abi::device::TENSOR_FLAT_FAILURE),
+                        )),
+                        None,
+                        Rep::Tensor,
+                        None,
+                    )?
+                } else {
+                    handle
+                };
+                self.define_result(destination, Some(handle), Rep::Tensor)
+            }
             _ => Err(Decline::new("device collection operation")),
         }
     }
 
-    /// The element type of a tensor-typed operand's storage, or a named decline.
-    fn tensor_element_type(&self, operand: &MirOperand) -> Lowered<TypeId> {
-        let ty = self.operand_type(operand)?;
-        match self.state.input.types.get(ty.semantic_id()) {
-            Type::Tensor(element, _) => Ok(*element),
-            _ => Err(Decline::new("tensor operand type")),
-        }
-    }
-
-    /// Evaluate one serialized shape-check obligation set against the call's operands.
+    /// Pass a serialized descriptor and the call's tagged operands to a shape bridge symbol.
     ///
-    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
-    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
-    /// the lowering itself never sees a failure path, exactly like the interpreter's own
-    /// fatal shape-mismatch error.
-    fn tensor_shape_check(&mut self, check: &MirShapeCheck, args: &[MirOperand]) -> Lowered<()> {
-        let bytes = crate::abi::encode_shape_check(check)
-            .ok_or_else(|| Decline::new("field-axis shape check"))?;
-        let data = self.state.string_data(&bytes)?;
+    /// Each operand becomes one tagged cell of a fresh argument list, in order, so a descriptor's
+    /// argument indexes name the same operands the interpreter's expression evaluator reads.
+    fn shape_bridge_call(
+        &mut self,
+        symbol: &abi::RuntimeSymbol,
+        bytes: &[u8],
+        args: &[MirOperand],
+    ) -> Lowered<Option<Value>> {
+        let data = self.state.string_data(bytes)?;
         let global = self
             .state
             .module
@@ -4988,7 +3494,7 @@ impl FunctionLower<'_, '_> {
         let descriptor = self.builder.ins().symbol_value(self.state.pointer, global);
         let length = self.builder.ins().iconst(
             types::I64,
-            i64::try_from(bytes.len()).map_err(|_| Decline::new("shape check length"))?,
+            i64::try_from(bytes.len()).map_err(|_| Decline::new("shape descriptor length"))?,
         );
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
@@ -5002,10 +3508,35 @@ impl FunctionLower<'_, '_> {
             let bits = self.element_bits(value, rep);
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         }
-        self.call_runtime(
-            &abi::device::TENSOR_SHAPE_CHECK,
-            &[descriptor, length, list],
-        )?;
+        self.call_runtime(symbol, &[descriptor, length, list])
+    }
+
+    /// Evaluate one runtime shape extent from the call's operands, as the interpreter's `f64`.
+    fn tensor_shape_size(
+        &mut self,
+        destination: Option<&MirPlace>,
+        expression: &radix_mir::MirShapeExpr,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Err(Decline::new("shape size without destination"));
+        };
+        let bytes = crate::abi::encode_shape_size(expression)
+            .ok_or_else(|| Decline::new("field-axis shape size"))?;
+        let extent = self.shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, args)?;
+        self.define_result(destination, extent, Rep::Float)
+    }
+
+    /// Evaluate one serialized shape-check obligation set against the call's operands.
+    ///
+    /// The bridge decodes the descriptor, evaluates it with the interpreter's expression
+    /// evaluator over the marshaled argument cells, and terminates the run on mismatch;
+    /// the lowering itself never sees a failure path, exactly like the interpreter's own
+    /// fatal shape-mismatch error.
+    fn tensor_shape_check(&mut self, check: &MirShapeCheck, args: &[MirOperand]) -> Lowered<()> {
+        let bytes = crate::abi::encode_shape_check(check)
+            .ok_or_else(|| Decline::new("field-axis shape check"))?;
+        self.shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?;
         Ok(())
     }
 
@@ -5027,6 +3558,8 @@ impl FunctionLower<'_, '_> {
         if self.state.input.structs.handler_routes.contains(&text) {
             return Err(Decline::new("call handler conversation"));
         }
+        // The `ad` boundary is where the effect begins (a write, a send, a process start).
+        self.device_barrier()?;
         let data = self.state.string_data(text.as_bytes())?;
         let global = self
             .state
@@ -5334,9 +3867,53 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         args: &[MirOperand],
     ) -> Lowered<()> {
-        let [argument] = args else {
-            return Err(Decline::new("conversion arity"));
+        // A second operand carries the run-time extents of a byte image read as a tensor.
+        let (argument, shape) = match args {
+            [argument] => (argument, None),
+            [argument, shape] => (argument, Some(shape)),
+            _ => return Err(Decline::new("conversion arity")),
         };
+        if conversion.store.is_none()
+            && let Some(plan) = bytes_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.bytes_to_tensor_convert(destination, conversion, plan, argument, shape);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && let Some(element) = flat_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.flat_to_tensor_convert(destination, conversion, element, argument);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && let Some(element) = tensor_array_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.tensor_to_list(destination, argument, element);
+        }
+        if shape.is_some() {
+            return Err(Decline::new("conversion shape operand"));
+        }
         if conversion.store.is_none() && self.state.is_sermo_handle(conversion.source_ty) {
             return self.sermo_convert(destination, conversion, argument);
         }
@@ -5344,9 +3921,61 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("conversion without destination"));
         };
         match &conversion.store {
+            None if self.boxes_conversion(destination, conversion)? => {
+                self.convert_into_optional(destination, conversion, argument)
+            }
             None => self.explicit_convert(destination, conversion, argument),
             Some(site) => self.store_convert(destination, conversion, argument, site),
         }
+    }
+
+    /// Whether a conversion's destination is an optional slot while the conversion yields a plain
+    /// value (`return raw ↦ int` in a function that returns `int ∪ none`): the value must be
+    /// boxed to be stored there. A target that is itself optional or open data already is.
+    fn boxes_conversion(
+        &self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+    ) -> Lowered<bool> {
+        let (_, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Opt {
+            return Ok(false);
+        }
+        let target = rep_of(self.state.input.types, conversion.target_ty)?;
+        Ok(!matches!(target, Rep::Opt | Rep::Unit))
+    }
+
+    /// Lower a conversion into a scratch variable of the target's own representation, then box
+    /// the result into the optional destination.
+    ///
+    /// A conversion with a lazy recovery region stores the destination along its own path, so it
+    /// declines; the eager default and the failure return both leave the success path straight.
+    fn convert_into_optional(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        if self.recovery_region(conversion).is_some() {
+            return Err(Decline::new(
+                "conversion with a lazy recovery into an optional",
+            ));
+        }
+        let target = rep_of(self.state.input.types, conversion.target_ty)?;
+        let Some(cl) = target.cl_type() else {
+            return Err(Decline::new("conversion into an optional"));
+        };
+        let slot = Self::base_slot(destination);
+        let (stored, stored_rep) = self.slot(slot)?;
+        let scratch = self.builder.declare_var(cl);
+        self.slots.insert(slot, (scratch, target));
+        let lowered = self.explicit_convert(destination, conversion, argument);
+        self.slots.insert(slot, (stored, stored_rep));
+        lowered?;
+        let converted = self.builder.use_var(scratch);
+        let boxed = self.wrap_some(converted, target)?;
+        self.builder.def_var(stored, boxed);
+        Ok(())
     }
 
     /// Materialize supported reply types, then handle recovery/faults/capacity. Unrecovered faults
@@ -5631,6 +4260,7 @@ impl FunctionLower<'_, '_> {
             results.push(zero);
         }
         results.push(payload);
+        self.leave_tensor_roots()?;
         self.builder.ins().return_(&results);
         Ok(())
     }
@@ -5650,9 +4280,43 @@ impl FunctionLower<'_, '_> {
             resolve(self.state.input.types, conversion.target_ty.semantic_id()),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
         ) {
-            return Err(Decline::new("b64 to u64 conversion"));
+            // The pattern's upper half does not fit the `i64` carrier, so the value is
+            // zero-extended into an exact slot, which only a plan-checked flow may own.
+            if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
+                return Err(Decline::new("b64 to u64 conversion"));
+            }
+            let (pattern, _) = self.scalar(argument)?;
+            let exact = self.builder.ins().uextend(types::I128, pattern);
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, exact);
+            return Ok(());
         }
-        let (value, rep) = self.scalar(argument)?;
+        if bytes_u64_read(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return self.bytes_to_u64_convert(destination, conversion, argument);
+        }
+        // An exact `u64` converted to a trapping integer checks its range in full; every other
+        // integer operand narrows to the `i64` carrier as it is read.
+        let (value, rep) = self.scalar_wide(argument)?;
+        if rep == Rep::Int
+            && self.is_wide(value)
+            && let Some(to) = u64_to_trapping_int(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (variable, _) = self.place_slot(destination)?;
+            return self.wide_u64_to_int_convert(conversion, value, to, variable);
+        }
+        let value = if rep == Rep::Int {
+            self.conversion_source_int(conversion, value)?
+        } else {
+            value
+        };
         let (variable, slot_rep) = self.place_slot(destination)?;
         if rep == Rep::Set && slot_rep == Rep::List {
             let keys = self
@@ -5660,6 +4324,20 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("set keys result"))?;
             self.builder.def_var(variable, keys);
             return Ok(());
+        }
+        // A struct read as `json` becomes an object of its fields, not a boxed record.
+        if rep == Rep::Record
+            && slot_rep == Rep::Opt
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Struct(_)
+            )
+            && matches!(
+                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                Type::Primitive(Primitive::Json)
+            )
+        {
+            return self.struct_json_convert(conversion, value, variable);
         }
         // The operand carrier, not its declared open-data type, selects the payload tag.
         if rep != Rep::Opt
@@ -5680,14 +4358,21 @@ impl FunctionLower<'_, '_> {
             self.builder.def_var(variable, boxed);
             return Ok(());
         }
+        // The same box, read under the other open-data name: identity for a type onto itself,
+        // and for a json document read as `valor` (which accepts every document).
+        let source = resolve(self.state.input.types, conversion.source_ty.semantic_id());
+        let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
         if rep == Rep::Opt
             && slot_rep == Rep::Opt
-            && resolve(self.state.input.types, conversion.source_ty.semantic_id())
-                == resolve(self.state.input.types, conversion.target_ty.semantic_id())
-            && matches!(
-                resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Json | Primitive::Valor)
-            )
+            && (source == target
+                || matches!(
+                    (source, target),
+                    (
+                        Type::Primitive(Primitive::Json),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                ))
+            && matches!(target, Type::Primitive(Primitive::Json | Primitive::Valor))
         {
             self.builder.def_var(variable, value);
             return Ok(());
@@ -5700,6 +4385,41 @@ impl FunctionLower<'_, '_> {
             )
         {
             return self.open_map_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::Opt
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(target, Type::Primitive(Primitive::Json))
+        {
+            return self.open_json_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::List
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(
+                target,
+                Type::Array(element)
+                    if matches!(
+                        resolve(self.state.input.types, *element),
+                        Type::Primitive(Primitive::Valor)
+                    )
+            )
+        {
+            return self.open_list_convert(conversion, value, variable);
+        }
+        if rep == Rep::Opt
+            && slot_rep == Rep::List
+            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(
+                target,
+                Type::Array(element)
+                    if matches!(
+                        resolve(self.state.input.types, *element),
+                        Type::Bits(BitsWidth::B8)
+                    )
+            )
+        {
+            return self.open_bytes_convert(conversion, value, variable);
         }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,
@@ -6046,7 +4766,7 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::I8 => Ok(self.reduce_word(value, Reduction::Sign(8))),
                     NumericWidth::I16 => Ok(self.reduce_word(value, Reduction::Sign(16))),
                     NumericWidth::I32 => Ok(self.reduce_word(value, Reduction::Sign(32))),
-                    NumericWidth::I64 => Ok(value),
+                    NumericWidth::I64 | NumericWidth::U64 => Ok(value),
                     _ => Err(Decline::new("wrapping store at this width")),
                 }
             }
@@ -6132,8 +4852,19 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Deliver pending device faults before a host effect, as the interpreter's delivery points
+    /// do: a program that faulted in a kernel performs no later observable effect. Only a device
+    /// route has queued work to deliver.
+    fn device_barrier(&mut self) -> Lowered<()> {
+        if self.state.input.device.is_some() {
+            self.call_unrooted(&abi::device::DEVICE_FLUSH, &[])?;
+        }
+        Ok(())
+    }
+
     /// Select stream/display ABI after nested-tuple checks.
     fn print(&mut self, kind: MirDiagnosticKind, argument: &MirOperand) -> Lowered<()> {
+        self.device_barrier()?;
         let stream = match kind {
             MirDiagnosticKind::Nota | MirDiagnosticKind::Scribe => 0,
             MirDiagnosticKind::Vide | MirDiagnosticKind::Mone => 1,
@@ -6248,6 +4979,7 @@ impl FunctionLower<'_, '_> {
             Type::ModularWord(NumericWidth::I16) => Some(Reduction::Sign(16)),
             Type::ModularWord(NumericWidth::I32) => Some(Reduction::Sign(32)),
             Type::ModularWord(NumericWidth::I64) => Some(Reduction::Sign(64)),
+            Type::ModularWord(NumericWidth::U64) => Some(Reduction::Pattern64),
             _ => None,
         }
     }
@@ -6259,7 +4991,7 @@ impl FunctionLower<'_, '_> {
                 let mask = self.builder.ins().iconst(types::I64, mask);
                 self.builder.ins().band(value, mask)
             }
-            Reduction::Sign(64) => value,
+            Reduction::Sign(64) | Reduction::Pattern64 => value,
             Reduction::Sign(bits) => {
                 let shift = i64::from(64 - bits);
                 let raised = self.builder.ins().ishl_imm_u(value, shift);
@@ -6268,15 +5000,42 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// A word operand for modular arithmetic. A `wrapping<u64>` computes on its 64-bit pattern,
+    /// so an exact wider operand (a literal above `i64::MAX`, a `u64` intermediate) keeps its low
+    /// 64 bits: the wrap that the store would apply, taken before the operation.
+    fn word_operand(&mut self, operand: &MirOperand, pattern: bool) -> Lowered<(Value, Rep)> {
+        if !pattern {
+            return self.scalar(operand);
+        }
+        let (value, rep) = self.scalar_pattern(operand)?;
+        if rep == Rep::Int && self.is_wide(value) {
+            return Ok((self.builder.ins().ireduce(types::I64, value), rep));
+        }
+        Ok((value, rep))
+    }
+
+    /// Unsigned quotient or remainder of two 64-bit patterns; a zero divisor fails.
+    fn unsigned_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
+        self.trap_if(is_zero, "numerus division failed")?;
+        Ok(if remainder {
+            self.builder.ins().urem(a, b)
+        } else {
+            self.builder.ins().udiv(a, b)
+        })
+    }
+
     /// Compute then reduce modular results; `None` selects ordinary lowering.
     fn word_value(
         &mut self,
         value: &MirValue,
         reduction: Reduction,
     ) -> Lowered<Option<(Value, Rep)>> {
+        let unsigned = reduction == Reduction::Pattern64;
         let computed = match &value.kind {
             MirValueKind::Unary { op, operand } if matches!(op, MirUnOp::BitNot | MirUnOp::Neg) => {
-                let (operand, rep) = self.scalar(operand)?;
+                let (operand, rep) = self.word_operand(operand, unsigned)?;
                 if rep != Rep::Int {
                     return Ok(None);
                 }
@@ -6301,12 +5060,25 @@ impl FunctionLower<'_, '_> {
                         | MirBinOp::Shr
                 ) =>
             {
-                let (a, a_rep) = self.scalar(lhs)?;
-                let (b, b_rep) = self.scalar(rhs)?;
+                let (a, a_rep) = self.word_operand(lhs, unsigned)?;
+                let (b, b_rep) = self.word_operand(rhs, unsigned)?;
                 if a_rep != Rep::Int || b_rep != Rep::Int {
                     return Ok(None);
                 }
                 match op {
+                    MirBinOp::Div | MirBinOp::Mod if unsigned => {
+                        self.unsigned_div(a, b, *op == MirBinOp::Mod)?
+                    }
+                    MirBinOp::Shr if unsigned => {
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        let limit = self.builder.ins().iconst(types::I64, 64);
+                        let large =
+                            self.builder
+                                .ins()
+                                .icmp(IntCC::UnsignedGreaterThanOrEqual, b, limit);
+                        let moved = self.builder.ins().ushr(a, b);
+                        self.builder.ins().select(large, zero, moved)
+                    }
                     MirBinOp::Add => self.builder.ins().iadd(a, b),
                     MirBinOp::Sub => self.builder.ins().isub(a, b),
                     MirBinOp::Mul => self.builder.ins().imul(a, b),
@@ -6374,6 +5146,22 @@ impl FunctionLower<'_, '_> {
             }
             MirValueKind::Binary { op, lhs, rhs } => {
                 let result = rep_of(self.state.input.types, value.ty)?;
+                // A product with a `wrapping<u64>` operand is the word's modular product even
+                // where range typing gave the expression a plain `u64` type: it must not trap
+                // before the wrapping store that reduces it.
+                if *op == MirBinOp::Mul
+                    && result == Rep::Int
+                    && [lhs, rhs]
+                        .into_iter()
+                        .find_map(|operand| self.operand_word_width(operand))
+                        == Some(NumericWidth::U64)
+                {
+                    let (a, _) = self.word_operand(lhs, true)?;
+                    let (b, _) = self.word_operand(rhs, true)?;
+                    let product = self.builder.ins().imul(a, b);
+                    let exact = self.builder.ins().uextend(types::I128, product);
+                    return Ok((Some(exact), Rep::Int));
+                }
                 let cap = wide::cap_int(self.state.input.types, value.ty);
                 let narrow = result == Rep::Float && rounds_f32(self.state.input.types, value.ty);
                 let (computed, rep) = self.binary(*op, lhs, rhs, result, cap, narrow)?;
@@ -7051,11 +5839,24 @@ impl FunctionLower<'_, '_> {
         by_address: &[bool],
         args: &[MirOperand],
         param_reps: &[Rep],
+        callee: Option<MirFunctionId>,
         values: &mut Vec<Value>,
     ) -> Lowered<Vec<(StackSlot, usize, Rep)>> {
         let mut returns = Vec::new();
         for (position, arg) in args.iter().enumerate() {
-            let (value, have) = self.scalar(arg)?;
+            // A parameter that takes an exact `u64` as its pattern receives the pattern of the
+            // exact value, which no `i64` narrowing could carry.
+            let (value, have) = if callee.is_some_and(|id| self.state.patterns.param(id, position))
+            {
+                let (value, have) = self.scalar_wide(arg)?;
+                if have == Rep::Int {
+                    (self.u64_pattern(value)?, have)
+                } else {
+                    (value, have)
+                }
+            } else {
+                self.scalar(arg)?
+            };
             let value = match param_reps.get(position) {
                 Some(want) => self.coerce(value, have, *want)?,
                 None => value,
@@ -7125,6 +5926,7 @@ impl FunctionLower<'_, '_> {
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.generator => {
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&[]);
                 Ok(())
             }
@@ -7135,7 +5937,7 @@ impl FunctionLower<'_, '_> {
                     results.push(self.builder.ins().iconst(types::I8, 0));
                 }
                 if let Some(operand) = value
-                    && let (Some(value), have) = self.operand_narrow(operand)?
+                    && let (Some(value), have) = self.returned_value(operand)?
                 {
                     let value = self.coerce(value, have, self.ret_rep)?;
                     let value = if self.ret_narrow {
@@ -7148,6 +5950,7 @@ impl FunctionLower<'_, '_> {
                 if self.error_rep.is_some() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
                 }
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
@@ -7168,6 +5971,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(payload);
+                self.leave_tensor_roots()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }

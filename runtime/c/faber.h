@@ -307,7 +307,9 @@ static inline faber_i128 faber_mul_wide(faber_i128 a, faber_i128 b) {
 static inline faber_i128 faber_div_wide(faber_i128 a, faber_i128 b) {
     faber_i128 quotient;
     if (b == 0) {
-        faber_trap("numerus division failed");
+        /* A word division by zero is a modular failure, never the checked
+         * numerus one: the runner's single wrapping-divisor text. */
+        faber_trap("modulus division failed");
     }
     quotient = a / b;
     if (a % b != 0 && ((a < 0) != (b < 0))) {
@@ -1002,6 +1004,31 @@ static inline const char *faber_f32_text(float value, char *buffer) {
     buffer[at] = '\0';
     return buffer;
 }
+
+/* Emit runner-style display text for a generated fixed-lane vector carrier.
+ * The caller supplies a buffer sized for WIDTH lanes, the formatter's maximum
+ * output, and two separator bytes per lane. */
+#define FABER_VECTOR_SHOW(NAME, WIDTH, FORMAT, LANE_BUFFER_SIZE)                         \
+    static inline __attribute__((unused)) const char *faber_vector_##NAME##_text(        \
+        faber_vector_##NAME value, char *buffer) {                                       \
+        size_t at = 0;                                                                  \
+        size_t lane;                                                                    \
+        buffer[at++] = '[';                                                             \
+        for (lane = 0; lane < (WIDTH); lane++) {                                        \
+            char lane_buffer[LANE_BUFFER_SIZE];                                         \
+            const char *text = FORMAT(value.lanes[lane], lane_buffer);                  \
+            size_t length = strlen(text);                                               \
+            if (lane > 0) {                                                             \
+                buffer[at++] = ',';                                                     \
+                buffer[at++] = ' ';                                                    \
+            }                                                                           \
+            memcpy(buffer + at, text, length);                                          \
+            at += length;                                                               \
+        }                                                                               \
+        buffer[at++] = ']';                                                             \
+        buffer[at] = '\0';                                                           \
+        return buffer;                                                                  \
+    }
 
 /* ------------------------------------------------------------------------ */
 /* The 64-bit fast path                                                     */
@@ -3007,6 +3034,331 @@ FABER_MAP(i64, int64_t, FABER_LIST_EQ_SCALAR, FABER_HASH_I64, text, faber_text)
 FABER_MAP(text, faber_text, FABER_LIST_EQ_TEXT, FABER_HASH_TEXT, i64, int64_t)
 FABER_MAP(text, faber_text, FABER_LIST_EQ_TEXT, FABER_HASH_TEXT, text, faber_text)
 
+/* Dynamically tagged values. Every node, aggregate index, and aggregate item array is
+ * owned by the current arena; there is no process-global value store. Tables keep text keys
+ * in the runner's sorted order for dynamic display and extraction. */
+typedef enum faber_valor_tag {
+    FABER_VALOR_NIHIL,
+    FABER_VALOR_BIVALENS,
+    FABER_VALOR_NUMERUS,
+    FABER_VALOR_FRACTUS,
+    FABER_VALOR_TEXTUS,
+    FABER_VALOR_LISTA,
+    FABER_VALOR_TABULA
+} faber_valor_tag;
+
+typedef struct faber_valor faber_valor;
+typedef struct faber_valor_tabula_entry {
+    faber_text key;
+    faber_valor *value;
+} faber_valor_tabula_entry;
+
+struct faber_valor {
+    faber_valor_tag tag;
+    union {
+        bool bivalens;
+        int64_t numerus;
+        double fractus;
+        faber_text textus;
+        struct {
+            faber_valor **items;
+            int64_t len;
+        } lista;
+        struct {
+            faber_valor_tabula_entry *items;
+            int64_t len;
+            int64_t cap;
+        } tabula;
+    } as;
+};
+
+static inline faber_valor *faber_valor_alloc(faber_arena *arena, faber_valor_tag tag) {
+    faber_valor *value = faber_alloc(arena, sizeof *value);
+    memset(value, 0, sizeof *value);
+    value->tag = tag;
+    return value;
+}
+
+static inline faber_valor *faber_valor_nihil(faber_arena *arena) {
+    return faber_valor_alloc(arena, FABER_VALOR_NIHIL);
+}
+
+static inline faber_valor *faber_valor_bivalens(faber_arena *arena, bool value) {
+    faber_valor *out = faber_valor_alloc(arena, FABER_VALOR_BIVALENS);
+    out->as.bivalens = value;
+    return out;
+}
+
+static inline faber_valor *faber_valor_numerus(faber_arena *arena, int64_t value) {
+    faber_valor *out = faber_valor_alloc(arena, FABER_VALOR_NUMERUS);
+    out->as.numerus = value;
+    return out;
+}
+
+static inline faber_valor *faber_valor_fractus(faber_arena *arena, double value) {
+    faber_valor *out = faber_valor_alloc(arena, FABER_VALOR_FRACTUS);
+    out->as.fractus = value;
+    return out;
+}
+
+static inline faber_valor *faber_valor_textus(faber_arena *arena, faber_text value) {
+    faber_valor *out = faber_valor_alloc(arena, FABER_VALOR_TEXTUS);
+    out->as.textus = value;
+    return out;
+}
+
+static inline faber_valor *faber_valor_lista_new(faber_arena *arena, int64_t length) {
+    size_t bytes = faber_collection_allocation_size(length, sizeof(faber_valor *));
+    faber_valor *out = faber_valor_alloc(arena, FABER_VALOR_LISTA);
+    out->as.lista.items = bytes == 0 ? NULL : faber_alloc(arena, bytes);
+    if (bytes != 0) {
+        memset(out->as.lista.items, 0, bytes);
+    }
+    out->as.lista.len = length;
+    return out;
+}
+
+static inline void faber_valor_lista_set(faber_valor *list, int64_t index,
+                                         faber_valor *value) {
+    list->as.lista.items[faber_list_index(index, list->as.lista.len)] = value;
+}
+
+static inline faber_valor *faber_valor_tabula_new(faber_arena *arena, int64_t capacity) {
+    size_t bytes = faber_collection_allocation_size(capacity, sizeof(faber_valor_tabula_entry));
+    faber_valor *out = faber_valor_alloc(arena, FABER_VALOR_TABULA);
+    out->as.tabula.items = bytes == 0 ? NULL : faber_alloc(arena, bytes);
+    out->as.tabula.len = 0;
+    out->as.tabula.cap = capacity;
+    return out;
+}
+
+static inline void faber_valor_tabula_put(faber_valor *table, faber_text key,
+                                          faber_valor *value) {
+    int64_t at;
+    if (table == NULL || table->tag != FABER_VALOR_TABULA) {
+        faber_trap("valor table construction failed");
+    }
+    for (at = 0; at < table->as.tabula.len; ++at) {
+        int order = strcmp(table->as.tabula.items[at].key, key);
+        if (order == 0) {
+            table->as.tabula.items[at].value = value;
+            return;
+        }
+        if (order > 0) {
+            break;
+        }
+    }
+    if (table->as.tabula.len >= table->as.tabula.cap) {
+        faber_trap("valor table capacity exceeded");
+    }
+    memmove(table->as.tabula.items + at + 1, table->as.tabula.items + at,
+            (size_t)(table->as.tabula.len - at) * sizeof *table->as.tabula.items);
+    table->as.tabula.items[at] = (faber_valor_tabula_entry){key, value};
+    table->as.tabula.len++;
+}
+
+static inline bool faber_valor_numerus_i64(const faber_valor *value, int64_t *out) {
+    if (value == NULL || value->tag != FABER_VALOR_NUMERUS) {
+        return false;
+    }
+    *out = value->as.numerus;
+    return true;
+}
+
+static inline bool faber_valor_numerus_f64(const faber_valor *value, double *out) {
+    if (value == NULL || value->tag != FABER_VALOR_NUMERUS) {
+        return false;
+    }
+    *out = (double)value->as.numerus;
+    return true;
+}
+
+/* Aggregate extraction validates the whole dynamic value before allocating its typed result.
+ * A null result selects the caller's recovery as one transaction; no partial collection leaks
+ * into the visible result. */
+static inline faber_list_i64 *faber_valor_lista_numerus(faber_arena *arena,
+                                                        const faber_valor *value) {
+    faber_list_i64 *out;
+    int64_t at;
+    if (value == NULL || value->tag != FABER_VALOR_LISTA) {
+        return NULL;
+    }
+    for (at = 0; at < value->as.lista.len; ++at) {
+        if (value->as.lista.items[at] == NULL ||
+            value->as.lista.items[at]->tag != FABER_VALOR_NUMERUS) {
+            return NULL;
+        }
+    }
+    out = faber_list_i64_new(arena, value->as.lista.len);
+    for (at = 0; at < value->as.lista.len; ++at) {
+        out->items[at] = value->as.lista.items[at]->as.numerus;
+    }
+    out->len = value->as.lista.len;
+    return out;
+}
+
+static inline faber_map_text_i64 *faber_valor_tabula_numerus(
+    faber_arena *arena, const faber_valor *value) {
+    faber_map_text_i64 *out;
+    int64_t at;
+    if (value == NULL || value->tag != FABER_VALOR_TABULA) {
+        return NULL;
+    }
+    for (at = 0; at < value->as.tabula.len; ++at) {
+        faber_valor *item = value->as.tabula.items[at].value;
+        if (item == NULL || item->tag != FABER_VALOR_NUMERUS) {
+            return NULL;
+        }
+    }
+    out = faber_map_text_i64_new(arena);
+    for (at = 0; at < value->as.tabula.len; ++at) {
+        faber_map_text_i64_put(arena, out, value->as.tabula.items[at].key,
+                               value->as.tabula.items[at].value->as.numerus);
+    }
+    return out;
+}
+
+static inline size_t faber_valor_show_size(const faber_valor *value, faber_text yes,
+                                            faber_text no, faber_text none);
+static inline size_t faber_valor_show_write(const faber_valor *value, faber_text yes,
+                                             faber_text no, faber_text none,
+                                             char *out, size_t at);
+
+static inline size_t faber_valor_show_size(const faber_valor *value, faber_text yes,
+                                            faber_text no, faber_text none) {
+    size_t size = 0;
+    int64_t index;
+    if (value == NULL) {
+        return strlen(none);
+    }
+    switch (value->tag) {
+    case FABER_VALOR_NIHIL:
+        return strlen(none);
+    case FABER_VALOR_BIVALENS:
+        return strlen(value->as.bivalens ? yes : no);
+    case FABER_VALOR_NUMERUS: {
+        char buffer[32];
+        return (size_t)snprintf(buffer, sizeof buffer, "%" PRId64, value->as.numerus);
+    }
+    case FABER_VALOR_FRACTUS: {
+        char buffer[FABER_F64_TEXT];
+        return strlen(faber_f64_text(value->as.fractus, buffer));
+    }
+    case FABER_VALOR_TEXTUS:
+        return strlen(value->as.textus);
+    case FABER_VALOR_LISTA:
+        size = 2;
+        for (index = 0; index < value->as.lista.len; ++index) {
+            if (index > 0) {
+                size = faber_collection_size_add(size, 2);
+            }
+            size = faber_collection_size_add(
+                size, faber_valor_show_size(value->as.lista.items[index], yes, no, none));
+        }
+        return size;
+    case FABER_VALOR_TABULA:
+        size = 2;
+        for (index = 0; index < value->as.tabula.len; ++index) {
+            faber_valor_tabula_entry entry = value->as.tabula.items[index];
+            if (index > 0) {
+                size = faber_collection_size_add(size, 2);
+            }
+            size = faber_collection_size_add(size, faber_quote(NULL, entry.key));
+            size = faber_collection_size_add(size, 4);
+            size = faber_collection_size_add(size,
+                faber_valor_show_size(entry.value, yes, no, none));
+        }
+        return size;
+    }
+    faber_trap("invalid valor tag");
+}
+
+static inline size_t faber_valor_show_write(const faber_valor *value, faber_text yes,
+                                             faber_text no, faber_text none,
+                                             char *out, size_t at) {
+    int64_t index;
+    if (value == NULL) {
+        size_t length = strlen(none);
+        memcpy(out + at, none, length);
+        return at + length;
+    }
+    switch (value->tag) {
+    case FABER_VALOR_NIHIL: {
+        size_t length = strlen(none);
+        memcpy(out + at, none, length);
+        return at + length;
+    }
+    case FABER_VALOR_BIVALENS: {
+        faber_text text = value->as.bivalens ? yes : no;
+        size_t length = strlen(text);
+        memcpy(out + at, text, length);
+        return at + length;
+    }
+    case FABER_VALOR_NUMERUS: {
+        char buffer[32];
+        int length = snprintf(buffer, sizeof buffer, "%" PRId64, value->as.numerus);
+        memcpy(out + at, buffer, (size_t)length);
+        return at + (size_t)length;
+    }
+    case FABER_VALOR_FRACTUS: {
+        char buffer[FABER_F64_TEXT];
+        const char *text = faber_f64_text(value->as.fractus, buffer);
+        size_t length = strlen(text);
+        memcpy(out + at, text, length);
+        return at + length;
+    }
+    case FABER_VALOR_TEXTUS: {
+        size_t length = strlen(value->as.textus);
+        memcpy(out + at, value->as.textus, length);
+        return at + length;
+    }
+    case FABER_VALOR_LISTA:
+        out[at++] = '[';
+        for (index = 0; index < value->as.lista.len; ++index) {
+            if (index > 0) {
+                out[at++] = ',';
+                out[at++] = ' ';
+            }
+            at = faber_valor_show_write(value->as.lista.items[index], yes, no, none, out, at);
+        }
+        out[at++] = ']';
+        return at;
+    case FABER_VALOR_TABULA:
+        out[at++] = '{';
+        for (index = 0; index < value->as.tabula.len; ++index) {
+            faber_valor_tabula_entry entry = value->as.tabula.items[index];
+            size_t key_length;
+            if (index > 0) {
+                out[at++] = ',';
+                out[at++] = ' ';
+            }
+            out[at++] = '"';
+            key_length = faber_quote(out + at, entry.key);
+            at += key_length;
+            out[at++] = '"';
+            out[at++] = ':';
+            out[at++] = ' ';
+            at = faber_valor_show_write(entry.value, yes, no, none, out, at);
+        }
+        out[at++] = '}';
+        return at;
+    }
+    faber_trap("invalid valor tag");
+}
+
+static inline faber_text faber_valor_show(faber_arena *arena, const faber_valor *value,
+                                           faber_text yes, faber_text no, faber_text none) {
+    size_t length = faber_valor_show_size(value, yes, no, none);
+    char *buffer = faber_alloc(
+        arena, faber_collection_size_add(sizeof(faber_text_header),
+                                         faber_collection_size_add(length, 1)));
+    char *out = buffer + sizeof(faber_text_header);
+    size_t written = faber_valor_show_write(value, yes, no, none, out, 0);
+    out[written] = '\0';
+    return faber_text_seal(buffer, written,
+                           faber_text_count_cps(out, written));
+}
+
 /* ------------------------------------------------------------------------ */
 /* Elementwise list operators                                               */
 /* ------------------------------------------------------------------------ */
@@ -3811,5 +4163,228 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
     }
     return faber_text_make(arena, shown, length, (int64_t)length);
 }
+
+/* Heap-backed row-major tensor handles. A handle contains a pointer to shared
+ * storage, including the flat data buffer and copied shape. C assignment aliases
+ * the handle; call retain when creating an independently released copy, then
+ * release every retained handle. Generated code currently keeps these values
+ * through process exit, as it does for arena-owned collection values. */
+#define FABER_TENSOR_INLINE static inline __attribute__((unused))
+#define FABER_TENSOR(NAME, ELEM)                                                       \
+    typedef struct faber_tensor_##NAME##_storage {                                    \
+        size_t references;                                                            \
+        size_t rank;                                                                  \
+        size_t length; /* product(shape), with rank zero equal to one */               \
+        size_t data_length;                                                           \
+        int64_t *shape;                                                               \
+        ELEM *data;                                                                   \
+    } faber_tensor_##NAME##_storage;                                                  \
+    typedef struct faber_tensor_##NAME {                                              \
+        faber_tensor_##NAME##_storage *storage;                                       \
+    } faber_tensor_##NAME;                                                            \
+    FABER_TENSOR_INLINE size_t faber_tensor_##NAME##_shape_count(                     \
+        int64_t rank, const int64_t *shape) {                                         \
+        size_t count = 1;                                                             \
+        int64_t axis;                                                                 \
+        if (rank < 0 || (rank > 0 && shape == NULL) ||                               \
+            (uintmax_t)rank > (uintmax_t)SIZE_MAX / sizeof(int64_t)) {                \
+            faber_trap("tensor crea invalid shape");                                 \
+        }                                                                             \
+        for (axis = 0; axis < rank; axis++) {                                         \
+            uint64_t dimension;                                                       \
+            if (shape[axis] < 0) {                                                    \
+                faber_trap("tensor shape dimension must be non-negative");           \
+            }                                                                         \
+            dimension = (uint64_t)shape[axis];                                       \
+            if ((uint64_t)(size_t)dimension != dimension ||                          \
+                (dimension != 0 && count > SIZE_MAX / (size_t)dimension)) {           \
+                faber_trap("tensor element count overflow");                         \
+            }                                                                         \
+            count *= (size_t)dimension;                                               \
+        }                                                                             \
+        if (count > (size_t)INT64_MAX) {                                              \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        return count;                                                                 \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME##_storage *                              \
+    faber_tensor_##NAME##_storage_new(int64_t data_length, const ELEM *data,          \
+        int64_t rank, const int64_t *shape, bool allow_empty) {                       \
+        size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
+        size_t shape_bytes = (size_t)rank * sizeof(int64_t);                          \
+        size_t data_bytes;                                                            \
+        bool zero_fill = allow_empty && data_length == 0 && data == NULL;              \
+        faber_tensor_##NAME##_storage *storage;                                      \
+        if (zero_fill) {                                                              \
+            data_length = (int64_t)count;                                             \
+        }                                                                             \
+        if (data_length < 0 || (uint64_t)data_length != (uint64_t)count) {             \
+            faber_trap("tensor structa element count does not match shape");          \
+        }                                                                             \
+        if (data_length > 0 && data == NULL && !zero_fill) {                          \
+            faber_trap("tensor structa element count does not match shape");          \
+        }                                                                             \
+        if ((uintmax_t)data_length > (uintmax_t)SIZE_MAX / sizeof(ELEM)) {             \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        storage = malloc(sizeof *storage);                                            \
+        if (storage == NULL) {                                                        \
+            faber_trap("out of memory");                                              \
+        }                                                                             \
+        storage->references = 1;                                                      \
+        storage->rank = (size_t)rank;                                                 \
+        storage->length = count;                                                      \
+        storage->data_length = (size_t)data_length;                                   \
+        storage->shape = shape_bytes == 0 ? NULL : malloc(shape_bytes);               \
+        storage->data = NULL;                                                         \
+        if (shape_bytes != 0 && storage->shape == NULL) {                             \
+            free(storage);                                                            \
+            faber_trap("out of memory");                                              \
+        }                                                                             \
+        if (shape_bytes != 0) {                                                       \
+            memcpy(storage->shape, shape, shape_bytes);                               \
+        }                                                                             \
+        data_bytes = (size_t)data_length * sizeof(ELEM);                              \
+        if (data_bytes != 0) {                                                        \
+            if (zero_fill) {                                                          \
+                storage->data = calloc(data_bytes, 1);                                \
+            } else {                                                                  \
+                storage->data = malloc(data_bytes);                                   \
+            }                                                                         \
+            if (storage->data == NULL) {                                              \
+                free(storage->shape);                                                \
+                free(storage);                                                       \
+                faber_trap("out of memory");                                          \
+            }                                                                         \
+            if (!zero_fill) {                                                         \
+                memcpy(storage->data, data, data_bytes);                              \
+            }                                                                         \
+        }                                                                             \
+        return storage;                                                               \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty_shape(         \
+        int64_t rank, const int64_t *shape) {                                         \
+        faber_tensor_##NAME result;                                                   \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            0, NULL, rank, shape, true);                                              \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_filled_shape(        \
+        int64_t rank, const int64_t *shape, ELEM value) {                            \
+        size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
+        size_t index;                                                                 \
+        ELEM *data = NULL;                                                            \
+        faber_tensor_##NAME result;                                                   \
+        if (count > SIZE_MAX / sizeof(ELEM)) {                                       \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        if (count != 0) {                                                             \
+            data = malloc(count * sizeof(ELEM));                                     \
+            if (data == NULL) {                                                       \
+                faber_trap("out of memory");                                          \
+            }                                                                         \
+            for (index = 0; index < count; index++) {                                \
+                data[index] = value;                                                  \
+            }                                                                         \
+        }                                                                             \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            (int64_t)count, data, rank, shape, false);                                \
+        free(data);                                                                   \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty(void) {        \
+        return faber_tensor_##NAME##_empty_shape(0, NULL);                            \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_from(                \
+        int64_t data_length, const ELEM *data, int64_t rank, const int64_t *shape) {   \
+        faber_tensor_##NAME result;                                                   \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            data_length, data, rank, shape, false);                                   \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE int64_t faber_tensor_##NAME##_length(                         \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? 0 : (int64_t)tensor.storage->length;           \
+    }                                                                                 \
+    FABER_TENSOR_INLINE int64_t faber_tensor_##NAME##_rank(                           \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? 0 : (int64_t)tensor.storage->rank;             \
+    }                                                                                 \
+    FABER_TENSOR_INLINE const int64_t *faber_tensor_##NAME##_shape(                   \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? NULL : tensor.storage->shape;                  \
+    }                                                                                 \
+    FABER_TENSOR_INLINE const ELEM *faber_tensor_##NAME##_data(                       \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? NULL : tensor.storage->data;                  \
+    }                                                                                 \
+    FABER_TENSOR_INLINE bool faber_tensor_##NAME##_offset(                            \
+        faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices,              \
+        size_t *result) {                                                             \
+        size_t offset = 0;                                                            \
+        int64_t axis;                                                                 \
+        if (tensor.storage == NULL || rank < 0 ||                                    \
+            (size_t)rank != tensor.storage->rank ||                                   \
+            (rank > 0 && indices == NULL)) {                                         \
+            return false;                                                             \
+        }                                                                             \
+        for (axis = 0; axis < rank; axis++) {                                         \
+            int64_t dimension = tensor.storage->shape[axis];                         \
+            if (indices[axis] < 0 || indices[axis] >= dimension) {                    \
+                return false;                                                         \
+            }                                                                         \
+            offset = offset * (size_t)dimension + (size_t)indices[axis];              \
+        }                                                                             \
+        *result = offset;                                                             \
+        return true;                                                                  \
+    }                                                                                 \
+    FABER_TENSOR_INLINE ELEM faber_tensor_##NAME##_at(                                \
+        faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices) {            \
+        size_t offset;                                                                \
+        if (!faber_tensor_##NAME##_offset(tensor, rank, indices, &offset) ||          \
+            offset >= tensor.storage->data_length) {                                  \
+            faber_trap("tensor accipe invalid index");                               \
+        }                                                                             \
+        return tensor.storage->data[offset];                                          \
+    }                                                                                 \
+    FABER_TENSOR_INLINE void faber_tensor_##NAME##_set(                              \
+        faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices, ELEM value) {\
+        size_t offset;                                                                \
+        if (!faber_tensor_##NAME##_offset(tensor, rank, indices, &offset) ||          \
+            offset >= tensor.storage->data_length) {                                  \
+            faber_trap("tensor ponde invalid index");                                \
+        }                                                                             \
+        tensor.storage->data[offset] = value;                                         \
+    }                                                                                 \
+    FABER_TENSOR_INLINE ELEM faber_tensor_##NAME##_flat_at(                          \
+        faber_tensor_##NAME tensor, int64_t index) {                                 \
+        if (tensor.storage == NULL || index < 0 ||                                   \
+            (uint64_t)index >= (uint64_t)tensor.storage->data_length) {               \
+            faber_trap("tensor accipe invalid index");                               \
+        }                                                                             \
+        return tensor.storage->data[index];                                           \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_retain(              \
+        faber_tensor_##NAME tensor) {                                                 \
+        if (tensor.storage != NULL) {                                                \
+            if (tensor.storage->references == SIZE_MAX) {                            \
+                faber_trap("tensor reference count overflow");                       \
+            }                                                                         \
+            tensor.storage->references++;                                            \
+        }                                                                             \
+        return tensor;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE void faber_tensor_##NAME##_release(                           \
+        faber_tensor_##NAME *tensor) {                                                \
+        if (tensor != NULL && tensor->storage != NULL) {                             \
+            faber_tensor_##NAME##_storage *storage = tensor->storage;                 \
+            tensor->storage = NULL;                                                  \
+            if (--storage->references == 0) {                                        \
+                free(storage->data);                                                  \
+                free(storage->shape);                                                 \
+                free(storage);                                                       \
+            }                                                                         \
+        }                                                                             \
+    }
 
 #endif /* FABER_H */

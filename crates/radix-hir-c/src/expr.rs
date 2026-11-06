@@ -38,7 +38,7 @@ use crate::error::unsupported;
 use crate::helpers::Helper;
 use crate::items::Omission;
 use crate::leaf_routes;
-use crate::ty::{Elem, Inner, IntWidth, Ty, classify, int_width_of_bits, returns};
+use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
     DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral,
@@ -70,6 +70,10 @@ pub(crate) enum Value {
     Exact,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
+    /// A dynamically tagged value tree allocated from the current arena.
+    Valor,
+    /// An arena-owned regex carrier pointer.
+    Regex,
     /// A C truth value: a comparison, logical operator, literal, or boolean call.
     /// Statement conditions splice this text verbatim after `if`/`while`, requiring
     /// producer-supplied parentheses; the tag does not add or validate them.
@@ -79,6 +83,10 @@ pub(crate) enum Value {
     Void,
     /// A pointer to an arena-allocated list.
     List(Elem),
+    /// A flat tensor handle whose backing buffer and shape live on the C heap.
+    Tensor(TensorElem),
+    /// An inline, lane-count-specific vector value copied by C struct assignment.
+    Vector(TensorElem, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -117,8 +125,12 @@ impl From<Ty> for Value {
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
+            Ty::Valor => Value::Valor,
+            Ty::Regex => Value::Regex,
             Ty::Bool => Value::Truth,
             Ty::List(elem) => Value::List(elem),
+            Ty::Tensor(elem) => Value::Tensor(elem),
+            Ty::Vector(elem, width) => Value::Vector(elem, width),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -244,6 +256,11 @@ pub(crate) fn c_int64(value: i64) -> String {
         format!("INT64_C({value})")
     }
 }
+
+/// The report text of a failed `at` read (`apud`): the same payload the MIR
+/// lowering reports (`diagnostic_at_out_of_range` in `radix-module`), so a
+/// handler or `⊥` default sees the runner's failure on this route.
+pub(crate) const AT_OUT_OF_RANGE: &str = "at: index out of range or key missing";
 
 impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
@@ -397,6 +414,17 @@ impl Emitter<'_> {
         expr: &HirExpression,
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
+        if let HirLiteral::JsonValor(value) = literal
+            && let Some(Ty::Valor) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+        {
+            return self.valor_json_literal(value);
+        }
+        if expr
+            .ty
+            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Valor))
+        {
+            return self.valor_typed_literal(literal);
+        }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
         // map, not a `valor`.
         if let HirLiteral::JsonValor(value) = literal
@@ -452,12 +480,36 @@ impl Emitter<'_> {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
                     Some(Ty::Set(elem)) => self.empty_set(elem),
                     Some(Ty::Map(k, v)) => self.empty_map(k, v),
+                    Some(Ty::Tensor(elem)) => self.empty_tensor(expr, elem),
                     _ => self.empty_list(expr),
                 }
             }
-            HirExpressionKind::Array(elements) => self.list_literal(expr, elements),
+            HirExpressionKind::Array(elements) => {
+                match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
+                    Some(Ty::Vector(element, width)) => {
+                        self.vector_literal(elements, element, width)
+                    }
+                    Some(Ty::Valor) => self.valor_array_literal(elements),
+                    _ => self.list_literal(expr, elements),
+                }
+            }
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
+                if base.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                }) {
+                    return Err(unsupported("indexing a valor value"));
+                }
+                if let Some(Ty::Tensor(elem)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.tensor_index_read(base, index, elem);
+                }
+                if let Some(Ty::Vector(element, width)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.vector_read(base, index, element, width);
+                }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
                     None => self.list_read(base, index),
@@ -552,6 +604,9 @@ impl Emitter<'_> {
             HirExpressionKind::Clausura(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
             }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                self.call_default(body, default, expr)
+            }
             HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
             other => Err(unsupported(construct_name(other))),
         }
@@ -568,6 +623,11 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
+        if let HirExpressionKind::Array(elements) = &source.kind
+            && let Ty::Vector(element, width) = class
+        {
+            return self.vector_literal(elements, element, width);
+        }
         if Self::is_none_literal(source) {
             return self.none_of(class);
         }
@@ -613,6 +673,9 @@ impl Emitter<'_> {
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if matches!(class, Some(Ty::Valor)) {
+            return Err(unsupported("valor method outside the conversion subset"));
+        }
         if matches!(class, Some(Ty::Decimal)) {
             return Err(unsupported("decimal numeric method"));
         }
@@ -632,11 +695,17 @@ impl Emitter<'_> {
             let receiver = self.expr(receiver)?;
             return self.text_method(receiver, receiver_ty, method, args);
         }
+        if let Some(Ty::Tensor(elem)) = class {
+            return self.tensor_method(receiver, method, args, elem);
+        }
         if let Some(Ty::Set(_)) = class {
             return self.set_method(receiver, method, args);
         }
         if let Some(Ty::Map(..)) = class {
             return self.map_method(receiver, method, args);
+        }
+        if let Some(Ty::Regex) = class {
+            return Err(unsupported("regex matching operation"));
         }
         self.list_method(expr.ty, receiver, method, args)
     }
@@ -692,6 +761,89 @@ impl Emitter<'_> {
             Value::from(class),
         )
         .with_effect(effect))
+    }
+
+    /// Emit `call ⊥ default` as one statement expression: the call runs under a fresh
+    /// local `faber_chan`, so every fault it emits routes to this expression's handler
+    /// instead of the enclosing context, and a set channel evaluates the default into
+    /// the bound result. The default is emitted inside the failure branch — lazily
+    /// evaluated at run time — and its own failures take the enclosing route unchanged,
+    /// matching the analysis contract that `⊥` contains the call, not the fallback.
+    /// Works over any single-expression call body: a direct call, a method read such as
+    /// `xs.apud(i)`, or a checked window.
+    ///
+    /// # Errors
+    /// Rejects a body with statements or no tail expression, a missing result type, or
+    /// a default of another value class; propagates emission failures from the call and
+    /// the default.
+    fn call_default(
+        &mut self,
+        body: &radix_hir::HirBlock,
+        default: &HirExpression,
+        expr: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        if !body.statements.is_empty() {
+            return Err(unsupported("call default body with statements"));
+        }
+        let Some(call_expr) = body.expr.as_deref() else {
+            return Err(unsupported("call default without a call"));
+        };
+        let Some(ty) = expr.ty else {
+            return Err(unsupported("call default without a resolved type"));
+        };
+        let class = classify(self.types, ty)?;
+        self.support.need(Helper::Trap);
+        let channel = format!("faber_c{}", self.temps);
+        self.temps += 1;
+        self.channels.push(channel.clone());
+        let value = self.expr(call_expr);
+        let popped = self.channels.pop();
+        debug_assert_eq!(popped.as_deref(), Some(channel.as_str()));
+        let value = value?;
+        if value.value == Value::Void {
+            // A void call keeps statement shape: success falls through the same
+            // `if` the failure path reaches by its handler label.
+            let default_value = self.expr(default)?;
+            let default_value = self.settle(default_value, class)?;
+            if default_value.value != Value::from(class) {
+                return Err(unsupported("call default of another value class"));
+            }
+            let handler = if self.channel_handlers.remove(&channel) {
+                format!("{channel}_handler:; ")
+            } else {
+                String::new()
+            };
+            let text = wrap(
+                &format!("faber_chan {channel} = {{false, NULL}}; "),
+                &format!(
+                    "{}; {handler}if ({channel}.set) {{ {}; }}",
+                    value.text, default_value.text
+                ),
+            );
+            return Ok(Operand::new(text, Value::Void).with_effect(true));
+        }
+        // Bind the call's value first, so the handler label follows one complete
+        // declaration statement and the default overwrites only on failure.
+        let mut result = Operand::new(value.text, value.value);
+        let declaration = self.bind(&mut result)?;
+        let default_value = self.expr(default)?;
+        let default_value = self.settle(default_value, class)?;
+        if default_value.value != Value::from(class) {
+            return Err(unsupported("call default of another value class"));
+        }
+        let handler = if self.channel_handlers.remove(&channel) {
+            format!("{channel}_handler:; ")
+        } else {
+            String::new()
+        };
+        let text = wrap(
+            &format!("faber_chan {channel} = {{false, NULL}}; {declaration}"),
+            &format!(
+                "{handler}if ({channel}.set) {{ {} = {}; }} {}",
+                result.text, default_value.text, result.text
+            ),
+        );
+        Ok(Operand::new(text, value.value).with_effect(true))
     }
 
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
@@ -1084,8 +1236,26 @@ impl Emitter<'_> {
             }
             _ => {}
         }
+        // An unhandled text-payload fault aborts with the payload itself, the
+        // runner's unhandled form; other payload classes keep the generic trap.
+        let unhandled = match err {
+            Some(Ty::Text) => {
+                let channel_name = channel.as_deref().unwrap_or_default();
+                self.support.need(Helper::Trap);
+                Some(format!(
+                    "faber_abort((const char *)({channel_name}).value);"
+                ))
+            }
+            _ => None,
+        };
         let has_channel = channel.is_some();
-        let text = self.invoke_channel(&prelude, call, value, channel.as_deref())?;
+        let text = self.invoke_channel(
+            &prelude,
+            call,
+            value,
+            channel.as_deref(),
+            unhandled.as_deref(),
+        )?;
         // A boolean result carries its own parentheses like every truth operand.
         let text = if value == Value::Truth && prelude.is_empty() && !has_channel {
             format!("({text})")
@@ -1196,6 +1366,32 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// The failure route for one raised channel fault whose payload is text: the
+    /// active handler's channel and its label, else the caller's `faber_e` and
+    /// `faber_fail`, else a trap with the payload. Callers place the returned
+    /// statements behind their own guard and never assume the route returns. A
+    /// handled route names the handler label, so registration in
+    /// `channel_handlers` is what makes the enclosing block emit that label.
+    pub(crate) fn fault_route(&mut self, payload: &str) -> String {
+        if let Some(active_channel) = self.channels.last().cloned() {
+            self.channel_handlers.insert(active_channel.clone());
+            return format!(
+                "{active_channel} = (faber_chan){{true, (const void *)({payload})}}; goto {active_channel}_handler;"
+            );
+        }
+        let caller_has_channel = self
+            .current
+            .and_then(|current| self.functions.get(&current))
+            .is_some_and(|current| current.err.is_some());
+        if caller_has_channel {
+            return format!(
+                "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
+            );
+        }
+        self.support.need(Helper::Trap);
+        format!("faber_trap({payload});")
+    }
+
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
     /// `channel = None` only wraps the sequencing prelude. Otherwise a set error first
     /// jumps to the active handler, or propagates to the caller's channel, or traps when
@@ -1207,6 +1403,7 @@ impl Emitter<'_> {
         call: String,
         value: Value,
         channel: Option<&str>,
+        unhandled: Option<&str>,
     ) -> Result<String, CodegenError> {
         if let Some(channel) = channel {
             let caller_has_channel = self
@@ -1220,6 +1417,8 @@ impl Emitter<'_> {
                 )
             } else if caller_has_channel {
                 format!("if ({channel}.set) {{ *faber_e = {channel}; goto faber_fail; }}")
+            } else if let Some(with_payload) = unhandled {
+                format!("if ({channel}.set) {with_payload}")
             } else {
                 self.support.need(Helper::Trap);
                 format!("if ({channel}.set) faber_trap(\"unhandled error\");")
@@ -1286,11 +1485,21 @@ impl Emitter<'_> {
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
             Value::Text => "const char *".to_owned(),
+            Value::Valor => "faber_valor *".to_owned(),
+            Value::Regex => "faber_regex *".to_owned(),
             Value::Truth => {
                 self.support.need_bool();
                 "bool ".to_owned()
             }
             Value::List(elem) | Value::Set(elem) => self.elem_list_c_pointer(elem)?,
+            Value::Tensor(elem) => {
+                self.need_class(Ty::Tensor(elem));
+                self.c_type(Ty::Tensor(elem))?
+            }
+            Value::Vector(elem, width) => {
+                self.need_class(Ty::Vector(elem, width));
+                format!("{} ", self.c_type(Ty::Vector(elem, width))?)
+            }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
             Value::Float32 => "float ".to_owned(),
@@ -1701,9 +1910,32 @@ impl Emitter<'_> {
         }
     }
 
+    /// Emit a regex literal as an arena-owned carrier. The literal retains its
+    /// source pattern and trailing flags; scanning records translated text or a
+    /// deferred diagnostic without rejecting malformed check-only literals.
+    fn regex_literal(
+        &mut self,
+        pattern: radix_lexer::Symbol,
+        flags: Option<radix_lexer::Symbol>,
+    ) -> Result<Operand, CodegenError> {
+        let pattern = self.names.resolve_symbol(pattern);
+        let flags = flags.map_or_else(String::new, |symbol| {
+            self.names.resolve_symbol(symbol).to_owned()
+        });
+        let pattern = c_string(pattern)?;
+        let flags = c_string(&flags)?;
+        self.support.need(Helper::Regex);
+        Ok(Operand::new(
+            format!("faber_regex_literal(faber_a, {pattern}, {flags})"),
+            Value::Regex,
+        )
+        .with_effect(true))
+    }
+
     /// Emit an ordinary literal after type-specific cases have been handled.
     /// Text symbols use the matching name catalog's interner; decoded text goes through
-    /// the static literal pool. Big integers, JSON values, regexes, and embedded NULs reject.
+    /// the static literal pool. Big integers and JSON values reject; regexes are
+    /// handled by `regex_literal`, and embedded NULs reject.
     fn literal(&mut self, literal: &HirLiteral) -> Result<Operand, CodegenError> {
         match literal {
             HirLiteral::Int(value) => self.int(i128::from(*value)),
@@ -1730,7 +1962,7 @@ impl Emitter<'_> {
             // stored faithfully as a fresh byte list.
             HirLiteral::Octeti(symbol) => self.octeti_literal(*symbol),
             HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
-            HirLiteral::Regex(..) => Err(unsupported("regex literal")),
+            HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
             // dummy 0 that prints as the locale's none word.
             HirLiteral::Nil => Ok(Operand::new("(0)".to_owned(), Value::None)),
@@ -1766,6 +1998,9 @@ impl Emitter<'_> {
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))));
         let inner = self.expr(operand)?;
+        if matches!(inner.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         match op {
             HirUnOp::Neg if matches!(inner.value, Value::Float | Value::Float32) => {
                 Ok(Self::float_negate(&inner))
@@ -1872,6 +2107,9 @@ impl Emitter<'_> {
         }
         let l = self.expr(left)?;
         let r = self.expr(right)?;
+        if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
+            return Err(unsupported("vector lane lift outside the C carrier subset"));
+        }
         // `≈` / `≉` is tolerance equality over either family, never the C `==`
         // a float operand would make it.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
@@ -1906,7 +2144,14 @@ impl Emitter<'_> {
             }
             return self.float_binary(op, l, r);
         }
-        let wide = ty.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))));
+        // A word operand runs in the modular ring, whose reduction is the
+        // identity inside the exact window, so the helpers agree with the
+        // ether there — and the zero divisor traps as the modular failure the
+        // runner reports, not the checked numerus one.
+        let modular = |t: Option<radix_types::TypeId>| {
+            t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
+        };
+        let wide = modular(ty) || modular(left.ty) || modular(right.ty);
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod => {
@@ -2055,9 +2300,9 @@ impl Emitter<'_> {
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
     /// `wide` selects modular intermediate helpers only on the runtime path; folded results
-    /// still pass through `int` and its cap. With two constants, zero divisors, `i128`
-    /// overflow, and results outside the cap reject. A constant zero divisor with a dynamic
-    /// dividend instead reaches a runtime helper. Both operands must be integer carriers;
+    /// still pass through `int` and its cap. With two constants, an `i128` overflow and a
+    /// result outside the cap reject, while a constant zero divisor reaches the runtime
+    /// helper and faults as the runner does. Both operands must be integer carriers;
     /// earlier dispatch owns text concatenation, decimal operations, and float arithmetic.
     fn arithmetic(
         &mut self,
@@ -2092,12 +2337,11 @@ impl Emitter<'_> {
         let (Some(a), Some(b)) = (l.constant, r.constant) else {
             return self.runtime_arithmetic(op, helper, name, l, r, wide);
         };
-        if b == 0 {
-            match op {
-                HirBinOp::Div => return Err(unsupported("integer division by zero")),
-                HirBinOp::Mod => return Err(unsupported("integer remainder by zero")),
-                _ => {}
-            }
+        // A constant zero divisor still faults at run time: the runner runs
+        // the division and reports it, so folding must not turn it into an
+        // emission refusal. Send the pair through the runtime helper.
+        if b == 0 && matches!(op, HirBinOp::Div | HirBinOp::Mod) {
+            return self.runtime_arithmetic(op, helper, name, l, r, wide);
         }
         match fold(a, b) {
             Some(value) => self.int(value),
@@ -2250,9 +2494,19 @@ impl Emitter<'_> {
         };
         match fold_bitwise(op, a, b) {
             Some(value) => self.int(value),
-            None => Err(unsupported(
-                "integer constant beyond the 64-bit representation cap",
-            )),
+            // A pair the folder cannot hold (a shift past the exact window, a
+            // negative count) still runs: the runner evaluates it and faults,
+            // so the pair reaches the same runtime helper a dynamic operand
+            // pair takes.
+            None => {
+                self.support.need(Helper::Bitwise);
+                let effect = l.effect || r.effect;
+                let mut operands = [l, r];
+                let prelude = self.sequence(&mut operands)?;
+                let [l, r] = operands;
+                let text = wrap(&prelude, &format!("{name}({}, {})", l.text, r.text));
+                Ok(Operand::new(text, Value::Exact).with_effect(effect))
+            }
         }
     }
 
@@ -2545,6 +2799,7 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         match (class, value.value) {
+            (Ty::Regex, Value::Regex) => Ok(value),
             (Ty::Int, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)
@@ -2562,6 +2817,12 @@ impl Emitter<'_> {
                 Value::Float,
             )
             .with_effect(value.effect)),
+            (Ty::Tensor(slot), Value::Tensor(elem)) if slot == elem => Ok(value),
+            (Ty::Vector(slot, width), Value::Vector(elem, source_width))
+                if slot == elem && width == source_width =>
+            {
+                Ok(value)
+            }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
@@ -2793,6 +3054,7 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }
     }

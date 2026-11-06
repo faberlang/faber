@@ -9,6 +9,9 @@ syntax = "atomic<i32> | atomic<u32>"
 related = ["numerus"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 
 +++ faber

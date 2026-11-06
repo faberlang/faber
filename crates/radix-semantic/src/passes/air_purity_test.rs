@@ -853,6 +853,7 @@ fn ar2_dum_and_itera_variants_carry_no_catch_field() {
             filum: None,
             binding: index_def,
             binding_name: index_name,
+            binding_ty: None,
             iter: source,
             body,
             mutable: false,
@@ -1341,24 +1342,25 @@ functio parse_or_zero(textus s, numerus fallback) → numerus {
 }
 
 #[test]
-fn rejects_nary_range_product_loop_fail_closed() {
-    // NR-2 (nary-range-walk): the Cartesian `itera ab` product keeps the AIR
-    // fail-closed loop policy — the same `itera_loop` reject as the
-    // single-range and lockstep forms, with ranges and body still walked for
-    // nested purity facts.
-    let itera = air_errors(
+fn nested_range_clause_is_refused_before_air_checks() {
+    let diagnostics = analyze(
         r#"
 @ radix lane "air"
 functio grid(numerus m, numerus n) → numerus {
     varia numerus total ← 0
-    itera ab 0‥m, 0‥n sit i, j {
+    itera ab 0‥m, ab 0‥n sit i, j {
         total ← i
     }
     redde total
 }
 "#,
     );
-    expect_air_issue(&itera, "itera_loop");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses stay a named lowering refusal: {diagnostics:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------

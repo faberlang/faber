@@ -11,9 +11,12 @@
 //! FMIR filenames. Cluster placement takes precedence over ordinary engine selection and requires
 //! the CPU device-session route. Otherwise an explicit target delegates to its engine; an absent
 //! compiled-target feature is a usage error. With no target, eligible inputs try Cranelift JIT when
-//! compiled in. Only a compile-time decline permits interpretation: an execution failure is never
-//! retried. Runner-only options, ZIP archives, CLI entries, and certain imports prevent this JIT
-//! attempt; enabled device-session probing also keeps kernel inputs on the runner.
+//! compiled in; a program that declares kernels runs its host half on the JIT against the device
+//! session the resolved `--device`, `--threads` and `--partitions` select. Only a compile-time
+//! decline permits interpretation: an execution failure is never retried. Runner-only options,
+//! ZIP archives, CLI entries, and certain imports prevent this JIT attempt. Every landing on the
+//! interpreter other than `--device reference` is announced once (`ENGINE001`) before the program
+//! starts, and `--strict-engine` or `[run] strict-engine` turns it into a refusal.
 //!
 //! Interpretation accepts packages, manifestless files, and extracted ZIP packages. Parsed numeric
 //! CLI counts must be positive; route resolution checks device/worker/partition compatibility
@@ -43,12 +46,18 @@ use radix::module::diagnostics::Diagnostic;
 use radix::module::mir::StdioHost;
 use radix::program::mir::DeviceSelection;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use super::run_stats::{self, RunStatsArtifact};
+
+#[cfg(feature = "device-runtime")]
+#[path = "run_device_route.rs"]
+mod device_route;
+#[cfg(feature = "device-runtime")]
+use device_route::{finish_device_run, finish_failed_device_run, try_device_session};
 
 /// Execute a source path after input-shape checks and engine/device-route selection.
 ///
@@ -96,6 +105,20 @@ pub(super) fn cmd_run(args: RunArgs) {
         exit_status::exit_usage();
     }
 
+    // Fallbacks are announced (or, under strict engine mode, refused) from several depths of the
+    // run, so the policy and the pack that renders it are installed once, before any route.
+    faber_cli::engine_route::configure(
+        package::resolve_strict_engine(args.strict_engine, &input_path),
+        analysis_config(
+            &input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+        )
+        .ok()
+        .and_then(|(_, pack)| pack),
+    );
+
     // Cluster topology owns placement and admission; letting an ordinary engine claim the run
     // first would ignore the requested worker endpoints and their budgets.
     if args.cluster.is_some() {
@@ -111,10 +134,12 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
     }
 
-    match args.target {
+    // `Some` is a fallback to the interpreter that is announced before it starts; `None` is the
+    // oracle (`--device reference`), or a failure the interpreter route reports without running.
+    let fallback = match args.target {
         // An explicit interpreter and a default-engine decline converge here; keep their execution
         // and failure handling shared so fallback cannot acquire different semantics.
-        Some(crate::cli::RunTarget::Runner) => {}
+        Some(crate::cli::RunTarget::Runner) => None,
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
@@ -163,21 +188,27 @@ pub(super) fn cmd_run(args: RunArgs) {
             exit_status::exit_usage();
         }
         #[cfg(feature = "mir-clif")]
-        Some(crate::cli::RunTarget::ClifJit) => package::cmd_run_clif_jit(
-            &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
-            analysis_config(
+        // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
+        // before anything ran; the interpreter route below reports that failure, text and status.
+        Some(crate::cli::RunTarget::ClifJit) => {
+            package::cmd_run_clif_jit(
                 &input_path,
                 args.locale.as_deref(),
                 args.diagnostics_locale.as_deref(),
                 args.device_mode.to_compiler(),
-            )
-            .ok(),
-            &args.args,
-            diagnostic_mode,
-        ),
+                analysis_config(
+                    &input_path,
+                    args.locale.as_deref(),
+                    args.diagnostics_locale.as_deref(),
+                    args.device_mode.to_compiler(),
+                )
+                .ok(),
+                package_prep_reason(&input_path).is_some(),
+                &args.args,
+                diagnostic_mode,
+            );
+            None
+        }
         #[cfg(not(feature = "mir-clif"))]
         Some(crate::cli::RunTarget::ClifJit) => {
             eprintln!(
@@ -185,41 +216,20 @@ pub(super) fn cmd_run(args: RunArgs) {
             );
             exit_status::exit_usage();
         }
-        None => {
-            // The default engine tries clif-jit first and falls back to the
-            // MIR runner on any compile-time decline. Explicit reference runs
-            // stay on the runner; another explicit device may use JIT when
-            // package probing confirms there are no kernels.
-            #[cfg(feature = "mir-clif")]
-            if default_engine_takes_clif_jit(&args, &input_path) {
-                match package::run_default_engine_or_decline(
-                    &input_path,
-                    args.locale.as_deref(),
-                    args.diagnostics_locale.as_deref(),
-                    args.device_mode.to_compiler(),
-                    &args.args,
-                    args.debug,
-                ) {
-                    Some(never) => match never {},
-                    None => {
-                        if args.debug {
-                            eprintln!("debug: engine: runner (clif-jit declined at compile time)");
-                        }
-                    }
-                }
-            }
-        }
-    }
+        // The default engine tries the Cranelift JIT first and falls back to the MIR interpreter on
+        // any compile-time decline. Explicit reference runs stay on the interpreter.
+        None => match default_engine_route(&args, &input_path, diagnostic_mode) {
+            EngineRoute::Interpret(fallback) => fallback,
+            EngineRoute::Finished => return,
+        },
+    };
 
     if let Some(seed) = args.shuffle_seed {
         if !radix::module::mir::configure_shuffle_seed(seed) {
             eprintln!("note: shuffle seed already configured; the first value stays in effect");
         }
     }
-    #[cfg(all(feature = "device-runtime", target_os = "macos"))]
-    if args.debug {
-        radix_device_metal::set_report_counters(true);
-    }
+    enable_device_counter_report(args.debug);
 
     // Resolve device policy before interpretation so unsupported combinations produce a structured
     // refusal instead of launching with a silently ignored worker or partition count.
@@ -237,6 +247,10 @@ pub(super) fn cmd_run(args: RunArgs) {
         }
     };
 
+    if let Some(reason) = &fallback {
+        faber_cli::engine_route::note_host_interpreter(reason);
+    }
+
     interpret_path(
         &input_path,
         &args.args,
@@ -252,92 +266,196 @@ pub(super) fn cmd_run(args: RunArgs) {
     );
 }
 
-/// Whether the no-target route may attempt JIT compilation without dropping runner-only behavior.
+/// What the no-target route's JIT attempt left for `cmd_run` to do.
+enum EngineRoute {
+    /// The interpreter route follows. `Some` names why the host half executes on the slow MIR
+    /// interpreter, to be announced before it starts; `None` is the oracle (`--device reference`)
+    /// or a failure the interpreter route reports itself without running anything.
+    Interpret(Option<faber_cli::engine_route::HostFallback>),
+    /// The run is over: the JIT refused the host half of a kernel program and the interpreter
+    /// already ran it, over the package preparation the JIT attempt had made. A failure of that
+    /// run has been reported and ended the process.
+    Finished,
+}
+
+/// Run the no-target route's JIT attempt, or say why the run belongs to the interpreter.
 ///
-/// A true result is eligibility, not a guarantee that compilation will accept the program. This
-/// probe reads package/source information and may prepare a package to detect kernels; it does not
-/// execute the entry. It does not govern explicit `--target clif-jit` requests.
+/// `EngineRoute::Interpret(None)` means the interpreter route follows without an announcement:
+/// `--device reference` is the oracle by request, and a route-resolution, configuration, source or
+/// device-admission failure is reported by the interpreter route itself before any program code
+/// runs. `Interpret(Some(_))` names why the host half will execute on the slow MIR interpreter.
+/// An accepted JIT image owns the process and never returns.
 ///
-/// Device, worker, or partition requests normally stay on the interpreter/device path. A resolved
-/// non-reference device is the exception for kernel-free inputs: those run on the ordinary host
-/// engine, and the probe below ensures a device session is never used for them. Reference always
-/// selects the MIR runner. Statistics, shuffle-seed requests, ZIP archives, recognized CLI entries,
-/// and manifestless files with imports also keep the interpreted package path.
+/// Options only the interpreter serves (shuffle seeds and ZIP archives) skip the attempt with their
+/// reason. Statistics on kernel packages ride the JIT device-session bridge; kernel-free inputs
+/// with stats still use the interpreter's host meter. A program that declares an `@ cli` entry, or
+/// a lone file that imports a sibling module, is attempted too: the JIT route prepares it like the
+/// interpreter's package route, which binds the authored operands and options and links the
+/// imports, and a bad operand ends the run with the interpreter route's own report. Every other
+/// input is attempted: a program that declares kernels runs its host half on the JIT against
+/// the device session the resolved `--device`, `--threads` and `--partitions` select, and any
+/// other program compiles as one host program. Nothing here prepares the package a second time to
+/// choose the route: the kernel route decides from its single preparation, and when it must
+/// interpret a kernel program it does so over that same preparation (`Finished`).
 ///
-/// Route-resolution and enabled device-config failures stay on the interpreter path so its normal
-/// reporting owns the diagnostic. Best-effort declaration probes are not semantic admission;
-/// compile-time declines from the JIT still fall back if an unsupported input passes this filter.
-/// Cluster placement is handled before this helper is called.
-#[cfg(feature = "mir-clif")]
-fn default_engine_takes_clif_jit(args: &RunArgs, input_path: &Path) -> bool {
-    if args.device == Some(DeviceChoice::Auto)
-        || args.threads.is_some()
-        || args.partitions.is_some()
-        || args.stats
-        || args.stats_file.is_some()
-        || args.shuffle_seed.is_some()
-        || super::archive::is_zip_archive(input_path)
-    {
-        return false;
-    }
-    let selection = match resolve_route_options(args, input_path) {
-        Ok((selection, _)) => selection,
-        Err(_) => return false,
+/// A declined attempt can still read and analyze inputs but never executes program code, except
+/// the kernel route's own interpreter run. Cluster placement is handled before this helper is
+/// called.
+fn default_engine_route(
+    args: &RunArgs,
+    input_path: &Path,
+    diagnostic_mode: radix::services::DiagnosticMode,
+) -> EngineRoute {
+    use faber_cli::engine_route::HostFallback;
+    // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
+    let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
+        return EngineRoute::Interpret(None);
     };
     if selection == DeviceSelection::Reference {
-        return false;
+        return EngineRoute::Interpret(None);
     }
-    // The interpreter's package CLI route binds authored operands and options. The JIT route does
-    // not bind those option values, so running there could silently use defaults.
-    if input_declares_cli_entry(input_path) {
-        return false;
+    if args.shuffle_seed.is_some() {
+        return EngineRoute::Interpret(Some(HostFallback::ShuffleSeed));
     }
-    // A lone `.fab` file that imports a sibling module links through the
-    // package route on the interpreter (`norma:` and kernel imports are its
-    // exceptions); the single-file clif compile resolves no file imports, so
-    // those files keep the runner rather than silently unlink them.
-    if package::manifestless_file_declares_non_kernel_import(input_path) {
-        return false;
+    if super::archive::is_zip_archive(input_path) {
+        return EngineRoute::Interpret(Some(HostFallback::Archive));
     }
-    // A test-only file has nothing to run; the interpreter route names that
-    // refusal, so the JIT must not silently run its empty program.
-    if package::manifestless_file_is_test_only(input_path) {
-        return false;
-    }
-    if selection != DeviceSelection::Auto {
-        let Ok((config, _)) = script_package_config(
-            input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
-            args.safe,
-        ) else {
-            return false;
-        };
-        // A non-reference device is only a request to use device execution when this program
-        // actually declares kernels. Kernel-free inputs use the default host engine instead,
-        // without opening the selected device.
-        return matches!(
-            package::mir::package_declares_kernels(&config, input_path),
-            Ok(false)
-        );
-    }
-    #[cfg(feature = "device-runtime")]
+    #[cfg(feature = "mir-clif")]
     {
-        let Ok((config, _)) = script_package_config(
+        // A test-only file has nothing to run; the interpreter route names that refusal, so the
+        // JIT must not silently run its empty program.
+        if package::manifestless_file_is_test_only(input_path) {
+            return EngineRoute::Interpret(None);
+        }
+        let Ok((config, diagnostics_locale_pack)) = script_package_config(
             input_path,
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             args.safe,
         ) else {
-            return false;
+            return EngineRoute::Interpret(None);
         };
-        if device_session_selected(&config, input_path, DeviceSelection::Auto) {
-            return false;
+        let counters = || enable_device_counter_report(args.debug);
+        let stats_requested = args.stats || args.stats_file.is_some();
+        #[cfg(not(feature = "device-runtime"))]
+        if stats_requested {
+            return EngineRoute::Interpret(Some(HostFallback::Stats));
+        }
+        #[cfg(feature = "device-runtime")]
+        let stats_reporter = {
+            let stats_metadata = if stats_requested {
+                match run_stats::package_metadata(input_path) {
+                    Ok(metadata) => Some(metadata),
+                    Err(_) => return EngineRoute::Interpret(Some(HostFallback::Stats)),
+                }
+            } else {
+                None
+            };
+            let stats_started = Instant::now();
+            stats_metadata.map(|metadata| {
+                let stdout_stats = args.stats;
+                let stats_file = args.stats_file.clone();
+                let started = stats_started;
+                std::rc::Rc::new(
+                    move |device: package::mir::DeviceRunReceipt,
+                          host: Option<radix_mir_runner::RunnerStats>| {
+                        let mut artifact = RunStatsArtifact::new(
+                            metadata.clone(),
+                            host.unwrap_or_default(),
+                            elapsed_wall_ms(started),
+                            0,
+                        );
+                        artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
+                        let peak_note = format!(
+                            "device: peak allocated {} bytes",
+                            device.runtime.peak_allocated_bytes
+                        );
+                        if stdout_stats {
+                            let mut stdout = io::stdout().lock();
+                            let _ = writeln!(stdout, "device: dispatched (measured)");
+                            let _ = stdout.flush();
+                            eprintln!("{peak_note}");
+                        } else {
+                            println!("device: dispatched (measured)");
+                            println!("{peak_note}");
+                        }
+                        if let Err(error) =
+                            run_stats::emit(&artifact, stdout_stats, stats_file.as_ref())
+                        {
+                            run_stats::exit_for_emit_error("run statistics", &error);
+                        }
+                    },
+                )
+                    as std::rc::Rc<
+                        dyn Fn(
+                            package::mir::DeviceRunReceipt,
+                            Option<radix_mir_runner::RunnerStats>,
+                        ),
+                    >
+            })
+        };
+        let rendering = package::FailureRendering {
+            mode: if args.no_diagnostics {
+                radix::services::DiagnosticMode::Normal
+            } else {
+                radix::services::DiagnosticMode::Diagnostics
+            },
+            pack: diagnostics_locale_pack.clone(),
+        };
+        let routing = package::KernelRouting {
+            config: &config,
+            selection,
+            shape: cpu_device_shape(args, workers),
+            before_interpreter: &counters,
+            package_prep: package_prep_reason(input_path),
+            rendering: &rendering,
+            stats: stats_requested,
+            #[cfg(feature = "device-runtime")]
+            stats_reporter,
+        };
+        match package::run_default_engine_or_decline(
+            input_path,
+            args.locale.as_deref(),
+            args.diagnostics_locale.as_deref(),
+            args.device_mode.to_compiler(),
+            &args.args,
+            args.debug,
+            Some(&routing),
+        ) {
+            package::DefaultDecline::Announce(reason) => EngineRoute::Interpret(Some(reason)),
+            package::DefaultDecline::Silent => EngineRoute::Interpret(None),
+            package::DefaultDecline::Interpreted(Ok(())) => EngineRoute::Finished,
+            // The interpreted device route's failure, reported as `interpret_path` reports it.
+            package::DefaultDecline::Interpreted(Err(diagnostics)) => {
+                eprint_run_diagnostics(
+                    &diagnostics,
+                    diagnostic_mode,
+                    diagnostics_locale_pack.as_ref(),
+                    eprint_route_diagnostics,
+                );
+                exit_status::exit_for_run_diagnostics(&diagnostics);
+            }
         }
     }
-    true
+    #[cfg(not(feature = "mir-clif"))]
+    {
+        let _ = (workers, diagnostic_mode);
+        EngineRoute::Interpret(Some(HostFallback::NoJitInBuild))
+    }
+}
+
+/// Turn on Metal's end-of-run counters report when `--debug` asks for it.
+///
+/// Only the interpreter route reports them, so this runs when the interpreter is about to start:
+/// from `cmd_run` for an interpreter run, and from the kernel route when the JIT's refusal hands
+/// the run to the interpreter. Without the Metal device runtime it does nothing.
+fn enable_device_counter_report(debug: bool) {
+    let _ = debug;
+    #[cfg(all(feature = "device-runtime", target_os = "macos"))]
+    if debug {
+        radix_device_metal::set_report_counters(true);
+    }
 }
 
 /// Return source-run refusal guidance for existing files ending in `.fmir` or `.fmir.txt`.
@@ -381,7 +499,6 @@ pub(super) fn fmir_image_input_error(path: &Path) -> Option<String> {
 /// `cluster_configuration_invalid`; the original diagnostic's structured class is not preserved.
 /// Execution failures keep the service diagnostics and are not retried. Diagnostics go to stderr;
 /// success returns, while failures and artifact-write errors terminate the process.
-#[cfg_attr(not(feature = "device-runtime"), allow(unused_variables))]
 #[cfg(feature = "device-runtime")]
 fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::DiagnosticMode) {
     let fail = |message: String| -> ! {
@@ -424,6 +541,7 @@ fn run_cluster(args: &crate::cli::RunArgs, path: &Path, mode: radix::services::D
         None
     };
     let mut host = StdioHost::with_argumenta(args.args.clone());
+    faber_cli::engine_route::note_host_interpreter(&faber_cli::engine_route::HostFallback::Cluster);
     let started = Instant::now();
     match package::cluster::run_package(
         &config,
@@ -946,7 +1064,9 @@ fn analysis_config(
 /// A single `.fab` file is its own entry; other paths use package discovery. Discovery/read failure
 /// or an unrecognized declaration returns false without diagnostics, leaving the actual run to
 /// report errors. Detection uses `crate::script::source_declares_cli_entry`, whose reader is the
-/// product default; recognition under other reader locales is not verified by this probe.
+/// product default; recognition under other reader locales is not verified by this probe. The JIT
+/// routes use the answer to prepare the entry like the interpreter's package route, which binds
+/// the authored operands and options.
 #[cfg(feature = "mir-clif")]
 fn input_declares_cli_entry(input_path: &Path) -> bool {
     let entry = if is_single_fab_file(input_path) {
@@ -960,6 +1080,24 @@ fn input_declares_cli_entry(input_path: &Path) -> bool {
     fs::read_to_string(&entry).is_ok_and(|source| {
         crate::script::source_declares_cli_entry(&entry.display().to_string(), &source)
     })
+}
+
+/// Why a JIT run of `input_path` must be prepared like the interpreter's package route, or `None`.
+///
+/// The generic single-input compile binds no `@ cli` operands or options and resolves no sibling
+/// imports of a lone `.fab` file (`norma:` and kernel imports are its exceptions). A unit that
+/// needs either is prepared by the package route instead, which does both. The reason names what
+/// the interpreter would have been left to do, for builds that cannot prepare that way.
+#[cfg(feature = "mir-clif")]
+fn package_prep_reason(input_path: &Path) -> Option<faber_cli::engine_route::HostFallback> {
+    use faber_cli::engine_route::HostFallback;
+    if input_declares_cli_entry(input_path) {
+        Some(HostFallback::CliEntry)
+    } else if package::manifestless_file_declares_non_kernel_import(input_path) {
+        Some(HostFallback::FileImports)
+    } else {
+        None
+    }
 }
 
 /// Whether an interpreted path needs the package-MIR dispatcher for discovery/import linking.
@@ -981,412 +1119,6 @@ pub(super) fn is_package_interpret_input(path: &Path) -> bool {
 #[cfg(any(test, feature = "mir-clif"))]
 pub(super) fn is_single_fab_file(path: &Path) -> bool {
     path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("fab")
-}
-
-/// Probe device-session eligibility without executing: GPUs select a session only when host-form
-/// package preparation finds kernels; `reference` never does; `auto`/`cpu` likewise require kernels.
-///
-/// Preparation errors leave automatic/CPU ownership to their existing fallback. For explicit
-/// GPUs, an error retains the device route so it can report its diagnostics; a confirmed absence
-/// of kernels lets the caller use ordinary host execution without opening hardware. Automatic
-/// device admission never selects the CPU device. Normal `auto`/`cpu` execution uses its prepared
-/// unit to decide and execute together; this separate probe is for engine gating or error fallback,
-/// not a reusable proof that admission will succeed.
-#[cfg(feature = "device-runtime")]
-fn device_session_selected(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    selection: DeviceSelection,
-) -> bool {
-    match selection {
-        DeviceSelection::Metal | DeviceSelection::Cuda => {
-            package::mir::package_declares_kernels(config, input).unwrap_or(true)
-        }
-        DeviceSelection::Reference => false,
-        DeviceSelection::Auto | DeviceSelection::Cpu => {
-            package::mir::package_declares_kernels(config, input).unwrap_or(false)
-        }
-    }
-}
-
-/// Attempt an in-process device session, preserving the distinction between no route and failure.
-///
-/// `None` permits host interpretation because nothing ran. `Some(Ok(()))` means execution and
-/// requested reporting finished; `Some(Err(diagnostics))` is final and must not be retried.
-/// `reference` declines immediately; a GPU session is opened only if a kernel probe claims the
-/// program. Normal `auto`/`cpu` preparation uses the same lowered unit for kernel detection and
-/// execution; preparation-error fallback is owned by the package service. The `cpu` shape supplies
-/// CPU workers and CPU/GPU partitions; GPU helpers clear the worker count, while automatic GPU
-/// execution uses its default shape.
-///
-/// Program output goes through `host`; statistics may write stdout/files and artifact-write failure
-/// exits. Other preparation, admission, image-build, and execution failures are returned.
-#[cfg(feature = "device-runtime")]
-#[allow(clippy::too_many_arguments)]
-fn try_device_session(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    selection: DeviceSelection,
-    cpu: package::mir::CpuDeviceShape,
-    host: &mut StdioHost,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-) -> Option<Result<(), Vec<Diagnostic>>> {
-    match selection {
-        DeviceSelection::Reference => None,
-        DeviceSelection::Cpu => run_cpu_on_device_session_with(
-            config,
-            input,
-            cpu,
-            host,
-            stats,
-            stats_file,
-            &mut io::stdout(),
-        ),
-        DeviceSelection::Metal | DeviceSelection::Cuda => {
-            if device_session_selected(config, input, selection) {
-                Some(run_on_device_session(
-                    config, input, selection, cpu, host, stats, stats_file,
-                ))
-            } else {
-                None
-            }
-        }
-        DeviceSelection::Auto => {
-            let mut registry = package::mir::system_device_registry();
-            run_auto_on_device_session_with(
-                config,
-                input,
-                &mut registry,
-                host,
-                stats,
-                stats_file,
-                &mut io::stdout(),
-            )
-        }
-    }
-}
-
-/// Attempt automatic GPU admission using an injected registry, host, and reporting sink.
-///
-/// A kernel-free package yields `None` before execution; preparation/admission/execution failures
-/// that belong to the device route yield `Some(Err(_))`. A metadata error is claimed only when the
-/// independent kernel probe selects a session, otherwise reference execution reports its own error.
-/// Admission can mutate the registry. `out` receives human device notes; artifact destinations
-/// still come from `stats` and `stats_file`, so it is not a capture of all command output.
-#[cfg(feature = "device-runtime")]
-#[allow(clippy::too_many_arguments)]
-fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    registry: &mut radix_device_core::registry::DeviceRegistry,
-    host: &mut H,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-    out: &mut dyn io::Write,
-) -> Option<Result<(), Vec<Diagnostic>>> {
-    let stats_requested = stats || stats_file.is_some();
-    let metadata = if stats_requested {
-        match run_stats::package_metadata(input) {
-            Ok(metadata) => Some(metadata),
-            // Metadata failure precedes any run: keep the route the package
-            // would have taken (device reports it, CPU reports its own).
-            Err(diagnostic) => {
-                return device_session_selected(config, input, DeviceSelection::Auto)
-                    .then(|| Err(vec![*diagnostic]));
-            }
-        }
-    } else {
-        None
-    };
-    let started = Instant::now();
-    match package::mir::run_package_on_device_session_if_kernels(
-        config,
-        input,
-        registry,
-        host,
-        stats_requested,
-    ) {
-        Ok(None) => None,
-        Ok(Some(run)) => Some(finish_device_run(
-            run, metadata, started, stats, stats_file, out, 0,
-        )),
-        Err(failure) => Some(Err(finish_failed_device_run(
-            failure, metadata, started, stats, stats_file, out,
-        ))),
-    }
-}
-
-/// Attempt a CPU device session with the requested workers/partitions and injected host/note sink.
-///
-/// Returns `None` only when the device route does not claim the input; a claimed failure is final.
-/// Package services select the default worker count when absent and run kernels through the device
-/// session, not the sequential reference path. Metadata ownership and artifact effects match the
-/// automatic GPU helper; `out` captures human notes, not JSON artifact or program output.
-#[cfg(feature = "device-runtime")]
-fn run_cpu_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    cpu: package::mir::CpuDeviceShape,
-    host: &mut H,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-    out: &mut dyn io::Write,
-) -> Option<Result<(), Vec<Diagnostic>>> {
-    let stats_requested = stats || stats_file.is_some();
-    let metadata = if stats_requested {
-        match run_stats::package_metadata(input) {
-            Ok(metadata) => Some(metadata),
-            Err(diagnostic) => {
-                return device_session_selected(config, input, DeviceSelection::Cpu)
-                    .then(|| Err(vec![*diagnostic]));
-            }
-        }
-    } else {
-        None
-    };
-    let started = Instant::now();
-    match package::mir::run_package_on_cpu_device_session(config, input, cpu, host, stats_requested)
-    {
-        Ok(None) => None,
-        Ok(Some(run)) => Some(finish_device_run(
-            run, metadata, started, stats, stats_file, out, 0,
-        )),
-        Err(failure) => Some(Err(finish_failed_device_run(
-            failure, metadata, started, stats, stats_file, out,
-        ))),
-    }
-}
-
-/// Human marker identifying a device-session statistics report, not a guarantee of GPU timings.
-/// Emitted only when both package metadata and collected runner statistics are present.
-#[cfg(feature = "device-runtime")]
-const DEVICE_STATS_MARKER: &str = "device: dispatched (measured)";
-
-/// Run `input` on the in-process device session over the system registry,
-/// emitting host stats and a device receipt with `DEVICE_STATS_MARKER` when requested.
-///
-/// Multiple Metal partitions request shared spanning; CUDA partitions request that many physical
-/// devices. GPU sessions clear CPU worker settings but retain partition count. The caller must
-/// supply an explicit GPU selection; `auto` and CPU use their separate preparation/decline helpers.
-/// Requested artifact-write failures terminate the process.
-///
-/// # Errors
-///
-/// Returns metadata, admission, MIR preparation, image-build, or execution diagnostics. A failed
-/// execution may emit collected statistics before returning; it is never retried.
-#[cfg(feature = "device-runtime")]
-fn run_on_device_session(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    selection: DeviceSelection,
-    shape: package::mir::CpuDeviceShape,
-    host: &mut StdioHost,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-) -> Result<(), Vec<Diagnostic>> {
-    let metal_span = if shape.partitions.get() > 1 {
-        package::mir::MetalSpan::Shared
-    } else {
-        package::mir::MetalSpan::Unspanned
-    };
-    // `--partitions N` on CUDA puts each partition on its own physical device.
-    let cuda_partitions = if selection == DeviceSelection::Cuda {
-        shape.partitions.get()
-    } else {
-        1
-    };
-    let mut registry = package::mir::system_device_registry_spanning(metal_span, cuda_partitions);
-    run_on_device_session_shaped_with(
-        config,
-        input,
-        selection,
-        &mut registry,
-        host,
-        stats,
-        stats_file,
-        &mut io::stdout(),
-        package::mir::CpuDeviceShape {
-            workers: None,
-            ..shape
-        },
-    )
-}
-
-/// Run an explicit device session with an injected registry/host/note sink and default shape.
-///
-/// Uses the same explicit-session route as `run_on_device_session`, but with one partition and no
-/// worker override. Requested statistics have its output and fatal write-failure policy; `out`
-/// captures only human reporting notes, not host output or the JSON artifact. Used by route tests.
-///
-/// # Errors
-///
-/// Returns preparation/admission/execution diagnostics without retrying, including metadata errors
-/// before launch and failures carrying partial measurements after launch.
-#[cfg(feature = "device-runtime")]
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn run_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    selection: DeviceSelection,
-    registry: &mut radix_device_core::registry::DeviceRegistry,
-    host: &mut H,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-    out: &mut dyn io::Write,
-) -> Result<(), Vec<Diagnostic>> {
-    run_on_device_session_shaped_with(
-        config,
-        input,
-        selection,
-        registry,
-        host,
-        stats,
-        stats_file,
-        out,
-        package::mir::CpuDeviceShape::default(),
-    )
-}
-
-/// Run an explicit session with an injected registry and an already-resolved partition shape.
-///
-/// Statistics metadata, when requested, is obtained before timing/launch; metadata failure returns
-/// immediately. Package services own MIR preparation, validation, and admission. Post-launch
-/// failures retain partial measurements for reporting, while pre-launch failures carry none.
-/// Registry admission and host execution may mutate their inputs; program effects are not rolled
-/// back. Artifact-write failures terminate the process.
-///
-/// # Errors
-///
-/// Returns metadata or package-service diagnostics. A post-launch failure can emit a statistics
-/// artifact first; it is not a signal to retry on another engine.
-#[cfg(feature = "device-runtime")]
-#[allow(clippy::too_many_arguments)]
-fn run_on_device_session_shaped_with<H: radix_mir_runner::Host + ?Sized>(
-    config: &radix::module::driver::Config,
-    input: &Path,
-    selection: DeviceSelection,
-    registry: &mut radix_device_core::registry::DeviceRegistry,
-    host: &mut H,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-    out: &mut dyn io::Write,
-    shape: package::mir::CpuDeviceShape,
-) -> Result<(), Vec<Diagnostic>> {
-    let stats_requested = stats || stats_file.is_some();
-    let metadata = if stats_requested {
-        Some(run_stats::package_metadata(input).map_err(|diagnostic| vec![*diagnostic])?)
-    } else {
-        None
-    };
-    let started = Instant::now();
-    match package::mir::run_package_on_device_session_shaped(
-        config,
-        input,
-        selection,
-        registry,
-        host,
-        stats_requested,
-        shape,
-    ) {
-        Ok(run) => finish_device_run(run, metadata, started, stats, stats_file, out, 0),
-        Err(failure) => Err(finish_failed_device_run(
-            failure, metadata, started, stats, stats_file, out,
-        )),
-    }
-}
-
-/// A device run that failed after it started executing still emits its stats
-/// artifact with the run's sysexits class, the host meter and device receipt
-/// up to the failure; the caller then reports the returned diagnostics. A
-/// failure before launch has nothing to report. `metadata == None` or absent runner statistics
-/// suppresses artifact emission; no missing measurements are synthesized. Never re-executes the
-/// program. Artifact-emission errors that return are appended, while fatal write failures exit.
-#[cfg(feature = "device-runtime")]
-fn finish_failed_device_run(
-    failure: package::mir::DeviceSessionFailure,
-    metadata: Option<run_stats::PackageMetadata>,
-    started: Instant,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-    out: &mut dyn io::Write,
-) -> Vec<Diagnostic> {
-    let package::mir::DeviceSessionFailure { diagnostics, run } = failure;
-    if let Some(run) = run {
-        // The run's own failure is the one reported: `finish_device_run`
-        // exits the process itself when the artifact cannot be written, so
-        // anything it does return is added to that failure.
-        if let Err(artifact) = finish_device_run(
-            run,
-            metadata,
-            started,
-            stats,
-            stats_file,
-            out,
-            exit_status::status_for_run_diagnostics(&diagnostics),
-        ) {
-            return diagnostics.into_iter().chain(artifact).collect();
-        }
-    }
-    diagnostics
-}
-
-/// Report a completed or partially failed session without running more program code.
-///
-/// Both package `metadata` and collected runner stats must be present to emit anything. `exit` is
-/// recorded in the artifact, including a failed run's classified status. Host wall milliseconds and
-/// cold-start/device counters are attached without summing overlapping phase timers.
-///
-/// Human marker/peak-note writes to `out` are best effort. With stdout JSON enabled the peak note
-/// goes to stderr; otherwise it goes to `out`. The actual artifact uses `run_stats::emit` and exits
-/// on write failure. The current implementation otherwise always returns `Ok(())`, including when
-/// either prerequisite for emission is absent.
-#[cfg(feature = "device-runtime")]
-fn finish_device_run(
-    run: package::mir::DeviceSessionRun,
-    metadata: Option<run_stats::PackageMetadata>,
-    started: Instant,
-    stats: bool,
-    stats_file: Option<&std::path::PathBuf>,
-    out: &mut dyn io::Write,
-    exit: i32,
-) -> Result<(), Vec<Diagnostic>> {
-    let package::mir::DeviceSessionRun {
-        stats: run_stats_value,
-        phases,
-        device,
-        ..
-    } = run;
-    if let (Some(metadata), Some(runner_stats)) = (metadata, run_stats_value) {
-        writeln!(out, "{DEVICE_STATS_MARKER}").ok();
-        // `--stats` frames JSON on stdout alongside the device marker and any program output.
-        // Keep the extra human peak note on stderr in that mode, rather than between those records.
-        // In file-only mode the peak note remains on `out`; it is also retained in the artifact.
-        let peak_note = format!(
-            "device: peak allocated {} bytes",
-            device.runtime.peak_allocated_bytes
-        );
-        if stats {
-            eprintln!("{peak_note}");
-        } else {
-            writeln!(out, "{peak_note}").ok();
-        }
-        let mut artifact =
-            RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
-                .with_cold_start(run_stats::ColdStartMetadata {
-                    image_build_ns: phases.image_build_ns,
-                    emission_ns: phases.image_emission_ns,
-                    ptx_compile_ns: phases.image_ptx_compile_ns,
-                    module_compile_ns: phases.module_compile_ns,
-                    execution_ns: phases.execution_ns,
-                });
-        artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
-        if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
-            run_stats::exit_for_emit_error("run statistics", &error);
-        }
-    }
-    Ok(())
 }
 
 /// Resolve device selection, then CPU workers, then partition compatibility before launch.

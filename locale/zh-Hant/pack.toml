@@ -1949,6 +1949,10 @@ help = "使運算式型別符合預期型別"
 message = "運算式型別不相符"
 help = "使運算式型別符合預期型別"
 
+[diagnostics.SEM010.issues.main_exit_requires_integer]
+message = "main 結束運算式必須是整數型別"
+help = "為 main 結束碼使用整數運算式"
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知型別的外部值（{found}）不能存入型別為 {expected} 的儲存格"
 help = "用轉換強制完成信任轉移：`value ↦ {expected}`"
@@ -4545,3 +4549,36 @@ help = "用 runner 或產生的 Rust 執行資源作用域"
 [diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
 message = "無法證明同步遍歷的張量來源形狀相等"
 help = "使用已知秩相同且每個軸的長度均已證明相等的張量來源；僅元素總數相同並不足夠。"
+
+
+[diagnostics.PARSE001.issues.itera_bare_comma_source]
+message = "itera 標頭中的逗號後必須接新的 {ex} 或 {ab} 子句"
+help = "鎖步來源之間使用 {et}，或在逗號後重複寫入 {ex} / {ab}"
+
+[diagnostics.PARSE001.issues.itera_de_comma_clause]
+message = "de 迭代標頭只能有一個來源，不能帶逗號子句"
+help = "保留一個 de 來源；不要將 de 與巢狀子句組合"
+
+[diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
+message = "迭代繫結組的數量與子句數不符"
+help = "每個迴圈子句寫一個逗號分隔的繫結組"
+
+[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
+message = "暫不支援巢狀迴圈子句"
+help = "目前請使用一個迴圈子句"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_unproven]
+message = "無法證明鎖步來源的長度相等"
+help = "使用靜態可知長度相等的來源"
+
+[diagnostics.SEM010.issues.itera_lockstep_map_or_set_unsupported]
+message = "鎖步來源不支援映射和集合"
+help = "使用由 {et} 連接的清單來源"
+
+[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+message = "鎖步 {ex} 子句不能將範圍與可迭代來源混合"
+help = "使用範圍子句 {ab}，或在 {ex} 中僅使用可迭代來源"
+
+[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+message = "範圍子句 {ab} 不能用 {et} 連接來源"
+help = "將每個範圍寫成逗號後的獨立子句"
