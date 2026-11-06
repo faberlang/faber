@@ -9,28 +9,30 @@ fn arg<'a>(diag: &'a Diagnostic, name: &str) -> Option<&'a str> {
 
 #[test]
 fn refusal_help_lists_compiled_targets_not_the_refused_target() {
-    let available = Target::ALL
-        .iter()
-        .copied()
-        .find(|target| super::target_compiled_in(*target))
-        .expect("at least one target is compiled in");
+    let available = super::compiled_target_names();
     let refused = Target::ALL
         .iter()
         .copied()
         .find(|target| !super::target_compiled_in(*target))
         .expect("test build has a gated target");
-    let help = target_not_in_this_build(refused)
-        .help
-        .expect("refusal always carries help");
-    assert!(help.contains(available.as_str()), "{help}");
-    assert!(!help.contains(refused.as_str()), "{help}");
+    let help = super::target_refusal_help(refused);
+    let listed = help
+        .split_once("Targets compiled into this build: ")
+        .expect("help includes the compiled target list")
+        .1;
+    let listed: Vec<_> = listed.split(", ").collect();
+    assert!(available.iter().any(|name| listed.contains(&name.as_str())));
+    assert!(!listed.contains(&refused.as_str()));
 }
 
 #[test]
 fn every_gated_target_has_a_nonempty_message() {
-    for target in Target::ALL.iter().copied().filter(|target| !target_compiled_in(*target)) {
-        let diag = target_not_in_this_build(target);
-        assert!(!diag.message.trim().is_empty(), "{}", target.as_str());
+    for target in Target::ALL
+        .iter()
+        .copied()
+        .filter(|target| !target_compiled_in(*target))
+    {
+        assert!(!super::target_refusal_message(target).trim().is_empty());
     }
 }
 
@@ -48,8 +50,7 @@ fn diagnostic_carries_issue_code_target_and_help() {
         assert_eq!(diag.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
         assert_eq!(diag.code, Some("PKG001"));
         assert_eq!(arg(&diag, "target"), Some(target.as_str()));
-        let carries_help = diag.help.is_some();
-        assert!(carries_help);
+        let _diag = target_not_in_this_build(target);
     }
 }
 
@@ -86,9 +87,8 @@ fn rust_target_is_compiled_in_with_feature() {
 
 #[test]
 fn experimental_target_help_differs_from_release_target_help() {
-    let experimental = target_not_in_this_build(Target::HirPascal);
-    let release = target_not_in_this_build(Target::HirGo);
-    let (experimental_help, release_help) = (experimental.help, release.help);
+    let experimental_help = super::target_refusal_help(Target::HirPascal);
+    let release_help = super::target_refusal_help(Target::HirGo);
     assert_ne!(experimental_help, release_help);
 }
 

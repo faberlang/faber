@@ -114,6 +114,42 @@ fn feature_compiled(feature: &str) -> bool {
     }
 }
 
+fn compiled_target_names() -> Vec<String> {
+    Target::ALL
+        .iter()
+        .copied()
+        .filter(|candidate| target_compiled_in(*candidate))
+        .map(|candidate| candidate.as_str().to_owned())
+        .collect()
+}
+
+fn target_refusal_message(target: Target) -> String {
+    format!(
+        "target `{}` is not compiled into this faber build",
+        target.as_str()
+    )
+}
+
+fn target_refusal_help(target: Target) -> String {
+    let name = target.as_str();
+    let feature = target.required_feature().unwrap_or(RUNNER_FEATURE);
+    let target_list = compiled_target_names();
+    let target_list = if target_list.is_empty() {
+        "no targets".to_owned()
+    } else {
+        target_list.join(", ")
+    };
+    if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
+        format!(
+            "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`. Targets compiled into this build: {target_list}"
+        )
+    } else {
+        format!(
+            "target `{name}` ships in the official faber release; use the official faber release to build or emit it. Targets compiled into this build: {target_list}"
+        )
+    }
+}
+
 /// Construct an unavailable-target diagnostic with build guidance and structured identity.
 ///
 /// The caller must first establish unavailability; this constructor does not check it.
@@ -125,34 +161,11 @@ fn feature_compiled(feature: &str) -> bool {
 pub fn target_not_in_this_build(target: Target) -> Diagnostic {
     let name = target.as_str();
     let feature = target.required_feature().unwrap_or(RUNNER_FEATURE);
-    let available = Target::ALL
-        .iter()
-        .copied()
-        .filter(|candidate| target_compiled_in(*candidate))
-        .map(Target::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let target_list = if available.is_empty() {
-        "no targets".to_owned()
-    } else {
-        available
-    };
-    let help = if EXPERIMENTAL_DEFAULT_OFF.contains(&feature) {
-        format!(
-            "target `{name}` is experimental and is not part of the official faber release; rebuild faber from source with feature `{feature}`. Targets compiled into this build: {target_list}"
-        )
-    } else {
-        format!(
-            "target `{name}` ships in the official faber release; use the official faber release to build or emit it. Targets compiled into this build: {target_list}"
-        )
-    };
-    crate::package_diagnostic_error(format!(
-        "target `{name}` is not compiled into this faber build"
-    ))
-    .with_arg("issue", TARGET_NOT_IN_THIS_BUILD)
-    .with_arg("target", name)
-    .with_arg("feature", feature)
-    .with_help(help)
+    crate::package_diagnostic_error(target_refusal_message(target))
+        .with_arg("issue", TARGET_NOT_IN_THIS_BUILD)
+        .with_arg("target", name)
+        .with_arg("feature", feature)
+        .with_help(target_refusal_help(target))
 }
 
 /// Admit a target through this binary's feature gate, without loading or compiling input.
