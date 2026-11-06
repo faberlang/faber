@@ -76,14 +76,12 @@ fn fixture_stem(path: &Path) -> &str {
 }
 
 fn is_en_source(source: &str) -> bool {
-    let Some(after_open) = source
-        .strip_prefix("+++\n")
-        .or_else(|| source.strip_prefix("+++ toml\n"))
-    else {
+    let Ok(split) = radix::module::driver::split_frontmatter(source) else {
         return false;
     };
-    let front = after_open.split("+++").next().unwrap_or("");
-    front.lines().any(|line| line.trim() == "locale = \"en\"")
+    split
+        .frontmatter_text
+        .is_some_and(|front| front.lines().any(|line| line.trim() == "locale = \"en\""))
 }
 
 #[derive(Debug, PartialEq, Eq)]
