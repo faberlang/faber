@@ -11,10 +11,11 @@
 //! Results are function-local `MirPlace`s or readable `MirOperand`s, not validated MIR on their
 //! own. A place describes storage, not necessarily a write-through view of the source: rvalues,
 //! narrowed payloads, and decoded tensor records may occupy fresh temporaries. Host tensor/matrix
-//! coordinates use collection operations; device tensor coordinates can become flat row-major
-//! projections. Optional chains use the guarded option helper in `lower.rs`. Record tensor targets
-//! and asserted method receivers can append deferred write-back records; assignment lowering must
-//! flush the former, and method lowering must restore or discard the latter after the call.
+//! coordinates use collection operations; tensor-view place coordinates use flat row-major
+//! projections in both device and host-kernel MIR. Optional chains use the guarded option helper
+//! in `lower.rs`. Record tensor targets and asserted method receivers can append deferred
+//! write-back records; assignment lowering must flush the former, and method lowering must restore
+//! or discard the latter after the call.
 //!
 //! These helpers mutate the builder's temporaries, statements, and sometimes control-flow blocks,
 //! and append `MirError`s for unsupported cases or missing required metadata. `None` stops the
@@ -222,10 +223,11 @@ impl FunctionBuilder<'_> {
     /// `base` is storage in this function; `base_ty` is the HIR receiver type, with `None`
     /// disabling type-specific cases. A vector index constant that fits `u8` becomes `VectorLane`;
     /// other indices become `Index` or `ProvenIndex`, selected solely by the matching access
-    /// `HirId` in `context.proven_indexes`. Device tensor lists may first become row-major scalar
-    /// indices. `access` must identify this complete bracket access, not the index expression or
-    /// another access with a similar base. This helper does not prove bounds or check a constant
-    /// lane against the vector width. The caller appends the returned projection exactly once.
+    /// `HirId` in `context.proven_indexes`. Tensor coordinate lists used for a place projection may
+    /// first become row-major scalar indices. `access` must identify this complete bracket access,
+    /// not the index expression or another access with a similar base. This helper does not prove
+    /// bounds or check a constant lane against the vector width. The caller appends the returned
+    /// projection exactly once.
     ///
     /// # Errors
     ///
@@ -255,31 +257,29 @@ impl FunctionBuilder<'_> {
                 MirProjection::Index(operand)
             }
         };
-        if let Some(linear) = self.lower_device_tensor_linear_index(base, base_ty, index) {
+        if let Some(linear) = self.lower_tensor_view_linear_index(base, base_ty, index) {
             return Some(index_projection(linear.ok()?));
         }
         Some(index_projection(self.lower_expr_value(index)?))
     }
 
-    /// Recognize device tensor coordinate-list syntax and lower its row-major scalar index.
+    /// Recognize tensor coordinate-list syntax used by a MIR tensor-view place and lower it to
+    /// one row-major scalar index, regardless of whether this is device or host-kernel lowering.
     ///
-    /// Applies only to a nonempty HIR array of plain expressions on a tensor after access/reference
+    /// Applies to a nonempty HIR array of plain expressions on a tensor after access/reference
     /// peeling. Known shape rank must equal the coordinate count; a symbolic non-tuple shape uses
     /// that count as its rank. Literal extents that fit `i64` fold; others require `TensorExtent`.
     ///
-    /// Outer `None` means not applicable, including an empty list, spread/inferred slot, missing
-    /// base type, or rank mismatch, and permits ordinary index lowering. `Some(Err(_))` means the
-    /// applicable arithmetic lowering failed; `Some(Ok(index))` supplies its emitted operand.
+    /// Outer `None` means not applicable, including an empty index list, spread/inferred slot,
+    /// missing base type, or rank mismatch, and permits ordinary index lowering. `Some(Err(_))`
+    /// means the applicable row-major lowering failed; `Some(Ok(index))` supplies its operand.
     /// Bounds and coordinate types must already be valid; no checks are derived here.
-    fn lower_device_tensor_linear_index(
+    fn lower_tensor_view_linear_index(
         &mut self,
         base: &MirPlace,
         base_ty: Option<TypeId>,
         index: &HirExpression,
     ) -> LoweringProbe<MirOperand> {
-        if !self.is_device_lowering() {
-            return None;
-        }
         let HirExpressionKind::Array(items) = &index.kind else {
             return None;
         };
