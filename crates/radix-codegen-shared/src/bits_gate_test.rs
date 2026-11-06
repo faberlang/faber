@@ -15,6 +15,9 @@ fn raw_bits_are_admitted_on_the_c_target() {
     let _b8 = types.bits(BitsWidth::B8);
 
     assert!(reject_bits_type(&types, Target::HirC).is_ok());
+    // Metal admits authored bits to its emitter, which validates supported
+    // conversion pairs and refuses unsupported shapes by name.
+    assert!(reject_bits_type(&types, Target::MirMetal).is_ok());
 
     let error =
         reject_bits_type(&types, Target::HirFhir).expect_err("FHIR has no raw-bits carrier");

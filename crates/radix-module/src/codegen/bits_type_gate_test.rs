@@ -1,9 +1,7 @@
-//! Need: the raw-bits types `b8 b16 b32 b64` are implemented only by
-//! the Faber source emitter, the Rust, Go, TypeScript, Swift and sexp emitters
-//! and the MIR runner. Every
-//! other emitter rejects a module that names one with the named `bits_type_unsupported_on_target`
-//! diagnostic before emission, instead of printing a placeholder identifier
-//! or a plain integer carrier.
+//! Faber and Metal emitters, Rust, Go, TypeScript, Swift, sexp, and the MIR
+//! runner preserve raw-bits types. Other targets reject a module that names one
+//! with the named `bits_type_unsupported_on_target` diagnostic before emission,
+//! instead of printing a placeholder identifier or a plain integer carrier.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};

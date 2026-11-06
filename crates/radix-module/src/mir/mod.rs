@@ -108,6 +108,10 @@ mod index_proof_test;
 #[path = "shift_view_test.rs"]
 mod shift_view_test;
 
+#[cfg(all(test, feature = "mir-metal"))]
+#[path = "bits_reinterpretation_metal_test.rs"]
+mod bits_reinterpretation_metal_test;
+
 #[cfg(test)]
 #[path = "kernel_get_set_test.rs"]
 mod kernel_get_set_test;
