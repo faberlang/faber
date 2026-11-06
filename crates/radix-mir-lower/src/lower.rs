@@ -4035,7 +4035,7 @@ impl<'a> FunctionBuilder<'a> {
             HirLiteral::Regex(pattern, flags) => {
                 Some(MirOperand::Constant(MirConstant::Regex { pattern: *pattern, flags: *flags }))
             }
-            HirLiteral::JsonValor(value) => self.lower_json_valor_literal(value, ty, span),
+            HirLiteral::JsonValor(value) => self.lower_json_value_literal(value, ty, span),
         }
     }
 
