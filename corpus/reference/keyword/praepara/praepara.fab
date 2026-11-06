@@ -13,7 +13,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # praepara — Registers a before-each test hook.
@@ -51,3 +50,5 @@ describe "hooks" {
         assert true
     }
 }
+
++++ text stdout

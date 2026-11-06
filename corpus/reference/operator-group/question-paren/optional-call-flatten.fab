@@ -8,10 +8,6 @@ syntax = "<expression>?(<args>)"
 related = ["?(", "?[", "?."]
 locale = "en"
 
-+++ text stdout
-none
-none
-
 +++ faber
 # Optional calls flatten nullable results, including nested chains.
 
@@ -33,3 +29,7 @@ main {
     let Factory ∪ none make ← factory
     print make?()?(1)
 }
+
++++ text stdout
+none
+none

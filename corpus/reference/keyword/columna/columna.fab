@@ -10,9 +10,6 @@ aliases = ["column"]
 related = ["schema"]
 locale = "en"
 
-+++ text stdout
-columns declared
-
 +++ faber
 # =============================================================================
 # columna — Declares one typed column inside a schema body (experimental)
@@ -46,3 +43,6 @@ schema Persona {
 main {
     print "columns declared"
 }
+
++++ text stdout
+columns declared

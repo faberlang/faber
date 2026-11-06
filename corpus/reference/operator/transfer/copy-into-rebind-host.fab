@@ -9,9 +9,6 @@ syntax = "<mut tensor parameter> ← <tensor>"
 related = ["tensor", "⇇"]
 locale = "en"
 
-+++ text stdout
-[2.0, 4.0, 6.0, 8.0]
-
 +++ faber
 # =============================================================================
 # ⇇ — a host `mut` tensor parameter may be rebound whole (R6, host side).
@@ -42,3 +39,6 @@ main {
     mut tf32[2, 2] target ← flat_b ↦ tensor<f32, [2, 2]>
     double_into(source, mut target)
 }
+
++++ text stdout
+[2.0, 4.0, 6.0, 8.0]

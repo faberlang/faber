@@ -9,29 +9,6 @@ syntax = "<regex>.find_all(<textus>)"
 related = ["regex", "↦", "find", "split"]
 locale = "en"
 
-+++ text stdout
-3
-0
-0
-1
-4
-5
-5
-abc
-3
-6
-d
-7
-8
-a
-1
-b
-unset
-c
-3
-0
-3
-
 +++ faber
 # =============================================================================
 # find_all — every regex match, in one pass
@@ -102,3 +79,26 @@ main {
     let regex nothing ← "" ↦ regex
     print nothing.find_all("ab").length()
 }
+
++++ text stdout
+3
+0
+0
+1
+4
+5
+5
+abc
+3
+6
+d
+7
+8
+a
+1
+b
+unset
+c
+3
+0
+3

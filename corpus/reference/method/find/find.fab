@@ -9,25 +9,6 @@ syntax = "<regex>.find(<textus>)"
 related = ["regex", "↦", "vel", "!."]
 locale = "en"
 
-+++ text stdout
-size=42
-3
-10
-size=42
-size
-42
-size
-42
-miss: none
-group 1: none
-b
-unset
-named nope: none
-group 9: none
-abc
-3
-6
-
 +++ faber
 # =============================================================================
 # find — the leftmost regex match, and the accessors that read it
@@ -107,3 +88,22 @@ main {
     print wide!.start()
     print wide!.end()
 }
+
++++ text stdout
+size=42
+3
+10
+size=42
+size
+42
+size
+42
+miss: none
+group 1: none
+b
+unset
+named nope: none
+group 9: none
+abc
+3
+6

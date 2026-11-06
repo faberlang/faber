@@ -1,16 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-line-one
-partial-then-line
-hi
-stdio-write-ok
-
-+++ text stderr
-warn-one
-debug-one
-
 +++ faber
 # stdio-write — every write route on norma:console, in call order.
 #
@@ -33,3 +23,13 @@ main {
     console.debug_line("debug-one")
     console.write_line("stdio-write-ok")
 }
+
++++ text stdout
+line-one
+partial-then-line
+hi
+stdio-write-ok
+
++++ text stderr
+warn-one
+debug-one

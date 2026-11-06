@@ -9,16 +9,6 @@ syntax = "const size N ← n"
 related = ["tensor", "size", "generic", "magnitudo"]
 locale = "en"
 
-+++ text stdout
-3
-13
-4
-2
-3
-2
-3
-[7.5, 0.0, 0.0, 0.0, 0.0, 0.0]
-
 +++ faber
 # =============================================================================
 # size law: lift at a spelled store, force by plain use, creator by size params.
@@ -65,3 +55,13 @@ main {
     print made.shape().get(1)
     print made.flatten()
 }
+
++++ text stdout
+3
+13
+4
+2
+3
+2
+3
+[7.5, 0.0, 0.0, 0.0, 0.0, 0.0]

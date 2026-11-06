@@ -9,13 +9,6 @@ syntax = "<lista<f32>> ↦ tensor<f32, [2, 8]> ⊥ <recovery-tensor>"
 related = ["↦", "⊥", "list<b8>", "lista", "tensor"]
 locale = "en"
 
-+++ text stdout
-2
-8
-16
-16
-0.0
-
 +++ faber
 # =============================================================================
 # ↦ — GGUF/safetensors-style tensor data-edge conversio.
@@ -126,3 +119,10 @@ main {
     print recovered.flatten().length()
     print recovered.flatten()[0]
 }
+
++++ text stdout
+2
+8
+16
+16
+0.0

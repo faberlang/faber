@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 # A float too large for any integer ends the program.
 main {

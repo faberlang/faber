@@ -9,11 +9,6 @@ syntax = "tensor.get(indices) | tensor.set(indices, value)"
 related = ["tensor", "accipe", "ponde", "lista"]
 locale = "en"
 
-+++ text stdout
-2.0
-2.0
-8.0
-
 +++ faber
 # =============================================================================
 # tensor — Tensor method policy for static literal rejection and checked reads.
@@ -52,3 +47,8 @@ main {
     print dynamic_in_bounds
     print updated
 }
+
++++ text stdout
+2.0
+2.0
+8.0

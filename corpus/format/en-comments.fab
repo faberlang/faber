@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "en"
-+++
+
++++ faber
 # file header comment
 fn compute(int x) → int {
     # inner comment before statement

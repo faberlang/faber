@@ -9,15 +9,6 @@ syntax = "<valor ∪ none> ↦ inf [⊥ <default>]"
 related = ["inf", "valor", "none", "↦", "⊥"]
 locale = "en"
 
-+++ text stdout
-7
-18446744073709551616
--18446744073709551617
--1
--1
--1
-8
-
 +++ faber
 # =============================================================================
 # inf-nul — taking an `inf` out of a nullable `valor`
@@ -78,3 +69,12 @@ main {
     let value ∪ none word ← "text" ↦ value
     print word ↦ inf ⊥ 8
 }
+
++++ text stdout
+7
+18446744073709551616
+-18446744073709551617
+-1
+-1
+-1
+8

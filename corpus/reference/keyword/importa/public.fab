@@ -9,9 +9,6 @@ syntax = "import from <source> public <name>"
 related = ["importa", "publica", "ut"]
 locale = "en"
 
-+++ text stdout
-7
-
 +++ faber
 # =============================================================================
 # importa — a public import re-exports the module binding
@@ -47,3 +44,6 @@ import from "./lib" public lib
 main {
     print lib.K
 }
+
++++ text stdout
+7

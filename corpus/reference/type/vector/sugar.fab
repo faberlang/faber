@@ -9,7 +9,6 @@ locale = "en"
 [case.expect]
 check_only = true
 
-+++ text stdout
 +++ faber
 # =============================================================================
 # vector — vf32[4] width sugar in type position.
@@ -34,3 +33,5 @@ fn takes(vf32[4] v) → int {
 fn vectorSugarSmoke() → int {
     return 0
 }
+
++++ text stdout

@@ -9,16 +9,6 @@ syntax = "tensor.matmul(other)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
-+++ text stdout
-38.0
-44.0
-50.0
-56.0
-83.0
-98.0
-113.0
-128.0
-
 +++ faber
 # =============================================================================
 # tensor — Tensor rank-2 matrix multiplication with static shape checking.
@@ -79,3 +69,13 @@ main {
     print r1c2
     print r1c3
 }
+
++++ text stdout
+38.0
+44.0
+50.0
+56.0
+83.0
+98.0
+113.0
+128.0

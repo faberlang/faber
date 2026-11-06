@@ -11,11 +11,6 @@ aliases = []
 related = ["fixum", "varia", "←"]
 locale = "en"
 
-+++ text stdout
-Salve, Marcus!
-deferred
-Salve, Marcus!
-
 +++ faber
 # =============================================================================
 # sit — Declares an inferred immutable local.
@@ -62,3 +57,8 @@ main {
     let _ idem ← nuntius
     print idem
 }
+
++++ text stdout
+Salve, Marcus!
+deferred
+Salve, Marcus!

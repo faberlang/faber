@@ -9,16 +9,6 @@ syntax = "casu <value> ergo redde <expression>"
 related = ["elige", "ergo", "redde"]
 locale = "en"
 
-+++ text stdout
-paratum
-absens
-ignotum
-1
-0
-simplex
-codex 2 tractatur...
-compositus
-
 +++ faber
 # =============================================================================
 # elige — Compact casu and ceterum branches with ergo redde.
@@ -113,3 +103,13 @@ main {
     print tracta(1)
     print tracta(2)
 }
+
++++ text stdout
+paratum
+absens
+ignotum
+1
+0
+simplex
+codex 2 tractatur...
+compositus

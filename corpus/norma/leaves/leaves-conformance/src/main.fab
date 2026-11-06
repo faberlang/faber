@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-proba-ok
-
 +++ faber
 # Same core leaf routes as the runner/Go combined conformance package.
 
@@ -24,3 +21,6 @@ main {
     assert output ≡ "proba-ok"
     print "proba-ok"
 }
+
++++ text stdout
+proba-ok

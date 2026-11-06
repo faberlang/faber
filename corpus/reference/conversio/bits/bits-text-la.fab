@@ -9,15 +9,6 @@ syntax = "sit textus s ← lista<b8> ↦ textus ⊥ \"?\" | sit lista<b16> units
 related = ["bits", "↦"]
 locale = "la"
 
-+++ text stdout
-[0x68, 0xc3, 0xa9, 0x6c, 0x6c, 0x6f]
-héllo
-[0x0061, 0xd83d, 0xde00]
-a😀
-[0x00000061, 0x0001f600]
-a😀
-?
-
 +++ faber
 # =============================================================================
 # bits — Text conversions at widths 8, 16 and 32
@@ -62,3 +53,12 @@ incipit {
     sit lista<b8> bad ← [104, 255]
     nota bad ↦ textus ⊥ "?"
 }
+
++++ text stdout
+[0x68, 0xc3, 0xa9, 0x6c, 0x6c, 0x6f]
+héllo
+[0x0061, 0xd83d, 0xde00]
+a😀
+[0x00000061, 0x0001f600]
+a😀
+?

@@ -8,11 +8,6 @@ summary = "Runtime tensor extents preserve static rank and check repeated size p
 related = ["tensor", "magnitudo", "fac"]
 locale = "en"
 
-+++ text stdout
-entered
-4
-shape mismatch
-
 +++ faber
 fn runtime_extent(int value) → int {
     return value
@@ -38,3 +33,8 @@ main {
         print "shape mismatch"
     }
 }
+
++++ text stdout
+entered
+4
+shape mismatch

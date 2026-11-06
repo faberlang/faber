@@ -9,14 +9,6 @@ syntax = "for from <Ordo> let <member> … | <ordo-value> (≺ | ≻ | ≤ | ≥
 related = ["ordo", "≺", "≻"]
 locale = "en"
 
-+++ text stdout
-Color.red
-Color.green
-Color.blue
-true
-true
-true
-
 +++ faber
 # =============================================================================
 # ordo-iteration-order — Iteration order and value ordering for an ordo.
@@ -61,3 +53,11 @@ main {
     print Status.done ≺ Status.pending
     print Color.blue ≻ Color.red
 }
+
++++ text stdout
+Color.red
+Color.green
+Color.blue
+true
+true
+true

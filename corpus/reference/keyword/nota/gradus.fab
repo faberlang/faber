@@ -9,10 +9,6 @@ syntax = "nota <expr> | vide <expr> | mone <expr>"
 related = ["nota", "vide", "mone", "scribe"]
 locale = "en"
 
-+++ text stdout
-opus initum
-condicio: currit
-
 +++ faber
 # =============================================================================
 # nota — Diagnostic output severities: nota, vide, and mone.
@@ -56,3 +52,7 @@ main {
     warn "mone: forma vetus usa"
     warn "mone: numerus limen superat:", quantitas
 }
+
++++ text stdout
+opus initum
+condicio: currit

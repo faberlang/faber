@@ -10,9 +10,6 @@ aliases = ["expect failure"]
 related = ["proba", "fragilis", "futurum"]
 locale = "en"
 
-+++ text stdout
-erratur declared
-
 +++ faber
 # =============================================================================
 # erratur — Marks a test as expected to fail
@@ -43,3 +40,6 @@ test "known defect" expect_failure {
 main {
     print "erratur declared"
 }
+
++++ text stdout
+erratur declared

@@ -1,16 +1,19 @@
 +++ toml
 locale = "en"
-+++ faber
 
++++ faber
 interface Greets {
     fn greet() → string
 }
 
 class Hello implements Greets {
-    fn greet() → string { return "hello" }
+
+    fn greet() → string {
+        return "hello"
+    }
 }
 
-fn failable() → void ⇥ Greets ∪ string {
+fn failable() → void ⇥ string ∪ Greets {
     let Hello h ← Hello {}
     throw h
 }
@@ -18,7 +21,8 @@ fn failable() → void ⇥ Greets ∪ string {
 main {
     do {
         failable()
-    } catch err {
+    }
+    catch err {
         print "caught"
     }
 }

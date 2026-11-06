@@ -1,20 +1,7 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-[1, 2, 3, 4]
-[2, 3, 4, 5]
-14
-24
-8.0
-[5, 6, 7, 8]
-26
-26
-[5, 6, 7, 8]
-26
-
 +++ faber
-
 # Pure-module proof for norma:tensor. The tensors are built with the language's
 # own conversion, then each wrapper is called with inferred type arguments.
 # `construct` takes its shape from the annotation of the store it feeds, with
@@ -51,3 +38,15 @@ main {
     print tensor.flatten(shaped)
     print tensor.sum(tensor.construct<int, size [4]>(cells))
 }
+
++++ text stdout
+[1, 2, 3, 4]
+[2, 3, 4, 5]
+14
+24
+8.0
+[5, 6, 7, 8]
+26
+26
+[5, 6, 7, 8]
+26

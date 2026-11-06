@@ -9,12 +9,6 @@ syntax = "tensor[<namespace>.<CONST>] | tensor[<namespace>.<CONST>] ← value"
 related = ["importa", "tensor", "publica"]
 locale = "en"
 
-+++ text stdout
-7.0
-7.0
-8.0
-8.0
-
 +++ faber
 # =============================================================================
 # importa — an imported module constant is a scalar tensor bracket index
@@ -60,3 +54,9 @@ main {
     print shifted
     print shiftedDoubled
 }
+
++++ text stdout
+7.0
+7.0
+8.0
+8.0

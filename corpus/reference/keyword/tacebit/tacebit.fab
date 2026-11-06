@@ -14,9 +14,6 @@ related = ["figendum", "reddet", "fiet", "promissum"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
-+++ text stdout
-done
-
 +++ faber
 # =============================================================================
 # tacebit — Await-discard
@@ -40,3 +37,6 @@ incipiet {
     tacebit responde()
     nota "done"
 }
+
++++ text stdout
+done

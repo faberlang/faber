@@ -8,12 +8,6 @@ syntax = "reduce via max from <tensor> [at [i]] [coalesce <identity>] | reduce v
 related = ["summa", "tensor", "nihil"]
 locale = "en"
 
-+++ text stdout
-4.0
-1.0
-4.0
--inf
-
 +++ faber
 # =============================================================================
 # max/min — shaped tensor extrema with caller-stated empty identity
@@ -79,3 +73,9 @@ main {
     print max_scaled(values, scale)
     print max_empty()
 }
+
++++ text stdout
+4.0
+1.0
+4.0
+-inf

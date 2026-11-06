@@ -10,12 +10,6 @@ syntax = "bivalens | vacuum | ignotum"
 related = ["verum", "falsum", "functio", "∷", "vacuum"]
 locale = "en"
 
-+++ text stdout
-primitiva smoke
-nihil est
-verum est
-aliud est
-
 +++ faber
 # =============================================================================
 # bivalens — Primitive types bivalens, vacuum, and ignotum
@@ -62,3 +56,9 @@ main {
     print describe_boolean(true)
     print describe(42)
 }
+
++++ text stdout
+primitiva smoke
+nihil est
+verum est
+aliud est

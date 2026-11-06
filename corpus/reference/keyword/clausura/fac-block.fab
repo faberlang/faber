@@ -10,9 +10,6 @@ aliases = ["fac-block closure", "block-body closure"]
 related = ["clausura", "fac", "∴"]
 locale = "en"
 
-+++ text stdout
-12
-
 +++ faber
 # =============================================================================
 # clausura — fac-block closure body
@@ -51,3 +48,6 @@ main {
     }
     print f(5)
 }
+
++++ text stdout
+12

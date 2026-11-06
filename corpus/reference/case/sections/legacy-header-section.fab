@@ -1,10 +1,11 @@
-+++
++++ toml
 category = "console"
 term = "sections"
 kind = "case"
 locale = "en"
 grammar = ["fab_file"]
-+++
+
++++ faber
 main {
     let wrapping<u32> max ← 4294967295
     print max + 1

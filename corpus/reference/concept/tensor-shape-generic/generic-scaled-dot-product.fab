@@ -9,9 +9,6 @@ syntax = "functio name<magnitudo B, magnitudo D>(tensor<f32, [B, D]> …) → te
 related = ["tensor", "magnitudo", "functio", "matmul"]
 locale = "la"
 
-+++ text stdout
-shape-generic scaled_dot_product parata
-
 +++ faber
 # =============================================================================
 # tensor-shape-generic — generic scaled_dot_product (shape-changing contracts)
@@ -51,3 +48,6 @@ functio scaled_dot_product<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, ten
 }
 
 nota "shape-generic scaled_dot_product parata"
+
++++ text stdout
+shape-generic scaled_dot_product parata

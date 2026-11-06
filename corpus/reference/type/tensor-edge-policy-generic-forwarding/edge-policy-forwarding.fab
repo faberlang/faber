@@ -8,10 +8,6 @@ summary = "A generic function forwards built-in and custom tensor edge policies.
 related = ["tensor", "edge", "generic"]
 locale = "en"
 
-+++ text stdout
-[2.0, 3.0, 3.0]
-[2.0, 3.0, -1.0]
-
 +++ faber
 interface EdgePolicy<C> {
     fn remap(C coord) → C
@@ -43,3 +39,7 @@ main {
     print generic_clamp.flatten()
     print generic_custom.flatten()
 }
+
++++ text stdout
+[2.0, 3.0, 3.0]
+[2.0, 3.0, -1.0]

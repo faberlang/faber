@@ -10,10 +10,6 @@ syntax = "<expression> ‥ <expression> | <expression> … <expression>"
 related = ["‥", "…", "ante", "usque", "∈"]
 locale = "en"
 
-+++ text stdout
-5
-6
-
 +++ faber
 # =============================================================================
 # ‥ — Half-open and inclusive range endpoints in itera ab and ∈.
@@ -54,3 +50,7 @@ main {
     # 6 iterations
     print inclusivus
 }
+
++++ text stdout
+5
+6

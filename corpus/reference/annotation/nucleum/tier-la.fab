@@ -9,9 +9,6 @@ syntax = "@ nucleum [laxus | intutus]"
 related = ["nucleum", "publica"]
 locale = "la"
 
-+++ text stdout
-3
-
 +++ faber
 # =============================================================================
 # nucleum — the kernel safety tiers (la)
@@ -54,3 +51,6 @@ functio numerus_graduum() → numerus {
 incipit {
     nota numerus_graduum()
 }
+
++++ text stdout
+3

@@ -9,20 +9,6 @@ syntax = "<valor> is <type> | <valor> not is <type>"
 related = ["valor", "est", "genus", "lista", "tabula", "tensor"]
 locale = "en"
 
-+++ text stdout
-true
-false
-false
-true
-true
-true
-false
-true
-true
-false
-false
-false
-
 +++ faber
 # =============================================================================
 # valor-composita-tags — `valor is T` tag tests on a composite carrier
@@ -86,3 +72,17 @@ main {
     print boxedGrid is list<float>
     print boxedGrid is tensor<f32, [2]>
 }
+
++++ text stdout
+true
+false
+false
+true
+true
+true
+false
+true
+true
+false
+false
+false

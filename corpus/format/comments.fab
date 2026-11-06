@@ -1,6 +1,7 @@
-+++
++++ toml
 locale = "la"
-+++
+
++++ faber
 # file header comment
 functio computa(numerus x) → numerus {
     # inner comment before statement

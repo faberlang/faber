@@ -8,16 +8,6 @@ syntax = "fn fill(copy list<int> xs) → int { xs.append(9) }"
 related = ["lista"]
 locale = "en"
 
-+++ text stdout
-4
-2
-7
-5
-2
-3
-1
-0
-
 +++ faber
 # =============================================================================
 # mutabilitas — copy parameter is writable, the caller's value is untouched
@@ -71,3 +61,13 @@ main {
     print a[0]
     print k.n
 }
+
++++ text stdout
+4
+2
+7
+5
+2
+3
+1
+0

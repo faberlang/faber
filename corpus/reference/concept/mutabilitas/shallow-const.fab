@@ -9,9 +9,6 @@ syntax = "mut list<int> xs"
 related = ["fixum", "lista"]
 locale = "en"
 
-+++ text stdout
-1
-
 +++ faber
 # =============================================================================
 # mutabilitas — in-place list mutation needs mut (D-1 shallow law, tcs1)
@@ -22,3 +19,6 @@ main {
     xs.append(4)
     print xs.length()
 }
+
++++ text stdout
+1

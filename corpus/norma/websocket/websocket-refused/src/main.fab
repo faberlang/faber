@@ -1,9 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-websocket-refused-ok
-
 +++ faber
 
 # websocket-refused: the WebSocket client's failure surface on one thread:
@@ -136,3 +133,6 @@ main {
 
     print "websocket-refused-ok"
 }
+
++++ text stdout
+websocket-refused-ok

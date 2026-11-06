@@ -11,12 +11,6 @@ aliases = ["ergo", "therefore"]
 related = ["si", "dum", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
-+++ text stdout
-x magnum est
-adultus
-non A
-Recte
-
 +++ faber
 # =============================================================================
 # ergo — Introduces a compact statement consequent.
@@ -77,3 +71,9 @@ main {
         print "Recte"
     }
 }
+
++++ text stdout
+x magnum est
+adultus
+non A
+Recte

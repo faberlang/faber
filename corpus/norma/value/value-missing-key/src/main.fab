@@ -1,10 +1,6 @@
 +++ toml
 locale = "en"
 
-+++ text stdout
-true
-true
-
 +++ faber
 # Pure-module proof for missing-key reads on norma:value (F17).
 # `get` on an absent map key and `find` on an absent dotted path both yield
@@ -19,3 +15,7 @@ main {
     print value.is_null(value.get(doc, "missing"))
     print value.is_null(value.find(doc, "server.nope"))
 }
+
++++ text stdout
+true
+true

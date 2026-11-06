@@ -9,13 +9,6 @@ syntax = "for from <a> and <b> and <c> let <x> and <y> and <z> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
-+++ text stdout
-111
-222
-333
-8
-14
-
 +++ faber
 # =============================================================================
 # lockstep N=3 — one walk over three aligned lists.
@@ -49,3 +42,10 @@ main {
         print grid
     }
 }
+
++++ text stdout
+111
+222
+333
+8
+14

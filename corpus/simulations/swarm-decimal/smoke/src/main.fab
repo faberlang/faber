@@ -1,6 +1,3 @@
-+++ text stdout
-98.0
-
 +++ faber
 # Small route smoke for the simulation's device decision kernels. Its checksum
 # is exact and remains the same on the reference and CPU device routes.
@@ -25,3 +22,6 @@ main {
     scale_into(input, 2.0, mut output)
     print checksum(output)
 }
+
++++ text stdout
+98.0

@@ -9,21 +9,6 @@ syntax = "let wrapping<u8> avg ← (a + b) / 2"
 related = ["numerus", "wrapping", "numerus-overflow", "modular-word-u8"]
 locale = "en"
 
-+++ text stdout
-150
-150
-300
-false
-true
-44
-400
-144
-200
-200
-70
--201
-55
-
 +++ faber
 # =============================================================================
 # numerus — wrapping<u8> arithmetic is exact in the ether; the ring reduction
@@ -72,3 +57,18 @@ main {
     let wrapping<u8> nw ← ¬ w2
     print nw
 }
+
++++ text stdout
+150
+150
+300
+false
+true
+44
+400
+144
+200
+200
+70
+-201
+55

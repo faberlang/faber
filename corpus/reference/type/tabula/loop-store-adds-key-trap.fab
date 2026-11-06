@@ -9,10 +9,6 @@ syntax = "for from <map> let <value> { <map>[<new key>] ← <value> }"
 related = ["tabula", "itera", "ex"]
 locale = "en"
 
-+++ text stdout
-before
-stored
-
 +++ faber
 # =============================================================================
 # loop-store-adds-key-trap — adding a key inside the loop over the same map.
@@ -41,3 +37,7 @@ main {
     }
     print "unreached"
 }
+
++++ text stdout
+before
+stored

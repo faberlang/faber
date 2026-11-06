@@ -9,18 +9,6 @@ syntax = "<numeric-list> (≺ | ≻ | ≤ | ≥ | ≅ | ≇) <numeric-list> | <n
 related = ["≺", "≻", "≤", "≥", "≅", "≇", "≡"]
 locale = "la"
 
-+++ text stdout
-[verum, falsum, falsum]
-[falsum, verum, falsum]
-[verum, falsum, verum]
-[falsum, verum, verum]
-[falsum, falsum, verum]
-[verum, verum, falsum]
-[verum, falsum, verum]
-[falsum, verum, verum]
-[falsum, verum, verum]
-falsum
-
 +++ faber
 # =============================================================================
 # Numeric lista comparisons — ordering and value equality lift per element.
@@ -58,3 +46,15 @@ incipit {
     nota mask
     nota xs ≡ ys
 }
+
++++ text stdout
+[verum, falsum, falsum]
+[falsum, verum, falsum]
+[verum, falsum, verum]
+[falsum, verum, verum]
+[falsum, falsum, verum]
+[verum, verum, falsum]
+[verum, falsum, verum]
+[falsum, verum, verum]
+[falsum, verum, verum]
+falsum

@@ -10,9 +10,6 @@ aliases = ["implements"]
 related = ["genus", "implendum"]
 locale = "en"
 
-+++ text stdout
-Aurelia
-
 +++ faber
 # =============================================================================
 # implet — Dispatch through an interface-typed parameter
@@ -38,3 +35,6 @@ main {
     let Civis civis ← Civis { nomen = "Aurelia" }
     print nomen_of(civis)
 }
+
++++ text stdout
+Aurelia

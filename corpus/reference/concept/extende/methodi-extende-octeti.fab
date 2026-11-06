@@ -8,10 +8,6 @@ syntax = "<lista<b8>>.extend(<lista<b8, size N>>)"
 related = ["extende", "appende", "bits"]
 locale = "en"
 
-+++ text stdout
-[0x00, 0x00, 0x80, 0x3f, 0x3f, 0x00, 0x00, 0x00]
-8
-
 +++ faber
 # =============================================================================
 # extende — joining fixed-width encodes into one byte string.
@@ -44,3 +40,7 @@ main {
     print out
     print out.length()
 }
+
++++ text stdout
+[0x00, 0x00, 0x80, 0x3f, 0x3f, 0x00, 0x00, 0x00]
+8

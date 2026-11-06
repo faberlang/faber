@@ -8,11 +8,6 @@ syntax = "import from <path> const <NAME> [as <alias>]"
 related = ["import", "importa", "constantia", "imported-constant"]
 locale = "en"
 
-+++ text stdout
-5
-5
-15
-
 +++ faber
 # =============================================================================
 # import — A selective import binds one exported constant by name, and a rename binds it under another.
@@ -42,3 +37,8 @@ main {
     print origin
     print BASE * 2 + origin
 }
+
++++ text stdout
+5
+5
+15
