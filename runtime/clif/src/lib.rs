@@ -524,6 +524,7 @@ fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
     }
 }
 
+#[cfg(test)]
 fn list_text(list: &List) -> String {
     list_text_in(list, false)
 }
@@ -627,10 +628,6 @@ pub unsafe extern "C" fn __faber_clif_v1_duplicate(
     bits: i64,
 ) -> i64 {
     duplicate(arena, tag, bits)
-}
-
-fn map_text(map: &Map) -> String {
-    map_text_in(map, false)
 }
 
 /// A map's rows as `{"key": value, ...}`: text keys quoted, each value shown as a
