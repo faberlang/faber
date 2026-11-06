@@ -1948,7 +1948,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 ///
 /// `--device reference` pins sequential MIR execution independently of host capabilities.
 /// Program arguments, when nonempty, follow `--` so they cannot become faber options.
-fn runner_run_args(case: &Case) -> Vec<String> {
+pub(super) fn runner_run_args(case: &Case) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
@@ -2073,13 +2073,17 @@ pub(super) fn runner_lower_args(case: &Case) -> Vec<String> {
     ]
 }
 
-/// Detect a failed run containing the no-entry diagnostic when `check_only` permits a lower-only
-/// verdict. This uses a stderr substring, not structured diagnostic identity, and does not prove
-/// that no-entry was the sole failure. `rejects` pins are excluded because their refusal itself
-/// must be judged, not replaced with a successful lowering check.
+pub(super) fn is_check_only_library_candidate(case: &Case) -> bool {
+    !case.target.rejects && case.expect.as_ref().is_some_and(|item| item.check_only)
+}
+
+/// Detect a failed runner invocation containing the no-entry diagnostic when `check_only` permits
+/// a lower-only verdict. The runner is the compiler-backed probe: unlike external target output,
+/// its refusal is produced after MIR compilation and is independent of the target's error text.
+/// `rejects` pins are excluded because their refusal itself must be judged, not replaced with a
+/// successful lowering check.
 pub(super) fn is_library_shaped(case: &Case, output: &Output) -> bool {
-    !case.target.rejects
-        && case.expect.as_ref().is_some_and(|item| item.check_only)
+    is_check_only_library_candidate(case)
         && !output.status.success()
         && String::from_utf8_lossy(&output.stderr).contains(radix_mir::names::NO_ENTRY_FUNCTION)
 }

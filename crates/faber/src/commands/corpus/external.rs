@@ -35,8 +35,9 @@
 
 use super::fixture::{Fixture, stdin_stream};
 use super::{
-    Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_library_shaped, judge_lower_pass, ms,
-    run_bounded, runner_lower_args, summary_status,
+    Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_check_only_library_candidate,
+    is_library_shaped, judge_lower_pass, ms, run_bounded, runner_lower_args, runner_run_args,
+    summary_status,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -675,7 +676,7 @@ fn run_case(
         let output = match built {
             Ok(output) => output,
             Err(error) => {
-                return result(
+                let mut row = result(
                     case,
                     target,
                     "fail",
@@ -684,6 +685,9 @@ fn run_case(
                     Some(&build_args),
                     started,
                 );
+                row["timing_ms"]["emit"] = json!(emit_ms);
+                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                return row;
             }
         };
         // `faber build` performs emission and linking, so a failure belongs to the
@@ -717,6 +721,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
+            lower_library_failure(case, faber, &mut row, !defer_emit_pin);
             return row;
         }
         let mut package_code = String::new();
@@ -747,6 +752,7 @@ fn run_case(
                 );
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
+                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         }
@@ -786,6 +792,7 @@ fn run_case(
                 let mut row = result(case, target, status, "emit", reason, None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
+                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         };
@@ -827,7 +834,7 @@ fn run_case(
         let output = match emitted {
             Ok(output) => output,
             Err(error) => {
-                return result(
+                let mut row = result(
                     case,
                     target,
                     "fail",
@@ -836,6 +843,8 @@ fn run_case(
                     Some(&emit_args),
                     started,
                 );
+                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
+                return row;
             }
         };
         if (case.target.phase.as_deref() == Some("emit") && mode != "roundtrip" && !defer_emit_pin)
@@ -853,6 +862,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
+            lower_library_failure(case, faber, &mut row, !defer_emit_pin);
             return row;
         }
         let code = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -921,6 +931,7 @@ fn run_case(
             Ok(item) => item,
             Err(reason) => {
                 row["reason"] = json!(reason);
+                lower_library_failure(case, faber, &mut row, !defer_emit_pin);
                 return row;
             }
         };
@@ -951,6 +962,7 @@ fn run_case(
             row["status"] = json!(status);
             row["reason"] = json!(reason);
             row["exit"] = json!(output.status.code());
+            lower_library_failure(case, faber, &mut row, !defer_emit_pin);
             return row;
         }
     } else if case.target.phase.as_deref() == Some("build") {
@@ -1002,34 +1014,54 @@ fn run_case(
     } else if stale_build_pin {
         judge_stale_build_pin(case, &output)
     } else {
-        let (status, reason) = judge_phase(case, "run", &output);
-        // A library-shaped case has no entry function, so the built program traps at
-        // startup exactly as the runner refuses. Its standard is "it builds": the
-        // program checks and lowers to valid MIR, judged from `check --lower`, like
-        // the runner path's detour.
-        if status == "fail" && is_library_shaped(case, &output) {
-            let lower_args = runner_lower_args(case);
-            let mut lower = Command::new(faber);
-            lower.args(&lower_args).current_dir(&case.dir);
-            match run_bounded(&mut lower, Stdio::null(), case.timeout) {
-                Ok(lowered) => {
-                    let mut lower_argv = vec![faber.display().to_string()];
-                    lower_argv.extend(lower_args.iter().cloned());
-                    row["phase"] = json!("lower");
-                    row["lower_command"] = json!({"argv": lower_argv, "cwd": case.dir});
-                    row["lower_exit"] = json!(lowered.status.code());
-                    judge_lower_pass(&lowered)
-                }
-                Err(error) => ("fail", Some(error.describe("lower"))),
-            }
-        } else {
-            (status, reason)
-        }
+        judge_phase(case, "run", &output)
     };
     row["status"] = json!(status);
     row["reason"] = json!(reason);
+    lower_library_failure(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
+}
+
+/// Re-judge a failed external phase as library-shaped only after the runner independently refuses
+/// the source for lacking an entry. Target emitters/build tools do not reliably preserve that MIR
+/// diagnostic; the runner's refusal is compiler-originated and precedes program execution for
+/// entry-less inputs. For inputs with an entry it may execute the runner route, but its output is
+/// never used as the corpus verdict. The actual verdict always comes from `check --lower`.
+fn lower_library_failure(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
+    if !allowed || row["status"] != "fail" || !is_check_only_library_candidate(case) {
+        return;
+    }
+    let probe_args = runner_run_args(case);
+    let mut probe = Command::new(faber);
+    probe.args(&probe_args).current_dir(&case.dir);
+    let Ok(probe_output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
+        return;
+    };
+    if !is_library_shaped(case, &probe_output) {
+        return;
+    }
+
+    let lower_args = runner_lower_args(case);
+    let mut lower = Command::new(faber);
+    lower.args(&lower_args).current_dir(&case.dir);
+    let mut lower_argv = vec![faber.display().to_string()];
+    lower_argv.extend(lower_args.iter().cloned());
+    row["phase"] = json!("lower");
+    row["lower_command"] = json!({"argv": lower_argv, "cwd": case.dir});
+    match run_bounded(&mut lower, Stdio::null(), case.timeout) {
+        Ok(lowered) => {
+            row["lower_exit"] = json!(lowered.status.code());
+            let (status, reason) = judge_lower_pass(&lowered);
+            row["status"] = json!(status);
+            row["reason"] = json!(reason);
+        }
+        Err(error) => {
+            row["lower_exit"] = Value::Null;
+            row["status"] = json!("fail");
+            row["reason"] = json!(error.describe("lower"));
+        }
+    }
 }
 
 /// Find the last nonblank stdout line naming an existing path, or `None` if none exists.

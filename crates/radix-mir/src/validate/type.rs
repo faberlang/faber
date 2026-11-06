@@ -451,7 +451,7 @@ impl Validator<'_, '_> {
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
-            Type::Tuple(elements) => self.project_index_tuple(&elements, index, span),
+            Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
             _ => {
                 self.error(span, "index projection base is not indexable");
                 None
@@ -551,48 +551,23 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Select a tuple element using a signed or unsigned integer constant.
-    /// A negative, non-fitting, or out-of-range index is rejected. A known
-    /// nonconstant index is an error; an absent index type returns `None` quietly.
+    /// Resolve a tuple element with the shared constant-index rule. An absent
+    /// index type suppresses dependent checks; a known nonconstant or invalid
+    /// constant reports the same validator diagnostic as before.
     fn project_index_tuple(
         &mut self,
-        elements: &[TypeId],
+        base_ty: MirType,
         index: Option<(&MirOperand, MirType)>,
         span: Span,
     ) -> Option<MirType> {
-        match index {
-            Some((MirOperand::Constant(MirConstant::Int(n)), _)) => {
-                // Treat negative or non-fitting indices as out of bounds,
-                // rather than allowing a narrowing conversion to select a lane.
-                let idx = usize::try_from(*n).unwrap_or(usize::MAX);
-                if idx >= elements.len() {
-                    self.error(
-                        span,
-                        format!("tuple index {n} out of bounds for arity {}", elements.len()),
-                    );
-                    None
-                } else {
-                    Some(MirType::semantic(elements[idx]))
-                }
-            }
-            Some((MirOperand::Constant(MirConstant::UInt(n)), _)) => {
-                // Non-fitting indices are out of bounds; usize::MAX is the out-of-range sentinel.
-                let idx = usize::try_from(*n).unwrap_or(usize::MAX);
-                if idx >= elements.len() {
-                    self.error(
-                        span,
-                        format!("tuple index {n} out of bounds for arity {}", elements.len()),
-                    );
-                    None
-                } else {
-                    Some(MirType::semantic(elements[idx]))
-                }
-            }
-            Some(_) => {
-                self.error(span, "tuple subscript requires compile-time constant index");
+        let (index, _) = index?;
+        match crate::ty::tuple_index_projection(index, base_ty, self.context.types.as_table()) {
+            Ok(Some((_, result_ty))) => Some(result_ty),
+            Ok(None) => None,
+            Err(error) => {
+                self.error(span, error.message);
                 None
             }
-            None => None,
         }
     }
 

@@ -42,6 +42,8 @@ pub mod hints;
 pub mod hygiene;
 /// Lossy identifier cleanup and bounded static-name selection.
 pub mod ident;
+/// Target-neutral admission checks for function roles that require parallel lowering.
+pub mod kernel_admission;
 /// Read-only structural selection of top-level lane regions in analyzed HIR.
 pub mod lane_region;
 /// Native effect route collection and declared-target admission.
