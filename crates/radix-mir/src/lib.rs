@@ -48,6 +48,7 @@ pub mod elementwise_plan;
 /// The exact float summation law shared by the interpreter and native backends.
 mod float_sum;
 pub mod generic;
+pub mod generator_frame;
 pub mod gradient;
 pub mod host_partition;
 pub mod inference_blocker_matrix;
