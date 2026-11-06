@@ -58,7 +58,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             MirConstant::Regex { pattern, flags } => {
                 // WHY: the pattern symbol is the raw regex body; slash bodies
                 // receive no Faber backslash processing. A `textus ↦ regex`
-                // conversion decodes the textus constant through
+                // conversion decodes the text constant through
                 // `MirConstant::String` on its own path.
                 let key = (*pattern, *flags);
                 let cached = self.regex_literals.borrow().get(&key).cloned();

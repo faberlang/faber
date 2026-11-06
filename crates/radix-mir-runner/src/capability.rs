@@ -265,7 +265,7 @@ fn classify_terminator(
 
 /// Refuse package providers before applying the coarser runtime-family classification.
 ///
-/// Device atomics, GPU builtins, and filum reductions receive policy gaps. Other nondispatchable
+/// Device atomics, GPU builtins, and thread reductions receive policy gaps. Other nondispatchable
 /// families receive unsupported-shape gaps; this distinction is separate from the status enum.
 fn classify_intrinsic(
     intrinsic: &MirIntrinsic,

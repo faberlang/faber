@@ -2699,7 +2699,7 @@ fn f029_tensor_add_u8_overflow_rejected() {
     use radix_mir::MirValidationContext;
     use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-    // Register numerus<u8> type so width checking applies.
+    // Register integer<u8> type so width checking applies.
     let mut type_table = TypeTable::new();
     let u8_ty = type_table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
     let shape = type_table.rank0_shape();
@@ -2770,7 +2770,7 @@ fn f029_uint_tensor_add_succeeds() {
     use radix_mir::MirValidationContext;
     use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-    // Register numerus<u64> type for UInt tensors.
+    // Register integer<u64> type for UInt tensors.
     let mut type_table = TypeTable::new();
     let u64_ty = type_table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64));
 
@@ -2848,7 +2848,7 @@ fn f029_tensor_div_zero_rejected() {
     use radix_mir::MirValidationContext;
     use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
-    // Register numerus<i32> type.
+    // Register integer<i32> type.
     let mut type_table = TypeTable::new();
     let i32_ty = type_table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32));
 
@@ -3781,7 +3781,7 @@ fn f083_required_variant_field_errors() {
     );
 }
 
-/// F-086: Octeti append on non-Place must return the modified Octeti.
+/// F-086: byte append on a non-Place must return the modified bytes.
 #[test]
 fn f086_bytes_append_non_place_returns_modified() {
     use crate::host::BufferHost;
@@ -3804,7 +3804,7 @@ fn f086_bytes_append_non_place_returns_modified() {
     let fn0 = program.functions.first().unwrap();
     runner.push_frame(fn0.id, MirBlockId(0));
 
-    // Create empty octeti as a plain Value (not a Place).
+    // Create an empty byte value (not a Place).
     runner
         .frames
         .last_mut()
@@ -4748,7 +4748,7 @@ fn runner_gradient_operations_fail_closed_on_unknown_or_foreign_handle() {
         "expected opaque-handle issue, got: {err:?}"
     );
 
-    // A non-handle value (a numerus) is not a valid opaque handle.
+    // A non-handle value (an integer) is not a valid opaque handle.
     let zero = MirRuntimeCall {
         intrinsic: MirIntrinsic::Gradient(MirGradientOp::Zero),
         args: vec![MirOperand::Constant(MirConstant::Int(1))],
@@ -4794,7 +4794,7 @@ fn runner_type_check_dispatches_on_runtime_variant_tag() {
     let textus = type_table.primitive(Primitive::Textus);
     let numerus = type_table.primitive(Primitive::Numerus);
 
-    // Slot 0: a textus; slot 1: a numerus.
+    // Slot 0: text; slot 1: an integer.
     runner.frames.last_mut().unwrap().values.extend([
         (MirValueId(0), Value::Str("faber".into())),
         (MirValueId(1), Value::Int(42)),
@@ -6813,7 +6813,7 @@ fn measure_tensor_matmul_128() {
 }
 
 /// AEU-5 Route C: `TensorFromFlat` with a trailing fill operand pads a shorter
-/// bounded-lista snapshot to the literal shape; the fill is a real value, and a
+/// bounded-list snapshot to the literal shape; the fill is a real value, and a
 /// flat longer than the shape still fails the exact-count contract.
 #[test]
 fn conversion_padded_tensor_from_flat_fills_dead_slots() {

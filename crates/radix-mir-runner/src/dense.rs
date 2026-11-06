@@ -101,7 +101,7 @@ pub enum DenseStorage {
     U64(Vec<u64>),
     /// Boolean elements; byte writes reject patterns other than `0` and `1`.
     Bool(Vec<bool>),
-    /// A tensor of fixed-layout genus rows: `bytes.len() == len * layout.size()`.
+    /// A tensor of fixed-layout struct rows: `bytes.len() == len * layout.size()`.
     Record {
         /// Row schema resolved from the same arenas as the stored values.
         layout: Arc<RecordLayout>,
@@ -879,7 +879,7 @@ pub struct RecordField {
 
 /// Little-endian record-row codec derived from MIR's `resolve_struct_layout`.
 ///
-/// Retains the genus definition and field names, offsets, and scalar representations needed to
+/// Retains the struct definition and field names, offsets, and scalar representations needed to
 /// decode a `Value::Struct`. Scalar, fixed scalar-array, and vector fields share the codec; nested
 /// records are refused. Row size includes padding. Private fields keep offsets and size tied to
 /// resolution; retained IDs and symbols remain local to the originating MIR context.
@@ -972,7 +972,7 @@ impl RecordLayout {
         self.size
     }
 
-    /// The genus definition a decoded row carries, in the originating context's ID namespace.
+    /// The struct definition a decoded row carries, in the originating context's ID namespace.
     #[must_use]
     pub fn def(&self) -> DefId {
         self.def
@@ -1018,7 +1018,7 @@ impl RecordLayout {
     }
 
     /// Encode `value` into `row` (`size()` zeroed bytes). `false` for a value
-    /// that is not this genus, a missing field, a wrong array/vector length, or an invalid scalar.
+    /// that is not this struct, a missing field, a wrong array/vector length, or an invalid scalar.
     /// Extra fields are ignored. Failure can partly fill this scratch row; publish only on success.
     /// Borrowing already-mutably-borrowed value interiors can panic.
     fn encode(&self, value: &Value, row: &mut [u8]) -> bool {

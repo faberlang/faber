@@ -2,7 +2,7 @@
 //!
 //! The checked-index law: an `Index` projection on a `vector<T, size N>` fails
 //! exactly as the same projection on a `lista` does, so every pin compares the
-//! vector failure with the lista failure instead of naming a message.
+//! vector failure with the list failure instead of naming a message.
 
 use super::*;
 use radix_lexer::{Interner, Span};
