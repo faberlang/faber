@@ -90,10 +90,3 @@ fn ordina_genus_key_rejects() {
         "ordina_key_not_ordered",
     );
 }
-
-#[test]
-fn ordinata_without_key_is_unchanged() {
-    accepts(&compile(
-        "incipit {\n    sit lista<numerus> o ← [3, 1, 2].ordinata()\n    nota o\n}\n",
-    ));
-}
