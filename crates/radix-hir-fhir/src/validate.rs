@@ -2702,21 +2702,33 @@ fn collect_pattern_defs(pat: &radix_hir::HirPattern, registry: &mut FxHashSet<ra
     }
 }
 
-/// Collect sparse `HirId` membership for the consumer tree alone.
+/// Collect sparse `HirId` membership for all serialized consumer trees.
 ///
-/// Items, nested statements, and expressions all contribute IDs. Counting items
-/// or using the largest observed allocation as a dense bound would not prove
-/// that a referenced node actually survived lowering.
+/// In addition to the main HIR module, test-hook bodies are serialized under
+/// presentation and retain their own IDs for carried side-table references.
+/// Counting nodes or using the largest observed allocation as a dense bound
+/// would not prove that a referenced node actually survived lowering.
 fn collect_hir_registry(artifact: &HirArtifact) -> FxHashSet<radix_hir::HirId> {
-    collect_hir_registry_for_hir(&artifact.hir)
+    collect_hir_registry_for_hir(
+        &artifact.hir,
+        artifact
+            .presentation
+            .test_hooks
+            .iter()
+            .map(|hook| &hook.body),
+    )
 }
 
-/// Gather sparse node membership for one HIR tree, excluding provider trees.
+/// Gather sparse node membership for the module and additional serialized blocks.
 ///
-/// Items, statements, and expressions have IDs; blocks and patterns do not add
-/// independent IDs. Defaults, annotations, and retained authored constant bodies
-/// are included. Repeated IDs collapse in the set rather than causing an error.
-fn collect_hir_registry_for_hir(hir: &radix_hir::HirModule) -> FxHashSet<radix_hir::HirId> {
+/// Items, nested statements, and expressions all contribute IDs. Blocks and
+/// patterns do not add independent IDs. Defaults, annotations, retained
+/// authored constant bodies, and extra sidecar blocks are included. Repeated
+/// IDs collapse in the set rather than causing an error.
+fn collect_hir_registry_for_hir<'a>(
+    hir: &radix_hir::HirModule,
+    additional_blocks: impl IntoIterator<Item = &'a radix_hir::HirBlock>,
+) -> FxHashSet<radix_hir::HirId> {
     use radix_hir::{HirExpressionKind, HirStatementKind};
 
     /// Include statement IDs as well as expressions, since side tables can name either.
@@ -3135,6 +3147,9 @@ fn collect_hir_registry_for_hir(hir: &radix_hir::HirModule) -> FxHashSet<radix_h
     // Entry annotations can own side-table sites without an executable entry block.
     for ann in &hir.entry_annotations {
         collect_annotation(ann, &mut registry);
+    }
+    for block in additional_blocks {
+        collect_block(block, &mut registry);
     }
 
     registry
@@ -5076,7 +5091,7 @@ pub(crate) fn validate_referential_integrity(
             let libraries = radix_hir::LibraryRegistry::default();
             let def_registry =
                 collect_def_registry_for_parts(&provider.hir, &libraries, &provider.resolver);
-            let hir_registry = collect_hir_registry_for_hir(&provider.hir);
+            let hir_registry = collect_hir_registry_for_hir(&provider.hir, std::iter::empty());
             let checks = IntegrityChecks {
                 types: provider.types.types(),
                 def_registry: &def_registry,
