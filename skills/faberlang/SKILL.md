@@ -175,7 +175,10 @@ Every source file is assigned its reader `LocalePack` before lexing, per file:
 an explicit override (`check --locale`, `convert --from`) wins, then the file's
 frontmatter `locale`, then the package manifest, then the product default `en`.
 `faber convert --to <LOCALE>` selects only the target pack and never becomes
-the source pack of an untagged input. Package selection lives in
+the source pack of an untagged input. `faber format`/`convert` and the two
+codemods are report-only by default; `--write` applies changed files only.
+Summary lines go to stdout; exit 0 means clean, 1 means drift, 65 means a
+refused input, and 2 means usage error. Package selection lives in
 `radix-program/src/source_files.rs`; the product default and embedded pack
 loader are in `crates/faber/src/package/locale.rs`; the Faber re-emit seam is
 `reemit_faber` in `radix-module/src/driver/faber_format/compile.rs`.
