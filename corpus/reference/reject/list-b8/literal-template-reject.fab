@@ -10,6 +10,10 @@ related = ["list<b8>", "scriptum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:octeti_literal_template_application"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # list<b8> — a byte-list literal is not a callable template

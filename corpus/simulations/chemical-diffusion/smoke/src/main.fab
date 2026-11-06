@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
 chemical boundary exchange 0.991982,0.0020050001
 

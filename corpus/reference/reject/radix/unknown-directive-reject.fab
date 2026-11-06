@@ -9,6 +9,10 @@ related = ["radix", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM018:unknown_directive"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # radix — an unknown directive is rejected

@@ -10,6 +10,10 @@ related = ["si", "sin", "discerne"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE030:conditional_nested"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ✓ ✗ — nested value conditionals are refused

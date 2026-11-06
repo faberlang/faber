@@ -10,6 +10,10 @@ related = ["bits", "↦"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:bits_arithmetic_refused"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # bits — Arithmetic on bits is refused; use the bit operations or convert with ↦ first.

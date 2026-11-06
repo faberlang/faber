@@ -10,6 +10,10 @@ related = ["genus", "let", "mut"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM020:imperativus_operator_method_requires_varia_receiver"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # genus const receiver method — writes need a writable receiver binding

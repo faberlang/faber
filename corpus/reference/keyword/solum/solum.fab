@@ -10,6 +10,9 @@ syntax = "solum"
 related = ["omitte", "futurum"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

@@ -10,6 +10,10 @@ related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE040:range_bound_required"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ‥ — a one-sided range is a parse error

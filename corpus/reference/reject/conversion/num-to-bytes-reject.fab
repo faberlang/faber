@@ -10,6 +10,10 @@ summary = "Rejected route: a bare number has no byte layout without a width and 
 syntax = "<number> ↦ list<b8> — rejected; write a sized n ↦ list<b8, size N> via Be|Le"
 related = ["↦", "via", "list", "Be", "Le"]
 locale = "en"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # number to bytes — no layout until a width and an endianness are chosen

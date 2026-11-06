@@ -8,6 +8,10 @@ canonical = false
 summary = "A `thread` write whose index has no lane coordinate is refused: every lane would write the same cell."
 no_expected = "rejects"
 diagnostic = "SEM010:filum_independence_unproven"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: `cache[[pos, 0]]` is the same

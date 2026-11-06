@@ -1,3 +1,7 @@
++++ toml
+[case]
+category = "simulation"
+
 +++ text stdout
 a2-flood,grid,8,8,steps,20
 202

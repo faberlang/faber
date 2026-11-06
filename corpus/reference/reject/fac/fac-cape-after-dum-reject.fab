@@ -10,6 +10,10 @@ related = ["fac", "cape", "dum"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "PARSE020:fac_cape_after_dum"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # fac — the error handler precedes the loop condition

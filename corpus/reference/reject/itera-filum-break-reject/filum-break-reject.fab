@@ -8,6 +8,10 @@ canonical = false
 summary = "A `break` that targets a `thread` loop is refused: lanes run independently, so it cannot stop the others."
 no_expected = "rejects"
 diagnostic = "SEM010:break_in_thread_body"
+
+[case.expect]
+check_only = true
+
 +++ faber
 
 # This exemplum intentionally fails to compile: run in order, `break` stops

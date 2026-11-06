@@ -11,6 +11,9 @@ aliases = ["describe", "suite"]
 related = ["proba", "adfirma"]
 locale = "en"
 
+[case.expect]
+check_only = true
+
 +++ text stdout
 +++ faber
 # =============================================================================

@@ -9,6 +9,10 @@ related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM005:ad_route_duplicate"
+
+[case.expect]
+check_only = true
+
 +++ faber
 # =============================================================================
 # ad — a route is served once per program

@@ -1,6 +1,9 @@
 +++ toml
 locale = "vi"
 
+[case]
+category = "locale"
+
 +++ text stdout
 Xin chào, bạn!
 
