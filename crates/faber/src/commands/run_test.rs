@@ -69,7 +69,7 @@ fn single_fab_file_detection() {
 }
 
 #[test]
-fn salve_munde_is_single_fab_file() {
+fn hello_world_is_single_fab_file() {
     let fab = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/reference/keyword/incipit/salve-munde.fab");
     assert!(is_single_fab_file(&fab));

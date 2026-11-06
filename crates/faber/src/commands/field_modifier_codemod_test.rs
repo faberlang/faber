@@ -18,7 +18,7 @@ fn en_frontmatter_file_gets_var() {
 }
 
 #[test]
-fn la_frontmatter_file_gets_varia() {
+fn la_frontmatter_file_gets_mutable_field_modifier() {
     let source = "+++\nlocale = \"la\"\n+++\ngenus Punctum {\n    numerus x\n}\n";
     let result =
         codemod_field_modifiers(Path::new("punctum.fab"), source).expect("codemod accepted");

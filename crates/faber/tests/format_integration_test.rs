@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 mod temp;
 use temp::TempDir;
 
-fn exempla(path: &str) -> PathBuf {
+fn example_path(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(path)
@@ -187,8 +187,8 @@ fn run_faber_command(args: &[&str]) -> String {
 }
 
 #[test]
-fn format_cmd_stdout_reparses_salve_munde() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+fn format_cmd_stdout_reparses_hello_world() {
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let formatted = run_faber_format_stdout(&path);
     assert!(
         formatted.starts_with("+++"),
@@ -203,8 +203,8 @@ fn format_cmd_stdout_reparses_salve_munde() {
 }
 
 #[test]
-fn format_cmd_stdout_is_idempotent_for_salve_munde() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+fn format_cmd_stdout_is_idempotent_for_hello_world() {
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let first = run_faber_format_stdout(&path);
     let temp_root = TempDir::new("faber-format", "idempotent-salve");
     let tmp = temp_root.join("salve.fab");

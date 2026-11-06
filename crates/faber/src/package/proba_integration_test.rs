@@ -124,7 +124,7 @@ fn identity(int n) → int {
 }
 
 #[test]
-fn load_with_include_proba_discovers_sibling_proba_and_fab() {
+fn load_with_test_files_discovers_sibling_test_file_and_fab() {
     let dir = test_temp_dir("proba-discover-on");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -175,7 +175,7 @@ describe "helpers" {
 }
 
 #[test]
-fn load_package_selects_each_fab_and_proba_reader_pack() {
+fn load_package_selects_reader_pack_for_each_fab_and_test_file() {
     let dir = test_temp_dir("proba-per-file-locale");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -240,7 +240,7 @@ locale = "th-TH"
 }
 
 #[test]
-fn load_without_include_proba_skips_sibling_proba() {
+fn load_without_test_files_skips_sibling_test_files() {
     let dir = test_temp_dir("proba-discover-off");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -269,7 +269,7 @@ fn load_without_include_proba_skips_sibling_proba() {
 }
 
 #[test]
-fn single_file_proba_entry_fails_closed_outside_test_path() {
+fn single_file_test_entry_fails_closed_outside_test_path() {
     let dir = test_temp_dir("proba-entry-build");
     let proba = dir.join("solo.proba");
     fs::write(
@@ -299,7 +299,7 @@ fn single_file_proba_entry_fails_closed_outside_test_path() {
 }
 
 #[test]
-fn product_fab_cannot_import_proba() {
+fn product_fab_cannot_import_test_file() {
     let dir = test_temp_dir("proba-import-from-fab");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -336,7 +336,7 @@ fn product_fab_cannot_import_proba() {
 }
 
 #[test]
-fn proba_cannot_import_another_proba() {
+fn test_file_cannot_import_another_test_file() {
     let dir = test_temp_dir("proba-import-proba");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -370,7 +370,7 @@ describe "b" { test "use a" { assert a.shared() ≡ 1 } }
 }
 
 #[test]
-fn proba_may_import_product_fab_helpers() {
+fn test_file_may_import_product_fab_helpers() {
     let dir = test_temp_dir("proba-import-fab");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -405,7 +405,7 @@ describe "helpers" {
 }
 
 #[test]
-fn proba_filter_include_selects_only_matching_proba() {
+fn test_file_filter_include_selects_only_matching_test_file() {
     let dir = test_temp_dir("proba-filter-include");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -440,7 +440,7 @@ fn proba_filter_include_selects_only_matching_proba() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_build_path_ignores_adjacent_proba() {
+fn compile_build_path_ignores_adjacent_test_file() {
     let dir = test_temp_dir("proba-build-ignore");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -461,7 +461,7 @@ this is not valid faber
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_test_path_includes_proba_with_helpers() {
+fn compile_test_path_includes_test_files_with_helpers() {
     let dir = test_temp_dir("proba-compile-test");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -544,7 +544,7 @@ fn norma_src_test_sections_are_discovered_beside_product_sources() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn norma_style_proba_loads_with_local_product_import() {
+fn norma_style_test_file_loads_with_local_product_import() {
     // Mirrors norma/src layout: product .fab + colocated .proba importing it.
     // Norma itself has no faber.toml; prove the package test path for that shape.
     let dir = test_temp_dir("norma-style-proba");

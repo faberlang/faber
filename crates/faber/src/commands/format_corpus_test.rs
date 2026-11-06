@@ -579,7 +579,7 @@ fn format_width_wraps_the_long_lines_fixture() {
 /// surface here as `Err`). The regex exemplum pins `regex /p/` staying
 /// together.
 #[test]
-fn format_width_1_wraps_real_exempla_without_changing_them() {
+fn format_width_1_wraps_real_examples_without_changing_them() {
     for relative in [
         "reference/literal/literal/literal.fab",
         "reference/keyword/schema/schema.fab",

@@ -2061,7 +2061,7 @@ fn run() args args {
 }
 
 #[test]
-fn run_cli_mounted_numerus_operand_executes_without_cargo_or_rust_emit() {
+fn run_cli_mounted_integer_operand_executes_without_cargo_or_rust_emit() {
     let package = temp_dir("cli-mounted-numerus-operand");
     fs::write(
         package.join("main.fab"),
@@ -3629,7 +3629,7 @@ fn run_cpu_device_grid_reductions_match_the_reference() {
 
 /// The kernel-bearing proba package of the CPU device (gpu-reset rule 16.9):
 /// its manifest sets `[device] threads = 2`.
-fn cpu_proba_kernels_package() -> String {
+fn cpu_test_kernel_package() -> String {
     repo_root()
         .join("corpus/acceptance/cpu-proba-kernels")
         .display()
@@ -3639,7 +3639,7 @@ fn cpu_proba_kernels_package() -> String {
 /// A copy of the CPU proba package whose `[device] threads` line is
 /// `threads_line`.
 #[cfg(feature = "device-runtime")]
-fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
+fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
     let source = repo_root().join("corpus/acceptance/cpu-proba-kernels");
     let package = temp_dir(label);
     fs::create_dir_all(package.join("src")).expect("create src");
@@ -3662,7 +3662,7 @@ fn cpu_proba_kernels_copy(label: &str, threads_line: &str) -> TempDir {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_manifest_threads_run_and_match_the_reference() {
-    let path = cpu_proba_kernels_package();
+    let path = cpu_test_kernel_package();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
     assert!(
         ok,
@@ -3698,7 +3698,7 @@ fn run_cpu_device_invalid_manifest_threads_fail_closed() {
         ("threads-negative", "threads = -4"),
         ("threads-fraction", "threads = 1.5"),
     ] {
-        let package = cpu_proba_kernels_copy(label, line);
+        let package = cpu_test_kernel_package_copy(label, line);
         let path = package.to_str().expect("utf8 package path");
         let (stdout, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
         assert!(!status.success(), "{line}: must fail:\n{stdout}");
@@ -3708,7 +3708,7 @@ fn run_cpu_device_invalid_manifest_threads_fail_closed() {
         );
         assert!(stdout.is_empty(), "{line}: nothing runs:\n{stdout}");
     }
-    let package = cpu_proba_kernels_copy("threads-metal", "threads = 2\ndevice = \"metal\"");
+    let package = cpu_test_kernel_package_copy("threads-metal", "threads = 2\ndevice = \"metal\"");
     let path = package.to_str().expect("utf8 package path");
     let (_, stderr, status) = run_faber_status(&["run", "--device", "cpu", path]);
     assert!(!status.success(), "threads beside metal must fail");
@@ -3738,8 +3738,8 @@ fn without_case_times(report: &str) -> String {
 /// `twice` row on the reference route and none on the device.
 #[cfg(feature = "device-runtime")]
 #[test]
-fn test_cpu_device_runs_proba_kernels_and_matches_the_reference() {
-    let path = cpu_proba_kernels_package();
+fn cpu_test_kernels_run_on_cpu_and_match_the_reference() {
+    let path = cpu_test_kernel_package();
     let (reference, stderr, ok) =
         run_faber(&["test", "--device", "reference", "--nocapture", &path]);
     assert!(ok, "reference proba run failed:\n{stderr}");
@@ -3783,7 +3783,7 @@ fn test_cpu_device_runs_proba_kernels_and_matches_the_reference() {
 /// the CPU device.
 #[test]
 fn test_threads_requires_the_cpu_device() {
-    let path = cpu_proba_kernels_package();
+    let path = cpu_test_kernel_package();
     let (stdout, stderr, status) =
         run_faber_status(&["test", "--device", "reference", "--threads", "2", &path]);
     assert!(!status.success(), "must fail:\n{stdout}");

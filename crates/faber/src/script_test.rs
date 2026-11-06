@@ -34,7 +34,7 @@ fn print_run_source_error_accepts_runner_failures() {
 }
 
 #[test]
-fn run_source_executes_salve_fixture() {
+fn run_source_executes_greeting_fixture() {
     let mut host = BufferHost::default();
     let status = run_source(
         r#"
@@ -50,7 +50,7 @@ main {
 }
 
 #[test]
-fn bounded_lista_for_ref_runs_indices_end_to_end() {
+fn bounded_list_for_ref_runs_indices_end_to_end() {
     let mut host = BufferHost::default();
     let status = run_source(
         r#"
@@ -203,7 +203,7 @@ fn runner_failure_issue(source: &str) -> (Vec<String>, String) {
 }
 
 #[test]
-fn vector_runtime_index_sums_the_lanes_then_traps_like_a_lista() {
+fn vector_runtime_index_sums_the_lanes_then_traps_like_a_list() {
     let (printed, vector_issue) = runner_failure_issue(
         r"
 fn lane(vector<f32, size 3> v, int i) → f32 {
