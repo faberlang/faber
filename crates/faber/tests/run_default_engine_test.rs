@@ -1529,3 +1529,138 @@ main {
     );
     assert_strict_cpu_jit_success(result, "mutable class-field argument");
 }
+
+fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) {
+    let dir = tempfile::tempdir().expect("scratch");
+    let entry = dir.path().join(format!("{name}.fab"));
+    fs::write(&entry, source).expect("write kernel program");
+
+    let reference = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "reference"])
+            .arg(&entry),
+    );
+    assert_eq!(reference.status, Some(0), "{name} reference: {reference:?}");
+    assert!(
+        !reference.stdout.is_empty(),
+        "{name} should expose its result on stdout"
+    );
+
+    let metal = outcome(
+        faber()
+            .args(["run", "--strict-engine", "--device", "metal"])
+            .arg(&entry),
+    );
+    const METAL_RECEIPT: &str = "device: selected backend `metal` on ";
+    if !metal
+        .stderr
+        .lines()
+        .any(|line| line.starts_with(METAL_RECEIPT))
+    {
+        eprintln!("SKIP {name}: no Metal device ({})", metal.stderr.trim());
+        return;
+    }
+    assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
+    assert!(
+        !metal.stderr.contains("ENGINE001"),
+        "{name} fell back from the strict JIT host: {metal:?}"
+    );
+    assert_eq!(
+        metal.stdout, reference.stdout,
+        "{name}: Metal output differs from --device reference"
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_size_generic_allocating_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+fn scratch<size N>(tensor<f32, [N]> like) → tensor<f32, [N]> {
+    let tensor<f32, [N]> t ← tf32[N] {}
+    return t
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← scratch(dom)
+    fill(dom, mut out)
+    assert out[[0]] ≅ 1.0
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_allocating_generic",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_class_argument_to_generic_helper() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    let f32 value
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.value
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill(dom, mut out)
+    let Scratch s ← Scratch { value = 3.5 }
+    assert read(s, dom) ≅ 3.5
+    assert out[[0]] ≅ 1.0
+    print read(s, dom)
+    print out[[0]]
+}
+"#,
+        "strict_jit_metal_matches_reference_class_generic_argument",
+    );
+}
+
+#[test]
+fn strict_jit_metal_matches_reference_for_mutable_class_field_argument() {
+    assert_strict_metal_jit_matches_reference(
+        r#"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(dom, mut s.a)
+    assert read(s, dom) ≅ 1.0
+    print read(s, dom)
+}
+"#,
+        "strict_jit_metal_matches_reference_mutable_class_field",
+    );
+}
