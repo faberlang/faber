@@ -3,70 +3,17 @@
 //! list value, and the clause-free 8-bit element row. Also the run-time
 //! extent form: the target shape names `size` locals whose
 //! values are known only at run time.
+//!
+//! The self-contained decode rows (LE decode, run-time extent, record field
+//! write-back) live in corpus/behavior/octeti-tensor-conversio/; what stays
+//! here needs a real file fixture the single-file case format cannot carry.
 
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
 use crate::mir::{BufferHost, run_source};
 
-const LE_DECODE: &str = r#"+++
-locale = "en"
-+++
-main {
-    let list<b8> raw ← [0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x40]
-    let tensor<f32, [2]> v ← raw ↦ tensor<f32, [2]> via Le
-    print v[[0]]
-    print v[[1]]
-    let tensor<u8, [8]> b ← raw ↦ tensor<u8, [8]>
-    print b[[3]]
-}
-"#;
-
 fn session() -> Session {
     Session::new(Config::default().with_target(Target::HirTypeScript))
-}
-
-#[test]
-fn byte_list_le_decode_runs() {
-    let mut host = BufferHost::default();
-    run_source(&session(), "octeti-tensor-le.fab", LE_DECODE, &mut host).expect("lista<b8> decodes into a tensor");
-    assert_eq!(host.stdout_lines, ["1.0", "2.0", "63"]);
-}
-
-/// `octeti ↦ tensor<f32, [2, size n]> via Le` with `n` bound at run time: the
-/// shape travels as a second operand, the byte length is checked against it,
-/// and a wrong length is a recoverable failure.
-const RUNTIME_EXTENT: &str = r#"+++
-locale = "en"
-+++
-fn runtime_extent(int value) → int {
-    return value
-}
-
-main {
-    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
-    let int n ← runtime_extent(3)
-    let tensor<f32, [2, size n]> v ← raw ↦ tensor<f32, [2, size n]> via Le
-    print v[[0, 0]]
-    print v[[1, 2]]
-    print v.shape()[1]
-
-    do {
-        let int m ← runtime_extent(2)
-        let tensor<f32, [2, size m]> bad ← raw ↦ tensor<f32, [2, size m]> via Le
-        print bad[[0, 0]]
-    }
-    catch err {
-        print "caught"
-    }
-}
-"#;
-
-#[test]
-fn runtime_extent_decode_runs_and_length_mismatch_is_catchable() {
-    let mut host = BufferHost::default();
-    run_source(&session(), "octeti-tensor-runtime-extent.fab", RUNTIME_EXTENT, &mut host)
-        .expect("a run-time extent target decodes");
-    assert_eq!(host.stdout_lines, ["1.0", "6.0", "3", "caught"]);
 }
 
 /// A bounded range of a real file becomes a tensor of fixed-layout records
@@ -145,44 +92,4 @@ fn real_file_range_loads_as_record_tensor_and_misaligned_range_is_catchable() {
     )
     .expect("the failure is caught");
     assert_eq!(host.stdout_lines, ["caught"]);
-}
-
-/// A field store through a record tensor element reaches the tensor (need
-/// d43ea3d1): a record row decodes to a fresh value on every read, so the
-/// store writes the changed element back. The compound `↑`, a store inside a
-/// kernel-shaped loop and an untouched neighbour row all agree.
-const FIELD_WRITE_THROUGH: &str = r#"+++
-locale = "en"
-+++
-
-class Cell {
-    mut i16 n
-    let list<i8, size 4> values
-}
-
-fn bump(mut tensor<Cell, [2]> cs) → void {
-    for range 0‥2 let i {
-        cs[[i]].n ← 9 + i
-    }
-}
-
-main {
-    let list<b8> raw ← [0x01, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x05, 0x06, 0x07, 0x08]
-    mut tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via Le
-    print cells[[0]].n
-    bump(mut cells)
-    print cells[[0]].n
-    print cells[[1]].n
-    cells[[1]].n ↑
-    print cells[[1]].n
-    print cells[[1]].values[2]
-}
-"#;
-
-#[test]
-fn field_store_through_a_record_tensor_element_writes_back() {
-    let mut host = BufferHost::default();
-    run_source(&session(), "record-field-write.fab", FIELD_WRITE_THROUGH, &mut host)
-        .expect("a field store through a record tensor element runs");
-    assert_eq!(host.stdout_lines, ["1", "9", "10", "11", "7"]);
 }

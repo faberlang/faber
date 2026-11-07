@@ -122,9 +122,6 @@ mod empty_dense_tests;
 #[path = "lower/entry_args_test.rs"]
 mod entry_args_tests;
 #[cfg(test)]
-#[path = "lower/explicit_generic_constructor_test.rs"]
-mod explicit_generic_constructor_tests;
-#[cfg(test)]
 #[path = "lower/first_reduction_test.rs"]
 mod first_reduction_tests;
 #[cfg(test)]
@@ -142,9 +139,6 @@ mod octeti_tensor_run_tests;
 #[cfg(test)]
 #[path = "optional_field_unwrap_test.rs"]
 mod optional_field_unwrap_tests;
-#[cfg(test)]
-#[path = "lower/own_class_field_test.rs"]
-mod own_class_field_tests;
 #[cfg(test)]
 #[path = "own_textus_test.rs"]
 mod own_textus_tests;
