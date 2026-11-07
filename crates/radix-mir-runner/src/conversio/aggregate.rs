@@ -1367,3 +1367,7 @@ fn lista_to_tensor_shape(target_ty: TypeId, types: &TypeTable, flat_len: usize) 
 #[cfg(test)]
 #[path = "aggregate_test.rs"]
 mod aggregate_test;
+
+#[cfg(test)]
+#[path = "bounded_list_test.rs"]
+mod bounded_list_test;

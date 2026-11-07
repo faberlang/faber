@@ -1600,7 +1600,13 @@ pub fn run_entry_with_process_exit<H: Host + ?Sized>(
                 "main exit code outside 0..255",
             )]);
         }
-        host.exit(i32::try_from(code).expect("validated process status fits i32"));
+        let Ok(code) = i32::try_from(code) else {
+            return Err(vec![RunnerError::internal(
+                Span::default(),
+                "main exit code outside i32",
+            )]);
+        };
+        host.exit(code);
     }
     Ok(())
 }
