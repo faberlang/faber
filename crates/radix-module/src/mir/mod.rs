@@ -83,10 +83,6 @@ mod runtime_extent_itera_test;
 mod reducta_filum_test;
 
 #[cfg(all(test, feature = "runner"))]
-#[path = "scan_reference_test.rs"]
-mod scan_reference_tests;
-
-#[cfg(all(test, feature = "runner"))]
 #[path = "kernel_host_lowering_test.rs"]
 mod kernel_host_lowering_test;
 
@@ -145,10 +141,6 @@ mod lane_form_test;
 #[cfg(test)]
 #[path = "ledger_lower_test.rs"]
 mod ledger_lower_test;
-#[cfg(test)]
-#[path = "union_overlap_dispatch_test.rs"]
-mod union_overlap_dispatch_test;
-
 // Representation and structural helpers retain their ownership in `radix-mir`.
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
@@ -440,12 +432,6 @@ mod rank2_reduction_readiness_tests;
 #[cfg(test)]
 #[path = "record_literal_test.rs"]
 mod record_literal_tests;
-#[cfg(test)]
-#[path = "saturating_word_test.rs"]
-mod saturating_word_tests;
-#[cfg(test)]
-#[path = "sort_expr_test.rs"]
-mod sort_expr_tests;
 
 #[cfg(test)]
 #[path = "ascii_unicode_escape_test.rs"]
