@@ -483,20 +483,28 @@ struct ParamUsage {
     marker: Option<AccessMarker>,
     /// Parameter declaration span, where unused-mode warnings are attached.
     span: radix_lexer::Span,
-    /// A direct or tracked-alias write requires mutable access to this value.
-    mutated: bool,
-    /// A `varia` local was plain-bound from this parameter, so its state is
-    /// writable through the alias; removing the parameter's `mut` would turn
-    /// that bind into SEM065 (`const_shared_into_var`).
-    shared_into_var: bool,
-    /// Forwarding to a mutable-reference or move-mode parameter requires access.
-    passed_in_or_ex: bool,
-    /// Forwarding specifically to a move-mode parameter can justify ownership.
-    passed_ex: bool,
-    /// A returned expression has this parameter as its root.
-    returned: bool,
-    /// A transfer was attempted, even if borrow checks later rejected it.
-    moved: bool,
+    /// Independent parameter-use observations, packed as a compact fact set.
+    facts: ParamUsageFacts,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ParamUsageFacts(u8);
+
+impl ParamUsageFacts {
+    const MUTATED: u8 = 1 << 0;
+    const SHARED_INTO_VAR: u8 = 1 << 1;
+    const PASSED_IN_OR_EX: u8 = 1 << 2;
+    const PASSED_EX: u8 = 1 << 3;
+    const RETURNED: u8 = 1 << 4;
+    const MOVED: u8 = 1 << 5;
+
+    fn record(&mut self, fact: u8) {
+        self.0 |= fact;
+    }
+
+    fn contains(self, fact: u8) -> bool {
+        self.0 & fact != 0
+    }
 }
 
 impl<'a> BorrowChecker<'a> {
@@ -698,12 +706,7 @@ impl<'a> BorrowChecker<'a> {
                     mode: param.mode,
                     marker,
                     span: param.span,
-                    mutated: false,
-                    shared_into_var: false,
-                    passed_in_or_ex: false,
-                    passed_ex: false,
-                    returned: false,
-                    moved: false,
+                    facts: ParamUsageFacts::default(),
                 },
             );
         }
@@ -812,7 +815,7 @@ impl<'a> BorrowChecker<'a> {
                     if let Some(def_id) = Self::root_def_id(expr)
                         && let Some(usage) = self.param_usage.get_mut(&def_id)
                     {
-                        usage.returned = true;
+                        usage.facts.record(ParamUsageFacts::RETURNED);
                     }
                     self.check_expr(expr);
                 }
@@ -955,7 +958,7 @@ impl<'a> BorrowChecker<'a> {
             // a `mut` the bind needs (SEM065 would reject the bind after it).
             for root in roots {
                 if let Some(usage) = self.param_usage.get_mut(&root) {
-                    usage.shared_into_var = true;
+                    usage.facts.record(ParamUsageFacts::SHARED_INTO_VAR);
                 }
             }
         }
@@ -1308,10 +1311,10 @@ impl<'a> BorrowChecker<'a> {
                 param.mode,
                 SemanticParamMode::MutRef | SemanticParamMode::Move
             ) {
-                arg_usage.passed_in_or_ex = true;
+                arg_usage.facts.record(ParamUsageFacts::PASSED_IN_OR_EX);
             }
             if matches!(param.mode, SemanticParamMode::Move) {
-                arg_usage.passed_ex = true;
+                arg_usage.facts.record(ParamUsageFacts::PASSED_EX);
             }
             if matches!(arg_usage.mode, HirParamMode::De)
                 && matches!(
@@ -1454,7 +1457,7 @@ impl<'a> BorrowChecker<'a> {
             return;
         }
         if let Some(usage) = self.param_usage.get_mut(&root) {
-            usage.mutated = true;
+            usage.facts.record(ParamUsageFacts::MUTATED);
         }
     }
 
@@ -2749,7 +2752,7 @@ impl<'a> BorrowChecker<'a> {
         {
             // `mut` writes the caller's value; `own`/`copy` write the
             // callee's own value. Either way the parameter is mutated.
-            usage.mutated = true;
+            usage.facts.record(ParamUsageFacts::MUTATED);
         }
         // A write through one name reaches every name sharing its storage: a
         // plain bind of a shareable value aliases, so after `mut T b ← p` a
@@ -2758,7 +2761,7 @@ impl<'a> BorrowChecker<'a> {
         if let Some(roots) = self.bind_alias_roots.get(&def_id).cloned() {
             for root in roots {
                 if let Some(usage) = self.param_usage.get_mut(&root) {
-                    usage.mutated = true;
+                    usage.facts.record(ParamUsageFacts::MUTATED);
                 }
             }
         }
@@ -2781,7 +2784,7 @@ impl<'a> BorrowChecker<'a> {
         self.note_live_unmarked_own_bind(def_id);
         self.note_live_own_arg(def_id);
         if let Some(usage) = self.param_usage.get_mut(&def_id) {
-            usage.moved = true;
+            usage.facts.record(ParamUsageFacts::MOVED);
         }
         let (_, region_any_live) = self.region_liveness(def_id);
         let state = self.states.entry(def_id).or_default();
@@ -3055,7 +3058,10 @@ impl<'a> BorrowChecker<'a> {
         for usage in self.param_usage.values() {
             match usage.marker {
                 Some(AccessMarker::Mut) => {
-                    if !usage.mutated && !usage.passed_in_or_ex && !usage.shared_into_var {
+                    if !usage.facts.contains(ParamUsageFacts::MUTATED)
+                        && !usage.facts.contains(ParamUsageFacts::PASSED_IN_OR_EX)
+                        && !usage.facts.contains(ParamUsageFacts::SHARED_INTO_VAR)
+                    {
                         warnings.push(
                             SemanticError::structured(
                                 SemanticErrorKind::Warning(WarningKind::UnusedMutRefParam),
@@ -3066,7 +3072,11 @@ impl<'a> BorrowChecker<'a> {
                     }
                 }
                 Some(AccessMarker::Own) => {
-                    if !usage.passed_ex && !usage.returned && !usage.moved && !usage.mutated {
+                    if !usage.facts.contains(ParamUsageFacts::PASSED_EX)
+                        && !usage.facts.contains(ParamUsageFacts::RETURNED)
+                        && !usage.facts.contains(ParamUsageFacts::MOVED)
+                        && !usage.facts.contains(ParamUsageFacts::MUTATED)
+                    {
                         warnings.push(
                             SemanticError::structured(
                                 SemanticErrorKind::Warning(WarningKind::UnusedMoveParam),
