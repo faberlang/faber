@@ -755,7 +755,6 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterEr
                 .ok_or_else(|| FrontmatterError::UnknownFormat { line, format: (*format).to_owned() })?;
             let (name, digest) = match (format, rest) {
                 (_, []) => return Err(unknown_name(format.name(), "")),
-                (SectionFormat::Base64, [name]) => (*name, None),
                 (SectionFormat::Base64, [name, hash]) => (*name, Some(sha256_digest(hash).ok_or_else(malformed)?)),
                 (_, [name]) => (*name, None),
                 _ => return Err(malformed()),
