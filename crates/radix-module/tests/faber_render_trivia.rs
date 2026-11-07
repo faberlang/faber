@@ -207,6 +207,17 @@ fn faber_render_comments_render_at_structural_positions() {
         "entry comment must precede the incipit keyword:\n{code}"
     );
     // Annotation-preceding trivia renders before the annotation sequence.
+    let comment = code
+        .find("# before annotation")
+        .expect("annotation comment must render");
+    let annotation = code.find("@ futura").expect("annotation must render");
+    let function = code
+        .find("functio f")
+        .expect("annotated function must render");
+    assert!(
+        comment < annotation && annotation < function,
+        "annotation-preceding comment must precede the annotation sequence and function:\n{code}"
+    );
     assert!(
         code.contains("# before annotation\n@ futura\nfunctio f"),
         "annotation-preceding comment must render before the annotation:\n{code}"

@@ -33,7 +33,29 @@ fn reemit(source: &str, to: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.code, d.issue(), &d.message, d.args.clone()))
+            .collect::<Vec<_>>()
+    );
+    result
+        .output
+        .expect("successful re-emit must carry output")
+        .code
+}
+
+fn reemit_default_reader(source: &str, to: &str) -> String {
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_dev_locale_root(),
+    );
+    let result = reemit_faber(&session, &pack(to), "test.fab", source);
+    assert!(
+        result.success(),
+        "source must re-emit to {to} and re-validate:\n{source}\n{:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.issue(), &d.message, d.args.clone()))
             .collect::<Vec<_>>()
     );
     result
@@ -46,6 +68,29 @@ fn reemit(source: &str, to: &str) -> String {
 fn assert_fixed_point(emitted: &str, locale: &str) {
     // Emitted text carries no frontmatter; restore the reader locale first.
     let again = reemit(&format!("+++\nlocale = \"{locale}\"\n+++\n{emitted}"), locale);
+    assert_eq!(again, emitted, "re-emission must be idempotent");
+}
+
+#[test]
+fn trailing_comments_survive_statements_declarations_and_block_openers() {
+    let source = format!(
+        "{EN}fn run() {{ # block opener comment\n\
+             let int answer ← 1 # declaration comment\n\
+             print answer # statement comment\n\
+         }}\n"
+    );
+    let emitted = reemit_default_reader(&source, "en");
+    for fragment in [
+        "answer ← 1 # declaration comment",
+        "{ # block opener comment",
+        "print answer # statement comment",
+    ] {
+        assert!(
+            emitted.contains(fragment),
+            "missing {fragment:?} in re-emitted source:\n{emitted}"
+        );
+    }
+    let again = reemit_default_reader(&format!("+++\nlocale = \"en\"\n+++\n{emitted}"), "en");
     assert_eq!(again, emitted, "re-emission must be idempotent");
 }
 

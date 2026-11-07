@@ -94,6 +94,7 @@ mod selection;
 #[cfg(test)]
 #[path = "corpus/selection_test.rs"]
 mod selection_test;
+mod sibling;
 mod standard_targets;
 #[cfg(test)]
 #[path = "corpus/standard_targets_test.rs"]

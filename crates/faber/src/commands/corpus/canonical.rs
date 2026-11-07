@@ -193,6 +193,57 @@ pub(super) fn execute(
         if !code.contains("fn main") {
             code.push_str("\nfn main() {}\n");
         }
+        let modules = if case.input.is_file() {
+            let raw_source = match fs::read_to_string(&case.input) {
+                Ok(source) => source,
+                Err(error) => {
+                    rows[index] = Some(row(
+                        case,
+                        "fail",
+                        "emit",
+                        Some(format!(
+                            "cannot read Faber source for sibling modules: {error}"
+                        )),
+                        Some(&argv),
+                        None,
+                        emit_ms,
+                        0.0,
+                        case_started,
+                    ));
+                    continue;
+                }
+            };
+            match super::sibling::stage_rust_modules(
+                faber,
+                &case.input,
+                &raw_source,
+                &code,
+                &case.dir,
+                case.setup_timeout(),
+                true,
+            ) {
+                Ok(modules) => modules,
+                Err(error) => {
+                    rows[index] = Some(row(
+                        case,
+                        "fail",
+                        "emit",
+                        Some(error),
+                        Some(&argv),
+                        None,
+                        emit_ms,
+                        0.0,
+                        case_started,
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        for module in &modules {
+            code.push_str(&format!("\nmod {};\n", module.name));
+        }
         // Avoid enabling heavyweight runtime features on every member. These substring probes
         // approximate emitted API usage; they are not dependency analysis. Tokio references also
         // need a direct dependency because the member, not just its runtime, names that crate.
@@ -226,7 +277,19 @@ pub(super) fn execute(
             .ok_or_else(|| std::io::Error::other("source has no parent directory"))
             .and_then(fs::create_dir_all)
             .and_then(|()| write_if_changed(&source, code.as_bytes()))
-            .and_then(|()| write_if_changed(&manifest, manifest_text.as_bytes()));
+            .and_then(|()| write_if_changed(&manifest, manifest_text.as_bytes()))
+            .and_then(|()| {
+                let parent = source
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("source has no parent directory"))?;
+                for module in &modules {
+                    write_if_changed(
+                        &parent.join(format!("{}.rs", module.name)),
+                        module.code.as_bytes(),
+                    )?;
+                }
+                Ok(())
+            });
         if let Err(error) = written {
             super::fail_cant_create(&format!("cannot write canonical member: {error}"));
         }
