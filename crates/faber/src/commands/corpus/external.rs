@@ -331,6 +331,21 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                     source,
                 )
             });
+            let reject_judgement = if case.target.reject_tokens.is_empty() {
+                None
+            } else {
+                match &first {
+                    Ok(first) if first.output.is_none() => super::judge_reject_summary(
+                        case,
+                        &emit_diagnostic_summaries(&first.diagnostics),
+                    ),
+                    Ok(_) => Some((
+                        "fail",
+                        Some("unexpected pass; the diagnostics oracle was not rejected".to_owned()),
+                    )),
+                    Err(_) => None,
+                }
+            };
             let failure = match first {
                 Err(error) => Some(format!("cannot read source: {error}")),
                 Ok(first) => match first.output.as_ref() {
@@ -369,72 +384,82 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                 .phase
                 .as_deref()
                 .filter(|phase| matches!(outcome, Judged::KnownFail) && *phase != "emit");
-            match (outcome, failure) {
-                (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
-                    failed += 1;
-                    (
-                        "fail",
-                        Some("emit"),
-                        Some(format!(
-                            "emit failed before expected {} phase: {reason}",
-                            pinned_later.unwrap_or("run")
-                        )),
-                    )
-                }
-                (Judged::KnownFail, None) if pinned_later.is_some() => {
-                    let status = case.relabel_expected_fail("expected-fail");
-                    if status == "rejected" {
-                        rejected += 1;
-                    } else {
-                        expected_failures += 1;
-                    }
-                    (
-                        status,
-                        Some("emit"),
-                        Some(format!(
-                            "known failure pinned at {} phase; roundtrip executes emit only",
-                            pinned_later.unwrap_or("run")
-                        )),
-                    )
-                }
-                (Judged::Pass, None) => {
-                    passed += 1;
-                    ("pass", Some("emit"), None)
-                }
-                (Judged::Pass, Some(reason)) => {
-                    failed += 1;
-                    ("fail", Some("emit"), Some(reason))
-                }
-                (Judged::KnownFail, Some(reason))
-                    if case
-                        .target
-                        .diagnostic_contains
-                        .as_deref()
-                        .is_some_and(|fragment| reason.contains(fragment)) =>
-                {
-                    let status = case.relabel_expected_fail("expected-fail");
-                    if status == "rejected" {
-                        rejected += 1;
-                    } else {
-                        expected_failures += 1;
-                    }
+            if let Some((status, reason)) = reject_judgement {
+                if status == "rejected" {
+                    rejected += 1;
                     (status, Some("emit"), None)
-                }
-                (Judged::KnownFail, Some(reason)) => {
+                } else {
                     failed += 1;
-                    (
-                        "fail",
-                        Some("emit"),
-                        Some(format!("known failure changed: {reason}")),
-                    )
+                    ("fail", Some("emit"), reason)
                 }
-                (Judged::KnownFail, None) => {
-                    failed += 1;
-                    (
-                        "fail",
-                        Some("emit"),
-                        Some("unexpected pass; update target expectation".to_owned()),
-                    )
+            } else {
+                match (outcome, failure) {
+                    (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
+                        failed += 1;
+                        (
+                            "fail",
+                            Some("emit"),
+                            Some(format!(
+                                "emit failed before expected {} phase: {reason}",
+                                pinned_later.unwrap_or("run")
+                            )),
+                        )
+                    }
+                    (Judged::KnownFail, None) if pinned_later.is_some() => {
+                        let status = case.relabel_expected_fail("expected-fail");
+                        if status == "rejected" {
+                            rejected += 1;
+                        } else {
+                            expected_failures += 1;
+                        }
+                        (
+                            status,
+                            Some("emit"),
+                            Some(format!(
+                                "known failure pinned at {} phase; roundtrip executes emit only",
+                                pinned_later.unwrap_or("run")
+                            )),
+                        )
+                    }
+                    (Judged::Pass, None) => {
+                        passed += 1;
+                        ("pass", Some("emit"), None)
+                    }
+                    (Judged::Pass, Some(reason)) => {
+                        failed += 1;
+                        ("fail", Some("emit"), Some(reason))
+                    }
+                    (Judged::KnownFail, Some(reason))
+                        if case
+                            .target
+                            .diagnostic_contains
+                            .as_deref()
+                            .is_some_and(|fragment| reason.contains(fragment)) =>
+                    {
+                        let status = case.relabel_expected_fail("expected-fail");
+                        if status == "rejected" {
+                            rejected += 1;
+                        } else {
+                            expected_failures += 1;
+                        }
+                        (status, Some("emit"), None)
+                    }
+                    (Judged::KnownFail, Some(reason)) => {
+                        failed += 1;
+                        (
+                            "fail",
+                            Some("emit"),
+                            Some(format!("known failure changed: {reason}")),
+                        )
+                    }
+                    (Judged::KnownFail, None) => {
+                        failed += 1;
+                        (
+                            "fail",
+                            Some("emit"),
+                            Some("unexpected pass; update target expectation".to_owned()),
+                        )
+                    }
                 }
             }
         } else {

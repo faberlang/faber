@@ -2321,6 +2321,31 @@ fn judge_pass(
     }
 }
 
+/// Judge a rejection summary from an in-process compiler lane that has no child `Output`.
+/// The summary must include every header token; absent tokens are reported rather than silently
+/// relabeling a different compiler failure as the requested rejection.
+fn judge_reject_summary(case: &Case, summary: &str) -> Option<(&'static str, Option<String>)> {
+    let tokens = &case.target.reject_tokens;
+    if tokens.is_empty() {
+        return None;
+    }
+    let missing: Vec<&str> = tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|token| !summary.contains(*token))
+        .collect();
+    if !missing.is_empty() {
+        return Some((
+            "fail",
+            Some(format!(
+                "reject diagnostic token(s) missing: {}",
+                missing.join(", ")
+            )),
+        ));
+    }
+    Some((case.relabel_expected_fail("expected-fail"), None))
+}
+
 /// Judge a case whose header declares a `diagnostics` reject oracle (its tokens ride the
 /// expectation as `reject_tokens`): the child must be refused with every token present — the
 /// same oracle `scripta/grammar-reject-harness` enforces on corpus exempla. When
@@ -2333,8 +2358,7 @@ pub(super) fn judge_reject_tokens(
     case: &Case,
     output: &Output,
 ) -> Option<(&'static str, Option<String>)> {
-    let tokens = &case.target.reject_tokens;
-    if tokens.is_empty() {
+    if case.target.reject_tokens.is_empty() {
         return None;
     }
     if output.status.success() {
@@ -2348,19 +2372,9 @@ pub(super) fn judge_reject_tokens(
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    let missing: Vec<&str> = tokens
-        .iter()
-        .map(String::as_str)
-        .filter(|token| !combined.contains(*token))
-        .collect();
-    if !missing.is_empty() {
-        return Some((
-            "fail",
-            Some(format!(
-                "reject diagnostic token(s) missing: {}",
-                missing.join(", ")
-            )),
-        ));
+    let (status, reason) = judge_reject_summary(case, &combined)?;
+    if status == "fail" {
+        return Some((status, reason));
     }
     if let Some(fragment) = case
         .expect
@@ -2373,7 +2387,7 @@ pub(super) fn judge_reject_tokens(
             Some(format!("reject stderr fragment missing: {fragment}")),
         ));
     }
-    Some((case.relabel_expected_fail("expected-fail"), None))
+    Some((status, None))
 }
 
 /// Judge a known-fail or rejects pin on a lane whose child is this same

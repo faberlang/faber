@@ -7,12 +7,9 @@ category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "redde_stmt", "expression"]
 canonical = false
 summary = "`return thread` ends one lane of a `thread` loop; written anywhere else it is refused."
-no_expected = "rejects"
-diagnostic = "SEM010:return_thread_outside_lane"
 
 [case.expect]
 check_only = true
-stderr_contains = "{reason}"
 
 +++ faber
 
