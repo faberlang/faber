@@ -265,6 +265,32 @@ fn list_type_is_capable_and_queue_type_names_gap() {
 }
 
 #[test]
+fn sparse_tensor_type_names_its_clif_policy_refusal() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let row = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let column = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![row, column]));
+    let sparse = MirType::semantic(types.sparsa_with_shape(element, shape));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, sparse)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(verdict.gaps()[0].shape(), "sparse tensor");
+    assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+}
+
+#[test]
 fn unresolved_param_type_names_layout_gap() {
     let mut types = TypeTable::new();
     let param_ty = MirType::semantic(types.intern(Type::Param(Symbol(1))));
