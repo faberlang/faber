@@ -48,12 +48,12 @@ use super::{
     MirKernelResourceKind, MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize,
     RUNTIME_SHAPED_ELEMENT_COUNT, StorageBufferLimitRecord, apply_collection_op_contract,
     buffer_element_count, buffer_element_type, builtin_input_for_index_param,
-    builtin_inputs_for_named_params, called_builtins_for_function, collection_op_contract,
+    builtin_inputs_for_lane_params, called_builtins_for_function, collection_op_contract,
     combined_builtin_dependencies, device_view_element_count, device_view_element_count_or_runtime,
     device_view_element_type, dispatch_size_for_1d_elements, genus_param_layout, is_vacuum,
-    kernel_element_byte_width, kernel_has_collection_op, named_builtin_for_param,
-    param_source_name, reject_kernel_matrix_abi, require_same_element_type, require_u32_index,
-    result_tuple_count, storage_buffer_limit_error, vector_param_layout,
+    kernel_element_byte_width, kernel_has_collection_op, param_source_name,
+    reject_kernel_matrix_abi, require_same_element_type, require_u32_index, result_tuple_count,
+    storage_buffer_limit_error, vector_param_layout,
 };
 
 /// Shared inputs for indexed-view construction after outputs and builtins are classified.
@@ -1689,11 +1689,10 @@ impl MirKernelSignature {
     /// `storage_buffer_kernel_with_interner_for_target_entry` constructor.
     ///
     /// Recognizes returned buffers/tuples, explicit indexed outputs, lane forms, and supported
-    /// collectives. Without an interner, source-named builtin suffix recognition is unavailable;
-    /// positional index parameters use global invocation X. Declared parameter names are omitted;
-    /// synthetic channels can still carry fixed names. The signature keeps the function's IDs and
-    /// type handles, with launch defaults and required auxiliary channels. It performs no device
-    /// allocation, execution, or diagnostics.
+    /// collectives. Positional index parameters use global invocation X. Declared parameter names
+    /// are omitted; synthetic channels can still carry fixed names. The signature keeps the
+    /// function's IDs and type handles, with launch defaults and required auxiliary channels. It
+    /// performs no device allocation, execution, or diagnostics.
     ///
     /// # Errors
     ///
@@ -1740,16 +1739,15 @@ impl MirKernelSignature {
 
     /// Derive a named device-view/scalar ABI using the default storage-buffer limit.
     ///
-    /// The interner must own `function`'s parameter symbols. Besides copying available source
-    /// names, it enables recognition of trailing source-named invocation builtins; names can
-    /// therefore affect form selection, not just reflection. Unnamed parameters still carry no
-    /// source name. Other preconditions and result guarantees match
-    /// [`Self::storage_buffer_kernel`].
+    /// The interner must own `function`'s parameter symbols. The constructor copies available
+    /// source names for reflection; parameter spellings do not affect form selection or builtin
+    /// identity. Unnamed parameters still carry no source name. Other preconditions and result
+    /// guarantees match [`Self::storage_buffer_kernel`].
     ///
     /// # Errors
     ///
     /// Returns the ABI/layout/shape/capacity errors of [`Self::storage_buffer_kernel`], plus
-    /// invalid or repeated builtin requirements discovered by named-suffix classification.
+    /// invalid or repeated lane builtin requirements.
     ///
     /// # Panics
     ///
@@ -1796,8 +1794,8 @@ impl MirKernelSignature {
     /// Uses [`DEFAULT_STORAGE_BUFFER_LIMIT`]. All other view requirements still apply, including
     /// contiguity, supported rank, and element layout. This opt-in only describes the entry
     /// boundary: it neither copies data to a device nor changes MIR types or ownership. The caller
-    /// must arrange actual argument materialization. Symbol/table coherence and named builtin
-    /// recognition follow [`Self::storage_buffer_kernel_with_interner`].
+    /// must arrange actual argument materialization. Symbol/table coherence and source-name
+    /// reflection follow [`Self::storage_buffer_kernel_with_interner`].
     ///
     /// # Errors
     ///
@@ -1847,10 +1845,10 @@ impl MirKernelSignature {
 
     /// Coordinate form selection, auxiliary-resource ordering, and the final storage-buffer check.
     ///
-    /// Specific in-place, tuple, scan, and grouped-reduction forms precede named/positional
-    /// fallback. `None` for the interner disables named-suffix recognition and declared parameter
-    /// spellings. The host-owned view flag affects admission only. All mutation is on a fresh
-    /// signature discarded on error.
+    /// Specific in-place, tuple, scan, and grouped-reduction forms precede lane/positional
+    /// fallback. The interner is used only to copy parameter source names for reflection; builtin
+    /// form selection comes from MIR parameter modes. The host-owned view flag affects admission
+    /// only. All mutation is on a fresh signature discarded on error.
     fn storage_buffer_kernel_with_names(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
@@ -2245,7 +2243,7 @@ impl MirKernelSignature {
         }))
     }
 
-    /// Try non-tuple forms after specialized collectives and named-suffix recognition.
+    /// Try non-tuple forms after specialized collectives and lane-suffix recognition.
     ///
     /// Scalar-return reductions take precedence over generic scalar buffers. Output-parameter
     /// bodies are classified next as sequential or elementwise; remaining arities select returned
@@ -2337,13 +2335,11 @@ impl MirKernelSignature {
         }
     }
 
-    /// Separate a trailing builtin suffix from declared data parameters and locate mutable outputs.
-    ///
-    /// Lane-mode parameters and recognized names form the suffix. `Ok(None)` means no applicable
-    /// suffix/arity was found; a malformed recognized suffix returns an error. With no mutable
+    /// Lane-mode parameters form the builtin suffix. `Ok(None)` means no applicable
+    /// suffix/arity was found; a malformed lane suffix returns an error. With no mutable
     /// parameter, the last data parameter is the output; otherwise its declared position is
     /// retained. Several mutable outputs are allowed only for lane form. A single mutable data
-    /// tensor plus a lane suffix uses the in-place ABI. Builtins must have `u32` layouts and
+    /// tensor plus a lane suffix uses the in-place ABI. Lane builtins use `u32` layouts and
     /// distinct identities.
     ///
     /// A lone tensor input can use the one-input path; scalar/struct inputs and extra outputs
@@ -2361,10 +2357,7 @@ impl MirKernelSignature {
         }
 
         let mut builtin_start = params.len();
-        while builtin_start > 0
-            && (params[builtin_start - 1].mode == MirParamMode::Lane
-                || named_builtin_for_param(&params[builtin_start - 1], interner).is_some())
-        {
+        while builtin_start > 0 && params[builtin_start - 1].mode == MirParamMode::Lane {
             builtin_start -= 1;
         }
         if builtin_start == params.len() {
@@ -2438,7 +2431,7 @@ impl MirKernelSignature {
             })
             .collect::<Result<_, MirAbiError>>()?;
         let builtin_params = &params[builtin_start..];
-        let builtin_inputs = builtin_inputs_for_named_params(builtin_params, validation, interner)?;
+        let builtin_inputs = builtin_inputs_for_lane_params(builtin_params, validation, interner)?;
         let context = IndexedViewKernelContext {
             validation,
             builtin_inputs,
@@ -2990,7 +2983,7 @@ impl MirKernelSignature {
             extra_outputs: Vec::new(),
             accumulation_buffers: Vec::new(),
             builtin_inputs: if let Some(interner) = interner {
-                builtin_inputs_for_named_params(builtin_params, validation, interner)?
+                builtin_inputs_for_lane_params(builtin_params, validation, interner)?
             } else {
                 builtin_params
                     .iter()
