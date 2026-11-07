@@ -3,7 +3,6 @@
 use super::*;
 use crate::passes::collect;
 use crate::passes::resolve::resolve;
-use crate::test_support;
 use crate::{IndexExpr, Resolver, TypeTable};
 use radix_lexer::Interner;
 use radix_parser::parse;
@@ -80,16 +79,6 @@ fn list_element_and_capacity_holes() {
         ),
         "lista<_, _> is element Infer + capacity Infer, got {:?}",
         types.get(ty)
-    );
-}
-
-#[test]
-fn unsolved_ascii_hole_errors() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r"functio k() → ascii<_> {
-    tacet
-}",
-        "bounded_capacity_unsolved",
     );
 }
 

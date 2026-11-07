@@ -64,6 +64,8 @@ fn case(dir: &Path) -> Case {
         }),
         target: toml::from_str("outcome = 'pass'\nphase = 'run'\n").expect("passing run pin"),
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 

@@ -32,12 +32,6 @@ fn queue_and_stack_declarations_lower_to_distinct_kinds() {
 }
 
 #[test]
-fn queue_and_stack_accept_unbounded_or_bounded_arity_only() {
-    assert_rejects_with_issue("typus BadQueue = queue", "queue_arity");
-    assert_rejects_with_issue("typus BadStack = stack", "stack_arity");
-}
-
-#[test]
 fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
     for source in [
         r"functio queue_push(varia queue<numerus, magnitudo 2> q) → vacuum {

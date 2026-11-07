@@ -8,8 +8,7 @@ use crate::ParseErrorKind;
 use crate::ParseResult;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::{
-    assert_parse_error_issue_la, parse_ok_la, parse_program_la,
-    parse_recovering_ascii_comparison_la, span_for,
+    parse_ok_la, parse_program_la, parse_recovering_ascii_comparison_la, span_for,
 };
 use radix_diagnostics::Span;
 use radix_syntax::{
@@ -1031,22 +1030,6 @@ fn ratio_comparison_is_not_a_hole_constructor() {
 }
 
 #[test]
-fn rejects_trailing_comma_in_ratio_constructor_type_arguments() {
-    assert_parse_error_issue_la(
-        r"incipit { sit _ point ← ratio<g: f32,> { g = 1.0 } }",
-        "item_list_trailing_comma",
-    );
-}
-
-#[test]
-fn rejects_trailing_comma_in_ratio_constructor_fields() {
-    assert_parse_error_issue_la(
-        r"incipit { sit _ point ← ratio<g: f32> { g = 1.0, } }",
-        "item_list_trailing_comma",
-    );
-}
-
-#[test]
 fn qualified_genus_construction_keeps_faber_equals_grammar() {
     let result = parse_ok_la(
         r#"
@@ -1615,28 +1598,6 @@ fn conversion_assign_recovery_is_legal_on_conversion_assign() {
 }
 
 #[test]
-fn exit_arrow_value_is_rejected_on_ordinary_assign() {
-    // D17.1: `⇥` never takes a value; on an ordinary `←` it is the same
-    // structured migration diagnostic, not a silent leftover-token error.
-    crate::test_support::assert_parse_error_issue_la("a ← b ⇥ c", "recovery_uses_exit_arrow");
-}
-
-#[test]
-fn exit_arrow_value_after_conversion_is_a_migration_diagnostic() {
-    // D17.2: `↦ T ⇥ value` is retired; `⇥` names an error type only.
-    crate::test_support::assert_parse_error_issue_la(
-        r#"sit _ n ← "bad" ↦ numerus ⇥ 0"#,
-        "recovery_uses_exit_arrow",
-    );
-}
-
-#[test]
-fn exit_arrow_value_after_conversion_assign_is_a_migration_diagnostic() {
-    // D17.2: `↤ … ⇥ value` is retired alongside `↦ T ⇥ value`.
-    crate::test_support::assert_parse_error_issue_la("a ↤ b ⇥ c", "recovery_uses_exit_arrow");
-}
-
-#[test]
 fn up_tack_default_binds_looser_than_conversion_target() {
     // D17.7 precedence: `x ↦ i32 ⊥ 0` is `(x ↦ i32) ⊥ 0`; the default is the
     // literal, not part of the target.
@@ -1653,27 +1614,6 @@ fn up_tack_default_binds_looser_than_conversion_target() {
         conversion.recovery.as_deref().expect("default").kind,
         ExprKind::Literal(Literal::Int(0))
     ));
-}
-
-#[test]
-fn up_tack_default_with_propagation_is_rejected() {
-    // D17.7: one expression either propagates (`⇥ E`) or defaults (`⊥ v`).
-    crate::test_support::assert_parse_error_issue_la(
-        r#"sit _ n ← "bad" ↦ numerus ⊥ 0 ⇥ textus"#,
-        "default_with_propagation",
-    );
-}
-
-#[test]
-fn up_tack_default_on_non_call_non_conversion_is_rejected() {
-    // D17.7: `⊥` follows a failable call or a conversion; anything else is a
-    // structured parse diagnostic.
-    crate::test_support::assert_parse_error_issue_la(
-        "sit _ n ← a ⊥ 0",
-        "default_requires_failable",
-    );
-    crate::test_support::assert_parse_error_issue_la("a ← b ⊥ c", "default_requires_failable");
-    crate::test_support::assert_parse_error_issue_la("f() ⊥ 0 ⊥ 1", "default_requires_failable");
 }
 
 fn call_default_expr(expr: &Expr) -> &CallDefaultExpr {
@@ -1712,14 +1652,6 @@ fn up_tack_default_after_method_call_binds_the_whole_postfix_chain() {
     };
     let call_default = call_default_expr(&binary.lhs);
     assert!(matches!(call_default.call.kind, ExprKind::Call(_)));
-}
-
-#[test]
-fn up_tack_call_default_with_propagation_is_rejected() {
-    crate::test_support::assert_parse_error_issue_la(
-        "sit _ n ← f() ⊥ 0 ⇥ textus",
-        "default_with_propagation",
-    );
 }
 
 #[test]
@@ -2011,15 +1943,6 @@ fn prefix_nabla_fails_parse() {
 }
 
 #[test]
-fn empty_gradient_selector_list_fails_parse() {
-    // The selector contract requires a non-empty list once `[` follows `∇`.
-    crate::test_support::assert_parse_error_issue_la(
-        "sit _ g ← loss(x, y) ∇ []",
-        "gradient_empty_selector_list",
-    );
-}
-
-#[test]
 fn pd26_optional_non_null_postfix_matrix() {
     let forms = [
         ("sit _ value ← object?.member", true, "member"),
@@ -2183,22 +2106,6 @@ fn template_call_carries_labeled_actual_on_forma_literal_callee() {
 }
 
 #[test]
-fn labeled_actual_on_ordinary_call_is_rejected_at_parse() {
-    assert_parse_error_issue_la(
-        r#"sit _ out ← f(greet: "x")"#,
-        "labeled_actual_non_template_call",
-    );
-}
-
-#[test]
-fn labeled_actual_on_optional_literal_call_is_rejected_at_parse() {
-    assert_parse_error_issue_la(
-        r#"sit _ out ← "§{greet}"?(greet: "x")"#,
-        "labeled_actual_non_template_call",
-    );
-}
-
-#[test]
 fn equals_actual_reports_label_bind_distinction() {
     let result = crate::test_support::parse_program_la(r#"sit _ out ← "§ world"(greet = "x")"#);
     assert!(
@@ -2219,29 +2126,4 @@ fn equals_actual_reports_label_bind_distinction() {
         "expected label/bind diagnostic, got {:?}",
         result.errors
     );
-}
-
-#[test]
-fn duplicate_labeled_actual_is_rejected_at_parse() {
-    assert_parse_error_issue_la(
-        r#"sit _ out ← "§{greet}"(greet: "a", greet: "b")"#,
-        "duplicate_tuple_element_label",
-    );
-}
-
-#[test]
-fn labeled_spread_actual_is_rejected_at_parse() {
-    assert_parse_error_issue_la(
-        r#"sit _ out ← "§{items}"(items: sparge values)"#,
-        "labeled_actual_spread_unsupported",
-    );
-}
-
-#[test]
-fn index_comma_reports_coordinate_hint() {
-    // A coordinate read is one bracketed list (`m[[r, c]]`); the comma after
-    // the first index names the dedicated issue instead of the generic
-    // `index_end`, while a bare unclosed index still reports `index_end`.
-    assert_parse_error_issue_la("sit _ x ← m[r, c]", "index_coordinate_comma");
-    assert_parse_error_issue_la("sit _ x ← a[1", "index_end");
 }

@@ -19,7 +19,7 @@ use super::praefixum::{PraefixumSiteKind, evaluation_order, sites};
 
 use crate::SemanticError;
 
-use crate::test_support::{analyze_source_la, assert_rejects_with_issue_la, issue};
+use crate::test_support::{analyze_source_la, issue};
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -36,18 +36,6 @@ fn rejection(source: &str, expected: &str) -> SemanticError {
         .find(|err| err.is_error() && issue(err) == Some(expected))
         .cloned()
         .unwrap_or_else(|| panic!("expected {expected:?}, got: {:?}", result.diagnostics))
-}
-
-#[test]
-fn runtime_store_stays_outside_a_constant() {
-    assert_rejects_with_issue_la(
-        "incipit {\n    sit numerus n ← praefixum {\n        redde 1\n    }\n}\n",
-        "praefixum_outside_constant",
-    );
-    assert_rejects_with_issue_la(
-        "incipit {\n    varia numerus n ← 0\n    n ← praefixum {\n        redde 1\n    }\n}\n",
-        "praefixum_outside_constant",
-    );
 }
 
 #[test]

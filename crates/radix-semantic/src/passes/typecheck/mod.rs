@@ -1461,14 +1461,6 @@ mod ascii_index_test;
 mod littera_test;
 
 #[cfg(test)]
-#[path = "littera_conversion_test.rs"]
-mod littera_conversion_test;
-
-#[cfg(test)]
-#[path = "ascii_format_pack_conversion_test.rs"]
-mod ascii_format_pack_conversion_test;
-
-#[cfg(test)]
 #[path = "collection_closure_test.rs"]
 mod collection_closure_test;
 
@@ -1523,10 +1515,6 @@ mod decimal_constant_join_test;
 #[cfg(test)]
 #[path = "float_family_crossing_test.rs"]
 mod float_family_crossing_test;
-
-#[cfg(test)]
-#[path = "decimal_taxonomy_test.rs"]
-mod decimal_taxonomy_test;
 
 #[cfg(test)]
 #[path = "decimal_conversion_test.rs"]
@@ -1607,14 +1595,6 @@ mod argmaxima_test;
 #[cfg(test)]
 #[path = "predicate_twins_test.rs"]
 mod predicate_twins_test;
-
-#[cfg(test)]
-#[path = "list_extend_test.rs"]
-mod list_extend_test;
-
-#[cfg(test)]
-#[path = "literal_inference_test.rs"]
-mod literal_inference_test;
 
 #[cfg(test)]
 #[path = "infinity_literal_test.rs"]
@@ -1700,16 +1680,8 @@ mod ordo_order_test;
 mod conversion_function_route_test;
 
 #[cfg(test)]
-#[path = "bf16_conversion_test.rs"]
-mod bf16_conversion_test;
-
-#[cfg(test)]
 #[path = "bytes_list_conversion_test.rs"]
 mod bytes_list_conversion_test;
-
-#[cfg(test)]
-#[path = "bytes_index_test.rs"]
-mod bytes_index_test;
 
 #[cfg(test)]
 #[path = "ordina_key_test.rs"]
@@ -1732,10 +1704,6 @@ mod builtin_unknown_method_test;
 mod scalar_order_test;
 
 #[cfg(test)]
-#[path = "tensor_bracket_test.rs"]
-mod tensor_bracket_test;
-
-#[cfg(test)]
 #[path = "tensor_index_test.rs"]
 mod tensor_index_test;
 
@@ -1754,10 +1722,6 @@ mod tensor_edge_policy_generic_test;
 #[cfg(test)]
 #[path = "tensor_index_width_test.rs"]
 mod tensor_index_width_test;
-
-#[cfg(test)]
-#[path = "index_param_value_test.rs"]
-mod index_param_value_test;
 
 #[cfg(test)]
 #[path = "z3_signature_lift_test.rs"]

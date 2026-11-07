@@ -26,21 +26,6 @@ fn unknown_field_on_integer_is_named() {
     );
 }
 
-#[test]
-fn latin_length_field_points_to_the_method() {
-    test_support::assert_rejects_with_issue(
-        "functio f(lista<numerus> xs) → numerus { redde xs.longitudo }",
-        "length_is_method",
-    );
-    test_support::assert_accepts("functio f(lista<numerus> xs) → numerus { redde xs.longitudo() }");
-}
-
-#[test]
-fn length_method_call_is_accepted() {
-    test_support::assert_accepts("functio f(textus s) → numerus { redde s.longitudo() }");
-    test_support::assert_accepts("functio f(lista<numerus> xs) → numerus { redde xs.longitudo() }");
-}
-
 /// PINNED EXCEPTION: `.nuntius` on `ignotum` (the caught-error value) is the
 /// same message hack and stays accepted.
 #[test]

@@ -83,6 +83,7 @@ mod standard_targets;
 #[cfg(test)]
 #[path = "corpus/standard_targets_test.rs"]
 mod standard_targets_test;
+mod test_section;
 
 use crate::cli::CorpusArgs;
 use faber_cli::exit_status;
@@ -558,6 +559,12 @@ struct Case {
     /// Wall-clock bound for the run phase (`timeout_secs`, or the default
     /// case bound). Setup phases use `setup_timeout` instead.
     timeout: Duration,
+    /// The input has a `+++ faber test` section. The runner lane runs it with `faber test` and
+    /// folds the result into the case; the other lanes judge the program only.
+    has_tests: bool,
+    /// The input has no program, only a test section: on the runner lane the tests are the whole
+    /// case, and every other lane reports it not applicable.
+    test_only: bool,
 }
 
 impl Case {
@@ -1891,6 +1898,19 @@ fn resolve_case(
         _ => {}
     }
     check_executor_support(&id, target, &expectation)?;
+    // A case's `+++ faber test` section runs on the reference runner only (`faber test`); the
+    // other lanes prove the program's output. A refused case can never reach its tests, so a
+    // reject oracle beside a test section is a malformed case, not a silent skip.
+    if sections.has_tests && (expectation.rejects || !diagnostics.is_empty()) {
+        return Err(format!(
+            "{id}: a case refused by its reject oracle cannot carry a +++ faber test section: its tests could never run"
+        ));
+    }
+    let mut expectation = expectation;
+    if sections.test_only && target != "runner" && expectation.outcome.judged().is_some() {
+        expectation.outcome = Outcome::NotApplicable;
+        expectation.reason = Some("test-only case: its tests run on the runner target".to_owned());
+    }
     let timeout = match expectation.timeout_secs {
         Some(0) => {
             // A zero bound would kill every child immediately; refuse it at
@@ -1913,6 +1933,8 @@ fn resolve_case(
         expect,
         target: expectation,
         timeout,
+        has_tests: sections.has_tests,
+        test_only: sections.test_only,
     })
 }
 
@@ -2029,6 +2051,19 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             "timing_ms": {"read": 0.0, "run": 0.0, "compare": 0.0, "total": ms(started)}
         });
     };
+    // The test step follows a passing pin only: a known-fail pin judges the program's own
+    // pinned failure, and a refused case cannot carry tests (refused at load).
+    let run_tests = case.has_tests && matches!(outcome, Judged::Pass);
+    if case.test_only && run_tests {
+        // A test-only case has no program to run: its tests are the whole case.
+        let mut row = json!({
+            "schema": 1, "type": "case", "case": case.id, "target": "runner",
+            "status": "pass", "reason": null, "phase": "test",
+        });
+        test_section::fold(&mut row, test_section::run(case, faber));
+        row["timing_ms"] = json!({"total": ms(started)});
+        return row;
+    }
     let reading = Instant::now();
     let expected_stdout = case
         .expect
@@ -2108,6 +2143,10 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         row["phase"] = json!("lower");
         row["lower_command"] = json!({"argv": lower_argv, "cwd": case.dir});
         row["lower_exit"] = json!(lowered.status.code());
+    }
+    if run_tests {
+        test_section::fold(&mut row, test_section::run(case, faber));
+        row["timing_ms"]["total"] = json!(ms(started));
     }
     row
 }

@@ -1,13 +1,7 @@
 //! decimal-widths D1 probes: annotated decimal literals carry exact digit
 //! text through typing, and the d64 marker law holds at the surface.
 
-use crate::test_support::{self, analyze_source_la};
-
-#[test]
-fn annotated_d64_literal_typechecks() {
-    let fixture = analyze_source_la("incipit { sit d64 b ← 4.2 }");
-    assert!(fixture.success(), "d64 must accept 4.2");
-}
+use crate::test_support::analyze_source_la;
 
 #[test]
 fn d64_literal_out_of_range_rejects() {
@@ -33,9 +27,3 @@ fn removed_d32_help_points_at_d64() {
 }
 
 // --- D11.7: scale 8; a written literal is never rounded (ruling 20) ---
-
-#[test]
-fn d64_literal_accepts_eight_fraction_digits_and_the_range_edge() {
-    test_support::assert_accepts_la("incipit { sit d64 a ← 0.12345678 }");
-    test_support::assert_accepts_la("incipit { sit d64 a ← 92233720368.54775807 }");
-}

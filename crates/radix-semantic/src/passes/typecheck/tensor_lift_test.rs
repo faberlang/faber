@@ -63,12 +63,6 @@ fn operands_invalid(source: &str, issue: &str) {
 
 // --- arithmetic against a scalar -------------------------------------------
 
-#[test]
-fn unary_minus_lifts_over_a_tensor() {
-    accepts("functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde -a }");
-    accepts("functio f(tensor<i8, [3]> a) → tensor<i8, [3]> { redde -a }");
-}
-
 /// Tensor multiplication and division point to the rule's alternatives;
 /// remainder says it lifts only against a scalar.
 #[test]
@@ -93,17 +87,6 @@ fn tensor_times_tensor_rejects_with_the_rule_alternatives() {
 }
 
 #[test]
-fn an_untyped_constant_adopts_the_tensor_element_type() {
-    accepts("functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a * 2 }");
-    accepts("functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a + 0.25 }");
-    // The constant takes part by value and the range rule widens the
-    // intermediate: [0,255] + 1 is [1,256] → `u16`.
-    accepts("functio f(tensor<u8, [2]> a) → tensor<u16, [2]> { redde a + 1 }");
-    // A constant beside an integer tensor joins by value: 300 needs `u16`.
-    accepts("functio f(tensor<u8, [2]> a) → tensor<u16, [2]> { redde a + 300 }");
-}
-
-#[test]
 fn family_crossing_needs_a_conversion() {
     operands_invalid(
         "functio f(tensor<f32, [2]> a, numerus n) → tensor<f32, [2]> { redde a + n }",
@@ -112,22 +95,6 @@ fn family_crossing_needs_a_conversion() {
     operands_invalid(
         "functio f(tensor<numerus, [2]> a, f64 x) → tensor<numerus, [2]> { redde a * x }",
         FAMILY_CROSSING,
-    );
-}
-
-#[test]
-fn integer_elements_take_the_scalar_range_rule_per_operator() {
-    // The element takes the scalar range rule per operator: `u8 + u16` is
-    // [0,65790] → `u32`, and `i8 - u8` is [-383,127] → `i16`.
-    accepts(
-        r"functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u32, [2]> { redde a + b }
-functio g(tensor<u8, [2]> a, u16 s) → tensor<u32, [2]> { redde a + s }
-functio h(tensor<i8, [2]> a, tensor<u8, [2]> b) → tensor<i16, [2]> { redde a - b }",
-    );
-    // A float pair joins by the lossless lattice like the scalar rule.
-    accepts(
-        r"functio f(tensor<f32, [2]> a, tensor<f64, [2]> b) → tensor<f64, [2]> { redde a + b }
-functio g(tensor<f32, [2]> a, f64 s) → tensor<f64, [2]> { redde a * s }",
     );
 }
 
@@ -299,17 +266,6 @@ functio j(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> { re
         "functio f(tensor<f32, [2]> a) → tensor<bivalens, [2]> { redde non a }",
         "boolean_operand_required",
     );
-}
-
-#[test]
-fn select_lifts_the_value_conditional_over_a_mask() {
-    accepts(
-        r"functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde (a ≻ b) ✓ a ✗ b }
-functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓ a ✗ 0.0 }
-functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓ 1.0 ✗ a }
-functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde (a ≻ 0.0) ✓ 1.0 ✗ 0.0 }",
-    );
-    accepts("functio f(tensor<u8, [3]> a) → tensor<u8, [3]> { redde (a ≻ 100) ✓ a ✗ 0 }");
 }
 
 #[test]

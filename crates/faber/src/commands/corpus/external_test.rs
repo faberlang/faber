@@ -36,6 +36,8 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(1),
+        has_tests: false,
+        test_only: false,
     }
 }
 
@@ -66,9 +68,9 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     )
     .expect("suite manifest");
     fs::write(
-        cases.join("test-only.fab"),
-        "+++ toml\ndiagnostics = [\"PKG001:test_only_source\"]\n+++ faber test\n\
-         test \"only test section\" { assert 1 ≡ 1 }\n",
+        cases.join("refused.fab"),
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"SEM001:unknown_identifier\"]\n+++ faber\n\
+         main {\n    print missing\n}\n",
     )
     .expect("single-file source");
 
@@ -78,12 +80,12 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
         .unwrap_or_else(|error| panic!("rust target case: {error}"));
     for case in [&external.cases[0], &rust.cases[0]] {
         assert!(case.target.rejects, "header oracle supplies the reject pin");
-        assert_eq!(case.target.reject_tokens, ["PKG001:test_only_source"]);
+        assert_eq!(case.target.reject_tokens, ["SEM001:unknown_identifier"]);
     }
 
-    let refusal = exited(65, "error[PKG001:test_only_source] no program to check\n");
+    let refusal = exited(65, "error[SEM001:unknown_identifier] unknown identifier\n");
     assert_eq!(
-        super::judge_api_emit_failure(&external.cases[0], "error[PKG001:test_only_source]"),
+        super::judge_api_emit_failure(&external.cases[0], "error[SEM001:unknown_identifier]"),
         ("rejected", None),
         "the external API judge honors the resolved header oracle"
     );

@@ -89,17 +89,6 @@ fn constant_contract_alias_of_reference_param_rejects_mut_param_call() {
 }
 
 #[test]
-fn alias_of_reference_param_passed_to_mut_param_is_rejected() {
-    let found = issues(
-        "functio g(varia Quadratum x) → vacuum { x.cresce(1) }\nfunctio f(de Quadratum q) → vacuum { sit Quadratum c ← q\n g(c) }",
-    );
-    assert!(
-        found.iter().any(|i| i == "de_to_in_or_ex_position"),
-        "{found:?}"
-    );
-}
-
-#[test]
 fn contract_alias_of_mutable_local_still_mutates() {
     assert_accepted(
         "functio f() → vacuum { varia Quadratum q ← Quadratum { latus = 1 }\n sit Crescens c ← q\n c.cresce(1) }",

@@ -38,6 +38,8 @@ fn base_case() -> Case {
             reject_tokens: Vec::new(),
         },
         timeout: Duration::from_secs(30),
+        has_tests: false,
+        test_only: false,
     }
 }
 

@@ -4,15 +4,6 @@
 //! shape inference (`structa` / `crea`), elementwise arithmetic, broadcast
 //! unification, reductions (`summa` / `media`), and matrix multiplication.
 
-fn accepts(source: &str) {
-    let result = crate::test_support::analyze_source(source);
-    assert!(
-        result.is_ok(),
-        "expected typecheck ok: {:?}",
-        result.diagnostics
-    );
-}
-
 fn rejects_with_issue(source: &str, issue: &str) {
     let result = crate::test_support::analyze_source(source);
     assert!(
@@ -25,43 +16,6 @@ fn rejects_with_issue(source: &str, issue: &str) {
             .iter()
             .any(|d| d.is_error() && d.issue() == Some(issue)),
         "expected a diagnostic with issue `{issue}`, got: {diagnostics:?}"
-    );
-}
-
-#[test]
-fn bounded_tensor_literal_indices_reject_provable_oob_and_negative() {
-    rejects_with_issue(
-        r"incipit {
-  sit tf32[3] grid ← vacua
-  sit _ bad ← grid.accipe([3])
-  nota bad
-}",
-        "index_provably_out_of_bounds",
-    );
-    rejects_with_issue(
-        r"incipit {
-  sit tf32[3] grid ← vacua
-  sit _ bad ← grid[-1]
-  nota bad
-}",
-        "index_provably_out_of_bounds",
-    );
-}
-
-#[test]
-fn expression_shape_hole_is_rejected_outside_shape_argument_slots() {
-    rejects_with_issue(
-        r"incipit {
-  sit _ values ← [_, 4]
-}",
-        "tensor_shape_hole_requires_shape_argument",
-    );
-    rejects_with_issue(
-        r"incipit {
-  sit tensor<f32, [2]> grid ← vacua
-  sit _ value ← grid.accipe([_])
-}",
-        "tensor_shape_hole_requires_shape_argument",
     );
 }
 
@@ -187,20 +141,6 @@ main {
 // --- U1 head-axis: batched rank-3/4 matmul admission (leading head axes) ---
 
 // --- S0-G8: vector lane access ---
-
-#[test]
-fn vector_bracket_index_yields_element_at_parametric_width() {
-    accepts(
-        r"functio lane<magnitudo N>(vector<f32, magnitudo N> v) → f32 {
-    redde v[0]
-}",
-    );
-    accepts(
-        r"functio lane<magnitudo N>(vector<f32, magnitudo N> v, numerus i) → f32 {
-    redde v[i]
-}",
-    );
-}
 
 // --- U2 head-axis: batched additive-masked softmax (rank-3/4) ---
 

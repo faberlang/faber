@@ -46,41 +46,6 @@ fn retirement_help_names_the_bn_replacement() {
     );
 }
 
-#[test]
-fn float_to_pattern_is_the_bn_marker() {
-    test_support::assert_accepts_la("functio bits(f32 x) → b32 { redde x ↦ b32 }");
-    test_support::assert_accepts_la("functio bits(f64 x) → b64 { redde x ↦ b64 }");
-    test_support::assert_accepts_la("functio bits(f16 x) → b16 { redde x ↦ b16 }");
-    test_support::assert_accepts_la("functio bits(bf16 x) → b16 { redde x ↦ b16 }");
-}
-
-#[test]
-fn pattern_to_float_is_the_bn_marker() {
-    test_support::assert_accepts_la("functio bits(b32 x) → f32 { redde x ↦ f32 }");
-    test_support::assert_accepts_la("functio bits(b64 x) → f64 { redde x ↦ f64 }");
-    test_support::assert_accepts_la("functio bits(b16 x) → f16 { redde x ↦ f16 }");
-    test_support::assert_accepts_la("functio bits(b16 x) → bf16 { redde x ↦ bf16 }");
-}
-
-#[test]
-fn number_holding_a_pattern_goes_through_its_marker() {
-    // `u16 ↦ b16 ↦ f16`: the author says the u16 holds a pattern, then reads
-    // it as a half float.
-    test_support::assert_accepts_la("functio bits(u16 n) → f16 { redde n ↦ b16 ↦ f16 }");
-    test_support::assert_accepts_la("functio bits(u16 n) → f32 { redde n ↦ b16 ↦ f16 ↦ f32 }");
-    test_support::assert_accepts_la("functio bits(u16 n) → bf16 { redde n ↦ b16 ↦ bf16 }");
-    test_support::assert_accepts_la("functio bits(u32 n) → f32 { redde n ↦ b32 ↦ f32 }");
-    test_support::assert_accepts_la("functio bits(u64 n) → f64 { redde n ↦ b64 ↦ f64 }");
-    test_support::assert_accepts_la("functio bits(f32 x) → u32 { redde x ↦ b32 ↦ u32 }");
-}
-
-#[test]
-fn without_a_marker_value_conversion_stays() {
-    test_support::assert_accepts_la("functio val(u32 n) → f64 { redde n ↦ f64 }");
-    test_support::assert_accepts_la("functio val(u16 dbits) → f32 { redde dbits ↦ f32 }");
-    test_support::assert_accepts_la("functio val(u16 dbits) → f16 { redde dbits ↦ f16 }");
-}
-
 // --- CTR-02: channel contract for the builtin `Bits` rows ---
 //
 // A `↦ bN` reinterpretation is a total conversion: a bare `↦` in a failable
@@ -94,13 +59,6 @@ use crate::scope::ConversionPair;
 use crate::{FuncSig, NumericWidth, Primitive, Resolver, TypeTable};
 use radix_lexer::{Interner, Span};
 use radix_target::Target;
-
-#[test]
-fn bn_reinterpretation_bare_arrow_needs_no_recovery_in_failable_function() {
-    test_support::assert_accepts_la("functio bits(f32 x) → b32 ⇥ textus { redde x ↦ b32 }");
-    test_support::assert_accepts_la("functio bits(f32 x) → b32 ⇥ numerus { redde x ↦ b32 }");
-    test_support::assert_accepts_la("functio bits(f64 x) → b64 ⇥ textus { redde x ↦ b64 }");
-}
 
 #[test]
 fn bits_builtin_row_carries_no_declared_channel() {

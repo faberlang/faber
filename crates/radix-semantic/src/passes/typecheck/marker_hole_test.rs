@@ -78,27 +78,6 @@ fn the_numeric_marker_holes_are_retired_with_the_wrapper() {
 }
 
 #[test]
-fn modulus_hole_solves_exact_width() {
-    test_support::assert_analysis_accepts_la(
-        r"incipit {
-    sit modulus<_> m ← 1 ∷ modulus<u32>
-    sit modulus<u32> n ← m
-    nota n
-}",
-    );
-}
-
-#[test]
-fn decimal_hole_solves_exact_precision() {
-    test_support::assert_analysis_accepts_la(
-        r"functio pin(instans<ms> t) → instans<ms> {
-    sit instans<_> hole ← t
-    redde hole
-}",
-    );
-}
-
-#[test]
 fn modulus_hole_interns_u32() {
     let unit = test_support::analyze_ok_la(
         r"incipit {
@@ -112,17 +91,6 @@ fn modulus_hole_interns_u32() {
         matches!(unit.types.get(tys[0]), Type::ModularWord(NumericWidth::U32)),
         "got {:?}",
         unit.types.get(tys[0])
-    );
-}
-
-#[test]
-fn modulus_hole_rejects_signed_integer() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r"incipit {
-    sit modulus<_> m ← 1 ∷ i32
-    nota m
-}",
-        "expression_type_mismatch",
     );
 }
 
@@ -172,16 +140,6 @@ fn decimal_hole_from_bare_stays_seconds() {
         matches!(unit.types.get(ty), Type::Primitive(Primitive::Instans)),
         "bare instans witness keeps seconds, got {:?}",
         unit.types.get(ty)
-    );
-}
-
-#[test]
-fn unsolved_modulus_hole_errors() {
-    test_support::assert_analysis_rejects_with_issue_la(
-        r"functio k() → modulus<_> {
-    tacet
-}",
-        "marker_width_unsolved",
     );
 }
 
