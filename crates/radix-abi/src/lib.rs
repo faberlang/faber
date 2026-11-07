@@ -540,6 +540,15 @@ abi_string_family! {
         SYMBOL_ARRAY_LIFT_SCALAR = "__faber_rt_v1_array_lift_scalar",
         // `(ctx, array, op) -> ptr_result`: unary elementwise lift of a list.
         SYMBOL_ARRAY_LIFT_UNARY = "__faber_rt_v1_array_lift_unary",
+        // Scalar transcendental math receives and returns an f64 carrier. Host implementations
+        // preserve IEEE domain and range behavior; float32 callers round the returned carrier.
+        SYMBOL_SCALAR_MATH_CBRT = "__faber_rt_v1_scalar_math_cbrt",
+        SYMBOL_SCALAR_MATH_EXP = "__faber_rt_v1_scalar_math_exp",
+        SYMBOL_SCALAR_MATH_LN = "__faber_rt_v1_scalar_math_ln",
+        SYMBOL_SCALAR_MATH_LOG10 = "__faber_rt_v1_scalar_math_log10",
+        SYMBOL_SCALAR_MATH_SIN = "__faber_rt_v1_scalar_math_sin",
+        SYMBOL_SCALAR_MATH_COS = "__faber_rt_v1_scalar_math_cos",
+        SYMBOL_SCALAR_MATH_TAN = "__faber_rt_v1_scalar_math_tan",
     }
 }
 
