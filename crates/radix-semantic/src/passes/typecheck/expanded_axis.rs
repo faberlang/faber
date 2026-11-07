@@ -107,11 +107,10 @@ impl TypeChecker<'_> {
             Type::Tensor(_, shape) => *shape,
             _ => return ExpandedAxis::NotApplicable,
         };
-        let dims = match self.types.get_index(shape) {
-            IndexExpr::Tuple(dims) => dims.clone(),
+        let rank = match self.types.get_index(shape) {
+            IndexExpr::Tuple(dims) => dims.len(),
             _ => return ExpandedAxis::NotApplicable,
         };
-        let rank = dims.len();
         // Only a plain element list counts as a target shape: a spread or a
         // hole element is not a literal extent list, so the probe declines.
         let target_rank = match &args[0].expr.kind {
