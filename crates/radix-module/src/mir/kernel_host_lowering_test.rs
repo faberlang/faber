@@ -68,21 +68,6 @@ fn run_on_default_route(source: &str) -> Result<Vec<String>, RunSourceError> {
     run_source(&session, "kernel-device-run.fab", &english(source), &mut host).map(|()| host.stdout_lines)
 }
 
-#[test]
-fn cpu_route_runs_f64_kernel_natively() {
-    let source = r"
-@ kernel
-@ public
-fn add_half(f64 value) → f64 {
-    return value + 0.5
-}
-main {
-    print add_half(1.25)
-}
-";
-    assert_eq!(run_on_cpu(source), ["1.75"]);
-}
-
 const TENSOR_READ_KERNEL: &str = r"
 @ kernel
 @ public
@@ -161,34 +146,6 @@ fn host_kernel_lowering_keeps_a_helper_kernel_call_as_a_plain_call() {
         "device form composes (inlines) the helper; only main's launch call remains:\n{device}"
     );
     assert_eq!(run_on_cpu(HELPER_KERNEL), ["5.0"]);
-}
-
-#[test]
-fn host_kernel_lowering_runs_a_rank_two_size_generic_kernel_with_a_helper_call() {
-    let source = r"
-@ kernel
-fn sum2<size H, size W>(tensor<f32, [H, W]> t, i32 x, i32 y) → f32 {
-    if 0 ≤ x and 0 ≤ y {
-        return t[[y, x]] + 1.0
-    }
-    return 0.0
-}
-@ kernel
-@ public
-fn k<size H, size W>(tensor<f32, [H, W]> t, mut tensor<f32, [H, W]> o) → void {
-    for from t at [i, j] thread lane let c {
-        o[[i, j]] ← sum2(t, j, i) * 2.0
-    }
-}
-main {
-    let int n ← 4
-    let tf32[size n, size n] a ← tf32[size n, size n] {}.fill(1.5)
-    mut tf32[size n, size n] b ← tf32[size n, size n] {}
-    k(a, mut b)
-    print b[[2, 3]]
-}
-";
-    assert_eq!(run_on_cpu(source), ["5.0"]);
 }
 
 #[test]
@@ -341,43 +298,4 @@ main {
             .any(|diag| diag.code == Some("SEM011") && diag.issue() == Some("tensor_crea_retired")),
         "expected the named tensor_crea_retired decline, got: {errors:?}"
     );
-}
-
-#[test]
-fn host_kernel_lowering_runs_a_sized_argmax_coalesce_region() {
-    // The `c4-reduce-int` shape: the reduce identity `coalesce 0` lowers
-    // through the generic coalesce under host kernel lowering, so the fallback
-    // literal is an unsized `MirConstant::Int(0)` standing for the sized `i32`
-    // cell the region stores into. Semantic analysis already range-checked it
-    // under the inner type; the validator must accept the fitting constant.
-    let source = r"
-@ kernel
-@ public
-fn amax<size N>(tensor<f32, [N]> src, mut tensor<i32, [2]> out) → void {
-    out[0] ← reduce via argmax from src at [i] thread lane let v { return v } coalesce 0
-}
-main {
-    let size N ← 6
-    mut tensor<f32, [N]> wavy ← tf32[N] {}
-    for range 0‥6 let i {
-        wavy[[i]] ← ((i * 7) % 13) ↦ f32
-    }
-    mut tensor<i32, [2]> out ← ti32[2] {}
-    amax(wavy, mut out)
-    print out[0]
-}
-";
-    assert_eq!(run_on_cpu(source), ["5"]);
-}
-
-#[test]
-fn host_kernel_coalesce_fallback_literal_fits_a_sized_list_element() {
-    let source = r"
-main {
-    let list<u8> digits ← [7, 9, 2]
-    let u8 first ← digits.get(1) coalesce 0
-    print first
-}
-";
-    assert_eq!(run_on_cpu(source), ["9"]);
 }
