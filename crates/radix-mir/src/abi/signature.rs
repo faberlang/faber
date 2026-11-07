@@ -2927,7 +2927,7 @@ impl MirKernelSignature {
             .layouts
             .layout_for_type(ty)
             .map_err(|error| MirAbiError::new(error.message))?;
-        Ok(!crate::tensor_type::is_default_fractus_type(ty, validation)
+        Ok(!crate::tensor_type::is_default_float_type(ty, validation)
             && matches!(
                 layout.kind,
                 MirLayoutKind::Scalar(scalar)

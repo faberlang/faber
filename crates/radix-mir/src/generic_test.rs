@@ -1135,7 +1135,7 @@ fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
     let target_shape = types.intern_index(IndexExpr::Tuple(vec![four, eight]));
     let stale_shape = types.intern_index(IndexExpr::Param(Symbol(999)));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(element, target_shape));
-    let numerus_ty = MirType::semantic(number);
+    let number_ty = MirType::semantic(number);
 
     let mut function = shape_test_function(vec![MirBlock {
         id: MirBlockId(0),
@@ -1148,7 +1148,7 @@ fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
                     },
                     aggregate: crate::MirAggregate {
                         kind: MirAggregateKind::Array,
-                        ty: numerus_ty,
+                        ty: number_ty,
                         fields: crate::MirAggregateFields::Ordered(vec![
                             crate::MirAggregateItem::Operand(MirOperand::Temp(MirTempId(1))),
                             crate::MirAggregateItem::Operand(MirOperand::Temp(MirTempId(2))),
@@ -1168,13 +1168,13 @@ fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
                             store: None,
                             flavor: MirConversionFlavor::Runtime,
                             source_ty: MirType::semantic(types.primitive(Primitive::Fractus)),
-                            target_ty: numerus_ty,
+                            target_ty: number_ty,
                             params: Vec::new(),
                             recovery: None,
                             struct_defaults: Vec::new(),
                         }),
                         args: vec![shape_size(stale_shape, Some(0))],
-                        return_ty: numerus_ty,
+                        return_ty: number_ty,
                     },
                 },
                 span: Span::default(),
@@ -1190,13 +1190,13 @@ fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
                             store: None,
                             flavor: MirConversionFlavor::Runtime,
                             source_ty: MirType::semantic(types.primitive(Primitive::Fractus)),
-                            target_ty: numerus_ty,
+                            target_ty: number_ty,
                             params: Vec::new(),
                             recovery: None,
                             struct_defaults: Vec::new(),
                         }),
                         args: vec![shape_size(stale_shape, Some(1))],
-                        return_ty: numerus_ty,
+                        return_ty: number_ty,
                     },
                 },
                 span: Span::default(),

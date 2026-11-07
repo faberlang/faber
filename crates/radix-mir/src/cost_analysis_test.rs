@@ -90,7 +90,7 @@ fn runtime_numeric_scalar_cast_is_c0() {
 }
 
 #[test]
-fn octeti_window_unpack_is_c0() {
+fn bytes_window_unpack_is_c0() {
     let mut types = TypeTable::new();
     let i32 = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
     let conv = runtime(prim(&types, Primitive::Octeti), i32);
@@ -102,7 +102,7 @@ fn octeti_window_unpack_is_c0() {
 }
 
 #[test]
-fn textus_to_numerus_is_c1() {
+fn text_to_number_is_c1() {
     let types = TypeTable::new();
     let conv = runtime(
         prim(&types, Primitive::Textus),
@@ -116,7 +116,7 @@ fn textus_to_numerus_is_c1() {
 }
 
 #[test]
-fn numerus_to_textus_is_c1() {
+fn number_to_text_is_c1() {
     let types = TypeTable::new();
     let conv = runtime(
         prim(&types, Primitive::Numerus),
@@ -208,7 +208,7 @@ fn register_bridge_is_c0() {
 }
 
 #[test]
-fn register_lista_rows_are_c2() {
+fn register_list_rows_are_c2() {
     let mut types = TypeTable::new();
     let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
     let width4 = types.intern_index(IndexExpr::Literal(4));
@@ -229,7 +229,7 @@ fn register_lista_rows_are_c2() {
 }
 
 #[test]
-fn textus_to_regex_is_c2() {
+fn text_to_regex_is_c2() {
     let types = TypeTable::new();
     let conv = runtime(
         prim(&types, Primitive::Textus),
@@ -240,23 +240,23 @@ fn textus_to_regex_is_c2() {
 }
 
 #[test]
-fn valor_json_and_json_genus_are_c3() {
+fn value_json_and_json_genus_are_c3() {
     let mut types = TypeTable::new();
     let genus = genus_ty(&mut types);
-    let valor_json = runtime(
+    let value_json = runtime(
         prim(&types, Primitive::Valor),
         prim(&types, Primitive::Json),
     );
     let json_genus = runtime(prim(&types, Primitive::Json), genus);
     assert_eq!(
-        conversion_family(&valor_json, &types),
+        conversion_family(&value_json, &types),
         CostFamily::ValorJson
     );
     assert_eq!(
         conversion_family(&json_genus, &types),
         CostFamily::ValorJson
     );
-    assert_eq!(classify(&valor_json, &types), CostTag::Class(CostClass::C3));
+    assert_eq!(classify(&value_json, &types), CostTag::Class(CostClass::C3));
     assert_eq!(classify(&json_genus, &types), CostTag::Class(CostClass::C3));
 }
 

@@ -74,12 +74,12 @@ fn dynamic_tensor_ty(types: &mut TypeTable) -> MirType {
 }
 
 /// The `list<number>` shape-list type `magnitudines()` returns.
-fn shape_lista_ty(types: &mut TypeTable) -> MirType {
+fn shape_list_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.array(types.primitive(Primitive::Numerus)))
 }
 
 /// A `list<f32>` flat-buffer type (the `TensorFromFlat` flat operand).
-fn flat_lista_ty(types: &mut TypeTable) -> MirType {
+fn flat_list_ty(types: &mut TypeTable) -> MirType {
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     MirType::semantic(types.array(f32))
 }
@@ -145,7 +145,7 @@ fn construct_statement(
 fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [4, 4]);
     let r0 = rank0_tensor_ty(types);
-    let list = shape_lista_ty(types);
+    let list = shape_list_ty(types);
     let tuple = tuple_of_four_ty(types, r2);
     let f32 = f32_ty(types);
 
@@ -263,7 +263,7 @@ fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
 /// tensor — the unfoldable fail-closed case.
 fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
     let dynamic = dynamic_tensor_ty(types);
-    let list = shape_lista_ty(types);
+    let list = shape_list_ty(types);
     MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -313,7 +313,7 @@ fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
 fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
     let dynamic = dynamic_tensor_ty(types);
     let r0 = rank0_tensor_ty(types);
-    let list = shape_lista_ty(types);
+    let list = shape_list_ty(types);
     let f32 = f32_ty(types);
     MirFunction {
         id: MirFunctionId(0),
@@ -381,8 +381,8 @@ fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
 /// fold records a shape fact and keeps the data movement.
 fn from_flat_static_function(types: &mut TypeTable) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [4, 4]);
-    let flat = flat_lista_ty(types);
-    let list = shape_lista_ty(types);
+    let flat = flat_list_ty(types);
+    let list = shape_list_ty(types);
     MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -711,7 +711,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
     let mut types = TypeTable::new();
     let r2 = rank2_tensor_ty(&mut types, [2, 2]);
     let r0 = rank0_tensor_ty(&mut types);
-    let list = shape_lista_ty(&mut types);
+    let list = shape_list_ty(&mut types);
     let f32 = f32_ty(&mut types);
 
     let params = vec![

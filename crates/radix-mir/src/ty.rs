@@ -196,7 +196,7 @@ pub fn constant_ty_with_index(
 ) -> Result<MirType, MirTypeError> {
     let primitive = match constant {
         MirConstant::Int(_) => Primitive::Numerus,
-        MirConstant::UInt(_) => return Ok(sized_numerus_or_fallback(types, NumericWidth::U64)),
+        MirConstant::UInt(_) => return Ok(sized_number_or_fallback(types, NumericWidth::U64)),
         MirConstant::Bool(_) => Primitive::Bivalens,
         MirConstant::Unit => Primitive::Vacuum,
         MirConstant::String(_) => Primitive::Textus,
@@ -215,14 +215,14 @@ pub fn constant_ty_with_index(
         MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Fractus,
         // An exact bignum constant is the unbounded integer; the sized type
         // is interned whenever an `inf` is declared.
-        MirConstant::Magnus(_) => return Ok(sized_numerus_or_fallback(types, NumericWidth::Inf)),
+        MirConstant::Magnus(_) => return Ok(sized_number_or_fallback(types, NumericWidth::Inf)),
     };
     Ok(MirType::semantic(types.primitive(primitive)))
 }
 
 /// The interned `number<width>` row, or the unsized `number` row when that
 /// width is not declared.
-fn sized_numerus_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
+fn sized_number_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
     types
         .find_sized_numeric(Primitive::Numerus, width)
         .map_or_else(

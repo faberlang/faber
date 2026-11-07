@@ -762,7 +762,7 @@ fn constant_and_copy_roots_yield_no_region() {
 }
 
 #[test]
-fn bare_numerus_temps_join() {
+fn bare_number_temps_join() {
     // The unbounded bare `number` family reduces under the word the same
     // way: the homomorphism does not care which exact carrier the
     // intermediate was typed with.

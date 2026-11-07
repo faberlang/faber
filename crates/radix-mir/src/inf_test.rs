@@ -63,7 +63,7 @@ fn inf_resolves_to_the_unsized_magnus_scalar_layout() {
     let mut types = TypeTable::new();
     let inf = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
     let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let fractus_inf = types.sized_numeric(Primitive::Fractus, NumericWidth::Inf);
+    let float_inf = types.sized_numeric(Primitive::Fractus, NumericWidth::Inf);
     let table = MirLayoutTable::from_types(&types);
     let layout = table
         .layout_for_type(MirType::semantic(inf))
@@ -85,7 +85,7 @@ fn inf_resolves_to_the_unsized_magnus_scalar_layout() {
     assert_eq!(layout.kind, MirLayoutKind::Scalar(MirScalarLayout::U8));
     assert!(
         table
-            .layout_for_type(MirType::semantic(fractus_inf))
+            .layout_for_type(MirType::semantic(float_inf))
             .is_err()
     );
 }
