@@ -85,7 +85,7 @@ struct SafetensorsHeader {
 /// Propagates header arithmetic/slicing panics and stdout write panics from inspection.
 pub(crate) fn cmd_model(command: ModelCommand) {
     match command {
-        ModelCommand::Inspect(args) => cmd_model_inspect(args),
+        ModelCommand::Inspect(args) => cmd_model_inspect(&args),
     }
 }
 

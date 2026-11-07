@@ -986,7 +986,7 @@ fn refuse_test_only_source(name: &str, source: &str) {
 /// Input and service failures follow `read_source` and `print_inspection` respectively.
 fn cmd_inspect_lex(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::lex_inspection_for_source_with_config(
+    print_inspection(&radix::services::lex_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -997,7 +997,7 @@ fn cmd_inspect_lex(input: &[String]) {
 /// Reader selection and failure handling match token inspection.
 fn cmd_inspect_parse(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::parse_inspection_for_source_with_config(
+    print_inspection(&radix::services::parse_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1041,7 +1041,7 @@ fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
         return;
     }
     let (name, source) = read_source(input);
-    print_inspection(radix::services::hir_inspection_for_source_with_config(
+    print_inspection(&radix::services::hir_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1123,7 +1123,7 @@ fn mir_dump_config(input: &[String]) -> radix::module::Config {
 /// Reader selection and process failure policy match the other source inspection adapters.
 fn cmd_inspect_cli_ir(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::cli_ir_inspection_for_source_with_config(
+    print_inspection(&radix::services::cli_ir_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),

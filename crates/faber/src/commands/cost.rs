@@ -220,7 +220,7 @@ pub(super) fn cmd_cost(args: &CostArgs) {
 
 /// Refuse cost reporting with `UNAVAILABLE` when package MIR support is not compiled in.
 #[cfg(not(feature = "runner"))]
-pub(super) fn cmd_cost(_args: CostArgs) {
+pub(super) fn cmd_cost(_args: &CostArgs) {
     super::exit_runner_feature_unavailable("cost");
 }
 
