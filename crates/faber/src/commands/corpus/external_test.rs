@@ -644,6 +644,53 @@ esac
 }
 
 #[test]
+fn c_check_only_library_cases_get_an_empty_corpus_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temporary C corpus case");
+    let input = dir.path().join("input.fab");
+    fs::write(&input, r#"test "future" todo "later" {}"#).expect("write input");
+    let fake_faber = dir.path().join("fake-faber");
+    fs::write(
+        &fake_faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}' >&2\nexit 1\n",
+            radix_mir::names::NO_ENTRY_FUNCTION
+        ),
+    )
+    .expect("write stand-in faber");
+    fs::set_permissions(&fake_faber, fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    let c = r#"int main(void) {
+    faber_trap_class("no entry function in MIR program", 70);
+}
+"#;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        "int main(void) {\n    return 0;\n}\n"
+    );
+
+    test_case.expect.as_mut().expect("expectation").check_only = false;
+    assert_eq!(
+        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        c
+    );
+}
+
+#[test]
 fn command_expansion_sorts_globs_and_feeds_a_stdin_section() {
     let dir = tempfile::tempdir().expect("temporary command directory");
     std::fs::write(dir.path().join("z.wat"), "").expect("write glob match");

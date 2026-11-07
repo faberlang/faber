@@ -954,6 +954,8 @@ fn run_case(
         // corpus sources are frequently library-shaped; give Go an empty one
         // so the recipe build still produces something to run.
         format!("{emitted_code}\nfunc main() {{}}\n")
+    } else if target == "c" {
+        c_check_only_library_entry(case, faber, &emitted_code)
     } else {
         emitted_code
     };
@@ -1085,6 +1087,44 @@ fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
     } else {
         row["reason"] = json!(error.reason);
     }
+}
+
+/// Give a library-shaped C corpus case the same empty executable entry used by the Go and Rust
+/// corpus lanes. The C emitter deliberately emits a trapping `main` for ordinary no-entry
+/// programs; only check-only corpus cases whose runner route independently confirms the absence
+/// of an entry are changed here, because their contract is to build and lower rather than execute
+/// a source entry.
+fn c_check_only_library_entry(case: &Case, faber: &Path, code: &str) -> String {
+    if !is_check_only_library_candidate(case) {
+        return code.to_owned();
+    }
+    let Some(adjusted) = replace_c_no_entry_main_with_empty(code) else {
+        return code.to_owned();
+    };
+    let args = runner_run_args(case);
+    let mut probe = Command::new(faber);
+    probe.args(&args).current_dir(&case.dir);
+    let Ok(output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
+        return code.to_owned();
+    };
+    if is_library_shaped(case, &output) {
+        adjusted
+    } else {
+        code.to_owned()
+    }
+}
+
+/// Replace only the C emitter's known no-entry trap statement, preserving any emitted setup and
+/// declarations around it. This runs only after the runner has confirmed the input is library-shaped.
+fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
+    const TRAP: &str = "    faber_trap_class(\"no entry function in MIR program\", ";
+    let start = code.find(TRAP)?;
+    let statement_end = code[start..].find(");")? + start + 2;
+    let mut adjusted = String::with_capacity(code.len());
+    adjusted.push_str(&code[..start]);
+    adjusted.push_str("    return 0;");
+    adjusted.push_str(&code[statement_end..]);
+    Some(adjusted)
 }
 
 /// Re-judge a failed external phase as library-shaped only after the runner independently refuses
