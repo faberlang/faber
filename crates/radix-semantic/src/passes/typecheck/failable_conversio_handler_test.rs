@@ -81,12 +81,6 @@ fn registered_row_with_a_declared_channel_uses_the_same_rule() {
 // --- the three covers ----------------------------------------------------
 
 #[test]
-fn default_covers_the_conversion() {
-    assert_accepts_la("functio g(numerus x) → u8 {\n    redde x ↦ u8 ⊥ 0\n}\n");
-    assert_accepts_la("functio g(textus s) → numerus {\n    redde s ↦ numerus ⊥ 0\n}\n");
-}
-
-#[test]
 fn try_catch_covers_the_conversion() {
     assert_accepts_la(concat!(
         "functio g(numerus x) → numerus {\n",

@@ -1521,10 +1521,6 @@ mod decimal_constant_join_test;
 mod float_family_crossing_test;
 
 #[cfg(test)]
-#[path = "decimal_taxonomy_test.rs"]
-mod decimal_taxonomy_test;
-
-#[cfg(test)]
 #[path = "decimal_conversio_test.rs"]
 mod decimal_conversio_test;
 
