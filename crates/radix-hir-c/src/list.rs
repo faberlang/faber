@@ -760,6 +760,7 @@ impl Emitter<'_> {
         match entry.mir_kind {
             IntrinsicMirKind::HigherOrderAll
             | IntrinsicMirKind::HigherOrderAny
+            | IntrinsicMirKind::HigherOrderFind
             | IntrinsicMirKind::HigherOrderFiltrata
             | IntrinsicMirKind::HigherOrderMap
             | IntrinsicMirKind::HigherOrderReduce
@@ -823,8 +824,9 @@ impl Emitter<'_> {
     /// Semantic analysis must supply compatible parameter/result types: this checks counts and
     /// output classes, not full callback assignability. Missing required result classes reject.
     ///
-    /// The source list is held once. `all`/`any` short-circuit (empty results are true/false);
-    /// filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
+    /// The source list is held once. `all`/`any`/`find` short-circuit (empty results are
+    /// true/false/none); `find` preserves optional list elements instead of wrapping them again.
+    /// Filter/map return fresh growable lists. Reduce starts with the supplied accumulator even on
     /// an empty list; cumulate returns each updated accumulator, excluding the initial value.
     /// Reducer initialization is settled to the accumulator class before the loop. Callback results
     /// are assigned directly to C cells; this routine does not insert a per-call `element` store.
@@ -880,6 +882,40 @@ impl Emitter<'_> {
                      if ({negate}{call}) {{ faber_ho_r = {set}; break; }} }} faber_ho_r; }}))"
                 );
                 (Ty::Bool, text)
+            }
+            IntrinsicMirKind::HigherOrderFind => {
+                if params != 1 {
+                    return Err(unsupported("predicate that does not take one argument"));
+                }
+                let result_inner = match call_result {
+                    Some(Ty::Opt(inner)) if elem == Elem::OptionalInt && inner == Inner::Int => {
+                        inner
+                    }
+                    Some(Ty::Opt(inner)) if Inner::from_ty(elem.ty()) == Some(inner) => inner,
+                    _ => {
+                        return Err(unsupported(
+                            "find result without the element's optional class",
+                        ));
+                    }
+                };
+                let result_class = Ty::Opt(result_inner);
+                let absent = self.none_of(result_class)?;
+                let found = if elem == Elem::OptionalInt {
+                    "faber_ho_e".to_owned()
+                } else {
+                    self.some_value(
+                        &Operand::new("faber_ho_e".to_owned(), Value::from(elem.ty())),
+                        result_inner,
+                    )
+                    .text
+                };
+                let result_type = self.c_type(result_class)?;
+                let call = format!("{}({arena}faber_ho_e)", function.text);
+                let text = format!(
+                    "(__extension__ ({{ {result_type} faber_ho_r = {}; {list_ptr} faber_ho_src = {list_text}; \\\n                     for (int64_t faber_ho_i = 0; faber_ho_i < (faber_ho_src)->len; faber_ho_i++) {{ \\\n                     {source} faber_ho_e = (faber_ho_src)->items[faber_ho_i]; \\\n                     if ({call}) {{ faber_ho_r = {found}; break; }} }} faber_ho_r; }}))",
+                    absent.text
+                );
+                (result_class, text)
             }
             IntrinsicMirKind::HigherOrderFiltrata => {
                 if params != 1 {

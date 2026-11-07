@@ -142,6 +142,31 @@ fn a_higher_order_method_is_an_inlined_loop_over_a_closure() {
 }
 
 #[test]
+fn find_accepts_a_union_typed_closure_parameter_and_returns_the_matching_optional() {
+    let code = emitted(
+        "main {\n    let list<int ∪ none> xs ← [null, 3]\n    print xs.find((int ∪ none x) → bool ∴ x ≢ null)\n}",
+    );
+    assert!(code.contains("faber_opt_i64 p_x"), "{code}");
+    assert!(code.contains("f_closure_0(faber_a, faber_ho_e)"), "{code}");
+    assert!(code.contains("faber_ho_r = faber_ho_e; break;"), "{code}");
+    assert!(code.contains("faber_ho_src = l_xs"), "{code}");
+}
+
+#[test]
+fn find_on_nonoptional_elements_wraps_the_match_in_noneable_result_storage() {
+    let code =
+        emitted("main {\n    let list<int> xs ← [1, 2]\n    print xs.find(int x ∴ x ≻ 1)\n}");
+    assert!(
+        code.contains("faber_opt_i64 faber_ho_r = ((faber_opt_i64){0})"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_ho_r = ((faber_opt_i64){1, faber_ho_e}); break;"),
+        "{code}"
+    );
+}
+
+#[test]
 fn reduce_carries_the_accumulator_and_cumulate_collects_the_runs() {
     let code = emitted(
         "main {\n    let list<int> xs ← [1, 2] ∷ list<int>\n    print xs.reduce((int acc, int x) ∴ acc + x, 0)\n    print xs.cumulate((int acc, int x) ∴ acc + x, 0)\n}",
