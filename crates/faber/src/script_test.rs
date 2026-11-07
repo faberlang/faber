@@ -72,6 +72,32 @@ main {
 }
 
 #[test]
+fn run_named_admits_air_functions_on_the_mir_runner() {
+    let mut host = BufferHost::default();
+    let status = run_named(
+        "air-runner.fab",
+        r#"+++
+locale = "la"
++++
+@ radix { lane = "air" }
+functio elige(tf32[4] x) → fractus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde v ≻ 0.0
+    }
+}
+
+incipit {
+    nota "ok"
+}
+"#,
+        &mut host,
+    )
+    .expect("AIR function should analyze and lower for the MIR runner");
+    assert_eq!(status, ExitCode::SUCCESS);
+    assert_eq!(host.stdout_lines, vec!["ok"]);
+}
+
+#[test]
 fn run_named_uses_diagnostic_identity() {
     let mut host = BufferHost::default();
     let status = run_named(
