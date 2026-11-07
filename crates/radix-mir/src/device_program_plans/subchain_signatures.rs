@@ -595,6 +595,13 @@ pub fn contract_shape_signature(
                     function.id.0
                 ))
             })?;
+            // Attention's resolved contract is literal-only. Preserve that refusal before
+            // attempting to materialize launch-axis channels, whose u32 carrier may be absent.
+            for &local in &operands {
+                let ty = function_local_ty(function, local)?;
+                crate::tensor_type::tensor_literal_dims(ty, validation)
+                    .map_err(PlanMappingError::mapping)?;
+            }
             let (element_ty, _) = data_flow_element_ty_and_count_or_runtime(
                 function_local_ty(function, *first)?,
                 validation,

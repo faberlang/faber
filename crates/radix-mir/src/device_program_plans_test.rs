@@ -5304,6 +5304,7 @@ fn elementwise_subchain_signature_binds_runtime_markers() {
 
     let mut types = TypeTable::new();
     let runtime = rank2_tensor_ty_mixed(&mut types, [Err(0), Err(1)]);
+    let extent_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
     let mut function = matmul_function_over(runtime, runtime, runtime);
     // The matmul destination local (2) must be declared for the output local
     // type resolution, exactly as a decomposed subchain declares it.
@@ -5325,21 +5326,45 @@ fn elementwise_subchain_signature_binds_runtime_markers() {
         elementwise_subchain_signature_for_emission(&function, &validation, &[MirLocalId(2)])
             .expect("runtime-shaped elementwise subchain resolves");
 
-    // Params bind in declaration order: a at binding 0, bias at binding 1.
+    // The primary and secondary data inputs bind in declaration order.
     assert_eq!(signature.input.binding, 0);
     assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
     assert_eq!(signature.input.element_count, RUNTIME_SHAPED_ELEMENT_COUNT);
-    assert_eq!(signature.extra_inputs.len(), 1);
     assert_eq!(signature.extra_inputs[0].binding, 1);
     assert_eq!(signature.extra_inputs[0].source_local, Some(MirLocalId(1)));
     assert_eq!(
         signature.extra_inputs[0].element_count,
         RUNTIME_SHAPED_ELEMENT_COUNT
     );
-    // The primary output binds at the next binding (2).
     assert_eq!(signature.output.binding, 2);
     assert_eq!(signature.output.source_local, Some(MirLocalId(2)));
     assert_eq!(signature.output.element_count, RUNTIME_SHAPED_ELEMENT_COUNT);
+    let extent_resources = signature
+        .resources_by_binding()
+        .filter_map(|resource| match resource.kind {
+            MirKernelResourceKind::RuntimeExtent => Some((resource.binding, None)),
+            MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding,
+                axis,
+            } => Some((resource.binding, Some((tensor_binding, axis)))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(extent_resources.len(), 7);
+    assert_eq!(extent_resources[0], (3, None));
+    assert_eq!(
+        extent_resources[1..]
+            .iter()
+            .map(|(_, axis)| axis.expect("tensor-axis extent resource"))
+            .collect::<Vec<_>>(),
+        vec![(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]
+    );
+    assert!(extent_resources.iter().all(|(binding, _)| {
+        signature
+            .resources_by_binding()
+            .find(|resource| resource.binding == *binding)
+            .is_some_and(|resource| resource.element_ty == extent_ty && resource.element_count == 1)
+    }));
     // The launch geometry of a runtime-shaped kernel is a per-call fact.
     assert_eq!(signature.workgroup, MirWorkgroupSize { x: 1, y: 1, z: 1 });
     assert_eq!(
