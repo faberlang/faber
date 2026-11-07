@@ -405,7 +405,7 @@ impl Parser {
         } else if self.check(&TokenKind::ConversioAssign) {
             (
                 Some(Box::new(
-                    self.parse_conversio_assign_initializer(ty.as_ref(), &binding)?,
+                    self.parse_conversion_assign_initializer(ty.as_ref(), &binding)?,
                 )),
                 None,
             )
@@ -725,17 +725,17 @@ impl Parser {
     /// inferred-type bindings (`fixum _`, `sit _`), untyped destructuring, and
     /// wildcard bindings — all with the stable
     /// `conversio_assign_requires_concrete_type` issue identity.
-    fn parse_conversio_assign_initializer(
+    fn parse_conversion_assign_initializer(
         &mut self,
         ty: Option<&TypeExpr>,
         binding: &BindingPattern,
     ) -> Result<Expr, ParseError> {
         let has_concrete_type = ty.is_some_and(|t| !matches!(t.kind, TypeExprKind::Infer));
         let BindingPattern::Ident(ident) = binding else {
-            return Err(self.conversio_assign_requires_concrete_type_error());
+            return Err(self.conversion_assign_requires_concrete_type_error());
         };
         if !has_concrete_type {
-            return Err(self.conversio_assign_requires_concrete_type_error());
+            return Err(self.conversion_assign_requires_concrete_type_error());
         }
         // `Ident` is not `Clone`; rebuild the binding name for the target
         // expression from its Copy fields.
@@ -755,7 +755,7 @@ impl Parser {
 
     /// The `↤` destination error shared by declarations whose written type
     /// cannot name a conversion target (inferred types, untyped destructuring, or wildcards).
-    fn conversio_assign_requires_concrete_type_error(&self) -> ParseError {
+    fn conversion_assign_requires_concrete_type_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
             .with_arg("issue", "conversio_assign_requires_concrete_type")
     }
