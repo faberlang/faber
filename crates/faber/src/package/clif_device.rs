@@ -63,8 +63,9 @@ use super::mir::{
 /// route, and only a unit that declares a compute-stage function claims the
 /// route: a claimed failure prints and exits, a claimed run never returns, and
 /// a kernel-free unit returns here so the caller continues with the generic
-/// kernel-free JIT compile unchanged. The explicit target always runs on the CPU
-/// device with its default shape.
+/// kernel-free JIT compile unchanged. The resolved device selection and shape
+/// are used for admission; reference is refused for kernels because it has no
+/// device session.
 ///
 /// A unit that needs package preparation (`package_prep`) and fails to prepare would otherwise
 /// reach the generic compile, which binds no `@ cli` operands, so nothing has run and this returns
@@ -77,6 +78,8 @@ pub(super) fn run_if_kernel_package(
     )>,
     input: &Path,
     program_args: &[String],
+    selection: DeviceSelection,
+    shape: CpuDeviceShape,
     diagnostic_mode: radix::services::DiagnosticMode,
     package_prep: bool,
 ) -> bool {
@@ -91,8 +94,8 @@ pub(super) fn run_if_kernel_package(
         &config,
         input,
         program_args,
-        DeviceSelection::Cpu,
-        CpuDeviceShape::default(),
+        selection,
+        shape,
         Route::Explicit {
             rendering: &rendering,
         },
@@ -388,6 +391,15 @@ fn run_clif_jit_on_device_with(
                         &route,
                     ));
                 }
+            }
+            if crate::package::mir::lowered_declares_kernels(lowered)
+                && selection == DeviceSelection::Reference
+            {
+                return Ok(DeviceJitOutcome::Failed(vec![
+                    crate::exit_status::usage_diagnostic_error(
+                        "`--device reference` has no device session for kernel packages on `--target clif-jit`",
+                    ),
+                ]));
             }
             let admitted = match &route {
                 Route::Explicit { .. } => crate::package::mir::admit_device_session(
