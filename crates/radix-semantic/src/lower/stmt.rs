@@ -721,19 +721,18 @@ impl Lowerer<'_> {
         out
     }
 
-    /// Build a record-rest constructor from the subject's explicit local type.
-    ///
-    /// `initializer` identifies the original binding; `subject` is the possibly
-    /// hoisted expression used for reads. Only an identifier or one parenthesized
-    /// identifier is recognized. Returns `None`, without a diagnostic, if lookup
-    /// or `local_types` has no entry, or following type aliases does not reach a
-    /// record. It does not infer a record shape from a constructor or nominal type.
+    /// Build a record-rest constructor from the subject's explicit local or
+    /// callable result type. `subject` is the possibly hoisted expression used
+    /// for reads, so a call is evaluated once. Aliases and applied classes are
+    /// peeled to their underlying nominal shape; generic class field types are
+    /// substituted with the applied type arguments.
     ///
     /// On success, source field names listed in `fields` are excluded regardless
     /// of alias names. Remaining fields are sorted by symbol ID, interned as a
     /// record type, and initialized by projections in an untyped `Verte` node.
-    /// Even an empty remainder is `Some`: it constructs an empty record rather
-    /// than asking the caller to fall back to the whole subject.
+    /// Even an empty remainder constructs an empty record rather than asking the
+    /// caller to fall back to the whole subject. Field visibility is checked by
+    /// the ordinary typechecker on each synthesized projection.
     fn lower_record_rest_initializer(
         &mut self,
         initializer: &radix_syntax::Expr,
@@ -741,27 +740,10 @@ impl Lowerer<'_> {
         fields: &[radix_syntax::ExField],
         span: Span,
     ) -> Option<HirExpression> {
-        let source_def = match &initializer.kind {
-            radix_syntax::ExprKind::Ident(ident) => self.lookup_name(ident.name)?,
-            radix_syntax::ExprKind::Paren(inner) => match &inner.kind {
-                radix_syntax::ExprKind::Ident(ident) => self.lookup_name(ident.name)?,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let mut source_ty = *self.local_types.get(&source_def)?;
-        let source_fields = loop {
-            match self.types.get(source_ty) {
-                crate::Type::Record(fields) => break fields.clone(),
-                crate::Type::Alias(_, inner) => source_ty = *inner,
-                _ => return None,
-            }
-        };
+        let source_ty = self.destructure_source_type(initializer)?;
+        let mut remaining = self.destructure_source_fields(source_ty)?;
         let excluded: Vec<_> = fields.iter().map(|field| field.name.name).collect();
-        let mut remaining: Vec<_> = source_fields
-            .into_iter()
-            .filter(|(name, _)| !excluded.contains(name))
-            .collect();
+        remaining.retain(|(name, _)| !excluded.contains(name));
         // Fix constructor order independently of hash-map iteration. Symbol IDs
         // give a stable order within this interner, not a cross-module identity.
         remaining.sort_by_key(|(name, _)| name.0);
@@ -796,6 +778,133 @@ impl Lowerer<'_> {
             },
             ty: None,
             span,
+        })
+    }
+
+    /// Find a known type for a destructuring subject. Identifier declarations
+    /// use their explicit local type; a direct free-function call uses the
+    /// resolver's declared return type. Other inferred expression types remain
+    /// unavailable at this lowering stage.
+    fn destructure_source_type(&self, expr: &radix_syntax::Expr) -> Option<crate::TypeId> {
+        match &expr.kind {
+            radix_syntax::ExprKind::Ident(ident) => {
+                let def = self.lookup_name(ident.name)?;
+                self.local_types
+                    .get(&def)
+                    .copied()
+                    .or_else(|| self.resolver.get_symbol(def).and_then(|symbol| symbol.ty))
+            }
+            radix_syntax::ExprKind::Paren(inner) => self.destructure_source_type(inner),
+            radix_syntax::ExprKind::Call(call) => {
+                let radix_syntax::ExprKind::Ident(callee) = &call.callee.kind else {
+                    return None;
+                };
+                let def = self.lookup_name(callee.name)?;
+                self.destructure_callable_returns
+                    .get(&def)
+                    .copied()
+                    .or_else(|| {
+                        let ty = self.resolver.get_symbol(def)?.ty?;
+                        match self.types.get(ty) {
+                            crate::Type::Func(signature) => Some(signature.ret),
+                            _ => None,
+                        }
+                    })
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve the readable field shape carried by a structural record or
+    /// nominal class type, including aliases and applied generic classes.
+    fn destructure_source_fields(
+        &mut self,
+        source_ty: crate::TypeId,
+    ) -> Option<Vec<(radix_lexer::Symbol, crate::TypeId)>> {
+        let mut current = source_ty;
+        let mut applied_args = None;
+        loop {
+            match self.types.get(current).clone() {
+                crate::Type::Alias(_, inner) => current = inner,
+                crate::Type::Applied(base, args) => {
+                    applied_args = Some(args);
+                    current = base;
+                }
+                crate::Type::Record(fields) => return Some(fields.into_iter().collect()),
+                crate::Type::Struct(def_id) => {
+                    let shape = self.destructure_struct_shape(def_id)?;
+                    let substitutions: handroll::FxHashMap<_, _> = applied_args
+                        .unwrap_or_default()
+                        .into_iter()
+                        .zip(shape.type_params.iter())
+                        .filter_map(|(arg, (name, kind))| match (arg, kind) {
+                            (
+                                radix_types::AppliedArg::Type(ty),
+                                radix_syntax::GenericParamKind::Typus,
+                            ) => Some((*name, ty)),
+                            _ => None,
+                        })
+                        .collect();
+                    return Some(
+                        shape
+                            .fields
+                            .into_iter()
+                            .map(|(name, ty)| {
+                                let ty = if substitutions.is_empty() {
+                                    ty
+                                } else {
+                                    crate::index::substitute_alias_params(
+                                        self.types,
+                                        ty,
+                                        &substitutions,
+                                    )
+                                };
+                                (name, ty)
+                            })
+                            .collect(),
+                    );
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Read local or imported class field metadata in the current type arena.
+    fn destructure_struct_shape(
+        &self,
+        def_id: radix_hir::DefId,
+    ) -> Option<super::DestructureStructShape> {
+        if let Some(shape) = self.destructure_struct_shapes.get(&def_id) {
+            return Some(shape.clone());
+        }
+        let (imported_def, fields, _, type_params) = self
+            .resolver
+            .imported_file_structs()
+            .into_iter()
+            .find(|(candidate, _, _, _)| *candidate == def_id)?;
+        let kinds = self
+            .resolver
+            .generic_param_kinds(imported_def)
+            .unwrap_or_default();
+        Some(super::DestructureStructShape {
+            fields: fields
+                .into_iter()
+                .filter(|field| field.modifier != Some(radix_syntax::FieldModifier::Const))
+                .map(|field| (field.name, field.ty))
+                .collect(),
+            type_params: type_params
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    (
+                        name,
+                        kinds
+                            .get(index)
+                            .copied()
+                            .unwrap_or(radix_syntax::GenericParamKind::Typus),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -841,10 +950,11 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Expand `ex` extraction into source-field locals and an optional whole-source local.
+    /// Expand `ex` extraction into source-field locals and an optional remainder record.
     ///
-    /// Field order and aliases are preserved. Unlike object-pattern rest, extraction
-    /// rest reads the whole source, not a reconstructed remainder. Non-place sources
+    /// Field order and aliases are preserved. Nominal/record rest uses the same
+    /// remaining-field constructor as object-pattern rest when the source type is
+    /// known; otherwise it reads the whole source as before. Non-place sources
     /// are hoisted once by `destructure_subject`; places are re-lowered per use.
     /// All resulting bindings have the extraction's mutability and no explicit type.
     /// No destructuring witness is recorded because this is not a binding pattern.
@@ -873,13 +983,16 @@ impl Lowerer<'_> {
         }
 
         if let Some(rest) = &stmt.is_rest {
+            let init = self
+                .lower_record_rest_initializer(&stmt.source, subject, &stmt.fields, rest.span)
+                .unwrap_or_else(|| self.lower_expr(subject));
             let def_id = self.next_def_id();
             self.bind_local(rest.name, def_id);
             let local = radix_hir::HirLocal {
                 def_id,
                 name: rest.name,
                 ty: None,
-                init: Some(self.lower_expr(subject)),
+                init: Some(init),
                 mutable: stmt.mutability == radix_syntax::AstMutability::Mutable,
                 is_await: false,
                 runtime_provided: false,

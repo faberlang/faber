@@ -705,6 +705,9 @@ impl Lowerer<'_> {
             )
         });
         self.signature_type_nesting -= 1;
+        if let Some(ret_ty) = ret_ty {
+            self.destructure_callable_returns.insert(def_id, ret_ty);
+        }
         let modifier_locals = self.bind_modifier_locals(&decl.modifiers);
 
         let is_vertex = stmt
@@ -957,6 +960,23 @@ impl Lowerer<'_> {
             methods,
             implements,
         };
+
+        self.destructure_struct_shapes.insert(
+            def_id,
+            super::DestructureStructShape {
+                fields: struct_item
+                    .fields
+                    .iter()
+                    .filter(|field| !field.is_static())
+                    .map(|field| (field.name, field.ty))
+                    .collect(),
+                type_params: struct_item
+                    .type_params
+                    .iter()
+                    .map(|param| (param.name, param.kind))
+                    .collect(),
+            },
+        );
 
         Some(HirItem {
             annotations,
