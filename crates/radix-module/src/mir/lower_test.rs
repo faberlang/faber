@@ -1322,8 +1322,7 @@ fn failed_local_initializer_does_not_bind_local() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: Default::default(),
     };
 
     assert!(builder.lower_local(&local, span).is_none());
@@ -1343,8 +1342,7 @@ fn failed_local_initializer_does_not_bind_local() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: Default::default(),
     };
     assert!(builder.lower_local(&deferred, span).is_some());
     assert!(builder.bindings.contains_key(&DefId(10)));

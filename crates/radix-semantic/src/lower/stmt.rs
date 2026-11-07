@@ -168,8 +168,11 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: true,
-                size_static: decl.is_static,
+                size: if decl.is_static {
+                    radix_hir::HirLocalSize::Static
+                } else {
+                    radix_hir::HirLocalSize::Runtime
+                },
             })
         }
         StmtKind::Expr(expr) => lowerer.lower_expr_stmt(expr),
@@ -491,8 +494,7 @@ impl Lowerer<'_> {
                 is_await,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: Default::default(),
             }),
             span,
         };
@@ -546,8 +548,7 @@ impl Lowerer<'_> {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: Default::default(),
             }),
             span,
         }
@@ -887,8 +888,7 @@ impl Lowerer<'_> {
                 is_await: false,
                 runtime_provided: false,
                 await_store: None,
-                size_decl: false,
-                size_static: false,
+                size: Default::default(),
             };
             out.push(HirStatement {
                 id: self.next_hir_id(),
@@ -975,8 +975,7 @@ impl Lowerer<'_> {
                     is_await: decl.is_await(),
                     runtime_provided: false,
                     await_store: None,
-                    size_decl: false,
-                    size_static: false,
+                    size: Default::default(),
                 })
             }
             radix_syntax::BindingPattern::Wildcard(span) => {
@@ -1597,8 +1596,7 @@ impl Lowerer<'_> {
                         is_await: false,
                         runtime_provided: true,
                         await_store: None,
-                        size_decl: false,
-                        size_static: false,
+                        size: Default::default(),
                     }),
                     span,
                 },

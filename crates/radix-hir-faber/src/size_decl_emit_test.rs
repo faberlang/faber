@@ -83,8 +83,11 @@ fn size_decl_module(interner: &mut Interner, name: &str, size_static: bool) -> H
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: true,
-        size_static,
+        size: if size_static {
+            radix_hir::HirLocalSize::Static
+        } else {
+            radix_hir::HirLocalSize::Runtime
+        },
     };
     HirModule {
         items: Vec::new(),
