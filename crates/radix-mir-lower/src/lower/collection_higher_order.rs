@@ -7,10 +7,11 @@
 //! intrinsic implementations own append, conversion, regex, and sort execution.
 //!
 //! Inputs are analyzed HIR whose definition, type, and symbol IDs match the builder's
-//! arenas and context. Enter on an open control-flow frontier. Callbacks must be
-//! closure expressions with one parameter (two for reducers) and no declared
-//! alternate exit; `callable.rs` checks this shape, not argument/result assignability.
-//! An explicit callback return annotation takes precedence over a supplied fallback.
+//! arenas and context. Enter on an open control-flow frontier. Collection callbacks
+//! may be closure expressions or callable values, must have the required arity, and
+//! must have no declared alternate exit; `callable.rs` checks this shape, not
+//! argument/result assignability. An explicit callback return annotation takes
+//! precedence over a supplied fallback.
 //! Ordinary loops accept array families; filter/map also snapshot sets into arrays.
 //! Most carrier checks peel aliases only, not access markers; sort and byte-buffer
 //! extension have their own peeling rules below. Required array/key carriers must
