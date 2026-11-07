@@ -956,7 +956,8 @@ fn host_load_average() -> Vec<f64> {
         // `getloadavg` is an observation only; an unavailable value is encoded as an empty list.
         let count = unsafe { libc::getloadavg(values.as_mut_ptr(), values.len() as libc::c_int) };
         if count > 0 {
-            return values[..count as usize].to_vec();
+            let count = usize::try_from(count).expect("positive load average count fits usize");
+            return values[..count].to_vec();
         }
     }
     Vec::new()
