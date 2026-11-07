@@ -110,7 +110,6 @@ const INITIAL_STATE: [u32; 8] = [
 /// fixed-size storage regardless of input length; the 64-word compression schedule is temporary
 /// stack storage rather than retained message data. This type has no reset operation: start a
 /// separate `new` state for a separate message.
-#[allow(dead_code)]
 pub(crate) struct Sha256 {
     /// Chaining words after all complete blocks, before final padding.
     state: [u32; 8],
@@ -122,7 +121,6 @@ pub(crate) struct Sha256 {
     total_bytes: u64,
 }
 
-#[allow(dead_code)]
 impl Sha256 {
     /// Create the FIPS 180-4 initial state with no pending bytes; finalizing it hashes empty input.
     pub(crate) fn new() -> Self {
@@ -205,7 +203,6 @@ impl Sha256 {
 /// Each digest byte contributes two characters in input order, so the text preserves `finalize`'s
 /// big-endian word encoding. The fixed input length makes this conversion infallible apart from
 /// the allocator's failure policy; the input digest is not changed.
-#[allow(dead_code)]
 pub(crate) fn hex(digest: &[u8; 32]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
