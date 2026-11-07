@@ -1309,6 +1309,15 @@ impl Emitter<'_> {
                     elem,
                 )
             }
+            // The exact dyadic accumulator agrees with the runner and keeps an empty sum in the
+            // floating-point result class. Binary32 elements widen exactly before accumulation.
+            MirCollectionOp::Sum if matches!(elem, Elem::Float | Elem::Float32) => {
+                self.support.need(Helper::Float);
+                Operand::new(
+                    format!("faber_list_{}_sum({})", self.elem_suffix(elem)?, o(0)),
+                    Value::Float,
+                )
+            }
             MirCollectionOp::Sum if elem == Elem::Int => {
                 self.support.need(Helper::Types);
                 self.support.need(Helper::Add);
