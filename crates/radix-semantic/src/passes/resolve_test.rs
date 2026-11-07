@@ -674,8 +674,7 @@ fn reports_incomplete_tensor_type_with_structured_event() {
     let mut interner = Interner::new();
     let tensor = ident(&mut interner, "tensor");
     let number = named_type(ident(&mut interner, "numerus"));
-    let program =
-        func_with_param_type(&mut interner, named_type_with_params(tensor, vec![number]));
+    let program = func_with_param_type(&mut interner, named_type_with_params(tensor, vec![number]));
 
     let mut resolver = Resolver::new();
     let mut types = TypeTable::new();

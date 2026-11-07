@@ -154,9 +154,7 @@ fn collection_kind_lowers_collection_types() {
     let copia = CollectionKind::Copia.lower(&mut types, &[text]);
 
     assert!(matches!(types.get(list), Type::Array(inner) if *inner == text));
-    assert!(
-        matches!(types.get(tabula), Type::Map(key, value) if *key == text && *value == number)
-    );
+    assert!(matches!(types.get(tabula), Type::Map(key, value) if *key == text && *value == number));
     assert!(matches!(types.get(copia), Type::Set(inner) if *inner == text));
 }
 

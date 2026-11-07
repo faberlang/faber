@@ -234,8 +234,7 @@ impl TypeChecker<'_> {
             (Some(list), None) | (None, Some(list)) => {
                 let list_first = lhs_list.is_some();
                 let scalar_ty = if list_first { rhs_ty } else { lhs_ty };
-                if !self.is_numeric_list_element(list.element)
-                    || !self.is_numeric_scalar(scalar_ty)
+                if !self.is_numeric_list_element(list.element) || !self.is_numeric_scalar(scalar_ty)
                 {
                     return Some(law_error(self));
                 }

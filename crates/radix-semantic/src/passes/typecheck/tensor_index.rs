@@ -1173,8 +1173,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
             ) {
                 checker.invalid_operand_types("tensor_bracket_slot_integer_or_range", slot.span);
             }
-            if let (Some(bounds), Some(value)) =
-                (matrix_bounds, static_signed_number_literal(slot))
+            if let (Some(bounds), Some(value)) = (matrix_bounds, static_signed_number_literal(slot))
                 && (value < 0
                     || u128::try_from(value)
                         .map_or(true, |value| value >= u128::from(bounds[axis])))

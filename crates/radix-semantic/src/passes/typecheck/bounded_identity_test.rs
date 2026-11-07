@@ -37,10 +37,7 @@ fn bounded_identity_distinct_from_bare_and_across_n() {
         "ascii<magnitudo 8> ≠ ascii<magnitudo 9>"
     );
     assert!(!types.equals(ascii, ascii64), "ascii ≠ ascii<magnitudo 64>");
-    assert!(
-        !types.equals(textus4, text),
-        "textus<magnitudo 4> ≠ textus"
-    );
+    assert!(!types.equals(textus4, text), "textus<magnitudo 4> ≠ textus");
     assert!(
         !types.equals(lista8, list),
         "lista<numerus, magnitudo 8> ≠ lista<numerus>"

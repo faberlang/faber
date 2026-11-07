@@ -873,7 +873,8 @@ impl TypeChecker<'_> {
         }
         // Same-width `bN ↔ uN` rows, and the named refusals for every other
         // number pairing.
-        if let Some(result_ty) = self.check_bits_conversion(source_ty, target_resolved, params, span)
+        if let Some(result_ty) =
+            self.check_bits_conversion(source_ty, target_resolved, params, span)
         {
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery.as_deref_mut()
@@ -941,7 +942,8 @@ impl TypeChecker<'_> {
         // returning the written target identity.
         let target_carrier = self.value_carrier_type(target_resolved);
 
-        if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span) {
+        if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span)
+        {
             self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return result_ty;
         }
@@ -1626,8 +1628,7 @@ impl TypeChecker<'_> {
 
         match self.types.get(resolved) {
             Type::Map(key, value) => {
-                !self.is_text(*key)
-                    || self.value_extraction_type_has_non_text_map_key(*value, seen)
+                !self.is_text(*key) || self.value_extraction_type_has_non_text_map_key(*value, seen)
             }
             Type::Array(inner)
             | Type::Set(inner)
@@ -1639,9 +1640,7 @@ impl TypeChecker<'_> {
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
             | Type::Intervallum(inner, _)
-            | Type::Atomic(inner) => {
-                self.value_extraction_type_has_non_text_map_key(*inner, seen)
-            }
+            | Type::Atomic(inner) => self.value_extraction_type_has_non_text_map_key(*inner, seen),
             Type::Struct(def_id) => self.structs.get(def_id).is_some_and(|fields| {
                 fields
                     .fields
@@ -3116,11 +3115,7 @@ impl TypeChecker<'_> {
                 self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
                 return Some(self.error_type);
             }
-            return self.check_list_source_materializes_to_matrix(
-                source_ty,
-                target_resolved,
-                span,
-            );
+            return self.check_list_source_materializes_to_matrix(source_ty, target_resolved, span);
         };
         if rows > 4 || columns > 4 {
             self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
@@ -3130,11 +3125,7 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Array(row_elements) = &mut source.kind else {
             // A runtime list source materializes into a literal shape;
             // the element type is the static contract, the extent is runtime.
-            return self.check_list_source_materializes_to_matrix(
-                source_ty,
-                target_resolved,
-                span,
-            );
+            return self.check_list_source_materializes_to_matrix(source_ty, target_resolved, span);
         };
         if row_elements.len() != usize::from(rows) {
             self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE, span);
@@ -5284,10 +5275,7 @@ impl TypeChecker<'_> {
                             );
                         }
                         _ => {
-                            self.invalid_operand_types(
-                                ISSUE_ARRAY_SPREAD_REQUIRES_LIST,
-                                expr.span,
-                            );
+                            self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LIST, expr.span);
                         }
                     }
                 }

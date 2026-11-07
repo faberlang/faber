@@ -87,8 +87,6 @@ pub mod definite_assignment;
 pub mod device_region;
 /// Check typed match coverage and provide coverage queries for return analysis.
 pub mod exhaustive;
-/// Require storage/coordinate evidence for independent iteration lanes.
-pub(crate) mod thread_independence;
 /// Fold literal-only float trees with one exact rounding at the selected width.
 pub mod float_literal_fold;
 /// Validate fragment bodies against device-safe effects and summarize those effects.
@@ -135,6 +133,8 @@ pub mod resolve;
 pub mod return_path;
 /// Validate and fold module constants with optional imported constant values.
 pub mod statica;
+/// Require storage/coordinate evidence for independent iteration lanes.
+pub(crate) mod thread_independence;
 /// Infer and verify HIR types, normalize eligible forms, and record typed obligations.
 pub(crate) mod typecheck;
 /// Integer-constant probes from `typecheck::integer_range`, exposed without the

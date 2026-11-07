@@ -1753,7 +1753,14 @@ impl HirVisitor for BodyProof<'_> {
                 iter,
                 body,
                 ..
-            } => self.nested_loop(thread.is_some(), coordinates, *binding, *mutable, iter, body),
+            } => self.nested_loop(
+                thread.is_some(),
+                coordinates,
+                *binding,
+                *mutable,
+                iter,
+                body,
+            ),
             // A reduction folds inside the iteration: its accumulator is not
             // loop-carried state, and its pure term reads the source at the
             // reduction's own coordinates, so a written source still fails.

@@ -1750,8 +1750,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
-                if let Some(result) = self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
-                {
+                if let Some(result) = self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty) {
                     return result;
                 }
                 if let Some(result) = self.check_tensor_lift_arith(op, lhs, rhs, lhs_ty, rhs_ty) {
@@ -1764,8 +1763,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
-                if let Some(result) = self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
-                {
+                if let Some(result) = self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty) {
                     return result;
                 }
                 if let Some(result) = self.check_tensor_lift_arith(op, lhs, rhs, lhs_ty, rhs_ty) {

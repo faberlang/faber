@@ -366,21 +366,11 @@ impl TypeChecker<'_> {
         }
         if self.is_infer(self.resolve_inferred_type(lhs_ty)) {
             let text = self.text_type();
-            self.unify_assign_issue(
-                lhs_ty,
-                text,
-                lhs.span,
-                ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED,
-            );
+            self.unify_assign_issue(lhs_ty, text, lhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
         }
         if self.is_infer(self.resolve_inferred_type(rhs_ty)) {
             let text = self.text_type();
-            self.unify_assign_issue(
-                rhs_ty,
-                text,
-                rhs.span,
-                ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED,
-            );
+            self.unify_assign_issue(rhs_ty, text, rhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
         }
         if !self.is_text_family(lhs_ty) || !self.is_text_family(rhs_ty) {
             self.invalid_operand_types(ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED, span);
