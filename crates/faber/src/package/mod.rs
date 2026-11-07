@@ -604,6 +604,26 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
     path: &Path,
     cli_locale: Option<&str>,
 ) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, cli_locale, |import_path| {
+        !radix::module::kernel::is_kernel_import_path(import_path)
+            && !import_path.starts_with("norma:")
+    })
+}
+
+/// Whether an existing `.fab` file declares any import, including kernel and `norma:` modules.
+///
+/// This is a routing probe rather than semantic validation. Read, locale, or parse failures return
+/// false without diagnostics; source frontmatter selects the reader pack unless a CLI locale is
+/// supplied.
+pub(crate) fn manifestless_file_declares_import(path: &Path) -> bool {
+    manifestless_file_declares_import_matching_with_locale(path, None, |_| true)
+}
+
+fn manifestless_file_declares_import_matching_with_locale(
+    path: &Path,
+    cli_locale: Option<&str>,
+    include: impl Fn(&str) -> bool,
+) -> bool {
     if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
         return false;
     }
@@ -646,8 +666,7 @@ pub fn manifestless_file_declares_non_kernel_import_with_locale(
         let radix::module::syntax::StmtKind::Import(import) = &statement.kind else {
             return false;
         };
-        let path = parse.interner.resolve(import.path);
-        !radix::module::kernel::is_kernel_import_path(path) && !path.starts_with("norma:")
+        include(parse.interner.resolve(import.path))
     })
 }
 

@@ -1182,10 +1182,11 @@ pub fn use_package_compiler_for_build_with_locale(
         && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
 }
 
-/// Emit-specific routing that preserves the direct compiler lane for one `.fab` input.
+/// Emit-specific routing that preserves the direct compiler lane for one import-free `.fab` input.
 ///
-/// Rust, FHIR, Metal text, Wasm text, and LLVM-host have package compiler routes for builds and
-/// checks, but `emit` on a lone source file is a compiler emission operation, not a package build.
+/// Rust retains package discovery for a lone file with any declared import, including selective
+/// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
+/// assembly. FHIR, Metal text, Wasm text, and LLVM-host retain their direct single-file lane.
 /// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
 /// decisions continue through [`use_package_compiler_from_args`].
 pub fn use_package_compiler_for_emit_from_args(
@@ -1203,7 +1204,9 @@ pub fn use_package_compiler_for_emit_from_args(
             && !path.is_dir()
             && path.extension().is_some_and(|extension| extension == "fab")
         {
-            return false;
+            if target.as_str() != "rust" || !super::manifestless_file_declares_import(&path) {
+                return false;
+            }
         }
     }
 

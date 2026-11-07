@@ -141,6 +141,37 @@ fn emit_wgsl_text_on_single_fab_file_succeeds() {
     );
 }
 
+#[cfg(feature = "hir-rust")]
+#[test]
+fn emit_rust_selective_imports_include_their_modules() {
+    let corpus = corpus_root().join("reference/keyword/importa");
+    for (case, module, selective_use) in [
+        (
+            "selective-constant.fab",
+            "pub mod constantia {",
+            "use crate::constantia::BASE;",
+        ),
+        (
+            "selective-import-console-print.fab",
+            "pub mod console {",
+            "use crate::console::print;",
+        ),
+    ] {
+        let input = corpus.join(case);
+        let input_arg = input.to_str().expect("UTF-8 corpus path");
+        let (stdout, stderr, success) = run_faber_emit(&["emit", "-t", "rust", input_arg]);
+        assert!(success, "faber emit -t rust failed for {case}: {stderr}");
+        assert!(
+            stdout.contains(module),
+            "{case} output lacks module {module}"
+        );
+        assert!(
+            stdout.contains(selective_use),
+            "{case} output lacks selective import {selective_use}"
+        );
+    }
+}
+
 /// Run the installed binary against `args` with `dir` as its working
 /// directory: the input lives outside the checkout, so nothing in the
 /// workspace beside the binary serves the compile.
