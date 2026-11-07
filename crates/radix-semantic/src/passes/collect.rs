@@ -86,6 +86,15 @@ pub fn collect(
                     );
                 }
             }
+            StmtKind::SizeDecl(decl) if decl.is_static => {
+                define_symbol(
+                    resolver,
+                    &mut errors,
+                    decl.name.name,
+                    decl.name.span,
+                    SymbolKind::Local,
+                );
+            }
             StmtKind::Func(decl) => {
                 define_symbol(
                     resolver,
