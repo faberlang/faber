@@ -36,7 +36,7 @@ pub enum OctetiLiteralError {
 /// scalar, before checking digit parity. If all characters are allowed but
 /// the digit count is odd, returns [`OctetiLiteralError::OddDigitCount`]. No
 /// partially decoded bytes are returned.
-pub fn decode_octeti_hex(raw: &str) -> Result<Vec<u8>, OctetiLiteralError> {
+pub fn decode_hex_bytes(raw: &str) -> Result<Vec<u8>, OctetiLiteralError> {
     let mut digits = String::new();
 
     // Filtering first permits whitespace inside a byte pair and makes invalid

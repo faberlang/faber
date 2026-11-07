@@ -2681,7 +2681,7 @@ impl TypeChecker<'_> {
         match &source.kind {
             HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
                 let raw = self.interned_literal_payload(*sym)?;
-                radix_lexer::octeti_literal::decode_octeti_hex(raw)
+                radix_lexer::octeti_literal::decode_hex_bytes(raw)
                     .ok()
                     .map(|bytes| bytes.len())
             }
