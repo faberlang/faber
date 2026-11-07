@@ -223,7 +223,7 @@ fn tensor_shape_preflight_preserves_the_closed_carrier_gate() {
         with_checker(|checker| {
             let first = shape(checker, &[4]);
             let second = shape(checker, &[extent]);
-            let element = checker.numerus_type();
+            let element = checker.number_type();
             let first = checker.types.tensor_with_shape(element, first);
             let second = checker.types.tensor_with_shape(element, second);
             // `insert_binding` installs into the innermost scope and records

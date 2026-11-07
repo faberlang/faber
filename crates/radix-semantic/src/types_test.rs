@@ -17,19 +17,19 @@ use radix_hir::DefId;
 #[test]
 fn allows_assigning_concrete_type_to_unknown() {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let ignotum = types.primitive(Primitive::Ignotum);
 
-    assert!(types.is_assignable(textus, ignotum));
+    assert!(types.is_assignable(text, ignotum));
 }
 
 #[test]
 fn rejects_assigning_unknown_to_concrete_type() {
     let types = TypeTable::new();
     let ignotum = types.primitive(Primitive::Ignotum);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
-    assert!(!types.is_assignable(ignotum, textus));
+    assert!(!types.is_assignable(ignotum, text));
 }
 
 #[test]
@@ -43,11 +43,11 @@ fn still_assigns_same_type_id() {
 #[test]
 fn union_equality_ignores_member_order() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let first = types.intern(Type::Union(vec![textus, numerus]));
-    let second = types.intern(Type::Union(vec![numerus, textus]));
+    let first = types.intern(Type::Union(vec![text, number]));
+    let second = types.intern(Type::Union(vec![number, text]));
 
     assert!(types.equals(first, second));
 }
@@ -55,11 +55,11 @@ fn union_equality_ignores_member_order() {
 #[test]
 fn union_equality_still_matches_each_member_once() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let duplicate_text = types.intern(Type::Union(vec![textus, textus]));
-    let mixed = types.intern(Type::Union(vec![textus, numerus]));
+    let duplicate_text = types.intern(Type::Union(vec![text, text]));
+    let mixed = types.intern(Type::Union(vec![text, number]));
 
     assert!(!types.equals(duplicate_text, mixed));
 }
@@ -67,12 +67,12 @@ fn union_equality_still_matches_each_member_once() {
 #[test]
 fn type_table_snapshot_round_trips_compound_types_and_indices() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
     let len = types.intern_index(IndexExpr::Literal(3));
-    let tensor = types.tensor_with_shape(numerus, len);
+    let tensor = types.tensor_with_shape(number, len);
     let record = types.record([
-        (radix_lexer::Symbol(7), textus),
+        (radix_lexer::Symbol(7), text),
         (radix_lexer::Symbol(8), tensor),
     ]);
 
@@ -146,31 +146,31 @@ fn decimal_coarse_to_fine_widening_assignable() {
 #[test]
 fn collection_kind_lowers_collection_types() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
-    let lista = CollectionKind::Lista.lower(&mut types, &[textus]);
-    let tabula = CollectionKind::Tabula.lower(&mut types, &[textus, numerus]);
-    let copia = CollectionKind::Copia.lower(&mut types, &[textus]);
+    let list = CollectionKind::Lista.lower(&mut types, &[text]);
+    let tabula = CollectionKind::Tabula.lower(&mut types, &[text, number]);
+    let copia = CollectionKind::Copia.lower(&mut types, &[text]);
 
-    assert!(matches!(types.get(lista), Type::Array(inner) if *inner == textus));
+    assert!(matches!(types.get(list), Type::Array(inner) if *inner == text));
     assert!(
-        matches!(types.get(tabula), Type::Map(key, value) if *key == textus && *value == numerus)
+        matches!(types.get(tabula), Type::Map(key, value) if *key == text && *value == number)
     );
-    assert!(matches!(types.get(copia), Type::Set(inner) if *inner == textus));
+    assert!(matches!(types.get(copia), Type::Set(inner) if *inner == text));
 }
 
 #[test]
 fn collection_kind_lowers_promise_and_cursor() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
 
-    let promissum = CollectionKind::Promissum.lower(&mut types, &[numerus]);
-    let cursor = CollectionKind::Cursor.lower(&mut types, &[textus]);
+    let promissum = CollectionKind::Promissum.lower(&mut types, &[number]);
+    let cursor = CollectionKind::Cursor.lower(&mut types, &[text]);
 
-    assert!(matches!(types.get(promissum), Type::Promissum(inner) if *inner == numerus));
-    assert!(matches!(types.get(cursor), Type::Cursor(inner) if *inner == textus));
+    assert!(matches!(types.get(promissum), Type::Promissum(inner) if *inner == number));
+    assert!(matches!(types.get(cursor), Type::Cursor(inner) if *inner == text));
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn atomic_element_type_accepts_only_i32_and_u32() {
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let bare = types.primitive(Primitive::Numerus);
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
     assert!(is_atomic_element_type(&types, i32));
     assert!(is_atomic_element_type(&types, u32));
@@ -312,26 +312,26 @@ fn atomic_element_type_accepts_only_i32_and_u32() {
     assert!(!is_atomic_element_type(&types, u8));
     assert!(!is_atomic_element_type(&types, bare));
     assert!(!is_atomic_element_type(&types, f32));
-    assert!(!is_atomic_element_type(&types, textus));
+    assert!(!is_atomic_element_type(&types, text));
 }
 
 #[test]
 fn interval_bound_type_accepts_integer_and_decimal() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let instans = types.primitive(Primitive::Instans);
     let millis = types.sized_instans(crate::InstansPrecision::Millis);
-    let fractus = types.primitive(Primitive::Fractus);
-    let textus = types.primitive(Primitive::Textus);
+    let float = types.primitive(Primitive::Fractus);
+    let text = types.primitive(Primitive::Textus);
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
 
-    assert!(is_intervallum_bound_type(&types, numerus));
+    assert!(is_intervallum_bound_type(&types, number));
     assert!(is_intervallum_bound_type(&types, i32));
     assert!(is_intervallum_bound_type(&types, instans));
     assert!(is_intervallum_bound_type(&types, millis));
-    assert!(!is_intervallum_bound_type(&types, fractus));
-    assert!(!is_intervallum_bound_type(&types, textus));
+    assert!(!is_intervallum_bound_type(&types, float));
+    assert!(!is_intervallum_bound_type(&types, text));
     assert!(!is_intervallum_bound_type(&types, f32));
 }
 
@@ -347,30 +347,30 @@ fn sized_numeric_widening_assignable_in_type_table() {
 #[test]
 fn nullable_inner_resolves_option_union_and_alias() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Numerus);
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
 
     // Option<T> -> Some(T)
-    let opt_numerus = types.option(numerus);
-    assert_eq!(types.nullable_inner(opt_numerus), Some(numerus));
+    let opt_number = types.option(number);
+    assert_eq!(types.nullable_inner(opt_number), Some(number));
 
     // T ∪ nihil with exactly one non-null member -> Some(T)
-    let union_nullable = types.intern(Type::Union(vec![textus, nihil]));
-    assert_eq!(types.nullable_inner(union_nullable), Some(textus));
+    let union_nullable = types.intern(Type::Union(vec![text, nihil]));
+    assert_eq!(types.nullable_inner(union_nullable), Some(text));
 
     // Union without nihil, or with two non-null arms, is not nullable.
-    let union_plain = types.intern(Type::Union(vec![textus, numerus]));
+    let union_plain = types.intern(Type::Union(vec![text, number]));
     assert_eq!(types.nullable_inner(union_plain), None);
-    let union_multi = types.intern(Type::Union(vec![textus, numerus, nihil]));
+    let union_multi = types.intern(Type::Union(vec![text, number, nihil]));
     assert_eq!(types.nullable_inner(union_multi), None);
 
     // Alias chain traverses to the underlying nullable.
-    let alias = types.intern(Type::Alias(DefId(0), opt_numerus));
-    assert_eq!(types.nullable_inner(alias), Some(numerus));
+    let alias = types.intern(Type::Alias(DefId(0), opt_number));
+    assert_eq!(types.nullable_inner(alias), Some(number));
 
     // Non-nullable primitive.
-    assert_eq!(types.nullable_inner(numerus), None);
+    assert_eq!(types.nullable_inner(number), None);
 }
 
 #[test]
@@ -379,16 +379,16 @@ fn bytes_unifies_bidirectionally_with_list_integer_u8() {
     // must be assignable so bytes carries every `lista` method and either slot
     // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
     let mut types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let lista_u8 = types.array(u8);
+    let list_u8 = types.array(u8);
 
     assert!(
-        types.is_assignable(octeti, lista_u8),
+        types.is_assignable(bytes, list_u8),
         "octeti should widen to lista<u8>"
     );
     assert!(
-        types.is_assignable(lista_u8, octeti),
+        types.is_assignable(list_u8, bytes),
         "lista<u8> should narrow to octeti"
     );
 }
@@ -398,18 +398,18 @@ fn bytes_does_not_unify_with_non_u8_list() {
     // WHY: bytes is specifically `lista<numerus<u8>>`, not any list. Other
     // element widths and other element types must not silently cross over.
     let mut types = TypeTable::new();
-    let octeti = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Octeti);
     let u16 = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
-    let lista_u16 = types.array(u16);
-    let numerus = types.primitive(Primitive::Numerus);
-    let lista_numerus = types.array(numerus);
-    let textus = types.primitive(Primitive::Textus);
-    let lista_textus = types.array(textus);
+    let list_u16 = types.array(u16);
+    let number = types.primitive(Primitive::Numerus);
+    let list_number = types.array(number);
+    let text = types.primitive(Primitive::Textus);
+    let list_text = types.array(text);
 
-    assert!(!types.is_assignable(octeti, lista_u16));
-    assert!(!types.is_assignable(lista_u16, octeti));
-    assert!(!types.is_assignable(octeti, lista_numerus));
-    assert!(!types.is_assignable(octeti, lista_textus));
+    assert!(!types.is_assignable(bytes, list_u16));
+    assert!(!types.is_assignable(list_u16, bytes));
+    assert!(!types.is_assignable(bytes, list_number));
+    assert!(!types.is_assignable(bytes, list_text));
 }
 
 #[test]
@@ -461,15 +461,15 @@ fn sparse_equals_compares_element_and_shape() {
 fn null_is_not_assignable_to_non_nullable() {
     let types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
 
     // nihil should not assign to a non-nullable type...
-    assert!(!types.is_assignable(nihil, textus));
-    assert!(!types.is_assignable(nihil, numerus));
+    assert!(!types.is_assignable(nihil, text));
+    assert!(!types.is_assignable(nihil, number));
     // ...but a non-nullable type should not assign to nihil either.
-    assert!(!types.is_assignable(textus, nihil));
-    assert!(!types.is_assignable(numerus, nihil));
+    assert!(!types.is_assignable(text, nihil));
+    assert!(!types.is_assignable(number, nihil));
     // nihil does assign to itself.
     assert!(types.is_assignable(nihil, nihil));
 }
@@ -489,20 +489,20 @@ fn empty_union_equality() {
 fn null_in_union_makes_assignable_to_nullable_union() {
     let mut types = TypeTable::new();
     let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus_opt = types.intern(Type::Union(vec![textus, nihil]));
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let text_opt = types.intern(Type::Union(vec![text, nihil]));
 
     assert!(
-        types.is_assignable(textus, textus_opt),
+        types.is_assignable(text, text_opt),
         "textus should assign to textus ∪ nihil"
     );
     assert!(
-        types.is_assignable(nihil, textus_opt),
+        types.is_assignable(nihil, text_opt),
         "nihil should assign to textus ∪ nihil"
     );
     assert!(
-        !types.is_assignable(numerus, textus_opt),
+        !types.is_assignable(number, text_opt),
         "numerus should not assign to textus ∪ nihil"
     );
 }

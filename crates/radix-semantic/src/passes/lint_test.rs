@@ -1408,16 +1408,16 @@ fn warns_on_chain_with_ascii_literal_and_folds_text_into_suggestion() {
     // operand, and its text folds into the Unicode template suggestion.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let ascii = types.primitive(Primitive::Ascii);
     let chain = add_expr(
         add_expr(
-            string_literal(&mut interner, "a", Some(textus)),
+            string_literal(&mut interner, "a", Some(text)),
             ascii_literal(&mut interner, "b", Some(ascii)),
-            Some(textus),
+            Some(text),
         ),
-        path_typed(radix_hir::DefId(1), Some(textus)),
-        Some(textus),
+        path_typed(radix_hir::DefId(1), Some(text)),
+        Some(text),
     );
     let errors = lint(
         &chain_program(chain),

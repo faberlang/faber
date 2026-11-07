@@ -39,11 +39,11 @@ use radix_intrinsics::{
 };
 use radix_lexer::Symbol;
 
-const ISSUE_BITWISE_METHOD_REQUIRES_NUMERUS_RECEIVER: &str =
+const ISSUE_BITWISE_METHOD_REQUIRES_NUMBER_RECEIVER: &str =
     "bitwise_method_requires_numerus_receiver";
 const ISSUE_DENSATA_REQUIRES_SPARSA_RECEIVER: &str = "densata_requires_sparsa_receiver";
 const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
-const ISSUE_NUMERIC_LISTA_ELEMENTS_REQUIRED: &str = "numeric_lista_elements_required";
+const ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED: &str = "numeric_lista_elements_required";
 /// The list join `extende` grows its receiver in place, so only an unbounded
 /// list/byte receiver is admitted; bounded and length-ranged lists are refused.
 const ISSUE_EXTEND_REQUIRES_PLAIN_LIST: &str = "extend_requires_plain_list";
@@ -347,7 +347,7 @@ pub(super) fn is_float_same_as_receiver_method(
         return false;
     };
     let surface = interner.resolve(name).to_owned();
-    let probe = checker.fractus_type();
+    let probe = checker.float_type();
     let probe = checker.types.get(probe);
     let canonical = match checker.locale_pack {
         Some(pack) if pack.metadata.id != "la" => receiver_families(probe)
@@ -551,7 +551,7 @@ pub(super) fn check_intrinsic_method_call(
         && matches!(entry.faber_name, "maximus" | "minimus")
         && !ctx.inner.is_some_and(|inner| checker.is_numeric(inner))
     {
-        checker.invalid_operand_types(ISSUE_NUMERIC_LISTA_ELEMENTS_REQUIRED, span);
+        checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
         return Some(checker.error_type);
     }
 
@@ -629,8 +629,8 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    if is_numeric_bitwise_operator(effective_name) && checker.is_fractus(receiver_ty) {
-        checker.invalid_operand_types(ISSUE_BITWISE_METHOD_REQUIRES_NUMERUS_RECEIVER, span);
+    if is_numeric_bitwise_operator(effective_name) && checker.is_float(receiver_ty) {
+        checker.invalid_operand_types(ISSUE_BITWISE_METHOD_REQUIRES_NUMBER_RECEIVER, span);
         return Some(checker.error_type);
     }
 
@@ -850,7 +850,7 @@ fn check_registered_intrinsic(
                     super::tensor_index::report_static_index_oob(checker, &index, &range);
                 }
                 _ => {
-                    let err = checker.textus_type();
+                    let err = checker.text_type();
                     let sig = FuncSig {
                         type_params: Vec::new(),
                         params: Vec::new(),
@@ -872,7 +872,7 @@ fn check_registered_intrinsic(
         let value_ty = checker.check_known_method_args(args, params, ret, span);
         if !checker.list_text_access_proven(entry, receiver, args) || checker.has_local_error_sink()
         {
-            let err = checker.textus_type();
+            let err = checker.text_type();
             let sig = FuncSig {
                 type_params: Vec::new(),
                 params: Vec::new(),
@@ -887,7 +887,7 @@ fn check_registered_intrinsic(
     } else if bounded_appende {
         // Capacity/minimum-length violations are recoverable method failures;
         // do not give these calls the infallible unbounded-list signature.
-        let err = checker.textus_type();
+        let err = checker.text_type();
         let sig = FuncSig {
             type_params: Vec::new(),
             params,
@@ -945,16 +945,16 @@ fn check_regex_replace_closure(
     span: radix_lexer::Span,
 ) -> TypeId {
     let found = checker.types.primitive(Primitive::Match);
-    let textus = checker.textus_type();
+    let text = checker.text_type();
     // WHY: MIR lowering runs the closure over `lista<match>` and joins a
     // `lista<textus>` through a read-only type table; intern both carriers
     // here where the form is admitted.
     checker.types.array(found);
-    checker.types.array(textus);
-    let replacer = checker.types.function(simple_sig(vec![found], textus));
-    let sig = simple_sig(vec![textus, replacer], textus);
+    checker.types.array(text);
+    let replacer = checker.types.function(simple_sig(vec![found], text));
+    let sig = simple_sig(vec![text, replacer], text);
     checker.check_call_args(&sig, args, span);
-    textus
+    text
 }
 
 /// Infer an in-place sort key and require a numeric or text result.
@@ -987,7 +987,7 @@ fn check_sort_by_key(
         return checker.types.array(inner);
     }
     let key = checker.resolve_inferred_type(key);
-    if key != checker.error_type && !checker.is_numeric(key) && !checker.is_textus(key) {
+    if key != checker.error_type && !checker.is_numeric(key) && !checker.is_text(key) {
         checker.invalid_operand_types(ISSUE_ORDINA_KEY_NOT_ORDERED, span);
         return checker.error_type;
     }
@@ -1136,10 +1136,10 @@ fn resolve_param_kind(
         IntrinsicParamKind::AtomicElement => ctx.inner.unwrap_or(checker.error_type),
         IntrinsicParamKind::Key => ctx.key.unwrap_or(checker.error_type),
         IntrinsicParamKind::Value => ctx.value.unwrap_or(checker.error_type),
-        IntrinsicParamKind::NumerusIndex => checker.numerus_type(),
+        IntrinsicParamKind::NumerusIndex => checker.number_type(),
         IntrinsicParamKind::NumerusArray => {
-            let numerus = checker.numerus_type();
-            checker.types.array(numerus)
+            let number = checker.number_type();
+            checker.types.array(number)
         }
         IntrinsicParamKind::ElementArray => {
             let Some(inner) = ctx.inner else {
@@ -1159,7 +1159,7 @@ fn resolve_param_kind(
                 .intern_index(crate::IndexExpr::Tuple(vec![extent]));
             checker.types.tensor_with_shape(u32_ty, shape)
         }
-        IntrinsicParamKind::Textus | IntrinsicParamKind::TextusOrReplacer => checker.textus_type(),
+        IntrinsicParamKind::Textus | IntrinsicParamKind::TextusOrReplacer => checker.text_type(),
         IntrinsicParamKind::SetInner => {
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
@@ -1251,19 +1251,19 @@ fn resolve_return_type(
         IntrinsicReturnKind::Vacuum => checker.vacuum_type(),
         IntrinsicReturnKind::Bool => checker.bool_type(),
         IntrinsicReturnKind::Numerus | IntrinsicReturnKind::NumerusFromFractus => {
-            checker.numerus_type()
+            checker.number_type()
         }
-        IntrinsicReturnKind::Textus => checker.textus_type(),
+        IntrinsicReturnKind::Textus => checker.text_type(),
         IntrinsicReturnKind::NumericInner | IntrinsicReturnKind::NumericSum => {
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
             };
             if !checker.is_numeric(inner) {
-                checker.invalid_operand_types(ISSUE_NUMERIC_LISTA_ELEMENTS_REQUIRED, span);
+                checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
                 return checker.error_type;
             }
             if matches!(entry.return_kind, IntrinsicReturnKind::NumericSum) {
-                return checker.summa_result_type(inner);
+                return checker.sum_result_type(inner);
             }
             inner
         }
@@ -1291,11 +1291,11 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             if !checker.is_numeric(inner) {
-                checker.invalid_operand_types(ISSUE_NUMERIC_LISTA_ELEMENTS_REQUIRED, span);
+                checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
                 return checker.error_type;
             }
-            let numerus = checker.numerus_type();
-            checker.types.option(numerus)
+            let number = checker.number_type();
+            checker.types.option(number)
         }
         IntrinsicReturnKind::Value => ctx.value.unwrap_or(checker.error_type),
         IntrinsicReturnKind::OptionValue => {
@@ -1314,7 +1314,7 @@ fn resolve_return_type(
                 // A known rank fixes the shape list's capacity even when the
                 // dimension values are runtime data. A whole-shape parameter or
                 // unresolved rank must keep the unbounded list result.
-                let numerus = checker.numerus_type();
+                let number = checker.number_type();
                 let rank = ctx
                     .receiver_ty
                     .and_then(|receiver| match checker.types.get(receiver) {
@@ -1325,10 +1325,10 @@ fn resolve_return_type(
                         _ => None,
                     });
                 let Some(rank) = rank else {
-                    return checker.types.array(numerus);
+                    return checker.types.array(number);
                 };
                 let capacity = checker.types.intern_index(IndexExpr::Literal(rank as u64));
-                return checker.types.bounded_array(numerus, capacity);
+                return checker.types.bounded_array(number, capacity);
             }
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
@@ -1394,8 +1394,8 @@ fn resolve_return_type(
             }
         }
         IntrinsicReturnKind::TextusArray => {
-            let textus = checker.textus_type();
-            checker.types.array(textus)
+            let text = checker.text_type();
+            checker.types.array(text)
         }
         IntrinsicReturnKind::MatchArray => {
             let found = checker.types.primitive(Primitive::Match);
@@ -1406,8 +1406,8 @@ fn resolve_return_type(
             checker.types.option(found)
         }
         IntrinsicReturnKind::OptionTextus => {
-            let textus = checker.textus_type();
-            checker.types.option(textus)
+            let text = checker.text_type();
+            checker.types.option(text)
         }
         IntrinsicReturnKind::CursorLittera => {
             let element = checker.text_element_type();
@@ -2166,8 +2166,8 @@ fn check_tensor_shape_hole_argument(checker: &mut TypeChecker<'_>, arg: &mut Hir
             HirArrayElement::Infer(_) => {}
         }
     }
-    let numerus = checker.numerus_type();
-    arg.expr.ty = Some(checker.types.array(numerus));
+    let number = checker.number_type();
+    arg.expr.ty = Some(checker.types.array(number));
 }
 
 /// Detect a bare path whose resolver type is a rigid `Type::Param` marker.
@@ -2207,8 +2207,8 @@ fn check_integer_index_vector_arg(
     // unresolved element variable. Nonempty values keep their natural widths.
     let arg_ty = if matches!(&arg.expr.kind, HirExpressionKind::Array(elements) if elements.is_empty())
     {
-        let numerus = checker.numerus_type();
-        let canonical = checker.types.array(numerus);
+        let number = checker.number_type();
+        let canonical = checker.types.array(number);
         checker.check_expr_with_expected(&mut arg.expr, Some(canonical))
     } else {
         checker.check_expr(&mut arg.expr)

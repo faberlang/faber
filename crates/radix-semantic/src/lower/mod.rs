@@ -964,8 +964,8 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        let textus = self.types.primitive(Primitive::Textus);
-        self.types.array(textus)
+        let text = self.types.primitive(Primitive::Textus);
+        self.types.array(text)
     }
 
     /// Build the synthetic argument record type for a mounted CLI command.
@@ -1026,12 +1026,12 @@ impl<'a> Lowerer<'a> {
             CliType::Bivalens => self.types.primitive(Primitive::Bivalens),
             CliType::Octeti => self.types.octeti_list(),
             CliType::ListaTextus => {
-                let textus = self.types.primitive(Primitive::Textus);
-                self.types.array(textus)
+                let text = self.types.primitive(Primitive::Textus);
+                self.types.array(text)
             }
             CliType::ListaNumerus => {
-                let numerus = self.types.primitive(Primitive::Numerus);
-                self.types.array(numerus)
+                let number = self.types.primitive(Primitive::Numerus);
+                self.types.array(number)
             }
         };
         let value = if rest && !matches!(ty, CliType::ListaTextus | CliType::ListaNumerus) {

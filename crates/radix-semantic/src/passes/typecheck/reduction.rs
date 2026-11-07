@@ -39,7 +39,7 @@ const ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE: &str = "reducta_requires_shaped_it
 /// A non-boolean operator whose term is not a numeric scalar.
 const ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR: &str = "reducta_term_type_non_scalar";
 /// The distributed `filum` carry outside an `@ nucleum` kernel.
-const ISSUE_REDUCTA_FILUM_REQUIRES_NUCLEUM_KERNEL: &str = "reducta_filum_requires_nucleum_kernel";
+const ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL: &str = "reducta_filum_requires_nucleum_kernel";
 /// The body must hold exactly one `redde`, and it must carry a value.
 const ISSUE_REDUCTA_BODY_REQUIRES_SINGLE_REDDE: &str = "reducta_body_requires_single_redde";
 /// `rumpe` inside a term body: the fold has no enclosing loop to break.
@@ -286,7 +286,7 @@ impl TypeChecker<'_> {
         if mean {
             if self.is_integer(element) {
                 mean_float_element = Some(self.types.primitive(Primitive::Fractus));
-            } else if !self.is_fractus(element) {
+            } else if !self.is_float(element) {
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_AXIS_REDUCTION_MEAN_REQUIRES_FLOAT,
@@ -567,7 +567,7 @@ pub(super) fn check_reduction_expr(
     source: &mut HirExpression,
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
-    filum: Option<(DefId, Symbol)>,
+    thread: Option<(DefId, Symbol)>,
     binding: Option<(DefId, Symbol)>,
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
@@ -627,11 +627,11 @@ pub(super) fn check_reduction_expr(
                 .with_arg("actual", actual.to_string()),
         ),
     }
-    if filum.is_some() {
+    if thread.is_some() {
         if !checker.current_nucleum_entry {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_FILUM_REQUIRES_NUCLEUM_KERNEL,
+                ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL,
                 span,
             );
         }
@@ -650,7 +650,7 @@ pub(super) fn check_reduction_expr(
     let integer = if checker.current_nucleum_entry {
         checker.width_type(radix_types::NumericWidth::I32)
     } else {
-        checker.numerus_type()
+        checker.number_type()
     };
     checker.types.array(integer);
     for (id, _) in coordinates {
@@ -658,7 +658,7 @@ pub(super) fn check_reduction_expr(
     }
     checker.seed_coordinates(dispatch, None, coordinates);
     super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
-    if let Some((id, _)) = filum {
+    if let Some((id, _)) = thread {
         checker.insert_binding(id, integer);
     }
     let expected_group = expected.and_then(|ty| {
@@ -738,7 +738,7 @@ pub(super) fn check_reduction_expr(
         checker.current_return = prev_return;
         checker.inferred_return = prev_inferred;
         checker.allow_inferred_return = prev_allow;
-        check_reducta_body_laws(checker, coordinates, filum, binding, body);
+        check_reducta_body_laws(checker, coordinates, thread, binding, body);
         checker.resolve_inferred_type(term)
     } else {
         element
@@ -775,7 +775,7 @@ pub(super) fn check_reduction_expr(
             checker.types.tuple(vec![integer; rank])
         }
         HirReductionOp::Count | HirReductionOp::ArgMax | HirReductionOp::ArgMin => integer,
-        HirReductionOp::Sum | HirReductionOp::Product => checker.summa_result_type(term_ty),
+        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
         // The selected element, not the predicate term; always optional.
         HirReductionOp::First => element,
         _ => term_ty,
@@ -936,7 +936,7 @@ struct ReductionBodyState {
 pub(super) fn check_reducta_body_laws(
     checker: &mut TypeChecker<'_>,
     coordinates: &[(DefId, Symbol)],
-    filum: Option<(DefId, Symbol)>,
+    thread: Option<(DefId, Symbol)>,
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
@@ -944,7 +944,7 @@ pub(super) fn check_reducta_body_laws(
         own_ids: coordinates
             .iter()
             .map(|(def_id, _)| *def_id)
-            .chain(filum.map(|(def_id, _)| def_id))
+            .chain(thread.map(|(def_id, _)| def_id))
             .chain(std::iter::once(binding.0))
             .collect(),
         redde_count: 0,

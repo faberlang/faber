@@ -140,7 +140,7 @@ pub fn element_type_id(types: &mut TypeTable, spec: &TensorElementSpec) -> TypeI
 /// Source and destination are ordered even when both directions happen to be allowed; do not
 /// use this as an assignability test or a value-range proof. The spec's public string fields
 /// have no effect on this query.
-pub fn conversio_allowed(
+pub fn conversion_allowed(
     types: &mut TypeTable,
     from: &TensorElementSpec,
     to: &TensorElementSpec,
@@ -173,7 +173,7 @@ pub fn needs_convert_elements(
 /// to the destination element. Strings are inserted verbatim without parsing or compiling, even
 /// for pairs the policy rejects. Reader-locale selection belongs to the test caller.
 #[must_use]
-pub fn conversio_source(from: &TensorElementSpec, to: &TensorElementSpec) -> String {
+pub fn conversion_source(from: &TensorElementSpec, to: &TensorElementSpec) -> String {
     format!(
         "incipit {{\n  sit tensor<{}, []> a ← vacua\n  sit _ b ← a ↦ tensor<{}, []>\n}}",
         from.faber, to.faber
@@ -195,7 +195,7 @@ pub fn lattice_pair_counts(types: &mut TypeTable) -> (usize, usize, usize) {
     // conversion rules, while excluding identities would change the admission denominator.
     for from in SPECS {
         for to in SPECS {
-            if conversio_allowed(types, from, to) {
+            if conversion_allowed(types, from, to) {
                 allowed += 1;
                 if needs_convert_elements(types, from, to) {
                     emits_convert += 1;

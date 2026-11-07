@@ -75,7 +75,7 @@ fn binding_pattern_span(pattern: &radix_syntax::BindingPattern) -> Span {
 /// types. Outer `None` means the annotation did not have that shape; an inner
 /// `None` is an unlabeled tuple position. `Some` can contain an empty or entirely
 /// unlabeled vector. Annotation symbols must belong to `interner`.
-fn lista_element_labels(
+fn list_element_labels(
     ty: &radix_syntax::TypeExpr,
     interner: &radix_lexer::Interner,
 ) -> Option<Vec<Option<radix_lexer::Symbol>>> {
@@ -933,7 +933,7 @@ impl Lowerer<'_> {
                         def_id,
                         ty,
                     );
-                    if let Some(labels) = lista_element_labels(ty, self.interner) {
+                    if let Some(labels) = list_element_labels(ty, self.interner) {
                         self.list_element_labels.insert(def_id, labels);
                     }
                 }
@@ -1228,7 +1228,7 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, filum_binding, body) = enter_itera_scope(
+        let (coordinate_bindings, thread_binding, body) = enter_itera_scope(
             self,
             iter_stmt,
             clause,
@@ -1242,7 +1242,7 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::Itera {
                 mode,
                 coordinates: coordinate_bindings,
-                filum: filum_binding,
+                filum: thread_binding,
                 binding,
                 binding_name,
                 binding_ty: None,
@@ -2254,7 +2254,7 @@ fn enter_itera_scope(
     // Keep lane identity alongside the other loop-head bindings even though
     // this expansion emits no local for it; later target lowering reads the
     // loop node's metadata rather than rediscovering the authored lane name.
-    let filum_binding = iter_stmt.filum.as_ref().map(|ident| {
+    let thread_binding = iter_stmt.filum.as_ref().map(|ident| {
         let def_id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, def_id);
         (def_id, ident.name)
@@ -2284,7 +2284,7 @@ fn enter_itera_scope(
     let mut body = lowerer.lower_ergo_body(&iter_stmt.body);
     body.statements.splice(0..0, pattern_locals);
     lowerer.pop_scope();
-    (coordinate_bindings, filum_binding, body)
+    (coordinate_bindings, thread_binding, body)
 }
 
 /// Classify places whose syntax may be reused without hoisting a computation.

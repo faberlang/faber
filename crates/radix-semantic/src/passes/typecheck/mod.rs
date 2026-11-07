@@ -218,7 +218,7 @@ pub mod itera_element;
 /// Validation of the compiler-owned JSON struct contract.
 pub mod json_genus;
 /// Character/text conversion checks and the code-point conversion hint.
-pub mod littera_conversio;
+pub mod littera_conversion;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
 /// Evidence-only shape comparison for tensor lockstep heads, without solving new equalities.
@@ -275,7 +275,7 @@ mod keyed_literal_test;
 #[path = "ordering_test.rs"]
 mod ordering_test;
 /// Built-in conversions for ordered enum declarations.
-pub mod ordo_conversio;
+pub mod ordo_conversion;
 /// Pattern payload typing and introduction of pattern-local bindings.
 pub mod pattern;
 /// Binder and source checks for Cartesian range-product iteration.
@@ -686,7 +686,7 @@ pub(crate) struct TypeChecker<'a> {
     pub variant_parent: FxHashMap<DefId, DefId>,
 
     /// Local `ordo` members in declaration order, keyed by enum definition for conversion lookup.
-    pub ordo_members: FxHashMap<DefId, Vec<ordo_conversio::OrdoMemberFact>>,
+    pub ordo_members: FxHashMap<DefId, Vec<ordo_conversion::OrdoMemberFact>>,
 
     /// Generic type parameters keyed by their declaring struct/enum def, in
     /// declaration order. Absent or empty means the nominal is not generic.

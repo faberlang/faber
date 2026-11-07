@@ -28,7 +28,7 @@ const ISSUE_JSON_ANNOTATION_UNSUPPORTED_SITE: &str = "json_annotation_unsupporte
 const ISSUE_JSON_FIELD_ANNOTATION_OUTSIDE_JSON_GENUS: &str =
     "json_field_annotation_outside_json_genus";
 const ISSUE_JSON_GENUS_FIELD_TYPE_UNSUPPORTED: &str = "json_genus_field_type_unsupported";
-const ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXTUS: &str = "json_genus_map_key_not_textus";
+const ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXT: &str = "json_genus_map_key_not_textus";
 const ISSUE_JSON_GENUS_NESTED_REQUIRES_JSON: &str = "json_genus_nested_requires_json";
 const ISSUE_JSON_FIELD_ANNOTATION_OPTION: &str = "json_field_annotation_option";
 const ISSUE_JSON_FIELD_NOMEN_EMPTY: &str = "json_field_nomen_empty";
@@ -167,7 +167,7 @@ impl TypeChecker<'_> {
                 ) {
                     self.error_issue(
                         SemanticErrorKind::AnnotationInvalid,
-                        ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXTUS,
+                        ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXT,
                         span,
                     );
                 }

@@ -47,7 +47,7 @@ impl TypeChecker<'_> {
     /// update HIR and inference state through the ordinary store checker. Missing
     /// or incompatible propagation channels and incompatible defaults append
     /// diagnostics; a returned target type is not evidence of successful admission.
-    pub(super) fn check_littera_conversio(
+    pub(super) fn check_littera_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -58,7 +58,7 @@ impl TypeChecker<'_> {
         let source = self.resolve_inferred_type(source_ty);
         // Once recognized, Code selects code-point semantics. Falling back to
         // digit/text conversion on a bad pair would silently discard the hint.
-        let row = if self.conversio_has_code_hint(params) {
+        let row = if self.conversion_has_code_hint(params) {
             let Some(row) = self.littera_code_row(source, target_resolved) else {
                 self.invalid_conversion(ISSUE_CODE_HINT_PAIR_MISMATCH, span);
                 return Some(self.error_type);
@@ -70,7 +70,7 @@ impl TypeChecker<'_> {
         // Even an infallible row's authored default must be typed: downstream
         // HIR consumers must not receive an unchecked recovery subtree.
         match (row, recovery) {
-            (_, Some(recovery)) => self.note_conversio_recovery_checked(recovery, target_resolved),
+            (_, Some(recovery)) => self.note_conversion_recovery_checked(recovery, target_resolved),
             (LitteraRow::Failable, None) => {
                 self.check_text_failure_channel(source, target_resolved, span);
             }
@@ -84,14 +84,14 @@ impl TypeChecker<'_> {
     /// Bounded ASCII targets and wrapped text are not accepted by these bare-type
     /// tests. Widening `littera` to `textus` belongs to the general dispatcher.
     fn littera_text_row(&self, source: TypeId, target: TypeId) -> Option<LitteraRow> {
-        let integer_source = self.is_integer_numerus(source);
+        let integer_source = self.is_integer_number(source);
         if integer_source && self.is_bare_ascii(target) {
             return Some(LitteraRow::Infallible);
         }
         if integer_source && self.is_littera(target) {
             return Some(LitteraRow::Failable);
         }
-        if self.is_littera(source) && self.is_integer_numerus(target) {
+        if self.is_littera(source) && self.is_integer_number(target) {
             return Some(LitteraRow::Failable);
         }
         if self.is_littera(target)
@@ -116,7 +116,7 @@ impl TypeChecker<'_> {
         {
             return Some(LitteraRow::Infallible);
         }
-        if self.is_integer_numerus(source) && self.is_littera(target) {
+        if self.is_integer_number(source) && self.is_littera(target) {
             return Some(LitteraRow::Failable);
         }
         None
@@ -126,7 +126,7 @@ impl TypeChecker<'_> {
     ///
     /// This intentionally does not reuse the broader operator-category predicate:
     /// policy words, ranged integers, and access wrappers are not matched here.
-    fn is_integer_numerus(&self, ty: TypeId) -> bool {
+    fn is_integer_number(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Primitive(Primitive::Numerus) => true,
             Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
@@ -142,7 +142,7 @@ impl TypeChecker<'_> {
     /// Find a recognized code-point hint spelling; false without an interner.
     ///
     /// This is a membership test, not validation of all hints or their count.
-    fn conversio_has_code_hint(&self, params: &[Symbol]) -> bool {
+    fn conversion_has_code_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };

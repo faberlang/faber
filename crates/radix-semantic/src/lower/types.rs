@@ -1077,9 +1077,9 @@ impl Lowerer<'_> {
                 self.error("series_params");
                 return Some(self.types.intern(Type::Error));
             }
-            let textus = self.types.primitive(Primitive::Textus);
-            let valor = self.types.primitive(Primitive::Valor);
-            return Some(self.types.map(textus, valor));
+            let text = self.types.primitive(Primitive::Textus);
+            let value = self.types.primitive(Primitive::Valor);
+            return Some(self.types.map(text, value));
         }
 
         if name_str == "intervallum" {
@@ -1509,7 +1509,7 @@ impl Lowerer<'_> {
         params: &[GenericArgExpr],
     ) -> TypeId {
         if collection == CollectionKind::Lista {
-            return self.lower_lista_type(params);
+            return self.lower_list_type(params);
         }
         if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
             return self.lower_queue_stack_type(collection, params);
@@ -1529,7 +1529,7 @@ impl Lowerer<'_> {
     ///
     /// Element errors remain in the carrier; a failed capacity index or wrong arity returns an
     /// error type. The shared range helper reports only its first issue through this boundary.
-    fn lower_lista_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
+    fn lower_list_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         match params {
             [elem] => {
                 let elem = self.lower_generic_type_arg(elem);

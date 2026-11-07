@@ -88,7 +88,7 @@ pub mod device_region;
 /// Check typed match coverage and provide coverage queries for return analysis.
 pub mod exhaustive;
 /// Require storage/coordinate evidence for independent iteration lanes.
-pub(crate) mod filum_independence;
+pub(crate) mod thread_independence;
 /// Fold literal-only float trees with one exact rounding at the selected width.
 pub mod float_literal_fold;
 /// Validate fragment bodies against device-safe effects and summarize those effects.

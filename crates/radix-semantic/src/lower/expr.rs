@@ -180,7 +180,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Finge(finge) => lowerer.lower_finge(finge, id),
         ExprKind::Clausura(closure) => lowerer.lower_clausura(closure, id),
         ExprKind::Intervallum(range) => lowerer.lower_intervallum(range),
-        ExprKind::Conversio(conversio) => lowerer.lower_conversio(conversio),
+        ExprKind::Conversio(conversion) => lowerer.lower_conversion(conversion),
         ExprKind::Ad(ad_expr) => lowerer.lower_ad_expr(ad_expr),
         ExprKind::Scriptum(scriptum) => lowerer.lower_scriptum_or_binding(expr.id, scriptum),
         ExprKind::Lege(lege) => lowerer
@@ -279,7 +279,7 @@ fn lower_reducta(
         .group
         .as_ref()
         .map(|e| Box::new(lower_expr(lowerer, e)));
-    let filum = reduction.filum.as_ref().map(|ident| {
+    let thread = reduction.filum.as_ref().map(|ident| {
         let id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, id);
         (id, ident.name)
@@ -311,7 +311,7 @@ fn lower_reducta(
         source,
         coordinates,
         group,
-        filum,
+        filum: thread,
         binding,
         body,
         identity,
@@ -347,8 +347,8 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         .group
         .as_ref()
         .map(|expr| Box::new(lower_expr(lowerer, expr)));
-    let filum_id = lowerer.next_def_id();
-    lowerer.bind_local(scan.filum.name, filum_id);
+    let thread_id = lowerer.next_def_id();
+    lowerer.bind_local(scan.filum.name, thread_id);
     let binding_id = lowerer.next_def_id();
     lowerer.bind_local(scan.binding.name, binding_id);
     let body = lowerer.lower_block(&scan.body);
@@ -384,7 +384,7 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         group,
         group_domain: None,
         order,
-        filum: (filum_id, scan.filum.name),
+        filum: (thread_id, scan.filum.name),
         binding: (binding_id, scan.binding.name),
         body,
     }
@@ -2339,21 +2339,21 @@ impl Lowerer<'_> {
     /// not a typecheck-inserted store conversion. `recovery: None` means no
     /// authored fallback. A rejected `via` hint diagnoses and is omitted from
     /// `params`, but the conversion node remains.
-    fn lower_conversio(&mut self, conversio: &radix_syntax::ConversioExpr) -> HirExpressionKind {
-        let source = lower_expr(self, &conversio.expr);
+    fn lower_conversion(&mut self, conversion: &radix_syntax::ConversioExpr) -> HirExpressionKind {
+        let source = lower_expr(self, &conversion.expr);
         let mut params = Vec::new();
-        let target = match &conversio.target {
+        let target = match &conversion.target {
             radix_syntax::ConversioTarget::Explicit(ty) => {
-                HirConversioTarget::Type(lower_conversio_target_type(self, ty, &mut params))
+                HirConversioTarget::Type(lower_conversion_target_type(self, ty, &mut params))
             }
             radix_syntax::ConversioTarget::Intervallum(expr) => {
                 HirConversioTarget::Intervallum(Box::new(lower_expr(self, expr)))
             }
         };
-        if let Some(via) = &conversio.via {
+        if let Some(via) = &conversion.via {
             self.lower_via_hint(via, &target, &mut params);
         }
-        let recovery = conversio
+        let recovery = conversion
             .recovery
             .as_ref()
             .map(|fb| Box::new(lower_expr(self, fb)));
@@ -2880,7 +2880,7 @@ fn call_arg_names_caller_size_param(lowerer: &Lowerer<'_>, name: radix_lexer::Sy
 /// other primitive families whose bracketed names are hints, not types —
 /// those collapse to the bare primitive after the named arguments are
 /// harvested into `params`. Everything else lowers as an ordinary type.
-fn lower_conversio_target_type(
+fn lower_conversion_target_type(
     lowerer: &mut Lowerer<'_>,
     ty: &radix_syntax::TypeExpr,
     params: &mut Vec<radix_lexer::Symbol>,
@@ -2889,7 +2889,7 @@ fn lower_conversio_target_type(
         radix_syntax::TypeExprKind::Named(ident, target_params)
             if lowerer.is_lexical_type_param(ident.name) =>
         {
-            params.extend(target_params.iter().filter_map(conversio_hint_symbol));
+            params.extend(target_params.iter().filter_map(conversion_hint_symbol));
             lowerer.lower_type(ty)
         }
         radix_syntax::TypeExprKind::Named(ident, target_params)
@@ -2938,7 +2938,7 @@ fn lower_conversio_target_type(
                 )
             ) =>
         {
-            params.extend(target_params.iter().filter_map(conversio_hint_symbol));
+            params.extend(target_params.iter().filter_map(conversion_hint_symbol));
             let bare = radix_syntax::TypeExpr {
                 nullable: ty.nullable,
                 mode: ty.mode,
@@ -3099,7 +3099,7 @@ fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTa
 /// symbols; nested arguments and wrappers on a named type are not inspected.
 /// Other type shapes, sizes, and ranges yield `None`. Callers use `filter_map`,
 /// so this helper silently omits those forms rather than diagnosing them.
-fn conversio_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
+fn conversion_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
     match arg {
         GenericArgExpr::Name(ident) => Some(ident.name),
         GenericArgExpr::Type(ty) => match &ty.kind {

@@ -41,7 +41,7 @@ use super::*;
 /// Whole-value aggregate equality, lifted register comparisons, and mask admission.
 mod aggregate_compare;
 /// List lifting and contextual element adoption for freshly computed aggregate results.
-mod lista_lift;
+mod list_lift;
 /// Queue/stack Hadamard admission and the shared result-container constructor.
 mod queue_stack_lift;
 /// Tensor/register lifting, shape-preserving scalar broadcasts, and mask selects.
@@ -52,9 +52,9 @@ const INSTANS_ORDERING_OPERANDS_REQUIRED: &str = "instans_ordering_operands_requ
 /// Comparison issue for unequal types that cannot use numeric value equality.
 const NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED: &str = "numeric_value_equality_operands_required";
 /// Conversion-assignment issue for an enum route that its HIR node cannot retain.
-const ISSUE_CONVERSIO_ASSIGN_ROUTE_UNSUPPORTED: &str = "conversio_assign_route_unsupported";
+const ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED: &str = "conversio_assign_route_unsupported";
 /// Conversion-assignment issue when the destination probe finds a monomorphic hole.
-const ISSUE_CONVERSIO_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
+const ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
     "conversio_assign_inference_hole_destination";
 
 /// Result of combining queue/stack bounds: conflict, unbounded, or a bound.
@@ -93,12 +93,12 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if self.is_infer(lhs_resolved) || self.is_infer(rhs_resolved) {
-            let numerus = self.numerus_type();
+            let number = self.number_type();
             if self.is_infer(lhs_resolved) {
-                self.unify_assign_issue(lhs, numerus, span, NUMERIC_OPERANDS_REQUIRED);
+                self.unify_assign_issue(lhs, number, span, NUMERIC_OPERANDS_REQUIRED);
             }
             if self.is_infer(rhs_resolved) {
-                self.unify_assign_issue(rhs, numerus, span, NUMERIC_OPERANDS_REQUIRED);
+                self.unify_assign_issue(rhs, number, span, NUMERIC_OPERANDS_REQUIRED);
             }
         }
         if !self.is_numeric(lhs) || !self.is_numeric(rhs) {
@@ -116,10 +116,10 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
-        if self.is_fractus(lhs) || self.is_fractus(rhs) {
-            self.fractus_type()
+        if self.is_float(lhs) || self.is_float(rhs) {
+            self.float_type()
         } else {
-            self.numerus_type()
+            self.number_type()
         }
     }
 
@@ -182,10 +182,10 @@ impl TypeChecker<'_> {
         }
 
         if self.is_infer(lhs_resolved) && self.is_infer(rhs_resolved) {
-            let numerus = self.numerus_type();
-            self.unify_assign_issue(lhs, numerus, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL);
-            self.unify_assign_issue(rhs, numerus, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL);
-            return numerus;
+            let number = self.number_type();
+            self.unify_assign_issue(lhs, number, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL);
+            self.unify_assign_issue(rhs, number, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL);
+            return number;
         }
         if self.is_infer(lhs_resolved) {
             if self.numeric_shape(rhs_resolved).is_some() {
@@ -228,7 +228,7 @@ impl TypeChecker<'_> {
                 || lhs_shape.width.is_decimal() != rhs_shape.width.is_decimal()
             {
                 self.invalid_operand_types(
-                    integer_range::NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSIO,
+                    integer_range::NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION,
                     span,
                 );
                 return self.error_type;
@@ -290,7 +290,7 @@ impl TypeChecker<'_> {
             return None;
         }
 
-        let operator = lista_operator_spelling(op);
+        let operator = list_operator_spelling(op);
         let law_error = |checker: &mut Self, collection: &str| {
             checker.invalid_operand_types_with_args(
                 NUMERIC_QUEUE_STACK_OPERATOR_LAW,
@@ -561,8 +561,8 @@ impl TypeChecker<'_> {
             return self.types.ranged_int_base(rhs);
         }
         match shape.prim {
-            Primitive::Numerus => self.numerus_type(),
-            Primitive::Fractus => self.fractus_type(),
+            Primitive::Numerus => self.number_type(),
+            Primitive::Fractus => self.float_type(),
             _ => self.error_type,
         }
     }
@@ -614,7 +614,7 @@ impl TypeChecker<'_> {
         // Ordering is not a store: numeric category crossings use comparison admission,
         // while incompatible overflow policies still fail in the shared helper.
         let joined = self.numeric_bin(lhs, rhs, span);
-        if joined == self.error_type || joined == self.fractus_type() {
+        if joined == self.error_type || joined == self.float_type() {
             return joined;
         }
         if decimal_lhs || decimal_rhs {
@@ -845,11 +845,11 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
-        let numerus = self.numerus_type();
+        let number = self.number_type();
         if self.is_infer(lhs_resolved) && self.is_infer(rhs_resolved) {
-            self.unify_assign_issue(lhs, numerus, span, INTEGER_OPERANDS_REQUIRED);
-            self.unify_assign_issue(rhs, numerus, span, INTEGER_OPERANDS_REQUIRED);
-            return numerus;
+            self.unify_assign_issue(lhs, number, span, INTEGER_OPERANDS_REQUIRED);
+            self.unify_assign_issue(rhs, number, span, INTEGER_OPERANDS_REQUIRED);
+            return number;
         }
         if self.is_infer(lhs_resolved) {
             if self.integer_shape(rhs_resolved).is_some() {
@@ -990,7 +990,7 @@ impl TypeChecker<'_> {
         self.invalidate_assignment_target(target);
         let target_ty = self.check_lvalue(target);
         if !self.is_integer(target_ty) {
-            self.invalid_operand_types(POSTFIX_INC_DEC_NUMERUS_OPERAND, span);
+            self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
         }
         let (_, payload) = self
             .types
@@ -999,7 +999,7 @@ impl TypeChecker<'_> {
             self.types.get(payload),
             Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
         ) {
-            self.invalid_operand_types(POSTFIX_INC_DEC_NUMERUS_OPERAND, span);
+            self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
         }
     }
 
@@ -1161,7 +1161,7 @@ impl TypeChecker<'_> {
     /// source but do not visit recovery here. Registered conversion-function routes
     /// are not rejected by this local gate, but the local `route` is not retained on
     /// assignment HIR; a destination type alone does not certify a preserved route.
-    pub fn check_conversio_assign(
+    pub fn check_conversion_assign(
         &mut self,
         target: &mut HirExpression,
         source: &mut HirExpression,
@@ -1186,7 +1186,7 @@ impl TypeChecker<'_> {
         if self.destination_type_has_inference_hole(target_resolved) {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_CONVERSIO_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
                 target.span,
             );
             self.check_expr(source);
@@ -1194,7 +1194,7 @@ impl TypeChecker<'_> {
         }
         let mut conversion_target = HirConversioTarget::Type(target_ty);
         let mut route = None;
-        let result_ty = self.check_conversio(
+        let result_ty = self.check_conversion(
             source,
             &mut conversion_target,
             params,
@@ -1209,7 +1209,7 @@ impl TypeChecker<'_> {
         if matches!(route, Some(radix_hir::HirConversioRoute::Ordo { .. }))
             && result_ty != self.error_type
         {
-            self.invalid_conversion(ISSUE_CONVERSIO_ASSIGN_ROUTE_UNSUPPORTED, span);
+            self.invalid_conversion(ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED, span);
             return self.error_type;
         }
         target_ty
@@ -1346,7 +1346,7 @@ impl TypeChecker<'_> {
                 ) && self.expected_float_slot_type(expected).is_none()
                 {
                     self.check_const_operand(operand);
-                    return self.numerus_type();
+                    return self.number_type();
                 }
                 if let Some(result) = self.bits_negation(operand, None, expected) {
                     self.check_expr(operand);
@@ -1362,15 +1362,15 @@ impl TypeChecker<'_> {
                     return result;
                 }
                 if self.is_infer(self.resolve_inferred_type(operand_ty)) {
-                    let numerus = self.numerus_type();
+                    let number = self.number_type();
                     return self.unify_assign_issue(
                         operand_ty,
-                        numerus,
+                        number,
                         operand.span,
                         NUMERIC_OPERAND_REQUIRED,
                     );
                 }
-                if let Some(result) = self.check_lista_neg(operand, operand_ty) {
+                if let Some(result) = self.check_list_neg(operand, operand_ty) {
                     return result;
                 }
                 if let Some(result) = self.check_tensor_lift_neg(operand, operand_ty) {
@@ -1390,7 +1390,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.check_tensor_lift_not(operand, operand_ty) {
                     return result;
                 }
-                if let Some(result) = self.check_lista_not(operand, operand_ty) {
+                if let Some(result) = self.check_list_not(operand, operand_ty) {
                     return result;
                 }
                 if self.is_infer(self.resolve_inferred_type(operand_ty)) {
@@ -1416,14 +1416,14 @@ impl TypeChecker<'_> {
                 }
                 let operand_resolved = self.resolve_inferred_type(operand_ty);
                 if self.is_infer(operand_resolved) {
-                    let numerus = self.numerus_type();
+                    let number = self.number_type();
                     self.unify_assign_issue(
                         operand_ty,
-                        numerus,
+                        number,
                         operand.span,
                         INTEGER_OPERAND_REQUIRED,
                     );
-                    return self.numerus_type();
+                    return self.number_type();
                 }
                 if self.bits_width_of(operand_resolved).is_some() {
                     // `¬` flips exactly N bits and keeps the `bN`.
@@ -1662,25 +1662,25 @@ impl TypeChecker<'_> {
                 let lhs_text = self.is_cord_text(lhs_ty);
                 let rhs_text = self.is_cord_text(rhs_ty);
                 if self.is_infer(self.resolve_inferred_type(lhs_ty)) && rhs_text {
-                    let textus = self.textus_type();
-                    self.unify_assign_issue(lhs_ty, textus, lhs.span, STRING_OPERANDS_REQUIRED);
+                    let text = self.text_type();
+                    self.unify_assign_issue(lhs_ty, text, lhs.span, STRING_OPERANDS_REQUIRED);
                 }
                 if self.is_infer(self.resolve_inferred_type(rhs_ty)) && lhs_text {
-                    let textus = self.textus_type();
-                    self.unify_assign_issue(rhs_ty, textus, rhs.span, STRING_OPERANDS_REQUIRED);
+                    let text = self.text_type();
+                    self.unify_assign_issue(rhs_ty, text, rhs.span, STRING_OPERANDS_REQUIRED);
                 }
                 if lhs_text || rhs_text {
                     if !lhs_text || !rhs_text {
                         self.invalid_operand_types(STRING_OPERANDS_REQUIRED, lhs.span);
                         return self.error_type;
                     }
-                    self.textus_type()
+                    self.text_type()
                 } else if let Some(result) =
                     self.check_queue_stack_arithmetic_bin(HirBinOp::Add, lhs_ty, rhs_ty, lhs.span)
                 {
                     result
                 } else if let Some(result) =
-                    self.check_lista_arithmetic_bin(HirBinOp::Add, lhs, rhs, lhs_ty, rhs_ty)
+                    self.check_list_arithmetic_bin(HirBinOp::Add, lhs, rhs, lhs_ty, rhs_ty)
                 {
                     result
                 } else if let Some(result) =
@@ -1707,7 +1707,7 @@ impl TypeChecker<'_> {
                 {
                     result
                 } else if let Some(result) =
-                    self.check_lista_arithmetic_bin(HirBinOp::Sub, lhs, rhs, lhs_ty, rhs_ty)
+                    self.check_list_arithmetic_bin(HirBinOp::Sub, lhs, rhs, lhs_ty, rhs_ty)
                 {
                     result
                 } else if let Some(result) =
@@ -1734,7 +1734,7 @@ impl TypeChecker<'_> {
                 {
                     result
                 } else if let Some(result) =
-                    self.check_lista_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
+                    self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
                 {
                     result
                 } else if let Some(result) =
@@ -1750,7 +1750,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
-                if let Some(result) = self.check_lista_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
+                if let Some(result) = self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
                 {
                     return result;
                 }
@@ -1764,7 +1764,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
-                if let Some(result) = self.check_lista_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
+                if let Some(result) = self.check_list_arithmetic_bin(op, lhs, rhs, lhs_ty, rhs_ty)
                 {
                     return result;
                 }
@@ -1805,7 +1805,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.check_tensor_lift_logic(lhs, lhs_ty, rhs_ty) {
                     return result;
                 }
-                if let Some(result) = self.check_lista_logic(op, lhs, lhs_ty, rhs_ty) {
+                if let Some(result) = self.check_list_logic(op, lhs, lhs_ty, rhs_ty) {
                     return result;
                 }
                 self.bool_bin(lhs_ty, rhs_ty, lhs.span)
@@ -1816,7 +1816,7 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.check_tensor_lift_logic(lhs, lhs_ty, rhs_ty) {
                     return result;
                 }
-                if let Some(result) = self.check_lista_logic(op, lhs, lhs_ty, rhs_ty) {
+                if let Some(result) = self.check_list_logic(op, lhs, lhs_ty, rhs_ty) {
                     return result;
                 }
                 self.bool_bin(lhs_ty, rhs_ty, lhs.span)
@@ -1875,7 +1875,7 @@ impl TypeChecker<'_> {
         let lhs_ty = self
             .check_constant_beside_decimal(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
-        if let Some(result) = self.check_lista_compare(op, lhs_ty, rhs_ty, lhs.span) {
+        if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         if let Some(result) = self.check_tensor_lift_compare(op, lhs, rhs, lhs_ty, rhs_ty) {
@@ -1994,7 +1994,7 @@ impl TypeChecker<'_> {
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
-        if let Some(result) = self.check_lista_compare(op, lhs_ty, rhs_ty, lhs.span) {
+        if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         if let Some(result) = self.check_tensor_lift_compare(op, lhs, rhs, lhs_ty, rhs_ty) {
@@ -2011,8 +2011,8 @@ impl TypeChecker<'_> {
         }
         if self.is_instans(lhs_ty) && self.is_instans(rhs_ty) {
             self.instans_join(lhs_ty, rhs_ty, lhs.span);
-        } else if (self.is_textus(lhs_ty) || self.is_bounded_textus(lhs_ty))
-            && (self.is_textus(rhs_ty) || self.is_bounded_textus(rhs_ty))
+        } else if (self.is_text(lhs_ty) || self.is_bounded_text(lhs_ty))
+            && (self.is_text(rhs_ty) || self.is_bounded_text(rhs_ty))
             || (self.is_ascii(lhs_ty) || self.is_bounded_ascii(lhs_ty))
                 && (self.is_ascii(rhs_ty) || self.is_bounded_ascii(rhs_ty))
         {
@@ -2504,7 +2504,7 @@ impl TypeChecker<'_> {
                 Type::Array(..) | Type::BoundedArray { .. } | Type::RangedArray { .. },
                 Type::Array(..) | Type::BoundedArray { .. } | Type::RangedArray { .. },
             ) => self
-                .check_lista_hadamard(op, lhs_resolved, rhs_resolved, lhs.span)
+                .check_list_hadamard(op, lhs_resolved, rhs_resolved, lhs.span)
                 .unwrap_or(self.error_type),
             _ => self.check_glyph_hadamard_fallback(op, lhs_resolved, rhs_resolved, lhs.span),
         }
@@ -3189,12 +3189,12 @@ const ISSUE_COALESCE_ON_FAILABLE_CALL: &str = "coalesce_on_failable_call";
 const BOOLEAN_OPERANDS_REQUIRED: &str = "boolean_operands_required";
 const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
 const SAME_WIDTH_INTEGER_OPERANDS_REQUIRED: &str = "same_width_integer_operands_required";
-const POSTFIX_INC_DEC_NUMERUS_OPERAND: &str = "postfix_inc_dec_numerus_operand";
+const POSTFIX_INC_DEC_NUMBER_OPERAND: &str = "postfix_inc_dec_numerus_operand";
 const NUMERIC_OPERAND_REQUIRED: &str = "numeric_operand_required";
 const BOOLEAN_OPERAND_REQUIRED: &str = "boolean_operand_required";
 const INTEGER_OPERAND_REQUIRED: &str = "integer_operand_required";
 const STRING_OPERANDS_REQUIRED: &str = "string_operands_required";
-const NUMERIC_LISTA_OPERATOR_LAW: &str = "numeric_lista_operator_law";
+const NUMERIC_LIST_OPERATOR_LAW: &str = "numeric_lista_operator_law";
 const NUMERIC_QUEUE_STACK_OPERATOR_LAW: &str = "numeric_queue_stack_operator_law";
 const TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
     "tensor_arithmetic_numeric_element_required";
@@ -3271,7 +3271,7 @@ struct QueueStackArithmeticShape {
 /// Panics unless `op` is collection arithmetic (`+ - * / % ÷ ⊙ ⊘`), ordering,
 /// promoted-exact equality (`≅`/`≇`), or binary boolean logic. Callers must select
 /// this helper only for those dispatch paths; fuzzy and exact equality are absent.
-fn lista_operator_spelling(op: HirBinOp) -> &'static str {
+fn list_operator_spelling(op: HirBinOp) -> &'static str {
     match op {
         HirBinOp::Add => "+",
         HirBinOp::Sub => "-",

@@ -38,11 +38,11 @@ const ISSUE_ASCII_LITERAL_INVALID_ESCAPE: &str = "ascii_literal_invalid_escape";
 const ISSUE_ASCII_LITERAL_NON_ASCII_SCALAR: &str = "ascii_literal_non_ascii_scalar";
 const ISSUE_ASCII_LITERAL_UNESCAPED_CONTROL: &str = "ascii_literal_unescaped_control";
 const ISSUE_JSON_DUPLICATE_KEY: &str = "json_duplicate_key";
-const ISSUE_JSON_MAP_KEY_MUST_BE_TEXTUS: &str = "json_map_key_must_be_textus";
-const ISSUE_JSON_NESTED_VALUE_REQUIRES_VALOR: &str = "json_nested_value_requires_valor";
+const ISSUE_JSON_MAP_KEY_MUST_BE_TEXT: &str = "json_map_key_must_be_textus";
+const ISSUE_JSON_NESTED_VALUE_REQUIRES_VALUE: &str = "json_nested_value_requires_valor";
 const ISSUE_JSON_VALUE_TYPE_MISMATCH: &str = "json_value_type_mismatch";
-const ISSUE_OCTETI_LITERAL_INVALID_CHARACTER: &str = "octeti_literal_invalid_character";
-const ISSUE_OCTETI_LITERAL_ODD_DIGIT_COUNT: &str = "octeti_literal_odd_digit_count";
+const ISSUE_BYTES_LITERAL_INVALID_CHARACTER: &str = "octeti_literal_invalid_character";
+const ISSUE_BYTES_LITERAL_ODD_DIGIT_COUNT: &str = "octeti_literal_odd_digit_count";
 
 impl TypeChecker<'_> {
     /// Append a structured error with an issue slug and primary source span.
@@ -338,7 +338,7 @@ impl TypeChecker<'_> {
     /// Uses the predicates below, including their alias/inference resolution and
     /// access-marker peeling. This is a category test, not operator-specific admission.
     pub fn is_numeric(&self, ty: TypeId) -> bool {
-        self.is_integer(ty) || self.is_fractus(ty)
+        self.is_integer(ty) || self.is_float(ty)
     }
 
     /// Recognize integer carriers after resolving aliases/inference and peeling access markers.
@@ -362,7 +362,7 @@ impl TypeChecker<'_> {
     /// Recognize bare/sized `fractus` and policy floats through aliases and access markers.
     ///
     /// Optional wrappers are not peeled; this does not assert a finite runtime value.
-    pub fn is_fractus(&self, ty: TypeId) -> bool {
+    pub fn is_float(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(ty));
@@ -377,7 +377,7 @@ impl TypeChecker<'_> {
     /// Recognize unbounded `textus` through aliases, inference, and access markers.
     ///
     /// Bounded text, ASCII, and optional text return false.
-    pub fn is_textus(&self, ty: TypeId) -> bool {
+    pub fn is_text(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(ty));
@@ -414,7 +414,7 @@ impl TypeChecker<'_> {
     }
 
     /// Recognize bounded Unicode text through aliases, inference, and access markers.
-    pub fn is_bounded_textus(&self, ty: TypeId) -> bool {
+    pub fn is_bounded_text(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(ty));
@@ -451,17 +451,17 @@ impl TypeChecker<'_> {
     }
 
     /// Return this arena's existing `numerus` identity for the default integer family.
-    pub fn numerus_type(&mut self) -> TypeId {
+    pub fn number_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Numerus)
     }
 
     /// Return this arena's existing `fractus` identity for the default floating family.
-    pub fn fractus_type(&mut self) -> TypeId {
+    pub fn float_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Fractus)
     }
 
     /// Return this arena's existing `textus` identity for unbounded Unicode text.
-    pub fn textus_type(&mut self) -> TypeId {
+    pub fn text_type(&mut self) -> TypeId {
         self.types.primitive(Primitive::Textus)
     }
 
@@ -483,7 +483,7 @@ impl TypeChecker<'_> {
     ///
     /// Uses the type table's unmarked byte width rather than recording an authored
     /// raw-bits type use. The returned ID is not a separate octet primitive.
-    pub fn octeti_type(&mut self) -> TypeId {
+    pub fn bytes_type(&mut self) -> TypeId {
         self.types.octeti_list()
     }
 
@@ -755,8 +755,8 @@ impl TypeChecker<'_> {
                     return self.integer_constant_in_decimal_slot(*value, decimal_ty, span);
                 }
                 let literal_ty = self
-                    .expected_numerus_literal_type(expected)
-                    .unwrap_or_else(|| self.numerus_type());
+                    .expected_number_literal_type(expected)
+                    .unwrap_or_else(|| self.number_type());
                 // A literal takes a ranged cell's type only when it lies in the
                 // range; otherwise it is the cell's width, and the receiving
                 // store applies its own range enforcement.
@@ -783,13 +783,13 @@ impl TypeChecker<'_> {
                         return self.error_type;
                     }
                     literal_ty
-                } else if self.literal_exceeds_signed_numerus_domain(literal_ty, *value) {
+                } else if self.literal_exceeds_signed_number_domain(literal_ty, *value) {
                     // The lexer now carries a u64 magnitude, so the signed
                     // number cap that used to be lexical lives here: magnitudes
                     // above i64::MAX need a `u64` or unbounded `inf` target.
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
-                        NUMERUS_LITERAL_OUT_OF_RANGE,
+                        NUMBER_LITERAL_OUT_OF_RANGE,
                         span,
                     );
                     self.error_type
@@ -808,7 +808,7 @@ impl TypeChecker<'_> {
             }
             HirLiteral::Float(_) => self
                 .expected_float_slot_type(expected)
-                .unwrap_or_else(|| self.fractus_type()),
+                .unwrap_or_else(|| self.float_type()),
             // Exact digit text, rather than the rounded floating payload,
             // determines whether a decimal-width literal fits its scaled carrier.
             HirLiteral::FloatText { text, value } => {
@@ -823,13 +823,13 @@ impl TypeChecker<'_> {
                         self.error_type
                     }
                 } else {
-                    self.fractus_type()
+                    self.float_type()
                 }
             }
-            HirLiteral::String(_) => self.textus_type(),
+            HirLiteral::String(_) => self.text_type(),
             HirLiteral::Ascii(sym) => self.check_ascii_literal(*sym, span, expected),
-            HirLiteral::Octeti(sym) => self.check_octeti_literal(*sym, span),
-            HirLiteral::JsonValor(value) => self.check_json_valor_literal(value, span, expected),
+            HirLiteral::Octeti(sym) => self.check_bytes_literal(*sym, span),
+            HirLiteral::JsonValor(value) => self.check_json_value_literal(value, span, expected),
             // Regex engine syntax is target-specific: this phase checks no
             // pattern contents. Dynamic text conversion has its own failable
             // path in `convert.rs`; do not apply that path to literal typing.
@@ -851,7 +851,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         expected: Option<TypeId>,
     ) -> TypeId {
-        if let Some(slot) = self.expected_numerus_literal_type(expected)
+        if let Some(slot) = self.expected_number_literal_type(expected)
             && self.is_inf_type(slot)
         {
             return slot;
@@ -868,7 +868,7 @@ impl TypeChecker<'_> {
         if self.expected_decimal_slot_type(expected).is_some() {
             return self.decimal_literal_out_of_range(span);
         }
-        self.numerus_literal_out_of_range(span);
+        self.number_literal_out_of_range(span);
         self.error_type
     }
 
@@ -948,7 +948,7 @@ impl TypeChecker<'_> {
     ///
     /// Decimal widths are excluded because their scaled carrier requires its
     /// own admission path. `None` permits the caller's default integer type.
-    fn expected_numerus_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
+    fn expected_number_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
             Type::Primitive(Primitive::Numerus)
@@ -1031,7 +1031,7 @@ impl TypeChecker<'_> {
     /// above `i64::MAX`. This is not a complete width-specific range check:
     /// smaller signed/unsigned widths share that cap, and nonnumeric carriers
     /// return false. Other literal/store checks own their additional constraints.
-    fn literal_exceeds_signed_numerus_domain(&self, literal_ty: TypeId, value: u64) -> bool {
+    fn literal_exceeds_signed_number_domain(&self, literal_ty: TypeId, value: u64) -> bool {
         let resolved = self.resolve_inferred_type(literal_ty);
         match self.types.get(resolved) {
             Type::Primitive(Primitive::Numerus) => value > i64::MAX as u64,
@@ -1139,22 +1139,22 @@ impl TypeChecker<'_> {
     /// Odd digit counts and invalid characters emit operand diagnostics and
     /// return the error type. Without an interner, validation is skipped. This
     /// checks payload syntax only, not a destination capacity or byte encoding.
-    fn check_octeti_literal(&mut self, sym: Symbol, span: radix_lexer::Span) -> TypeId {
+    fn check_bytes_literal(&mut self, sym: Symbol, span: radix_lexer::Span) -> TypeId {
         let Some(raw) = self.interned_literal_payload(sym) else {
-            return self.octeti_type();
+            return self.bytes_type();
         };
         match radix_lexer::octeti_literal::decode_octeti_hex(raw) {
-            Ok(_) => self.octeti_type(),
+            Ok(_) => self.bytes_type(),
             Err(radix_lexer::octeti_literal::OctetiLiteralError::InvalidCharacter(ch)) => {
                 self.invalid_operand_types_with_args(
-                    ISSUE_OCTETI_LITERAL_INVALID_CHARACTER,
+                    ISSUE_BYTES_LITERAL_INVALID_CHARACTER,
                     span,
                     &[("character", ch.to_string())],
                 );
                 self.error_type
             }
             Err(radix_lexer::octeti_literal::OctetiLiteralError::OddDigitCount) => {
-                self.invalid_operand_types(ISSUE_OCTETI_LITERAL_ODD_DIGIT_COUNT, span);
+                self.invalid_operand_types(ISSUE_BYTES_LITERAL_ODD_DIGIT_COUNT, span);
                 self.error_type
             }
         }
@@ -1172,7 +1172,7 @@ impl TypeChecker<'_> {
     /// fall back silently to `json`; incompatible entries emit diagnostics and
     /// also fall back to `json`, leaving assignment compatibility to the caller.
     /// Duplicate-key errors alone do not prevent returning the expected type.
-    fn check_json_valor_literal(
+    fn check_json_value_literal(
         &mut self,
         value: &radix_syntax::JsonValue,
         span: radix_lexer::Span,
@@ -1198,12 +1198,12 @@ impl TypeChecker<'_> {
             return self.json_type();
         };
 
-        let textus = self.textus_type();
-        if !self.types.is_assignable(textus, key_ty) {
+        let text = self.text_type();
+        if !self.types.is_assignable(text, key_ty) {
             let key_span = members.first().map_or(span, |member| member.key_span);
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_JSON_MAP_KEY_MUST_BE_TEXTUS,
+                ISSUE_JSON_MAP_KEY_MUST_BE_TEXT,
                 key_span,
             );
             return self.json_type();
@@ -1221,7 +1221,7 @@ impl TypeChecker<'_> {
             if nested && !accepts_nested {
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_JSON_NESTED_VALUE_REQUIRES_VALOR,
+                    ISSUE_JSON_NESTED_VALUE_REQUIRES_VALUE,
                     member.key_span,
                 );
                 ok = false;
@@ -1302,6 +1302,6 @@ impl TypeChecker<'_> {
 
 // Numeric literal refusals remain distinct so presentation can explain the carrier limit.
 const MODULAR_WORD_LITERAL_OUT_OF_RANGE: &str = "modular_word_literal_out_of_range";
-const NUMERUS_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
+const NUMBER_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
 const DECIMAL_LITERAL_UNPARSEABLE: &str = "decimal_literal_unparseable";
 const DECIMAL_LITERAL_OUT_OF_RANGE: &str = "decimal_literal_out_of_range";

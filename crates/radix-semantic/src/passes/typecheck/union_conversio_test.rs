@@ -224,9 +224,9 @@ fn orphan_ownership_rejects_both_ends_foreign() {
     let orphan = crate::lower::decl::conversion_pair_is_orphan;
     assert!(orphan(&resolver, &types, a, b), "both ends foreign");
     assert!(!orphan(&resolver, &types, a, c), "one end owned");
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     assert!(
-        !orphan(&resolver, &types, a, textus),
+        !orphan(&resolver, &types, a, text),
         "compiler-shipped carrier is not foreign"
     );
 }
@@ -235,9 +235,9 @@ fn orphan_ownership_rejects_both_ends_foreign() {
 fn builtin_rows_are_seeded_at_analysis_setup() {
     let mut fixture = test_support::analyze_source_la("incipit { }");
     assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
-    let textus = fixture.types.primitive(Primitive::Textus);
-    let octeti = fixture.types.octeti_list();
-    for (source, destination) in [(textus, octeti), (octeti, textus)] {
+    let text = fixture.types.primitive(Primitive::Textus);
+    let bytes = fixture.types.octeti_list();
+    for (source, destination) in [(text, bytes), (bytes, text)] {
         let row = fixture
             .resolver
             .conversion_row_for(source, destination)

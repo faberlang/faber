@@ -126,8 +126,8 @@ impl TypeChecker<'_> {
     /// A `lista<T>` / `lista<T, magnitudo N>` operand: its element and capacity (an
     /// unbounded list has the unspecified shape).
     fn list_operand(&mut self, ty: TypeId) -> Option<AggregateOperand> {
-        let elem = self.lista_element_type(ty)?;
-        let extent = self.lista_capacity(ty);
+        let elem = self.list_element_type(ty)?;
+        let extent = self.list_capacity(ty);
         let extent = match extent {
             Some(capacity) => capacity,
             None => self.types.unspecified_shape(),
