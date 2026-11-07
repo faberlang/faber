@@ -227,16 +227,17 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
             continue;
         }
         let target = variant.to_radix();
+        let feature = faber_row_feature(target)?;
         rows.push(FaberTargetRowSpec {
             target,
             name: target.to_string(),
-            feature: faber_row_feature(target)?,
+            feature,
         });
         if matches!(variant, FaberCliTarget::MirWasm) {
             rows.push(FaberTargetRowSpec {
                 target,
                 name: "wasm".to_string(),
-                feature: faber_row_feature(target)?,
+                feature,
             });
         }
     }
