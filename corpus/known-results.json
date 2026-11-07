@@ -2415,6 +2415,25 @@
       }
     }
   },
+  "reference/reject/itera-filum-print-reject/filum-print-reject.fab": {
+    "targets": {
+      "mir": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "filum_independence_unproven"
+      },
+      "roundtrip": {
+        "outcome": "rejects",
+        "phase": "emit",
+        "diagnostic_contains": "filum_independence_unproven"
+      },
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "filum_independence_unproven"
+      }
+    }
+  },
   "reference/reject/itera-filum-return-reject/filum-return-reject.fab": {
     "targets": {
       "mir": {
