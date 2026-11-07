@@ -668,43 +668,155 @@ fn conversion_registry_rejects_duplicate_builtin_pair() {
 #[cfg(feature = "hir-fhir")]
 #[test]
 fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
-    use radix_hir_fhir::artifact::{FileInterfaceSnapshot, NominalKind};
-    use radix_types::TypeId;
+    use radix_hir_fhir::artifact::{
+        ConstValueWire, ConversionRowSnapshot, DeviceBodyChannelWire, DeviceContractWire,
+        DeviceRoleWire, DeviceVisibilityWire, EligibilityContractWire, EligibilityProofWire,
+        EnumVariantSnapshot, FileExportSnapshot, FileInterfaceSnapshot,
+        InterfaceLibraryIdentityWire, NominalKind, StructFieldSnapshot, StructMethodSnapshot,
+        UnavailableWire,
+    };
+    use radix_types::{FuncSig, TypeId};
 
     fn resolver_with_order(reversed: bool) -> Resolver {
+        let sig = |ret| FuncSig {
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret: TypeId(ret),
+            err: None,
+            is_async: false,
+            is_generator: false,
+        };
+        let field = |name, ty| StructFieldSnapshot {
+            name: LexSymbol(name),
+            ty: TypeId(ty),
+            optional: false,
+            required: true,
+            modifier: None,
+            visibility: radix_syntax::MemberVisibility::Publica,
+            init: None,
+        };
+        let unavailable = |reason: &str| {
+            vec![UnavailableWire {
+                target: None,
+                reason: Some(reason.to_owned()),
+            }]
+        };
         let mut snapshot = Resolver::new().to_snapshot();
         snapshot.namespace_exports = vec![
             (LexSymbol(8), vec![LexSymbol(4), LexSymbol(2)]),
             (LexSymbol(3), vec![LexSymbol(9), LexSymbol(1)]),
         ];
-        snapshot.file_interfaces = vec![
-            (
-                LexSymbol(8),
-                FileInterfaceSnapshot {
-                    eligibility_contracts: Vec::new(),
-                    device_contracts: Vec::new(),
-                    exports: Vec::new(),
-                    unavailable: Vec::new(),
-                    const_values: Vec::new(),
-                    const_members: Vec::new(),
-                    canonical_exports: Vec::new(),
-                    identity: None,
-                },
-            ),
-            (
-                LexSymbol(3),
-                FileInterfaceSnapshot {
-                    eligibility_contracts: Vec::new(),
-                    device_contracts: Vec::new(),
-                    exports: Vec::new(),
-                    unavailable: Vec::new(),
-                    const_values: Vec::new(),
-                    const_members: Vec::new(),
-                    canonical_exports: Vec::new(),
-                    identity: None,
-                },
-            ),
-        ];
+        let interface = FileInterfaceSnapshot {
+            eligibility_contracts: vec![
+                (
+                    LexSymbol(20),
+                    EligibilityContractWire {
+                        proof: EligibilityProofWire::ScalarF32V1,
+                        body: DeviceBodyChannelWire::Source,
+                    },
+                ),
+                (
+                    LexSymbol(21),
+                    EligibilityContractWire {
+                        proof: EligibilityProofWire::ScalarF32V1,
+                        body: DeviceBodyChannelWire::Source,
+                    },
+                ),
+            ],
+            device_contracts: vec![
+                (
+                    LexSymbol(20),
+                    DeviceContractWire {
+                        role: DeviceRoleWire::Kernel,
+                        visibility: DeviceVisibilityWire::Public,
+                        body: DeviceBodyChannelWire::Source,
+                    },
+                ),
+                (
+                    LexSymbol(21),
+                    DeviceContractWire {
+                        role: DeviceRoleWire::Fragment,
+                        visibility: DeviceVisibilityWire::Private,
+                        body: DeviceBodyChannelWire::Missing,
+                    },
+                ),
+            ],
+            exports: vec![
+                (LexSymbol(20), FileExportSnapshot::Function(sig(1))),
+                (LexSymbol(21), FileExportSnapshot::Function(sig(2))),
+                (
+                    LexSymbol(22),
+                    FileExportSnapshot::Struct {
+                        def_id: DefId(22),
+                        ty: TypeId(22),
+                        type_params: vec![LexSymbol(30), LexSymbol(31)],
+                        fields: vec![field(32, 3), field(33, 4)],
+                        methods: vec![
+                            StructMethodSnapshot {
+                                def_id: DefId(34),
+                                name: LexSymbol(35),
+                                surface_name: LexSymbol(36),
+                                sig: sig(5),
+                                visibility: radix_syntax::MemberVisibility::Publica,
+                                unavailable: unavailable("first method"),
+                            },
+                            StructMethodSnapshot {
+                                def_id: DefId(37),
+                                name: LexSymbol(38),
+                                surface_name: LexSymbol(39),
+                                sig: sig(6),
+                                visibility: radix_syntax::MemberVisibility::Publica,
+                                unavailable: Vec::new(),
+                            },
+                        ],
+                        is_json: true,
+                        implements: Vec::new(),
+                    },
+                ),
+                (
+                    LexSymbol(23),
+                    FileExportSnapshot::Enum {
+                        def_id: DefId(23),
+                        ty: TypeId(23),
+                        variants: vec![
+                            EnumVariantSnapshot {
+                                def_id: DefId(40),
+                                name: LexSymbol(41),
+                                fields: vec![field(42, 7), field(43, 8)],
+                                payload_unresolved: false,
+                            },
+                            EnumVariantSnapshot {
+                                def_id: DefId(44),
+                                name: LexSymbol(45),
+                                fields: vec![field(46, 9)],
+                                payload_unresolved: true,
+                            },
+                        ],
+                        shared_fields: vec![field(47, 10), field(48, 11)],
+                    },
+                ),
+            ],
+            unavailable: vec![
+                (LexSymbol(20), unavailable("first gate")),
+                (LexSymbol(21), unavailable("second gate")),
+            ],
+            const_values: vec![
+                (LexSymbol(50), ConstValueWire::Int { high: 0, low: 17 }),
+                (LexSymbol(51), ConstValueWire::Text("value".to_owned())),
+            ],
+            const_members: vec![LexSymbol(50), LexSymbol(51)],
+            canonical_exports: vec![
+                (LexSymbol(60), LexSymbol(20)),
+                (LexSymbol(61), LexSymbol(21)),
+            ],
+            identity: Some(InterfaceLibraryIdentityWire {
+                provider: "provider".to_owned(),
+                package: Some("package".to_owned()),
+                module_path: vec!["module".to_owned()],
+            }),
+        };
+        snapshot.file_interfaces =
+            vec![(LexSymbol(8), interface.clone()), (LexSymbol(3), interface)];
         snapshot.used_namespaces = vec![LexSymbol(8), LexSymbol(3), LexSymbol(5)];
         snapshot.imported_nominal_types = vec![
             ((NominalKind::Interface, LexSymbol(7)), TypeId(17)),
@@ -716,6 +828,30 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             (NominalKind::Struct, LexSymbol(9)),
             (NominalKind::Enum, LexSymbol(2)),
         ];
+        snapshot.conversion_rows = vec![
+            ConversionRowSnapshot {
+                source: TypeId(5),
+                destination: TypeId(8),
+                fn_def_id: Some(DefId(70)),
+                span: Span::new(20, 24),
+                builtin: false,
+            },
+            ConversionRowSnapshot {
+                source: TypeId(5),
+                destination: TypeId(8),
+                fn_def_id: Some(DefId(70)),
+                span: Span::new(2, 6),
+                builtin: false,
+            },
+            ConversionRowSnapshot {
+                source: TypeId(4),
+                destination: TypeId(9),
+                fn_def_id: None,
+                span: Span::new(10, 14),
+                builtin: true,
+            },
+        ];
+        snapshot.module_bindings = vec![(DefId(80), LexSymbol(2)), (DefId(12), LexSymbol(7))];
 
         if reversed {
             snapshot.namespace_exports.reverse();
@@ -723,16 +859,77 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                 members.reverse();
             }
             snapshot.file_interfaces.reverse();
+            for (_, interface) in &mut snapshot.file_interfaces {
+                interface.eligibility_contracts.reverse();
+                interface.device_contracts.reverse();
+                interface.exports.reverse();
+                interface.unavailable.reverse();
+                interface.const_values.reverse();
+                interface.const_members.reverse();
+                interface.canonical_exports.reverse();
+            }
             snapshot.used_namespaces.reverse();
             snapshot.imported_nominal_types.reverse();
             snapshot.ambiguous_imported_nominal_types.reverse();
+            snapshot.conversion_rows.reverse();
+            snapshot.module_bindings.reverse();
         }
         Resolver::from_snapshot(snapshot)
     }
 
+    let forward = resolver_with_order(false).to_snapshot();
+    let reversed = resolver_with_order(true).to_snapshot();
+    assert_eq!(forward, reversed);
+
+    let interface = &forward.file_interfaces[0].1;
+    let FileExportSnapshot::Struct {
+        type_params,
+        fields,
+        methods,
+        ..
+    } = &interface.exports[2].1
+    else {
+        panic!("expected struct fixture");
+    };
+    assert_eq!(type_params, &[LexSymbol(30), LexSymbol(31)]);
     assert_eq!(
-        resolver_with_order(false).to_snapshot(),
-        resolver_with_order(true).to_snapshot()
+        fields.iter().map(|field| field.name).collect::<Vec<_>>(),
+        [LexSymbol(32), LexSymbol(33)]
+    );
+    assert_eq!(
+        methods.iter().map(|method| method.name).collect::<Vec<_>>(),
+        [LexSymbol(35), LexSymbol(38)]
+    );
+
+    let FileExportSnapshot::Enum {
+        variants,
+        shared_fields,
+        ..
+    } = &interface.exports[3].1
+    else {
+        panic!("expected enum fixture");
+    };
+    assert_eq!(
+        variants
+            .iter()
+            .map(|variant| variant.name)
+            .collect::<Vec<_>>(),
+        [LexSymbol(41), LexSymbol(45)]
+    );
+    assert_eq!(
+        variants[0]
+            .fields
+            .iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>(),
+        [LexSymbol(42), LexSymbol(43)]
+    );
+    assert_eq!(
+        shared_fields
+            .iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>(),
+        [LexSymbol(47), LexSymbol(48)]
     );
 }
 
