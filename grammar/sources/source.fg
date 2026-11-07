@@ -713,6 +713,8 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Control | `ergo` | compact statement-body joint |
 # | Control | `fac` | do block / post-test loop |
 # | Control | `itera` | for |
+# | Control | `omnia` | legacy `fac` deferred-fault modifier (en `all`); contextual |
+# | Control | `gregatim` | `fac` deferred-fault modifier (en `batch`); contextual |
 # | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
 # | Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
 # | Control | `perge` | continue |
@@ -1786,4 +1788,4 @@ proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'ta
 praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
 
 fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-fac_modifier := 'omnia' | 'machina' | 'idonea'
+fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea'

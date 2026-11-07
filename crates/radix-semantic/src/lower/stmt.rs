@@ -2098,7 +2098,7 @@ impl Lowerer<'_> {
     ///
     /// Shared by statement lowering and `ClausuraBody::Fac` in expression lowering.
     /// The authored body lowers in its own lexical scope. Without `while_`, it
-    /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacMachina`, or
+    /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacBatch`, `FacMachina`, or
     /// `FacIdonea` according to the modifier. With `while_`, its statements become
     /// a `Loop` body followed by `si non cond { rumpe }`; testing at the bottom
     /// retains the post-test shape. The condition lowers after the body scope has
@@ -2118,6 +2118,7 @@ impl Lowerer<'_> {
         let mut block = self.lower_block(&stmt.body);
         block.breakable = Some(match stmt.modifier {
             radix_syntax::FacModifier::Omnia => radix_hir::HirBreakableKind::FacOmnia,
+            radix_syntax::FacModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
             radix_syntax::FacModifier::Machina => radix_hir::HirBreakableKind::FacMachina,
             radix_syntax::FacModifier::Idonea => radix_hir::HirBreakableKind::FacIdonea,
             radix_syntax::FacModifier::None => radix_hir::HirBreakableKind::Fac,
@@ -2171,6 +2172,9 @@ impl Lowerer<'_> {
             match stmt.modifier {
                 radix_syntax::FacModifier::Omnia => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacOmniaLoop);
+                }
+                radix_syntax::FacModifier::Batch => {
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacBatchLoop);
                 }
                 radix_syntax::FacModifier::Machina => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacMachinaLoop);

@@ -80,16 +80,31 @@ fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> 
 pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] =
     &[("en", "conversion"), ("la", "conversion"), ("la", "nihil")];
 
-pub(super) fn is_sealed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
+/// Locale rows intentionally deferred to the six-locale follow-up. This unit
+/// installs the new fac modifier spelling only in the English and Latin packs.
+const PENDING_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
+    ("ar", "gregatim"),
+    ("hi", "gregatim"),
+    ("th-TH", "gregatim"),
+    ("vi", "gregatim"),
+    ("zh-Hans", "gregatim"),
+    ("zh-Hant", "gregatim"),
+];
+
+pub(super) fn is_allowed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
     section == "keyword"
         && SEALED_KEYWORD_ROW_OMISSIONS
             .iter()
-            .any(|&(sealed_locale, omitted_key)| sealed_locale == pack_id && omitted_key == key)
+            .chain(PENDING_KEYWORD_ROW_OMISSIONS)
+            .any(|&(omitted_locale, omitted_key)| omitted_locale == pack_id && omitted_key == key)
 }
 
 fn assert_pack_keys_match(pack_id: &str, section: &str, mut expected: BTreeSet<String>, actual: BTreeSet<String>) {
-    for &(_, omitted_key) in SEALED_KEYWORD_ROW_OMISSIONS {
-        if is_sealed_keyword_row_omission(pack_id, section, omitted_key) {
+    for &(_, omitted_key) in SEALED_KEYWORD_ROW_OMISSIONS
+        .iter()
+        .chain(PENDING_KEYWORD_ROW_OMISSIONS)
+    {
+        if is_allowed_keyword_row_omission(pack_id, section, omitted_key) {
             expected.remove(omitted_key);
         }
     }

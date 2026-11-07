@@ -392,6 +392,8 @@ pub enum TokenKind {
     Lineam,
     /// Keyword identity `omnia` in declaration-marker or reduction-operator slots.
     Omnia,
+    /// Keyword identity `gregatim` for the `fac` modifier (en `batch`).
+    Gregatim,
     /// Keyword identity `machina` for the device-region modifier after `fac`.
     Machina,
     /// `idonea` (en `eligible`): active execution permits proved device variants.

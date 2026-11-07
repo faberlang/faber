@@ -45,6 +45,7 @@ et = "且"
 ex = "取自"
 exitus = "出口"
 fac = "執行"
+gregatim = "gregatim" # Canonical interim rendering; this locale has no pack row yet.
 factum = "求積"
 false = "false"
 falsum = "假"

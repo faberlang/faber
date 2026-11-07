@@ -127,6 +127,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
     for (kind, marker) in [
         (HirBreakableKind::Fac, "∴ fac {"),
         (HirBreakableKind::FacOmnia, "∴ fac omnia {"),
+        (HirBreakableKind::FacBatch, "∴ fac gregatim {"),
         (HirBreakableKind::FacMachina, "∴ fac machina {"),
         (HirBreakableKind::FacIdonea, "∴ fac idonea {"),
     ] {
@@ -137,6 +138,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
         };
         let expected = match kind {
             HirBreakableKind::FacOmnia => radix_syntax::FacModifier::Omnia,
+            HirBreakableKind::FacBatch => radix_syntax::FacModifier::Batch,
             HirBreakableKind::FacMachina => radix_syntax::FacModifier::Machina,
             HirBreakableKind::FacIdonea => radix_syntax::FacModifier::Idonea,
             _ => radix_syntax::FacModifier::None,

@@ -45,6 +45,7 @@ et = "और"
 ex = "सेवन"
 exitus = "निर्गम"
 fac = "करो"
+gregatim = "gregatim" # Canonical interim rendering; this locale has no pack row yet.
 factum = "गुणनफल"
 false = "false"
 falsum = "असत्य"
