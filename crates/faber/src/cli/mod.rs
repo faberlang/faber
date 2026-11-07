@@ -1330,6 +1330,12 @@ pub struct TestArgs {
     #[arg(long = "only-in", value_name = "NAME")]
     pub only_in: Option<String>,
 
+    /// Reject every `only` (`solum`) test instead of letting it focus the run,
+    /// so a focused test can never hide the others; the rest still run.
+    /// `faber corpus` passes it for committed cases.
+    #[arg(long = "forbid-only")]
+    pub forbid_only: bool,
+
     /// Promote all warning diagnostics to errors
     #[arg(long)]
     pub deny_warnings: bool,
