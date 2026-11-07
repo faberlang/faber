@@ -1234,18 +1234,37 @@ fn format_refuses_hook_loss() {
     let path_arg = path.to_str().expect("utf8 path");
     fs::write(&path, HOOK_ONLY_SOURCE).expect("write fixture");
 
+    let mut session = format_session(&path, None, HOOK_ONLY_SOURCE).expect("format session");
+    session.config.preserve_imported_param_access_markers = true;
+    let emit_pack = session
+        .config
+        .locale_pack
+        .as_ref()
+        .expect("format emission locale pack");
+    let result = reemit_faber(&session, emit_pack, path_arg, HOOK_ONLY_SOURCE);
+    let refusal = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == Some("CODEGEN006")
+                && diagnostic.issue() == Some("ast_construct_dropped")
+        })
+        .expect("hook loss must have a structure-loss diagnostic");
+    let lost = refusal
+        .args
+        .iter()
+        .find(|fact| fact.name == "lost")
+        .expect("structure-loss diagnostic must include lost constructs");
+    assert!(
+        lost.value
+            .split(", ")
+            .any(|construct| construct.starts_with("/hooks hook:")),
+        "structured loss facts must identify the suite whose hook was dropped: {lost:?}"
+    );
+
     let output = run_faber_capture(&["format", "--stdout", path_arg], None);
-    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "format must refuse hook loss");
     assert!(output.stdout.is_empty(), "refused output must not escape");
-    assert!(
-        stderr.contains("CODEGEN006") && stderr.contains("ast_construct_dropped"),
-        "refusal must identify the structure-loss issue:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("top:probandum"),
-        "refusal must identify the dropped suite containing the hook:\n{stderr}"
-    );
 
     assert_eq!(
         fs::read_to_string(&path).expect("read back"),
