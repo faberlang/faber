@@ -87,8 +87,11 @@ fn embed_llvm_runtime_archive(repo_root: &Path, out_dir: &Path) {
     let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
         panic!("repository root {}: {err}", repo_root.display());
     });
+    let llvm_root = repo_root.join("runtime/llvm");
+    println!("cargo:rerun-if-changed={}", llvm_root.display());
+    let manifest = llvm_root.join("Cargo.toml");
+    println!("cargo:rerun-if-changed={}", manifest.display());
     let target = env::var("TARGET").expect("TARGET");
-    let manifest = repo_root.join("runtime/llvm/Cargo.toml");
     let target_dir = out_dir.join("llvm-runtime-target");
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = std::process::Command::new(cargo)
