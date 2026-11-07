@@ -162,7 +162,7 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Constant(MirConstant::Octeti(Vec::new())));
         };
         let raw = interner.resolve(sym);
-        let Ok(bytes) = radix_lexer::octeti_literal::decode_octeti_hex(raw) else {
+        let Ok(bytes) = radix_lexer::octeti_literal::decode_hex_bytes(raw) else {
             self.errors.push(MirError::unsupported(
                 span,
                 "list<b8> literal failed decode before MIR lowering",

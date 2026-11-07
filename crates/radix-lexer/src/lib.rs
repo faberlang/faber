@@ -47,7 +47,7 @@ mod ascii_literal_tests;
 
 #[cfg(test)]
 #[path = "byte_literal_test.rs"]
-mod octeti_literal_tests;
+mod bytes_literal_tests;
 
 #[cfg(test)]
 #[path = "regex_literal_census_test.rs"]
