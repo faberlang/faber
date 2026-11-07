@@ -46,8 +46,12 @@ locale = "en"
 #   plain loop's output.
 
 main {
-    let list<f32> xs ← [1.0, 2.0, 3.0]
+    let tensor<f32, [3]> xs ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    mut tensor<f32, [3]> output ← tensor<f32, [3]> {}
     for from xs at [i] thread f let v {
+        output[i] ← v
+    }
+    for from output at [i] let v {
         print i, v
     }
 }

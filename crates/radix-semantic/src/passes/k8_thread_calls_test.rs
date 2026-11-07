@@ -370,7 +370,7 @@ functio affine(f32 x) → f32 { redde leaf(x) + 0.1 }
 }
 
 #[test]
-fn ordinary_helper_that_prints_is_declined() {
+fn ordinary_helper_that_prints_in_filum_is_declined() {
     let helper = r"
 functio host_effect(f32 x) → f32 {
     nota x

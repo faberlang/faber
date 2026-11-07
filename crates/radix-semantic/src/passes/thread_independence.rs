@@ -1718,7 +1718,7 @@ impl HirVisitor for BodyProof<'_> {
                 }
             }
             HirExpressionKind::Call(callee, _, args, _) => self.call(expr, callee, args),
-            HirExpressionKind::Scribe(..) if !self.frames.is_empty() => {
+            HirExpressionKind::Scribe(..) if !self.stack.is_empty() => {
                 self.decline(expr.span, "unproved_call_effect");
                 walk_expr(self, expr);
             }
