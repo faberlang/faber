@@ -1481,6 +1481,37 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    fn a_jit_compile_decline_is_refused_unless_reference_is_explicit() {
+        let (_dir, path) = plain_file(
+            "jit-decline-refusal",
+            "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
+        );
+        let refused = run_faber_binary(&path, &[]);
+        assert_eq!(refused.status.code(), Some(69), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "the program never ran");
+
+        let reason = HostFallback::JitDeclined("test decline detail".to_owned());
+        let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason, false);
+        assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
+        assert_eq!(diagnostic.issue(), Some("refused"));
+        assert!(diagnostic.args.contains(&DiagnosticArg::new(
+            "detail",
+            "clif-jit declined: test decline detail"
+        )));
+        assert!(diagnostic.args.contains(&DiagnosticArg::new(
+            "guidance",
+            "; use `--device reference` to run on the interpreter"
+        )));
+
+        let reference = run_faber_binary(&path, &["--device", "reference"]);
+        assert_eq!(reference.status.code(), Some(0), "{reference:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&reference.stdout),
+            "before\n18446744073709551615\n"
+        );
+    }
+
+    #[test]
     fn a_zip_archive_names_the_package_route() {
         let dir = temp_dir("archive");
         let archive = dir.join("pack.zip");

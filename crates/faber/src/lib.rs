@@ -35,7 +35,7 @@ mod reference_parse;
 
 /// Diagnostic code/issue reference lookup in embedded or supplied locale packs.
 pub mod diagnostic_explain;
-/// Announcement and strict-mode refusal of slow engine fallbacks (`ENGINE001`, `ENGINE002`).
+/// Host JIT decline refusal and interpreter-route diagnostics (`ENGINE001`, `ENGINE002`).
 pub mod engine_route;
 /// Tool failure classes, diagnostic classification, and explicit process exits.
 pub mod exit_status;

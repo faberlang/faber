@@ -154,9 +154,9 @@ pub(super) enum DefaultKernelRoute {
 /// runs, whichever engine runs it. A successful attempt never returns; the accepted image owns the
 /// process.
 ///
-/// The package is prepared once. When the JIT refuses the host half, the refusal is announced
-/// (`ENGINE001`), `before_interpreter` runs, and the interpreter then runs the entry over that same
-/// preparation and the dispatcher already built, rather than preparing the package again.
+/// The package is prepared once. When the JIT refuses the host half, `ENGINE001` ends the run
+/// before the interpreter or program effects begin. The preserved preparation is not used to retry
+/// the host program on the interpreter.
 pub(super) fn run_default_kernel_package(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -446,11 +446,10 @@ fn run_clif_jit_on_device_with(
 
 /// Continue a refused default-route attempt on the interpreter, over the preparation in hand.
 ///
-/// Announces the refusal (`ENGINE001`; under strict engine mode this ends the run), runs the
-/// route's pre-interpreter setup, prints the device receipt the interpreted route prints at
-/// admission, and then runs the entry over the dispatcher the attempt already built. No analysis,
-/// lowering, admission or image construction repeats. Statistics are never requested on this
-/// route, which the interpreter alone serves, so the run's measurements are discarded.
+/// Reports the host decline (`ENGINE001`) and, under the default policy, exits before interpreter
+/// setup or program effects. The remaining continuation is retained for error-handling paths that
+/// do not carry a `KernelHostDeclined` reason. No analysis, lowering, admission or image construction
+/// repeats. Statistics are never requested on this route.
 #[allow(clippy::too_many_arguments)]
 fn resume_on_interpreter<H: radix_mir_runner::Host + ?Sized>(
     input: &Path,
@@ -783,8 +782,8 @@ fn has_no_entry(
 /// the interpreter would. No device session exists, so the plain host JIT emits the unit.
 ///
 /// An accepted image owns the process and never returns. A refusal before execution is returned
-/// as [`DeviceJitOutcome::HostDeclined`]; the default engine then interprets the unit and the
-/// explicit target reports it.
+/// as [`DeviceJitOutcome::HostDeclined`]; the default engine refuses a JIT host decline, while
+/// the explicit target reports its compile-time result.
 fn run_bound_cli_host(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,

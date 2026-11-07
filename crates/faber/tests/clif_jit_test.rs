@@ -19,6 +19,7 @@ fn faber() -> Command {
     command
 }
 
+#[derive(Debug)]
 struct Outcome {
     stdout: String,
     stderr: String,
@@ -1041,8 +1042,8 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
 }
 
 /// A byte list read as `u64` that reaches a consumer which would narrow it (a print) has no exact
-/// flow either: the JIT declines it by name before running anything, and the default engine runs
-/// it on the interpreter, which prints the full unsigned value.
+/// flow: the default engine refuses the compile-time decline before output, while the explicitly
+/// requested reference route prints the full unsigned value.
 #[test]
 fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -1059,13 +1060,16 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
     assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(plain.status, Some(69), "{plain:?}");
+    assert!(plain.stdout.is_empty(), "the program never ran");
+    assert_eq!(first_error_code(&plain.stderr), Some("ENGINE001"));
+    assert!(plain.stderr.contains("clif-jit declined"), "{plain:?}");
+    assert!(plain.stderr.contains("--device reference"), "{plain:?}");
 }
 
 /// A raw 64-bit pattern read as `u64` that reaches a consumer which would narrow it (a print)
-/// has no exact flow: the JIT declines it by name before running anything, and the default
-/// engine runs it on the interpreter, which prints the full unsigned value.
+/// has no exact flow: the default engine refuses the compile-time decline before output, while
+/// the explicitly requested reference route prints the full unsigned value.
 #[test]
 fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -1082,6 +1086,9 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     assert!(jit.stdout.is_empty(), "the refusal precedes all output");
     assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
     let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, runner.status);
-    assert_eq!(plain.stdout, runner.stdout);
+    assert_eq!(plain.status, Some(69), "{plain:?}");
+    assert!(plain.stdout.is_empty(), "the program never ran");
+    assert_eq!(first_error_code(&plain.stderr), Some("ENGINE001"));
+    assert!(plain.stderr.contains("clif-jit declined"), "{plain:?}");
+    assert!(plain.stderr.contains("--device reference"), "{plain:?}");
 }

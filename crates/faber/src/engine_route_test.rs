@@ -66,6 +66,29 @@ fn the_host_note_is_an_info_diagnostic_carrying_its_detail() {
 }
 
 #[test]
+fn host_jit_declines_are_refused_by_default_with_reference_guidance() {
+    for reason in [
+        HostFallback::JitDeclined("optional parameter omission".to_owned()),
+        HostFallback::KernelHostDeclined("unsupported host call".to_owned()),
+    ] {
+        let refusal = host_interpreter_diagnostic(&reason, false);
+        assert_eq!(refusal.severity, Severity::Error);
+        assert_eq!(refusal.code, Some(HOST_INTERPRETER_CODE));
+        assert_eq!(refusal.issue(), Some("refused"));
+        assert_eq!(arg(&refusal, "detail"), Some(reason.detail().as_str()));
+        assert_eq!(arg(&refusal, "mode"), Some(""));
+        assert_eq!(
+            arg(&refusal, "guidance"),
+            Some("; use `--device reference` to run on the interpreter")
+        );
+        assert_eq!(
+            exit_status::status_for_run_diagnostic(&refusal),
+            exit_status::UNAVAILABLE
+        );
+    }
+}
+
+#[test]
 fn the_strict_form_is_an_unavailable_error_with_the_refused_issue() {
     let refusal = host_interpreter_diagnostic(&HostFallback::CliEntry, true);
     assert_eq!(refusal.severity, Severity::Error);
@@ -75,6 +98,8 @@ fn the_strict_form_is_an_unavailable_error_with_the_refused_issue() {
         arg(&refusal, "detail"),
         Some(HostFallback::CliEntry.detail().as_str())
     );
+    assert_eq!(arg(&refusal, "mode"), Some(" (strict engine mode)"));
+    assert_eq!(arg(&refusal, "guidance"), Some(""));
     assert_eq!(
         exit_status::status_for_run_diagnostic(&refusal),
         exit_status::UNAVAILABLE

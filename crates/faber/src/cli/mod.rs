@@ -1209,15 +1209,14 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
-    /// Refuse every slow engine fallback instead of announcing it. By default a run that
-    /// the JIT declines, or that uses an option only the interpreter serves
-    /// (`--shuffle-seed`, a zip archive, an `@ cli` entry), prints one
-    /// `ENGINE001` line and runs on the slow MIR interpreter; `--stats` on a kernel
-    /// package stays on the JIT host and reports device-runtime counters without
-    /// enabling per-launch GPU timing. A CPU kernel the native compiler declines prints one
-    /// `ENGINE002` line per kernel. With this flag each fallback is an error with the same reason
-    /// and exit status 69, before the program runs. `--device reference` is the interpreter by
-    /// request and is never refused. `[run] strict-engine = true` in `faber.toml` sets it for the
+    /// Refuse every non-reference interpreter landing instead of announcing it. A host compile-time decline by
+    /// clif-jit is already an `ENGINE001` error by default; use `--device reference` to run that
+    /// program on the MIR interpreter. Other host interpreter reasons (for example
+    /// `--shuffle-seed`, a zip archive, or `--stats` without a kernel device route) are `ENGINE001`
+    /// notes by default and errors with this flag. A CPU kernel the native compiler declines
+    /// prints an `ENGINE002` note per kernel by default and is refused with this flag. Errors exit
+    /// with status 69 before the program runs. `--device reference` is the interpreter by request
+    /// and is never refused. `[run] strict-engine = true` in `faber.toml` sets this policy for the
     /// package.
     #[arg(long = "strict-engine")]
     pub strict_engine: bool,
