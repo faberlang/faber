@@ -438,52 +438,52 @@ mod praefixum_test;
 #[path = "statica_test.rs"]
 mod statica_test;
 #[cfg(test)]
-#[path = "summa_disambiguation_test.rs"]
-mod summa_disambiguation_test;
+#[path = "sum_disambiguation_test.rs"]
+mod sum_disambiguation_test;
 
 #[cfg(test)]
 #[path = "visibility_annotation_test.rs"]
 mod visibility_annotation_test;
 
 #[cfg(test)]
-#[path = "k8_filum_calls_test.rs"]
-mod k8_filum_calls_test;
+#[path = "k8_thread_calls_test.rs"]
+mod k8_thread_calls_test;
 
 #[cfg(test)]
-#[path = "k8_filum_foreign_test.rs"]
-mod k8_filum_foreign_test;
+#[path = "k8_thread_foreign_test.rs"]
+mod k8_thread_foreign_test;
 
 #[cfg(test)]
-#[path = "k8_filum_independence_test.rs"]
-mod k8_filum_independence_test;
+#[path = "k8_thread_independence_test.rs"]
+mod k8_thread_independence_test;
 
 #[cfg(test)]
-#[path = "k8_filum_methods_test.rs"]
-mod k8_filum_methods_test;
+#[path = "k8_thread_methods_test.rs"]
+mod k8_thread_methods_test;
 
 #[cfg(test)]
-#[path = "filum_typed_zero_scratch_test.rs"]
-mod filum_typed_zero_scratch_test;
+#[path = "thread_typed_zero_scratch_test.rs"]
+mod thread_typed_zero_scratch_test;
 
 #[cfg(test)]
-#[path = "filum_ends_test.rs"]
-mod filum_ends_test;
+#[path = "thread_ends_test.rs"]
+mod thread_ends_test;
 
 #[cfg(test)]
-#[path = "k8_filum_nested_test.rs"]
-mod k8_filum_nested_test;
+#[path = "k8_thread_nested_test.rs"]
+mod k8_thread_nested_test;
 
 #[cfg(test)]
 #[path = "k_for_range_test.rs"]
 mod k_for_range_test;
 
 #[cfg(test)]
-#[path = "k8_filum_storage_test.rs"]
-mod k8_filum_storage_test;
+#[path = "k8_thread_storage_test.rs"]
+mod k8_thread_storage_test;
 
 #[cfg(test)]
-#[path = "k8_filum_invariant_test.rs"]
-mod k8_filum_invariant_test;
+#[path = "k8_thread_invariant_test.rs"]
+mod k8_thread_invariant_test;
 
 #[cfg(test)]
 #[path = "borrow_own_arg_test.rs"]

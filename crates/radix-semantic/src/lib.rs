@@ -1583,8 +1583,8 @@ mod init_state_test;
 mod instans_precision_test;
 
 #[cfg(test)]
-#[path = "lista_tensor_conversio_test.rs"]
-mod lista_tensor_conversio_test;
+#[path = "list_tensor_conversion_test.rs"]
+mod list_tensor_conversion_test;
 
 #[cfg(test)]
 #[path = "mod_test.rs"]
