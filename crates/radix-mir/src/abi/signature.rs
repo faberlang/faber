@@ -1305,7 +1305,9 @@ fn collect_gather_runtime_reads(
                     .iter()
                     .enumerate()
                     .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
-                    .map(|(axis, _)| (table_local, axis as u32)),
+                    .filter_map(|(axis, _)| {
+                        u32::try_from(axis).ok().map(|axis| (table_local, axis))
+                    }),
             );
             if matches!(ids_dims.first(), Some(crate::tensor_type::Dim::Runtime)) {
                 reads.push((ids_local, 0));
@@ -1418,7 +1420,7 @@ fn matmul_runtime_axes(
         dims.iter()
             .enumerate()
             .filter(|(_, dim)| matches!(dim, crate::tensor_type::Dim::Runtime))
-            .map(|(axis, _)| axis as u32)
+            .filter_map(|(axis, _)| u32::try_from(axis).ok())
             .collect::<Vec<u32>>()
     };
     (runtime(left), runtime(right))

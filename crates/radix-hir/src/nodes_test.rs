@@ -157,7 +157,7 @@ fn hir_local_without_size_static_deserializes() {
         }
     }
 
-    impl<'de> IntoDeserializer<'de, ValueError> for FieldValue {
+    impl IntoDeserializer<'_, ValueError> for FieldValue {
         type Deserializer = FieldDeserializer;
 
         fn into_deserializer(self) -> FieldDeserializer {
@@ -174,8 +174,7 @@ fn hir_local_without_size_static_deserializes() {
         is_await: false,
         runtime_provided: false,
         await_store: None,
-        size_decl: false,
-        size_static: false,
+        size: HirLocal::size_flags(false, false),
     };
     // Every field except `size_static`, matching an older snapshot's map.
     let entries = vec![

@@ -1390,6 +1390,26 @@ pub enum HirIncDecOp {
     Dec,
 }
 
+/// Presentation metadata for source `size` declarations.
+///
+/// Keeping the flags together prevents declaration presentation details from
+/// obscuring the core local binding state. Serde flattens this record so the
+/// serialized `HirLocal` shape remains compatible with existing interfaces.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HirLocalSize {
+    /// Source declared this binding with the `size` (la `magnitudo`) form.
+    /// Presentation-only: the Faber re-emitter prints the declaration
+    /// spelling instead of an ordinary immutable binding.
+    #[serde(default)]
+    pub size_decl: bool,
+
+    /// Static `const size N = 3` (compile-time natural) versus the runtime
+    /// `let size N ← e` lift; only meaningful when `size_decl` is set. Serde-defaulted so
+    /// older interface snapshots keep loading.
+    #[serde(default)]
+    pub size_static: bool,
+}
+
 /// Local binding introduced inside a block.
 ///
 /// The optional type distinguishes explicit annotations from inference. The
@@ -1427,19 +1447,35 @@ pub struct HirLocal {
     #[serde(deserialize_with = "required_option")]
     pub await_store: Option<HirStoreSite>,
 
-    /// Source declared this binding with the `size` (la `magnitudo`) form.
-    /// Presentation-only: the Faber re-emitter prints the declaration
-    /// spelling instead of an ordinary immutable binding.
-    #[serde(default)]
-    pub size_decl: bool,
-    /// Static `const size N = 3` (compile-time natural) versus the runtime
-    /// `let size N ← e` lift; only meaningful when `size_decl` is set. Serde-defaulted so
-    /// older interface snapshots keep loading.
-    #[serde(default)]
-    pub size_static: bool,
+    /// Presentation flags for source `size` declarations.
+    #[serde(flatten)]
+    pub size: HirLocalSize,
+}
+
+impl std::ops::Deref for HirLocal {
+    type Target = HirLocalSize;
+
+    fn deref(&self) -> &Self::Target {
+        &self.size
+    }
+}
+
+impl std::ops::DerefMut for HirLocal {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.size
+    }
 }
 
 impl HirLocal {
+    /// Build the presentation flags for a source `size` declaration.
+    #[must_use]
+    pub const fn size_flags(size_decl: bool, size_static: bool) -> HirLocalSize {
+        HirLocalSize {
+            size_decl,
+            size_static,
+        }
+    }
+
     /// The stored value of a narrowing await-binding, as one expression a
     /// backend can emit through its ordinary checked-narrowing path:
     /// `Conversio { implicit, source: Reddet(init) }` targeting the slot.

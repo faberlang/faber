@@ -192,9 +192,11 @@ fn function(
     }
 }
 
+type G03Signature = (Vec<(u32, TypeId)>, Vec<(u32, TypeId)>);
+
 /// The G03 locals and temps: `_0`/`_1`/`_2` are `wrapping<u64>`, `%0` the
 /// shift, `%1` the xor, `%2` the multiply, `%3` the store conversion.
-fn g03_signature(tys: &Tys) -> (Vec<(u32, TypeId)>, Vec<(u32, TypeId)>) {
+fn g03_signature(tys: &Tys) -> G03Signature {
     (
         vec![(0, tys.word), (1, tys.word), (2, tys.word)],
         vec![
@@ -260,7 +262,7 @@ fn g03_function(tys: &Tys) -> MirFunction {
         &temps,
         vec![block(
             0,
-            g03_statements(&tys),
+            g03_statements(tys),
             MirTerminatorKind::Return(None),
         )],
     )
