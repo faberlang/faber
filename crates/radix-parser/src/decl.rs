@@ -404,9 +404,10 @@ impl Parser {
             self.parse_compile_time_initializer(mutability, &binding)?
         } else if self.check(&TokenKind::ConversioAssign) {
             (
-                Some(Box::new(
-                    self.parse_conversion_assign_initializer(ty.as_ref(), &binding)?,
-                )),
+                Some(Box::new(self.parse_conversion_assign_initializer(
+                    ty.as_ref(),
+                    &binding,
+                )?)),
                 None,
             )
         } else if self.eat(&TokenKind::AwaitAssign) {
