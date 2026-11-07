@@ -482,12 +482,12 @@ fn lower_literal(lowerer: &mut Lowerer, lit: &Literal) -> HirExpressionKind {
 ///
 /// Authored blocks lower with `expr: None` (block values are ordinarily
 /// `redde`-driven), but some expression bodies are bare trailing expressions:
-/// the `ubi` predicate (`ubi x { x < 0.0 }`) and the `capta` trap body (its
-/// final expression is the success value). The last expression statement of
-/// the block becomes the block value; everything before it is ordinary
-/// sequential preamble. The source statement's presentation owner follows
-/// the expression into that slot; leaving it on the removed statement would
-/// orphan its comments even though the value itself survives.
+/// a predicate body and the `capta` trap body (whose final expression is the
+/// success value). The last expression statement of the block becomes the
+/// block value; everything before it is ordinary sequential preamble. The
+/// source statement's presentation owner follows the expression into that
+/// slot; leaving it on the removed statement would orphan its comments even
+/// though the value itself survives.
 fn lift_trailing_expression_stmt(lowerer: &mut Lowerer, body: &mut radix_hir::HirBlock) {
     if body.expr.is_some() {
         return;
