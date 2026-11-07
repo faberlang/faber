@@ -4,6 +4,7 @@ term = "sections"
 kind = "case"
 locale = "en"
 grammar = ["fab_file"]
+no_expected = "declaration-only"
 
 +++ faber test
 # A test-only file: its only Faber section is the tests, so there is no
