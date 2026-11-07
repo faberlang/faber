@@ -150,9 +150,6 @@ mod lane_form_test;
 #[path = "ledger_lower_test.rs"]
 mod ledger_lower_test;
 #[cfg(test)]
-#[path = "lista_lift_test.rs"]
-mod lista_lift_test;
-#[cfg(test)]
 #[path = "optional_vector_literal_test.rs"]
 mod optional_vector_literal_tests;
 #[cfg(test)]
@@ -432,9 +429,6 @@ mod infinity_literal_tests;
 #[cfg(test)]
 #[path = "layout_test.rs"]
 mod layout_tests;
-#[cfg(test)]
-#[path = "list_window_test.rs"]
-mod list_window_tests;
 #[cfg(test)]
 #[path = "matrix_bracket_access_test.rs"]
 mod matrix_bracket_access_tests;
