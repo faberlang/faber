@@ -60,6 +60,9 @@ pub mod access;
 /// Aggregate literals, closure contracts, and nominal construction checks.
 pub mod aggregate;
 #[cfg(test)]
+#[path = "applied_nullable_fields_test.rs"]
+mod applied_nullable_fields_test;
+#[cfg(test)]
 #[path = "axis_reduction_multi_test.rs"]
 mod axis_reduction_multi_test;
 /// Function, constructor, and method invocation checking.
