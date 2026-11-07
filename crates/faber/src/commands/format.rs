@@ -117,7 +117,7 @@ pub(super) fn effective_width(
 /// Reads source/package/locale context, prints diagnostics, and may update ambient library-home
 /// selection per file. Stdout never rewrites files; write mode skips byte-identical results and
 /// writes changed ones directly. No files exits with `NO_INPUT`; multiple stdout files with
-/// `USAGE`. Per-file failures do not stop later files. A classed refusal takes final precedence,
+/// `USAGE`. Per-file failures do not stop later files. The first refusal status takes final precedence,
 /// followed by drift (report mode, exit 1) or write failure (`CANT_CREATE`). Stdin/stdout success
 /// prints only the document, without a summary. Invalid input is reported rather than returned as
 /// a `Result`; this command can terminate the process through the exit-status helpers.
@@ -144,7 +144,7 @@ pub fn cmd_format(command: &FormatCommand) {
                 return;
             }
             // Stdout and stdin carry only fully formatted documents; a refused
-            // program keeps the refusal contract (nothing printed, classed exit).
+            // program keeps the refusal contract (nothing printed, refusal status).
             Ok(FormatDoc::HeaderOnly { .. }) => std::process::exit(exit_status::DATA_ERROR),
             Err(status) => std::process::exit(status),
         }
@@ -214,7 +214,7 @@ pub fn cmd_format(command: &FormatCommand) {
             Ok(FormatDoc::HeaderOnly { document, reason }) => {
                 // The program was refused; the header still formats. `--stdout` carries
                 // only fully formatted documents, so it keeps the refusal contract:
-                // nothing printed, classed exit status.
+                // nothing printed, refusal status.
                 if command.stdout {
                     tally.note_header_only();
                     continue;
@@ -275,7 +275,7 @@ pub fn cmd_format(command: &FormatCommand) {
 
     if command.stdout {
         if tally.refused > 0 || tally.header_only > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         return;
     }
@@ -284,7 +284,7 @@ pub fn cmd_format(command: &FormatCommand) {
     if report_only {
         println!("{}", tally.report_summary(total));
         if tally.refused > 0 || tally.header_only > 0 {
-            std::process::exit(tally.refusal_status);
+            std::process::exit(tally.refusal_status());
         }
         if tally.changed > 0 {
             // Drift is a report, not a classed failure.
@@ -294,7 +294,7 @@ pub fn cmd_format(command: &FormatCommand) {
     }
     println!("{}", tally.write_summary(total));
     if tally.refused > 0 || tally.header_only > 0 {
-        std::process::exit(tally.refusal_status);
+        std::process::exit(tally.refusal_status());
     }
     if tally.write_failed > 0 {
         exit_status::exit_cant_create();
@@ -350,47 +350,52 @@ pub(super) struct RewriteTally {
     pub(super) changed: usize,
     /// Files refused during reading/configuration/rewriting; never written by the caller.
     pub(super) refused: usize,
-    /// Exit status for the refusals: the first classed refusal's status, else
-    /// `exit_status::FAILURE` (the unclassed refusal sentinel).
-    pub(super) refusal_status: i32,
+    /// Exit status of the first refusal or header-only outcome, or `exit_status::FAILURE` when
+    /// neither has been recorded.
+    refusal_status: Option<i32>,
     /// Files that rewrote but could not be written.
     pub(super) write_failed: usize,
     /// Files whose program section was refused while their header was formatted (or was
     /// already canonical). These are partial outcomes: the counter feeds its own summary
-    /// clause and, like refusals, a classed exit status (`DATA_ERROR` unless a classed
-    /// refusal chose one first).
+    /// clause and, like refusals, an exit status (`DATA_ERROR` unless an earlier refusal
+    /// already chose one).
     pub(super) header_only: usize,
 }
 
 impl RewriteTally {
-    /// Start an empty tally with an unclassed refusal status; no files have been processed yet.
+    /// Start an empty tally with no refusal status; no files have been processed yet.
     pub(super) fn new(verb: RewriteVerb) -> Self {
         Self {
             verb,
             changed: 0,
             refused: 0,
-            refusal_status: exit_status::FAILURE,
+            refusal_status: None,
             write_failed: 0,
             header_only: 0,
         }
     }
 
-    /// Count one refusal, retaining the first status other than the `FAILURE` sentinel.
-    /// Passing `FAILURE` leaves a later classed refusal free to choose the final status.
+    /// Return the first refusal/header-only status, or `FAILURE` when neither was recorded.
+    pub(super) fn refusal_status(&self) -> i32 {
+        self.refusal_status.unwrap_or(exit_status::FAILURE)
+    }
+
+    /// Count one refusal, retaining its status if this is the first refusal, even when it is
+    /// `FAILURE`.
     pub(super) fn refuse(&mut self, status: i32) {
         self.refused += 1;
-        if self.refusal_status == exit_status::FAILURE {
-            self.refusal_status = status;
+        if self.refusal_status.is_none() {
+            self.refusal_status = Some(status);
         }
     }
 
     /// Count one header-only outcome (program refused, header formatted). Like a refusal
     /// this is a partial outcome, so it claims the classed exit status (`DATA_ERROR`)
-    /// when no classed refusal has yet; a later classed refusal cannot override it.
+    /// when no status has yet; a later refusal cannot override it.
     pub(super) fn note_header_only(&mut self) {
         self.header_only += 1;
-        if self.refusal_status == exit_status::FAILURE {
-            self.refusal_status = exit_status::DATA_ERROR;
+        if self.refusal_status.is_none() {
+            self.refusal_status = Some(exit_status::DATA_ERROR);
         }
     }
 

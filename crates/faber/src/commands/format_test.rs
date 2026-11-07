@@ -1,9 +1,10 @@
 //! `faber format` canonical pipeline: HIR re-emit at the source's own locale.
 
 use super::format::{
-    converted_source_for_write, format_session, formatted_source_for_write,
-    normalize_trailing_newline, source_for_compare,
+    RewriteTally, RewriteVerb, converted_source_for_write, format_session,
+    formatted_source_for_write, normalize_trailing_newline, source_for_compare,
 };
+use faber_cli::exit_status;
 use radix::module::driver::faber_format::test_gate::{
     assert_canonical_idempotent_with_session, assert_canonical_reparses_with,
     canonical_format_once_with_session,
@@ -2248,4 +2249,33 @@ fn format_reindents_a_program_section_and_keeps_every_other_section() {
         again, stdout,
         "formatting a sectioned file is a fixed point"
     );
+}
+
+#[test]
+fn rewrite_tally_without_refusals_reports_failure() {
+    let tally = RewriteTally::new(RewriteVerb::FORMAT);
+    assert_eq!(tally.refusal_status(), exit_status::FAILURE);
+}
+
+#[test]
+fn rewrite_tally_latches_failure_as_the_first_refusal() {
+    let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
+    tally.refuse(exit_status::FAILURE);
+    tally.refuse(exit_status::DATA_ERROR);
+    assert_eq!(tally.refusal_status(), exit_status::FAILURE);
+}
+
+#[test]
+fn rewrite_tally_refusal_precedes_header_only_status() {
+    let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
+    tally.refuse(exit_status::NO_INPUT);
+    tally.note_header_only();
+    assert_eq!(tally.refusal_status(), exit_status::NO_INPUT);
+}
+
+#[test]
+fn rewrite_tally_header_only_alone_reports_data_error() {
+    let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
+    tally.note_header_only();
+    assert_eq!(tally.refusal_status(), exit_status::DATA_ERROR);
 }
