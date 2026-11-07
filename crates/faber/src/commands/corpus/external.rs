@@ -370,6 +370,26 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                 .as_deref()
                 .filter(|phase| matches!(outcome, Judged::KnownFail) && *phase != "emit");
             match (outcome, failure) {
+                (_, failure) if !case.target.reject_tokens.is_empty() => {
+                    let (status, reason) = super::judge_reject_diagnostics(
+                        case,
+                        failure.is_none(),
+                        failure.as_deref().unwrap_or_default(),
+                        failure.as_deref().unwrap_or_default(),
+                    )
+                    .unwrap_or_else(|| {
+                        (
+                            "fail",
+                            Some("reject oracle did not produce a verdict".to_owned()),
+                        )
+                    });
+                    if status == "rejected" {
+                        rejected += 1;
+                    } else {
+                        failed += 1;
+                    }
+                    (status, Some("emit"), reason)
+                }
                 (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
                     failed += 1;
                     (
