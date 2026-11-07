@@ -1,9 +1,10 @@
-//! Completeness test for grammar keyword rows in every installed reader pack.
+//! Completeness test for grammar keyword rows in installed reader packs.
 //!
 //! The lexer/parser own the `summa` expression's contextual heads by grammar
 //! slot, so those identities are not yet part of the token registry. Keep
 //! them in this gate alongside the registry rows until their lexer plumbing
-//! is promoted to the shared keyword registry.
+//! is promoted to the shared keyword registry. Staged locale proposals use
+//! explicit omission rows until every reader-pack spelling is installed.
 
 use super::LocalePack;
 use crate::lexer::{keyword_specs, lex_with_locale_pack};
@@ -29,8 +30,9 @@ fn owned_installed_pack(locale: &str) -> LocalePack {
 }
 
 /// Every parser-owned grammar keyword identity has a row in every installed
-/// pack. This is deliberately checked on owned rows so inheritance cannot
-/// hide a missing localized surface.
+/// pack, except for explicitly tracked staged locale proposals. This is
+/// deliberately checked on owned rows so inheritance cannot hide a missing
+/// localized surface.
 #[test]
 fn every_installed_pack_covers_grammar_keyword_rows() {
     let required: BTreeSet<&str> = keyword_specs()
@@ -44,7 +46,9 @@ fn every_installed_pack_covers_grammar_keyword_rows() {
     for &locale in INSTALLED_LOCALES {
         let pack = owned_installed_pack(locale);
         for &key in &required {
-            if !pack.keywords.contains_key(key) {
+            if !pack.keywords.contains_key(key)
+                && !super::tests::is_allowed_keyword_row_omission(locale, "keyword", key)
+            {
                 missing.push(format!("{locale}:{key}"));
             }
         }
@@ -108,7 +112,7 @@ fn conversion_annotation_rows_follow_the_sealed_locale_surface() {
 
 /// Per-section key-set drift between packs, naming both sets. `sections`
 /// pairs a locale with the keys its pack owns for one table. A `[keywords]`
-/// key a sealed pack intentionally omits is not drift.
+/// key intentionally omitted by a sealed or staged pack is not drift.
 fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<String> {
     let union: BTreeSet<&String> = sections.iter().flat_map(|(_, keys)| keys).collect();
     let mut drift = Vec::new();
@@ -118,7 +122,7 @@ fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<St
             .filter(|key| !keys.contains(**key))
             .filter(|key| {
                 !(section == "keywords"
-                    && super::tests::is_sealed_keyword_row_omission(locale, "keyword", key.as_str()))
+                    && super::tests::is_allowed_keyword_row_omission(locale, "keyword", key.as_str()))
             })
             .collect();
         if !missing.is_empty() {
@@ -180,8 +184,8 @@ fn key_set_drift_names_the_pack_and_the_missing_keys() {
     assert_eq!(drift.len(), 1, "{drift:?}");
     assert!(drift[0].contains("ar lacks") && drift[0].contains("\"b\""), "{drift:?}");
 
-    // Sealed omissions (en and la omit `conversion`) are not drift; a non-sealed
-    // pack missing the same key still is.
+    // Sealed and staged omissions are not drift; a pack missing the same key
+    // without a declared omission still is.
     let with_conversion: BTreeSet<String> = ["a", "conversion"]
         .iter()
         .map(|key| (*key).to_owned())

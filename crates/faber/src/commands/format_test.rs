@@ -67,6 +67,35 @@ pub(crate) fn code_only(code: &str) -> String {
 }
 
 #[test]
+fn canonical_format_preserves_batch_and_legacy_all_spelling() {
+    let root = tempfile::tempdir().expect("create format fixture root");
+    let path = root.path().join("fac-modifiers.fab");
+    fs::write(
+        &path,
+        r#"+++
+locale = "en"
++++
+main {
+    do batch { pass } catch err { pass }
+    do all { pass } catch err { pass }
+}
+"#,
+    )
+    .expect("write source");
+
+    let formatted = canonical_cli_pipeline(&path);
+    let code = code_only(&formatted);
+    assert!(
+        code.contains("do batch {"),
+        "batch spelling changed:\n{code}"
+    );
+    assert!(
+        code.contains("do all {"),
+        "legacy spelling changed:\n{code}"
+    );
+}
+
+#[test]
 fn format_canonical_output_reparses_without_errors() {
     let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);

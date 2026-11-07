@@ -44,6 +44,19 @@ fn issues(errors: &[MirError]) -> Vec<&str> {
 }
 
 #[test]
+fn do_batch_and_do_all_lower_to_identical_mir() {
+    for tail in ["", " while false"] {
+        let batch_source = format!("main {{ do batch {{ pass }} catch err {{ pass }}{tail} }}");
+        let all_source = format!("main {{ do all {{ pass }} catch err {{ pass }}{tail} }}");
+        let batch = lower(&batch_source, KernelLowering::Host)
+            .unwrap_or_else(|errors| panic!("batch lowering failed: {errors:?}"));
+        let all = lower(&all_source, KernelLowering::Host)
+            .unwrap_or_else(|errors| panic!("legacy all lowering failed: {errors:?}"));
+        assert_eq!(batch, all, "both modifier spellings share MIR for tail {tail:?}");
+    }
+}
+
+#[test]
 fn iterating_an_enum_walks_its_members_in_declaration_order() {
     let source = r"
 enum Status {

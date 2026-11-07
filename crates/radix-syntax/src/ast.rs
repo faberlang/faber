@@ -1257,9 +1257,12 @@ pub struct CustodiClause {
 pub enum FacModifier {
     /// Plain `fac { … }`.
     None,
-    /// `fac omnia` (en `do all`): launches inside defer their faults to the
-    /// block's exit.
+    /// `fac omnia` (en `do all`): legacy spelling; launches inside defer their
+    /// faults to the block's exit.
     Omnia,
+    /// `fac gregatim` (en `do batch`): launches inside defer their faults to the
+    /// block's exit, retaining this distinct authored spelling.
+    Batch,
     /// `fac machina` (en `do device`): a checked device-resident region.
     Machina,
     /// `fac idonea` (en `do eligible`): active device-eligibility permission.
@@ -1269,8 +1272,8 @@ pub enum FacModifier {
 /// A scoped `fac` block with optional error handling and post-test loop condition.
 #[derive(Debug)]
 pub struct FacStmt {
-    /// The word directly after `fac`: `omnia` (en `do all`) or `machina`
-    /// (en `do device`) or `idonea` (en `do eligible`).
+    /// The word directly after `fac`: `omnia` (en `do all`), `gregatim`
+    /// (en `do batch`), `machina` (en `do device`), or `idonea` (en `do eligible`).
     pub modifier: FacModifier,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,

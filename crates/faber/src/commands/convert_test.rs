@@ -82,6 +82,66 @@ fn convert_imported_mutable_output_from_latin_to_english() {
 /// Package-directory conversion must retain imported mutable parameter modes
 /// while processing its source files, then produce a package that checks.
 #[test]
+fn convert_preserves_batch_and_legacy_all_identity_between_english_and_latin() {
+    let root = tempfile::tempdir().expect("create conversion fixture root");
+    let english_path = root.path().join("fac-modifiers-en.fab");
+    fs::write(
+        &english_path,
+        r#"+++
+locale = "en"
++++
+main {
+    do batch { pass } catch err { pass }
+    do all { pass } catch err { pass }
+}
+"#,
+    )
+    .expect("write English source");
+
+    let latin = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "en",
+        "--to",
+        "la",
+        "--stdout",
+        "--no-diagnostics",
+        english_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let latin_code = code_only(&latin);
+    assert!(
+        latin_code.contains("fac gregatim {"),
+        "batch identity changed:\n{latin}"
+    );
+    assert!(
+        latin_code.contains("fac omnia {"),
+        "legacy identity changed:\n{latin}"
+    );
+
+    let latin_path = root.path().join("fac-modifiers-la.fab");
+    fs::write(&latin_path, latin).expect("write converted Latin source");
+    let english = run_faber_convert_stdout_with_args(&[
+        "convert",
+        "--from",
+        "la",
+        "--to",
+        "en",
+        "--stdout",
+        "--no-diagnostics",
+        latin_path.to_str().expect("UTF-8 fixture path"),
+    ]);
+    let english_code = code_only(&english);
+    assert!(
+        english_code.contains("do batch {"),
+        "batch identity changed:\n{english}"
+    );
+    assert!(
+        english_code.contains("do all {"),
+        "legacy identity changed:\n{english}"
+    );
+}
+
+#[test]
 fn convert_multi_file_kernel_package_then_check_converted_package() {
     let root = tempfile::tempdir().expect("create two-file package root");
     let package = root.path().join("convert-kernel-package");
