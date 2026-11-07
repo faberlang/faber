@@ -74,6 +74,8 @@ mod bits_test;
 #[cfg(test)]
 mod bounded_test;
 #[cfg(test)]
+mod char_test;
+#[cfg(test)]
 mod class_const_test;
 #[cfg(test)]
 mod closure_test;
@@ -933,7 +935,12 @@ impl Emitter<'_> {
     /// bookkeeping is not a type-admission check. Text and genus pointers add no requirement.
     pub(crate) fn need_class(&mut self, class: Ty) {
         match class {
-            Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => {
+            Ty::Int
+            | Ty::Char
+            | Ty::Sized(_)
+            | Ty::Modular(_)
+            | Ty::Saturating(_)
+            | Ty::Bits(_) => {
                 self.support.need_ints();
             }
             Ty::Opt(inner) => self.need_class(inner.ty()),

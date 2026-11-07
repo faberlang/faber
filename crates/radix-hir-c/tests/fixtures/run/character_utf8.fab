@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+category = "text"
+summary = "iterates UTF-8 Unicode scalar values and prints them"
++++ faber
+main {
+    for from "aÜz" let c {
+        print c, true
+    }
+}
+
++++ text stdout
+a true
+Ü true
+z true

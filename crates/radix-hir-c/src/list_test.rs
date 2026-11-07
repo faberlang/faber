@@ -119,6 +119,29 @@ fn a_u64_list_element_reads_back_exact() {
 }
 
 #[test]
+fn a_saturating_word_list_clamps_each_construction_append_and_index_store() {
+    let code = emitted(
+        "main {\n    mut list<saturating<u8>> xs ← []\n    xs.append(300 ↦ saturating<u8>)\n    xs.append(10 ↦ saturating<u8>)\n    xs[0] ← xs[0] + xs[1] - 128\n    for from xs let x { print x }\n    print xs.length()\n    print xs.sum()\n}",
+    );
+    assert!(code.contains("faber_list_u8_new(faber_a, 0)"), "{code}");
+    assert!(code.contains("faber_list_u8_push(faber_a"), "{code}");
+    assert!(code.contains("faber_store_saturating_u8"), "{code}");
+    assert!(code.contains("faber_list_u8_set("), "{code}");
+    assert!(code.contains("faber_list_u8_at("), "{code}");
+    assert!(code.contains("->len"), "{code}");
+    assert!(code.contains("faber_list_u8_sum("), "{code}");
+}
+
+#[test]
+fn a_saturating_word_list_literal_uses_the_unsigned_width_family() {
+    let code = emitted(
+        "main {\n    let list<saturating<u16>> xs ← [1 ↦ saturating<u16>, 65535 ↦ saturating<u16>]\n    for from xs let x { print x }\n}",
+    );
+    assert!(code.contains("faber_list_u16_of(faber_a, 2"), "{code}");
+    assert!(code.contains("faber_list_u16 *const faber_t"), "{code}");
+}
+
+#[test]
 fn membership_is_the_list_family_contains() {
     let code = emitted(
         "main {\n    let string c ← \"agens\"\n    if c ∈ [\"pendens\", \"agens\"] {\n        print \"in\"\n    }\n    if 21 ∉ [18, 21] {\n        print \"out\"\n    }\n}",

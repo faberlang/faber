@@ -123,7 +123,12 @@ impl From<Ty> for Value {
             | Ty::Saturating(IntWidth::U64)
             | Ty::Bits(BitsWidth::B64) => Value::Exact,
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
-            Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_) | Ty::Bits(_) => Value::Int,
+            Ty::Int
+            | Ty::Char
+            | Ty::Sized(_)
+            | Ty::Modular(_)
+            | Ty::Saturating(_)
+            | Ty::Bits(_) => Value::Int,
             Ty::Text => Value::Text,
             Ty::Valor => Value::Valor,
             Ty::Regex => Value::Regex,
@@ -441,6 +446,25 @@ impl Emitter<'_> {
             .ty
             .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Decimal));
         match literal {
+            HirLiteral::Ascii(symbol)
+                if expr
+                    .ty
+                    .is_some_and(|ty| classify(self.types, ty).ok() == Some(Ty::Char)) =>
+            {
+                let raw = self.names.resolve_symbol(*symbol);
+                let decoded = radix_codegen_shared::unescape_faber_text(raw);
+                let mut characters = decoded.chars();
+                let Some(character) = characters.next() else {
+                    return Err(unsupported("character literal without one scalar"));
+                };
+                if characters.next().is_some() {
+                    return Err(unsupported("character literal without one scalar"));
+                }
+                Ok(Operand::new(
+                    format!("UINT32_C({})", u32::from(character)),
+                    Value::Int,
+                ))
+            }
             HirLiteral::Nil => self.none_value(expr),
             HirLiteral::Int(value) if as_decimal => Ok(self.decimal_int_literal(*value)),
             HirLiteral::FloatText { text, .. } if as_decimal => self.decimal_text_literal(*text),
@@ -2810,6 +2834,7 @@ impl Emitter<'_> {
         match (class, value.value) {
             (Ty::Regex, Value::Regex) => Ok(value),
             (Ty::Int, Value::Int)
+            | (Ty::Char, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)
             | (Ty::Float, Value::Float)

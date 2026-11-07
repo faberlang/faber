@@ -169,6 +169,7 @@ impl Inner {
             Ty::Map(k, v) => Some(Inner::Map(k, v)),
             Ty::Sized(_)
             | Ty::Saturating(_)
+            | Ty::Char
             | Ty::Opt(_)
             | Ty::None
             | Ty::Decimal
@@ -248,6 +249,8 @@ pub(crate) enum Ty {
     Bool,
     /// `float` (binary64): C `double`.
     Float,
+    /// Unicode scalar value, represented by its 32-bit code point.
+    Char,
     /// `f32` (binary32): C `float`. Arithmetic and display round at the
     /// binary32 width; a literal is the front end's folded binary32 value.
     Float32,
@@ -303,6 +306,8 @@ pub(crate) enum Elem {
     /// `wrapping<W>`: the list stores the plain C width and its helpers are
     /// the `FABER_LIST_FAMILY`/`FABER_LIST_OPS` instantiations for that width.
     Modular(IntWidth),
+    /// `saturating<W>`: the list stores the plain C width and clamps at each store.
+    Saturating(IntWidth),
     /// Raw bits use a distinct `bN` family, separate from same-width words.
     Bits(BitsWidth),
     /// A nullable signed 64-bit integer stored in `faber_opt_i64`.
@@ -342,9 +347,10 @@ impl Ord for Elem {
             Self::Float32 => 4,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
-            Self::Bits(_) => 7,
-            Self::OptionalInt => 8,
-            Self::Genus(_) => 9,
+            Self::Saturating(_) => 7,
+            Self::Bits(_) => 8,
+            Self::OptionalInt => 9,
+            Self::Genus(_) => 10,
             // A nested family sorts after every base family, and two nested
             // families order by their packed payloads: the sort key must stay
             // distinct from a base tag even when the payload is zero, or a
@@ -355,7 +361,8 @@ impl Ord for Elem {
         match tag(self).cmp(&tag(other)) {
             Ordering::Equal => match (self, other) {
                 (Self::Sized(left), Self::Sized(right))
-                | (Self::Modular(left), Self::Modular(right)) => left.cmp(right),
+                | (Self::Modular(left), Self::Modular(right))
+                | (Self::Saturating(left), Self::Saturating(right)) => left.cmp(right),
                 (Self::Bits(left), Self::Bits(right)) => left.cmp(right),
                 (Self::Genus(left), Self::Genus(right)) => left.0.cmp(&right.0),
                 _ => Ordering::Equal,
@@ -376,6 +383,7 @@ impl Elem {
             Elem::Float32 => Ty::Float32,
             Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
+            Elem::Saturating(width) => Ty::Saturating(width),
             Elem::Bits(width) => Ty::Bits(width),
             Elem::OptionalInt => Ty::Opt(Inner::Int),
             Elem::Genus(def_id) => Ty::Genus(def_id),
@@ -399,9 +407,10 @@ impl Elem {
             Self::Float32 => 4,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
-            Self::Bits(_) => 7,
-            Self::OptionalInt => 8,
-            Self::Genus(_) => 9,
+            Self::Saturating(_) => 7,
+            Self::Bits(_) => 8,
+            Self::OptionalInt => 9,
+            Self::Genus(_) => 10,
             Self::Nested(_) => Self::NESTED_BYTE,
         }
     }
@@ -409,7 +418,9 @@ impl Elem {
     /// The payload bits above the tag byte.
     fn payload(&self) -> u32 {
         match self {
-            Self::Sized(width) | Self::Modular(width) => u32::from(*width as u8),
+            Self::Sized(width) | Self::Modular(width) | Self::Saturating(width) => {
+                u32::from(*width as u8)
+            }
             Self::Bits(width) => u32::from(*width as u8),
             Self::Genus(def_id) => def_id.0,
             _ => 0,
@@ -470,9 +481,10 @@ impl Elem {
             4 => Elem::Float32,
             5 => Elem::Sized(Self::width_from(payload)?),
             6 => Elem::Modular(Self::width_from(payload)?),
-            7 => Elem::Bits(Self::bits_from(payload)?),
-            8 => Elem::OptionalInt,
-            9 => Elem::Genus(DefId(payload)),
+            7 => Elem::Saturating(Self::width_from(payload)?),
+            8 => Elem::Bits(Self::bits_from(payload)?),
+            9 => Elem::OptionalInt,
+            10 => Elem::Genus(DefId(payload)),
             _ => return None,
         };
         Some(base)
@@ -513,6 +525,7 @@ impl Ty {
     pub(crate) fn builtin_c_type(self) -> Option<&'static str> {
         match self {
             Ty::Int => Some("int64_t"),
+            Ty::Char => Some("uint32_t"),
             Ty::None => Some("int"),
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
             // Raw bits live in the unsigned C cell of their own width.
@@ -659,6 +672,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             | Ty::Regex) => Ok(shared),
             _ => Err(unsupported("ref or mut access to a scalar")),
         },
+        Type::Primitive(Primitive::Littera) => Ok(Ty::Char),
         Type::Primitive(Primitive::Numerus)
         | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Ok(Ty::Int),
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
@@ -703,6 +717,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Array(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
+                Ty::Char => Err(unsupported("list of characters")),
                 Ty::Valor => Ok(Ty::Valor),
                 Ty::Opt(Inner::Int) => Ok(Ty::List(Elem::OptionalInt)),
                 Ty::Opt(_) => Err(unsupported("list of optionals")),
@@ -721,8 +736,8 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Sized(width) => Ok(Ty::List(Elem::Sized(width))),
                 Ty::Decimal => Err(unsupported("list of decimals")),
                 Ty::Modular(width) => Ok(Ty::List(Elem::Modular(width))),
+                Ty::Saturating(width) => Ok(Ty::List(Elem::Saturating(width))),
                 Ty::Bits(width) => Ok(Ty::List(Elem::Bits(width))),
-                Ty::Saturating(_) => Err(unsupported("list of saturating words")),
                 Ty::None => Err(unsupported("list of none")),
                 Ty::Set(_) => Err(unsupported("list of sets")),
                 Ty::Map(..) => Err(unsupported("list of maps")),
@@ -735,6 +750,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // `delete` by value), so only a scalar element class is carried.
         Type::Set(inner) => match classify(types, *inner)? {
             Ty::Int => Ok(Ty::Set(Elem::Int)),
+            Ty::Char => Err(unsupported("set of characters")),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
             Ty::Regex => Err(unsupported("set of regex values")),
             Ty::Bool => Ok(Ty::Set(Elem::Bool)),
@@ -905,6 +921,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         Ty::List(elem) | Ty::Set(elem) => elem_mentions_genus(elem),
         Ty::Map(key, value) => elem_mentions_genus(key) || elem_mentions_genus(value),
         Ty::Int
+        | Ty::Char
         | Ty::Decimal
         | Ty::Sized(_)
         | Ty::Modular(_)
