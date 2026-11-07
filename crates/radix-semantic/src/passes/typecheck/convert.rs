@@ -409,8 +409,10 @@ impl NumericFactFamily {
                 a <= b
             }
             (Self::Decimal, Self::Decimal)
-            | (Self::Unbounded, Self::Unbounded)
-            | (Self::SignedInt { .. } | Self::UnsignedInt { .. }, Self::Unbounded) => true,
+            | (
+                Self::Unbounded | Self::SignedInt { .. } | Self::UnsignedInt { .. },
+                Self::Unbounded,
+            ) => true,
             (Self::Float { rank: a }, Self::Float { rank: b }) => {
                 matches!((a, b), (Some(x), Some(y)) if x <= y)
             }
