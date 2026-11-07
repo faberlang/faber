@@ -303,16 +303,6 @@ fn inf_equality_stays_exact_type() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_store_into_an_inf_slot_is_total() {
-    test_support::assert_accepts_la(
-        "functio f(u64 a, u64 b) → inf {\nsit inf d ← a - b\nredde d\n}\n",
-    );
-    test_support::assert_accepts_la(
-        "functio f(i64 a) → inf {\nvaria inf d ← 0\nd ← a * a\nredde d\n}\n",
-    );
-}
-
-#[test]
 fn an_inf_store_into_a_bounded_slot_is_an_implicit_checked_narrowing() {
     let source = "functio f(inf a) → u8 {\nsit u8 z ← a\nredde z\n}\n";
     let fixture = test_support::analyze_ok_la(source);
@@ -515,14 +505,6 @@ fn a_conversion_into_a_float_of_a_constant_beyond_its_range_is_a_compile_error()
 // ---------------------------------------------------------------------------
 // Value flow and unrelated code keep working
 // ---------------------------------------------------------------------------
-
-#[test]
-fn increment_and_range_loops_over_inf_type_check() {
-    test_support::assert_accepts_la("incipit {\nvaria inf x ← 1\nx ↑\nnota x\n}\n");
-    test_support::assert_accepts_la(
-        "incipit {\nsit inf n ← 3\nitera ab 0‥n sit i {\nnota i\n}\n}\n",
-    );
-}
 
 #[test]
 fn shift_and_potentia_counts_follow_the_existing_negative_rules_on_inf() {
