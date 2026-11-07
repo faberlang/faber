@@ -142,6 +142,17 @@ use targets::cmd_targets;
 use test::cmd_test;
 use update::{cmd_uninstall, cmd_update, cmd_versions};
 
+/// Install library lookup policy after a command has admitted the input that will use it.
+///
+/// Materializing the embedded fallback writes the complete runtime cache table, so this helper is
+/// deliberately called from admitted command paths rather than before dispatch. The command owns
+/// the policy decision; commands that do not need standalone import lookup pass `false`.
+fn configure_embedded_library_fallback_if_needed(needed: bool) {
+    if needed {
+        faber_cli::library::configure_embedded_library_home_if_unset();
+    }
+}
+
 /// Usage refusal for a package request that reaches the single-file check adapter.
 /// Includes the `error:` prefix because the caller prints the message verbatim.
 pub(crate) const PACKAGE_CHECK_MESSAGE: &str =
@@ -405,18 +416,13 @@ fn validate_cuda_descriptor_request(command: &EmitCommand) {
     }
 }
 
-/// Install library lookup policy before any handler can analyze imports, then consume `command`.
-///
-/// Embedded library fallback is enabled only for commands that opt into it. Individual arms adapt
+/// Install library lookup policy before invoking an admitted handler. Individual arms adapt
 /// product arguments to typed services and retain their own feature, input-shape, and exit policy.
-/// This consumes the parsed command once: configuration must precede handlers that may discover
-/// imports, even if they perform no final code generation.
+/// The embedded fallback is not installed here: only command paths that have admitted input and
+/// are about to use standalone import lookup may materialize the embedded runtime table.
 fn dispatch(command: Command) {
     let (flag, probe) = command.library_home_inputs();
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
-    if command.installs_embedded_library_fallback() {
-        faber_cli::library::configure_embedded_library_home_if_unset();
-    }
     match command {
         Command::Build(args) => {
             reject_in_memory_engine(args.target);
@@ -557,6 +563,11 @@ fn dispatch(command: Command) {
                 }
                 emit::cmd_emit_fhir(emit_command);
             } else if emit::is_faber_emit(args.target) {
+                if emit_command.package {
+                    eprintln!("error: package Faber emit is not supported; use single-file input");
+                    exit_status::exit_usage();
+                }
+                configure_embedded_library_fallback_if_needed(true);
                 emit::cmd_emit_faber(emit_command, args.format, args.linter);
             } else if package::use_package_compiler_for_emit_from_args(
                 emit_command.target,
@@ -575,6 +586,7 @@ fn dispatch(command: Command) {
                     &emit_command.input,
                     emit_command.package,
                 );
+                configure_embedded_library_fallback_if_needed(true);
                 emit::cmd_emit_with_locale(emit_command, args.format, args.linter);
             }
         }
@@ -1167,6 +1179,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
     }
     let (name, source) = read_source(&command.input);
     refuse_test_only_source(&name, &source);
+    configure_embedded_library_fallback_if_needed(true);
     let (locale_config, diagnostics_locale_pack) = if command.input.is_empty()
         || command.input[0] == "-"
     {
@@ -1240,6 +1253,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
 /// failure; an unsuccessful service result exits with `DATA_ERROR`.
 fn cmd_verify_file(command: VerifyCommand) {
     let (name, source) = read_source(&command.input);
+    configure_embedded_library_fallback_if_needed(true);
     let result = radix::services::verify_source_with_config(
         &name,
         &source,
