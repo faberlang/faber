@@ -162,10 +162,10 @@ fn expression_closures_keep_compact_parameter_shape() {
 fn union_typed_closure_parameter_is_parenthesized_inside_call_arguments() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Numerus);
-    let optional_numerus = types.option(number);
+    let optional_number = types.option(number);
     let code = render_with_parameter_types(
         &types,
-        vec![optional_numerus],
+        vec![optional_number],
         expr(HirExpressionKind::Literal(HirLiteral::Bool(true))),
     );
 
