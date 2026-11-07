@@ -514,39 +514,6 @@ fn format_cli_comment_fixture_reparses() {
         .expect("reparse");
 }
 
-#[test]
-fn format_cli_refuses_inline_comments_instead_of_dropping_them() {
-    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
-    let path = dir.path().join("inline-comment.fab");
-    let source =
-        "+++\nlocale = \"en\"\n\n+++\nfn retained() → int {\n    return 1 # keep this comment\n}\n";
-    fs::write(&path, source).expect("write inline-comment fixture");
-
-    let output = run_faber_capture(
-        &["format", "--stdout", path.to_str().expect("utf8 path")],
-        None,
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "format must refuse: {stderr}");
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
-    assert!(
-        stderr.contains("CODEGEN001"),
-        "named refusal code: {stderr}"
-    );
-    assert!(
-        stderr.contains("inline_comment_not_preserved"),
-        "format must name the comment-preservation refusal: {stderr}"
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "refusal must not emit source text"
-    );
-    assert_eq!(
-        fs::read_to_string(path).expect("read unchanged source"),
-        source
-    );
-}
-
 /// `--stdin` reads exactly one source document from stdin and prints the
 /// formatted result to stdout — byte-identical to `--stdout` on the same
 /// source (the same canonical pipeline, different input mode).
@@ -1546,61 +1513,6 @@ fn format_without_paths_reports_the_current_directory() {
 }
 
 #[test]
-fn format_write_counts_refused_files_and_never_writes_them() {
-    const INVALID_HEADER: &str = "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n";
-
-    let dir = tempfile::tempdir().expect("create scratch");
-    let refused = dir.path().join("a-invalid-header.fab");
-    let drift = dir.path().join("b-drift.fab");
-    fs::write(&refused, INVALID_HEADER).expect("write invalid header");
-    fs::write(&drift, DRIFT_SOURCE).expect("write drift");
-    assert_invalid_frontmatter_diagnostic(&refused, INVALID_HEADER);
-    let refused_arg = refused.to_str().expect("utf8 path");
-    let drift_arg = drift.to_str().expect("utf8 path");
-
-    let report = run_faber_capture(&["format", refused_arg, drift_arg], None);
-    assert_eq!(
-        report.status.code(),
-        Some(65),
-        "a refused source is a data error"
-    );
-    assert!(
-        !report.stderr.is_empty(),
-        "refusal diagnostics reach stderr"
-    );
-    assert_eq!(
-        stdout_lines(&report).last().map(String::as_str),
-        Some(
-            "1 of 2 files would be reformatted; rerun with --write to apply, 1 refused (nothing written)"
-        )
-    );
-
-    let written = run_faber_capture(&["format", "--write", refused_arg, drift_arg], None);
-    assert_eq!(
-        written.status.code(),
-        Some(65),
-        "a refused file fails the run as a data error"
-    );
-    assert!(
-        !written.stderr.is_empty(),
-        "refusal diagnostics reach stderr"
-    );
-    assert_eq!(
-        stdout_lines(&written),
-        vec![
-            format!("formatted {drift_arg}"),
-            "formatted 1 of 2 files, 1 refused (nothing written)".to_owned(),
-        ]
-    );
-    assert_eq!(fs::read_to_string(&refused).expect("read"), INVALID_HEADER);
-    assert_ne!(
-        fs::read_to_string(&drift).expect("read"),
-        DRIFT_SOURCE,
-        "the formattable file is still written"
-    );
-}
-
-#[test]
 fn format_text_modes_print_no_summary() {
     let dir = tempfile::tempdir().expect("create scratch");
     let path = dir.path().join("drift.fab");
@@ -2278,4 +2190,85 @@ fn rewrite_tally_header_only_alone_reports_data_error() {
     let mut tally = RewriteTally::new(RewriteVerb::FORMAT);
     tally.note_header_only();
     assert_eq!(tally.refusal_status(), exit_status::DATA_ERROR);
+}
+
+#[test]
+fn format_cli_preserves_inline_comments_idempotently() {
+    let dir = tempfile::tempdir().expect("create inline-comment fixture root");
+    let path = dir.path().join("inline-comment.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
+    fs::write(&path, source).expect("write inline-comment fixture");
+
+    let first = run_faber_format_stdout(&path);
+    assert!(
+        first.contains("let int answer ← 1 # let comment"),
+        "format must keep the comment on its statement line:\n{first}"
+    );
+    assert!(first.contains("class Box { # class opener"));
+    assert!(first.contains("count # class field"));
+    assert!(first.contains("{ # body opener"));
+    assert!(first.contains("return answer # return comment"));
+    assert!(first.contains("} # function end"));
+    fs::write(&path, &first).expect("write first formatted document");
+    let second = run_faber_format_stdout(&path);
+    assert_eq!(first, second, "formatting twice must be idempotent");
+    assert!(second.contains("let int answer ← 1 # let comment"));
+}
+
+#[test]
+fn inline_comment_corpus_case_passes_format_check() {
+    let path = example_path("reference/feature/functio/inline-comment-statement.fab");
+    let output = run_faber_capture(
+        &["format", "--check", path.to_str().expect("utf8 path")],
+        None,
+    );
+    assert!(
+        output.status.success(),
+        "canonical end-of-line-comment corpus case failed format --check:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn format_write_counts_program_refusals_without_writing_them() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let refused = dir.path().join("a-lossy.fab");
+    let drift = dir.path().join("b-drift.fab");
+    fs::write(&refused, BESIDE_SOURCE).expect("write refused program");
+    fs::write(&drift, DRIFT_SOURCE).expect("write drift");
+    let refused_arg = refused.to_str().expect("utf8 path");
+    let drift_arg = drift.to_str().expect("utf8 path");
+
+    let report = run_faber_capture(&["format", refused_arg, drift_arg], None);
+    assert_eq!(
+        report.status.code(),
+        Some(65),
+        "program refusal is a data error"
+    );
+    assert_eq!(
+        stdout_lines(&report).last().map(String::as_str),
+        Some(
+            "1 of 2 files would be reformatted; rerun with --write to apply, 1 header-formatted (program refused)"
+        )
+    );
+
+    let written = run_faber_capture(&["format", "--write", refused_arg, drift_arg], None);
+    assert_eq!(
+        written.status.code(),
+        Some(65),
+        "a refused program fails the run as a data error"
+    );
+    assert_eq!(
+        stdout_lines(&written),
+        vec![
+            format!("formatted {drift_arg}"),
+            "formatted 1 of 2 files, 1 header-formatted (program refused)".to_owned(),
+        ]
+    );
+    assert_eq!(fs::read_to_string(&refused).expect("read"), BESIDE_SOURCE);
+    assert_ne!(
+        fs::read_to_string(&drift).expect("read"),
+        DRIFT_SOURCE,
+        "the formattable file is still written"
+    );
 }
