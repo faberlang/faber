@@ -19,12 +19,9 @@
 //! archives for the target triple and embeds them, so a release `faber`
 //! links native programs without a Rust toolchain.
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 // The nested-build env contract is shared with the lib-side unit tests that
