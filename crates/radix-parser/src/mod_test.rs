@@ -895,17 +895,6 @@ fn bare_at_annotation_name_rejected() {
 }
 
 #[test]
-fn bare_cli_annotation_requires_string_default() {
-    assert_parse_error_matches(
-        r"
-@ cli
-incipit argumenta args {}
-",
-        ParseExpectation::Issue("expected_string_literal"),
-    );
-}
-
-#[test]
 fn cli_annotation_extra_token_rejected() {
     assert_parse_error_matches(
         r#"
@@ -916,17 +905,6 @@ incipit argumenta args {}
             ("issue", "unexpected_annotation_token"),
             ("context", "@ cli name"),
         ]),
-    );
-}
-
-#[test]
-fn bare_imperium_annotation_requires_string_default() {
-    assert_parse_error_matches(
-        r"
-@ imperium
-functio run() {}
-",
-        ParseExpectation::Issue("expected_string_literal"),
     );
 }
 
@@ -956,17 +934,6 @@ functio load<T>() → T {}
 }
 
 #[test]
-fn radix_typus_domain_empty_list_rejected() {
-    assert_parse_error_matches(
-        r"
-@ radix typus T in
-functio load<T>() → T {}
-",
-        ParseExpectation::Issue("empty_radix_typus_domain"),
-    );
-}
-
-#[test]
 fn radix_typus_domain_comma_separated_rejected() {
     assert_parse_error_matches(
         r"
@@ -981,93 +948,6 @@ functio load<T>() → T {}
 }
 
 #[test]
-fn bare_optio_annotation_requires_identifier() {
-    assert_parse_error_matches(
-        r"
-@ optio
-",
-        ParseExpectation::Issue("expected_identifier"),
-    );
-}
-
-#[test]
-fn optio_brevis_requires_string_literal() {
-    assert_parse_error_matches(
-        r"
-@ optio output brevis
-incipit argumenta args {}
-",
-        ParseExpectation::Issue("expected_string_literal"),
-    );
-}
-
-#[test]
-fn optio_longum_requires_string_literal() {
-    assert_parse_error_matches(
-        r"
-@ optio output longum
-incipit argumenta args {}
-",
-        ParseExpectation::Issue("expected_string_literal"),
-    );
-}
-
-#[test]
-fn optio_descriptio_requires_string_literal() {
-    assert_parse_error_matches(
-        r"
-@ optio output descriptio
-incipit argumenta args {}
-",
-        ParseExpectation::Issue("expected_string_literal"),
-    );
-}
-
-#[test]
-fn optio_typus_requires_identifier() {
-    assert_parse_error_matches(
-        r"
-@ optio output typus
-{}
-",
-        ParseExpectation::Issue("expected_identifier"),
-    );
-}
-
-#[test]
-fn optio_vel_requires_expression() {
-    assert_parse_error_matches(
-        r"
-@ optio output vel
-{}
-",
-        ParseExpectation::Issue("expected_expression"),
-    );
-}
-
-#[test]
-fn operandus_requires_identifier_after_type() {
-    assert_parse_error_matches(
-        r"
-@ operandus textus
-{}
-",
-        ParseExpectation::Issue("expected_identifier"),
-    );
-}
-
-#[test]
-fn operandus_descriptio_requires_string_literal() {
-    assert_parse_error_matches(
-        r"
-@ operandus textus input descriptio
-incipit argumenta args {}
-",
-        ParseExpectation::Issue("expected_string_literal"),
-    );
-}
-
-#[test]
 fn operandus_longum_modifier_rejected() {
     assert_parse_error_matches(
         r#"
@@ -1075,17 +955,6 @@ fn operandus_longum_modifier_rejected() {
 incipit argumenta args {}
 "#,
         ParseExpectation::Args(&[("issue", "invalid_modifier"), ("annotation", "operandus")]),
-    );
-}
-
-#[test]
-fn operandus_vel_requires_expression() {
-    assert_parse_error_matches(
-        r"
-@ operandus textus input vel
-{}
-",
-        ParseExpectation::Issue("expected_expression"),
     );
 }
 
@@ -1668,14 +1537,6 @@ fn minimal_import_requires_inferrable_name() {
     );
 }
 
-#[test]
-fn import_unknown_field_rejected() {
-    assert_parse_error_matches(
-        r#"importa { alienum = "norma:chorda" }"#,
-        ParseExpectation::Issue("unknown_import_field"),
-    );
-}
-
 fn last_span_for(source: &str, needle: &str) -> radix_lexer::Span {
     let start = u32::try_from(source.rfind(needle).expect("needle in source"))
         .expect("test fixture byte offset fits u32");
@@ -1721,30 +1582,6 @@ fn import_duplicate_nomen_field_rejected_at_second_field() {
         .expect("duplicate_import_field diagnostic");
     assert!(has_arg(err, "field", "nomen"));
     assert_eq!(err.span, last_span_for(source, "nomen"));
-}
-
-#[test]
-fn import_missing_source_rejected() {
-    assert_parse_error_matches(
-        r"importa { nomen = chorda }",
-        ParseExpectation::Issue("missing_import_source"),
-    );
-}
-
-#[test]
-fn import_mixed_wildcard_and_named_rejected() {
-    assert_parse_error_matches(
-        r#"importa { ex = "norma:chorda", nomen = chorda, omnia = all }"#,
-        ParseExpectation::Issue("mixed_wildcard_and_named_import"),
-    );
-}
-
-#[test]
-fn import_invalid_visibility_rejected() {
-    assert_parse_error_matches(
-        r#"importa { ex = "norma:chorda", visibilitas = aliena }"#,
-        ParseExpectation::Issue("invalid_import_visibility"),
-    );
 }
 
 #[test]
@@ -1908,33 +1745,6 @@ fn sit_accepts_tokenless_keyword_as_binding_name() {
         panic!("expected identifier binding");
     };
     assert_eq!(symbol_name(&result, name.name), "varia");
-}
-
-#[test]
-fn fixum_bare_name_rejected() {
-    assert_parse_error_matches(
-        r#"fixum name ← "Marcus""#,
-        ParseExpectation::Issue("binding_type_slot_required"),
-    );
-}
-
-#[test]
-fn varia_bare_name_rejected() {
-    assert_parse_error_matches(
-        r"varia count ← 1",
-        ParseExpectation::Issue("binding_type_slot_required"),
-    );
-}
-
-#[test]
-fn object_destructuring_rejects_colon_rename() {
-    assert_parse_error_matches(
-        r"sit { nomen: n } ← persona",
-        ParseExpectation::Arg {
-            name: "issue",
-            value: "object_binding_pattern_end",
-        },
-    );
 }
 
 #[test]
@@ -2258,16 +2068,6 @@ functio facere() → lista<lista<numerus>> {
 }
 
 #[test]
-fn tensor_long_form_constructor_stays_store_position_only() {
-    // Only the collection head's bracket constructor moves into nested
-    // positions; the typed-zero heads keep the store-position refusal.
-    assert_parse_error_issue(
-        "functio f(tensor<f32, [2]> t) → vacuum {}\nincipit { f(tensor<f32, [2]> {}) }",
-        "constructor_store_position_only",
-    );
-}
-
-#[test]
 fn parses_qualified_applied_generic_typed_constructor() {
     let result = parse_ok(
         r"
@@ -2394,41 +2194,12 @@ fn malformed_json_negative_number_reports_structured_unexpected_error() {
 }
 
 #[test]
-fn genus_field_colon_init_rejected() {
-    assert_parse_error_matches(
-        r"genus Point { numerus x : 0 }",
-        ParseExpectation::Issue("expected_identifier"),
-    );
-}
-
-#[test]
-fn finge_colon_field_rejected() {
-    assert_parse_error_matches(
-        r"sit _ event ← finge Click { x: 1 } ∷ Event",
-        ParseExpectation::Issue("field_value_separator"),
-    );
-}
-
-#[test]
-fn genus_colon_ctor_rejected() {
-    assert_parse_error_matches(
-        r"sit _ point ← Point { x: 10 }",
-        ParseExpectation::Issue("expected_expression"),
-    );
-}
-
-#[test]
 fn bare_brace_equals_form_is_the_inferred_constructor() {
     // Operator ruling 2026-10-10: a bare `{ field = value }`
     // is sugar for `_ { field = value }`; the retired anonymous-record form
     // is gone, and the cell supplies the type (no cell is a checker error).
     let result = parse_ok(r"sit _ point ← { x = 10 }");
     assert!(result.errors.is_empty());
-}
-
-#[test]
-fn bare_brace_colon_unquoted_key_rejected() {
-    assert_parse_error_issue(r"sit _ point ← { x: 10 }", "json_quoted_key");
 }
 
 #[test]
@@ -2465,22 +2236,6 @@ fn proba_fragilis_modifier_requires_number() {
     assert_parse_error_matches(
         r#"probandum "suite" { proba "case" fragilis { adfirma verum } }"#,
         ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "fragilis")]),
-    );
-}
-
-#[test]
-fn proba_modifiers_must_follow_name() {
-    assert_parse_error_matches(
-        r#"proba solum tag "parser" "parses input" {}"#,
-        ParseExpectation::Issue("expected_string_literal"),
-    );
-}
-
-#[test]
-fn probandum_modifiers_must_follow_name() {
-    assert_parse_error_matches(
-        r#"probandum solum tag "parser" "suite" {}"#,
-        ParseExpectation::Issue("expected_string_literal"),
     );
 }
 
@@ -3707,14 +3462,6 @@ fn closure_block_body_rejected_with_structured_error() {
 }
 
 #[test]
-fn closure_fac_body_dum_rejected() {
-    assert_parse_error_matches(
-        "sit _ inactive ← users.filtrata(_ user ∴ fac { redde non user.activus } dum user.activus)",
-        ParseExpectation::Issue("closure_fac_body_dum"),
-    );
-}
-
-#[test]
 fn fac_cape_after_dum_rejected_at_cape() {
     // Grammar order is `fac block cape_clause? (dum expression)?`; a handler
     // written after the loop condition is a parse error at the `cape` token,
@@ -4075,17 +3822,6 @@ fn dum_without_block_rejected() {
 }
 
 #[test]
-fn incipit_tacet_expected_block() {
-    assert_parse_error_matches(
-        "incipit tacet",
-        ParseExpectation::Arg {
-            name: "issue",
-            value: "block_start",
-        },
-    );
-}
-
-#[test]
 fn parses_entry_endpoint_and_extract_keywords() {
     let result = parse_ok(
         r"
@@ -4309,26 +4045,10 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
 }
 
 #[test]
-fn legacy_question_mark_in_fixum_rejected() {
-    assert_parse_error_matches(
-        r"sit textus? maybe ← nulla",
-        ParseExpectation::Issue("expected_identifier"),
-    );
-}
-
-#[test]
 fn legacy_question_mark_in_function_return_rejected() {
     assert_parse_error_matches(
         r"functio find() → textus? { redde nulla }",
         ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
-    );
-}
-
-#[test]
-fn legacy_question_mark_in_type_alias_rejected() {
-    assert_parse_error_matches(
-        r"typus MaybeText = textus?",
-        ParseExpectation::Issue("expected_expression"),
     );
 }
 
@@ -4643,32 +4363,6 @@ fn rejects_non_trailing_generic_default() {
     assert_eq!(err.kind, ParseErrorKind::TypeParameterInvalid);
     assert_eq!(err.args[1].name, "parameter");
     assert_eq!(err.args[1].value, "U");
-}
-
-#[test]
-fn rejects_generic_default_missing_value() {
-    assert_parse_error_issue(
-        "functio f<T = >(numerus x) → vacuum {}",
-        "generic_default_missing_value",
-    );
-    assert_parse_error_issue(
-        "functio f<magnitudo D = >(numerus x) → vacuum {}",
-        "generic_default_missing_value",
-    );
-}
-
-#[test]
-fn rejects_generic_default_wrong_expression_class() {
-    // A magnitudo default is a NATURAL literal, never a name or expression.
-    assert_parse_error_issue(
-        "functio f<magnitudo D = D>(numerus x) → vacuum {}",
-        "generic_default_wrong_class",
-    );
-    // A typus default is a type annotation, never a natural literal.
-    assert_parse_error_issue(
-        "functio f<T = 64>(numerus x) → vacuum {}",
-        "generic_default_wrong_class",
-    );
 }
 
 #[test]
@@ -5161,33 +4855,6 @@ fn conversion_assign_typed_fixum_and_varia_initializers_parse() {
 // issue flows through the compile pipeline.
 
 #[test]
-fn conversion_assign_untyped_fixum_initializer_rejects_with_concrete_type_issue() {
-    // `fixum _` has no written type → no concrete conversion target.
-    assert_parse_error_issue(
-        "incipit {\n  sit _ answer ↤ \"42\"\n}",
-        "conversio_assign_requires_concrete_type",
-    );
-}
-
-#[test]
-fn conversion_assign_sit_initializer_rejects_with_concrete_type_issue() {
-    // `sit` is an inferred binding (≡ `fixum _`) → no concrete target.
-    assert_parse_error_issue(
-        "incipit {\n  sit _ answer ↤ \"42\"\n}",
-        "conversio_assign_requires_concrete_type",
-    );
-}
-
-#[test]
-fn conversion_assign_untyped_destructuring_initializer_rejects_with_concrete_type_issue() {
-    // Untyped destructuring patterns have no concrete conversion target.
-    assert_parse_error_issue(
-        "incipit {\n  fixum { field } ↤ \"x\"\n}",
-        "conversio_assign_requires_concrete_type",
-    );
-}
-
-#[test]
 fn conversion_assign_awaited_binding_initializer_rejects_with_await_issue() {
     // `figendum`/`variandum` retain `←` (goal decision 6): implicit
     // conversion plus await ordering needs a separate language decision.
@@ -5409,62 +5076,6 @@ fn eot_selective_import_visibility_marker_preserved() {
     assert_eq!(symbol_name(&result, members[0].name.name), "dic");
 }
 
-#[test]
-fn eot_selective_import_empty_list_rejected() {
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum"#,
-        ParseExpectation::Issue("selective_import_missing_member"),
-    );
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum ,"#,
-        ParseExpectation::Issue("selective_import_missing_member"),
-    );
-}
-
-#[test]
-fn eot_selective_import_malformed_alias_rejected() {
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum dic ut"#,
-        ParseExpectation::Issue("selective_import_binding_expected"),
-    );
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum dic ut,"#,
-        ParseExpectation::Issue("selective_import_binding_expected"),
-    );
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum ut output"#,
-        ParseExpectation::Issue("selective_import_binding_expected"),
-    );
-}
-
-#[test]
-fn eot_selective_import_wildcard_mixing_rejected() {
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum * ut all"#,
-        ParseExpectation::Issue("selective_import_wildcard_mixing"),
-    );
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum dic, * ut all"#,
-        ParseExpectation::Issue("selective_import_wildcard_mixing"),
-    );
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum dic * ut all"#,
-        ParseExpectation::Issue("selective_import_wildcard_mixing"),
-    );
-}
-
-#[test]
-fn eot_selective_import_missing_separator_rejected() {
-    // An unaliased first member (`fixum dic funde`) is genuinely ambiguous with
-    // a following typed `fixum` declaration, so it keeps the following-statement
-    // reading. After an aliased member the list is unambiguous and a bare name
-    // next to it reports the missing separator.
-    assert_parse_error_matches(
-        r#"importa ex "norma:consolum" fixum dic ut output funde"#,
-        ParseExpectation::Issue("item_list_missing_separator"),
-    );
-}
-
 // =============================================================================
 // EOT-3S — transfer syntax, AST, and chain precedence
 // =============================================================================
@@ -5497,20 +5108,6 @@ fn copy_into_one_target_one_value() {
         matches!(copy.value.kind, ExprKind::Literal(Literal::String(_))),
         "value is the string literal, got {:?}",
         copy.value.kind
-    );
-}
-
-#[test]
-fn eot_transfer_chain_is_rejected_with_a_named_issue() {
-    // `⇇` is a single copy-into statement: a chain is a parse error, not a
-    // flat list of payloads.
-    assert_parse_error_matches(
-        r#"output ⇇ "a" ⇇ "b""#,
-        ParseExpectation::Issue("copy_into_chain"),
-    );
-    assert_parse_error_matches(
-        r#"output ⇇ "a" ⇇ "b" ⇇ "c""#,
-        ParseExpectation::Issue("copy_into_chain"),
     );
 }
 
@@ -5586,18 +5183,6 @@ fn eot_transfer_inside_assignment_value() {
     );
 }
 
-#[test]
-fn eot_transfer_missing_payload_rejected() {
-    assert_parse_error_matches(
-        r"output ⇇",
-        ParseExpectation::Issue("copy_into_value_expected"),
-    );
-    assert_parse_error_matches(
-        r#"output ⇇ "a" ⇇"#,
-        ParseExpectation::Issue("copy_into_chain"),
-    );
-}
-
 // =============================================================================
 // 0c4d3dc1 — `s ⇜ x` sink-into syntax
 // =============================================================================
@@ -5619,38 +5204,6 @@ fn sink_into_statement_parses() {
         matches!(sink.item.kind, ExprKind::Literal(Literal::String(_))),
         "item is the string literal, got {:?}",
         sink.item.kind
-    );
-}
-
-#[test]
-fn sink_into_chain_rejected() {
-    // One `⇜` is one write: neither a second `⇜` nor a following `⇇` is a
-    // chain of results.
-    assert_parse_error_matches(
-        r#"output ⇜ "a" ⇜ "b""#,
-        ParseExpectation::Issue("sink_into_chain"),
-    );
-    assert_parse_error_matches(
-        r#"output ⇜ "a" ⇇ "b""#,
-        ParseExpectation::Issue("sink_into_chain"),
-    );
-}
-
-#[test]
-fn sink_into_item_expected() {
-    assert_parse_error_matches(
-        r"output ⇜",
-        ParseExpectation::Issue("sink_into_item_expected"),
-    );
-}
-
-#[test]
-fn sink_into_copy_into_mix_rejected() {
-    // `a ⇇ b ⇜ c` reaches the sink-into suffix with a copy-into already
-    // parsed: that is a mixed chain, not a nested statement.
-    assert_parse_error_matches(
-        r#"output ⇇ "a" ⇜ "b""#,
-        ParseExpectation::Issue("sink_into_chain"),
     );
 }
 

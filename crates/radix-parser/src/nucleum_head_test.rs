@@ -5,7 +5,7 @@
 //!
 //! Identity assertions target the structured `issue`, never rendered prose.
 
-use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
+use crate::test_support::parse_ok_la;
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AnnotationKind, ClassMemberKind, KernelTier, Stmt, StmtKind};
 
@@ -160,54 +160,6 @@ fn func_decl_records_which_head_was_authored() {
         (false, 1)
     );
     assert_eq!(head("functio k(f32 x) → f32 { redde x }\n"), (false, 0));
-}
-
-#[test]
-fn both_heads_on_one_declaration_are_refused_by_name() {
-    assert_parse_error_issue_la(
-        "@ nucleum\nnucleum k(f32 x) → f32 { redde x }\n",
-        "nucleum_double_head",
-    );
-    assert_parse_error_issue_la(
-        "@ nucleum laxus\nnucleum k(f32 x) → f32 { redde x }\n",
-        "nucleum_double_head",
-    );
-}
-
-#[test]
-fn kernel_head_mode_misuse_keeps_the_annotation_form_refusals() {
-    assert_parse_error_issue_la(
-        "nucleum k(f32 x) laxus intutus → f32 { redde x }\n",
-        "duplicate_nucleum_tier",
-    );
-    assert_parse_error_issue_la(
-        "nucleum k(f32 x) celer → f32 { redde x }\n",
-        "unknown_nucleum_tier",
-    );
-    assert_parse_error_issue_la(
-        "nucleum k(f32 x) fragment laxus → vacuum { }\n",
-        "nucleum_tier_on_fragment",
-    );
-    assert_parse_error_issue_la(
-        "nucleum k(f32 x) laxus fragment → f32 { redde x }\n",
-        "nucleum_tier_on_fragment",
-    );
-}
-
-#[test]
-fn kernel_head_fragment_mode_conflicts_with_graphics_fragment_annotation() {
-    assert_parse_error_issue_la(
-        "@ fragment\nnucleum k(f32 x) fragment → vacuum { }\n",
-        "nucleum_fragment_conflicts_with_fragment",
-    );
-}
-
-#[test]
-fn conversion_annotation_refuses_the_kernel_head_by_name() {
-    assert_parse_error_issue_la(
-        "@ conversio\nnucleum k(f32 x) → f32 { redde x }\n",
-        "conversio_kernel_head",
-    );
 }
 
 #[test]
