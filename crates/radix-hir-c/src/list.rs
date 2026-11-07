@@ -29,12 +29,58 @@ use crate::expr::{AT_OUT_OF_RANGE, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
+use radix_hir::{
+    HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirParam,
+    HirParamMode, HirRangeKind, HirStatement, HirStatementKind,
+};
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
 use radix_lexer::octeti_literal::decode_octeti_hex;
-use radix_types::{BitsWidth, MirCollectionOp};
+use radix_types::{BitsWidth, MirCollectionOp, Type, TypeId};
 use std::fmt::Write as _;
+
+/// Extract the item type from the list/set shapes admitted by a keyed-sort expression.
+/// Aliases and access markers are transparent; other collections are refused by the C emitter.
+fn sort_element_type(types: &radix_types::TypeTable, ty: TypeId) -> Option<TypeId> {
+    let (_, ty) = types.peel_access_marker(ty);
+    match types.get(ty) {
+        Type::Alias(_, inner) => sort_element_type(types, *inner),
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::Set(element) => Some(*element),
+        _ => None,
+    }
+}
+
+/// Find a typed explicit return in the selector, ignoring nested closure bodies.
+fn sort_body_return_type(body: &HirBlock) -> Option<TypeId> {
+    struct ReturnType(Option<TypeId>);
+
+    impl radix_hir::visit::HirVisitor for ReturnType {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if !matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+                radix_hir::visit::walk_expr(self, expr);
+            }
+        }
+
+        fn visit_stmt(&mut self, statement: &HirStatement) {
+            if self.0.is_none()
+                && let HirStatementKind::Redde(Some(value)) = &statement.kind
+            {
+                self.0 = value.ty;
+            }
+            radix_hir::visit::walk_stmt(self, statement);
+        }
+    }
+
+    use radix_hir::visit::HirVisitor as _;
+    let mut found = ReturnType(None);
+    for statement in &body.statements {
+        found.visit_stmt(statement);
+    }
+    found.0
+}
 
 impl Emitter<'_> {
     /// Classify the expression's resolved type as a supported list and return its element class.
@@ -968,6 +1014,126 @@ impl Emitter<'_> {
         };
         self.need_class(result_class);
         Ok(Operand::new(text, Value::from(result_class)).with_effect(true))
+    }
+
+    /// Emit a stable keyed sort for an admitted scalar-key list body.
+    ///
+    /// The selector is queued as a regular non-capturing C helper, so its authored block is
+    /// evaluated once per element. An insertion sort moves source cells and cached keys together;
+    /// strict comparison leaves equal keys in their original order in either direction. This
+    /// first implementation admits signed integer keys and list/set sources, while rejecting
+    /// unsupported source or key storage explicitly.
+    ///
+    /// # Errors
+    /// Rejects missing selector facts, non-list sources, unsupported element/key classes, and
+    /// selector bodies that the ordinary closure emitter cannot lower.
+    pub(crate) fn sort_by_body(
+        &mut self,
+        direction: radix_hir::HirSortDirection,
+        source: &HirExpression,
+        binding: radix_hir::DefId,
+        name: Symbol,
+        body: &HirBlock,
+    ) -> Result<Operand, CodegenError> {
+        let source_type = source
+            .ty
+            .ok_or_else(|| unsupported("keyed sort source without a resolved type"))?;
+        let element_type = sort_element_type(self.types, source_type)
+            .ok_or_else(|| unsupported("keyed sort of a value that is not a list or set"))?;
+        let (Ty::List(elem) | Ty::Set(elem)) = classify(self.types, source_type)? else {
+            return Err(unsupported(
+                "keyed sort of a value that is not a list or set",
+            ));
+        };
+        let key_type = sort_body_return_type(body)
+            .ok_or_else(|| unsupported("keyed sort body without a resolved return"))?;
+        let key_class = classify(self.types, key_type)?;
+        if key_class != Ty::Int {
+            return Err(unsupported("keyed sort key outside the integer subset"));
+        }
+        if matches!(elem, Elem::Nested(_)) {
+            return Err(unsupported("keyed sort of a nested list"));
+        }
+
+        let param_type = classify(self.types, element_type)?;
+        self.need_class(param_type);
+        self.support.need(Helper::List(elem, ListOp::New));
+        self.support.need(Helper::List(Elem::Int, ListOp::New));
+
+        let key_name = self
+            .items_scope
+            .claim(&format!("f_sort_key_{}", self.closure_seq));
+        self.closure_seq += 1;
+        let param = HirParam {
+            def_id: binding,
+            name,
+            ty: element_type,
+            mode: HirParamMode::Owned,
+            optional: false,
+            sponte: false,
+            default: None,
+            span: body.span,
+        };
+        let callback_body = HirExpression {
+            id: radix_hir::HirId(0),
+            kind: HirExpressionKind::Block(body.clone()),
+            ty: Some(key_type),
+            span: body.span,
+        };
+        let ret = crate::ty::returns(self.types, key_type)?
+            .ok_or_else(|| unsupported("keyed sort key without a return class"))?;
+        self.closures.push(crate::closure::PendingClosure {
+            name: key_name.clone(),
+            params: vec![param],
+            param_types: vec![param_type],
+            pointee: vec![false],
+            ret: Some(ret),
+            body: callback_body,
+        });
+
+        let list = self.expr(source)?;
+        let list_text = list.text;
+        let list_ptr = self.elem_list_c_pointer(elem)?;
+        let item_type = self.elem_c_type(elem)?;
+        let key_ptr = self.elem_list_c_pointer(Elem::Int)?;
+        let arena = if self.arena { "faber_a, " } else { "" };
+        let source_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let sorted_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let keys_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let index_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let item_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let key_value_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let insertion_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let ordered = match direction {
+            radix_hir::HirSortDirection::Ascending => "<",
+            radix_hir::HirSortDirection::Descending => ">",
+        };
+        let text = format!(
+            "(__extension__ ({{ {list_ptr} {source_name} = ({list_text}); \
+             {list_ptr} {sorted_name} = faber_list_{}_new(faber_a, {source_name}->len); \
+             {key_ptr} {keys_name} = faber_list_i64_new(faber_a, {source_name}->len); \
+             for (int64_t {index_name} = 0; {index_name} < {source_name}->len; {index_name}++) {{ \
+             {item_type} {item_name} = {source_name}->items[{index_name}]; \
+             int64_t {key_value_name} = {key_name}({arena}{item_name}); \
+             int64_t {insertion_name} = {index_name}; \
+             while ({insertion_name} > 0 && {key_value_name} {ordered} {keys_name}->items[{insertion_name} - 1]) {{ \
+             {sorted_name}->items[{insertion_name}] = {sorted_name}->items[{insertion_name} - 1]; \
+             {keys_name}->items[{insertion_name}] = {keys_name}->items[{insertion_name} - 1]; \
+             {insertion_name}--; }} \
+             {sorted_name}->items[{insertion_name}] = {item_name}; \
+             {keys_name}->items[{insertion_name}] = {key_value_name}; }} \
+             {sorted_name}->len = {source_name}->len; {keys_name}->len = {source_name}->len; \
+             {sorted_name}; }}))",
+            self.elem_suffix(elem)?,
+        );
+        Ok(self.list_operand(text, elem).with_effect(true))
     }
 
     /// Emit a fresh sorted list from a list, set, or map projection.

@@ -550,6 +550,13 @@ impl Emitter<'_> {
                 source,
                 *source_mode == radix_hir::HirSortSource::Keys,
             ),
+            HirExpressionKind::Sort {
+                direction,
+                source,
+                binding: Some((binding, name)),
+                body: Some(body),
+                ..
+            } => self.sort_by_body(*direction, source, *binding, *name, body),
             HirExpressionKind::Struct(def_id, fields) => {
                 let given = fields
                     .iter()
