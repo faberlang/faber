@@ -22,13 +22,9 @@ pub(crate) const ERR_INDEXED_VIEW_RETURNS_VACUUM: &str = "indexed view kernel mu
 /// An indexed-view signature cannot be constructed without an input resource.
 pub(crate) const ERR_INDEXED_VIEW_REQUIRES_INPUT: &str =
     "indexed view kernel requires at least one input";
-/// A non-lane named builtin parameter has no recognized builtin spelling.
-/// Lane parameters choose global invocation X without using their name for classification.
-pub(crate) const ERR_KERNEL_BUILTIN_UNKNOWN_NAME: &str =
-    "kernel builtin parameter must use a known builtin name";
-/// Two parameters resolve to the same builtin, even if their spellings differ.
+/// Two lane parameters declare the same builtin identity.
 pub(crate) const ERR_KERNEL_BUILTIN_DUPLICATE_NAME: &str =
-    "kernel builtin parameter must not repeat a builtin name";
+    "kernel builtin parameter must not repeat a builtin input";
 /// A workgroup extent is zero, making dispatch division invalid.
 pub(crate) const ERR_KERNEL_WORKGROUP_NONZERO: &str = "kernel workgroup size must be nonzero";
 /// Resource reflection could not obtain an admissible scalar element layout.

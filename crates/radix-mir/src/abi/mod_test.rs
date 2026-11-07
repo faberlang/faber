@@ -10,7 +10,7 @@ use crate::{
 };
 use handroll::FxHashMap;
 use radix_hir::DefId;
-use radix_lexer::{Span, Symbol};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 fn family_marker_function(op: Option<MirCollectionOp>) -> MirFunction {
@@ -2200,6 +2200,102 @@ fn kernel_admission_adds_rank_three_and_four_with_rank_five_closed() {
     let error = require_kernel_device_view(rank5, &validation, false)
         .expect_err("rank 5 stays fail-closed");
     assert_eq!(error.issue, "mir_kernel_device_view_rank_unsupported");
+}
+
+#[test]
+fn builtin_parameter_spelling_does_not_select_builtin() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
+    let index_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut interner = Interner::new();
+    let builtin_spelling = interner.intern("workgroup_id_x");
+    let ordinary_spelling = interner.intern("lane_index");
+    let function = |name| MirFunction {
+        id: MirFunctionId(31),
+        source: Some(DefId(31)),
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: tensor_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: tensor_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+            MirParam {
+                local: MirLocalId(2),
+                name: Some(name),
+                ty: index_ty,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            },
+        ],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: vacuum_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let builtin_named = function(builtin_spelling);
+    let ordinarily_named = function(ordinary_spelling);
+
+    let builtin_named_signature = MirKernelSignature::storage_buffer_kernel_with_interner(
+        &builtin_named,
+        &validation,
+        &interner,
+    )
+    .expect("builtin-named index parameter keeps the positional indexed-view ABI");
+    let ordinarily_named_signature = MirKernelSignature::storage_buffer_kernel_with_interner(
+        &ordinarily_named,
+        &validation,
+        &interner,
+    )
+    .expect("renamed index parameter keeps the positional indexed-view ABI");
+
+    assert_eq!(
+        builtin_named_signature.builtin_inputs[0].builtin,
+        MirKernelBuiltin::GlobalInvocationX
+    );
+    assert_eq!(
+        builtin_named_signature.builtin_inputs[0]
+            .source_name
+            .as_deref(),
+        Some("workgroup_id_x")
+    );
+    let mut builtin_named_signature = builtin_named_signature;
+    let mut ordinarily_named_signature = ordinarily_named_signature;
+    for signature in [
+        &mut builtin_named_signature,
+        &mut ordinarily_named_signature,
+    ] {
+        for input in &mut signature.builtin_inputs {
+            input.source_name = None;
+        }
+    }
+    assert_eq!(builtin_named_signature, ordinarily_named_signature);
 }
 
 #[test]
