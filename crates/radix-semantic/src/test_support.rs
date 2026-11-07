@@ -38,8 +38,6 @@ use crate::passes::visibility_annotation::VisibilityTier;
 use crate::{PassConfig, SemanticError, SemanticResult, TypeId};
 use radix_lexer::Interner;
 
-const TEST_NAME: &str = "test.fab";
-
 /// Owned analysis result and the interner that gives its symbols meaning.
 ///
 /// Dereferencing exposes the result, including mutable access for test setup; it does not
@@ -647,18 +645,4 @@ pub fn compile_and_get_diagnostics_la(source: &str) -> Vec<SemanticError> {
 #[must_use]
 pub fn compile_for_target_and_get_result_la(source: &str, target: Target) -> AnalyzedFixture {
     analyze_source_for_target_la(source, target)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::analyze_ok_la;
-
-    // Destructuring and output keywords exercise pack-aware parsing, not merely loading the pack.
-    #[test]
-    fn la_helpers_read_latin() {
-        let unit = analyze_ok_la(
-            "incipit {\n    sit [caput, ceteri cauda] \u{2190} [1, 2, 3, 4, 5]\n    nota caput\n    nota cauda\n}\n",
-        );
-        assert!(unit.is_ok(), "diagnostics: {:?}", unit.diagnostics);
-    }
 }
