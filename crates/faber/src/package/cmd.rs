@@ -699,6 +699,14 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     } else {
         None
     };
+    let source_admitted =
+        !is_package && (stdin_source.is_some() || std::fs::read_to_string(&input_path).is_ok());
+    if source_admitted {
+        // The standalone compiler resolves imports through the shared module resolver. Wait until
+        // the target and input are admitted (including a successful stdin/file read) before the
+        // embedded runtime's full table can be materialized.
+        crate::library::configure_embedded_library_home_if_unset();
+    }
     let result = if is_package {
         package_compile_result(&config, &input_path, target)
     } else {

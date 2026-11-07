@@ -383,6 +383,7 @@ impl Command {
     /// and pre-installing fallback would make an embedded home appear configured. True only
     /// requests an installation attempt; existing configuration and materialization failure are
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
+    #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
             Self::Check(_)
@@ -391,10 +392,17 @@ impl Command {
             | Self::Convert(_)
             | Self::Test(_)
             | Self::Verify(_) => true,
-            Self::Build(args) => build_runs_a_single_file_lane(args),
+            Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
         }
     }
+}
+
+/// Whether `faber build` runs its input through a single-file lane that needs the standalone
+/// resolver's embedded-home setting. Package routes use their package resolver's own fallback.
+#[cfg(test)]
+pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool {
+    build_runs_a_single_file_lane(args)
 }
 
 /// Whether `faber build` runs its input through a single-file lane: the
@@ -409,6 +417,7 @@ impl Command {
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
+#[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
     let target = match args.target {

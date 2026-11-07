@@ -287,6 +287,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
     let started = Instant::now();
     let (report, unmatched_include, metadata) = match input_route {
         package::TestInputRoute::SingleFile => {
+            crate::commands::configure_embedded_library_fallback_if_needed(true);
             let (report, metadata) = run_single_file_with_options(
                 &config,
                 &input_path,
