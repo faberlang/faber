@@ -1479,6 +1479,7 @@ impl DenseCell {
 
     /// Copy a half-open element range to owned little-endian bytes without materializing zeros.
     /// `None` has the same unsupported-backing/range meaning as [`DenseStorage::with_le_bytes`].
+    #[allow(clippy::redundant_closure_for_method_calls)] // Preserves the callback's higher-ranked Cow lifetime.
     pub fn as_le_bytes(&self, range: Range<usize>) -> Option<Vec<u8>> {
         self.with_le_bytes(range, |bytes| bytes.into_owned())
     }
