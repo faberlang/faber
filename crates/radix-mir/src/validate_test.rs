@@ -5562,10 +5562,7 @@ fn tensor_extent_valid_axis_passes() {
     let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4, 6]));
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
     for axis in 0..2 {
-        let errors = validate(
-            &tensor_extent_program(&types, tensor, axis, number),
-            &types,
-        );
+        let errors = validate(&tensor_extent_program(&types, tensor, axis, number), &types);
         assert!(errors.is_empty(), "axis {axis}: {errors:?}");
     }
 }

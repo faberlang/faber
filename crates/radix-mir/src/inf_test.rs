@@ -83,11 +83,7 @@ fn inf_resolves_to_the_unsized_magnus_scalar_layout() {
         .layout_for_type(MirType::semantic(u8_ty))
         .expect("u8 layout");
     assert_eq!(layout.kind, MirLayoutKind::Scalar(MirScalarLayout::U8));
-    assert!(
-        table
-            .layout_for_type(MirType::semantic(float_inf))
-            .is_err()
-    );
+    assert!(table.layout_for_type(MirType::semantic(float_inf)).is_err());
 }
 
 #[test]
