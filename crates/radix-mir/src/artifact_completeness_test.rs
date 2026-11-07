@@ -13,7 +13,7 @@
 
 use super::*;
 use crate::boundary_abi::{MemberKernel, RegionArgumentLayout, derive_host_device_calls};
-use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
+use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirRefusedBackends};
 use crate::device_program::LaunchId;
 use crate::device_semantics::DeviceLegalityFacts;
 use crate::host_partition::{
@@ -75,7 +75,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     visibility: MirFunctionVisibility::Public,
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local: None,
-                    refused_backends: Default::default(),
+                    refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,
                 },

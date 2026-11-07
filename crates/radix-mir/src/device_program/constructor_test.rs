@@ -4,7 +4,7 @@ use super::build_device_program;
 use super::constructor::cycle_from;
 use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
 use crate::device::MirCompanionMap;
-use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
+use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirRefusedBackends};
 use crate::device_program::{
     BufferId, BufferLifetime, BufferRole, DeviceGradientLink, DeviceProgram, DeviceProgramLifetime,
     DeviceTrainableParam, DeviceTrainingFacts, LaunchId, ObservationCadence,
@@ -264,7 +264,7 @@ fn fixture_metadata(functions: &[MirFunction]) -> MirDeviceFunctionMetadataMap {
                     visibility: MirFunctionVisibility::Public,
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local: None,
-                    refused_backends: Default::default(),
+                    refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,
                 },
@@ -425,7 +425,7 @@ fn constructor_returns_program_and_semantics_from_validated_mir() {
     assert_eq!(device_program.results.len(), 1);
     assert_eq!(semantics.values.len(), 2);
     assert_eq!(semantics.bindings.len(), 2);
-    assert!(semantics.dependencies.is_empty());
+    assert_eq!(semantics.dependencies.len(), 0);
     device_program
         .validate_with_semantics(&semantics)
         .expect("constructor output passes the shared semantic gate");
@@ -2917,7 +2917,7 @@ fn single_lane_plan_is_selected_for_a_function_with_no_lane_loop() {
             &interner,
         )
         .expect("the single-lane shape has an ABI signature");
-    assert!(signature.builtin_inputs.is_empty());
+    assert_eq!(signature.builtin_inputs.len(), 0);
     assert_eq!(
         (
             signature.dispatch_size.x,
@@ -3597,7 +3597,7 @@ fn single_lane_named_kernel(
     }
 }
 
-/// Two SingleRun kernels that declare the same slot names and shapes own
+/// Two `SingleRun` kernels that declare the same slot names and shapes own
 /// their slots: the cross-kernel name join belongs to training and
 /// device-resident programs, so four distinct buffers result.
 #[test]

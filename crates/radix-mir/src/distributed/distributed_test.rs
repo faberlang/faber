@@ -294,7 +294,7 @@ fn cs1_derives_two_partitions_and_an_explicit_graph() {
             BufferId(8)
         ]
     );
-    assert!(partitions[0].results.is_empty());
+    assert_eq!(partitions[0].results.len(), 0);
     let p0_values: Vec<u32> = partitions[0].placements.iter().map(|p| p.value.0).collect();
     assert_eq!(p0_values, vec![1, 2, 3, 4, 6, 8]);
 
@@ -351,7 +351,7 @@ fn transfer_carries_byte_direction_dtype_layout_path_generations_boundary() {
     assert_eq!(m.producer_generation, 1);
     assert_eq!(m.consumer_generation, 1);
     assert_eq!(m.element_ty.semantic_id(), f32.semantic_id());
-    assert!(m.completion_boundary.barriers.is_empty());
+    assert_eq!(m.completion_boundary.barriers.len(), 0);
     assert_eq!(m.completion_boundary.launches, vec![LaunchId(1)]);
 
     // Transfer 1: O (value 7) P1 → P0, read by launch 5 on P0, committing
@@ -591,7 +591,7 @@ fn cross_partition_write_emits_a_writeback_transfer() {
     // transfer P0 → P1.
     assert_eq!(partitions.len(), 2);
     assert_eq!(partitions[0].launches, vec![LaunchId(1)]);
-    assert!(partitions[1].launches.is_empty());
+    assert_eq!(partitions[1].launches.len(), 0);
 
     let transfers = graph.transfers();
     assert_eq!(transfers.len(), 1);
@@ -615,7 +615,7 @@ fn empty_facts_derive_no_partitions_and_no_transfers() {
     let (_types, program) = cs1_program();
     let (partitions, graph) = derive(&program, &[]);
 
-    assert!(partitions.is_empty());
-    assert!(graph.transfers().is_empty());
-    assert!(graph.collectives().is_empty());
+    assert_eq!(partitions.len(), 0);
+    assert_eq!(graph.transfers().len(), 0);
+    assert_eq!(graph.collectives().len(), 0);
 }

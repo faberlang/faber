@@ -402,7 +402,7 @@ fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
     assert_eq!(signature.input.binding, 0);
     assert_eq!(signature.input.access, MirKernelResourceAccess::Read);
     assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
-    assert!(signature.extra_inputs.is_empty());
+    assert_eq!(signature.extra_inputs.len(), 0);
     assert_eq!(signature.output.element_ty, scalar_ty);
     assert_eq!(signature.output.element_count, 1);
     assert_eq!(signature.output.binding, 1);
@@ -1266,7 +1266,7 @@ fn transpose_signature_applies_elementwise_style_dispatch() {
     );
     assert_eq!(signature.input.element_count, 16);
     assert_eq!(signature.output.element_count, 16);
-    assert!(signature.extra_inputs.is_empty());
+    assert_eq!(signature.extra_inputs.len(), 0);
 
     // The typed plan pass admits the transpose kernel: the body resolves
     // the rank-2 Transpose recipe over the contract-shaped signature.
@@ -2259,10 +2259,10 @@ fn single_lane_form_synthesizes_a_one_lane_signature() {
 
     assert_eq!(signature.input.binding, 0);
     assert_eq!(signature.input.source_local, Some(MirLocalId(0)));
-    assert!(signature.extra_inputs.is_empty());
+    assert_eq!(signature.extra_inputs.len(), 0);
     assert_eq!(signature.output.binding, 1);
     assert_eq!(signature.output.source_local, Some(MirLocalId(1)));
-    assert!(signature.builtin_inputs.is_empty());
+    assert_eq!(signature.builtin_inputs.len(), 0);
     assert_eq!(
         (
             signature.dispatch_size.x,
@@ -2405,7 +2405,7 @@ fn device_view_element_count_refuses_zero_and_overflow() {
 
 const RECORD: DefId = DefId(7);
 
-/// A record element (`f16 scale`, `i8[32] data` = Q8_0's 34 bytes) reflects
+/// A record element (`f16 scale`, `i8[32] data` = `Q8_0`'s 34 bytes) reflects
 /// as one raw-byte cell of the resolved struct size; an `f64` field stays
 /// refused by name.
 #[test]
