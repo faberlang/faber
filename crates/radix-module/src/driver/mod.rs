@@ -430,8 +430,11 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
     // A loaded FHIR unit still needs target qualification. With the same
     // configuration, repeating qualification on source-analyzed facts is a no-op.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut analysis, &session.config, name, source) {
+        let has_errors = qualify_errors.iter().any(Diagnostic::is_error);
         analysis.diagnostics.extend(qualify_errors);
-        return CompileResult { output: None, diagnostics: analysis.diagnostics };
+        if has_errors {
+            return CompileResult { output: None, diagnostics: analysis.diagnostics };
+        }
     }
 
     if analysis.cli_program.is_some() {
@@ -3065,8 +3068,11 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     // folds and build-time evaluation before emission. Source-preserving Faber
     // and FHIR routes keep authored constant forms instead.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut unit, &session.config, name, body) {
+        let has_errors = qualify_errors.iter().any(Diagnostic::is_error);
         unit.diagnostics.extend(qualify_errors);
-        return Err(unit.diagnostics);
+        if has_errors {
+            return Err(unit.diagnostics);
+        }
     }
     if !rust_omit.is_empty() {
         unit.hir
