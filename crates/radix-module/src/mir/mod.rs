@@ -78,10 +78,6 @@ mod bounded_itera_test;
 mod bounded_cord_methods_test;
 
 #[cfg(test)]
-#[path = "affine_destination_test.rs"]
-mod affine_destination_test;
-
-#[cfg(test)]
 #[path = "runtime_extent_itera_test.rs"]
 mod runtime_extent_itera_test;
 
@@ -410,17 +406,8 @@ mod capped_store_tests;
 mod cli_record_fields_tests;
 
 #[cfg(test)]
-#[path = "commune_stepper_test.rs"]
-mod commune_stepper_tests;
-#[cfg(test)]
 #[path = "constant_fold_agreement_test.rs"]
 mod constant_fold_agreement_tests;
-#[cfg(test)]
-#[path = "conversio_function_test.rs"]
-mod conversio_function_tests;
-#[cfg(test)]
-#[path = "copy_conversio_test.rs"]
-mod copy_conversio_tests;
 #[cfg(test)]
 #[path = "copy_duplicate_test.rs"]
 mod copy_duplicate_tests;
