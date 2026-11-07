@@ -9,6 +9,10 @@ syntax = "box.values.append(value)"
 related = ["list<T, size N>", "append"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "bounded collection push at capacity"
+
 +++ faber
 class Box {
     mut list<int, size 1> values
