@@ -116,6 +116,9 @@ pub const GEOMETRY_PLAN_NOT_COVERED: &str = "geometry_plan_not_covered";
 /// Context usually carries `reason`; index-width refusals can also report `elements` and `max`.
 /// This includes zero-workgroup refusals from the common dispatch-to-grid conversion.
 pub const GEOMETRY_SHAPE_NOT_COVERED: &str = "geometry_shape_not_covered";
+/// The first-stage grouped scan lane count exceeds the 32-bit addressable lane limit.
+/// Arguments are `elements`, `buckets`, `lanes`, and `limit`.
+pub const GEOMETRY_SCAN_LANE_COUNT_LIMIT: &str = "geometry_scan_lane_count_limit";
 
 impl GeometryError {
     /// Keep error identity separate from rendered context; no localization or reporting occurs.
@@ -596,8 +599,9 @@ fn element_counts_allowing_empty(
 /// Propagates delegated shape/plan errors. Reduction additionally refuses an absent/wrong-rank
 /// source, more than `i32::MAX` source elements, zero workgroup/group count, overflowing group
 /// counts or stage extents, inconsistent grouped output shapes, and grids that do not fit `u32`.
-/// Scan stage grid overflow returns [`GEOMETRY_EXTENT_OVERFLOW`]. No target limits or actual
-/// scratch allocations are checked; the caller supplies a valid admitted plan.
+/// Scan stage grid overflow returns [`GEOMETRY_EXTENT_OVERFLOW`], and a planned first-stage lane
+/// count above the 32-bit addressable range returns [`GEOMETRY_SCAN_LANE_COUNT_LIMIT`]. No target
+/// limits or actual scratch allocations are checked; the caller supplies a valid admitted plan.
 pub fn launch_stages_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -1223,8 +1227,10 @@ pub struct ScanLayout {
 /// Returns [`GEOMETRY_SHAPE_NOT_COVERED`] with a `reason` for a non-scan plan, wrong resource-list
 /// length, absent/wrong-rank source, overflowing source count, too many source elements, an output
 /// shape unlike the source, zero workgroup/capacity/group count/element width, or scratch-byte
-/// overflow. It does not check target allocation limits or narrow stage grids; the latter belongs
-/// to [`launch_stages_for_call`].
+/// overflow. A first-stage lane count above the 32-bit addressable range returns
+/// [`GEOMETRY_SCAN_LANE_COUNT_LIMIT`] with `elements`, `buckets`, `lanes`, and `limit`. It does not
+/// check target allocation limits or narrow stage grids; the latter belongs to
+/// [`launch_stages_for_call`].
 pub fn scan_layout_for_call(
     unit: &KernelUnit,
     shapes: &[Vec<u64>],
@@ -1274,15 +1280,31 @@ pub fn scan_layout_for_call(
     }
     // All stage emitters must use the same row limit: the prefix pass launches `blocks * groups`
     // workgroups, so reducing rows keeps its lane indices within the shared 32-bit grid domain.
+    let groups = u64::from(*group_count);
     let blocks = elements.div_ceil(u64::from(*workgroup)).min(u64::from(
         crate::kernel_plan::grouped_partial_rows(*blocks_cap, *workgroup, u64::from(*group_count)),
     ));
+    // Every stage emitter uses the same row limit. A single grouped row can still exceed the
+    // addressable lane range when the group count itself is large; refuse that planned launch
+    // here, before scratch allocation or launch submission.
+    let first_stage_lanes = u128::from(blocks) * u128::from(groups) * u128::from(*workgroup);
+    let lane_limit = u128::from(u32::MAX);
+    if first_stage_lanes > lane_limit {
+        return Err(GeometryError::new(
+            GEOMETRY_SCAN_LANE_COUNT_LIMIT,
+            vec![
+                ("elements", elements.to_string()),
+                ("buckets", groups.to_string()),
+                ("lanes", first_stage_lanes.to_string()),
+                ("limit", lane_limit.to_string()),
+            ],
+        ));
+    }
     let chunk_elements = if blocks == 0 {
         0
     } else {
         elements.div_ceil(blocks)
     };
-    let groups = u64::from(*group_count);
     let prefix_bytes = blocks
         .checked_mul(chunk_elements)
         .and_then(|n| n.checked_mul(u64::from(*element_bytes)))
