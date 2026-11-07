@@ -107,6 +107,22 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
 }
 
 #[test]
+fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
+    let case = "conversio/bits/bits-scalar-conversion";
+    let source = root()
+        .join("corpus")
+        .join("reference")
+        .join(format!("{case}.fab"));
+    let runner = run(&source, "runner");
+    let jit = run(&source, "clif-jit");
+    let expected = golden(case);
+    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
+    assert_eq!(runner.stdout, expected, "{case}: runner matches golden");
+    assert_eq!(jit.status.code(), Some(0), "{case}: clif-jit succeeds");
+    assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT matches runner");
+}
+
+#[test]
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     for (case, shape, status, stdout) in [
         (
@@ -114,12 +130,6 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
             "call handler conversation",
             0,
             "caught bad 4\n",
-        ),
-        (
-            "conversio/bits/bits-scalar-conversion",
-            "b64 to u64 conversion",
-            0,
-            "",
         ),
         (
             "operator-group/cup/mut-param",
@@ -291,11 +301,6 @@ fn small_unsupported_programs_decline_before_even_the_first_print() {
             "handler",
             "@ call 'm:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call 'm:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
             "call handler conversation",
-        ),
-        (
-            "bits",
-            "main {\n    print \"before\"\n    let b64 b ← 0xffffffffffffffff\n    let u64 n ← b ↦ u64\n    print n\n}\n",
-            "b64 to u64 conversion",
         ),
         (
             "mut_union",

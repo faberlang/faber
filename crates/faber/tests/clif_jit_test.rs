@@ -1041,11 +1041,10 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     }
 }
 
-/// A byte list read as `u64` that reaches a consumer which would narrow it (a print) has no exact
-/// flow: the default engine refuses the compile-time decline before output, while the explicitly
-/// requested reference route prints the full unsigned value.
+/// A byte list read as `u64` preserves every bit, including the high bit; the runner, explicit
+/// CLIF JIT route, and default engine print the same unsigned value.
 #[test]
-fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
+fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(
         dir.path(),
@@ -1056,22 +1055,16 @@ fn a_byte_list_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n18446744073709551615\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
-    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
-    let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, Some(69), "{plain:?}");
-    assert!(plain.stdout.is_empty(), "the program never ran");
-    assert_eq!(first_error_code(&plain.stderr), Some("ENGINE001"));
-    assert!(plain.stderr.contains("clif-jit declined"), "{plain:?}");
-    assert!(plain.stderr.contains("--device reference"), "{plain:?}");
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+    let default = outcome(faber().arg("run").arg(&source));
+    assert_eq!(default.status, Some(0), "{default:?}");
+    assert_eq!(default.stdout, runner.stdout);
 }
 
-/// A raw 64-bit pattern read as `u64` that reaches a consumer which would narrow it (a print)
-/// has no exact flow: the default engine refuses the compile-time decline before output, while
-/// the explicitly requested reference route prints the full unsigned value.
+/// A raw 64-bit pattern read as `u64` preserves its unsigned value through CLIF JIT.
 #[test]
-fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
+fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(
         dir.path(),
@@ -1082,13 +1075,9 @@ fn a_bit_pattern_read_as_u64_that_would_narrow_declines_before_running() {
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n13836183955189006336\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(jit.status, Some(65), "{}", jit.stderr);
-    assert!(jit.stdout.is_empty(), "the refusal precedes all output");
-    assert_eq!(first_error_code(&jit.stderr), Some("CODEGEN001"));
-    let plain = outcome(faber().arg("run").arg(&source));
-    assert_eq!(plain.status, Some(69), "{plain:?}");
-    assert!(plain.stdout.is_empty(), "the program never ran");
-    assert_eq!(first_error_code(&plain.stderr), Some("ENGINE001"));
-    assert!(plain.stderr.contains("clif-jit declined"), "{plain:?}");
-    assert!(plain.stderr.contains("--device reference"), "{plain:?}");
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+    let default = outcome(faber().arg("run").arg(&source));
+    assert_eq!(default.status, Some(0), "{default:?}");
+    assert_eq!(default.stdout, runner.stdout);
 }
