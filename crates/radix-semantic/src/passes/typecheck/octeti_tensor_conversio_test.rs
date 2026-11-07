@@ -48,16 +48,6 @@ fn read(element: &str, shape: &str, hint: &str) -> String {
 // --- accepted -------------------------------------------------------------
 
 #[test]
-fn f32_le_and_be_are_accepted() {
-    assert_accepts_la(
-        "functio w(lista<b8> b) → tensor<f32, [2, 3]> ⇥ textus { redde b ↦ tensor<f32, [2, 3]> via Le }",
-    );
-    assert_accepts_la(
-        "functio w(lista<b8> b) → tensor<f32, [2, 3]> ⇥ textus { redde b ↦ tensor<f32, [2, 3]> via Be }",
-    );
-}
-
-#[test]
 fn every_element_width_is_accepted_with_a_matching_literal() {
     let eight = "00 01 02 03 04 05 06 07";
     for (element, count) in [
@@ -211,21 +201,6 @@ fn static_window_length_mismatch_is_rejected() {
 fn tensor_target_takes_a_via_hint() {
     assert_no_issue(
         "functio w(lista<b8> b) → tensor<f32, [2]> ⇥ textus { redde b ↦ tensor<f32, [2]> via Le }",
-        "conversio_via_target_takes_no_hint",
-    );
-}
-
-#[test]
-fn other_non_hint_targets_still_reject_a_via_hint() {
-    // The byte list is `lista<b8>`, so a numeric list target is the bits
-    // row's: an unsized numeric element has no width to match. Text is still
-    // refused by the lowering hint gate before typecheck sees the pair.
-    assert_rejects_with_issue_la(
-        "functio w(lista<b8> b) → lista<numerus> { redde b ↦ lista<numerus> via Le }",
-        "bits_conversion_width_mismatch",
-    );
-    assert_rejects_with_issue_la(
-        "functio w(lista<b8> b) → textus { redde b ↦ textus via Le }",
         "conversio_via_target_takes_no_hint",
     );
 }

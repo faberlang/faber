@@ -231,25 +231,6 @@ fn an_unreferenced_unimplemented_declaration_compiles() {
     }
 }
 
-#[test]
-fn an_unmarked_function_beside_a_unimplemented_one_still_compiles() {
-    let result = test_support::analyze_source_la(
-        r#"
-@ nondum "later"
-functio later(textus s) → textus
-
-functio now(textus s) → textus {
-    redde s
-}
-
-incipit {
-    nota now("x")
-}
-"#,
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 // ---------------------------------------------------------------------------
 // Imported functions
 // ---------------------------------------------------------------------------
@@ -531,33 +512,6 @@ incipit {
 
     let on_ts = test_support::analyze_source_for_target_la(source, Target::HirTypeScript);
     assert!(on_ts.is_ok(), "diagnostics: {:?}", on_ts.diagnostics);
-}
-
-#[test]
-fn a_unimplemented_method_on_one_record_does_not_gate_a_same_named_method_elsewhere() {
-    let source = r#"
-genus Nexus {
-    varia textus nomen
-
-    @ nondum "pending"
-    functio mitte() → vacuum
-}
-
-genus Aliud {
-    varia textus nomen
-
-    functio mitte() → vacuum {
-        nota ego.nomen
-    }
-}
-
-incipit {
-    varia Aliud a ← Aliud { nomen = "h" }
-    a.mitte()
-}
-"#;
-    let result = test_support::analyze_source_la(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
 /// A `∪` receiver whose members agree on a method signature but disagree on

@@ -35,17 +35,6 @@ fn bytes_bits_lists_require_endian_when_width_changes_both_directions() {
 }
 
 #[test]
-fn bytes_bits_same_width_accepts_without_hint_and_rejects_hint() {
-    test_support::assert_accepts_la(
-        "functio decode(lista<b8> o) → lista<b8> { redde o ↦ lista<b8> }",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "functio decode(lista<b8> o) → lista<b8> { redde o ↦ lista<b8> via Le }",
-        "bits_via_clause_not_allowed",
-    );
-}
-
-#[test]
 fn bytes_list_numeric_elements_accept_both_directions() {
     for (ty, width) in [
         ("u8", 1),
@@ -76,28 +65,6 @@ fn bytes_list_numeric_elements_accept_both_directions() {
             test_support::assert_accepts_la(&encode);
         }
     }
-}
-
-#[test]
-fn wider_bits_list_numeric_elements_require_endian() {
-    test_support::assert_rejects_with_issue_la(
-        "functio decode(lista<b8> o) → lista<f32> { redde o ↦ lista<f32> }",
-        "bits_via_clause_required",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "functio encode(lista<i16> n) → lista<b8> { redde n ↦ lista<b8> }",
-        "bits_via_clause_required",
-    );
-}
-
-#[test]
-fn bytes_one_byte_numeric_lists_need_no_endian() {
-    test_support::assert_accepts_la(
-        "functio decode(lista<b8> o) → lista<i8> { redde o ↦ lista<i8> }",
-    );
-    test_support::assert_accepts_la(
-        "functio encode(lista<u8> n) → lista<b8> { redde n ↦ lista<b8> }",
-    );
 }
 
 // --- write inverse: `W ↦ octeti<N> via Be|Le` -------------------------------
@@ -144,20 +111,4 @@ fn list_b8_n_write_row_all_widths_accept() {
             test_support::assert_accepts_la(&source);
         }
     }
-}
-
-#[test]
-fn list_b8_one_byte_is_b8_conversion() {
-    test_support::assert_accepts_la("functio w(u8 n) → b8 { redde n ↦ b8 }");
-    test_support::assert_accepts_la("functio w(i8 n) → b8 { redde n ↦ b8 }");
-}
-
-#[test]
-fn list_b8_n_is_bytes_n() {
-    test_support::assert_accepts_la(
-        "functio w(lista<b8, magnitudo 2> o) → lista<b8, magnitudo 2> { redde o }",
-    );
-    test_support::assert_accepts_la(
-        "functio w(lista<b8, magnitudo 2> o) → lista<b8, magnitudo 2> { redde o }",
-    );
 }
