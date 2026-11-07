@@ -247,7 +247,7 @@ pub(super) fn open_query(
             return QueryAction::Idle;
         }
     };
-    run_query(path, statement, &values, columns, reply, commands, state)
+    run_query(path, statement, &values, &columns, reply, commands, state)
 }
 
 /// Retain a statement/rows borrow while accepting next and close requests on the same owner.
@@ -259,7 +259,7 @@ fn run_query(
     path: &str,
     mut statement: Statement<'_>,
     values: &[Value],
-    columns: Vec<String>,
+    columns: &[String],
     reply: ReplyCallback,
     commands: &Receiver<SessionCommand>,
     state: &SessionState,
@@ -278,7 +278,7 @@ fn run_query(
         };
     // Publish before stepping so consumers can establish their column mapping even for no rows.
     // A later automatic SQLite reprepare can change that mapping; next_query_row checks it again.
-    reply(Ok(query_metadata_reply(&columns)));
+    reply(Ok(query_metadata_reply(columns)));
     let mut ordinal = 0_i64;
     loop {
         let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
@@ -292,7 +292,7 @@ fn run_query(
                     reply(Err(error));
                     continue;
                 }
-                match next_query_row(&mut rows, &mut ordinal, &columns, path) {
+                match next_query_row(&mut rows, &mut ordinal, columns, path) {
                     Ok(Some(row)) => reply(Ok(next_reply(false, row))),
                     Ok(None) => {
                         drop(rows);
