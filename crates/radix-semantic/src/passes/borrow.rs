@@ -1655,10 +1655,22 @@ impl<'a> BorrowChecker<'a> {
         if self.types.is_exclusive_value(ty) || !self.is_aliasing_type(ty) {
             return;
         }
-        let place = Self::place_key(init).map(|(source, _)| source);
+        let element_storage = self
+            .element_read_root_def_id(init)
+            .map(|root| self.element_storage_names(root))
+            .unwrap_or_default();
+        let place = if element_storage.is_empty() {
+            Self::place_key(init).map(|(source, _)| source)
+        } else {
+            None
+        };
         let sources = match place {
             Some(source) => vec![source],
-            None => self.call_result_sources(init),
+            None => {
+                let mut sources = self.call_result_sources(init);
+                sources.extend(element_storage);
+                sources
+            }
         };
         if sources.is_empty() {
             return;
@@ -1823,7 +1835,7 @@ impl<'a> BorrowChecker<'a> {
     /// mutable borrow, like reading that storage directly. This helper does not
     /// query region entries; the normal expression walk still checks the base.
     fn read_element_storage(&mut self, expr: &HirExpression) {
-        let Some(root) = Self::root_def_id(expr) else {
+        let Some(root) = self.element_read_root_def_id(expr) else {
             return;
         };
         let borrowed = self
@@ -1835,16 +1847,36 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// Whether `expr` reads an element (index or field projection) rather
-    /// than naming a binding itself.
-    fn is_element_read(expr: &HirExpression) -> bool {
+    /// Whether `expr` reads an element (index, tuple projection, or a
+    /// container's `apud` method) rather than naming a binding itself.
+    fn element_read_root_def_id(&self, expr: &HirExpression) -> Option<DefId> {
         match &expr.kind {
-            HirExpressionKind::Field(..) | HirExpressionKind::Index(..) => true,
-            HirExpressionKind::Deref(inner) | HirExpressionKind::NonNull(inner, _) => {
-                Self::is_element_read(inner)
+            HirExpressionKind::Field(..) | HirExpressionKind::Index(..) => Self::root_def_id(expr),
+            HirExpressionKind::MethodCall(receiver, method, _, args, _)
+                if self.is_container_element_read_method(receiver, *method, args.len()) =>
+            {
+                Self::root_def_id(receiver)
             }
-            _ => false,
+            HirExpressionKind::Deref(inner) | HirExpressionKind::NonNull(inner, _) => {
+                self.element_read_root_def_id(inner)
+            }
+            _ => None,
         }
+    }
+
+    /// Identify a registered container element read by its canonical intrinsic
+    /// row, not by a localized spelling or a method name alone.
+    fn is_container_element_read_method(
+        &self,
+        receiver: &HirExpression,
+        method: radix_lexer::Symbol,
+        arity: usize,
+    ) -> bool {
+        receiver
+            .ty
+            .zip(self.interner.strings().get(method.0 as usize))
+            .and_then(|(ty, name)| lookup_method_for_type_id(ty, self.types, name, arity))
+            .is_some_and(|entry| entry.faber_name == "apud")
     }
 
     /// Conservative call-result aliases inferred from parameter/result types.
@@ -2029,13 +2061,16 @@ impl<'a> BorrowChecker<'a> {
     /// successful registrations before that failure stay until the call scope
     /// is popped. Hash iteration gives no stable order after the root.
     fn borrow_arg_storage(&mut self, expr: &HirExpression, kind: BorrowKind) {
-        let Some(root) = Self::root_def_id(expr) else {
+        let Some(root) = self
+            .element_read_root_def_id(expr)
+            .or_else(|| Self::root_def_id(expr))
+        else {
             self.check_expr(expr);
             return;
         };
         self.check_projection_inputs(expr);
         let mut storage = self.storage_names(root);
-        if Self::is_element_read(expr) {
+        if self.element_read_root_def_id(expr).is_some() {
             storage.extend(self.element_storage_names(root));
         }
         let mut names = vec![root];
@@ -2253,6 +2288,14 @@ impl<'a> BorrowChecker<'a> {
                         }
                     }
                     radix_hir::HirNonNullKind::Value | radix_hir::HirNonNullKind::Member(_) => {}
+                }
+            }
+            HirExpressionKind::MethodCall(receiver, method, _, args, _)
+                if self.is_container_element_read_method(receiver, *method, args.len()) =>
+            {
+                self.check_projection_inputs(receiver);
+                for arg in args {
+                    self.check_expr(&arg.expr);
                 }
             }
             _ => {}
@@ -3325,6 +3368,9 @@ impl HirVisitor for BorrowChecker<'_> {
                 _ => self.visit_expr(inner),
             },
             HirExpressionKind::MethodCall(receiver, method, _type_args, args, _) => {
+                if self.is_container_element_read_method(receiver, *method, args.len()) {
+                    self.read_element_storage(expr);
+                }
                 // A call is a receiver write when the registry marks the
                 // intrinsic as mutating its receiver (value-returning in-place
                 // mutators such as `remove_last` included). A method with no
