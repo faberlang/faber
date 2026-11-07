@@ -196,7 +196,7 @@ pub fn build_package_c_from_graph(
         let (code, unit_allocates) =
             emit_unit(&package.nodes[id], plan, false, options.host_worker_count)?;
         allocates |= unit_allocates;
-        emitted.insert(id.clone(), (code, unit_allocates));
+        emitted.insert(id.clone(), code);
     }
     if allocates {
         for (id, plan) in &plans {
@@ -432,7 +432,7 @@ fn write_unit_set(
     package: &AnalyzedProgram,
     options: &CPackageOptions,
     plans: &Plans,
-    emitted: &BTreeMap<ModuleId, (String, bool)>,
+    emitted: &BTreeMap<ModuleId, String>,
 ) -> Result<CPackageBuild, Vec<Diagnostic>> {
     std::fs::create_dir_all(&options.output_dir).map_err(|error| {
         vec![crate::package_diagnostic_error(format!(
@@ -442,7 +442,7 @@ fn write_unit_set(
     })?;
     let mut units = Vec::with_capacity(emitted.len());
     let mut entry_path = None;
-    for (id, (code, _)) in emitted {
+    for (id, code) in emitted {
         let Some(plan) = plans.get(id) else {
             continue;
         };
