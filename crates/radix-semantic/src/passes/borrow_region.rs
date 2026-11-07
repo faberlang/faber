@@ -836,17 +836,12 @@ enum ComponentBody<'a> {
 /// Separate deferred/lane bodies from operands evaluated at the enclosing definition site.
 fn separate_component(kind: &HirExpressionKind) -> Option<SeparateComponent<'_>> {
     match kind {
-        HirExpressionKind::Clausura(_, _, _, body) => Some(SeparateComponent {
-            operands: Vec::new(),
-            body: ComponentBody::Expr(body),
-        }),
-        // A `praefixum` block evaluates at build time: like a closure body,
-        // it runs outside the flow around its definition, so the names it
-        // reads count as used at the definition site.
-        HirExpressionKind::Praefixum(body) => Some(SeparateComponent {
-            operands: Vec::new(),
-            body: ComponentBody::Expr(body),
-        }),
+        HirExpressionKind::Clausura(_, _, _, body) | HirExpressionKind::Praefixum(body) => {
+            Some(SeparateComponent {
+                operands: Vec::new(),
+                body: ComponentBody::Expr(body),
+            })
+        }
         HirExpressionKind::Reduction {
             source,
             group,
