@@ -1037,7 +1037,7 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
     match tag {
         t if t == abi::TAG_INT as i32 => Value::Int(bits),
         t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
-            Value::Float(f64::from_bits(bits as u64))
+            Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
         t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
@@ -1098,8 +1098,11 @@ fn collect_if_due(state: &mut BridgeState, extra_roots: &[i64]) {
 fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i64) {
     match value {
         Value::Int(bits) => (abi::TAG_INT as i32, *bits),
-        Value::UInt(bits) => (abi::TAG_INT as i32, *bits as i64),
-        Value::Float(bits) => (abi::TAG_FLOAT as i32, bits.to_bits() as i64),
+        Value::UInt(bits) => (abi::TAG_INT as i32, i64::from_ne_bytes(bits.to_ne_bytes())),
+        Value::Float(bits) => (
+            abi::TAG_FLOAT as i32,
+            i64::from_ne_bytes(bits.to_bits().to_ne_bytes()),
+        ),
         Value::Bool(set) => (abi::TAG_BOOL as i32, i64::from(*set)),
         Value::Tensor(tensor) => {
             let handle = tensor_handle(state, tensor);
