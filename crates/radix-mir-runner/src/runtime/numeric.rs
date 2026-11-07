@@ -369,14 +369,15 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Get an active Place base-slot type, ignoring projections; non-places/missing metadata yield
     /// `None`.
     pub(super) fn operand_semantic_type(&self, operand: &MirOperand) -> Option<TypeId> {
-        let MirOperand::Place(place) = operand else {
-            return None;
-        };
         let frame = self.frames.last()?;
         let slots = &frame.slots;
-        let ty = match place.base {
-            radix_mir::MirPlaceBase::Local(id) => slots.local_ty(id),
-            radix_mir::MirPlaceBase::Temp(id) => slots.temp_ty(id),
+        let ty = match operand {
+            MirOperand::Temp(id) => slots.temp_ty(*id),
+            MirOperand::Place(place) => match place.base {
+                radix_mir::MirPlaceBase::Local(id) => slots.local_ty(id),
+                radix_mir::MirPlaceBase::Temp(id) => slots.temp_ty(id),
+            },
+            MirOperand::Value(_) | MirOperand::Constant(_) => None,
         }?;
         Some(ty)
     }
