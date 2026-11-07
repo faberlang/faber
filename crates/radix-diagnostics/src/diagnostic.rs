@@ -306,7 +306,7 @@ pub enum WarningKind {
     /// A value binding uses the active locale's empty-collection marker
     /// spelling, making bare marker expressions visually ambiguous.
     EmptyMarkerShadowing,
-    /// Scalar indexing is applied to unbounded UTF-8 `textus`. The catalog
+    /// Scalar indexing is applied to unbounded UTF-8 `text`. The catalog
     /// recommends a bounded carrier or scalar iteration rather than repeated
     /// scalar selection from the start of the string.
     UnboundedTextusIndex,
@@ -338,7 +338,7 @@ pub enum WarningKind {
     ClosableInCycle,
     /// A kernel has a trailing `u32` parameter with no recognized builtin name,
     /// suggesting reliance on the positional lane-id convention. The catalog
-    /// recommends binding a `filum` iteration coordinate explicitly.
+    /// recommends binding a `thread` iteration coordinate explicitly.
     PositionalLaneParam,
     /// A tensor index inside a kernel is not proven in bounds by the checker.
     /// The warning recommends a range-carrying index or `get`; it does not

@@ -99,6 +99,78 @@ fn plain_render_keeps_compact_header_for_pkg001_with_issue() {
     assert!(!rendered.contains(diagnostic.message.as_str()), "{rendered}");
 }
 
+#[test]
+fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
+    let pack = LocalePack::from_toml_str(include_str!("../../../../locale/en/pack.toml")).expect("English locale pack");
+    let rows = &pack.diagnostics["PKG001"].issues;
+    assert!(!rows.is_empty(), "PKG001 issue rows exist");
+
+    for issue in rows.keys() {
+        let names: &[&str] = match issue.as_str() {
+            "contract_target_mismatch" => &["required", "target"],
+            "E_INVALID_ARGS"
+            | "E_DEVICE_NONE_ADMITTED"
+            | "E_DEVICE_UNAVAILABLE"
+            | "E_DEVICE_BUDGET_EXCEEDED"
+            | "E_DEVICE_OUT_OF_MEMORY"
+            | "E_DEVICE_UNSUPPORTED"
+            | "E_DEVICE_INVALID_HANDLE"
+            | "E_DEVICE_KERNEL_FAULT"
+            | "E_INTERNAL"
+            | "E_FORBIDDEN"
+            | "E_TIMEOUT"
+            | "device_run_failed" => &["code", "detail"],
+            "kernel_target_requirements_not_met" => &["kernel", "target", "detail"],
+            "cluster_configuration_invalid" => &["detail"],
+            "E_LLVMHOST_UNSUPPORTED_HOST" => &["arch", "os"],
+            "llvm_host_toolchain_unavailable" => &["reason"],
+            "llvm_host_runtime_archive_unavailable" => &["cause", "detail"],
+            "llvm_host_runtime_archive_identity_mismatch" => &["detail"],
+            "llvm_host_verify_failed" | "llvm_host_opt_failed" | "llvm_host_link_failed" => &["path", "detail"],
+            "llvm_host_opt_unavailable" | "c_compiler_unavailable" => &[],
+            "device_dependency_cycle" => &["writer", "reader", "buffer", "writer_at", "reader_at"],
+            "device_buffer_uninitialized" => &["buffer"],
+            "device_kernel_abi_unsupported" | "device_kernel_decomposition_unsupported" => &["kernel", "device"],
+            "device_target_limit" | "device_runtime_failure" => &["device", "reason"],
+            "c_runtime_unavailable" => &["detail"],
+            "c_compile_failed" | "c_link_failed" => &["step", "compiler", "detail"],
+            "evm_unsupported" => &["shape", "reason"],
+            other => panic!("add the raising-site arguments for PKG001.{other}"),
+        };
+        let mut args = vec![DiagnosticArg::new("issue", issue)];
+        args.extend(
+            names
+                .iter()
+                .map(|name| DiagnosticArg::new(*name, format!("sample-{name}"))),
+        );
+        let diagnostic = Diagnostic::error("sample package failure")
+            .with_code("PKG001")
+            .with_file("package")
+            .with_args(args);
+        let rendered = render_plain_with_pack(&diagnostic, &pack)
+            .unwrap_or_else(|error| panic!("PKG001.{issue} failed to render: {error}"));
+        assert!(
+            !contains_template_hole(&rendered),
+            "PKG001.{issue} rendered an unfilled template hole: {rendered}"
+        );
+    }
+}
+
+fn contains_template_hole(text: &str) -> bool {
+    text.match_indices('{').any(|(start, _)| {
+        text[start + 1..].split_once('}').is_some_and(|(field, _)| {
+            !field.is_empty()
+                && field
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+                && field
+                    .chars()
+                    .next()
+                    .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+        })
+    })
+}
+
 const PKG001_ROW_PACK: &str = r#"
 [pack]
 id = "la-test"
@@ -412,6 +484,46 @@ help = "add {missing} here"
 system_prompt_snippet = "emit Latin Faber"
 exemplars = ["./exemplars/salve-munde.fab"]
 "#;
+
+#[test]
+fn uncatalogued_codegen_issues_keep_the_backend_message_with_a_pack() {
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "la-test"
+fallback = ["la"]
+
+[diagnostics.CODEGEN001]
+message = "localized generic codegen failure"
+help = "localized generic help"
+
+[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
+message = "localized comment-preservation refusal"
+help = "leave the source unchanged"
+
+[llm]
+system_prompt_snippet = "emit Latin Faber"
+exemplars = ["./exemplars/salve-munde.fab"]
+"#,
+    )
+    .expect("test pack should validate");
+    let backend_message = "unsupported on target c: import (library modules)";
+    let diagnostic = Diagnostic::error(backend_message)
+        .with_phase(DiagnosticPhase::Codegen)
+        .with_code("CODEGEN001")
+        .with_args(vec![DiagnosticArg::new("issue", "c_target_unsupported")]);
+    let rendered = render_expanded_with_pack(&diagnostic, &pack).expect("render backend refusal");
+    assert!(rendered.contains(backend_message), "{rendered}");
+    assert!(!rendered.contains("localized generic codegen failure"), "{rendered}");
+    assert!(!rendered.contains("locale pack missing row"), "{rendered}");
+
+    let known = Diagnostic::error("base message")
+        .with_phase(DiagnosticPhase::Codegen)
+        .with_code("CODEGEN001")
+        .with_args(vec![DiagnosticArg::new("issue", "inline_comment_not_preserved")]);
+    let known_rendered = render_expanded_with_pack(&known, &pack).expect("render known issue");
+    assert!(known_rendered.contains("localized comment-preservation refusal"));
+}
 
 /// A template placeholder the emit site did not supply must not abort the run
 ///: the base message renders with a note naming the placeholder.
