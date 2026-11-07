@@ -1137,6 +1137,10 @@ const BESIDE_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int a
 /// The hook fixture without the hook: nothing is lost, so format succeeds.
 const CONTROL_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
 
+/// A hook in a suite with no test case cannot be represented in emitted HIR;
+/// re-emission must refuse instead of silently deleting the only suite member.
+const HOOK_ONLY_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n}\n\nmain {}\n";
+
 pub(crate) fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::process::Output {
     let mut child = Command::new(faber_binary())
         .args(args)
@@ -1220,6 +1224,32 @@ fn format_preserves_suite_hooks_in_every_mode() {
     assert_ne!(
         written, HOOK_SOURCE,
         "write mode applies the canonical layout"
+    );
+}
+
+#[test]
+fn format_refuses_hook_loss() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let path = dir.path().join("hook-only.fab");
+    let path_arg = path.to_str().expect("utf8 path");
+    fs::write(&path, HOOK_ONLY_SOURCE).expect("write fixture");
+
+    let output = run_faber_capture(&["format", "--stdout", path_arg], None);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "format must refuse hook loss");
+    assert!(output.stdout.is_empty(), "refused output must not escape");
+    assert!(
+        stderr.contains("CODEGEN006") && stderr.contains("ast_construct_dropped"),
+        "refusal must identify the structure-loss issue:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("top:probandum"),
+        "refusal must identify the dropped suite containing the hook:\n{stderr}"
+    );
+
+    assert_eq!(
+        fs::read_to_string(&path).expect("read back"),
+        HOOK_ONLY_SOURCE
     );
 }
 
@@ -2230,16 +2260,19 @@ fn inline_comment_corpus_case_passes_format_check() {
 }
 
 #[test]
-fn format_write_counts_program_refusals_without_writing_them() {
+fn format_write_counts_refused_files() {
     let dir = tempfile::tempdir().expect("create scratch");
     let refused = dir.path().join("a-lossy.fab");
-    let drift = dir.path().join("b-drift.fab");
+    let hook_loss = dir.path().join("b-hook-loss.fab");
+    let drift = dir.path().join("c-drift.fab");
     fs::write(&refused, BESIDE_SOURCE).expect("write refused program");
+    fs::write(&hook_loss, HOOK_ONLY_SOURCE).expect("write hook-loss program");
     fs::write(&drift, DRIFT_SOURCE).expect("write drift");
     let refused_arg = refused.to_str().expect("utf8 path");
+    let hook_loss_arg = hook_loss.to_str().expect("utf8 path");
     let drift_arg = drift.to_str().expect("utf8 path");
 
-    let report = run_faber_capture(&["format", refused_arg, drift_arg], None);
+    let report = run_faber_capture(&["format", refused_arg, hook_loss_arg, drift_arg], None);
     assert_eq!(
         report.status.code(),
         Some(65),
@@ -2248,11 +2281,14 @@ fn format_write_counts_program_refusals_without_writing_them() {
     assert_eq!(
         stdout_lines(&report).last().map(String::as_str),
         Some(
-            "1 of 2 files would be reformatted; rerun with --write to apply, 1 header-formatted (program refused)"
+            "1 of 3 files would be reformatted; rerun with --write to apply, 2 header-formatted (program refused)"
         )
     );
 
-    let written = run_faber_capture(&["format", "--write", refused_arg, drift_arg], None);
+    let written = run_faber_capture(
+        &["format", "--write", refused_arg, hook_loss_arg, drift_arg],
+        None,
+    );
     assert_eq!(
         written.status.code(),
         Some(65),
@@ -2262,10 +2298,14 @@ fn format_write_counts_program_refusals_without_writing_them() {
         stdout_lines(&written),
         vec![
             format!("formatted {drift_arg}"),
-            "formatted 1 of 2 files, 1 header-formatted (program refused)".to_owned(),
+            "formatted 1 of 3 files, 2 header-formatted (program refused)".to_owned(),
         ]
     );
     assert_eq!(fs::read_to_string(&refused).expect("read"), BESIDE_SOURCE);
+    assert_eq!(
+        fs::read_to_string(&hook_loss).expect("read"),
+        HOOK_ONLY_SOURCE
+    );
     assert_ne!(
         fs::read_to_string(&drift).expect("read"),
         DRIFT_SOURCE,
