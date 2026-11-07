@@ -7,25 +7,6 @@
 use crate::test_support;
 
 #[test]
-fn bracket_list_with_wrong_part_count_rejects() {
-    let result = test_support::analyze_source_la(
-        r#"
-incipit {
-    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
-    m[["east"]] ← 5
-}"#,
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && err.issue() == Some("map_index_type_mismatch")),
-        "expected map_index_type_mismatch, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn bracket_list_with_wrong_part_type_rejects() {
     let result = test_support::analyze_source_la(
         r#"

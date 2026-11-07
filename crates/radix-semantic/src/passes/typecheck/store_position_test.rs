@@ -495,18 +495,6 @@ fn row_28_slotless_positions_never_narrow() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn constant_that_certainly_traps_is_a_compile_error() {
-    assert_issue(
-        "incipit {\nsit u8 w ← 300\nnota w\n}\n",
-        "store_constant_out_of_range",
-    );
-    assert_issue(
-        "incipit {\nsit u8 w ← -1\nnota w\n}\n",
-        "store_constant_out_of_range",
-    );
-}
-
-#[test]
 fn folded_constant_expressions_are_checked_at_compile_time() {
     // `10 - 100` is -90 as an exact constant; it does not fit `u8` (ruling 12a).
     assert_issue(

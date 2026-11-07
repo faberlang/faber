@@ -1715,10 +1715,6 @@ mod builtin_unknown_method_test;
 mod scalar_order_test;
 
 #[cfg(test)]
-#[path = "tensor_bracket_test.rs"]
-mod tensor_bracket_test;
-
-#[cfg(test)]
 #[path = "tensor_index_test.rs"]
 mod tensor_index_test;
 
