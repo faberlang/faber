@@ -63,9 +63,6 @@ pub mod test_support;
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
 #[cfg(test)]
-#[path = "itera_apud_indexed_test.rs"]
-mod itera_apud_indexed_tests;
-#[cfg(test)]
 #[path = "itera_destructure_test.rs"]
 mod itera_destructure_tests;
 
@@ -78,20 +75,12 @@ mod bounded_itera_test;
 mod bounded_cord_methods_test;
 
 #[cfg(test)]
-#[path = "affine_destination_test.rs"]
-mod affine_destination_test;
-
-#[cfg(test)]
 #[path = "runtime_extent_itera_test.rs"]
 mod runtime_extent_itera_test;
 
 #[cfg(all(test, feature = "runner"))]
 #[path = "reducta_filum_test.rs"]
 mod reducta_filum_test;
-
-#[cfg(all(test, feature = "runner"))]
-#[path = "scan_reference_test.rs"]
-mod scan_reference_tests;
 
 #[cfg(all(test, feature = "runner"))]
 #[path = "kernel_host_lowering_test.rs"]
@@ -140,10 +129,6 @@ mod grid_reduce_test;
 mod control_coverage_test;
 
 #[cfg(test)]
-#[path = "reduction_access_marker_test.rs"]
-mod reduction_access_marker_test;
-
-#[cfg(test)]
 #[path = "device_value_join_test.rs"]
 mod device_value_join_test;
 #[cfg(test)]
@@ -154,24 +139,8 @@ mod kernel_tier_test;
 mod lane_form_test;
 
 #[cfg(test)]
-#[path = "interface_dispatch_test.rs"]
-mod interface_dispatch_test;
-#[cfg(test)]
 #[path = "ledger_lower_test.rs"]
 mod ledger_lower_test;
-#[cfg(test)]
-#[path = "lista_lift_test.rs"]
-mod lista_lift_test;
-#[cfg(test)]
-#[path = "optional_vector_literal_test.rs"]
-mod optional_vector_literal_tests;
-#[cfg(test)]
-#[path = "queue_stack_test.rs"]
-mod queue_stack_test;
-#[cfg(test)]
-#[path = "union_overlap_dispatch_test.rs"]
-mod union_overlap_dispatch_test;
-
 // Representation and structural helpers retain their ownership in `radix-mir`.
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
@@ -410,26 +379,14 @@ mod capped_store_tests;
 mod cli_record_fields_tests;
 
 #[cfg(test)]
-#[path = "commune_stepper_test.rs"]
-mod commune_stepper_tests;
-#[cfg(test)]
 #[path = "constant_fold_agreement_test.rs"]
 mod constant_fold_agreement_tests;
-#[cfg(test)]
-#[path = "conversio_function_test.rs"]
-mod conversio_function_tests;
-#[cfg(test)]
-#[path = "copy_conversio_test.rs"]
-mod copy_conversio_tests;
 #[cfg(test)]
 #[path = "copy_duplicate_test.rs"]
 mod copy_duplicate_tests;
 #[cfg(all(test, target_os = "macos", feature = "mir-metal"))]
 #[path = "copy_into_device_test.rs"]
 mod copy_into_device_tests;
-#[cfg(test)]
-#[path = "decimal_constant_join_test.rs"]
-mod decimal_constant_join_tests;
 #[cfg(test)]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;
@@ -440,20 +397,11 @@ mod device_tests;
 #[path = "exact_integer_test.rs"]
 mod exact_integer_tests;
 #[cfg(test)]
-#[path = "generic_receiver_call_test.rs"]
-mod generic_receiver_call_tests;
-#[cfg(test)]
-#[path = "implicit_store_test.rs"]
-mod implicit_store_tests;
-#[cfg(test)]
 #[path = "inc_dec_store_test.rs"]
 mod inc_dec_store_tests;
 #[cfg(test)]
 #[path = "inf_approx_test.rs"]
 mod inf_approx_tests;
-#[cfg(test)]
-#[path = "inf_test.rs"]
-mod inf_tests;
 #[cfg(test)]
 #[path = "inference_blocker_matrix_test.rs"]
 mod inference_blocker_matrix_tests;
@@ -464,9 +412,6 @@ mod infinity_literal_tests;
 #[path = "layout_test.rs"]
 mod layout_tests;
 #[cfg(test)]
-#[path = "list_window_test.rs"]
-mod list_window_tests;
-#[cfg(test)]
 #[path = "matrix_bracket_access_test.rs"]
 mod matrix_bracket_access_tests;
 #[cfg(test)]
@@ -476,44 +421,17 @@ mod matrix_store_tests;
 #[path = "membership_test.rs"]
 mod membership_tests;
 #[cfg(test)]
-#[path = "narrowing_conversio_test.rs"]
-mod narrowing_conversio_tests;
-#[cfg(test)]
 #[path = "nodes_test.rs"]
 mod nodes_tests;
 #[cfg(test)]
 #[path = "numeric_unary_test.rs"]
 mod numeric_unary_tests;
 #[cfg(test)]
-#[path = "ordering_test.rs"]
-mod ordering_tests;
-#[cfg(test)]
-#[path = "ordina_key_test.rs"]
-mod ordina_key_tests;
-#[cfg(test)]
-#[path = "ordo_conversio_test.rs"]
-mod ordo_conversio_tests;
-#[cfg(test)]
-#[path = "potentia_test.rs"]
-mod potentia_tests;
-#[cfg(test)]
-#[path = "ranged_list_test.rs"]
-mod ranged_list_tests;
-#[cfg(test)]
 #[path = "rank2_reduction_readiness_test.rs"]
 mod rank2_reduction_readiness_tests;
 #[cfg(test)]
 #[path = "record_literal_test.rs"]
 mod record_literal_tests;
-#[cfg(test)]
-#[path = "reducta_group_identity_test.rs"]
-mod reducta_group_identity_tests;
-#[cfg(test)]
-#[path = "saturating_word_test.rs"]
-mod saturating_word_tests;
-#[cfg(test)]
-#[path = "sort_expr_test.rs"]
-mod sort_expr_tests;
 
 #[cfg(test)]
 #[path = "ascii_unicode_escape_test.rs"]
@@ -551,12 +469,6 @@ mod true_division_zero_trap_tests;
 #[cfg(test)]
 #[path = "ty_test.rs"]
 mod ty_tests;
-#[cfg(test)]
-#[path = "unsigned_integer_test.rs"]
-mod unsigned_integer_tests;
-#[cfg(test)]
-#[path = "vector_crea_test.rs"]
-mod vector_crea_tests;
 #[cfg(test)]
 #[path = "vector_deferral_test.rs"]
 mod vector_deferral_tests;

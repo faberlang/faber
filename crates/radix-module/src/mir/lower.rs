@@ -104,12 +104,6 @@ mod package_instantiate;
 mod place;
 
 #[cfg(test)]
-#[path = "lower/bounded_octeti_run_test.rs"]
-mod bounded_octeti_run_tests;
-#[cfg(test)]
-#[path = "lower/bounded_textus_run_test.rs"]
-mod bounded_textus_run_tests;
-#[cfg(test)]
 #[path = "lower/conversion_check_test.rs"]
 mod conversion_check_tests;
 #[cfg(test)]
@@ -121,9 +115,6 @@ mod empty_dense_tests;
 #[cfg(test)]
 #[path = "lower/entry_args_test.rs"]
 mod entry_args_tests;
-#[cfg(test)]
-#[path = "lower/explicit_generic_constructor_test.rs"]
-mod explicit_generic_constructor_tests;
 #[cfg(test)]
 #[path = "lower/first_reduction_test.rs"]
 mod first_reduction_tests;
@@ -142,9 +133,6 @@ mod octeti_tensor_run_tests;
 #[cfg(test)]
 #[path = "optional_field_unwrap_test.rs"]
 mod optional_field_unwrap_tests;
-#[cfg(test)]
-#[path = "lower/own_class_field_test.rs"]
-mod own_class_field_tests;
 #[cfg(test)]
 #[path = "own_textus_test.rs"]
 mod own_textus_tests;

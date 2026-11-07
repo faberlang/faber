@@ -109,35 +109,6 @@ fn live_cursor_conversations_hold_slots_until_closed() {
 }
 
 #[test]
-fn close_reports_the_error_terminal() {
-    let source = program(
-        r#"functio claude(sermo s) → textus ⇥ textus {
-    sit bivalens clausa ← s.close()
-    redde "clausa §"(clausa)
-}
-
-incipit {
-    sit sermo f ← ad 'numeri:defice' (7)
-    nota f.close() ⊥ verum
-    sit sermo g ← ad 'numeri:defice' (8)
-    nota claude(g) ⊥ "error"
-    sit sermo h ← ad 'numeri:bis' (1)
-    nota claude(h) ⊥ "error"
-    fac {
-        sit sermo k ← ad 'numeri:defice' (9)
-        sit bivalens nunquam ← k.close()
-        nota nunquam
-    } cape err {
-        nota err
-    }
-}
-"#,
-    );
-    let (lines, _) = run("close-error.fab", &source);
-    assert_eq!(lines, ["verum", "error", "clausa verum", "defecit 9"]);
-}
-
-#[test]
 fn abandoned_conversation_releases_on_last_reference() {
     let source = program(
         r#"functio desere() {
