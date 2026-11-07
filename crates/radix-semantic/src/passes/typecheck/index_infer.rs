@@ -604,10 +604,14 @@ impl TypeChecker<'_> {
                 // The same holds for a value-shape extent: a whole-figura
                 // `list<int>` value name is read by the producing
                 // conversion's runtime count check, never per axis.
-                let no_entry_equation = matches!(
-                    radix_types::evaluate_index_dimension(expected, self.types),
-                    Ok(Some(_)) | Err(radix_types::IndexArithmeticError::NotScalar)
-                ) || self.extent_binding_is_value_shape(expected);
+                // Anonymous shape holes are unconstrained at a function boundary; the tensor's
+                // actual extent is supplied by its run-time shape rather than an equality check.
+                let no_entry_equation =
+                    matches!(
+                        radix_types::evaluate_index_dimension(expected, self.types),
+                        Ok(Some(_)) | Err(radix_types::IndexArithmeticError::NotScalar)
+                    ) || matches!(self.types.get_index(expected), IndexExpr::Infer(_))
+                        || self.extent_binding_is_value_shape(expected);
                 if !self.current_device_function
                     && !no_entry_equation
                     && !self.types.index_equals(actual, expected)
