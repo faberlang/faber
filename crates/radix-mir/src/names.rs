@@ -219,7 +219,7 @@ impl<'a> MirNames<'a> {
         self.program
             .functions
             .iter()
-            .filter(|function| self.is_numerus_entry_function(function))
+            .filter(|function| self.is_number_entry_function(function))
             .max_by_key(|function| function.id.0)
     }
 
@@ -233,7 +233,7 @@ impl<'a> MirNames<'a> {
     /// Panics on out-of-range visited return type IDs. Return aliases must be acyclic.
     #[must_use]
     pub fn entry_returns_exit_status(&self, entry: &MirFunction) -> bool {
-        self.is_numerus_ty(entry.return_ty)
+        self.is_number_ty(entry.return_ty)
     }
 
     /// Select an explicit entry, otherwise the greatest-ID parameterless primitive-vacuum function.
@@ -310,10 +310,10 @@ impl<'a> MirNames<'a> {
 
     /// Keep exit-status entry recognition restricted to primitive `number` through aliases,
     /// rather than admitting every sized or integer-like representation.
-    fn is_numerus_ty(&self, ty: MirType) -> bool {
+    fn is_number_ty(&self, ty: MirType) -> bool {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => true,
-            Type::Alias(_, target) => self.is_numerus_ty(MirType::semantic(*target)),
+            Type::Alias(_, target) => self.is_number_ty(MirType::semantic(*target)),
             _ => false,
         }
     }
@@ -321,11 +321,11 @@ impl<'a> MirNames<'a> {
     /// Apply the synthetic-entry shape test with a primitive integer result instead of unit.
     /// This is consulted only after failing to find any vacuum candidate, so a later integer
     /// function cannot displace an existing vacuum entry solely by having a larger ID.
-    fn is_numerus_entry_function(&self, function: &MirFunction) -> bool {
+    fn is_number_entry_function(&self, function: &MirFunction) -> bool {
         function.source.is_none()
             && function.name.is_none()
             && function.params.is_empty()
-            && self.is_numerus_ty(function.return_ty)
+            && self.is_number_ty(function.return_ty)
             && !self.referenced.contains(&function.id)
     }
 }

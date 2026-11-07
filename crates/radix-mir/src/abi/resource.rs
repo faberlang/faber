@@ -724,7 +724,7 @@ pub fn kernel_result_shape(
             .layouts
             .layout_for_type(function.return_ty)
             .ok()?;
-        (!crate::tensor_type::is_default_fractus_type(function.return_ty, validation)
+        (!crate::tensor_type::is_default_float_type(function.return_ty, validation)
             && matches!(
                 layout.kind,
                 MirLayoutKind::Scalar(scalar)
@@ -910,7 +910,7 @@ pub(crate) fn buffer_element_type(
     match layout.kind {
         MirLayoutKind::Scalar(scalar)
             if crate::tensor_type::is_kernel_element_layout(scalar)
-                && !crate::tensor_type::is_default_fractus_type(ty, validation) =>
+                && !crate::tensor_type::is_default_float_type(ty, validation) =>
         {
             Ok(ty)
         }

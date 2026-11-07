@@ -177,7 +177,7 @@ pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> b
 ///
 /// # Panics
 /// Panics for type IDs outside the validation arena. Followed alias chains must terminate.
-pub(crate) fn is_default_fractus_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+pub(crate) fn is_default_float_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     let mut semantic = ty.semantic_id();
     loop {
         match validation.types.get(semantic) {

@@ -915,7 +915,7 @@ fn layout_kind_for_type(
         Type::Vector(element, width) => vector_layout_kind(types, *element, *width, memo, visiting),
         Type::Matrix(element, shape) => matrix_layout_kind(types, *element, *shape, memo, visiting),
         Type::Atomic(element) => atomic_layout_kind(types, *element, memo, visiting),
-        Type::BoundedOcteti { capacity } => bounded_octeti_layout_kind(types, *capacity),
+        Type::BoundedOcteti { capacity } => bounded_bytes_layout_kind(types, *capacity),
         Type::BoundedArray { element, capacity } => {
             bounded_array_layout_kind(types, *element, *capacity, memo, visiting)
         }
@@ -1231,7 +1231,7 @@ fn tensor_layout_kind(
 /// `octeti<N>` — a statically-bounded byte buffer is a rank-1 `u8` device
 /// view with its static length. A capacity that is not a compile-time
 /// literal has no provable bounds and stays opaque.
-fn bounded_octeti_layout_kind(
+fn bounded_bytes_layout_kind(
     types: &TypeTable,
     capacity: radix_types::IndexId,
 ) -> LayoutResolution {
