@@ -466,7 +466,7 @@ impl Parser {
                 );
             }
             let shape = if name_str == "tensor" {
-                self.parse_tensor_figura()?
+                self.parse_tensor_shape()?
             } else {
                 self.parse_figura()?
             };
@@ -730,7 +730,7 @@ impl Parser {
         self.reject_type_sugar_angle_bracket("tensor")?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
-            self.parse_tensor_figura()?
+            self.parse_tensor_shape()?
         } else {
             FiguraExpr::Infer
         };
@@ -1247,7 +1247,7 @@ impl Parser {
     }
 
     /// Parse a figura shape with tensor-only length-range slots enabled for its outer tuple.
-    fn parse_tensor_figura(&mut self) -> Result<FiguraExpr, ParseError> {
+    fn parse_tensor_shape(&mut self) -> Result<FiguraExpr, ParseError> {
         let previous = self.tensor_shape_range_context;
         self.tensor_shape_range_context = true;
         let result = self.parse_figura();

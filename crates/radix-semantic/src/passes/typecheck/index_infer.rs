@@ -627,17 +627,22 @@ impl TypeChecker<'_> {
                 // A statically known extent is a compile-time fact, and a
                 // non-scalar term (a rank tuple passed as a size argument,
                 // `Pondo<[D]>`) has no per-axis equation to check at runtime.
+                // Shape holes impose no condition, and a bounded length is
+                // retained as a type fact rather than a function-entry guard;
+                // its boundary check belongs to conversion lowering.
                 // The same holds for a value-shape extent: a whole-figura
                 // `list<int>` value name is read by the producing
                 // conversion's runtime count check, never per axis.
-                // Anonymous shape holes are unconstrained at a function boundary; the tensor's
-                // actual extent is supplied by its run-time shape rather than an equality check.
-                let no_entry_equation =
-                    matches!(
-                        radix_types::evaluate_index_dimension(expected, self.types),
-                        Ok(Some(_)) | Err(radix_types::IndexArithmeticError::NotScalar)
-                    ) || matches!(self.types.get_index(expected), IndexExpr::Infer(_))
-                        || self.extent_binding_is_value_shape(expected);
+                // Anonymous shape holes and bounded length ranges are unconstrained at a function
+                // boundary; the tensor's actual extent is supplied by its run-time shape rather
+                // than an equality check.
+                let no_entry_equation = matches!(
+                    radix_types::evaluate_index_dimension(expected, self.types),
+                    Ok(Some(_)) | Err(radix_types::IndexArithmeticError::NotScalar)
+                ) || matches!(
+                    self.types.get_index(expected),
+                    IndexExpr::Infer(_) | IndexExpr::LengthRange { .. }
+                ) || self.extent_binding_is_value_shape(expected);
                 if !self.current_device_function
                     && !no_entry_equation
                     && !self.types.index_equals(actual, expected)
