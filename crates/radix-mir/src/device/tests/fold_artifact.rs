@@ -15,7 +15,7 @@ use radix_types::TypeTable;
 
 /// The S5-U2c `train_step` artifact shape the emitters see AFTER the
 /// static-shape fold: a DEAD `Array` shape-list construct whose temp
-/// destination forwards into an unread `lista` local (the fold's
+/// destination forwards into an unread `list` local (the fold's
 /// untraceable `temp→local` artifact), plus a live tensor body
 /// (`t = x @ w`) returning a result tuple.
 ///
@@ -23,7 +23,7 @@ use radix_types::TypeTable;
 /// 4 result tuple. Temp: 0 dead shape-list artifact destination.
 fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [4, 4]);
-    let lista = shape_lista_ty(types);
+    let list = shape_lista_ty(types);
     let tuple = tuple_of_one_ty(types, r2);
     let span = test_span();
     MirFunction {
@@ -71,7 +71,7 @@ fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
             MirLocal {
                 id: MirLocalId(3),
                 name: None,
-                ty: lista,
+                ty: list,
                 mutable: false,
                 span,
             },
@@ -85,7 +85,7 @@ fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
         ],
         temps: vec![MirTemp {
             id: MirTempId(0),
-            ty: lista,
+            ty: list,
             span,
         }],
         blocks: vec![MirBlock {
@@ -98,7 +98,7 @@ fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
                         destination: MirPlace::temp(MirTempId(0)),
                         aggregate: MirAggregate {
                             kind: MirAggregateKind::Array,
-                            ty: lista,
+                            ty: list,
                             fields: MirAggregateFields::Ordered(vec![
                                 MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
                                     4,
@@ -119,7 +119,7 @@ fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
                         value: MirValue {
                             id: MirValueId(0),
                             kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
-                            ty: lista,
+                            ty: list,
                             span,
                         },
                     },
@@ -176,7 +176,7 @@ fn dead_fold_artifact_train_step(types: &mut TypeTable) -> MirFunction {
 /// LIVE — returned by the terminator — the fail-closed counterpart of
 /// the dead artifact.
 fn live_array_construct_function(types: &mut TypeTable) -> MirFunction {
-    let lista = shape_lista_ty(types);
+    let list = shape_lista_ty(types);
     let span = test_span();
     MirFunction {
         id: MirFunctionId(0),
@@ -186,7 +186,7 @@ fn live_array_construct_function(types: &mut TypeTable) -> MirFunction {
         locals: vec![MirLocal {
             id: MirLocalId(1),
             name: None,
-            ty: lista,
+            ty: list,
             mutable: false,
             span,
         }],
@@ -198,7 +198,7 @@ fn live_array_construct_function(types: &mut TypeTable) -> MirFunction {
                     destination: MirPlace::local(MirLocalId(1)),
                     aggregate: MirAggregate {
                         kind: MirAggregateKind::Array,
-                        ty: lista,
+                        ty: list,
                         fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
                             MirOperand::Constant(MirConstant::Int(4)),
                         )]),
@@ -214,7 +214,7 @@ fn live_array_construct_function(types: &mut TypeTable) -> MirFunction {
             },
             span,
         }],
-        return_ty: lista,
+        return_ty: list,
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -227,7 +227,7 @@ fn live_array_construct_function(types: &mut TypeTable) -> MirFunction {
 fn dead_fold_artifact_construct_passes_target_entry_gate() {
     // S5-W-A1 (Part 2): a train_step body carrying the static-shape
     // fold's DEAD `Array` shape-list artifact (a temp destination
-    // traced through the `temp→local` forward into an unread `lista`
+    // traced through the `temp→local` forward into an unread `list`
     // local) must pass the target-entry gate — the emitters' S5-U2c
     // dead-artifact skip requires the gate to agree. Pre-A1 this body
     // failed with `device aggregate value type Array(...)` at the local,

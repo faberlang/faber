@@ -62,7 +62,7 @@ fn convert_to_en_spells_module_and_back() {
 }
 
 #[test]
-fn module_doc_is_the_block_directly_above_regio() {
+fn module_doc_is_the_block_directly_above_module() {
     let analysis = analyze_source(
         &session(),
         "test.fab",
@@ -103,7 +103,7 @@ fn comment_block_separated_by_blank_line_is_not_module_doc() {
 }
 
 #[test]
-fn file_without_regio_has_no_module_doc_anchor() {
+fn file_without_module_has_no_module_doc_anchor() {
     let source = "+++\nlocale = \"la\"\n+++\n# Geometria plana.\nfunctio unum() → numerus {\n    redde 1\n}\n";
     let analysis = analyze_source(
         &session(),

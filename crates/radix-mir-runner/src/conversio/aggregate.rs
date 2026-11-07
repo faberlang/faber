@@ -17,7 +17,7 @@
 //! dynamic extraction and existing-tensor passthrough do not establish that invariant.
 //!
 //! Static element conversion and dynamic extraction are distinct paths: JSON-origin struct
-//! extraction recursively retains the stricter missing-field policy, whereas valor extraction
+//! extraction recursively retains the stricter missing-field policy, whereas value extraction
 //! can synthesize zero/empty defaults for selected types. Extra map keys are ignored. Missing
 //! required fields and incompatible contents fail conversion; absent struct metadata is an
 //! internal error rather than permission to invent a layout.
@@ -53,7 +53,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// `source_ty` selects element conversion or map key/value projection; `element` is the
     /// target element type. Collection outputs have a fresh outer cell, not a deep clone.
-    /// Conversations contribute every content item, each dynamically extracted with valor
+    /// Conversations contribute every content item, each dynamically extracted with value
     /// field policy. Opaque bytes have a separate u8-only row. Admitted empty collections produce
     /// empty arrays; success on empty input does not prove a per-element conversion is supported.
     ///
@@ -271,7 +271,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Copy a map into a fresh outer cell, converting its values according to semantic types.
     ///
-    /// The target key must be direct textus; keys themselves are preserved, not converted.
+    /// The target key must be direct text; keys themselves are preserved, not converted.
     /// `struct_defaults` accompanies recursive value conversion. The result has no sequence order.
     ///
     /// # Errors
@@ -324,7 +324,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Require a direct textus key type; aliases are not resolved here. Failure is internal.
+    /// Require a direct text key type; aliases are not resolved here. Failure is internal.
     fn require_textus_map_key(&self, key: TypeId, span: Span) -> Result<(), RunnerError> {
         if matches!(self.types.get(key), Type::Primitive(Primitive::Textus)) {
             return Ok(());
@@ -339,7 +339,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// Unknown source forms (including aliases not resolved here) or identical element ids return
     /// shallow copies unchanged; this is not recursive validation of the contents. Dynamic source
-    /// elements use extraction with valor policy; other pairs use ordinary conversion with empty
+    /// elements use extraction with value policy; other pairs use ordinary conversion with empty
     /// hints and no per-element fallback. The first element error stops the operation.
     fn convert_array_elements(
         &mut self,
@@ -393,7 +393,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// A source not directly typed as a map, or an identical value type id, yields a shallow
     /// clone. Source aliases are not peeled, and existing key carriers are not revalidated.
-    /// Dynamic source values extract recursively with valor missing-field policy.
+    /// Dynamic source values extract recursively with value missing-field policy.
     fn convert_map_values(
         &mut self,
         items: &handroll::FxHashMap<MapKey, Value>,
@@ -614,8 +614,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let data = items.borrow().clone();
-        if let Some(ListaToTensorShape::Literal(dims)) =
-            resolve_lista_to_tensor_shape(target_ty, self.types)
+        if let Some(ListToTensorShape::Literal(dims)) =
+            resolve_list_to_tensor_shape(target_ty, self.types)
         {
             let expected = dims.iter().try_fold(1usize, |count, dim| {
                 usize::try_from(*dim)
@@ -651,8 +651,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let data = self.convert_array_elements(cells, source_ty, element, struct_defaults, span)?;
-        if let Some(ListaToTensorShape::Literal(dims)) =
-            resolve_lista_to_tensor_shape(target_ty, self.types)
+        if let Some(ListToTensorShape::Literal(dims)) =
+            resolve_list_to_tensor_shape(target_ty, self.types)
         {
             let expected = dims.iter().try_fold(1usize, |count, dim| {
                 usize::try_from(*dim)
@@ -700,7 +700,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// A same-definition struct preserves its cell. A map is read by wire field keys, ignores
     /// extra keys, and produces a new symbol-keyed struct cell. An alias-resolved JSON source
-    /// selects JSON missing-field policy; other source types select valor policy. `def_id` and
+    /// selects JSON missing-field policy; other source types select value policy. `def_id` and
     /// symbols must belong to this runner's context. Field traversal follows metadata iteration
     /// order, not a promised declaration order. Even an empty target struct requires a field-map
     /// entry; an existing same-definition struct bypasses field extraction and default lookup.
@@ -929,7 +929,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Preserve JSON-origin extraction at field boundaries instead of applying static coercions.
     ///
     /// Recursive JSON lists, maps, and structs must keep required-field checks at every depth.
-    /// Valor policy instead uses the static field row, which may parse or truncate scalars.
+    /// value policy instead uses the static field row, which may parse or truncate scalars.
     /// Neither path supplies a field-local fallback; the enclosing struct handles failure.
     fn convert_struct_field_value(
         &mut self,
@@ -956,10 +956,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Extract a typed value from dynamic carriers without general static parse/truncation rules.
     ///
     /// Target aliases are peeled. Accepted scalar carriers are target-specific: for example,
-    /// numerus does not parse strings, fractus can widen integers, and instans accepts its own
+    /// integer does not parse strings, float can widen integers, and instans accepts its own
     /// carrier, RFC3339 text, or an integer epoch. Arrays/maps/tensors recursively extract their
     /// elements using `missing_policy`; structs additionally consult context fields/defaults.
-    /// Same-definition structs and unrestricted valor can pass through with shared storage.
+    /// Same-definition structs and unrestricted value can pass through with shared storage.
     /// Nullable target forms recognized by `TypeTable::nullable_inner` accept nil or recursively
     /// extract their nonnil payload; nil is not a universal successful extraction value.
     /// The tensor arm selects literal or flat-inferred shape but does not compare its extent
@@ -1040,7 +1040,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "valor to numerus conversion failed",
                 )),
             },
-            // The unsized fractus rides the f64 carrier; a sized fractus
+            // The unsized float rides the f64 carrier; a sized float
             // rounds at the slot exactly as the static `↦ fractus<W>` rows
             // do, so a decoded f32 field holds a binary32 value.
             Type::Primitive(Primitive::Fractus) => match value {
@@ -1062,8 +1062,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "valor to textus conversion failed",
                 )),
             },
-            // Authored octeti box as a numeric lista; native hosts may supply
-            // opaque octeti. Both carriers must extract without text coercion.
+            // Authored bytes box as a numeric list; native hosts may supply
+            // opaque bytes. Both carriers must extract without text coercion.
             Type::Primitive(Primitive::Octeti) => match value {
                 Value::Octeti(_) | Value::Array(_) => self.convert_to_octeti(value, span),
                 _ => Err(RunnerError::conversion(
@@ -1267,7 +1267,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Synthesize a fresh empty/zero value only for the direct target forms listed below.
     ///
-    /// JSON policy supplies only nihil/nullable nil, resolving aliases first. Valor policy
+    /// JSON policy supplies only nil/nullable nil, resolving aliases first. Value policy
     /// also admits selected direct scalar and collection zeros. `None` means the field is
     /// required without a declared default; it is distinct from `Some(Value::Nil)`.
     fn missing_struct_field_default(
@@ -1358,9 +1358,9 @@ fn bits_pattern_fits_width(pattern: u64, width: radix_types::BitsWidth) -> bool 
 /// This does not validate count agreement. Static list/register entry points check it separately;
 /// dynamic extraction does not. Sparse targets are not recognized by the shared shape resolver.
 fn lista_to_tensor_shape(target_ty: TypeId, types: &TypeTable, flat_len: usize) -> Vec<i64> {
-    match resolve_lista_to_tensor_shape(target_ty, types) {
-        Some(ListaToTensorShape::Literal(dims)) => dims,
-        Some(ListaToTensorShape::InferOneD) | None => vec![flat_len as i64],
+    match resolve_list_to_tensor_shape(target_ty, types) {
+        Some(ListToTensorShape::Literal(dims)) => dims,
+        Some(ListToTensorShape::InferOneD) | None => vec![flat_len as i64],
     }
 }
 

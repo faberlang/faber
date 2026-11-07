@@ -122,7 +122,7 @@ pub enum CollectionKernelPlan {
     ///   not the first read buffer by convention and not the numeric binding itself.
     /// - `rank`: number of axes in that source's shape, checked against the call-site shape
     ///   during launch binding.
-    /// - `nested_workgroup`: lane width of a `filum` reduce nested in the lane region's body.
+    /// - `nested_workgroup`: lane width of a `thread` reduce nested in the lane region's body.
     ///   `Some` replaces the one-thread-per-element launch with the nested contract: one
     ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
     ///   the reduction's inner extent in chunks of the width. The nested node owns no second
@@ -668,7 +668,7 @@ pub struct SsmScanPlan {
 
 /// Declared distributed sum with captured term-body MIR and a portable tree-reduction floor.
 ///
-/// `filum` retains the declaration and coordinate binders from lowering, rather than a recognized
+/// `thread` retains the declaration and coordinate binders from lowering, rather than a recognized
 /// source pattern. The term body and its local identities must stay coherent with that metadata.
 /// The constructor receives a caller-supplied source length; it does not inspect a signature.
 /// The caller must derive that length from the corresponding source resource. Validation checks
@@ -677,7 +677,7 @@ pub struct SsmScanPlan {
 pub struct DistributedSumPlan {
     /// The thread declaration facts: thread metadata, term-body MIR, and coordinate binders (the
     /// module lowering's captured term body).
-    pub filum: crate::MirFilumReduceOp,
+    pub thread: crate::MirFilumReduceOp,
     /// True flat source length `K` (the source buffer's element count).
     pub length: u64,
     /// Workgroup lane count on `x` — equals the thread lane width `W`.

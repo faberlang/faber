@@ -80,7 +80,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_runner_tabula_key_above_i64_max() {
+fn unsigned_integer_runner_map_key_above_i64_max() {
     let mut host = BufferHost::default();
     run_fixture_source(
         r#"
@@ -100,7 +100,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_runner_copia_member_above_i64_max() {
+fn unsigned_integer_runner_set_member_above_i64_max() {
     let mut host = BufferHost::default();
     run_fixture_source(
         r"
@@ -284,7 +284,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_runner_mixed_carrier_tabula_and_copia_keys() {
+fn unsigned_integer_runner_mixed_carrier_map_and_set_keys() {
     let mut host = BufferHost::default();
     run_fixture_source(
         r#"
@@ -309,7 +309,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_runner_mixed_carrier_elige_matches_by_value() {
+fn unsigned_integer_runner_mixed_carrier_switch_matches_by_value() {
     let mut host = BufferHost::default();
     run_fixture_source(
         r#"
@@ -400,7 +400,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_runner_sorts_lista_with_upper_half_members() {
+fn unsigned_integer_runner_sorts_list_with_upper_half_members() {
     // Review regression: `compare_sort_values` must order UInt carriers by
     // unsigned magnitude, not by signed bit pattern.
     let mut host = BufferHost::default();
@@ -419,7 +419,7 @@ incipit {
 }
 
 #[test]
-fn unsigned_integer_runner_sorts_modular_lista_with_upper_half_members() {
+fn unsigned_integer_runner_sorts_modular_list_with_upper_half_members() {
     let mut host = BufferHost::default();
     run_fixture_source(
         r"

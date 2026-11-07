@@ -11,7 +11,7 @@ use crate::test_support::{assert_compile_fails_with_args, assert_compile_fails_w
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn backtick_template_captures_forma_without_rendering() {
+fn backtick_template_captures_reshape_without_rendering() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit textus accountId ← "acct-1"
@@ -47,7 +47,7 @@ fn bare_backtick_template_produces_empty_params() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn forma_reused_textus_param_is_borrowed_not_moved() {
+fn reshape_reused_text_param_is_borrowed_not_moved() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit textus t ← "x"
@@ -68,7 +68,7 @@ fn forma_reused_textus_param_is_borrowed_not_moved() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn quoted_template_still_renders_via_scriptum() {
+fn quoted_template_still_renders_via_format() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit textus name ← "Mundus"
@@ -84,7 +84,7 @@ fn quoted_template_still_renders_via_scriptum() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn compile_lowers_scriptum_expression() {
+fn compile_lowers_format_expression() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ name ← "Marcus"
@@ -128,7 +128,7 @@ fn block_string_opener_glyphs_are_rejected() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn guillemet_block_string_template_renders_via_scriptum() {
+fn guillemet_block_string_template_renders_via_format() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit _ code ← 200\n  sit _ label ← \"ok\"\n  sit _ msg ← «status: § (§)»(code, label)\n  nota msg\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -180,7 +180,7 @@ fn ascii_literal_rejects_template_application() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn ascii_widens_to_textus() {
+fn ascii_widens_to_text() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit _ route ← 'pg:query'\n  sit textus shown ← route\n  nota shown\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -192,7 +192,7 @@ fn ascii_widens_to_textus() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn textus_to_ascii_conversio_emits_try_from_textus() {
+fn text_to_ascii_conversion_emits_try_from_text() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit _ raw ← \"ok\"\n  sit ascii token ← raw ↦ ascii\n  nota token\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -206,7 +206,7 @@ fn textus_to_ascii_conversio_emits_try_from_textus() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn octeti_literal_compiles_to_vec_u8() {
+fn bytes_literal_compiles_to_vec_u8() {
     let session = test_session_la(Target::HirRust);
     let source = "incipit {\n  sit lista<b8> sig ← |de ad be ef|\n  sit lista<b8> empty_octeti ← ||\n  nota sig\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -218,7 +218,7 @@ fn octeti_literal_compiles_to_vec_u8() {
 }
 
 #[test]
-fn octeti_literal_rejects_odd_hex_digit_count() {
+fn bytes_literal_rejects_odd_hex_digit_count() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_args(
         &session,
@@ -229,7 +229,7 @@ fn octeti_literal_rejects_odd_hex_digit_count() {
 }
 
 #[test]
-fn octeti_literal_rejects_invalid_hex_character() {
+fn bytes_literal_rejects_invalid_hex_character() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_args(
         &session,
@@ -243,7 +243,7 @@ fn octeti_literal_rejects_invalid_hex_character() {
 }
 
 #[test]
-fn octeti_literal_rejects_template_application() {
+fn bytes_literal_rejects_template_application() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_args(
         &session,
@@ -255,7 +255,7 @@ fn octeti_literal_rejects_template_application() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn octeti_literal_matches_in_elige_pattern() {
+fn bytes_literal_matches_in_switch_pattern() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
   sit _ bytes ← |deadbeef|
@@ -302,7 +302,7 @@ fn byte_list_param_and_u8_return_lower_to_vec_u8() {
 // ── value unification ──
 
 #[test]
-fn bare_assignment_rejects_valor_to_concrete_targets() {
+fn bare_assignment_rejects_value_to_concrete_targets() {
     let session = test_session_la(Target::HirRust);
     for (name, source) in [
         ("valor-to-numerus.fab", "incipit {\n  sit numerus n ← { \"a\": 1 }\n}"),
@@ -333,7 +333,7 @@ fn bare_assignment_rejects_scalar_narrowing() {
 }
 
 #[test]
-fn bare_assignment_rejects_json_tabula_shape_mismatches() {
+fn bare_assignment_rejects_json_map_shape_mismatches() {
     let session = test_session_la(Target::HirRust);
     for (name, source, issue) in [
         (
@@ -395,7 +395,7 @@ fn bare_assignment_keeps_implicit_widening() {
 }
 
 #[test]
-fn bare_json_literal_does_not_implicitly_assign_to_valor() {
+fn bare_json_literal_does_not_implicitly_assign_to_value() {
     let session = test_session_la(Target::HirRust);
     assert_compile_fails_with_issue(
         &session,

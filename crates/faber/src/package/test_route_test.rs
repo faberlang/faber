@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn write_named_proba_fixture(dir: &Path) {
+fn write_named_test_file_fixture(dir: &Path) {
     fs::create_dir_all(dir.join("src")).expect("src");
     fs::write(
         dir.join("faber.toml"),
@@ -70,9 +70,9 @@ test "speculative" {
 }
 
 #[test]
-fn explicit_proba_path_replaces_include_and_drops_siblings() {
+fn explicit_test_file_path_replaces_include_and_drops_siblings() {
     let dir = test_temp_dir("route-filter-include");
-    write_named_proba_fixture(dir.path());
+    write_named_test_file_fixture(dir.path());
     let filter = test_source_filter_for_input(
         &dir.join("src/cache.proba"),
         vec!["decode".to_owned()],
@@ -89,7 +89,7 @@ fn explicit_proba_path_replaces_include_and_drops_siblings() {
 #[test]
 fn package_root_keeps_caller_include() {
     let dir = test_temp_dir("route-filter-root");
-    write_named_proba_fixture(dir.path());
+    write_named_test_file_fixture(dir.path());
     let filter = test_source_filter_for_input(dir.path(), vec!["math".to_owned()], Vec::new())
         .expect("include on a package root stays");
     assert_eq!(filter.include, vec!["math".to_owned()]);
@@ -98,14 +98,14 @@ fn package_root_keeps_caller_include() {
 #[test]
 fn empty_directory_input_has_no_filter() {
     let dir = test_temp_dir("route-filter-empty");
-    write_named_proba_fixture(dir.path());
+    write_named_test_file_fixture(dir.path());
     assert!(test_source_filter_for_input(dir.path(), Vec::new(), Vec::new()).is_none());
 }
 
 #[test]
-fn descent_selects_only_the_named_proba() {
+fn descent_selects_only_the_named_test_file() {
     let dir = test_temp_dir("route-descent");
-    write_named_proba_fixture(dir.path());
+    write_named_test_file_fixture(dir.path());
     let input = dir.join("src/cache.proba");
     let filter = test_source_filter_for_input(&input, Vec::new(), Vec::new());
     let descent = test_route_descent(&input, filter.as_ref());
@@ -182,9 +182,9 @@ fn analyze_budget_returns_completed_work() {
 }
 
 #[test]
-fn named_proba_analyze_does_not_load_sibling_suites() {
+fn named_test_file_analysis_does_not_load_sibling_suites() {
     let dir = test_temp_dir("route-analyze-named");
-    write_named_proba_fixture(dir.path());
+    write_named_test_file_fixture(dir.path());
     let package = analyze_package_for_tests(&Config::default(), &dir.join("src/cache.proba"), None)
         .expect("analyze named .proba");
     let mut proba_names: Vec<_> = package

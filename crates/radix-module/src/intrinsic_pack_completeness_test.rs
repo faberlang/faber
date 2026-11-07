@@ -206,7 +206,7 @@ fn queue_stack_method_rows_are_owned_by_all_installed_packs() {
 /// every non-la pack, each spelling resolves back to its canonical on its
 /// view, and no pack keeps the Latin spelling (en: `t.get()` / `t.finish()`).
 #[test]
-fn sermo_view_method_rows_are_owned_and_resolve_in_every_pack() {
+fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
     for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
         let pack = owned_installed_pack(locale);
         for entry in SERMO_VIEW_METHODS {

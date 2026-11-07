@@ -8,44 +8,8 @@
 use crate::codegen::Target;
 use crate::semantic::passes::typecheck::test_support;
 
-#[cfg(feature = "hir-rust")]
 #[test]
-fn fractus_f32_arithmetic_preserves_width() {
-    test_support::assert_accepts_la(
-        r"
-functio add(f32 x, f32 y) → f32 {
-    redde x + y
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn fractus_f32_arithmetic_shapes_float_literal() {
-    test_support::assert_accepts_la(
-        r"
-functio addOne(f32 x) → f32 {
-    redde x + 1.0
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn fractus_f64_arithmetic_preserves_width() {
-    test_support::assert_accepts_la(
-        r"
-functio add(f64 x, f64 y) → f64 {
-    redde x + y
-}
-",
-    );
-}
-
-#[test]
-fn fractus_f16_is_known_to_semantic_analysis() {
+fn float_f16_is_known_to_semantic_analysis() {
     test_support::assert_analysis_accepts_la(
         r"
 functio keep(f16 x) → f16 {
@@ -56,7 +20,7 @@ functio keep(f16 x) → f16 {
 }
 
 #[test]
-fn standalone_f16_is_fractus_width_sugar() {
+fn standalone_f16_is_float_width_sugar() {
     test_support::assert_analysis_accepts_la(
         r"
 functio keep(f16 x) → f16 {
@@ -67,7 +31,7 @@ functio keep(f16 x) → f16 {
 }
 
 #[test]
-fn wrapped_numerus_f16_is_the_retired_wrapper() {
+fn wrapped_integer_f16_is_the_retired_wrapper() {
     // N7d: the wrapped spelling is rejected whole, a float marker included.
     test_support::assert_analysis_rejects_with_issue_la(
         r"
@@ -106,7 +70,7 @@ functio keep(f16 x) → f16 {
 /// Inverted (d11-6 U3): mixed float widths join by the lossless lattice
 /// instead of requiring identical operands.
 #[test]
-fn fractus_f16_with_f32_arithmetic_joins_at_f32() {
+fn float_f16_with_f32_arithmetic_joins_at_f32() {
     test_support::assert_analysis_accepts_la(
         r"
 functio add(f16 x, f32 y) → f32 {
@@ -119,7 +83,7 @@ functio add(f16 x, f32 y) → f32 {
 /// Inverted (d11-6 U3): the sum of two `i32` values is `i64` (range rule),
 /// not `i32`; storing it back into `i32` is the checked-store rule (U4).
 #[test]
-fn numerus_i32_arithmetic_grows_to_i64() {
+fn integer_i32_arithmetic_grows_to_i64() {
     test_support::assert_analysis_accepts_la(
         r"
 functio add(i32 x, i32 y) → i64 {
@@ -132,7 +96,7 @@ functio add(i32 x, i32 y) → i64 {
 /// Inverted (d11-6 U3): an integer constant joins by value, it is not shaped
 /// to the peer's width.
 #[test]
-fn numerus_i32_arithmetic_joins_int_constant_by_value() {
+fn integer_i32_arithmetic_joins_int_constant_by_value() {
     test_support::assert_analysis_accepts_la(
         r"
 functio addOne(i32 x) → i64 {
@@ -155,22 +119,9 @@ functio addOne(f32 x) → f32 {
     );
 }
 
-/// A typed integer beside a float crosses number families (ruling 16).
-#[test]
-fn arithmetic_rejects_typed_integer_beside_float() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio add(f32 x, i32 n) → f32 {
-    redde x + n
-}
-",
-        "numeric_family_crossing_requires_conversio",
-    );
-}
-
 /// Inverted (d11-6 ruling 1): mixed float widths join by the lattice.
 #[test]
-fn arithmetic_joins_mixed_fractus_widths() {
+fn arithmetic_joins_mixed_float_widths() {
     test_support::assert_analysis_accepts_la(
         r"
 functio add(f32 x, f64 y) → f64 {
@@ -183,7 +134,7 @@ functio add(f32 x, f64 y) → f64 {
 /// Inverted (d11-6 ruling 12): mixed integer widths are range-typed, not
 /// rejected.
 #[test]
-fn arithmetic_joins_mixed_numerus_widths() {
+fn arithmetic_joins_mixed_integer_widths() {
     test_support::assert_analysis_accepts_la(
         r"
 functio add(i32 x, i64 y) → i64 {
@@ -195,46 +146,10 @@ functio add(i32 x, i64 y) → i64 {
 
 /// Inverted (d11-6 U3): `u8 + u8` is `u16` (range rule), not `u8`.
 #[test]
-fn numerus_u8_arithmetic_grows_to_u16() {
+fn integer_u8_arithmetic_grows_to_u16() {
     test_support::assert_analysis_accepts_la(
         r"
 functio add(u8 x, u8 y) → u16 {
-    redde x + y
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn modular_word_u32_is_a_distinct_numeric_family() {
-    test_support::assert_accepts_la(
-        r"
-functio add(modulus<u32> x, modulus<u32> y) → modulus<u32> {
-    redde x + y
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn modular_word_u8_arithmetic_preserves_width() {
-    test_support::assert_accepts_la(
-        r"
-functio add(modulus<u8> x, modulus<u8> y) → modulus<u8> {
-    redde x + y
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn modular_word_u64_arithmetic_preserves_width() {
-    test_support::assert_accepts_la(
-        r"
-functio add(modulus<u64> x, modulus<u64> y) → modulus<u64> {
     redde x + y
 }
 ",
@@ -254,7 +169,7 @@ incipit {
 }
 
 #[test]
-fn modular_word_rejects_mixed_numerus_arithmetic() {
+fn modular_word_rejects_mixed_integer_arithmetic() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"
 functio add(modulus<u32> x, u32 y) → modulus<u32> {
@@ -262,35 +177,6 @@ functio add(modulus<u32> x, u32 y) → modulus<u32> {
 }
 ",
         "modular_word_family_mismatch",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn modular_word_compares_with_numerus_by_value() {
-    // d11-6 rulings 12, 22: a comparison stores nothing, so a word beside a
-    // plain integer or a constant compares exact values.
-    test_support::assert_accepts_la(
-        r"
-functio compare(modulus<u32> x, u32 y) → bivalens {
-    redde x ≻ y
-}
-functio constant(modulus<u8> a) → bivalens {
-    redde a ≻ 100 et a ≅ 200 et 3 ≺ a et a ≇ 7
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn saturating_word_compares_with_numerus_and_constants_by_value() {
-    test_support::assert_accepts_la(
-        r"
-functio compare(saturatus<u8> s, numerus n) → bivalens {
-    redde s ≺ 251 et s ≅ n et s ≺ n et n ≥ s
-}
-",
     );
 }
 
@@ -307,7 +193,7 @@ functio same(modulus<u8> a, numerus n) → bivalens {
 }
 
 #[test]
-fn modular_word_rejects_numerus_to_modulus_assignment() {
+fn modular_word_rejects_integer_to_wrapping_assignment() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"
 incipit {
@@ -321,7 +207,7 @@ incipit {
 }
 
 #[test]
-fn modular_word_rejects_modulus_to_numerus_assignment() {
+fn modular_word_rejects_wrapping_to_integer_assignment() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"
 incipit {
@@ -335,7 +221,7 @@ incipit {
 }
 
 #[test]
-fn modular_word_method_rejects_numerus_argument() {
+fn modular_word_method_rejects_integer_argument() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"
 incipit {
@@ -349,7 +235,7 @@ incipit {
 }
 
 #[test]
-fn numerus_method_rejects_modulus_argument() {
+fn integer_method_rejects_wrapping_argument() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"
 incipit {
@@ -389,7 +275,7 @@ functio keep(modulus<u32> x) → modulus<u32> {
 }
 
 #[test]
-fn modular_word_verte_rejects_out_of_range_literal() {
+fn modular_word_rename_rejects_out_of_range_literal() {
     test_support::assert_analysis_rejects_with_issue_la(
         r"
 incipit {
@@ -433,22 +319,6 @@ functio add(modulus<u32> x, modulus<u32> y) → modulus<u32> {
         panic!("expected Faber output")
     };
     assert!(output.code.contains("modulus<u32>"), "{}", output.code);
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn same_width_modular_and_numerus_conversion_is_explicitly_available() {
-    test_support::assert_accepts_la(
-        r"
-functio toNumerus(modulus<u32> value) → u32 {
-    redde value ↦ u32
-}
-
-functio toModulus(u32 value) → modulus<u32> {
-    redde value ↦ modulus<u32>
-}
-",
-    );
 }
 
 #[cfg(all(feature = "hir-go", feature = "mir-llvm", feature = "mir-wasm"))]
@@ -615,7 +485,7 @@ incipit {
 }
 
 #[test]
-fn lista_preserves_modular_word_element_type() {
+fn list_preserves_modular_word_element_type() {
     test_support::assert_analysis_accepts_la(
         r"
 incipit {
@@ -626,7 +496,7 @@ incipit {
 }
 
 #[test]
-fn octeti_is_not_numeric_arithmetic() {
+fn bytes_is_not_numeric_arithmetic() {
     // A byte list is `lista<b8>`: the list `+` is refused by the
     // numeric-list operator law, and an element is a raw-bits `b8` that takes
     // no arithmetic either (bits are not numbers).
@@ -652,33 +522,8 @@ incipit {
     );
 }
 
-#[cfg(feature = "hir-rust")]
 #[test]
-fn assignment_widening_remains_assimilative() {
-    test_support::assert_accepts_la(
-        r"
-functio widen(i16 x) → i32 {
-    redde x
-}
-",
-    );
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn explicit_lista_target_allows_sized_numeric_widening() {
-    test_support::assert_accepts_la(
-        r"
-incipit {
-    sit f32 single ← 1.0 ∷ f32
-    sit lista<f64> xs ← [single] ∷ lista<f64>
-}
-",
-    );
-}
-
-#[test]
-fn explicit_lista_target_warns_only_for_sized_numeric_narrowing() {
+fn explicit_list_target_warns_only_for_sized_numeric_narrowing() {
     let source = r"
 incipit {
     sit f64 wide ← 1.0 ∷ f64

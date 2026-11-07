@@ -104,7 +104,7 @@ fn record_tensor_index_then_field_read_in_reference() {
             read(runner, &receiver, &[index(0), field(scale)]),
             Value::Float(1.5)
         );
-        // read `values`, then index the lista: the field is the real lista.
+        // read `values`, then index the list: the field is the real list.
         assert_eq!(
             read(runner, &receiver, &[index(1), field(values), index(0)]),
             Value::Int(3)

@@ -357,7 +357,10 @@ pub use runner::{
 };
 /// Racket text classification/emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-sexp")]
-pub use sexp_text::{MirSexpTextProbeError, classify_sexp_lowerability, emit_sexp_text};
+pub use sexp_text::{
+    MirSexpTextProbeError, SexpCliPlan, SexpCliPlanError, classify_sexp_lowerability, emit_sexp_text,
+    emit_sexp_text_with_cli,
+};
 /// Single-module and package-aware WAT emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-wasm")]
 pub use wasm_text::{MirWasmTextProbeError, emit_wasm_text_probe, emit_wasm_text_probe_package_aware};

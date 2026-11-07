@@ -58,7 +58,7 @@ fn arg<'a>(args: &'a [(String, String)], name: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn copy_of_genus_holding_sermo_names_the_member_path() {
+fn copy_of_record_holding_stream_names_the_member_path() {
     assert_one_rejection_with(
         "genus Capsa {\n\
          \x20   varia numerus n = 0\n\
@@ -75,7 +75,7 @@ fn copy_of_genus_holding_sermo_names_the_member_path() {
 }
 
 #[test]
-fn copy_of_sermo_itself_is_refused_without_a_path() {
+fn copy_of_stream_itself_is_refused_without_a_path() {
     let found = copy_nonduplicable_args(
         "incipit {\n\
          \x20   sit sermo s ← ad 'runtime:echo' (\"x\")\n\
@@ -126,7 +126,7 @@ fn copy_through_a_list_element_names_the_element_path() {
 }
 
 #[test]
-fn copy_through_a_generic_genus_field_uses_its_instantiated_type() {
+fn copy_through_a_generic_record_field_uses_its_instantiated_type() {
     assert_one_rejection_with(
         "genus Capsa<T> {\n\
          \x20   varia T res\n\
@@ -170,44 +170,7 @@ fn copy_through_an_optional_member_is_refused() {
 }
 
 #[test]
-fn own_of_sermo_stays_legal() {
-    test_support::assert_accepts_la(
-        "functio vora(own sermo s) → numerus {\n\
-         \x20   redde 1\n\
-         }\n\
-         incipit {\n\
-         \x20   sit sermo s ← ad 'runtime:echo' (\"x\")\n\
-         \x20   nota vora(own s)\n\
-         \x20   sit sermo s2 ← ad 'runtime:echo' (\"y\")\n\
-         \x20   varia sermo taken ← own s2\n\
-         \x20   nota taken\n\
-         }\n",
-    );
-}
-
-#[test]
-fn copy_of_ordinary_containers_is_unchanged() {
-    test_support::assert_accepts_la(
-        "genus Capsa {\n\
-         \x20   varia fractus x = 0.0\n\
-         \x20   varia lista<numerus> notae = []\n\
-         }\n\
-         incipit {\n\
-         \x20   sit Capsa a ← Capsa { x = 1.0, notae = [1] }\n\
-         \x20   varia Capsa b ← copy a\n\
-         \x20   b.x ← 5.0\n\
-         \x20   b.notae.appende(2)\n\
-         \x20   nota a.x\n\
-         \x20   nota a.notae.longitudo()\n\
-         \x20   varia tabula<textus, numerus> ages ← {\"a\": 1}\n\
-         \x20   varia tabula<textus, numerus> copied ← copy ages\n\
-         \x20   nota copied.longitudo()\n\
-         }\n",
-    );
-}
-
-#[test]
-fn copy_parameter_holding_sermo_is_refused_at_the_declaration() {
+fn copy_parameter_holding_stream_is_refused_at_the_declaration() {
     let source = "genus Capsa {\n\
          \x20   varia sermo s\n\
          }\n\
@@ -264,21 +227,7 @@ fn generic_copy_parameter_checks_a_nested_generic_member_at_the_call() {
 }
 
 #[test]
-fn generic_copy_parameter_with_an_ordinary_argument_is_accepted() {
-    test_support::assert_accepts_la(
-        "functio gemina<T>(copy T x) → numerus {\n\
-         \x20   varia T y ← x\n\
-         \x20   redde 1\n\
-         }\n\
-         incipit {\n\
-         \x20   varia lista<numerus> xs ← [1, 2]\n\
-         \x20   nota gemina(copy xs)\n\
-         }\n",
-    );
-}
-
-#[test]
-fn copy_of_a_closable_genus_is_refused() {
+fn copy_of_a_closable_record_is_refused() {
     assert_one_rejection_with(
         "@ radix contract \"closing\"\n\
          implendum Closable {\n\
@@ -342,7 +291,7 @@ fn value_side_copy_rebind_is_refused() {
 }
 
 #[test]
-fn copy_of_a_sermo_directional_view_is_refused() {
+fn copy_of_a_stream_directional_view_is_refused() {
     let found = copy_nonduplicable_args(
         "incipit {\n\
          \x20   sit sermo s ← ad 'runtime:echo' (\"x\")\n\

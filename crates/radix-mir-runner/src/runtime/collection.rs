@@ -189,7 +189,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         match receiver {
             Value::Cursor(cursor) => cursor.index(index.as_index(span)?, span),
             Value::Array(cell) => {
-                // Array-backed byte values normalize to Octeti windows for later endian conversion.
+                // Array-backed byte values normalize to bytes windows for later endian conversion.
                 if let Some((start, end)) = window_bounds(index, span)? {
                     let bytes = cell
                         .borrow()
@@ -503,7 +503,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             Some(expected) if expected == actual => Ok(()),
             Some(expected)
                 if message
-                    == radix_mir::lista_tensor_conversio::LISTA_TO_TENSOR_STRUCTA_COUNT_MSG =>
+                    == radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG =>
             {
                 // A failed list-to-tensor conversion needs the recoverable code, not an internal
                 // reshape error.
@@ -523,7 +523,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Widen Ascii to Str for Textus/Option<Textus> only.
+    /// Widen Ascii to Str for text/Option<text> only.
     pub(super) fn widen_declared_textus(&self, declared: TypeId, value: Value) -> Value {
         let declared = match self.types.get(declared) {
             Type::Option(inner) => *inner,

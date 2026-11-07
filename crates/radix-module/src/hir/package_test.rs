@@ -431,7 +431,7 @@ fn package_dependencies_survive_round_trip() {
 
 /// v2 device source: a private fragment helper, a public `@ nucleum` entry,
 /// and a private `@ nucleum` helper — visibility is the launch surface.
-fn nucleum_source() -> &'static str {
+fn kernel_source() -> &'static str {
     r"
 @ nucleum fragment
 functio helper(f32 x) → f32 {
@@ -451,7 +451,7 @@ functio secret(f32 x) → f32 {
 "
 }
 
-fn nucleum_input<'a>(relative_path: &'a str, analysis: &'a AnalyzedModule) -> PackageUnitInput<'a> {
+fn kernel_input<'a>(relative_path: &'a str, analysis: &'a AnalyzedModule) -> PackageUnitInput<'a> {
     PackageUnitInput {
         relative_path: relative_path.to_owned(),
         module_segments: vec![relative_path.to_owned()],
@@ -464,7 +464,7 @@ fn nucleum_input<'a>(relative_path: &'a str, analysis: &'a AnalyzedModule) -> Pa
     }
 }
 
-fn nucleum_item<'a>(metadata: &'a NucleumProgramMetadata, name: &str) -> &'a NucleumItemMetadata {
+fn kernel_item<'a>(metadata: &'a NucleumProgramMetadata, name: &str) -> &'a NucleumItemMetadata {
     metadata
         .items
         .iter()
@@ -473,11 +473,11 @@ fn nucleum_item<'a>(metadata: &'a NucleumProgramMetadata, name: &str) -> &'a Nuc
 }
 
 #[test]
-fn nucleum_metadata_filters_launch_surface_by_public_visibility() {
+fn kernel_metadata_filters_launch_surface_by_public_visibility() {
     // DFV2-5: dispatch/reflection metadata admits only `@ nucleum @ publica`.
     // A private kernel and a fragment helper stay composable but never get a
     // launch row.
-    let unit = analyze("device.fab", nucleum_source());
+    let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect nucleum metadata");
     assert_eq!(metadata.dispatch_and_reflection_names(), vec!["k".to_owned()]);
     assert_eq!(
@@ -485,17 +485,17 @@ fn nucleum_metadata_filters_launch_surface_by_public_visibility() {
         vec!["helper".to_owned(), "secret".to_owned()]
     );
 
-    let k = nucleum_item(&metadata, "k");
+    let k = kernel_item(&metadata, "k");
     assert_eq!(k.role, crate::hir::NucleumRole::Entry);
     assert_eq!(k.visibility, NucleumVisibility::Public);
     assert!(k.is_launch_entry());
 
-    let secret = nucleum_item(&metadata, "secret");
+    let secret = kernel_item(&metadata, "secret");
     assert_eq!(secret.role, crate::hir::NucleumRole::Entry);
     assert_eq!(secret.visibility, NucleumVisibility::Private);
     assert!(!secret.is_launch_entry());
 
-    let helper = nucleum_item(&metadata, "helper");
+    let helper = kernel_item(&metadata, "helper");
     assert_eq!(helper.role, crate::hir::NucleumRole::Fragment);
     assert_eq!(helper.visibility, NucleumVisibility::Private);
     assert!(!helper.is_launch_entry());
@@ -503,16 +503,16 @@ fn nucleum_metadata_filters_launch_surface_by_public_visibility() {
 }
 
 #[test]
-fn nucleum_metadata_records_device_body_identity() {
+fn kernel_metadata_records_device_body_identity() {
     // DFV2-5 (b): both roles carry the artifact skeleton — constraints,
     // effect summary slot, compiler/ABI identity. The body hash is honest
     // build state: empty until canonical MIR attaches.
-    let unit = analyze("device.fab", nucleum_source());
+    let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect nucleum metadata");
     #[cfg(feature = "mir-core")]
     assert_eq!(NUCLEUM_DEVICE_ABI_VERSION, crate::mir::HOST_CALL_ABI_VERSION);
     for name in ["helper", "k", "secret"] {
-        let body = nucleum_item(&metadata, name)
+        let body = kernel_item(&metadata, name)
             .body
             .as_ref()
             .unwrap_or_else(|| panic!("device body artifact for {name}"));
@@ -528,13 +528,13 @@ fn nucleum_metadata_records_device_body_identity() {
 }
 
 #[test]
-fn nucleum_package_round_trip_preserves_visibility_roles() {
-    let unit = analyze("device.fab", nucleum_source());
+fn kernel_package_round_trip_preserves_visibility_roles() {
+    let unit = analyze("device.fab", kernel_source());
     let pkg = build_package(
         PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
         "device.fab",
         None,
-        vec![nucleum_input("device.fab", &unit)],
+        vec![kernel_input("device.fab", &unit)],
         vec![],
     )
     .expect("build package");
@@ -544,8 +544,8 @@ fn nucleum_package_round_trip_preserves_visibility_roles() {
         loaded.nucleum.omitted_target_symbol_names(),
         vec!["helper".to_owned(), "secret".to_owned()]
     );
-    assert_eq!(nucleum_item(&loaded.nucleum, "k").visibility, NucleumVisibility::Public);
-    assert_eq!(nucleum_item(&loaded.nucleum, "secret").visibility, NucleumVisibility::Private);
+    assert_eq!(kernel_item(&loaded.nucleum, "k").visibility, NucleumVisibility::Public);
+    assert_eq!(kernel_item(&loaded.nucleum, "secret").visibility, NucleumVisibility::Private);
 }
 
 #[test]
@@ -624,11 +624,11 @@ fn attach_bodies(metadata: &mut NucleumProgramMetadata, unit: &mut AnalyzedModul
 
 #[test]
 fn device_body_cache_key_tracks_hash_compiler_abi_caps_and_bindings() {
-    let mut unit = analyze("device.fab", nucleum_source());
+    let mut unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     #[cfg(feature = "mir-core")]
     attach_bodies(&mut metadata, &mut unit);
-    let body = nucleum_item(&metadata, "helper")
+    let body = kernel_item(&metadata, "helper")
         .body
         .as_ref()
         .expect("body");
@@ -750,14 +750,14 @@ functio g(f32 x) → f32 {
 }
 ",
     );
-    let metadata = nucleum_metadata_from_unit_inputs(&[nucleum_input("a.fab", &a), nucleum_input("b.fab", &b)])
+    let metadata = nucleum_metadata_from_unit_inputs(&[kernel_input("a.fab", &a), kernel_input("b.fab", &b)])
         .expect("same-named functions of different modules are not a call cycle");
     assert_eq!(metadata.items.len(), 4);
 }
 
 #[test]
 fn non_launch_device_bodies_are_omitted_from_target_symbols() {
-    let unit = analyze("device.fab", nucleum_source());
+    let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     let symbols = metadata.omitted_target_symbol_names();
     assert_eq!(symbols, vec!["helper".to_owned(), "secret".to_owned()]);
@@ -769,7 +769,7 @@ fn non_launch_device_bodies_are_omitted_from_target_symbols() {
 #[cfg(feature = "mir-core")]
 #[test]
 fn importable_device_bodies_carry_canonical_mir_artifact() {
-    let mut unit = analyze("device.fab", nucleum_source());
+    let mut unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     attach_bodies(&mut metadata, &mut unit);
     metadata
@@ -782,7 +782,7 @@ fn importable_device_bodies_carry_canonical_mir_artifact() {
     // The public entry's artifact carries the actual serialized body —
     // decodable postcard MIR for that exact definition, hashed over the
     // bytes that travel.
-    let k = nucleum_item(&metadata, "k");
+    let k = kernel_item(&metadata, "k");
     let body = k.body.as_ref().expect("entry body artifact");
     assert!(!body.mir.is_empty(), "the launch entry's canonical body is required for import");
     let decoded: crate::mir::MirFunction = postcard::from_bytes(&body.mir).expect("decode MIR function");
@@ -798,7 +798,7 @@ fn importable_device_bodies_carry_canonical_mir_artifact() {
 #[cfg(feature = "mir-core")]
 #[test]
 fn device_body_import_gate_fails_closed_on_missing_tampered_and_stale_bodies() {
-    let mut unit = analyze("device.fab", nucleum_source());
+    let mut unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
 
     // Missing: the pre-attach artifact has no canonical bytes.
@@ -848,7 +848,7 @@ fn device_body_import_gate_fails_closed_on_missing_tampered_and_stale_bodies() {
 
     // The transport bridge degrades every failure to the fail-closed
     // `Missing` channel — never a signature-only callable.
-    let contract = |metadata: &NucleumProgramMetadata, name: &str| nucleum_item(metadata, name).device_contract();
+    let contract = |metadata: &NucleumProgramMetadata, name: &str| kernel_item(metadata, name).device_contract();
     assert!(matches!(
         contract(&metadata, "k").body,
         crate::file_interface::InterfaceBodyChannel::Canonical(_)
@@ -874,11 +874,11 @@ fn device_contract_bridge_carries_role_visibility_and_template() {
     // DFV2-5 (a): the package artifact is usable by the DFV2-3/DFV2-4
     // transport — role and launch visibility map through, and the canonical
     // template is the serialized body bytes.
-    let mut unit = analyze("device.fab", nucleum_source());
+    let mut unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     attach_bodies(&mut metadata, &mut unit);
 
-    let k = nucleum_item(&metadata, "k").clone();
+    let k = kernel_item(&metadata, "k").clone();
     let contract = k.device_contract();
     assert_eq!(contract.role, crate::file_interface::InterfaceDeviceRole::Kernel);
     assert_eq!(contract.visibility, crate::file_interface::InterfaceDeviceVisibility::Public);
@@ -890,15 +890,15 @@ fn device_contract_bridge_carries_role_visibility_and_template() {
     assert!(!canonical.body_hash.is_empty());
     assert!(contract.is_composable());
 
-    let secret = nucleum_item(&metadata, "secret").clone();
+    let secret = kernel_item(&metadata, "secret").clone();
     let contract = secret.device_contract();
     assert_eq!(contract.visibility, crate::file_interface::InterfaceDeviceVisibility::Private);
 }
 
 #[test]
-fn nucleum_sidecar_is_deterministic_and_rejects_foreign_bytes() {
+fn kernel_sidecar_is_deterministic_and_rejects_foreign_bytes() {
     // DFV2-5 (f): rebuilding the same unit yields identical sidecar bytes.
-    let unit = analyze("device.fab", nucleum_source());
+    let unit = analyze("device.fab", kernel_source());
     let first = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     let second = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     let first_bytes = encode_nucleum_metadata(&first).expect("encode");
@@ -940,7 +940,7 @@ functio k(tf32[4] x, varia tf32[4] out) → vacuum {
 #[cfg(feature = "mir-core")]
 #[test]
 fn compiled_device_bodies_require_matching_mode() {
-    let mut unit = analyze("device.fab", nucleum_source());
+    let mut unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     metadata
         .require_compilation_mode(radix_types::DeviceMode::Eligible)
@@ -977,7 +977,7 @@ fn unversioned_device_metadata_is_rejected() {
 #[cfg(feature = "mir-core")]
 #[test]
 fn compiled_device_metadata_preserves_both_compilation_modes() {
-    let unit = analyze("device.fab", nucleum_source());
+    let unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     let lowered =
         crate::mir::lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("lower");
@@ -989,7 +989,7 @@ fn compiled_device_metadata_preserves_both_compilation_modes() {
             .require_compilation_mode(mode)
             .expect("matching mode");
         assert_eq!(
-            nucleum_item(&decoded, "helper")
+            kernel_item(&decoded, "helper")
                 .body
                 .as_ref()
                 .expect("body")

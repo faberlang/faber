@@ -35,12 +35,12 @@ locale = "en"
 
 import from "norma:json" json
 
-@ json { }
+@ json
 class Leaf {
     mut f64 ratio
 }
 
-@ json { }
+@ json
 class Config {
     mut string name
     mut f64 gamma

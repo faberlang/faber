@@ -35,7 +35,7 @@ ordo Status { pendens = 10, actum, finitum = -3, deletum }
 ";
 
 #[test]
-fn ordo_to_numerus_and_textus_run() {
+fn enum_to_integer_and_text_run() {
     let lines = stdout(&format!(
         "{ORDINES}
 incipit {{
@@ -50,7 +50,7 @@ incipit {{
 }
 
 #[test]
-fn numerus_to_ordo_matches_or_takes_the_default() {
+fn integer_to_enum_matches_or_takes_the_default() {
     let lines = stdout(&format!(
         "{ORDINES}
 incipit {{
@@ -65,7 +65,7 @@ incipit {{
 }
 
 #[test]
-fn numerus_to_ordo_failure_propagates_through_the_channel() {
+fn integer_to_enum_failure_propagates_through_the_channel() {
     let lines = stdout(&format!(
         "{ORDINES}
 functio lege(numerus n) → Color ⇥ textus {{
@@ -92,7 +92,7 @@ incipit {{
 
 #[test]
 #[should_panic(expected = "runner abort: no ordo member has this value")]
-fn numerus_to_ordo_without_a_channel_aborts() {
+fn integer_to_enum_without_a_channel_aborts() {
     let mut host = BufferHost::default();
     let _ = run_fixture_source(
         &format!("{ORDINES}\nincipit {{\n    sit Color c ← 5 ↦ Color\n    nota c ↦ textus\n}}\n"),

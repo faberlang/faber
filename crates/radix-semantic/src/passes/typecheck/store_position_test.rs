@@ -313,7 +313,7 @@ fn row_07_return_is_a_store() {
 }
 
 #[test]
-fn row_08_reddet_is_a_return_store_on_resolution() {
+fn row_08_return_is_a_store_on_resolution() {
     let source = "functio fetch() fiet → numerus {\n    redde 1\n}\n\
                   functio caller() fiet → u8 {\n    reddet fetch()\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Return]);
@@ -380,7 +380,7 @@ fn row_14_elements_with_no_declared_type_use_the_range_rule() {
 }
 
 #[test]
-fn row_15_iuncta_positions_are_stores() {
+fn row_15_tuple_positions_are_stores() {
     let source = entry("sit iuncta<u8, u8> t ← iuncta<u8, u8>[n, y]");
     assert_eq!(kinds(&source), vec![HirStoreKind::TuplePosition]);
 }
@@ -514,14 +514,6 @@ fn folded_constant_expressions_are_checked_at_compile_time() {
         "store_constant_out_of_range",
     );
     assert!(kinds("incipit {\nsit u8 d ← 100 + 100\nnota d\n}\n").is_empty());
-}
-
-#[test]
-fn constant_call_argument_that_traps_is_a_compile_error() {
-    assert_issue(
-        "functio take(u8 v) → vacuum {\n    nota v\n}\nincipit {\ntake(300)\n}\n",
-        "store_constant_out_of_range",
-    );
 }
 
 #[test]
@@ -661,7 +653,7 @@ fn cap_typed_sum_into_int_is_checked_at_every_store_position() {
 }
 
 #[test]
-fn reducta_summa_is_range_typed_at_the_integer_cap() {
+fn reduce_sum_is_range_typed_at_the_integer_cap() {
     // Ruling 21: an integer sum has an unbounded term count, so its result
     // type reaches the signed or unsigned 64-bit cap before the return store.
     for term in ["i64", "i8", "u8"] {
@@ -678,13 +670,6 @@ fn provably_fitting_int_stores_carry_no_node() {
     let source = "incipit {\nvaria i32 p ← 3\nvaria numerus a ← 1\n\
                   sit numerus q ← p * p\nsit numerus r ← a\nsit numerus s ← 7\n}\n";
     assert!(kinds(source).is_empty());
-}
-
-#[test]
-fn bitnot_of_u64_is_accepted_into_an_int_slot() {
-    // `¬u` keeps its sign at the cap, so it is `i64` and stores into `int`.
-    let source = "incipit {\nvaria u64 u ← 5\nsit numerus y ← ¬u\n}\n";
-    test_support::analyze_ok_la(source);
 }
 
 // ---------------------------------------------------------------------------

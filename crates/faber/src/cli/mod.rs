@@ -23,9 +23,10 @@
 mod emit;
 
 use clap::{Parser, Subcommand, ValueEnum};
-/// Emission payload and shared target spelling table defined in `cli/emit.rs`.
-pub use emit::{EmitArgs, FaberCliTarget};
+/// Emission payload defined in `cli/emit.rs`; target spellings are shared with the product library.
+pub use emit::EmitArgs;
 use faber_cli::package::DeviceChoice;
+pub use faber_cli::target_catalog::FaberCliTarget;
 use std::path::PathBuf;
 
 /// Compile-time device admission, independent of runtime backend selection.
@@ -282,20 +283,28 @@ pub enum Command {
     #[command(name = "__fmir-run", hide = true)]
     FmirRun(FmirRunArgs),
 
-    /// Tokenize source and output JSON (compatibility alias for `radix lex`)
+    /// Hidden compiler and runtime inspection commands.
+    #[command(hide = true)]
+    Debug(DebugArgs),
+
+    /// Tokenize source and output JSON (one-release hidden compatibility alias for `debug lex`)
+    #[command(hide = true)]
     Lex(InputArgs),
 
-    /// Parse source and output AST as JSON (compatibility alias for `radix parse`)
+    /// Parse source and output AST as JSON (one-release hidden compatibility alias for `debug parse`)
+    #[command(hide = true)]
     Parse(InputArgs),
 
-    /// Lower AST to HIR and output as JSON (compatibility alias for `radix hir`)
+    /// Lower AST to HIR and output as JSON (one-release hidden compatibility alias for `debug hir`)
+    #[command(hide = true)]
     Hir(InputArgs),
 
-    /// Lower checked HIR to MIR and output a deterministic text dump
-    /// (compatibility alias for `radix mir`)
+    /// Lower checked HIR to MIR and output a deterministic text dump (one-release hidden compatibility alias for `debug mir`)
+    #[command(hide = true)]
     Mir(InputArgs),
 
-    /// Validate and output normalized CLI IR as JSON (compatibility alias for `radix cli-ir`)
+    /// Validate and output normalized CLI IR as JSON (one-release hidden compatibility alias for `debug cli-ir`)
+    #[command(hide = true)]
     CliIr(InputArgs),
 
     /// Compile to target for stdout (compatibility alias for `radix emit`)
@@ -365,8 +374,8 @@ impl Command {
     /// Whether dispatch should install embedded Norma into an otherwise unset shared home.
     ///
     /// Standalone module-resolver routes need that setting on an installed binary; package
-    /// routes can obtain embedded fallback through their own resolver. `build` predicts its
-    /// single-file route using the explicit target, manifest target, or Rust default. This can
+    /// routes can obtain embedded fallback through their own resolver. Check and emit use the
+    /// standalone resolver; `build` predicts its single-file route from target policy. This can
     /// read the manifest, suppressing errors that the real build later reports. Other variants
     /// use only their flags; this method itself never installs or materializes anything.
     ///
@@ -376,13 +385,13 @@ impl Command {
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Emit(_)
+            Self::Check(_)
+            | Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Test(_)
             | Self::Verify(_) => true,
             Self::Build(args) => build_runs_a_single_file_lane(args),
-            Self::Check(args) => args.air,
             _ => false,
         }
     }
@@ -411,6 +420,54 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
             .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
     };
     !faber_cli::package::use_package_compiler(target, path, args.package)
+}
+
+/// Arguments for `faber debug`, a hidden group of low-level developer commands.
+#[derive(clap::Args, Debug)]
+pub struct DebugArgs {
+    /// Selected developer command.
+    #[command(subcommand)]
+    pub command: DebugCommand,
+}
+
+/// Low-level compiler inspection and ABI output commands.
+#[derive(Subcommand, Debug)]
+pub enum DebugCommand {
+    /// Tokenize source and output JSON
+    Lex(InputArgs),
+    /// Parse source and output AST as JSON
+    Parse(InputArgs),
+    /// Lower AST to HIR and output as JSON
+    Hir(InputArgs),
+    /// Lower checked HIR to MIR and output a deterministic text dump
+    Mir(InputArgs),
+    /// Validate and output normalized CLI IR as JSON
+    #[command(name = "cli-ir")]
+    CliIr(InputArgs),
+    /// Print the host ABI contract emitted by this Faber compiler
+    Abi(AbiArgs),
+}
+
+/// Parsed `debug abi` command payload.
+#[derive(clap::Args, Debug)]
+pub struct AbiArgs {
+    /// Output format for the ABI contract.
+    #[arg(short = 'f', long = "format", value_enum, default_value_t = AbiFormat::Json)]
+    pub format: AbiFormat,
+
+    /// Optional output path. When omitted, writes to stdout.
+    #[arg(short = 'o', long = "output")]
+    pub output: Option<PathBuf>,
+}
+
+/// ABI artifact format selected by `faber debug abi --format`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum AbiFormat {
+    /// Canonical pretty JSON with a computed fingerprint.
+    #[default]
+    Json,
+    /// Runtime-facing Rust constants artifact.
+    Rust,
 }
 
 /// Arguments for `faber doctor`.
@@ -1413,4 +1470,18 @@ pub enum ModelCommand {
 pub struct ModelInspectArgs {
     /// Path to a .safetensors model file
     pub path: PathBuf,
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn plain_file_check_installs_embedded_library_fallback() {
+        let cli =
+            Cli::try_parse_from(["faber", "check", "source.fab"]).expect("parse plain-file check");
+        let command = cli.command.expect("check command");
+        assert!(command.installs_embedded_library_fallback());
+    }
 }

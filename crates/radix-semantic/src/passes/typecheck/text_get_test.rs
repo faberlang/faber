@@ -6,7 +6,7 @@ use crate::Type;
 use crate::test_support::{analyze_ok_la, entry_local_tys};
 
 #[test]
-fn text_get_infers_optional_textus() {
+fn text_get_infers_optional_text() {
     let unit = analyze_ok_la(
         r#"incipit {
     sit textus s ← "hé"

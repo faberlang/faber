@@ -28,7 +28,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         // A leaf failure carries `fault_kind`: its payload is the two-entry
         // fault record, which also crosses into the dynamic `valor` carrier.
-        // Every other failure keeps the text payload and its textus/ignotum
+        // Every other failure keeps the text payload and its text/ignotum
         // alternate exit.
         let fault = fault_record_args(&error);
         let database_fault = database_fault_args(&error);
@@ -50,8 +50,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ));
         }
 
-        // The channel decides the payload shape: only an ignotum/valor
-        // alternate exit carries the fault record map; a textus channel
+        // The channel decides the payload shape: only an ignotum/value
+        // alternate exit carries the fault record map; a text channel
         // carries the failure text, like every other failure.
         let primitive = match self.types.get(error_ty.semantic_id()) {
             Type::Primitive(primitive) => *primitive,

@@ -29,15 +29,15 @@ pub const MISSING_TENSOR_SHAPE_MSG: &str = "cannot infer tensor shape";
 /// Fallback text for incompatible type-level dimensions or shapes.
 pub const INCOMPATIBLE_INDEX_MSG: &str = "index shapes are incompatible";
 /// Fallback text when a tensor shape conversion has no supported rule.
-pub const TENSOR_SHAPE_CONVERSIO_MSG: &str =
+pub const TENSOR_SHAPE_CONVERSION_MSG: &str =
     "tensor shape conversion is not supported for this pair";
 /// Fallback text when tensor element types have no supported conversion.
-pub const TENSOR_ELEMENT_CONVERSIO_MSG: &str =
+pub const TENSOR_ELEMENT_CONVERSION_MSG: &str =
     "tensor element-type conversion is not supported for this pair";
 /// Fallback text refusing to choose an implicit element for tensor-to-scalar conversion.
-pub const TENSOR_TO_SCALAR_CONVERSIO_MSG: &str = "tensor to scalar conversion has no default element pick; use `accipe(index)` for indexed reads";
+pub const TENSOR_TO_SCALAR_CONVERSION_MSG: &str = "tensor to scalar conversion has no default element pick; use `accipe(index)` for indexed reads";
 /// Fallback text refusing to invent a broadcast shape for scalar-to-tensor conversion.
-pub const SCALAR_TO_TENSOR_CONVERSIO_MSG: &str = "scalar to tensor conversion has no default broadcast shape; use `crea(shape, fill)` or `structa`";
+pub const SCALAR_TO_TENSOR_CONVERSION_MSG: &str = "scalar to tensor conversion has no default broadcast shape; use `crea(shape, fill)` or `structa`";
 
 /// A relation between index terms gathered during typechecking.
 ///

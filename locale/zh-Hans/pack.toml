@@ -1976,6 +1976,10 @@ help = "使表达式类型与期望类型一致"
 message = "main 退出運算式必須是整數型別"
 help = "為 main 退出碼使用整數運算式"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main 退出值必須在 POSIX 範圍 0..255 內'
+help = '使用 0 到 255 之間的 main 退出值'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知类型的外部值（{found}）不能存入类型为 {expected} 的单元"
 help = "用转换强制完成信任转移：`value ↦ {expected}`"
@@ -4656,3 +4660,65 @@ help = '将 `locale` 写为带引号的字符串，例如 `locale = "en"`。'
 message = '此 source 的 reader locale 未能解析'
 
 help = '检查 locale id 是否为标准库 reader 路径下有效的 reader locale 目录名'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "找不到文件"
+help = "检查路径是否存在且可访问。"
+
+[diagnostics.ERR002]
+message = "没有执行此操作的权限"
+help = "检查所需权限和访问策略。"
+
+[diagnostics.ERR003]
+message = "路径不是目录"
+help = "此操作请使用目录路径。"
+
+[diagnostics.ERR004]
+message = "路径是目录而不是文件"
+help = "请使用文件路径而非目录。"
+
+[diagnostics.ERR005]
+message = "参数无效"
+help = "提供此操作接受的参数。"
+
+[diagnostics.ERR006]
+message = "项目已存在"
+help = "选择新名称或允许替换。"
+
+[diagnostics.ERR007]
+message = "操作超时"
+help = "重试操作或延长超时时间。"
+
+[diagnostics.ERR008]
+message = "连接被拒绝"
+help = "检查服务是否正在运行并接受连接。"
+
+[diagnostics.ERR009]
+message = "连接被重置"
+help = "尝试重新连接。"
+
+[diagnostics.ERR010]
+message = "地址已被占用"
+help = "选择其他地址或释放此地址。"
+
+[diagnostics.ERR011]
+message = "输入/输出操作失败"
+help = "检查底层设备、流或文件系统。"
+
+[diagnostics.ERR012]
+message = "资源已关闭"
+help = "使用前先打开或创建资源。"
+
+[diagnostics.ERR013]
+message = "值尚未设置"
+help = "读取前先设置所需值。"
+
+[diagnostics.ERR014]
+message = "资源不可用"
+help = "检查此资源在系统上是否可用。"
+
+[diagnostics.ERR015]
+message = "操作已取消"
+help = "仅在操作可安全重复时重试。"

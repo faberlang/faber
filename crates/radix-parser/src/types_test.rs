@@ -756,10 +756,10 @@ fn parses_list_sugar_unsigned_width() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Named(lista, params) = &func.params[0].ty.kind else {
+    let TypeExprKind::Named(list, params) = &func.params[0].ty.kind else {
         panic!("expected lista sugar desugar");
     };
-    assert_eq!(result.interner.resolve(lista.name), "lista");
+    assert_eq!(result.interner.resolve(list.name), "lista");
     assert_eq!(params.len(), 1);
     let TypeExprKind::Named(elem, _) = &generic_arg_type(&params[0]).kind else {
         panic!("expected width element");
@@ -774,10 +774,10 @@ fn parses_list_sugar_float_width() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Named(lista, params) = &func.params[0].ty.kind else {
+    let TypeExprKind::Named(list, params) = &func.params[0].ty.kind else {
         panic!("expected lista sugar desugar");
     };
-    assert_eq!(result.interner.resolve(lista.name), "lista");
+    assert_eq!(result.interner.resolve(list.name), "lista");
     let TypeExprKind::Named(elem, _) = &generic_arg_type(&params[0]).kind else {
         panic!("expected width element");
     };
@@ -794,10 +794,10 @@ fn parses_list_sugar_bits_widths() {
         };
         let ty = &func.params[0].ty;
         assert_eq!(ty.form, radix_syntax::TypeFormLevel::SHORT);
-        let TypeExprKind::Named(lista, params) = &ty.kind else {
+        let TypeExprKind::Named(list, params) = &ty.kind else {
             panic!("expected lista sugar desugar");
         };
-        assert_eq!(result.interner.resolve(lista.name), "lista");
+        assert_eq!(result.interner.resolve(list.name), "lista");
         assert_eq!(params.len(), 1);
         let child = generic_arg_type(&params[0]);
         assert_eq!(child.form, radix_syntax::TypeFormLevel::SHORT);
@@ -1141,13 +1141,13 @@ fn parses_tuple_with_nested_types() {
     };
     assert_eq!(result.interner.resolve(name.name), "iuncta");
     assert_eq!(params.len(), 2);
-    // First param: lista<textus>
-    let TypeExprKind::Named(lista, lista_params) = &generic_arg_type(&params[0]).kind else {
+    // First param: list<text>
+    let TypeExprKind::Named(list, lista_params) = &generic_arg_type(&params[0]).kind else {
         panic!("expected lista type");
     };
-    assert_eq!(result.interner.resolve(lista.name), "lista");
+    assert_eq!(result.interner.resolve(list.name), "lista");
     assert_eq!(lista_params.len(), 1);
-    // Second param: iuncta<numerus, f32>
+    // Second param: iuncta<number, f32>
     let TypeExprKind::Named(inner_iuncta, inner_params) = &generic_arg_type(&params[1]).kind else {
         panic!("expected inner iuncta type");
     };
@@ -1562,7 +1562,7 @@ fn type_form_levels_capture_sugar_roots_and_width_children() {
     assert_eq!(long_list.form, TypeFormLevel::LONG);
     assert_eq!(first_type_arg(&long_list).form, TypeFormLevel::SHORT);
 
-    // Fused lista sugar: root SHORT, bare-width element SHORT.
+    // Fused list sugar: root SHORT, bare-width element SHORT.
     let fused_list = binding_annotation("sit lu32 xs ← vacua");
     assert_eq!(fused_list.form, TypeFormLevel::SHORT);
     assert_eq!(first_type_arg(&fused_list).form, TypeFormLevel::SHORT);
@@ -1595,14 +1595,14 @@ fn type_form_levels_capture_sugar_roots_and_width_children() {
 
 #[test]
 fn type_form_levels_stay_independent_under_nesting() {
-    // `lista<lista<u32>>`: both collection roots LONG, inner bare width SHORT.
+    // `list<list<u32>>`: both collection roots LONG, inner bare width SHORT.
     let nested = binding_annotation("sit lista<lista<u32>> xs ← vacua");
     assert_eq!(nested.form, TypeFormLevel::LONG);
     let mid = first_type_arg(&nested);
     assert_eq!(mid.form, TypeFormLevel::LONG);
     assert_eq!(first_type_arg(&mid).form, TypeFormLevel::SHORT);
 
-    // Fused sugar does not propagate SHORT to ancestors: `lista<lu32>` keeps
+    // Fused sugar does not propagate SHORT to ancestors: `list<lu32>` keeps
     // the outer root LONG with a SHORT fused-list child.
     let fused_child = binding_annotation("sit lista<lu32> xs ← vacua");
     assert_eq!(fused_child.form, TypeFormLevel::LONG);

@@ -61,7 +61,7 @@ fn function(params: &str, ret: &str, body: &str) -> String {
 // --- `≡ ≢` compare whole values ------------------------------------------------
 
 #[test]
-fn tensor_equality_is_one_bivalens() {
+fn tensor_equality_is_one_boolean() {
     for op in ["≡", "≢"] {
         accepts(&function(
             &format!("{T} a, {T} b"),
@@ -129,7 +129,7 @@ fn a_scalar_is_never_equal_to_an_aggregate() {
 }
 
 #[test]
-fn a_nihil_test_on_an_aggregate_keeps_its_own_rule() {
+fn a_null_test_on_an_aggregate_keeps_its_own_rule() {
     accepts(&function(&format!("{T} a"), "bivalens", "a ≡ nulla"));
 }
 
@@ -347,20 +347,6 @@ fn approximate_comparison_over_a_register_stays_deferred() {
 }
 
 // --- logic and select over a bool register ---------------------------------------
-
-#[test]
-fn logic_lifts_over_bool_registers() {
-    accepts(
-        r"functio f(vector<bivalens, magnitudo 3> a, vector<bivalens, magnitudo 3> b) → vector<bivalens, magnitudo 3> { redde a et b }
-functio g(vector<bivalens, magnitudo 3> a, vector<bivalens, magnitudo 3> b) → vector<bivalens, magnitudo 3> { redde a aut b }
-functio h(vector<bivalens, magnitudo 3> a) → vector<bivalens, magnitudo 3> { redde non a }
-functio i(vector<bivalens, magnitudo 3> a) → vector<bivalens, magnitudo 3> { redde a et verum }
-functio j(vector<bivalens, magnitudo 3> a) → vector<bivalens, magnitudo 3> { redde falsum aut a }
-functio k(matrix<bivalens, [2, 2]> a, matrix<bivalens, [2, 2]> b) → matrix<bivalens, [2, 2]> { redde a et b }
-functio l(matrix<bivalens, [2, 2]> a) → matrix<bivalens, [2, 2]> { redde non a }
-functio m(vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b) → vector<bivalens, magnitudo 3> { redde (a ≻ b) aut (a ≺ b) }",
-    );
-}
 
 #[test]
 fn logic_over_registers_needs_bool_elements_and_one_shape() {

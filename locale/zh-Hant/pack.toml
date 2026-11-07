@@ -1972,6 +1972,10 @@ help = "使運算式型別符合預期型別"
 message = "main 結束運算式必須是整數型別"
 help = "為 main 結束碼使用整數運算式"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main 結束值必須在 POSIX 範圍 0..255 內'
+help = '使用 0 到 255 之間的 main 結束值'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "未知型別的外部值（{found}）不能存入型別為 {expected} 的儲存格"
 help = "用轉換強制完成信任轉移：`value ↦ {expected}`"
@@ -4653,3 +4657,65 @@ help = '將 `locale` 寫成加引號的字串，例如 `locale = "en"`。'
 message = '此 source 的 reader locale 尚未解析'
 
 help = '檢查 locale id 是否為標準程式庫 reader 路徑下有效的 reader locale 目錄名稱'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "找不到檔案"
+help = "检查路径是否存在且可访问。"
+
+[diagnostics.ERR002]
+message = "沒有執行此操作的權限"
+help = "检查所需权限和访问策略。"
+
+[diagnostics.ERR003]
+message = "路徑不是目錄"
+help = "此操作请使用目录路径。"
+
+[diagnostics.ERR004]
+message = "路徑是目錄而非檔案"
+help = "请使用文件路径而非目录。"
+
+[diagnostics.ERR005]
+message = "引數無效"
+help = "提供此操作接受的参数。"
+
+[diagnostics.ERR006]
+message = "項目已存在"
+help = "选择新名称或允许替换。"
+
+[diagnostics.ERR007]
+message = "操作逾時"
+help = "重试操作或延长超时时间。"
+
+[diagnostics.ERR008]
+message = "連線遭拒"
+help = "检查服务是否正在运行并接受连接。"
+
+[diagnostics.ERR009]
+message = "連線已重設"
+help = "尝试重新连接。"
+
+[diagnostics.ERR010]
+message = "位址已被使用"
+help = "选择其他地址或释放此地址。"
+
+[diagnostics.ERR011]
+message = "輸入/輸出操作失敗"
+help = "检查底层设备、流或文件系统。"
+
+[diagnostics.ERR012]
+message = "資源已關閉"
+help = "使用前先打开或创建资源。"
+
+[diagnostics.ERR013]
+message = "值尚未設定"
+help = "读取前先设置所需值。"
+
+[diagnostics.ERR014]
+message = "資源無法使用"
+help = "检查此资源在系统上是否可用。"
+
+[diagnostics.ERR015]
+message = "操作已取消"
+help = "仅在操作可安全重复时重试。"

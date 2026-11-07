@@ -14,7 +14,7 @@ fn rust_code(result: crate::CompileResult) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_octeti_is_not_bare_octeti_and_keeps_n_in_emit() {
+fn bounded_bytes_is_not_bare_bytes_and_keeps_n_in_emit() {
     let result = compile_and_get_result_la(
         r"functio probe(lista<b8, magnitudo 8> bounded, lista<b8> unbounded) → vacuum {
     nota bounded
@@ -40,7 +40,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_octeti_scalar_index_is_o1_live_byte() {
+fn bounded_bytes_scalar_index_is_o1_live_byte() {
     let result = compile_and_get_result_la(
         r"functio probe(lista<b8, magnitudo 8> xs) → u8 {
     redde xs[0]
@@ -68,7 +68,7 @@ incipit {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn bounded_octeti_conversions_follow_d7() {
+fn bounded_bytes_conversions_follow_d7() {
     let diagnostics = analyze_and_get_diagnostics_la(
         r"typus OctetiOcto = lista<b8, magnitudo 8>
 
@@ -131,7 +131,7 @@ incipit {
 /// erased at the type and checked at conversions.
 #[cfg(feature = "hir-ts")]
 #[test]
-fn bounded_octeti_is_carried_on_typescript() {
+fn bounded_bytes_is_carried_on_typescript() {
     let source = r"functio probe(lista<b8, magnitudo 8> xs) → u8 {
     redde xs[0]
 }
@@ -160,7 +160,7 @@ incipit {
 /// declines with `go_type_unsupported`.
 #[cfg(feature = "hir-go")]
 #[test]
-fn bounded_octeti_is_carried_on_go() {
+fn bounded_bytes_is_carried_on_go() {
     let source = r"functio probe(lista<b8, magnitudo 8> xs) → u8 {
     redde xs[0]
 }
@@ -186,7 +186,7 @@ incipit {
 /// witness the entry scan binds it from, so that form emits.
 #[cfg(feature = "hir-ts")]
 #[test]
-fn octeti_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
+fn bytes_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
     // No tensor parameter witnesses `N`, so no value binding supplies its
     // extent: the bytes-to-tensor conversion must decline by name. (A
     // witnessing axis binds the size and the conversion emits; that case is
@@ -211,7 +211,7 @@ incipit {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn octeti_to_tensor_with_a_witnessed_size_extent_emits_on_typescript() {
+fn bytes_to_tensor_with_a_witnessed_size_extent_emits_on_typescript() {
     let source = r"functio decode<magnitudo N>(tensor<f32, [N]> proto, lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
     redde raw ↦ tensor<f32, [N]> via Le
 }

@@ -1551,12 +1551,10 @@ pub fn run_entry_with_kernel_policy<H: Host + ?Sized>(
 
 /// Run the explicit entry unbounded and pass a normal signed integer result to [`Host::exit`].
 ///
-/// The `i64` carrier truncates to `i32` before the host receives it. Unit or other result carriers
-/// return `Ok(())` without exiting; a recorded runner error returns before normal exit handling.
-/// This wrapper does not turn returned errors into exit calls: the caller may use
-/// [`RunnerError::exit_status`] for that. The policy has no dispatcher installed, as in
-/// [`run_entry_with_kernel_policy`]. Host exit/abort methods do not return; their panics, if any,
-/// propagate rather than becoming runner errors.
+/// POSIX process statuses are restricted to 0..=255. A normal integer result outside that range
+/// returns a program-logic [`RunnerError`] instead of truncating or wrapping it. Unit or other
+/// result carriers return `Ok(())` without exiting; recorded execution errors return first.
+/// The policy has no dispatcher installed; see [`run_entry_with_kernel_policy`].
 ///
 /// # Errors
 ///
@@ -1583,12 +1581,13 @@ pub fn run_entry_with_process_exit<H: Host + ?Sized>(
     )?;
     outcome.result?;
     if let Some(Value::Int(code)) = outcome.return_value {
-        // WHY: a process exit status is `i32`, while the Faber `numerus`
-        // carrier is `i64`; the host truncates exactly as the trap path's
-        // `exit_code_from_i32` does.
-        #[allow(clippy::cast_possible_truncation)]
-        let exit_code = code as i32;
-        host.exit(exit_code);
+        if !(0..=255).contains(&code) {
+            return Err(vec![RunnerError::internal(
+                Span::default(),
+                "main exit code outside 0..255",
+            )]);
+        }
+        host.exit(i32::try_from(code).expect("validated process status fits i32"));
     }
     Ok(())
 }
@@ -3371,7 +3370,7 @@ fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
 
 /// Shape the alternate-exit payload for a runtime failure.
 ///
-/// Only an ignotum or valor channel receives structured leaf/database records; a textus channel
+/// Only an ignotum or value channel receives structured leaf/database records; a text channel
 /// receives the failure text. Database facts take precedence when both structured forms exist.
 /// Every failure without a recognized record retains its text payload.
 fn failure_channel_value(

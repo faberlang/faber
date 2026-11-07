@@ -112,7 +112,7 @@ impl TypeChecker<'_> {
 
     /// Apply the key/element predicate, admitting already visited type nodes.
     ///
-    /// Primitive/sized `Fractus`, dynamic documents, regex/match values, and the
+    /// Primitive/sized `Float`, dynamic documents, regex/match values, and the
     /// listed collection, callable, atomic, async/iterator forms are refused.
     /// Options, references, aliases, tuples, unions, nominal fields, and applied
     /// type arguments recurse; applied size arguments do not affect this test.

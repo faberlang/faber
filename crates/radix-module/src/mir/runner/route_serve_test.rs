@@ -133,7 +133,7 @@ fn hauri_returns_the_bytes_and_honours_the_ceiling() {
 }
 
 #[test]
-fn digestio_is_gone_with_the_solum_kernel() {
+fn digestio_is_gone_with_the_only_kernel() {
     let (_dir, path) = fixture(b"abc");
     let mut host = BufferHost::default();
     let errors = run_host(

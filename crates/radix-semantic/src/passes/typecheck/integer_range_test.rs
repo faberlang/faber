@@ -90,7 +90,7 @@ fn integer_constant_slot_takes_its_type() {
 }
 
 #[test]
-fn collection_literal_of_constants_is_lista_of_int() {
+fn collection_literal_of_constants_is_list_of_int() {
     let result = test_support::analyze_ok_la("incipit {\nsit _ xs ← [1, 2, 3]\n}\n");
     let ty = entry_local_tys(&result)[0];
     let (Type::Array(elem) | Type::BoundedArray { element: elem, .. }) = result.types.get(ty)

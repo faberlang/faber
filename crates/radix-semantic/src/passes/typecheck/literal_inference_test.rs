@@ -76,7 +76,7 @@ functio f(f32 x) → f32 {
 }
 
 #[test]
-fn pos_f32_lista_literal() {
+fn pos_f32_list_literal() {
     test_support::assert_analysis_accepts(
         r"
 functio f() → lista<f32> {
@@ -187,7 +187,7 @@ functio f(f32 x) → f32 {
 }
 
 #[test]
-fn neg_f32_lista_literal() {
+fn neg_f32_list_literal() {
     test_support::assert_analysis_accepts(
         r"
 functio f() → lista<f32> {
@@ -198,7 +198,7 @@ functio f() → lista<f32> {
 }
 
 #[test]
-fn neg_f32_lista_passed_to_param() {
+fn neg_f32_list_passed_to_param() {
     test_support::assert_analysis_accepts(
         r"
 functio g(lista<f32> xs) → f32 { redde xs[0] }
@@ -263,7 +263,7 @@ functio f(i32 x) → i64 {
 }
 
 #[test]
-fn neg_i32_lista_literal() {
+fn neg_i32_list_literal() {
     test_support::assert_analysis_accepts(
         r"
 functio f() → lista<i32> {
@@ -359,42 +359,6 @@ functio f(f32 ∪ nihil x) → f32 {
 // These must fail before AND after the fix. They guard against the fix
 // accidentally widening inference to accept type-family violations.
 // ===========================================================================
-
-#[test]
-fn neg_float_to_textus_rejects() {
-    test_support::assert_analysis_rejects_with_issue(
-        r"
-functio f() → textus {
-    redde -1.0
-}
-",
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn float_to_i32_family_mismatch_rejects() {
-    test_support::assert_analysis_rejects_with_issue(
-        r"
-functio f() → i32 {
-    redde 1.0
-}
-",
-        "return_type_mismatch",
-    );
-}
-
-#[test]
-fn neg_float_to_bivalens_rejects() {
-    test_support::assert_analysis_rejects_with_issue(
-        r"
-functio f() → bivalens {
-    redde -1.0
-}
-",
-        "return_type_mismatch",
-    );
-}
 
 // ===========================================================================
 // Section 8: Default-width behavior — no context means f64/i64

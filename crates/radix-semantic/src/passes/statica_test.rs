@@ -183,7 +183,7 @@ fn references_fold_in_dependency_order() {
 }
 
 #[test]
-fn fractus_arithmetic_folds() {
+fn float_arithmetic_folds() {
     let (konst, _) = static_const("fixum fractus F = 1.5 * 2.0\n", "F");
     assert!(
         matches!(konst.value.kind, HirExpressionKind::Literal(HirLiteral::Float(v)) if (v - 3.0).abs() < f64::EPSILON),
@@ -263,7 +263,7 @@ fn float_constant_references_stay_ieee_per_operation() {
 }
 
 #[test]
-fn comparison_folds_to_bivalens() {
+fn comparison_folds_to_boolean() {
     let (konst, _) = static_const(
         "fixum numerus A = 3\nfixum bivalens MAGNUS = A ≻ 2\n",
         "MAGNUS",
@@ -275,7 +275,7 @@ fn comparison_folds_to_bivalens() {
 }
 
 #[test]
-fn textus_concatenation_folds() {
+fn text_concatenation_folds() {
     let (konst, interner) = static_const(
         "fixum textus PRAE = \"ab\"\nfixum textus NOMEN = PRAE + \"cd\"\n",
         "NOMEN",

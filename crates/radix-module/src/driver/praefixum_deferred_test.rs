@@ -144,7 +144,7 @@ fn deferred_method_unit() -> AnalyzedModule {
 }
 
 #[test]
-fn praefixum_method_deferral_method_only_body_defers() {
+fn comptime_method_deferral_method_only_body_defers() {
     let mut unit = deferred_method_unit();
     let mut imports = Stub::new(ImportedCallee::Pure);
     let result = evaluate_with(&mut unit, &mut imports, &mut |_scratch, _function, _span| Ok(Value::Int(7)));
@@ -154,7 +154,7 @@ fn praefixum_method_deferral_method_only_body_defers() {
 }
 
 #[test]
-fn praefixum_method_deferral_unavailable_is_refused() {
+fn comptime_method_deferral_unavailable_is_refused() {
     let mut unit = deferred_method_unit();
     let mut imports = Stub::new(ImportedCallee::Unavailable);
     let diagnostics = evaluate_with(&mut unit, &mut imports, &mut |_scratch, _function, _span| {
@@ -222,7 +222,7 @@ fn an_effect_is_forbidden_with_the_imported_hop_in_the_chain() {
 }
 
 #[test]
-fn praefixum_method_deferral_builtin_collection_body_is_unchanged() {
+fn comptime_method_deferral_builtin_collection_body_is_unchanged() {
     let unit = analyze_with(
         "fixum numerus K = praefixum {\n    varia lista<numerus> xs ← vacua\n    \
          xs.appende(10)\n    xs.appende(20)\n    redde xs.longitudo()\n}\n",

@@ -265,7 +265,7 @@ impl Parser {
             groups
         };
         // Lane identity remains locale-aware; semantic lowering owns its meaning.
-        let filum = if matches!(
+        let thread = if matches!(
             self.peek().kind,
             TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
         ) {
@@ -325,7 +325,7 @@ impl Parser {
             clauses,
             bindings,
             apud,
-            filum,
+            filum: thread,
             mutability,
             body,
             catch,
@@ -729,13 +729,13 @@ impl Parser {
 
     // TRANSFER STATEMENTS
 
-    /// Parse `redde` or `redde filum`.
+    /// Parse `redde` or `redde thread`.
     ///
     /// Grammar (canonical spellings):
     ///
     /// ```text
     /// redde-stmt := `redde` [`expr`]
-    /// redde-filum-stmt := `redde` `filum` [`expr`]
+    /// redde-thread-stmt := `redde` `thread` [`expr`]
     /// ```
     ///
     /// The value must start on the statement's line. A newline ends a bare

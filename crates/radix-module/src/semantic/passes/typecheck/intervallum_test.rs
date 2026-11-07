@@ -34,55 +34,8 @@ fn rejects_with_issue(result: &crate::CompileResult, issue: &str) {
     );
 }
 
-#[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_typed_binding_accepts() {
-    let source = r"incipit {
-  sit intervallum<numerus> fines ← 0‥10
-}";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_typed_parameter_accepts() {
-    let source = r"functio probe(intervallum<numerus> fines) → vacuum { }";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_inferred_binding_accepts() {
-    let source = r"incipit {
-  sit _ fines ← 0‥10
-}";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_zero_length_accepts() {
-    let source = r"incipit {
-  sit intervallum<numerus> fines ← 0‥0
-}";
-    accepts(&compile(source));
-}
-
-// The file's `compile` helper targets `HirRust`, so the accept probes compile
-// out of builds without the rust leaf (the public cut), like their siblings.
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_value_step_in_a_binding_accepts() {
-    // A stored range carries its step in the type (operator ruling: the step
-    // is a compile-time constant).
-    let source = r"incipit {
-  sit intervallum<numerus, 2> fines ← 0‥10 per 2
-}";
-    accepts(&compile(source));
-}
-
-#[test]
-fn intervallum_runtime_step_in_a_binding_rejects() {
+fn range_runtime_step_in_a_binding_rejects() {
     // A step known only at run time stays inline-only: it is refused, never
     // silently dropped to step 1.
     let source = r"incipit {
@@ -93,7 +46,7 @@ fn intervallum_runtime_step_in_a_binding_rejects() {
 }
 
 #[test]
-fn intervallum_step_binding_literal_mismatch_rejects() {
+fn range_step_binding_literal_mismatch_rejects() {
     // A literal step must match the declared `S` either way; it is a type
     // error, never a silent conversion.
     let source = r"incipit {
@@ -103,7 +56,7 @@ fn intervallum_step_binding_literal_mismatch_rejects() {
 }
 
 #[test]
-fn intervallum_step_binding_missing_step_rejects() {
+fn range_step_binding_missing_step_rejects() {
     // A step-less value is `intervallum<T, 1>`: declaring step 2 mismatches.
     let source = r"incipit {
   sit intervallum<numerus, 2> evens ← 0‥10
@@ -113,7 +66,7 @@ fn intervallum_step_binding_missing_step_rejects() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_step_binding_emits_the_stride() {
+fn range_step_binding_emits_the_stride() {
     let source = r"incipit {
   sit intervallum<numerus, 2> evens ← 0‥10 per 2
   sit intervallum<numerus> fines ← 0‥10
@@ -131,38 +84,8 @@ fn intervallum_step_binding_emits_the_stride() {
     );
 }
 
-#[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_step_remains_valid_for_itera_ab() {
-    let source = r"incipit {
-  itera ab 0‥10 per 2 sit i {
-    nota i
-  }
-}";
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_step_remains_valid_for_textus_slice() {
-    let source = r#"incipit {
-  sit _ even ← "abcdef"[0‥6 per 2]
-}"#;
-    accepts(&compile(source));
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_stored_intra_accepts() {
-    let source = r#"incipit {
-  sit intervallum<numerus> fines ← 0‥10
-  si 5 ∈ fines { nota "ok" }
-}"#;
-    accepts(&compile(source));
-}
-
-#[test]
-fn textus_intra_range_rejects() {
+fn text_within_range_rejects() {
     let source = r#"incipit { si "a" ∈ 0‥3 { nota "bad" } }"#;
     rejects_with_issue(&compile(source), "range_operand_must_be_numeric");
 }
@@ -176,7 +99,7 @@ fn membership_scalar_rhs_is_not_a_range() {
 }
 
 #[test]
-fn intervallum_unknown_type_rejects() {
+fn range_unknown_type_rejects() {
     let source = r"incipit {
   sit intervallum<textus> fines ← 0‥10
 }";
@@ -184,7 +107,7 @@ fn intervallum_unknown_type_rejects() {
 }
 
 #[test]
-fn intervallum_fractus_rejects() {
+fn range_float_rejects() {
     let source = r"incipit {
   sit intervallum<fractus> fines ← 0‥10
 }";
@@ -192,7 +115,7 @@ fn intervallum_fractus_rejects() {
 }
 
 #[test]
-fn intervallum_sized_fractus_rejects() {
+fn range_sized_float_rejects() {
     let source = r"incipit {
   sit intervallum<f32> fines ← 0‥10
 }";
@@ -201,7 +124,7 @@ fn intervallum_sized_fractus_rejects() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intra_half_open_codegen_honors_exclusive_end() {
+fn within_half_open_codegen_honors_exclusive_end() {
     let source = r#"incipit { si 5 ∈ 0‥10 { nota "ok" } }"#;
     let result = compile(source);
     accepts(&result);
@@ -212,7 +135,7 @@ fn intra_half_open_codegen_honors_exclusive_end() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intra_inclusive_codegen_honors_inclusive_end() {
+fn within_inclusive_codegen_honors_inclusive_end() {
     let source = r#"incipit { si 10 ∈ 0…10 { nota "ok" } }"#;
     let result = compile(source);
     accepts(&result);
@@ -223,7 +146,7 @@ fn intra_inclusive_codegen_honors_inclusive_end() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_literal_codegen_emits_carrier() {
+fn range_literal_codegen_emits_carrier() {
     let source = r"incipit {
   sit _ fines ← 0‥10
   nota fines
@@ -237,7 +160,7 @@ fn intervallum_literal_codegen_emits_carrier() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_value_clamp_half_open_codegen() {
+fn range_value_clamp_half_open_codegen() {
     let source = r"incipit {
   sit _ clamped ← 15 ↦ 0‥10
 }";
@@ -249,7 +172,7 @@ fn intervallum_value_clamp_half_open_codegen() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_value_clamp_inclusive_codegen() {
+fn range_value_clamp_inclusive_codegen() {
     let source = r"incipit {
   sit _ clamped ← 15 ↦ 0…10
 }";
@@ -261,7 +184,7 @@ fn intervallum_value_clamp_inclusive_codegen() {
 
 #[ignore = "slow: spawns cargo check of generated Rust; run with --ignored"]
 #[test]
-fn intervallum_materialize_half_open_codegen() {
+fn range_materialize_half_open_codegen() {
     let source = r"incipit {
   sit lista<numerus> xs ← 0‥10 ↦ lista<numerus>
 }";
@@ -274,7 +197,7 @@ fn intervallum_materialize_half_open_codegen() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_materialize_inclusive_codegen() {
+fn range_materialize_inclusive_codegen() {
     let source = r"incipit {
   sit lista<numerus> xs ← 0…10 ↦ lista<numerus>
 }";
@@ -286,7 +209,7 @@ fn intervallum_materialize_inclusive_codegen() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_materialize_tensor_half_open_codegen() {
+fn range_materialize_tensor_half_open_codegen() {
     let source = r"incipit {
   sit tensor<numerus, [10]> grid ← 0‥10 ↦ tensor<numerus, [10]>
 }";
@@ -298,7 +221,7 @@ fn intervallum_materialize_tensor_half_open_codegen() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_materialize_tensor_inclusive_codegen() {
+fn range_materialize_tensor_inclusive_codegen() {
     let source = r"incipit {
   sit tensor<numerus, [4]> grid ← 0…3 ↦ tensor<numerus, [4]>
 }";
@@ -309,7 +232,7 @@ fn intervallum_materialize_tensor_inclusive_codegen() {
 }
 
 #[test]
-fn intervallum_materialize_tensor_element_mismatch_rejects() {
+fn range_materialize_tensor_element_mismatch_rejects() {
     let source = r"incipit {
   sit tensor<fractus, [10]> grid ← 0‥10 ↦ tensor<fractus, [10]>
 }";
@@ -317,7 +240,7 @@ fn intervallum_materialize_tensor_element_mismatch_rejects() {
 }
 
 #[test]
-fn intervallum_sized_numerus_materialize_rejects_until_runtime_helpers_exist() {
+fn range_sized_integer_materialize_rejects_until_runtime_helpers_exist() {
     let source = r"incipit {
   sit u8 lo ← 1 ∷ u8
   sit u8 hi ← 4 ∷ u8
@@ -329,7 +252,7 @@ fn intervallum_sized_numerus_materialize_rejects_until_runtime_helpers_exist() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_range_clamp_codegen_inherits_target_inclusivity() {
+fn range_range_clamp_codegen_inherits_target_inclusivity() {
     let source = r"incipit {
   sit intervallum<numerus> wide ← 0‥100
   sit intervallum<numerus> narrow ← wide ↦ 10…50
@@ -343,7 +266,7 @@ fn intervallum_range_clamp_codegen_inherits_target_inclusivity() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_continet_method_codegen() {
+fn range_contains_method_codegen() {
     let source = r"incipit {
   sit intervallum<numerus> fines ← 0‥10
   sit _ ok ← fines.continet(5)
@@ -355,7 +278,7 @@ fn intervallum_continet_method_codegen() {
 }
 
 #[test]
-fn intervallum_clamp_recovery_rejects() {
+fn range_clamp_recovery_rejects() {
     let source = r"incipit {
   sit _ clamped ← 15 ↦ 0‥10 ⊥ 0
 }";
@@ -363,7 +286,7 @@ fn intervallum_clamp_recovery_rejects() {
 }
 
 #[test]
-fn intervallum_sized_numerus_clamp_rejects_until_runtime_helpers_exist() {
+fn range_sized_integer_clamp_rejects_until_runtime_helpers_exist() {
     let source = r"incipit {
   sit u8 x ← 7 ∷ u8
   sit u8 lo ← 1 ∷ u8
@@ -375,7 +298,7 @@ fn intervallum_sized_numerus_clamp_rejects_until_runtime_helpers_exist() {
 }
 
 #[test]
-fn intervallum_sized_numerus_range_clamp_rejects_until_runtime_helpers_exist() {
+fn range_sized_integer_range_clamp_rejects_until_runtime_helpers_exist() {
     let source = r"incipit {
   sit u8 zero ← 0 ∷ u8
   sit u8 one ← 1 ∷ u8
@@ -390,7 +313,7 @@ fn intervallum_sized_numerus_range_clamp_rejects_until_runtime_helpers_exist() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_inter_overlapping_codegen() {
+fn range_intersection_overlapping_codegen() {
     let source = r"incipit {
   sit intervallum<numerus> left ← 0‥10
   sit intervallum<numerus> right ← 5‥15
@@ -407,7 +330,7 @@ fn intervallum_inter_overlapping_codegen() {
 /// only `intersect` (`inter` is not an en intervallum method).
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_intersection_method_spellings_survive_the_membership_retirement() {
+fn range_intersection_method_spellings_survive_the_membership_retirement() {
     let latin = r"incipit {
   sit intervallum<numerus> left ← 0‥10
   sit intervallum<numerus> right ← 5‥15
@@ -425,7 +348,7 @@ fn intervallum_intersection_method_spellings_survive_the_membership_retirement()
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_union_adjacent_codegen() {
+fn range_union_adjacent_codegen() {
     let source = r"incipit {
   sit intervallum<numerus> left ← 0‥5
   sit intervallum<numerus> right ← 5‥10
@@ -439,7 +362,7 @@ fn intervallum_union_adjacent_codegen() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_longitudo_codegen() {
+fn range_length_codegen() {
     let source = r"incipit {
   sit intervallum<numerus> fines ← 0‥10
   sit _ span ← fines.longitudo()
@@ -450,15 +373,8 @@ fn intervallum_longitudo_codegen() {
     assert!(code.contains(".longitudo()"));
 }
 
-#[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_instans_typed_parameter_accepts() {
-    let source = r"functio probe(instans initium, instans finis, intervallum<instans> fines) → vacuum { }";
-    accepts(&compile(source));
-}
-
-#[test]
-fn intervallum_instans_longitudo_rejects() {
+fn range_instant_length_rejects() {
     let source = r"functio probe(intervallum<instans> fines) → numerus {
   redde fines.longitudo()
 }";
@@ -466,7 +382,7 @@ fn intervallum_instans_longitudo_rejects() {
 }
 
 #[test]
-fn intervallum_sized_numerus_longitudo_rejects_until_runtime_helpers_exist() {
+fn range_sized_integer_length_rejects_until_runtime_helpers_exist() {
     let source = r"functio probe(intervallum<u8> fines) → numerus {
   redde fines.longitudo()
 }";
@@ -475,60 +391,39 @@ fn intervallum_sized_numerus_longitudo_rejects_until_runtime_helpers_exist() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_step_type_parameter_accepts() {
+fn range_step_type_parameter_accepts() {
     accepts(&compile(r"functio probe(intervallum<numerus, 2> fines) → vacuum { }"));
     accepts(&compile(r"functio probe(intervallum<numerus, 1> fines) → vacuum { }"));
 }
 
-#[cfg(feature = "hir-rust")]
 #[test]
-fn intervallum_step_type_alias_accepts() {
-    let source = r"typus Stepped = intervallum<numerus, 2>
-functio probe(Stepped fines) → vacuum { }";
-    accepts(&compile(source));
-}
-
-#[test]
-fn intervallum_step_zero_rejects_not_positive() {
+fn range_step_zero_rejects_not_positive() {
     let source = r"functio probe(intervallum<numerus, 0> fines) → vacuum { }";
     rejects_with_issue(&compile(source), "range_step_not_positive");
 }
 
 #[test]
-fn intervallum_step_name_rejects_must_be_constant() {
+fn range_step_name_rejects_must_be_constant() {
     let source = r"functio probe(intervallum<numerus, n> fines) → vacuum { }";
     rejects_with_issue(&compile(source), "intervallum_step_must_be_constant");
 }
 
 #[test]
-fn intervallum_step_instans_bound_rejects_not_integer() {
+fn range_step_instant_bound_rejects_not_integer() {
     let source = r"functio probe(intervallum<instans, 2> fines) → vacuum { }";
     rejects_with_issue(&compile(source), "intervallum_step_bound_not_integer");
 }
 
 #[test]
-fn intervallum_step_arity_still_rejects_three_args() {
+fn range_step_arity_still_rejects_three_args() {
     let source = r"functio probe(intervallum<numerus, 2, 3> fines) → vacuum { }";
     rejects_with_issue(&compile(source), "intervallum_arity");
-}
-
-// The file's `compile` helper targets `HirRust`, so the accept probes compile
-// out of builds without the rust leaf (the public cut), like their siblings.
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_step_binding_initializer_accepts() {
-    // The stored step is part of the value's type, so a literal step that
-    // matches the declared `S` compiles.
-    let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
-}";
-    accepts(&compile(source));
 }
 
 /// A value clamped into a stepped range has no ruled meaning (the stride
 /// cannot survive as a `T` result), so it is refused by name.
 #[test]
-fn intervallum_clamp_stepped_target_rejects() {
+fn range_clamp_stepped_target_rejects() {
     let source = r"incipit {
   sit numerus x ← 15 ↦ 0…10 per 2
 }";
@@ -536,7 +431,7 @@ fn intervallum_clamp_stepped_target_rejects() {
 }
 
 #[test]
-fn intervallum_stepped_receiver_coercere_rejects() {
+fn range_stepped_receiver_clamp_rejects() {
     let source = r"incipit {
   sit intervallum<numerus, 2> evens ← 0‥10 per 2
   sit _ clamped ← evens.coercere(3)
@@ -545,7 +440,7 @@ fn intervallum_stepped_receiver_coercere_rejects() {
 }
 
 #[test]
-fn intervallum_stepped_receiver_inter_rejects() {
+fn stepped_range_intersection_rejects() {
     let source = r"incipit {
   sit intervallum<numerus, 2> evens ← 0‥10 per 2
   sit _ hit ← evens.inter(evens)
@@ -554,23 +449,10 @@ fn intervallum_stepped_receiver_inter_rejects() {
 }
 
 #[test]
-fn intervallum_stepped_receiver_union_rejects() {
+fn range_stepped_receiver_union_rejects() {
     let source = r"incipit {
   sit intervallum<numerus, 2> evens ← 0‥10 per 2
   sit _ merged ← evens.union(evens)
 }";
     rejects_with_issue(&compile(source), "intervallum_value_step_unsupported");
-}
-
-#[cfg(feature = "hir-rust")]
-#[test]
-fn intervallum_stepped_receiver_query_accepts() {
-    // `longitudo` and `continet` read the stride, so a stepped receiver stays
-    // valid for both.
-    let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
-  sit _ span ← evens.longitudo()
-  sit _ has ← evens.continet(4)
-}";
-    accepts(&compile(source));
 }

@@ -1,5 +1,5 @@
 //! D10.6 runner pins: an `ascii<1>` one-letter source routes through the
-//! `littera` digit/`Code` rows, never the whole-string numerus parse.
+//! `littera` digit/`Code` rows, never the whole-string integer parse.
 // Test fixtures: exact small integer expectations from known scalar values.
 #![allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
 

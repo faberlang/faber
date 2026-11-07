@@ -184,7 +184,7 @@ fn rust_rejects_f16_with_stable_slug() {
 }
 
 #[test]
-fn go_rejects_ad_with_stable_slug() {
+fn go_rejects_call_with_stable_slug() {
     let mut interner = Interner::new();
     let name = interner.intern("main");
     let route = interner.intern("runtime:test");

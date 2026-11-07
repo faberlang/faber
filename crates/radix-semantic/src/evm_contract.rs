@@ -298,7 +298,7 @@ impl HirVisitor for Constructions<'_> {
 
 /// Recognize booleans and integer scalar families, recursively peeling aliases.
 ///
-/// Plain `Numerus` and booleans are accepted directly. Width-specific integers, modular words,
+/// Plain `Number` and booleans are accepted directly. Width-specific integers, modular words,
 /// and saturating words are limited to signed/unsigned 8-, 16-, 32-, and 64-bit widths. There is
 /// no inference fallback: unresolved and other types return `false`. Alias chains must be finite
 /// and acyclic; this predicate does not detect cycles or establish an ABI representation.

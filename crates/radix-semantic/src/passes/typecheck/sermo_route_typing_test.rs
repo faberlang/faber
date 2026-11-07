@@ -35,7 +35,7 @@ fn rejects(handlers: &str, body: &str, issue: &str) {
 // ---- call-site typing and inference ----
 
 #[test]
-fn sermo_handler_failure_channel_composes_text() {
+fn stream_handler_failure_channel_composes_text() {
     const FAILING_HANDLER: &str =
         "@ ad 'm:fail'\nfunctio fail(numerus n) → numerus ⇥ textus { iace \"malum §\"(n) }\n";
     accepts(
@@ -109,7 +109,7 @@ fn opener_is_rejected_when_handler_takes_none() {
 }
 
 #[test]
-fn cursor_handler_materializes_as_lista_of_reply() {
+fn cursor_handler_materializes_as_list_of_reply() {
     accepts(
         CURSOR,
         "sit lista<numerus> xs ← ad 'x:c' (\"a\") ↦ lista<numerus>\nnota xs",
@@ -122,7 +122,7 @@ fn cursor_handler_materializes_as_lista_of_reply() {
 }
 
 #[test]
-fn vacuum_handler_materializes_as_vacuum() {
+fn unit_handler_materializes_as_unit() {
     accepts(VACUUM, "sit vacuum u ← ad 'x:v' (\"a\") ↦ vacuum");
     rejects(
         VACUUM,
@@ -134,7 +134,7 @@ fn vacuum_handler_materializes_as_vacuum() {
 // ---- directional views ----
 
 #[test]
-fn tuus_type_must_match_reply() {
+fn input_type_must_match_reply() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ t ← s.tuus<textus>()\nnota t.fini()",
@@ -147,7 +147,7 @@ fn tuus_type_must_match_reply() {
 }
 
 #[test]
-fn omitted_tuus_type_is_inferred_from_reply() {
+fn omitted_input_type_is_inferred_from_reply() {
     accepts(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<numerus> ∪ nihil f ← t.accipe()\nnota f",
@@ -160,7 +160,7 @@ fn omitted_tuus_type_is_inferred_from_reply() {
 }
 
 #[test]
-fn meus_type_must_match_opener() {
+fn output_type_must_match_opener() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nnota s.meus<numerus>().fini()",
@@ -169,7 +169,7 @@ fn meus_type_must_match_opener() {
 }
 
 #[test]
-fn meus_flush_is_legal_on_a_view() {
+fn output_flush_is_legal_on_a_view() {
     accepts(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.flush()",
@@ -177,7 +177,7 @@ fn meus_flush_is_legal_on_a_view() {
 }
 
 #[test]
-fn tuus_flush_is_rejected() {
+fn input_flush_is_rejected() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit tuus<numerus> t ← s.tuus<numerus>()\nt.flush()",
@@ -186,7 +186,7 @@ fn tuus_flush_is_rejected() {
 }
 
 #[test]
-fn meus_close_is_legal_on_a_faber_route() {
+fn output_close_is_legal_on_a_faber_route() {
     accepts(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nnota s.meus<textus>().fini()\nnota s.meus().fini()",
@@ -194,7 +194,7 @@ fn meus_close_is_legal_on_a_faber_route() {
 }
 
 #[test]
-fn meus_send_toward_a_faber_handler_is_rejected() {
+fn output_send_toward_a_faber_handler_is_rejected() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\ns.meus<textus>().sink(\"b\")",
@@ -210,7 +210,7 @@ fn meus_send_toward_a_faber_handler_is_rejected() {
 // ---- assignability and written forms ----
 
 #[test]
-fn typed_conversation_assigns_to_bare_sermo() {
+fn typed_conversation_assigns_to_bare_stream() {
     accepts(
         TEXT_TO_NUM,
         "sit sermo s ← ad 'x:y' (\"a\")\nsit textus t ← s ↦ textus\nnota t",
@@ -235,7 +235,7 @@ fn written_typed_form_disagreeing_with_the_route_is_rejected() {
 }
 
 #[test]
-fn bare_sermo_does_not_assign_to_a_typed_form() {
+fn bare_stream_does_not_assign_to_a_typed_form() {
     rejects(
         "",
         "sit sermo<textus, textus> s ← ad 'runtime:echo' (\"a\")\nnota s ↦ textus",
@@ -244,7 +244,7 @@ fn bare_sermo_does_not_assign_to_a_typed_form() {
 }
 
 #[test]
-fn written_sermo_takes_zero_or_two_type_arguments() {
+fn written_stream_takes_zero_or_two_type_arguments() {
     rejects(
         "",
         "sit sermo<textus> s ← ad 'runtime:echo' (\"a\")\nnota s ↦ textus",
@@ -253,7 +253,7 @@ fn written_sermo_takes_zero_or_two_type_arguments() {
 }
 
 #[test]
-fn sermo_of_valor_valor_is_the_bare_form() {
+fn stream_with_value_input_and_output_is_the_bare_form() {
     accepts(
         "",
         "sit sermo<valor, valor> s ← ad 'runtime:echo' (\"a\")\nsit sermo b ← s\nsit textus t ← b ↦ textus\nnota t",
@@ -263,7 +263,7 @@ fn sermo_of_valor_valor_is_the_bare_form() {
 // ---- host routes and bare sermo keep today's meaning ----
 
 #[test]
-fn host_route_stays_valor_valor() {
+fn host_route_stays_value_to_value() {
     accepts(
         "",
         "sit textus t ← ad 'solum:lege' (5) ↦ textus\nsit _ s ← ad 'solum:lege' (\"a\")\nsit _ v ← s.tuus<numerus>()\nnota t\nnota v.fini()",
@@ -273,7 +273,7 @@ fn host_route_stays_valor_valor() {
 // ---- erasure ----
 
 #[test]
-fn finalized_hir_carries_the_bare_sermo_carrier() {
+fn finalized_hir_carries_the_bare_stream_carrier() {
     let result = analyze_source_la(&program(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nnota s ↦ numerus",

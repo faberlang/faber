@@ -426,7 +426,7 @@ impl Emitter<'_> {
             return self.valor_typed_literal(literal);
         }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
-        // map, not a `valor`.
+        // map, not a dynamic value.
         if let HirLiteral::JsonValor(value) = literal
             && let Some(Ty::Map(k, v)) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
         {
@@ -1389,10 +1389,7 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        crate::trap::c_trap(
-            payload,
-            radix_runtime_contract::trap::TrapKind::ProgramLogic,
-        ) + ";"
+        format!("faber_abort_dynamic({payload});")
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.
@@ -1716,6 +1713,9 @@ impl Emitter<'_> {
         }
         if matches!(list_elem, Elem::Genus(_)) {
             return Err(unsupported("membership on a list of genus"));
+        }
+        if matches!(list_elem, Elem::Nested(_)) {
+            return Err(unsupported("membership on a nested list"));
         }
         if list_elem == Elem::OptionalInt {
             return Err(unsupported("membership on a list of optionals"));
@@ -2156,7 +2156,7 @@ impl Emitter<'_> {
         // A word operand runs in the modular ring, whose reduction is the
         // identity inside the exact window, so the helpers agree with the
         // ether there — and the zero divisor traps as the modular failure the
-        // runner reports, not the checked numerus one.
+        // runner reports, not the checked integer one.
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };

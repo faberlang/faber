@@ -168,7 +168,7 @@ incipit {
 }
 
 #[test]
-fn fini_reports_the_real_terminal() {
+fn finish_reports_the_real_terminal() {
     let source = program(
         r#"functio nomen(status t) → textus {
     discerne t {

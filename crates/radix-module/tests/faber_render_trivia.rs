@@ -239,7 +239,7 @@ fn faber_render_comment_bearing_branches_stay_braced_eligible_blocks_stay_compac
 // =============================================================================
 
 #[test]
-fn faber_render_explicit_tacet_prints_implicit_ends_do_not() {
+fn latin_faber_render_explicit_tacet_prints_implicit_ends_do_not() {
     let unit = analyze_latin_source(TRIVIA_SOURCE);
     let code = render(&unit, &pack_for("la"));
 

@@ -1947,6 +1947,10 @@ help = "अभिव्यक्ति के प्रकार को अप�
 message = "main निकास अभिव्यक्ति का प्रकार पूर्णांक होना चाहिए"
 help = "main निकास कोड के लिए पूर्णांक अभिव्यक्ति लिखें"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main निकास मान POSIX सीमा 0..255 में होना चाहिए'
+help = '0 से 255 तक का main निकास मान उपयोग करें'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "अज्ञात प्रकार का विदेशी मान ({found}) {expected} प्रकार के सेल में संग्रहीत नहीं किया जा सकता"
 help = "रूपांतरण के साथ विश्वास हस्तांतरण बाध्य करें: `value ↦ {expected}`"
@@ -4671,3 +4675,65 @@ help = '`locale` को उद्धरणों में string के रू�
 message = 'इस source के लिए reader locale resolve नहीं हुआ'
 
 help = 'जाँचें कि locale id, standard library reader path में एक मान्य reader locale directory नाम है'
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "फ़ाइल नहीं मिली"
+help = "जाँचें कि पथ मौजूद है और उस तक पहुँच संभव है।"
+
+[diagnostics.ERR002]
+message = "अनुमति अस्वीकृत"
+help = "आवश्यक अनुमतियाँ और पहुँच नीति जाँचें।"
+
+[diagnostics.ERR003]
+message = "पथ कोई निर्देशिका नहीं है"
+help = "इस क्रिया के लिए निर्देशिका पथ दें।"
+
+[diagnostics.ERR004]
+message = "पथ फ़ाइल नहीं, निर्देशिका है"
+help = "निर्देशिका के बजाय फ़ाइल पथ दें।"
+
+[diagnostics.ERR005]
+message = "अमान्य तर्क"
+help = "इस क्रिया द्वारा स्वीकार किया गया तर्क दें।"
+
+[diagnostics.ERR006]
+message = "आइटम पहले से मौजूद है"
+help = "नया नाम चुनें या प्रतिस्थापन की अनुमति दें।"
+
+[diagnostics.ERR007]
+message = "कार्य का समय समाप्त हुआ"
+help = "फिर प्रयास करें या समय-सीमा बढ़ाएँ।"
+
+[diagnostics.ERR008]
+message = "कनेक्शन अस्वीकृत"
+help = "जाँचें कि सेवा चल रही है और कनेक्शन स्वीकार कर रही है।"
+
+[diagnostics.ERR009]
+message = "कनेक्शन रीसेट हुआ"
+help = "फिर कनेक्ट करें; दूसरे छोर या नेटवर्क ने इसे बंद किया हो सकता है।"
+
+[diagnostics.ERR010]
+message = "पता पहले से उपयोग में है"
+help = "दूसरा पता चुनें या इस पते को मुक्त करें।"
+
+[diagnostics.ERR011]
+message = "इनपुट/आउटपुट क्रिया विफल हुई"
+help = "डिवाइस, स्ट्रीम या फ़ाइल सिस्टम जाँचें।"
+
+[diagnostics.ERR012]
+message = "संसाधन बंद है"
+help = "उपयोग से पहले संसाधन खोलें या बनाएँ।"
+
+[diagnostics.ERR013]
+message = "मान सेट नहीं है"
+help = "पढ़ने से पहले आवश्यक मान सेट करें।"
+
+[diagnostics.ERR014]
+message = "संसाधन उपलब्ध नहीं है"
+help = "जाँचें कि यह संसाधन इस सिस्टम पर उपलब्ध है।"
+
+[diagnostics.ERR015]
+message = "कार्य रद्द किया गया"
+help = "फिर प्रयास तभी करें जब दोहराना सुरक्षित हो।"

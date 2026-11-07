@@ -726,7 +726,7 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Itera {
                 mode,
                 coordinates,
-                filum,
+                filum: thread_clause,
                 binding_name,
                 iter,
                 body: block,
@@ -756,7 +756,7 @@ impl super::FaberCodegen<'_> {
                     self.write_expr(iter, names, surface, writer);
                 }
                 self.write_apud_coordinates(coordinates, surface, writer);
-                self.write_filum_clause(*filum, surface, writer);
+                self.write_thread_clause(*thread_clause, surface, writer);
                 writer.write(" ");
                 // A destructuring binder lowers to a synthetic element local
                 // plus a leading run of pattern locals; re-sugar that run.
@@ -1367,7 +1367,7 @@ impl super::FaberCodegen<'_> {
                 source,
                 coordinates,
                 group,
-                filum,
+                filum: thread_clause,
                 binding,
                 body,
                 identity,
@@ -1389,7 +1389,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_expr_prec(group, 12, names, surface, writer);
                 }
-                self.write_filum_clause(*filum, surface, writer);
+                self.write_thread_clause(*thread_clause, surface, writer);
                 self.write_binder_body_clause(
                     *binding,
                     body.as_ref(),
@@ -1412,7 +1412,7 @@ impl super::FaberCodegen<'_> {
                 coordinates,
                 group,
                 order,
-                filum,
+                filum: thread_clause,
                 binding,
                 body,
                 ..
@@ -1443,7 +1443,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.contextual_keyword("scan_order"));
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(order.keyword_key()));
-                self.write_filum_clause(Some(*filum), surface, writer);
+                self.write_thread_clause(Some(*thread_clause), surface, writer);
                 self.write_binder_body_clause(
                     Some(*binding),
                     Some(body),
@@ -1558,13 +1558,13 @@ impl super::FaberCodegen<'_> {
     ///
     /// The symbol is the authored binding name, not a lane number. Keeping it
     /// preserves the declared source head and references in the body.
-    fn write_filum_clause(
+    fn write_thread_clause(
         &self,
-        filum: Option<(DefId, Symbol)>,
+        thread_clause: Option<(DefId, Symbol)>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if let Some((_, lane)) = filum {
+        if let Some((_, lane)) = thread_clause {
             writer.write(" ");
             writer.write(surface.contextual_keyword("filum"));
             writer.write(" ");

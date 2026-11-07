@@ -284,7 +284,7 @@ impl Parser {
             let (name, path, name_str, authored_word) = self.parse_type_head()?;
             if let Some(width) = radix_types::numeric_width::lista_sugar_width_marker(&name_str) {
                 form = TypeFormLevel::SHORT;
-                self.parse_lista_width_sugar(&name, width)?
+                self.parse_list_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::tensor_sugar_width_marker(&name_str)
             {
@@ -508,7 +508,7 @@ impl Parser {
         loop {
             let param =
                 if path.len() == 1 && name_str == "lista" && self.looks_like_sized_range_arg() {
-                    // A count range after the `size` marker: `lista<T, magnitudo 1…8>`.
+                    // A count range after the `size` marker: `list<T, magnitudo 1…8>`.
                     self.advance();
                     let mut range = self.parse_range_arg()?;
                     range.sized = true;
@@ -527,7 +527,7 @@ impl Parser {
                 } else if path.len() == 1 && name_str == "ratio" {
                     GenericArgExpr::Type(self.parse_ratio_type_argument(&mut labels)?)
                 } else if path.len() == 1 && is_bounded_capacity_head(name_str) {
-                    // lista/queue/stack/textus/ascii spell their capacity in
+                    // list/queue/stack/text/ascii spell their capacity in
                     // the type surface itself, so their arguments keep
                     // the explicit `Type` shape (NATURAL interns as a
                     // named type) rather than the kinded split.
@@ -689,11 +689,11 @@ impl Parser {
         Ok(FuncTypeExpr { params, ret, err })
     }
 
-    /// Expand an already-consumed list-width head into `lista` with one bare-width element.
+    /// Expand an already-consumed list-width head into `list` with one bare-width element.
     ///
     /// Reject both `<...>` and bracket suffixes rather than silently ignoring an authored
     /// capacity. Interned synthetic names and the element span use the original head's span.
-    fn parse_lista_width_sugar(
+    fn parse_list_width_sugar(
         &mut self,
         name: &Ident,
         width: &str,
@@ -782,11 +782,11 @@ impl Parser {
         Ok(TypeExprKind::Sparsa(Box::new(elem), shape))
     }
 
-    /// Reject the retired wrapped numeric spelling `numerus<W>` / `fractus<W>`.
+    /// Reject the retired wrapped numeric spelling `number<W>` / `float<W>`.
     ///
     /// A width marker is its own type (`i32`, `f32`, `d64`, `inf`); the wrapped
-    /// form, the marker holes (`numerus<_>`) and the wrong-family forms
-    /// (`numerus<f32>`) are all retired. The policy words (`saturatus<W>`,
+    /// form, the marker holes (`number<_>`) and the wrong-family forms
+    /// (`number<f32>`) are all retired. The policy words (`saturatus<W>`,
     /// `modulus<W>`, `exactus<W>`) keep their argument and never reach here.
     ///
     /// Once the complete wrapper parses, its migration diagnostic is accumulated rather
@@ -1098,7 +1098,7 @@ impl Parser {
     /// Consume one literal, infinity marker, name, or name adjusted by an integer literal.
     ///
     /// A minus is legal on literals and infinity, never before a name. Affine name bounds
-    /// are deliberately limited to one size name plus or minus one natural literal; this
+    /// take one size name plus or minus one natural literal (for example, `A - 1`); this
     /// parser does not admit arbitrary expressions. Name resolution and size-witness checks
     /// are deferred. Missing bounds return `range_bound_required`, possibly after a minus
     /// was consumed.

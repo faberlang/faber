@@ -266,7 +266,7 @@ functio k() → textus {
 }
 
 #[test]
-fn a_genus_with_an_illegal_member_is_rejected() {
+fn a_record_with_an_illegal_member_is_rejected() {
     expect_kernel_error(
         r"
 genus Label {

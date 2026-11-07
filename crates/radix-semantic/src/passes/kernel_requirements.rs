@@ -166,7 +166,7 @@ pub struct KernelWidthRequirement {
     /// synthesized lane-coordinate row. A declaration without an initializer
     /// or body can use `Span::default()`; propagated rows retain callee spans.
     pub span: Span,
-    /// Value family: `Numerus` (integer) or `Fractus` (float).
+    /// Value family: `Number` (integer) or `Float` (float).
     pub primitive: Primitive,
     /// The carrier width (`i32`, `u64`, `f32`, `d64`, …).
     pub width: NumericWidth,

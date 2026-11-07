@@ -68,7 +68,7 @@ fn a_computed_value_that_does_not_fit_traps_at_the_store() {
 }
 
 #[test]
-fn a_failed_implicit_store_is_not_caught_by_cape() {
+fn a_failed_implicit_store_is_not_caught_by_catch() {
     let (result, stdout) = run(
         "cape.fab",
         "incipit {\n    sit numerus n ← 300\n    fac {\n        sit u8 z ← n\n        nota z\n    } cape err {\n        nota \"caught\"\n    }\n}",
@@ -108,7 +108,7 @@ fn a_narrowing_await_bind_that_does_not_fit_traps() {
 }
 
 #[test]
-fn a_failed_await_store_is_not_caught_by_cape() {
+fn a_failed_await_store_is_not_caught_by_catch() {
     let (result, stdout) = run(
         "await-cape.fab",
         &format!(
@@ -120,7 +120,7 @@ fn a_failed_await_store_is_not_caught_by_cape() {
 }
 
 #[test]
-fn a_figendum_await_bind_traps_like_its_twin() {
+fn a_await_const_await_bind_traps_like_its_twin() {
     let (result, _) = run(
         "await-figendum.fab",
         &format!("{FETCH}incipiet {{\n    figendum u8 v ← fetch(300)\n    nota v\n}}"),

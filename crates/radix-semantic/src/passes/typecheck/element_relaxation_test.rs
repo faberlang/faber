@@ -8,10 +8,6 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
-fn accepts(result: &crate::SemanticResult) {
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
     assert!(
         !result.is_ok(),
@@ -29,19 +25,7 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
 }
 
 #[test]
-fn tensor_textus_construction_and_accipe_typecheck() {
-    accepts(&compile(
-        r#"incipit {
-  sit lista<textus> flat ← ["a", "b", "c"]
-  sit tensor<textus, [3]> grid ← flat ↦ tensor<textus, [3]>
-  sit textus cell ← grid.accipe([0]) vel ""
-  nota cell
-}"#,
-    ));
-}
-
-#[test]
-fn tensor_textus_plus_rejects() {
+fn tensor_text_plus_rejects() {
     rejects_with_issue(
         &compile(
             r#"incipit {

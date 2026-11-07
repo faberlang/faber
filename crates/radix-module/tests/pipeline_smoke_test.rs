@@ -104,7 +104,7 @@ fn llvm_text_contains_function_definition() {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_text_emits_nonempty_for_incipit() {
+fn llvm_text_emits_nonempty_for_main() {
     let session = Session::new(
         Config::default()
             .with_target(Target::MirLlvm)

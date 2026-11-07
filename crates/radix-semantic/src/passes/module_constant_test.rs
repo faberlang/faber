@@ -47,7 +47,7 @@ fn int_value(konst: &HirConst) -> u64 {
 }
 
 #[test]
-fn fixum_constant_carries_the_statica_marker() {
+fn module_constant_carries_the_static_marker() {
     let konst = constant("fixum numerus LIMES = 4 * 1024\n", "LIMES");
     let statica = konst
         .statica
@@ -61,7 +61,7 @@ fn fixum_constant_carries_the_statica_marker() {
 }
 
 #[test]
-fn fixum_constants_fold_to_their_values() {
+fn module_constants_fold_to_their_values() {
     assert_eq!(int_value(&constant("fixum numerus N = 7\n", "N")), 7);
     let text = constant("fixum textus NOMEN = \"ab\" + \"cd\"\n", "NOMEN");
     assert!(
@@ -88,14 +88,14 @@ fn fixum_constants_fold_to_their_values() {
 }
 
 #[test]
-fn constants_read_each_other_in_dependency_order() {
+fn module_constants_read_each_other_in_dependency_order() {
     let source = "fixum numerus C = B * 2\nfixum numerus B = A + 1\nfixum numerus A = 3\n";
     assert_eq!(int_value(&constant(source, "B")), 4);
     assert_eq!(int_value(&constant(source, "C")), 8);
 }
 
 #[test]
-fn fixum_constant_initializer_faults_keep_their_identity() {
+fn module_constant_initializer_faults_keep_their_identity() {
     assert_rejects_with_issue_la(
         "fixum u8 A = 200\nfixum u8 B = A + 100\n",
         "constant_arithmetic_overflow",
@@ -139,7 +139,7 @@ fn a_runtime_store_at_top_level_stays_top_level_binding() {
 }
 
 #[test]
-fn publica_annotated_fixum_constant_keeps_its_annotation() {
+fn public_module_constant_keeps_its_annotation() {
     let fixture = analyze_source_la("@ publica\nfixum numerus N = 4\n");
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
@@ -152,7 +152,7 @@ fn publica_annotated_fixum_constant_keeps_its_annotation() {
 }
 
 #[test]
-fn block_level_fixum_equals_stays_a_local() {
+fn block_level_constant_equals_stays_a_local() {
     let fixture = analyze_source_la("incipit {\n    fixum numerus N = 3\n    nota N\n}\n");
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
@@ -165,7 +165,7 @@ fn block_level_fixum_equals_stays_a_local() {
 }
 
 #[test]
-fn praefixum_initializer_is_admitted_on_a_fixum_constant() {
+fn prefix_initializer_is_admitted_on_a_module_constant() {
     // The driver evaluates the body after analysis; analysis keeps it.
     let konst = constant("fixum numerus Z = praefixum {\n    redde 3 + 4\n}\n", "Z");
     assert!(konst.statica.is_some());
@@ -186,7 +186,7 @@ fn embed_config() -> PassConfig {
 }
 
 #[test]
-fn insere_initializer_is_admitted_on_a_fixum_constant() {
+fn embed_initializer_is_admitted_on_a_module_constant() {
     let text = constant_with(
         "fixum textus S = insere \"nuntius.txt\"\n",
         "S",
@@ -216,7 +216,7 @@ fn insere_initializer_is_admitted_on_a_fixum_constant() {
 }
 
 #[test]
-fn insere_on_a_fixum_constant_keeps_the_declared_type_rule() {
+fn embed_on_a_module_constant_keeps_the_declared_type_rule() {
     let fixture =
         analyze_source_with_config_la("fixum numerus N = insere \"nuntius.txt\"\n", embed_config());
     assert!(

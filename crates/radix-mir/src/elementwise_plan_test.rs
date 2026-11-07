@@ -39,6 +39,20 @@ fn rank2_tensor_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(f32, shape)))
 }
 
+fn runtime_tensor_ty(types: &mut TypeTable, axes: &[(u32, u32)]) -> MirType {
+    let f32 = f32_ty(types).semantic_id();
+    let dimensions = axes
+        .iter()
+        .map(|&(parameter, axis)| {
+            types.intern_index(IndexExpr::Runtime(
+                radix_types::RuntimeExtentId::FunctionParameterAxis { parameter, axis },
+            ))
+        })
+        .collect();
+    let shape = types.intern_index(IndexExpr::Tuple(dimensions));
+    MirType::semantic(types.intern(Type::Tensor(f32, shape)))
+}
+
 fn collection_statement(
     op: MirCollectionOp,
     args: &[u32],
@@ -350,6 +364,38 @@ fn multiply_add_chain_preserves_source_order() {
         ReassociationPolicy::Forbidden
     );
     assert_no_target_syntax(&plan);
+}
+
+/// Runtime `[M,D] + [D] -> [M,D]` keeps a plan and defers width equality to launch.
+#[test]
+fn runtime_bias_broadcast_is_a_typed_elementwise_plan() {
+    let mut types = TypeTable::new();
+    let input_ty = runtime_tensor_ty(&mut types, &[(0, 0), (0, 1)]);
+    let bias_ty = runtime_tensor_ty(&mut types, &[(1, 0)]);
+    let output_ty = runtime_tensor_ty(&mut types, &[(0, 0), (0, 1)]);
+    let function = device_function(
+        &[(0, input_ty), (1, bias_ty)],
+        vec![collection_statement(
+            MirCollectionOp::TensorAdd,
+            &[0, 1],
+            2,
+            output_ty,
+        )],
+        Some(2),
+        output_ty,
+    );
+    let plan = plan_of(&function, &types);
+    assert_eq!(plan.shape.runtime_axes, vec![0, 1]);
+    assert_eq!(plan.inputs[0].runtime_axes, vec![0, 1]);
+    assert_eq!(plan.inputs[0].index, IndexMapping::Identity);
+    assert_eq!(plan.inputs[1].runtime_axes, vec![0]);
+    assert_eq!(
+        plan.inputs[1].index,
+        IndexMapping::RuntimeRankExtension {
+            operand_width: None,
+            operand_axis: 0,
+        }
+    );
 }
 
 /// Scalar fill + rank-1 broadcast — design §10 Unit 1.

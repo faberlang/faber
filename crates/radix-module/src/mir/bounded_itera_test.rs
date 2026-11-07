@@ -13,7 +13,7 @@ fn session() -> Session {
 }
 
 #[test]
-fn bounded_lista_ex_lowers_to_len_static_split() {
+fn bounded_list_from_lowers_to_len_static_split() {
     let source = r"functio sumBounded(lista<numerus, magnitudo 8> xs) → numerus {
   varia numerus total ← 0
   itera ex xs sit x {
@@ -53,7 +53,7 @@ fn bounded_lista_ex_lowers_to_len_static_split() {
 }
 
 #[test]
-fn bounded_lista_kernel_loop_lowers_straight_line_with_a_live_mask() {
+fn bounded_list_kernel_loop_lowers_straight_line_with_a_live_mask() {
     let source = r##"+++
 locale = "en"
 +++
@@ -103,7 +103,7 @@ fn ksum(list<f32, size 4> values) → f32 {
 }
 
 #[test]
-fn bounded_lista_kernel_product_uses_straight_line_identity_masks() {
+fn bounded_list_kernel_product_uses_straight_line_identity_masks() {
     let source = r##"+++
 locale = "en"
 +++
@@ -135,7 +135,7 @@ fn kproduct(list<f32, size 4> values) → f32 {
 /// `itera de` binds the index, so a bounded list lowers to the same
 /// runtime-length index loop an unbounded list does, not a static split.
 #[test]
-fn bounded_lista_de_lowers_to_index_loop() {
+fn bounded_list_ref_lowers_to_index_loop() {
     let source = r"functio firstIndex(lista<numerus, magnitudo 8> xs) → numerus {
   itera de xs sit index {
     redde index
@@ -162,7 +162,7 @@ fn bounded_lista_de_lowers_to_index_loop() {
 /// The N <= 10 code-size cap belongs to the `ex` static split; the `de` index
 /// loop has no literal-capacity dependence.
 #[test]
-fn bounded_lista_de_above_ten_lowers() {
+fn bounded_list_ref_above_ten_lowers() {
     let source = r"functio firstIndex(lista<numerus, magnitudo 16> xs) → numerus {
   itera de xs sit index {
     redde index
@@ -187,7 +187,7 @@ fn bounded_lista_de_above_ten_lowers() {
 }
 
 #[test]
-fn bounded_lista_ex_arm_k_unrolls_only_lanes_below_k() {
+fn bounded_list_from_arm_k_unrolls_only_lanes_below_k() {
     // list<number, magnitudo 3>: arm 2 must read exactly lanes 0 and 1 by constant
     // index — no dead-slot (i >= len) read anywhere in the split.
     let source = r"functio visit(lista<numerus, magnitudo 3> xs) → vacuum {
@@ -222,7 +222,7 @@ fn bounded_lista_ex_arm_k_unrolls_only_lanes_below_k() {
 /// runtime-length loop an unbounded list uses: the bound is the carrier
 /// `len`, and there is no static split.
 #[test]
-fn bounded_lista_ex_capacity_above_ten_lowers_to_length_loop() {
+fn bounded_list_from_capacity_above_ten_lowers_to_length_loop() {
     let source = r"functio big(lista<numerus, magnitudo 11> xs) → vacuum {
   itera ex xs sit x {
     nota x
@@ -355,7 +355,7 @@ fn scalar_bounded_buffers_capacity_above_ten_stay_unsupported() {
 /// materializes the interval into a `lista<T>` temp through the runtime
 /// `interval_materialize` call and walks that array in order.
 #[test]
-fn itera_interval_value_materializes_in_order() {
+fn for_interval_value_materializes_in_order() {
     let source = r"functio intervalTotal() → numerus {
   sit intervallum<numerus> r ← 2‥5
   varia numerus total ← 0

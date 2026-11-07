@@ -422,6 +422,17 @@ fn a_section_only_case_is_a_valid_pass_case() {
 }
 
 #[test]
+fn run_stderr_oracles_ignore_route_report_lines_but_keep_program_output() {
+    let stderr =
+        b"engine: runner (explicit reference)\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
+    assert_eq!(
+        super::without_engine_route_lines(stderr),
+        b"warn\n",
+        "the harness ignores only routing summaries"
+    );
+}
+
+#[test]
 fn a_stderr_only_case_leaves_stdout_unchecked() {
     let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
     let case = load("main {\n}\n+++ text stderr\n\n", &manifest).expect("stderr is the oracle");
@@ -878,14 +889,17 @@ fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
 }
 
 #[test]
-fn a_suite_builds_in_its_repository_target_not_beside_its_cases() {
+fn a_suite_builds_under_the_configured_target_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = fs::canonicalize(dir.path()).expect("canonical tempdir");
     fs::create_dir(repo.join(".git")).expect("repository marker");
     let suite = repo.join("corpus").join("behavior");
     fs::create_dir_all(&suite).expect("suite dir");
     let workspace = super::suite_workspace(&suite);
-    assert_eq!(workspace, repo.join("target/corpus/corpus/behavior"));
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo.join("target"));
+    assert_eq!(workspace, target_dir.join("corpus/corpus/behavior"));
     assert!(!workspace.starts_with(&suite));
 }
 

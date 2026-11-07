@@ -91,7 +91,7 @@ fn a_scalar_function_takes_no_argument() {
 }
 
 #[test]
-fn scalar_absolutum_is_unchanged() {
+fn scalar_absolute_is_unchanged() {
     accepts("functio magnitude(f32 x) → f32 {\n    redde x.absolutum()\n}");
     accepts("functio magnitude(i8 x) → u8 {\n    redde x.absolutum()\n}");
 }

@@ -269,15 +269,15 @@ pub(crate) fn numeric_conversion(
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
         (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && to.width == NumericWidth::I64,
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
-        // A trapping integer can expose a same-width pattern, including u64 to b64. The reverse
-        // u64 conversion is refused below because it would promise the whole unsigned domain.
+        // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
+        // carrier until the low bits are extracted by conversion_source_int.
         (Num::Int(from), Num::Bits(width)) => {
             from.policy == IntPolicy::Trap && width.bits() == int_bits(from.width)
         }
+        // A matching trapping integer and bit pattern share their full carrier width. `u64`
+        // keeps its exact value in an `I128` flow when the pattern's high bit is set.
         (Num::Bits(width), Num::Int(to)) => {
-            to.policy == IntPolicy::Trap
-                && to.width != NumericWidth::U64
-                && width.bits() == int_bits(to.width)
+            to.policy == IntPolicy::Trap && width.bits() == int_bits(to.width)
         }
         (Num::Float(float), Num::Bits(width)) | (Num::Bits(width), Num::Float(float)) => {
             matches!(
@@ -538,7 +538,7 @@ pub(crate) fn flat_tensor_conversion(
         return None;
     };
     (resolve(table, *from) == resolve(table, *to)
-        && radix_mir::lista_tensor_conversio::literal_tensor_dims(target, table).is_some())
+        && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
 }
 
@@ -834,10 +834,25 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
     ) -> Lowered<Value> {
+        let table = self.state.input.types;
         if !self.is_wide(value) {
             return Ok(value);
         }
-        let table = self.state.input.types;
+        // A wide integer's low 64 bits are the b64 pattern. Preserve those bits without a
+        // checked signed narrowing, which would fail for values above i64::MAX.
+        if matches!(
+            numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ),
+            Some(Plan {
+                target: Num::Bits(_),
+                ..
+            })
+        ) {
+            return Ok(self.builder.ins().ireduce(types::I64, value));
+        }
         match numeric_conversion(
             table,
             conversion.source_ty.semantic_id(),
@@ -1091,7 +1106,7 @@ impl FunctionLower<'_, '_> {
         shape: Option<&MirOperand>,
         what: &'static str,
     ) -> Lowered<Value> {
-        match radix_mir::lista_tensor_conversio::literal_tensor_dims(
+        match radix_mir::list_tensor_conversion::literal_tensor_dims(
             target.semantic_id(),
             self.state.input.types,
         ) {
@@ -2266,17 +2281,15 @@ impl FunctionLower<'_, '_> {
 
     /// Read a same-width bit pattern as an integer, sign-extending signed narrow targets.
     ///
-    /// The planner guarantees matching widths. `u64` is refused even if this particular pattern
-    /// would fit, because the backend cannot promise the full target domain in its signed carrier.
+    /// The planner guarantees matching widths. A `u64` target is handled by the exact-pattern
+    /// slot path in `explicit_convert`; reaching this helper with it would lose the unsigned
+    /// upper half in the ordinary `i64` carrier.
     fn convert_bits_int(
         &mut self,
         value: Value,
         to: IntKind,
         width: BitsWidth,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        // The upper half of u64 is valid, but does not fit the signed carrier.
-        // Decline the conversion before execution, not only those bit patterns
-        // that happen to set the top bit at run time.
         if to.width == NumericWidth::U64 {
             return Err(Decline::new("b64 to u64 conversion"));
         }

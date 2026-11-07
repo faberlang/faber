@@ -73,13 +73,13 @@ fn dynamic_tensor_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(f32, shape)))
 }
 
-/// The `lista<numerus>` shape-list type `magnitudines()` returns.
-fn shape_lista_ty(types: &mut TypeTable) -> MirType {
+/// The `list<number>` shape-list type `magnitudines()` returns.
+fn shape_list_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.array(types.primitive(Primitive::Numerus)))
 }
 
-/// A `lista<f32>` flat-buffer type (the `TensorFromFlat` flat operand).
-fn flat_lista_ty(types: &mut TypeTable) -> MirType {
+/// A `list<f32>` flat-buffer type (the `TensorFromFlat` flat operand).
+fn flat_list_ty(types: &mut TypeTable) -> MirType {
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     MirType::semantic(types.array(f32))
 }
@@ -145,7 +145,7 @@ fn construct_statement(
 fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [4, 4]);
     let r0 = rank0_tensor_ty(types);
-    let lista = shape_lista_ty(types);
+    let list = shape_list_ty(types);
     let tuple = tuple_of_four_ty(types, r2);
     let f32 = f32_ty(types);
 
@@ -169,10 +169,10 @@ fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
     // Every local the body writes (9..26), all typed.
     let local_tys = [
         (9, r0),
-        (10, lista),
-        (11, lista),
-        (12, lista),
-        (13, lista),
+        (10, list),
+        (11, list),
+        (12, list),
+        (13, list),
         (14, r2),
         (15, r2),
         (16, r2),
@@ -202,10 +202,10 @@ fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
         // seed ← vacua
         construct_statement(9, r0, MirAggregateKind::Tensor, Vec::new()),
         // shape_wN ← weightN.magnitudines()
-        collection_statement(MirCollectionOp::TensorShape, &[0], 10, lista),
-        collection_statement(MirCollectionOp::TensorShape, &[1], 11, lista),
-        collection_statement(MirCollectionOp::TensorShape, &[2], 12, lista),
-        collection_statement(MirCollectionOp::TensorShape, &[3], 13, lista),
+        collection_statement(MirCollectionOp::TensorShape, &[0], 10, list),
+        collection_statement(MirCollectionOp::TensorShape, &[1], 11, list),
+        collection_statement(MirCollectionOp::TensorShape, &[2], 12, list),
+        collection_statement(MirCollectionOp::TensorShape, &[3], 13, list),
         // lr_fill_wN ← seed.crea(lr, shape_wN)
         collection_statement(MirCollectionOp::TensorCreate, &[9, 8, 10], 14, r2),
         collection_statement(MirCollectionOp::TensorCreate, &[9, 8, 11], 15, r2),
@@ -263,7 +263,7 @@ fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
 /// tensor — the unfoldable fail-closed case.
 fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
     let dynamic = dynamic_tensor_ty(types);
-    let lista = shape_lista_ty(types);
+    let list = shape_list_ty(types);
     MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -289,7 +289,7 @@ fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
                 MirCollectionOp::TensorShape,
                 &[0],
                 1,
-                lista,
+                list,
             )],
             terminator: MirTerminator {
                 kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
@@ -299,7 +299,7 @@ fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
             },
             span: test_span(),
         }],
-        return_ty: lista,
+        return_ty: list,
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -313,7 +313,7 @@ fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
 fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
     let dynamic = dynamic_tensor_ty(types);
     let r0 = rank0_tensor_ty(types);
-    let lista = shape_lista_ty(types);
+    let list = shape_list_ty(types);
     let f32 = f32_ty(types);
     MirFunction {
         id: MirFunctionId(0),
@@ -344,7 +344,7 @@ fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
             MirLocal {
                 id: MirLocalId(2),
                 name: None,
-                ty: lista,
+                ty: list,
                 mutable: false,
                 span: test_span(),
             },
@@ -356,7 +356,7 @@ fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
                 construct_statement(1, r0, MirAggregateKind::Tensor, Vec::new()),
                 construct_statement(
                     2,
-                    lista,
+                    list,
                     MirAggregateKind::Array,
                     vec![MirOperand::Constant(MirConstant::Int(2))],
                 ),
@@ -381,8 +381,8 @@ fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
 /// fold records a shape fact and keeps the data movement.
 fn from_flat_static_function(types: &mut TypeTable) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [4, 4]);
-    let flat = flat_lista_ty(types);
-    let lista = shape_lista_ty(types);
+    let flat = flat_list_ty(types);
+    let list = shape_list_ty(types);
     MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -421,7 +421,7 @@ fn from_flat_static_function(types: &mut TypeTable) -> MirFunction {
             MirLocal {
                 id: MirLocalId(2),
                 name: None,
-                ty: lista,
+                ty: list,
                 mutable: false,
                 span: test_span(),
             },
@@ -431,7 +431,7 @@ fn from_flat_static_function(types: &mut TypeTable) -> MirFunction {
             id: MirBlockId(0),
             statements: vec![
                 // shape ← weights.magnitudines()
-                collection_statement(MirCollectionOp::TensorShape, &[1], 2, lista),
+                collection_statement(MirCollectionOp::TensorShape, &[1], 2, list),
                 // grid ← seed.strue(flat, shape) — from-flat on a static dest
                 collection_statement(MirCollectionOp::TensorFromFlat, &[2, 0, 2], 3, r2),
             ],
@@ -711,7 +711,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
     let mut types = TypeTable::new();
     let r2 = rank2_tensor_ty(&mut types, [2, 2]);
     let r0 = rank0_tensor_ty(&mut types);
-    let lista = shape_lista_ty(&mut types);
+    let list = shape_list_ty(&mut types);
     let f32 = f32_ty(&mut types);
 
     let params = vec![
@@ -741,7 +741,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
         MirLocal {
             id: MirLocalId(3),
             name: None,
-            ty: lista,
+            ty: list,
             mutable: false,
             span: test_span(),
         },
@@ -787,7 +787,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
 
     let statements = vec![
         // shape ← weight.magnitudines()
-        collection_statement(MirCollectionOp::TensorShape, &[0], 3, lista),
+        collection_statement(MirCollectionOp::TensorShape, &[0], 3, list),
         // seed ← vacua
         construct_statement(2, r0, MirAggregateKind::Tensor, Vec::new()),
         create_to_temp,

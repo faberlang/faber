@@ -251,7 +251,7 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Widen bounded text operands to the unbounded textus carrier required by MIR.
+    /// Widen bounded text operands to the unbounded text carrier required by MIR.
     pub(super) fn widen_bounded_cord_operand(
         &mut self,
         operand: MirOperand,

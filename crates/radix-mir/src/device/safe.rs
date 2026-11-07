@@ -130,7 +130,7 @@ fn reduction_term_functions(
                 let MirStatementKind::RuntimeCall {
                     call:
                         MirRuntimeCall {
-                            intrinsic: MirIntrinsic::FilumReduce(filum),
+                            intrinsic: MirIntrinsic::FilumReduce(thread),
                             args,
                             ..
                         },
@@ -139,7 +139,7 @@ fn reduction_term_functions(
                 else {
                     continue;
                 };
-                let Some(group_operands) = group_operand_count(filum) else {
+                let Some(group_operands) = group_operand_count(thread) else {
                     continue;
                 };
                 let Some(group_start) = args.len().checked_sub(group_operands) else {
@@ -147,14 +147,14 @@ fn reduction_term_functions(
                 };
                 // Grouping operands are a suffix; a reduction term function, when present, precedes
                 // it. Capture counts locate helpers without guessing from symbol names.
-                if filum.term_captures.is_some()
+                if thread.term_captures.is_some()
                     && let Some(position) = group_start.checked_sub(1)
                     && let Some(MirOperand::Constant(MirConstant::Function(term))) =
                         args.get(position)
                 {
                     terms.insert(*term);
                 }
-                if let Some(group) = &filum.group {
+                if let Some(group) = &thread.group {
                     let mut position = group_start;
                     for key in &group.keys {
                         let Some(function_position) = position.checked_add(key.captures as usize)
@@ -238,8 +238,8 @@ fn reduction_term_functions(
 
 /// Count each reduction key's captures plus its function operand with checked arithmetic. `Some(0)`
 /// means no grouping; `None` means a capture count cannot fit or the sum overflowed.
-fn group_operand_count(filum: &crate::MirFilumReduceOp) -> Option<usize> {
-    filum.group.as_ref().map_or(Some(0), |group| {
+fn group_operand_count(thread: &crate::MirFilumReduceOp) -> Option<usize> {
+    thread.group.as_ref().map_or(Some(0), |group| {
         group.keys.iter().try_fold(0_usize, |count, key| {
             count.checked_add(usize::try_from(key.captures).ok()?.checked_add(1)?)
         })
@@ -255,7 +255,7 @@ const SHAPE_KERNEL_TENSOR_VIEW_OP: &str =
 const SHAPE_TRY_CALL: &str = "try_call";
 const SHAPE_RETURN_ERROR_DEVICE_TERMINATOR: &str = "return_error device terminator";
 
-/// Name a rejected collection operation, or return `conversio` for conversions. The empty string
+/// Name a rejected collection operation, or return `conversion` for conversions. The empty string
 /// means retain the generic runtime-call shape for another intrinsic family.
 fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
     match intrinsic {

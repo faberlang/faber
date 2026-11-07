@@ -155,7 +155,7 @@ fn does_not_warn_on_used_local() {
 }
 
 #[test]
-fn warns_on_varia_local_never_mutated() {
+fn warns_on_mutable_local_never_mutated() {
     let def_id = radix_hir::DefId(1);
     let program = HirModule {
         items: Vec::new(),
@@ -207,7 +207,7 @@ fn warns_on_varia_local_never_mutated() {
 }
 
 #[test]
-fn does_not_warn_on_unused_varia_local() {
+fn does_not_warn_on_unused_mutable_local() {
     let program = HirModule {
         items: Vec::new(),
         entry: Some(HirBlock {
@@ -256,7 +256,7 @@ fn does_not_warn_on_unused_varia_local() {
 }
 
 #[test]
-fn does_not_warn_on_varia_local_reassigned() {
+fn does_not_warn_on_mutable_local_reassigned() {
     let def_id = radix_hir::DefId(1);
     let program = HirModule {
         items: Vec::new(),
@@ -317,7 +317,7 @@ fn does_not_warn_on_varia_local_reassigned() {
 
 /// Lint a program that declares `varia <receiver_ty> x` and then only calls
 /// `x.<method>(1)`; returns whether WARN013 (`UnnecessaryVaria`) fired.
-fn varia_local_warns_after_method_call(
+fn mutable_local_warns_after_method_call(
     method_name: &str,
     receiver: fn(&mut TypeTable) -> TypeId,
 ) -> bool {
@@ -394,36 +394,36 @@ fn varia_local_warns_after_method_call(
         .any(|err| err.kind == SemanticErrorKind::Warning(WarningKind::UnnecessaryVaria))
 }
 
-fn lista_numerus(types: &mut TypeTable) -> TypeId {
-    let numerus = types.primitive(Primitive::Numerus);
-    types.array(numerus)
+fn list_integer(types: &mut TypeTable) -> TypeId {
+    let integer = types.primitive(Primitive::Numerus);
+    types.array(integer)
 }
 
-fn numerus(types: &mut TypeTable) -> TypeId {
+fn integer(types: &mut TypeTable) -> TypeId {
     types.primitive(Primitive::Numerus)
 }
 
 // A mutating intrinsic (`appende`) rewrites the list in place and typecheck
 // rejects it on an immutable binding receiver, so the `varia` stays necessary.
 #[test]
-fn does_not_warn_on_varia_list_only_appended() {
-    assert!(!varia_local_warns_after_method_call(
+fn does_not_warn_on_mutable_list_only_appended() {
+    assert!(!mutable_local_warns_after_method_call(
         "appende",
-        lista_numerus
+        list_integer
     ));
 }
 
 // A non-intrinsic (user) method on the receiver is not a reassignment either.
 #[test]
-fn warns_on_varia_local_only_receiving_unknown_method() {
-    assert!(varia_local_warns_after_method_call("auge", lista_numerus));
+fn warns_on_mutable_local_only_receiving_unknown_method() {
+    assert!(mutable_local_warns_after_method_call("auge", list_integer));
 }
 
 // Numeric imperativus methods (`n.adde(1)`) rewrite the scalar value itself and
 // require a `varia` receiver, so they count as reassignment.
 #[test]
-fn does_not_warn_on_varia_numerus_updated_by_imperativus_method() {
-    assert!(!varia_local_warns_after_method_call("adde", numerus));
+fn does_not_warn_on_mutable_integer_updated_by_imperative_method() {
+    assert!(!mutable_local_warns_after_method_call("adde", integer));
 }
 
 #[test]
@@ -669,7 +669,7 @@ fn warns_on_shadowed_variable() {
 #[test]
 fn warns_on_unnecessary_cast() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Numerus);
     let program = HirModule {
         items: Vec::new(),
         entry: Some(HirBlock {
@@ -681,13 +681,13 @@ fn warns_on_unnecessary_cast() {
                         source: Box::new(HirExpression {
                             id: radix_hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
-                            ty: Some(numerus),
+                            ty: Some(integer),
                             span: test_span(),
                         }),
-                        target: numerus,
+                        target: integer,
                         entries: None,
                     },
-                    ty: Some(numerus),
+                    ty: Some(integer),
                     span: test_span(),
                 }),
                 span: test_span(),
@@ -714,9 +714,9 @@ fn warns_on_unnecessary_cast_through_alias() {
     use crate::Type;
 
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Numerus);
     // Create an alias that resolves to number — the cast should still be flagged
-    let alias = types.intern(Type::Alias(radix_hir::DefId(999), numerus));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(999), integer));
     let program = HirModule {
         items: Vec::new(),
         entry: Some(HirBlock {
@@ -728,7 +728,7 @@ fn warns_on_unnecessary_cast_through_alias() {
                         source: Box::new(HirExpression {
                             id: radix_hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
-                            ty: Some(numerus),
+                            ty: Some(integer),
                             span: test_span(),
                         }),
                         target: alias,
@@ -757,9 +757,9 @@ fn warns_on_unnecessary_cast_through_alias() {
 }
 
 #[test]
-fn no_warning_on_verte_with_entries() {
+fn no_warning_on_cast_with_entries() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Numerus);
     let struct_ty = types.intern(crate::Type::Struct(radix_hir::DefId(100)));
     let program = HirModule {
         items: Vec::new(),
@@ -782,7 +782,7 @@ fn no_warning_on_verte_with_entries() {
                             value: Some(HirExpression {
                                 id: radix_hir::HirId(4),
                                 kind: HirExpressionKind::Literal(HirLiteral::Int(42)),
-                                ty: Some(numerus),
+                                ty: Some(integer),
                                 span: test_span(),
                             }),
                         }]),
@@ -867,7 +867,7 @@ fn warns_on_unreachable_after_break() {
 }
 
 #[test]
-fn warns_on_explicit_ignotum_annotation() {
+fn warns_on_explicit_unknown_annotation() {
     let types = TypeTable::new();
     let ignotum = types.primitive(Primitive::Ignotum);
     let program = HirModule {
@@ -961,7 +961,7 @@ fn warnings_only_findings_are_non_fatal() {
 // ---- CDA-U5: `↤` mutates its target place for lint mutation tracking ----
 
 #[test]
-fn conversio_assign_counts_as_mutation_for_unnecessary_varia() {
+fn conversion_assign_counts_as_mutation_for_unnecessary_mutable() {
     // NO-BYPASS: lint's mutation tracking must see a `↤` store as a mutation.
     // If the form silently skipped `mark_place_mutated`, a `varia` mutated only
     // through `↤` would receive a spurious `unnecessary_varia` warning.
@@ -984,7 +984,7 @@ incipit {
 }
 
 #[test]
-fn mutating_method_call_counts_as_mutation_for_unnecessary_varia() {
+fn mutating_method_call_counts_as_mutation_for_unnecessary_mutable() {
     // A user method that changes `ego` needs a `varia` receiver binding (the
     // checker rejects it on `fixum`), so the lint must not advise `fixum`.
     let result = crate::test_support::analyze_source(
@@ -1009,7 +1009,7 @@ incipit {
 }
 
 #[test]
-fn publica_function_is_not_unused_function() {
+fn public_function_is_not_unused_function() {
     let result =
         crate::test_support::analyze_source("@ publica\nfunctio servata() → numerus { redde 1 }");
     assert!(
@@ -1037,7 +1037,7 @@ fn plain_unused_function_still_warns() {
 
 const SORT_PERSONA: &str = "genus Persona {\n    varia textus nomen\n    varia numerus aetas\n}\n";
 
-fn unnecessary_varia_count(source: &str) -> usize {
+fn unnecessary_mutable_count(source: &str) -> usize {
     crate::test_support::analyze_source(source)
         .diagnostics
         .iter()
@@ -1046,25 +1046,25 @@ fn unnecessary_varia_count(source: &str) -> usize {
 }
 
 #[test]
-fn plain_in_place_sort_counts_as_mutation_for_unnecessary_varia() {
+fn plain_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     let source = "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    xs.ordina()\n}";
-    assert_eq!(unnecessary_varia_count(source), 0);
+    assert_eq!(unnecessary_mutable_count(source), 0);
 }
 
 #[test]
-fn plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_varia() {
+fn plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_mutable() {
     // `copy` wraps the binding type in an access marker; the receiver lookup
     // must see through it. Only the never-mutated source `xs` is flagged.
     let source = "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    varia lista<numerus> ys ← copy xs\n    ys.ordina()\n}";
-    assert_eq!(unnecessary_varia_count(source), 1);
+    assert_eq!(unnecessary_mutable_count(source), 1);
 }
 
 #[test]
-fn keyed_in_place_sort_counts_as_mutation_for_unnecessary_varia() {
+fn keyed_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     let source = format!(
         "{SORT_PERSONA}incipit {{\n    varia lista<Persona> ps ← [Persona {{ nomen = \"b\", aetas = 2 }}]\n    ps.ordina(Persona p ∴ p.aetas)\n}}"
     );
-    assert_eq!(unnecessary_varia_count(&source), 0);
+    assert_eq!(unnecessary_mutable_count(&source), 0);
 }
 
 #[test]
@@ -1074,13 +1074,13 @@ fn keyed_in_place_sort_of_copy_keeps_never_mutated_source_flagged() {
     let source = format!(
         "{SORT_PERSONA}incipit {{\n    varia lista<Persona> ps ← [Persona {{ nomen = \"b\", aetas = 2 }}]\n    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p.aetas)\n}}"
     );
-    assert_eq!(unnecessary_varia_count(&source), 1);
+    assert_eq!(unnecessary_mutable_count(&source), 1);
 }
 
 #[test]
-fn never_mutated_varia_stays_flagged_without_in_place_sort() {
+fn never_mutated_mutable_stays_flagged_without_in_place_sort() {
     let source = "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    nota xs.longitudo()\n}";
-    assert_eq!(unnecessary_varia_count(source), 1);
+    assert_eq!(unnecessary_mutable_count(source), 1);
 }
 
 // The bare harness above compiles the latin surface; the corpus exemplar uses
@@ -1095,7 +1095,7 @@ fn en_config() -> crate::PassConfig {
     config
 }
 
-fn en_unnecessary_varia_count(source: &str) -> usize {
+fn en_unnecessary_mutable_count(source: &str) -> usize {
     let result = crate::test_support::analyze_source_with_config(source, en_config());
     assert!(
         !result
@@ -1113,23 +1113,23 @@ fn en_unnecessary_varia_count(source: &str) -> usize {
 }
 
 #[test]
-fn english_plain_in_place_sort_counts_as_mutation_for_unnecessary_varia() {
+fn english_plain_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     let source = "main {\n    mut list<int> xs ← [3, 1, 2]\n    xs.sort()\n}";
-    assert_eq!(en_unnecessary_varia_count(source), 0);
+    assert_eq!(en_unnecessary_mutable_count(source), 0);
 }
 
 #[test]
-fn english_plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_varia() {
+fn english_plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_mutable() {
     // The `copy` access marker must peel for the en `.sort()` surface too.
     let source = "main {\n    mut list<int> xs ← [3, 1, 2]\n    mut list<int> ys ← copy xs\n    ys.sort()\n}";
-    assert_eq!(en_unnecessary_varia_count(source), 1);
+    assert_eq!(en_unnecessary_mutable_count(source), 1);
 }
 
 #[test]
-fn english_keyed_in_place_sort_counts_as_mutation_for_unnecessary_varia() {
+fn english_keyed_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     // The exemplar shape: a `const` source and a `var` copy sorted in place.
     let source = "class Persona {\n    mut string nomen\n    mut int aetas\n}\nmain {\n    let list<Persona> ps ← [Persona { nomen = \"b\", aetas = 2 }]\n    mut list<Persona> m ← copy ps\n    m.sort(Persona p ∴ p.aetas)\n}";
-    assert_eq!(en_unnecessary_varia_count(source), 0);
+    assert_eq!(en_unnecessary_mutable_count(source), 0);
 }
 
 // A plain bind of a shareable value aliases its source (D-1), so a write
@@ -1139,24 +1139,24 @@ fn english_keyed_in_place_sort_counts_as_mutation_for_unnecessary_varia() {
 const ALIAS_BOX: &str = "class Box {\n    mut int v = 0\n}\n";
 
 #[test]
-fn write_through_an_alias_counts_as_mutation_for_unnecessary_varia() {
+fn write_through_an_alias_counts_as_mutation_for_unnecessary_mutable() {
     // The probe: `mut Box b ← a` shares `a`'s object, so `b.v ← 2` writes
     // what `a` names. WARN013 must not advise `let` on `a`.
     let source = format!(
         "{ALIAS_BOX}main {{\n    mut Box a ← Box {{ v = 1 }}\n    mut Box b ← a\n    b.v ← 2\n    print a.v\n}}"
     );
-    assert_eq!(en_unnecessary_varia_count(&source), 0);
+    assert_eq!(en_unnecessary_mutable_count(&source), 0);
 }
 
 #[test]
-fn varia_source_shared_into_a_varia_cell_stays_unflagged() {
+fn mutable_source_shared_into_a_mutable_cell_stays_unflagged() {
     // No write anywhere, but the share itself needs `a`'s `varia` (`let a`
     // makes `mut Box b ← a` SEM065). The cell's own warning stands: `b` is
     // never written, so `let b` is genuinely legal.
     let source = format!(
         "{ALIAS_BOX}main {{\n    mut Box a ← Box {{ v = 1 }}\n    mut Box b ← a\n    print a.v\n    print b.v\n}}"
     );
-    assert_eq!(en_unnecessary_varia_count(&source), 1);
+    assert_eq!(en_unnecessary_mutable_count(&source), 1);
 }
 
 #[test]
@@ -1169,11 +1169,11 @@ fn chained_alias_intermediate_source_stays_unflagged_and_advice_applies() {
     let source = format!(
         "{ALIAS_BOX}main {{\n    mut Box a ← Box {{ v = 1 }}\n    mut Box b ← a\n    mut Box c ← b\n    print a.v\n    print b.v\n    print c.v\n}}"
     );
-    assert_eq!(en_unnecessary_varia_count(&source), 1);
+    assert_eq!(en_unnecessary_mutable_count(&source), 1);
     let rewritten = format!(
         "{ALIAS_BOX}main {{\n    mut Box a ← Box {{ v = 1 }}\n    mut Box b ← a\n    let Box c ← b\n    print a.v\n    print b.v\n    print c.v\n}}"
     );
-    assert_eq!(en_unnecessary_varia_count(&rewritten), 1);
+    assert_eq!(en_unnecessary_mutable_count(&rewritten), 1);
 }
 
 #[test]
@@ -1183,25 +1183,25 @@ fn write_through_a_chained_alias_counts_as_mutation_for_the_whole_family() {
     let source = format!(
         "{ALIAS_BOX}main {{\n    mut Box a ← Box {{ v = 1 }}\n    mut Box b ← a\n    mut Box c ← b\n    c.v ← 2\n    print a.v\n    print b.v\n    print c.v\n}}"
     );
-    assert_eq!(en_unnecessary_varia_count(&source), 0);
+    assert_eq!(en_unnecessary_mutable_count(&source), 0);
 }
 
 #[test]
-fn copy_source_of_a_varia_cell_stays_flagged() {
+fn copy_source_of_a_mutable_cell_stays_flagged() {
     // `copy` acquires an independent value: no alias, no share, so the
     // never-written source keeps its warning (negative twin).
     let source = format!(
         "{ALIAS_BOX}main {{\n    mut Box a ← Box {{ v = 1 }}\n    mut Box b ← copy a\n    b.v ← 2\n    print a.v\n}}"
     );
-    assert_eq!(en_unnecessary_varia_count(&source), 1);
+    assert_eq!(en_unnecessary_mutable_count(&source), 1);
 }
 
 #[test]
-fn scalar_source_of_a_varia_cell_stays_flagged() {
+fn scalar_source_of_a_mutable_cell_stays_flagged() {
     // Scalars copy by value: `let a` cannot trip SEM065, so the warning
     // stands (negative twin).
     let source = "main {\n    mut int a ← 1\n    mut int b ← a\n    b ← 2\n    print a\n}";
-    assert_eq!(en_unnecessary_varia_count(source), 1);
+    assert_eq!(en_unnecessary_mutable_count(source), 1);
 }
 
 const ORDINA_CLAVIS_EXEMPLAR: &str = include_str!(concat!(
@@ -1217,13 +1217,13 @@ fn strip_frontmatter(raw: &str) -> &str {
 }
 
 #[test]
-fn ordina_clavis_exemplar_has_no_unnecessary_varia() {
+fn sort_clavis_exemplar_has_no_unnecessary_mutable() {
     // `personae` is only read (the in-place sort works on `per_aetatem`), so
     // the exemplar keeps it `let`; this pins the file against an unnecessary
     // mutable binding regression.
     let source = strip_frontmatter(ORDINA_CLAVIS_EXEMPLAR);
     assert_eq!(
-        en_unnecessary_varia_count(source),
+        en_unnecessary_mutable_count(source),
         0,
         "corpus/reference/existing-home/ordina/ordina-clavis.fab must keep a `let` source binding"
     );
@@ -1379,15 +1379,15 @@ incipit {
 #[test]
 fn does_not_warn_on_numeric_chain() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Numerus);
     let chain = add_expr(
         add_expr(
-            int_lit(1, Some(numerus)),
-            int_lit(2, Some(numerus)),
-            Some(numerus),
+            int_lit(1, Some(integer)),
+            int_lit(2, Some(integer)),
+            Some(integer),
         ),
-        int_lit(3, Some(numerus)),
-        Some(numerus),
+        int_lit(3, Some(integer)),
+        Some(integer),
     );
     let errors = lint(
         &chain_program(chain),
@@ -1408,16 +1408,16 @@ fn warns_on_chain_with_ascii_literal_and_folds_text_into_suggestion() {
     // operand, and its text folds into the Unicode template suggestion.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let ascii = types.primitive(Primitive::Ascii);
     let chain = add_expr(
         add_expr(
-            string_literal(&mut interner, "a", Some(textus)),
+            string_literal(&mut interner, "a", Some(text)),
             ascii_literal(&mut interner, "b", Some(ascii)),
-            Some(textus),
+            Some(text),
         ),
-        path_typed(radix_hir::DefId(1), Some(textus)),
-        Some(textus),
+        path_typed(radix_hir::DefId(1), Some(text)),
+        Some(text),
     );
     let errors = lint(
         &chain_program(chain),
@@ -1628,7 +1628,7 @@ fn unreachable_count(source: &str) -> usize {
 }
 
 #[test]
-fn fac_dum_condition_reached_by_perge_is_not_unreachable() {
+fn try_while_condition_reached_by_continue_is_not_unreachable() {
     let source = r"
 incipit {
     varia numerus n ← 0
@@ -1645,7 +1645,7 @@ incipit {
 }
 
 #[test]
-fn fac_dum_condition_reached_by_perge_through_bare_fac_is_not_unreachable() {
+fn try_while_condition_reached_by_continue_through_bare_try_is_not_unreachable() {
     let source = r"
 incipit {
     varia numerus n ← 0
@@ -1664,7 +1664,7 @@ incipit {
 }
 
 #[test]
-fn fac_dum_condition_after_rumpe_without_perge_is_unreachable() {
+fn try_while_condition_after_break_without_continue_is_unreachable() {
     let source = r"
 incipit {
     varia numerus n ← 0
@@ -1678,7 +1678,7 @@ incipit {
 }
 
 #[test]
-fn fac_dum_perge_in_nested_loop_does_not_reach_outer_condition() {
+fn try_while_continue_in_nested_loop_does_not_reach_outer_condition() {
     let source = r"
 incipit {
     varia numerus n ← 0

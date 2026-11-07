@@ -13,7 +13,7 @@ fn session() -> Session {
 }
 
 #[test]
-fn integer_potentia_runner_handles_negative_base_and_zero_exponent() {
+fn integer_power_runner_handles_negative_base_and_zero_exponent() {
     let source = r"incipit {
     sit numerus base ← -2
     sit numerus odd ← base.potentia(3)

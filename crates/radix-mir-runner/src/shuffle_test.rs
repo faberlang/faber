@@ -19,7 +19,7 @@ fn permute_is_a_no_op_below_two_elements() {
 
 #[test]
 fn two_seeds_permute_a_map_snapshot_differently_without_sorting() {
-    // Mirrors ex-tabula.fab before its D19.6 fix: three tabula values
+    // Mirrors ex-map.fab before its D19.6 fix: three map values
     // materialized in their natural (unsorted) FxHashMap order.
     let natural = vec![1, 2, 3];
 

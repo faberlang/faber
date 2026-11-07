@@ -496,7 +496,7 @@ incipit {
 }
 
 #[test]
-fn export_surface_preserves_name_tier_for_interna_and_publica() {
+fn export_surface_preserves_name_tier_for_internal_and_public() {
     // VM-U2 (CTO 29b629dc): the export surface carries {name, tier}, not an
     // untyped name set. `@ publica` and `@ interna` names both join the
     // surface with their tiers preserved for the VM-U4 seam check.
@@ -551,7 +551,7 @@ functio clausa() → vacuum {
 }
 
 #[test]
-fn interna_export_fails_closed_to_cross_package_consumer() {
+fn internal_export_fails_closed_to_cross_package_consumer() {
     // VM-U2 (CTO 29b629dc): `@ interna` must fail closed to cross-package
     // consumers until VM-U4. The single-file tool path has no package context,
     // so every consumer is treated as cross-package.
@@ -619,7 +619,7 @@ incipit {
 }
 
 #[test]
-fn publica_export_stays_importable_cross_package() {
+fn public_export_stays_importable_cross_package() {
     // Control for the fail-closed rule: `@ publica` members remain
     // importable to the same cross-package consumer.
     let (_td, home) = temp_dir("publica-importable");
@@ -682,7 +682,7 @@ incipit {
 }
 
 #[test]
-fn interna_type_export_fails_closed_to_cross_package_consumer() {
+fn internal_type_export_fails_closed_to_cross_package_consumer() {
     // VM-U2 (CTO 29b629dc): the fail-closed rule covers type members too —
     // an `@ interna` genus is not nameable cross-package.
     let (_td, home) = temp_dir("interna-type-fail-closed");
@@ -737,7 +737,7 @@ incipit {
 }
 
 #[test]
-fn publica_type_alias_is_importable_cross_package() {
+fn public_type_alias_is_importable_cross_package() {
     // MB-U1 / tela U5 parity control: an `@ publica` type alias joins the
     // import surface like a genus — the qualified alias resolves in both
     // return and parameter positions under a cross-package consumer.
@@ -810,7 +810,7 @@ incipit {
 }
 
 #[test]
-fn interna_type_alias_fails_closed_to_cross_package_consumer() {
+fn internal_type_alias_fails_closed_to_cross_package_consumer() {
     // VM-U2 mirror for aliases: an `@ interna` type alias is not nameable
     // cross-package (same-package consumers are allowed).
     let (_td, home) = temp_dir("interna-alias-fail-closed");
@@ -948,7 +948,7 @@ incipit {
 }
 
 #[test]
-fn wildcard_relative_import_resolves_publica_type_alias() {
+fn wildcard_relative_import_resolves_public_type_alias() {
     // MB-U1 / tela U5 repro shape: a consumer importing `./lib_alias` as `la`
     // resolves `la.Nomen` (an `@ publica` type alias) in return AND parameter
     // positions.
@@ -1107,7 +1107,7 @@ incipit {
 }
 
 #[test]
-fn check_accepts_tacebit_on_imported_legacy_futura_function() {
+fn check_accepts_await_on_imported_legacy_future_function() {
     let (_td, home) = temp_dir("legacy-futura-await");
     let provider = home.join("probe");
     fs::create_dir_all(provider.join("src")).expect("provider src");
@@ -1169,7 +1169,7 @@ incipiet {
 }
 
 #[test]
-fn check_accepts_tacebit_on_imported_failable_futura_function() {
+fn check_accepts_await_on_imported_failable_future_function() {
     let (_td, home) = temp_dir("failable-futura-await");
     let provider = home.join("probe");
     fs::create_dir_all(provider.join("src")).expect("provider src");
@@ -2552,7 +2552,7 @@ incipit {}
 /// params and returns) must snapshot its function exports instead of dropping
 /// them, so importers typecheck `module.nunc()` against `instans<ns>`.
 #[test]
-fn import_contract_preserves_sized_and_bare_instans_exports() {
+fn import_contract_preserves_sized_and_bare_instant_exports() {
     let (_td, home) = temp_dir("instans-contract");
     let provider = home.join("probe");
     fs::create_dir_all(provider.join("src")).expect("provider src");
@@ -4286,7 +4286,7 @@ incipit {
 }
 
 #[test]
-fn interface_snapshot_carries_nondum_gates_in_every_spelling() {
+fn interface_snapshot_carries_unstable_gates_in_every_spelling() {
     // The AST snapshot feeds sibling-file and library imports before full
     // analysis: an `@ nondum` function stays exported and its gate rides the
     // interface, so the importer refuses every use (SEM017).
@@ -4343,7 +4343,7 @@ functio nunc(textus s) → textus {
 }
 
 #[test]
-fn interface_snapshot_carries_nondum_method_gates() {
+fn interface_snapshot_carries_unstable_method_gates() {
     // A `genus` method marked `@ nondum` stays exported and its gate rides the
     // method record, so the importer refuses every call (SEM017).
     let (program, interner) = super::parse_program_for_namespace_exports(

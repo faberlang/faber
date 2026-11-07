@@ -23,7 +23,7 @@ fn run_fixture_source(source: &str, host: &mut BufferHost) -> Result<(), Vec<Run
 }
 
 #[test]
-fn commune_member_access_reads_shared_field_on_every_variant() {
+fn shared_member_access_reads_shared_field_on_every_variant() {
     let mut host = BufferHost::default();
     run_fixture_source(
         r#"

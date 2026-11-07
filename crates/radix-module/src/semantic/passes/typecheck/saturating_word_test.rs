@@ -219,7 +219,7 @@ functio keep(u8 x) → saturatus<u8> {
 }
 
 #[test]
-fn saturating_word_converts_to_and_from_integers_with_conversio() {
+fn saturating_word_converts_to_and_from_integers_with_conversion() {
     analysis_accepts(
         r"
 functio round(numerus x) → numerus {

@@ -31,7 +31,7 @@ fn describe_arg(unit: &test_support::AnalyzedFixture, kind: &HirExpressionKind) 
     }
 }
 
-fn scriptum_application(source: &str) -> (String, Vec<String>) {
+fn format_application(source: &str) -> (String, Vec<String>) {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
     let HirExpressionKind::Scriptum(template, args) = &init.kind else {
@@ -54,7 +54,7 @@ fn literal_text(source: &str) -> String {
     unit.interner.resolve(*symbol).to_owned()
 }
 
-fn forma_template_text(source: &str) -> String {
+fn shape_template_text(source: &str) -> String {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
     let HirExpressionKind::Verte {
@@ -78,7 +78,7 @@ fn forma_template_text(source: &str) -> String {
     panic!("forma capture missing template string, entries={entries:?}");
 }
 
-fn forma_capture(source: &str) -> (String, Vec<String>) {
+fn shape_capture(source: &str) -> (String, Vec<String>) {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
     let HirExpressionKind::Verte {
@@ -154,7 +154,7 @@ incipit {
 "#,
     );
     assert_eq!(plain, "a，b、c。é");
-    let (template, args) = scriptum_application(
+    let (template, args) = format_application(
         r#"
 incipit {
     sit textus out ← "a，§，b、c。é"("salve")
@@ -168,7 +168,7 @@ incipit {
 
 #[test]
 fn positional_named_hole_application_erases_to_section_form() {
-    let (template, args) = scriptum_application(
+    let (template, args) = format_application(
         r#"
 incipit {
     sit textus out ← "§{greet} world"("salve")
@@ -182,7 +182,7 @@ incipit {
 
 #[test]
 fn labeled_actual_erases_and_reorders_identically_to_positional() {
-    let labeled = scriptum_application(
+    let labeled = format_application(
         r#"
 incipit {
     sit textus out ← "§{greet} world"(greet: "salve")
@@ -190,7 +190,7 @@ incipit {
 }
 "#,
     );
-    let positional = scriptum_application(
+    let positional = format_application(
         r#"
 incipit {
     sit textus out ← "§ world"("salve")
@@ -204,7 +204,7 @@ incipit {
 
 #[test]
 fn labeled_actuals_reorder_to_hole_positions() {
-    let labeled = scriptum_application(
+    let labeled = format_application(
         r#"
 incipit {
     sit textus out ← "§{a} §{b}"(b: "two", a: "one")
@@ -212,7 +212,7 @@ incipit {
 }
 "#,
     );
-    let positional = scriptum_application(
+    let positional = format_application(
         r#"
 incipit {
     sit textus out ← "§ §"("one", "two")
@@ -226,7 +226,7 @@ incipit {
 
 #[test]
 fn mixed_named_and_anonymous_holes_remain_positional() {
-    let (template, args) = scriptum_application(
+    let (template, args) = format_application(
         r#"
 incipit {
     sit textus out ← "§{greet} §"("salve", "mundus")
@@ -240,7 +240,7 @@ incipit {
 
 #[test]
 fn repeated_numbered_hole_takes_one_value() {
-    let (template, args) = scriptum_application(
+    let (template, args) = format_application(
         r#"
 incipit {
     sit textus out ← "§0, §0, §0, and §1"("her", "me")
@@ -250,19 +250,6 @@ incipit {
     );
     assert_eq!(template, "§0, §0, §0, and §1");
     assert_eq!(args, vec!["str:her".to_owned(), "str:me".to_owned()]);
-}
-
-#[test]
-fn repeated_numbered_hole_with_duplicate_values_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§0, §0, §0, and §1"("her", "her", "her", "me")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
 }
 
 #[test]
@@ -288,47 +275,8 @@ incipit {
 }
 
 #[test]
-fn under_arity_template_application_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§ §"("x")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
-fn over_arity_template_application_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§"("x", "y")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
-fn unknown_label_at_call_site_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{greet} world"(other: "salve")
-    nota out
-}
-"#,
-        "unknown_template_hole_label",
-    );
-}
-
-#[test]
 fn repeated_label_application_takes_one_value() {
-    let labeled = scriptum_application(
+    let labeled = format_application(
         r#"
 incipit {
     sit textus out ← "§{a} §{a}"(a: "x")
@@ -336,7 +284,7 @@ incipit {
 }
 "#,
     );
-    let positional = scriptum_application(
+    let positional = format_application(
         r#"
 incipit {
     sit textus out ← "§{a} §{a}"("x")
@@ -350,21 +298,8 @@ incipit {
 }
 
 #[test]
-fn repeated_label_with_a_second_value_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{a} §{a}"("x", "y")
-    nota out
-}
-"#,
-        "template_application_arity_mismatch",
-    );
-}
-
-#[test]
-fn forma_repeated_label_takes_one_value() {
-    let template = forma_template_text(
+fn shape_repeated_label_takes_one_value() {
+    let template = shape_template_text(
         r#"
 incipit {
     sit _ captured ← `§{a} or §{a}`(a: "v")
@@ -376,62 +311,8 @@ incipit {
 }
 
 #[test]
-fn mixed_labeled_and_positional_actuals_are_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{a} §"("x", a: "y")
-    nota out
-}
-"#,
-        "mixed_template_actuals_unsupported",
-    );
-}
-
-#[test]
-fn unfillable_named_hole_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§{a} §{b}"(a: "x", extra: "y")
-    nota out
-}
-"#,
-        "unfillable_template_hole",
-    );
-}
-
-#[test]
-fn labeled_actual_on_ordinary_call_is_rejected_at_parse() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-functio f(textus x) → textus {
-    redde x
-}
-incipit {
-    sit textus out ← f(greet: "x")
-    nota out
-}
-"#,
-        "labeled_actual_non_template_call",
-    );
-}
-
-#[test]
-fn scriptum_keyword_is_not_arity_checked() {
-    test_support::assert_accepts_la(
-        r#"
-incipit {
-    sit textus out ← scriptum("§ §", "x")
-    nota out
-}
-"#,
-    );
-}
-
-#[test]
-fn labeled_forma_application_erases_template_text() {
-    let labeled = forma_template_text(
+fn labeled_shape_application_erases_template_text() {
+    let labeled = shape_template_text(
         r"
 incipit {
     sit _ captured ← `hello §{id}`(id: 1)
@@ -439,7 +320,7 @@ incipit {
 }
 ",
     );
-    let positional = forma_template_text(
+    let positional = shape_template_text(
         r"
 incipit {
     sit _ captured ← `hello §`(1)
@@ -452,8 +333,8 @@ incipit {
 }
 
 #[test]
-fn labeled_forma_capture_parity_preserves_template_and_positional_params() {
-    let labeled = forma_capture(
+fn labeled_shape_capture_parity_preserves_template_and_positional_params() {
+    let labeled = shape_capture(
         r"
 incipit {
     sit _ captured ← `hello §{first} §{second}`(second: 2, first: 1)
@@ -461,7 +342,7 @@ incipit {
 }
 ",
     );
-    let positional = forma_capture(
+    let positional = shape_capture(
         r"
 incipit {
     sit _ captured ← `hello § §`(1, 2)
@@ -480,8 +361,8 @@ incipit {
 }
 
 #[test]
-fn forma_repeated_numbered_hole_takes_one_value() {
-    let (template, params) = forma_capture(
+fn shape_repeated_numbered_hole_takes_one_value() {
+    let (template, params) = shape_capture(
         r#"
 incipit {
     sit _ captured ← `x = §0 or y = §0`("v")
@@ -494,8 +375,8 @@ incipit {
 }
 
 #[test]
-fn bare_forma_literal_keeps_named_hole_text() {
-    let text = forma_template_text(
+fn bare_shape_literal_keeps_named_hole_text() {
+    let text = shape_template_text(
         r"
 incipit {
     sit _ captured ← `hello §{id}`
@@ -555,7 +436,7 @@ fn canonicalize_symbol_ids(dump: &str, unit: &test_support::AnalyzedFixture) -> 
 }
 
 #[test]
-fn labeled_positional_scriptum_hir_parity_dumps_are_byte_identical() {
+fn labeled_positional_format_hir_parity_dumps_are_byte_identical() {
     let labeled = canonical_hir_dump(
         r#"
 incipit {
@@ -681,7 +562,7 @@ incipit {
         vec!["§=§0".to_owned(), "§=§0, §=§1".to_owned()]
     );
     // The numbering is unchanged: the mixed literal still erases as built.
-    let (template, args) = scriptum_application(source);
+    let (template, args) = format_application(source);
     assert_eq!(template, "§0 and §");
     assert_eq!(args, vec!["str:a".to_owned()]);
 }

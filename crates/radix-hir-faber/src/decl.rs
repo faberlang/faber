@@ -60,7 +60,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         // Function items write their annotation run inside the match arm: the
-        // kernel declaration head can carry the nucleum marker instead of an
+        // The kernel declaration head can carry the `nucleum` marker instead of an
         // annotation line, so the run the function emits is chosen there.
         // Every other item kind writes its annotations here.
         if !matches!(item.kind, HirItemKind::Function(_)) {

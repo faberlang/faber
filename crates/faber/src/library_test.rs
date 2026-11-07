@@ -216,8 +216,21 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
     std::fs::write(&plain_file, "main {\n}\n").expect("source");
 
     reconfigure_library_home_for_input(&home_file, false);
-    let resolved = resolved_library_home().expect("configured home");
+    let resolved = resolved_library_home().expect("first package home");
     assert_eq!(resolved.path, with_home.join("home-a"));
+
+    let second_package = root.path().join("second-package");
+    std::fs::create_dir_all(second_package.join("src")).expect("second package src");
+    std::fs::write(
+        second_package.join("faber.toml"),
+        "[paths]\nlibrary_home = \"home-b\"\n",
+    )
+    .expect("second manifest");
+    let second_file = second_package.join("src/main.fab");
+    std::fs::write(&second_file, "main {\n}\n").expect("second source");
+    reconfigure_library_home_for_input(&second_file, true);
+    let resolved = resolved_library_home().expect("second package home");
+    assert_eq!(resolved.path, second_package.join("home-b"));
 
     reconfigure_library_home_for_input(&plain_file, false);
     assert!(

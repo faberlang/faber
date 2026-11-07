@@ -487,7 +487,7 @@ fn tensor_u8_bytes_without_hint() {
     }
 }
 
-// --- record (fixed-layout genus) elements --------------------
+// --- record (fixed-layout struct) elements --------------------
 //
 // A neutral 34-byte record: an `f16` head and 32 `i8` slots, the same shape any
 // block-quantized weight library would declare. Nothing here names a format.

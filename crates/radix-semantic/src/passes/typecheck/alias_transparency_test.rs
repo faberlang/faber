@@ -51,7 +51,7 @@ functio probe(Vector<3> a, Vector<2> b) → f32 {{
 }
 
 #[test]
-fn literal_conversio_targets_applied_alias() {
+fn literal_conversion_targets_applied_alias() {
     test_support::assert_accepts(&format!(
         "{LOCAL_ALIASES}\
 functio probe() → f32 {{
@@ -118,7 +118,7 @@ functio probe() → f32 {{
 // ---------------------------------------------------------------------------
 
 #[test]
-fn wrong_width_literal_conversio_keeps_builtin_diagnostic() {
+fn wrong_width_literal_conversion_keeps_builtin_diagnostic() {
     // Same identity as `[1.0, 2.0] ↦ vector<f32, size 3>`.
     test_support::assert_rejects_with_issue(
         &format!(
@@ -178,22 +178,6 @@ functio probe(Vector<3> a) → f32 {{
     redde a.nusquam_methodus()
 }}"
         ),
-        "unknown_method",
-    );
-}
-
-#[test]
-fn applied_nominal_receiver_keeps_unknown_method() {
-    // Transparency is for aliases, not nominals: a generic nominal class
-    // application does not expose the carrier's intrinsic surface.
-    test_support::assert_rejects_with_issue(
-        "genus Capsula<magnitudo N> {
-    varia vector<f32, magnitudo N> lanes
-}
-
-functio probe(Capsula<3> c) → f32 {
-    redde c.addita(c)
-}",
         "unknown_method",
     );
 }

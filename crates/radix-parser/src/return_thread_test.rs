@@ -1,4 +1,4 @@
-//! Parsing contract for the locale-specific `return thread` / `redde filum` forms.
+//! Parsing contract for the locale-specific `return thread` / `redde thread` forms.
 
 use crate::ParseResult;
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};

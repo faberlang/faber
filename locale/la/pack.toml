@@ -2444,6 +2444,10 @@ help = "make the expression type match the expected type"
 message = "main exit expression must have an integer type"
 help = "use an integer expression for the main exit code"
 
+[diagnostics.SEM010.issues.main_exit_out_of_range]
+message = 'main exit value must be in the POSIX range 0..255'
+help = 'use a main exit value from 0 through 255'
+
 [diagnostics.SEM010.issues.import_conversion_required]
 message = "valor peregrinus ignoti generis ({found}) in cellam {expected} reponi non potest"
 help = "translationem fidei per conversionem coge: `valor ↦ {expected}`"
@@ -5879,3 +5883,65 @@ help = "clausula `{ab}` ad intervallum utere, aut solis fontibus per `{ex}` iunc
 [diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
 message = "clausula intervalli `{ab}` fontes per `{et}` iungere non potest"
 help = "unumquodque intervallum ut clausulam comma separatam scribe"
+
+# Stable runtime fault-code explanations.
+
+[diagnostics.ERR001]
+message = "tabula non inventa"
+help = "Inspice utrum via exstat et adiri possit."
+
+[diagnostics.ERR002]
+message = "permissio negata"
+help = "Inspice permissiones requisitas et regulam accessus."
+
+[diagnostics.ERR003]
+message = "via directorium non est"
+help = "Hac operatione utere via directorii."
+
+[diagnostics.ERR004]
+message = "via directorium est, non tabula"
+help = "Utere via tabulae, non directorii."
+
+[diagnostics.ERR005]
+message = "argumentum invalidum"
+help = "Da argumentum quod operatio accipit."
+
+[diagnostics.ERR006]
+message = "res iam exstat"
+help = "Elige nomen novum aut substitutionem permitte."
+
+[diagnostics.ERR007]
+message = "operatio tempus excessit"
+help = "Itera operationem aut tempus auge."
+
+[diagnostics.ERR008]
+message = "connexio recusata"
+help = "Inspice utrum ministerium currat et connexiones accipiat."
+
+[diagnostics.ERR009]
+message = "connexio restituta est"
+help = "Coniunge iterum; pars altera vel rete connexionem clausisse potest."
+
+[diagnostics.ERR010]
+message = "inscriptio iam adhibetur"
+help = "Elige aliam inscriptionem aut hanc libera."
+
+[diagnostics.ERR011]
+message = "operatio input/output defecit"
+help = "Inspice machinam, fluxum vel systema documentorum."
+
+[diagnostics.ERR012]
+message = "subsidium clausum est"
+help = "Subsidium aperi aut crea antequam eo utaris."
+
+[diagnostics.ERR013]
+message = "valor non definitus est"
+help = "Valor requisitus statue ante lectionem."
+
+[diagnostics.ERR014]
+message = "subsidium non praesto est"
+help = "Inspice utrum subsidium in hoc systemate praesto sit."
+
+[diagnostics.ERR015]
+message = "operatio cancellata est"
+help = "Itera tantum si operatio tuto iterari potest."

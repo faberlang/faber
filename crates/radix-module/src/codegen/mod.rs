@@ -1415,6 +1415,52 @@ fn generate_c_from_analyzed(
     Ok(crate::Output::C(crate::COutput { code }))
 }
 
+/// Emit C product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form; unavailable declarations are removed. Command definitions resolve
+/// against this module's own items. It returns source only and does not invoke
+/// the target runtime.
+///
+/// # Errors
+///
+/// Returns `CodegenError` if `hir-c` is disabled, shared type/leaf checks reject
+/// the input, or emission rejects a surface beyond the C narrow slice.
+#[cfg(feature = "hir-c")]
+pub fn generate_c_cli(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    cli_program: &crate::cli::CliProgram,
+    display_tokens: &radix_codegen_shared::names::DisplayTokens,
+) -> Result<crate::COutput, CodegenError> {
+    {
+        radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_bits_type(types, Target::HirC)?;
+        radix_codegen_shared::reject_ledger_type(types, Target::HirC)?;
+        reject_leaf_routes_in_hir(hir, interner, Target::HirC)?;
+        let ir = cli_ir::to_cli_ir(cli_program);
+        let hir = hir.without_unavailable_declarations(interner);
+        let mut r#gen = c::CCodegen::new(&hir, interner);
+        r#gen.set_display_tokens(display_tokens.clone());
+        // Command definitions resolve against this module's own function
+        // items; a command the module lacks fails the plan build.
+        let command_def = |command: &radix_codegen_shared::cli_ir::CliCommand| {
+            hir.items.iter().find_map(|item| {
+                let crate::hir::HirItemKind::Function(func) = &item.kind else {
+                    return None;
+                };
+                (func.name == command.function_symbol).then_some(item.def_id)
+            })
+        };
+        let plan = radix_hir_c::build_cli_plan(&ir, &command_def)?;
+        r#gen.set_cli_plan(plan);
+        let output = r#gen.generate_cli_unit(&hir, types)?;
+        Ok(crate::COutput { code: output.code })
+    }
+}
+
 /// Preserve the dispatch signature in builds without this emitter; always reject.
 #[cfg(not(feature = "hir-c"))]
 fn generate_c_from_analyzed(
@@ -1755,6 +1801,40 @@ pub fn generate_python_cli(
     #[cfg(not(feature = "hir-python"))]
     {
         Err(unavailable_target_error(Target::HirPython))
+    }
+}
+
+/// Emit Swift product source for an analyzed single-command or subcommand CLI.
+///
+/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// analyzed/qualified program. The CLI model is converted to the neutral emitter
+/// form; unavailable declarations are removed. It returns source only and does not
+/// invoke the target runtime.
+///
+/// # Errors
+///
+/// Returns `CodegenError` if `hir-swift` is disabled, shared type/leaf checks
+/// reject the input, or emission rejects a surface beyond the Swift narrow slice.
+pub fn generate_swift_cli(
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] hir: &HirModule,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] types: &TypeTable,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] interner: &Interner,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+) -> Result<crate::SwiftOutput, CodegenError> {
+    #[cfg(feature = "hir-swift")]
+    {
+        radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_unlowered_value_types(types, Target::HirSwift)?;
+        reject_leaf_routes_in_hir(hir, interner, Target::HirSwift)?;
+        let ir = cli_ir::to_cli_ir(cli_program);
+        let hir = hir.without_unavailable_declarations(interner);
+        let generator = swift::SwiftCodegen::new(&hir, types, interner);
+        let output = generator.generate_cli(&hir, types, interner, &ir)?;
+        Ok(crate::SwiftOutput { code: output.code })
+    }
+    #[cfg(not(feature = "hir-swift"))]
+    {
+        Err(unavailable_target_error(Target::HirSwift))
     }
 }
 

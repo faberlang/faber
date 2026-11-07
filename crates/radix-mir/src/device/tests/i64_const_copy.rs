@@ -219,10 +219,10 @@ fn dead_i64_const_copy_output_projection_fails_target_entry_gate() {
 /// A projected store into a dead non-kernel-scalar ARRAY slot — the CTO
 /// "projected store" restriction exercised on a destination base that
 /// IS dead and non-scalar: `_1[0] = 1i64` with `_1` a dead
-/// `lista<numerus>` slot. The projection alone must keep the skip from
+/// `list<number>` slot. The projection alone must keep the skip from
 /// firing; the i64 value is still classified.
 fn i64_projected_store_into_dead_array_function(types: &mut TypeTable) -> MirFunction {
-    let lista = shape_lista_ty(types);
+    let list = shape_lista_ty(types);
     let i64 = i64_ty(types);
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
     let span = test_span();
@@ -234,7 +234,7 @@ fn i64_projected_store_into_dead_array_function(types: &mut TypeTable) -> MirFun
         locals: vec![MirLocal {
             id: MirLocalId(1),
             name: None,
-            ty: lista,
+            ty: list,
             mutable: true,
             span,
         }],

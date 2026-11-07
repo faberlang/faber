@@ -68,7 +68,7 @@ fn local(id: u32, ty: MirType) -> MirLocal {
 
 /// `sermo` is a builtin frame struct: one builtin struct identity stands in
 /// for the conversation handle.
-fn sermo_handle(types: &mut TypeTable) -> MirType {
+fn conversation_handle(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(1))))
 }
 
@@ -155,9 +155,9 @@ fn byte_list_to_value_uses_the_dynamic_box_runtime() {
 }
 
 #[test]
-fn sermo_lower_open_and_set_opener_emit_runtime_calls() {
+fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
@@ -215,7 +215,7 @@ fn sermo_lower_open_and_set_opener_emit_runtime_calls() {
 /// The 8.1 program plus a materializing conversion out of the handle.
 fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let target_ty = ty(&types, target);
     let mut interner = Interner::new();
@@ -265,9 +265,9 @@ fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
 }
 
 #[test]
-fn sermo_lower_value_opener_emits_the_tagged_set_opener() {
+fn conversation_lower_value_opener_emits_the_tagged_set_opener() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
     let value = ty(&types, Primitive::Valor);
     let vacuum = ty(&types, Primitive::Vacuum);
@@ -343,13 +343,13 @@ fn sermo_lower_value_opener_emits_the_tagged_set_opener() {
 }
 
 #[test]
-fn sermo_lower_identity_value_opener_boxes_the_scalar() {
+fn conversation_lower_identity_value_opener_boxes_the_scalar() {
     // A leaf opener is typed `value` in HIR while the operand keeps its
     // own scalar representation, so the conversion is an identity at the
     // type table. The lowering boxes what the operand carries instead of
     // copying a box that is not there.
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
     let value = ty(&types, Primitive::Valor);
     let vacuum = ty(&types, Primitive::Vacuum);
@@ -426,7 +426,7 @@ fn sermo_lower_identity_value_opener_boxes_the_scalar() {
 /// under the nil: the payload read is the null-safe `opt_bits_or`, never
 /// the trapping `opt_bits` unwrap.
 #[test]
-fn sermo_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
+fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
     let mut types = TypeTable::new();
     let value = ty(&types, Primitive::Valor);
     let text = types.primitive(Primitive::Textus);
@@ -489,9 +489,9 @@ fn sermo_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
 }
 
 #[test]
-fn bounded_sermo_string_list_materialization_checks_capacity() {
+fn bounded_conversation_string_list_materialization_checks_capacity() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let text = types.primitive(Primitive::Textus);
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
@@ -556,7 +556,7 @@ fn bounded_sermo_string_list_materialization_checks_capacity() {
 }
 
 #[test]
-fn sermo_region_recovery_checks_faults_for_every_reply_kind() {
+fn conversation_region_recovery_checks_faults_for_every_reply_kind() {
     let mut types = TypeTable::new();
     let text = types.primitive(Primitive::Textus);
     let bits = types.bits(BitsWidth::B8);
@@ -621,7 +621,7 @@ fn region_recovery_program(
     target_ty: MirType,
     mut types: TypeTable,
 ) -> (MirProgram, TypeTable, Interner) {
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
@@ -721,7 +721,7 @@ fn region_recovery_program(
 }
 
 #[test]
-fn sermo_lower_scalar_materialization_emits_the_leaf_call() {
+fn conversation_lower_scalar_materialization_emits_the_leaf_call() {
     let (program, types, interner) = open_then_convert(Primitive::Numerus);
     let object = emit_program(
         &program,
@@ -742,7 +742,7 @@ fn sermo_lower_scalar_materialization_emits_the_leaf_call() {
 }
 
 #[test]
-fn sermo_lower_unit_materialization_emits_the_drain_call() {
+fn conversation_lower_unit_materialization_emits_the_drain_call() {
     let (program, types, interner) = open_then_convert(Primitive::Vacuum);
     let object = emit_program(
         &program,
@@ -763,9 +763,9 @@ fn sermo_lower_unit_materialization_emits_the_drain_call() {
 }
 
 #[test]
-fn sermo_lower_release_storage_marker_emits_no_runtime_call() {
+fn conversation_lower_release_storage_marker_emits_no_runtime_call() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -801,12 +801,12 @@ fn sermo_lower_release_storage_marker_emits_no_runtime_call() {
 }
 
 #[test]
-fn sermo_lower_void_materialization_needs_no_destination() {
+fn conversation_lower_void_materialization_needs_no_destination() {
     // The unit conversation is consumed for effects, so the drain
     // statement carries no destination in the MIR the package lowering
     // produces.
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
@@ -861,7 +861,7 @@ fn sermo_lower_void_materialization_needs_no_destination() {
 }
 
 #[test]
-fn sermo_lower_instant_materialization_emits_from_epoch() {
+fn conversation_lower_instant_materialization_emits_from_epoch() {
     let (program, types, interner) = open_then_convert(Primitive::Instans);
     let object = emit_program(
         &program,
@@ -931,7 +931,7 @@ fn format_string_newline_escape_emits_a_real_newline() {
 }
 
 #[test]
-fn sermo_lower_text_materialization_lowers() {
+fn conversation_lower_text_materialization_lowers() {
     let (program, types, interner) = open_then_convert(Primitive::Textus);
     let lowered = emit_program(
         &program,
@@ -943,6 +943,46 @@ fn sermo_lower_text_materialization_lowers() {
     );
 
     lowered.expect("a textus materialization lowers to the runtime symbol");
+}
+
+#[test]
+fn entry_status_range_check_imports_the_logic_trap() {
+    let types = TypeTable::new();
+    let numerus = ty(&types, Primitive::Numerus);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(256)))),
+        return_ty: numerus,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("entry status check lowers");
+    assert!(
+        object
+            .bytes
+            .windows(b"__faber_clif_v1_trap".len())
+            .any(|window| { window == b"__faber_clif_v1_trap" }),
+        "logic-trap runtime import must be present"
+    );
+    assert!(
+        object
+            .bytes
+            .windows(b"main exit code outside 0..255".len())
+            .any(|window| { window == b"main exit code outside 0..255" }),
+        "status guard must carry its runtime fault text"
+    );
 }
 
 #[test]

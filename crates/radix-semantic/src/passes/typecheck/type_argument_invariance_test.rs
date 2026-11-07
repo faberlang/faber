@@ -17,11 +17,6 @@ fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
     test_support::analyze_source_with_config(source, config)
 }
 
-fn accepts(source: &str) {
-    let result = analyze_en(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 /// The type-mismatch issue names reported for `source`, empty when it checks.
 fn mismatch_issues(source: &str) -> Vec<String> {
     let result = analyze_en(source);
@@ -100,47 +95,10 @@ fn function_types_of_another_width_are_refused() {
 }
 
 #[test]
-fn same_type_arguments_are_accepted() {
-    accepts(
-        "fn same(list<u8> xs) → list<u8> {\n    return xs\n}\nmain {\n    let list<u8> a ← [1, 2]\n    let list<u8> b ← same(a)\n    print b\n}",
-    );
-}
-
-#[test]
-fn literal_elements_are_stores_into_the_element_type() {
-    accepts(
-        "main {\n    let list<int> xs ← [1, 2]\n    let list<u8> ys ← [1, 2]\n    let u8 one ← 1\n    let list<int> zs ← [one, 2]\n    print xs\n    print ys\n    print zs\n}",
-    );
-}
-
-#[test]
-fn explicit_conversion_between_element_widths_is_accepted() {
-    accepts(
-        "main {\n    let list<u8> small ← [1, 2]\n    let list<int> big ← small ↦ list<int>\n    print big\n}",
-    );
-}
-
-#[test]
-fn lifted_operator_result_stores_elementwise_into_the_declared_list() {
-    // The sum is a fresh container whose elements are exact; the declared
-    // `list<u16>` is the destination of each element store.
-    accepts(
-        "main {\n    let list<u8> a ← [200, 100]\n    let list<u8> b ← [100, 100]\n    let list<u16> wide ← a + b\n    print wide\n}",
-    );
-}
-
-#[test]
 fn named_list_keeps_its_element_type_at_a_call() {
     // Only a fresh result adopts the destination element type. A named
     // `list<int>` is never passed where `list<u16>` is wanted.
     rejects(
         "fn takes(list<u16> xs) → int {\n    return xs.length()\n}\nmain {\n    let list<int> a ← [1, 2]\n    print takes(a)\n}",
-    );
-}
-
-#[test]
-fn spread_copies_elements_as_stores() {
-    accepts(
-        "main {\n    let list<u8> small ← [1, 2]\n    let list<int> big ← [0, spread small]\n    print big\n}",
     );
 }

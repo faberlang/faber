@@ -198,7 +198,7 @@ impl<'a> MirNames<'a> {
     /// Select a synthetic entry without falling back to an authored ordinary function.
     ///
     /// Candidates have no source/name/parameters and are absent from the syntactic reference
-    /// set. Prefer a `vacuum` return (aliases allowed), otherwise `numerus` (aliases allowed).
+    /// set. Prefer a `vacuum` return (aliases allowed), otherwise `number` (aliases allowed).
     /// Within the chosen category, the greatest function ID wins, not the last vector element.
     /// Returns a borrowed program member, or `None` when neither category has a candidate.
     /// Body validity and device/async/error posture are not checked here.
@@ -219,21 +219,21 @@ impl<'a> MirNames<'a> {
         self.program
             .functions
             .iter()
-            .filter(|function| self.is_numerus_entry_function(function))
+            .filter(|function| self.is_number_entry_function(function))
             .max_by_key(|function| function.id.0)
     }
 
-    /// Whether the supplied function returns `numerus`, transparently through aliases.
+    /// Whether the supplied function returns `number`, transparently through aliases.
     ///
     /// Process-entry consumers may interpret that result as an exit status; this query neither
     /// proves entry membership nor exits a process. Other return types yield `false`, and
-    /// sized integer types are not treated as the primitive `numerus` type by this test.
+    /// sized integer types are not treated as the primitive `number` type by this test.
     ///
     /// # Panics
     /// Panics on out-of-range visited return type IDs. Return aliases must be acyclic.
     #[must_use]
     pub fn entry_returns_exit_status(&self, entry: &MirFunction) -> bool {
-        self.is_numerus_ty(entry.return_ty)
+        self.is_number_ty(entry.return_ty)
     }
 
     /// Select an explicit entry, otherwise the greatest-ID parameterless primitive-vacuum function.
@@ -308,12 +308,12 @@ impl<'a> MirNames<'a> {
         }
     }
 
-    /// Keep exit-status entry recognition restricted to primitive `numerus` through aliases,
+    /// Keep exit-status entry recognition restricted to primitive `number` through aliases,
     /// rather than admitting every sized or integer-like representation.
-    fn is_numerus_ty(&self, ty: MirType) -> bool {
+    fn is_number_ty(&self, ty: MirType) -> bool {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => true,
-            Type::Alias(_, target) => self.is_numerus_ty(MirType::semantic(*target)),
+            Type::Alias(_, target) => self.is_number_ty(MirType::semantic(*target)),
             _ => false,
         }
     }
@@ -321,11 +321,11 @@ impl<'a> MirNames<'a> {
     /// Apply the synthetic-entry shape test with a primitive integer result instead of unit.
     /// This is consulted only after failing to find any vacuum candidate, so a later integer
     /// function cannot displace an existing vacuum entry solely by having a larger ID.
-    fn is_numerus_entry_function(&self, function: &MirFunction) -> bool {
+    fn is_number_entry_function(&self, function: &MirFunction) -> bool {
         function.source.is_none()
             && function.name.is_none()
             && function.params.is_empty()
-            && self.is_numerus_ty(function.return_ty)
+            && self.is_number_ty(function.return_ty)
             && !self.referenced.contains(&function.id)
     }
 }
@@ -370,7 +370,7 @@ pub fn regex_literal_flags_suffix(flags: Option<Symbol>) -> String {
     flags.map_or_else(String::new, |flags| format!("_flags_{}", flags.0))
 }
 
-/// Encode octet-buffer content as a logical identity in the `octeti` family.
+/// Encode octet-buffer content as a logical identity in the `bytes` family.
 ///
 /// Nonempty identities contain the decimal byte length and every byte as underscore-separated
 /// two-digit lowercase hex; empty content uses `octeti_0_empty`. This is a lossless content

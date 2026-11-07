@@ -1,5 +1,5 @@
-//! Runner pins for tabula reads selected by the MIR operation's static result type, and for the
-//! bounded-lista `est` tag check.
+//! Runner pins for map reads selected by the MIR operation's static result type, and for the
+//! bounded-list `est` tag check.
 
 use super::*;
 use handroll::FxHashMap;

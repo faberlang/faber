@@ -27,7 +27,7 @@ fn run_and_expect(name: &str, source: &str, expected: &[&str]) {
 }
 
 #[test]
-fn crea_builds_zero_vector_at_each_admitted_width() {
+fn create_builds_zero_vector_at_each_admitted_width() {
     run_and_expect(
         "crea-vf32-1.fab",
         r"incipit {
@@ -67,7 +67,7 @@ fn crea_builds_zero_vector_at_each_admitted_width() {
 }
 
 #[test]
-fn crea_integer_element_lanes_are_integer_zero() {
+fn create_integer_element_lanes_are_integer_zero() {
     run_and_expect(
         "crea-vi32-3.fab",
         r"incipit {

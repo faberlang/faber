@@ -186,7 +186,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// tensor read skips the logical-extent comparison; a proof that turns out
     /// wrong is a compiler bug (a Rust panic for a list, the storage's own
     /// miss for a tensor), never a silent wrong read. Text, windows, maps,
-    /// cursors, octeti and vector lanes keep the checked read: the scalar
+    /// cursors, bytes and vector lanes keep the checked read: the scalar
     /// lookup of a text has no separate length test to omit.
     pub(crate) fn collection_index_proven(
         receiver: Value,

@@ -145,7 +145,7 @@ fn bounded_arithmetic_stored_into_an_inf_slot_keeps_the_64_bit_cap() {
 }
 
 #[test]
-fn potentia_is_exact_and_a_negative_exponent_traps() {
+fn power_is_exact_and_a_negative_exponent_traps() {
     // rulings 28, 36.
     assert_eq!(
         ok("sit inf b ← 3\nnota b.potentia(100)"),
@@ -160,7 +160,7 @@ fn potentia_is_exact_and_a_negative_exponent_traps() {
 
 #[test]
 #[should_panic(expected = "negative exponent")]
-fn a_negative_potentia_exponent_aborts_like_the_division_class() {
+fn a_negative_power_exponent_aborts_like_the_division_class() {
     // ruling 28: the trap of a zero divisor's class, never `⇥`.
     let _ = run("sit inf b ← 3\nvaria numerus e ← -1\nnota b.potentia(e)");
 }
@@ -276,7 +276,7 @@ fn conversions_with_d64_go_through_the_d64_rules() {
 }
 
 #[test]
-fn text_parses_any_length_and_formats_in_every_radix() {
+fn text_parses_any_length_and_formats_in_every_sqrt() {
     // ruling 40.
     assert_eq!(
         ok(
@@ -299,7 +299,7 @@ fn text_parses_any_length_and_formats_in_every_radix() {
 }
 
 #[test]
-fn octeti_via_endian_is_minimal_two_complement() {
+fn bytes_via_endian_is_minimal_two_complement() {
     // ruling 40: Java `toByteArray` semantics, and the exact inverse on decode.
     assert_eq!(
         ok(
@@ -352,7 +352,7 @@ fn format_specs_apply_to_inf_like_int() {
 }
 
 #[test]
-fn an_inf_key_hashes_by_value_in_tabula_and_copia() {
+fn an_inf_key_hashes_by_value_in_map_and_set() {
     // ruling 37: `tabula<inf, textus>` works, and 2^64 collides with itself only.
     assert_eq!(
         ok(&format!(
@@ -369,7 +369,7 @@ fn an_inf_key_hashes_by_value_in_tabula_and_copia() {
 }
 
 #[test]
-fn elige_matches_inf_subjects_by_value() {
+fn switch_matches_inf_subjects_by_value() {
     // ruling 43: `elige` on an `inf` subject, beyond and within the 64-bit carriers.
     assert_eq!(
         ok(&format!(
@@ -380,7 +380,7 @@ fn elige_matches_inf_subjects_by_value() {
 }
 
 #[test]
-fn lista_of_inf_sums_exactly_and_orders_totally() {
+fn list_of_inf_sums_exactly_and_orders_totally() {
     // ruling 43: `summa` over `lista<inf>`; minimus/maximus/absolutum/signum exact.
     assert_eq!(
         ok(&format!(
@@ -397,7 +397,7 @@ fn lista_of_inf_sums_exactly_and_orders_totally() {
 }
 
 #[test]
-fn genus_fields_and_functions_carry_inf() {
+fn class_fields_and_functions_carry_inf() {
     // ruling 43: fields, calls and returns; ruling 42: D2.8 composite display.
     let (out, errors) = run_items(
         "genus Capsa {\n sit inf a\n sit inf b\n}\nfunctio duplica(inf x) → inf {\n redde x + x\n}\n",
@@ -442,7 +442,7 @@ fn a_runaway_shift_ends_in_runner_inf_size_exhausted() {
 }
 
 #[test]
-fn a_runaway_potentia_ends_in_runner_inf_size_exhausted() {
+fn a_runaway_power_ends_in_runner_inf_size_exhausted() {
     // ruling 45: the repeated-squaring loop reaches the runner ceiling and
     // stops with the fault instead of spending hours or aborting on memory.
     let (_, issue, message) = trap("sit inf three ← 3\nnota three.potentia(100000000000)");

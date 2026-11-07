@@ -393,7 +393,7 @@ fn negated_i64_min_constant_fits_every_64_bit_slot() {
 }
 
 #[test]
-fn summa_at_the_cap_is_a_checked_store() {
+fn sum_at_the_cap_is_a_checked_store() {
     // f1s (ruling 21): a `summa` sits at the 64-bit cap, so returning it as
     // `int` checks the store; a small sum returns fine.
     let functions =
@@ -423,7 +423,7 @@ fn summa_at_the_cap_is_a_checked_store() {
 }
 
 #[test]
-fn reducta_summa_widens_narrow_integer_terms_before_accumulating() {
+fn reduce_sum_widens_narrow_integer_terms_before_accumulating() {
     // Ruling 21 types an integer sum at the 64-bit cap before the final store.
     let session = Session::new(
         Config::default()
@@ -439,7 +439,7 @@ fn reducta_summa_widens_narrow_integer_terms_before_accumulating() {
 }
 
 #[test]
-fn grouped_reducta_summa_widens_narrow_integer_terms_before_accumulating() {
+fn grouped_reduce_sum_widens_narrow_integer_terms_before_accumulating() {
     let session = Session::new(
         Config::default()
             .with_target(Target::HirTypeScript)
@@ -454,7 +454,7 @@ fn grouped_reducta_summa_widens_narrow_integer_terms_before_accumulating() {
 }
 
 #[test]
-fn summa_accumulates_exactly_and_checks_at_the_store() {
+fn sum_accumulates_exactly_and_checks_at_the_store() {
     // sm1: the running total is exact (2^64 - 2 is inside the exact range);
     // only the store of the result into its slot applies the slot policy.
     let functions =
@@ -550,7 +550,7 @@ fn word_twins_keep_the_word_semantics() {
 }
 
 #[test]
-fn absolutum_is_exact_for_sized_integers() {
+fn abs_is_exact_for_sized_integers() {
     assert_eq!(ok("sit i8 n ← -128\nnota n.absolutum()"), ["128"]);
     assert_eq!(ok("sit i8 n ← -128\nsit u8 m ← n.absolutum()\nnota m"), ["128"]);
     let (_, issue, _) = trap("sit i8 n ← -128\nsit i8 m ← n.absolutum()\nnota m");
@@ -563,7 +563,7 @@ fn absolutum_is_exact_for_sized_integers() {
 }
 
 #[test]
-fn potentia_is_exact_and_range_typed() {
+fn power_is_exact_and_range_typed() {
     assert_eq!(ok("sit i32 p ← 100000\nnota p.potentia(2)"), ["10000000000"]);
     let (_, issue, message) = trap("sit i32 p ← 100000\nsit i32 q ← p.potentia(2)\nnota q");
     assert_eq!(issue, "implicit_store_out_of_range");

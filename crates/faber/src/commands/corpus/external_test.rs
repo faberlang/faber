@@ -1,7 +1,10 @@
 use super::{judge_run_output, judge_stale_build_pin, judge_unexecuted_pin};
 use crate::commands::corpus::fixture::Fixture;
-use crate::commands::corpus::{CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation};
+use crate::commands::corpus::{
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
+};
 use std::collections::BTreeMap;
+use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Output};
@@ -50,6 +53,45 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+#[test]
+fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
+    let suite = tempfile::tempdir().expect("suite directory");
+    let cases = suite.path().join("cases");
+    fs::create_dir_all(&cases).expect("case directory");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\n",
+    )
+    .expect("suite manifest");
+    fs::write(
+        cases.join("test-only.fab"),
+        "+++ toml\ndiagnostics = [\"PKG001:test_only_source\"]\n+++ faber test\n\
+         test \"only test section\" { assert 1 ≡ 1 }\n",
+    )
+    .expect("single-file source");
+
+    let external = load_suite(suite.path(), "go")
+        .unwrap_or_else(|error| panic!("external target case: {error}"));
+    let rust = load_suite(suite.path(), "rust")
+        .unwrap_or_else(|error| panic!("rust target case: {error}"));
+    for case in [&external.cases[0], &rust.cases[0]] {
+        assert!(case.target.rejects, "header oracle supplies the reject pin");
+        assert_eq!(case.target.reject_tokens, ["PKG001:test_only_source"]);
+    }
+
+    let refusal = exited(65, "error[PKG001:test_only_source] no program to check\n");
+    assert_eq!(
+        super::judge_api_emit_failure(&external.cases[0], "error[PKG001:test_only_source]"),
+        ("rejected", None),
+        "the external API judge honors the resolved header oracle"
+    );
+    assert_eq!(
+        judge_reject_tokens(&rust.cases[0], &refusal),
+        Some(("rejected", None)),
+        "the rust emit judge honors the same header oracle"
+    );
 }
 
 #[test]

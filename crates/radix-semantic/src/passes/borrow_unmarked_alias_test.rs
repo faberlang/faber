@@ -253,31 +253,31 @@ fn const_binder_src(decl: &str, binder: &str, body: &str) -> String {
 }
 
 #[test]
-fn const_itera_binder_field_write_is_rejected() {
+fn const_iteration_binder_field_write_is_rejected() {
     let src = const_binder_src("let list<Point> xs ← [Point { x = 1 }]", "mut p", "p.x ← 5");
     assert_rejects(&src, SECOND);
 }
 
 #[test]
-fn const_itera_binder_mutating_method_is_rejected() {
+fn const_iteration_binder_mutating_method_is_rejected() {
     let src = const_binder_src("let list<list<int>> xs ← [[1]]", "mut r", "r.append(2)");
     assert_rejects(&src, METHOD);
 }
 
 #[test]
-fn const_itera_binder_over_var_list_is_accepted() {
+fn const_iteration_binder_over_var_list_is_accepted() {
     let src = const_binder_src("mut list<Point> xs ← [Point { x = 1 }]", "mut p", "p.x ← 5");
     assert_accepts(&src);
 }
 
 #[test]
-fn const_itera_binder_scalar_rebind_is_accepted() {
+fn const_iteration_binder_scalar_rebind_is_accepted() {
     let src = const_binder_src("let list<int> xs ← [1, 2]", "mut n", "n ← n + 1");
     assert_accepts(&src);
 }
 
 #[test]
-fn const_itera_binder_string_rebind_is_accepted() {
+fn const_iteration_binder_string_rebind_is_accepted() {
     let src = const_binder_src("let list<string> xs ← [\"a\"]", "mut s", "s ← s + \"!\"");
     assert_accepts(&src);
 }

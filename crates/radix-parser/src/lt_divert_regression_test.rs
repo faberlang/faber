@@ -13,14 +13,14 @@
 //! | `val < 5` | parses (ordinary identifier, comparison) |
 //! | `tuple < 5` | parses (ordinary identifier, comparison) |
 //! | `string < 5` (en pack) | parses (mapped spelling, malformed tail restores) |
-//! | `textus > 5` | parses (comparison) |
-//! | `textus < 5` | parses as comparison (was PARSE001) |
+//! | `text > 5` | parses (comparison) |
+//! | `text < 5` | parses as comparison (was PARSE001) |
 //! | `ratio < 5` | parses as comparison (was `ratio_type_arg_label_required`) |
 //! | `iuncta` as declaration name | stays rejected (lexer keyword) |
 //! | `sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }` (la) | keeps parsing |
 //! | `sit record<g: int> r ← record<g: int> { g = 1 }` (en pack) | constructs; head canonicalizes to `ratio` |
 //! | `record < 5` (la) | parses (unmapped spelling, comparison) |
-//! | `textus(5)` | parses; check-phase name resolution rejects the type-name callee |
+//! | `text(5)` | parses; check-phase name resolution rejects the type-name callee |
 //! | `string(5)` (en pack) | parses; check-phase name resolution rejects the type-name callee |
 //! | undefined ordinary identifier + `<` | parses; definedness is a check-phase matter |
 //!

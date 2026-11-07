@@ -1,4 +1,4 @@
-//! Sermo lowering: conversions with recovery regions, fault crossing, and error
+//! Error-channel conversion lowering: conversions with recovery regions, fault crossing, and error
 //! returns. The open and opener intrinsics live in `calls.rs`.
 
 use super::{

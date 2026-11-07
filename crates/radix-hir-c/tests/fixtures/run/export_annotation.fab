@@ -9,18 +9,18 @@ fn top() → int {
     return 1
 }
 
-@ public { }
+@ public
 const int BASE = 5
 
-@ public { }
+@ public
 class Counter {
     @ public
     mut int total = 0
 
-    @ public { }
+    @ public
     const int LIMIT = 7
 
-    @ public { }
+    @ public
     fn add(int value) → void {
         self.total ← self.total + value
     }

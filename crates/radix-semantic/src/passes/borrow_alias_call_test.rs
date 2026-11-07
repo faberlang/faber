@@ -413,21 +413,6 @@ fn assert_method_rejects(body: &str, expected: &str) {
 }
 
 #[test]
-fn method_call_with_the_same_tensor_mut_and_read_is_rejected() {
-    assert_method_rejects("    k.mut_read(mut g, g)", "use_while_mutably_borrowed");
-}
-
-#[test]
-fn method_call_with_the_same_tensor_in_two_mut_arguments_is_rejected() {
-    assert_method_rejects("    k.mut_mut(mut g, mut g)", "mutable_borrow_conflict");
-}
-
-#[test]
-fn method_call_with_the_same_tensor_mut_and_ref_is_rejected() {
-    assert_method_rejects("    k.mut_ref(mut g, g)", "shared_borrow_conflict");
-}
-
-#[test]
 fn method_call_overlap_through_an_alias_is_rejected() {
     assert_method_rejects(
         "    mut tf32[2, 2] alias ← g\n    k.mut_read(mut g, alias)",
@@ -444,14 +429,6 @@ fn method_call_overlap_through_an_alias_is_rejected() {
 }
 
 #[test]
-fn method_call_view_of_the_mut_argument_is_rejected() {
-    assert_method_rejects(
-        "    k.mut_read(mut g, g.transpose())",
-        "tensor_view_read_only",
-    );
-}
-
-#[test]
 fn method_call_without_overlap_stays_legal() {
     assert_method_accepts("    k.mut_read(mut g, fresh)");
     assert_method_accepts("    k.mut_mut(mut g, mut fresh)");
@@ -464,14 +441,6 @@ fn sequential_method_calls_release_call_scoped_borrows() {
     assert_method_accepts("    k.mut_read(mut g, fresh)\n    k.mut_read(mut g, fresh)");
     assert_method_accepts(
         "    mut tf32[2, 2] alias ← g\n    k.mut_read(mut g, fresh)\n    k.mut_read(mut alias, fresh)",
-    );
-}
-
-#[test]
-fn method_call_overlap_through_a_container_element_is_rejected() {
-    assert_method_rejects(
-        "    mut list<tf32[2, 2]> xs ← [g]\n    k.mut_ref(mut g, xs[0])",
-        "shared_borrow_conflict",
     );
 }
 

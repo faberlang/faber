@@ -130,9 +130,9 @@ impl super::FaberCodegen<'_> {
     /// first, then raw arguments, without sorting or deduplicating either sequence. The number
     /// of type-valued fields must fit in `u32`; that counter is not checked here.
     ///
-    /// Empty markers retain authored braces except for the always-bare conversion marker.
-    /// Rendering failures record an error for `FaberCodegen::generate`, not a return value;
-    /// callers must not expose partial text before that final check. `contract_id` is ignored.
+    /// Empty markers, whether authored bare or with an empty brace body, emit bare. Rendering
+    /// failures record an error for `FaberCodegen::generate`, not a return value; callers must
+    /// not expose partial text before that final check. `contract_id` is ignored.
     ///
     /// # Panics
     ///
@@ -169,15 +169,6 @@ impl super::FaberCodegen<'_> {
         }
 
         if annotation.fields.is_empty() && annotation.raw_args.is_empty() {
-            // Only an authored empty braced record re-emits braces; a bare
-            // marker (`@ public`) stays bare. `@ conversion` is always bare:
-            // its parser production accepts no braced record, so the braced
-            // form fails PARSE018 on re-parse and breaks the locale round
-            // trip.
-            if annotation.brace_authored && self.symbol_to_string(annotation.family) != "conversio"
-            {
-                writer.write(" { }");
-            }
             return;
         }
 

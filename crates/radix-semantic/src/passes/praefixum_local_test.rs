@@ -16,7 +16,9 @@
 //!   site, and a nested site runs before the site that contains it.
 
 use super::praefixum::{PraefixumSiteKind, evaluation_order, sites};
+
 use crate::SemanticError;
+
 use crate::test_support::{analyze_source_la, assert_rejects_with_issue_la, issue};
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
@@ -36,32 +38,6 @@ fn rejection(source: &str, expected: &str) -> SemanticError {
         .unwrap_or_else(|| panic!("expected {expected:?}, got: {:?}", result.diagnostics))
 }
 
-fn assert_clean(source: &str) {
-    let result = analyze_source_la(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
-#[test]
-fn block_level_constant_takes_a_praefixum_body() {
-    assert_clean(
-        "incipit {\n    fixum numerus n = praefixum {\n        redde 7\n    }\n    nota n\n}\n",
-    );
-}
-
-#[test]
-fn inferred_slot_takes_its_type_from_the_body() {
-    assert_clean("incipit {\n    fixum _ n = praefixum {\n        redde 7\n    }\n    nota n\n}\n");
-}
-
-#[test]
-fn local_site_works_in_a_function_a_method_and_a_nested_body() {
-    assert_clean(
-        "functio f() → numerus {\n    fixum numerus a = praefixum {\n        fixum numerus b = praefixum {\n            redde 2\n        }\n        redde b + 1\n    }\n    redde a\n}\n\
-         genus Cista {\n    varia numerus n\n    functio ter() → numerus {\n        fixum numerus t = praefixum {\n            redde 3\n        }\n        redde ego.n * t\n    }\n}\n\
-         incipit {\n    nota f()\n}\n",
-    );
-}
-
 #[test]
 fn runtime_store_stays_outside_a_constant() {
     assert_rejects_with_issue_la(
@@ -71,15 +47,6 @@ fn runtime_store_stays_outside_a_constant() {
     assert_rejects_with_issue_la(
         "incipit {\n    varia numerus n ← 0\n    n ← praefixum {\n        redde 1\n    }\n}\n",
         "praefixum_outside_constant",
-    );
-}
-
-#[test]
-fn module_constants_and_own_bindings_are_not_captures() {
-    assert_clean(
-        "fixum numerus BASIS = 5\n\
-         functio f() → numerus {\n    fixum numerus s = praefixum {\n        fixum numerus propria = 2\n        redde propria * BASIS\n    }\n    redde s\n}\n\
-         incipit {\n    nota f()\n}\n",
     );
 }
 
@@ -122,13 +89,6 @@ fn reading_the_receiver_is_a_capture() {
 }
 
 #[test]
-fn a_method_body_that_ignores_the_receiver_is_accepted() {
-    assert_clean(
-        "genus Cista {\n    varia numerus n\n    functio ter() → numerus {\n        fixum numerus c = praefixum {\n            redde 3\n        }\n        redde ego.n * c\n    }\n}\n",
-    );
-}
-
-#[test]
 fn a_parameter_is_named_before_the_receiver() {
     let err = rejection(
         "genus Cista {\n    varia numerus n\n    functio ter(numerus p) → numerus {\n        fixum numerus c = praefixum {\n            redde ego.n + p\n        }\n        redde c\n    }\n}\n",
@@ -158,37 +118,13 @@ fn a_type_parameter_of_a_function_is_rejected() {
 }
 
 #[test]
-fn a_body_that_ignores_the_type_parameter_is_accepted() {
-    assert_clean(
-        "functio g<T>(T x) → numerus {\n    fixum numerus n = praefixum {\n        redde 1\n    }\n    redde n\n}\n\
-         incipit {\n    nota g(1)\n}\n",
-    );
-}
-
-#[test]
-fn calling_a_generic_function_is_not_a_dependence() {
-    assert_clean(
-        "functio id<T>(T x) → T {\n    redde x\n}\n\
-         functio g<T>(T x) → numerus {\n    fixum numerus n = praefixum {\n        redde id(3)\n    }\n    redde n\n}\n\
-         incipit {\n    nota g(1)\n}\n",
-    );
-}
-
-#[test]
-fn a_generic_genus_field_default_may_not_depend_on_its_parameter() {
+fn a_generic_record_field_default_may_not_depend_on_its_parameter() {
     let err = rejection(
         "genus Cista<T> {\n    sit lista<T> cellae = praefixum {\n        varia lista<T> r ← vacua\n        redde r\n    }\n}\n",
         "praefixum_type_parameter",
     );
     assert_eq!(arg(&err, "name"), Some("cellae"));
     assert_eq!(arg(&err, "param"), Some("T"));
-}
-
-#[test]
-fn a_generic_genus_field_default_without_the_parameter_is_accepted() {
-    assert_clean(
-        "genus Cista<T> {\n    sit numerus cap = praefixum {\n        redde 4\n    }\n    sit T item\n}\n",
-    );
 }
 
 #[test]

@@ -29,9 +29,9 @@ fn import_semantic_type_preserves_nested_compound_shape() {
     let output =
         super::import_semantic_type_with_nominal(&source, &mut target, input, &mut imported, None);
 
-    let numerus_target = target.primitive(radix_types::Primitive::Numerus);
-    let array_target = target.ensure_array(numerus_target);
-    let tuple_target = target.tuple(vec![array_target, numerus_target]);
+    let number_target = target.primitive(radix_types::Primitive::Numerus);
+    let array_target = target.ensure_array(number_target);
+    let tuple_target = target.tuple(vec![array_target, number_target]);
     let intervallum_target = target.intervallum(tuple_target);
     assert_eq!(output, intervallum_target);
 
@@ -218,7 +218,7 @@ main args args {
 "#;
 
 #[test]
-fn package_mir_cli_octeti_option_value_is_the_arguments_utf8_bytes() {
+fn package_mir_cli_bytes_option_value_is_the_arguments_utf8_bytes() {
     let lines = run_cli_package(
         "cli-octeti-option",
         &[("main.fab", OCTETI_OPTION_MAIN)],
@@ -257,7 +257,7 @@ main args args {
 "#;
 
 #[test]
-fn package_mir_cli_octeti_rest_operand_value_is_rows_of_utf8_bytes() {
+fn package_mir_cli_bytes_rest_operand_value_is_rows_of_utf8_bytes() {
     let lines = run_cli_package(
         "cli-octeti-rest",
         &[("main.fab", OCTETI_REST_OPERAND_MAIN)],

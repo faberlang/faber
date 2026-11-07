@@ -15,7 +15,7 @@ use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::StmtKind;
 
 /// English surface for the words these tests use: `static` is the pack's
-/// `generis` row, `const` the `fixum` row, `int` the `numerus` type.
+/// `generis` row, `const` the `fixum` row, `int` the `number` type.
 struct EnStaticPack;
 
 impl KeywordPack for EnStaticPack {

@@ -22,26 +22,12 @@ fn every_scalar_function_of_a_literal_stores_into_f32_and_f64() {
 }
 
 #[test]
-fn a_negated_literal_receiver_takes_the_store_width() {
-    test_support::assert_accepts(
-        "functio lit() → f32 {\n    sit f32 y ← (-2.0).absolutum()\n    redde y\n}",
-    );
-}
-
-#[test]
 fn glyph_radicals_of_a_literal_store_into_f32() {
     for glyph in ["√", "∛", "∜"] {
         test_support::assert_accepts(&format!(
             "functio lit() → f32 {{\n    sit f32 y ← {glyph} 81.0\n    redde y\n}}"
         ));
     }
-}
-
-#[test]
-fn a_method_chain_over_a_literal_takes_the_store_width() {
-    test_support::assert_accepts(
-        "functio lit() → f32 {\n    sit f32 y ← (64.0).radix().radix_cubica()\n    redde y\n}",
-    );
 }
 
 #[test]

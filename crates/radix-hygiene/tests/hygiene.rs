@@ -559,7 +559,7 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // and la packs and pin the localized prose, the same pack-template
         // contract as `crates/radix-module/src/locale_test.rs`.
         || rel == "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs"
-        || rel == "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs"
+        || rel == "crates/radix-semantic/src/passes/typecheck/list_operator_test.rs"
         // Renderer contract (PKG001 empty-message regression): pins that the
         // interface_export_unrepresentable template resolves to non-empty prose
         // in default `faber check` output; the machine identity is asserted via

@@ -3,6 +3,8 @@ use clap::Parser;
 use std::process::Command;
 
 const VALID: &str = r#"
+version = 1
+cases_dir = "."
 [baseline]
 setup = "echo setup"
 run = "echo run"

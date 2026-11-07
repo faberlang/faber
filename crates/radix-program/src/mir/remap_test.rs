@@ -41,7 +41,7 @@ fn provider_route_symbols_keep_their_text_after_module_merge() {
 #[test]
 fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     let mut source = Interner::new();
-    let filum_binder = source.intern("filum_f");
+    let filum_name = source.intern("filum_f");
     let term_binder_name = source.intern("term");
     let coordinate_name = source.intern("lane");
     let template = source.intern("lane {}");
@@ -56,7 +56,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
             form: radix_mir::MirFilumForm::Declared,
             term_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
             group: None,
-            filum_binder: Some(filum_binder),
+            filum_binder: Some(filum_name),
             term_binder: MirLocalId(0),
             term_binder_name: Some(term_binder_name),
             coordinates: vec![MirFilumCoordinate {

@@ -241,9 +241,9 @@ pub fn inject_hir_item(
         return;
     };
 
-    let textus = types.primitive(Primitive::Textus);
-    let valor = types.primitive(Primitive::Valor);
-    let params_ty = types.array(valor);
+    let text = types.primitive(Primitive::Textus);
+    let value = types.primitive(Primitive::Valor);
+    let params_ty = types.array(value);
 
     let strukt = HirStruct {
         name: interner.intern(FORMA_NAME),
@@ -252,7 +252,7 @@ pub fn inject_hir_item(
             HirField {
                 def_id: resolver.fresh_def_id(),
                 name: template_name,
-                ty: textus,
+                ty: text,
                 sponte: false,
                 modifier: None,
                 annotations: Vec::new(),

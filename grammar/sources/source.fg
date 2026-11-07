@@ -1378,7 +1378,7 @@ labeled_type_argument := IDENTIFIER ':' type_annotation
 range_argument  := range_bound range_glyph range_bound
 sized_range_argument := 'magnitudo' range_argument
 range_glyph     := '‥' | '…'
-range_bound     := '-'? NATURAL | '-'? '∞' | 'magnitudo'? IDENTIFIER
+range_bound     := '-'? NATURAL | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
 width_type_sugar := WIDTH_MARKER | LISTA_WIDTH_SUGAR
                 | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix?
                 | MATRIX_WIDTH_SUGAR shape_suffix

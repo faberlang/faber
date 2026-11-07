@@ -70,7 +70,7 @@ fn rank3_tensor_ty(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)))
 }
 
-/// A rank-2 `fractus<f64>[M, N]` tensor type — the genuinely f64 operator-graph
+/// A rank-2 `float<f64>[M, N]` tensor type — the genuinely f64 operator-graph
 /// element that stays fail-closed (S5A-U2: no f64 scalar admits at the device
 /// boundary, whatever the tensor graph looks like).
 fn rank2_f64_tensor_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
@@ -1313,7 +1313,7 @@ fn add_mul_function(types: &mut TypeTable) -> MirFunction {
 /// seed (`s`) beyond the two recipe operands (`x`, `w`). The seed's type is
 /// the parameter: the generated companion types the seed from the primal's
 /// scalar return type (f32 in the fixed MLP fixture, f64 in the latent
-/// `fractus` variant), so the emission signature must admit the kernel
+/// `float` variant), so the emission signature must admit the kernel
 /// scalar surface and fail closed outside it.
 fn matmul_scalar_seed_function(types: &mut TypeTable, seed_ty: MirType) -> MirFunction {
     let tensor = rank2_tensor_ty(types, [4, 4]);
@@ -4934,7 +4934,7 @@ fn speculative_verification_version_skew_fails_closed() {
 // Declared distributed sum (SFR-5: `summa ex … filum …` plan entry).
 // -----------------------------------------------------------------------
 
-fn filum_declaration(lane_width: u32) -> crate::MirFilumReduceOp {
+fn thread_declaration(lane_width: u32) -> crate::MirFilumReduceOp {
     crate::MirFilumReduceOp {
         op: crate::MirReduceOp::Sum,
         form: crate::MirFilumForm::Declared,
@@ -4954,7 +4954,7 @@ fn filum_declaration(lane_width: u32) -> crate::MirFilumReduceOp {
     }
 }
 
-fn filum_function(types: &mut TypeTable) -> MirFunction {
+fn thread_function(types: &mut TypeTable) -> MirFunction {
     let tensor = tensor_ty(types, 1024);
     let scalar = f32_ty(types);
     MirFunction {
@@ -4982,7 +4982,7 @@ fn filum_function(types: &mut TypeTable) -> MirFunction {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(filum_declaration(32)),
+                        intrinsic: MirIntrinsic::FilumReduce(thread_declaration(32)),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: scalar,
                     },
@@ -5009,7 +5009,7 @@ fn filum_function(types: &mut TypeTable) -> MirFunction {
 #[test]
 fn kernel_plan_for_function_derives_distributed_sum_plan() {
     let mut types = TypeTable::new();
-    let function = filum_function(&mut types);
+    let function = thread_function(&mut types);
     let signature = reduction_signature(1024, 32, 32);
     let validation = MirValidationContext::new(&types);
     let derived = kernel_plan_for_function(&function, &signature, &validation)
@@ -5021,20 +5021,20 @@ fn kernel_plan_for_function_derives_distributed_sum_plan() {
     assert_eq!(plan.length, 1024);
     assert_eq!(plan.workgroup_x, 32);
     assert_eq!(plan.partials, 32);
-    assert_eq!(plan.filum.lane_width, 32);
+    assert_eq!(plan.thread.lane_width, 32);
     derived
         .validate()
         .expect("declared distributed sum plan validates");
 }
 
 #[test]
-fn kernel_plan_for_function_reads_declared_filum_source_through_a_parameter_copy() {
+fn kernel_plan_for_function_reads_declared_thread_source_through_a_parameter_copy() {
     // Composition binds a callee's tensor parameter by a whole copy of the
     // caller's, so a declared thread inlined from a kernel helper reads the
     // copy. The copy is the parameter's storage: the plan must resolve to the
     // kernel's source buffer exactly as for the direct read.
     let mut types = TypeTable::new();
-    let mut function = filum_function(&mut types);
+    let mut function = thread_function(&mut types);
     let tensor = function.locals[0].ty;
     function.locals.push(MirLocal {
         id: MirLocalId(5),
@@ -5075,13 +5075,13 @@ fn kernel_plan_for_function_reads_declared_filum_source_through_a_parameter_copy
 }
 
 #[test]
-fn nested_filum_form_is_never_a_declared_sum_plan() {
+fn nested_thread_form_is_never_a_declared_sum_plan() {
     // gpu-reset rule 14.5 vocabulary: the nested lane-body form validates
     // like Grid but must never be taken for a Declared plan.
     assert_eq!(crate::MirFilumForm::Nested.name(), "nested");
     let mut types = TypeTable::new();
-    let mut function = filum_function(&mut types);
-    let mut nested = filum_declaration(32);
+    let mut function = thread_function(&mut types);
+    let mut nested = thread_declaration(32);
     nested.form = crate::MirFilumForm::Nested;
     let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
     else {
@@ -5105,8 +5105,8 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
     let types = TypeTable::new();
     let signature = reduction_signature(1024, 32, 32);
     let validation = MirValidationContext::new(&types);
-    let filum = filum_declaration(32);
-    let declared = CollectionKernelPlan::from_filum_summa(&filum, 1024)
+    let thread = thread_declaration(32);
+    let declared = CollectionKernelPlan::from_filum_summa(&thread, 1024)
         .expect("declaration facts resolve a plan");
     let recognized = CollectionKernelPlan::from_contract(
         &signature,
@@ -5147,7 +5147,7 @@ fn distributed_sum_floor_is_the_tree_reduction_recipe() {
 #[test]
 fn distributed_sum_second_recipe_fails_closed() {
     let mut types = TypeTable::new();
-    let mut function = filum_function(&mut types);
+    let mut function = thread_function(&mut types);
     // A second, recognized recipe op in the same body must not silently
     // merge with the declared distributed sum.
     function.blocks[0].statements.push(MirStatement {
@@ -5167,13 +5167,13 @@ fn distributed_sum_second_recipe_fails_closed() {
 }
 
 #[test]
-fn from_filum_summa_rejects_degenerate_declarations() {
-    let filum = filum_declaration(0);
-    assert!(CollectionKernelPlan::from_filum_summa(&filum, 1024).is_none());
-    let filum = filum_declaration(24);
-    assert!(CollectionKernelPlan::from_filum_summa(&filum, 1024).is_none());
-    let filum = filum_declaration(32);
-    assert!(CollectionKernelPlan::from_filum_summa(&filum, 0).is_none());
+fn from_thread_sum_rejects_degenerate_declarations() {
+    let thread = thread_declaration(0);
+    assert!(CollectionKernelPlan::from_filum_summa(&thread, 1024).is_none());
+    let thread = thread_declaration(24);
+    assert!(CollectionKernelPlan::from_filum_summa(&thread, 1024).is_none());
+    let thread = thread_declaration(32);
+    assert!(CollectionKernelPlan::from_filum_summa(&thread, 0).is_none());
 }
 
 #[test]

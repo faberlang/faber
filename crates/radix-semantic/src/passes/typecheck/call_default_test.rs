@@ -75,7 +75,7 @@ fn call_default_does_not_contain_a_failable_default() {
 // --- `vel` (coalesce) on a failable call: use `⊥` -----------------------------
 
 #[test]
-fn vel_on_a_failable_call_is_rejected_toward_the_call_default() {
+fn fallback_on_a_failable_call_is_rejected_toward_the_call_default() {
     test_support::assert_rejects_with_issue_la(
         &format!("{FAILABLE}functio g() → numerus ⇥ textus {{\n    redde f(1) vel 0\n}}\n"),
         "coalesce_on_failable_call",
@@ -83,7 +83,7 @@ fn vel_on_a_failable_call_is_rejected_toward_the_call_default() {
 }
 
 #[test]
-fn vel_on_a_failable_tensor_accipe_is_rejected_even_in_main() {
+fn fallback_on_a_failable_tensor_get_is_rejected_even_in_main() {
     test_support::assert_rejects_with_issue_la(
         concat!(
             "functio idx() → numerus {\n    redde 2\n}\n\n",
@@ -95,7 +95,7 @@ fn vel_on_a_failable_tensor_accipe_is_rejected_even_in_main() {
 }
 
 #[test]
-fn vel_on_an_infallible_or_optional_call_is_unchanged() {
+fn fallback_on_an_infallible_or_optional_call_is_unchanged() {
     // An infallible call returning an optional keeps `vel`.
     let _ = test_support::analyze_ok_la(concat!(
         "functio g(numerus x) → numerus ∪ nihil {\n    redde x\n}\n\n",

@@ -99,6 +99,21 @@ pub(crate) struct RunStatsArtifact {
     pub(crate) package: PackageMetadata,
     /// Historical runner-route label `scena`, also used when device metadata is attached.
     pub(crate) route: String,
+    /// Host execution engine selected for this run (for example `runner`, `clif-jit`, or `device`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host_engine: Option<String>,
+    /// Compile-time JIT skip/decline reason, absent when the JIT executed the host program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decline_reason: Option<String>,
+    /// Kernel execution engine when the program dispatched kernels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kernel_engine: Option<String>,
+    /// Kernel worker count when a kernel engine was used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) workers: Option<u32>,
+    /// Kernel partition count when a kernel engine was used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) partitions: Option<u32>,
     /// Caller-supplied wall duration and intended process status.
     pub(crate) run: RunMetadata,
     /// Clock, duration-sampling, and self-time interpretation shared by all host rows.
@@ -983,6 +998,14 @@ pub(crate) struct IntrinsicMetadata {
     pub(crate) p95_ns: u64,
 }
 
+/// Kernel engine and worker/partition counts for a run that dispatched kernels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KernelEngineMetadata {
+    pub(crate) engine: String,
+    pub(crate) workers: u32,
+    pub(crate) partitions: u32,
+}
+
 impl RunStatsArtifact {
     /// Consume host observations and attach the current timestamp and caller-supplied run header.
     ///
@@ -1038,6 +1061,11 @@ impl RunStatsArtifact {
             },
             package,
             route: ROUTE.to_owned(),
+            host_engine: None,
+            decline_reason: None,
+            kernel_engine: None,
+            workers: None,
+            partitions: None,
             run: RunMetadata { wall_ms, exit },
             meter: MeterMetadata {
                 clock: CLOCK.to_owned(),
@@ -1054,6 +1082,23 @@ impl RunStatsArtifact {
             device: None,
             cold_start: None,
         }
+    }
+
+    /// Attach host and kernel routing facts without changing the measured rows.
+    pub(crate) fn with_engine(
+        mut self,
+        host_engine: impl Into<String>,
+        decline_reason: Option<String>,
+        kernel: Option<KernelEngineMetadata>,
+    ) -> Self {
+        self.host_engine = Some(host_engine.into());
+        self.decline_reason = decline_reason;
+        if let Some(kernel) = kernel {
+            self.kernel_engine = Some(kernel.engine);
+            self.workers = Some(kernel.workers);
+            self.partitions = Some(kernel.partitions);
+        }
+        self
     }
 
     /// Attach or replace preparation/execution phases without changing host observations.

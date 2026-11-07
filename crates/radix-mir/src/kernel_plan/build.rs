@@ -448,16 +448,16 @@ impl CollectionKernelPlan {
     /// consumption. No signature is checked here.
     #[must_use]
     pub fn from_filum_summa(
-        filum: &crate::MirFilumReduceOp,
+        thread: &crate::MirFilumReduceOp,
         length: u64,
     ) -> Option<CollectionKernelPlan> {
-        let workgroup_x = filum.lane_width;
+        let workgroup_x = thread.lane_width;
         if workgroup_x == 0 || !workgroup_x.is_power_of_two() || length == 0 {
             return None;
         }
         let partials = length.div_ceil(u64::from(workgroup_x));
         Some(CollectionKernelPlan::DistributedSum(DistributedSumPlan {
-            filum: filum.clone(),
+            thread: thread.clone(),
             length,
             workgroup_x,
             partials,

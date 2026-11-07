@@ -31,7 +31,7 @@ functio nomina(lista<Persona> ps) → lista<textus> {
 ";
 
 #[test]
-fn ordina_numeric_key_is_stable() {
+fn sort_numeric_key_is_stable() {
     let lines = run_lines(&format!(
         "{PERSONAE}
 incipit {{
@@ -45,7 +45,7 @@ incipit {{
 }
 
 #[test]
-fn ordina_text_key_sorts_in_place_by_code_point() {
+fn sort_text_key_sorts_in_place_by_code_point() {
     let lines = run_lines(&format!(
         "{PERSONAE}
 incipit {{
@@ -59,7 +59,7 @@ incipit {{
 }
 
 #[test]
-fn ordina_key_sorts_a_copy_bound_list_and_leaves_the_source() {
+fn sort_key_sorts_a_copy_bound_list_and_leaves_the_source() {
     let lines = run_lines(&format!(
         "{PERSONAE}
 incipit {{

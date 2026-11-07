@@ -162,7 +162,7 @@ fn text_local_is_capable() {
 }
 
 #[test]
-fn littera_is_capable_and_a_map_of_letters_names_gap() {
+fn letter_is_capable_and_a_map_of_letters_names_gap() {
     let mut types = TypeTable::new();
     let littera = types.primitive(Primitive::Littera);
     let number = types.primitive(Primitive::Numerus);
@@ -756,7 +756,7 @@ fn references_are_values_or_shared_handles() {
 /// `sermo` is a builtin frame struct; the classifier recognizes a conversation
 /// handle by the `SermoOpen` result type, so the fixture only needs one builtin
 /// struct identity to stand in for it.
-fn sermo_handle(types: &mut TypeTable) -> MirType {
+fn conversation_handle(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(1))))
 }
 
@@ -790,7 +790,11 @@ fn explicit_conversion(source_ty: MirType, target_ty: MirType) -> MirIntrinsic {
     })
 }
 
-fn sermo_materialization_program(handle: MirType, target: MirType, vacuum: MirType) -> MirProgram {
+fn conversation_materialization_program(
+    handle: MirType,
+    target: MirType,
+    vacuum: MirType,
+) -> MirProgram {
     single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, handle), local(1, target)],
@@ -816,9 +820,9 @@ fn sermo_materialization_program(handle: MirType, target: MirType, vacuum: MirTy
 }
 
 #[test]
-fn sync_scalar_sermo_conversation_is_capable() {
+fn sync_scalar_conversation_is_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
@@ -860,19 +864,19 @@ fn sync_scalar_sermo_conversation_is_capable() {
 }
 
 #[test]
-fn sermo_void_materialization_is_capable() {
+fn conversation_void_materialization_is_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
-    let program = sermo_materialization_program(handle, vacuum, vacuum);
+    let program = conversation_materialization_program(handle, vacuum, vacuum);
 
     assert_eq!(classify_with_types(&program, &types), Lowerability::Capable);
 }
 
 #[test]
-fn sermo_release_storage_marker_is_capable_without_an_abi_row() {
+fn conversation_release_storage_marker_is_capable_without_an_abi_row() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -894,9 +898,9 @@ fn sermo_release_storage_marker_is_capable_without_an_abi_row() {
 }
 
 #[test]
-fn sermo_instant_materialization_is_capable() {
+fn conversation_instant_materialization_is_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let instant = types.primitive(Primitive::Instans);
     let sized_instant = types.sized_instans(InstansPrecision::Nanos);
@@ -905,15 +909,15 @@ fn sermo_instant_materialization_is_capable() {
 
     for target in [instant, sized_instant, instant_alias, nested_instant_alias] {
         let target = MirType::semantic(target);
-        let program = sermo_materialization_program(handle, target, vacuum);
+        let program = conversation_materialization_program(handle, target, vacuum);
         assert_eq!(classify_with_types(&program, &types), Lowerability::Capable);
     }
 }
 
 #[test]
-fn sermo_ops_still_name_the_gap_in_storage_order() {
+fn conversation_ops_still_name_the_gap_in_storage_order() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
     let bivalens = ty(&types, Primitive::Bivalens);
     let vacuum = ty(&types, Primitive::Vacuum);
@@ -953,9 +957,9 @@ fn sermo_ops_still_name_the_gap_in_storage_order() {
 }
 
 #[test]
-fn sermo_scalar_and_open_data_materializations_are_capable() {
+fn conversation_scalar_and_open_data_materializations_are_capable() {
     let mut types = TypeTable::new();
-    let handle = sermo_handle(&mut types);
+    let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
     let text = ty(&types, Primitive::Textus);
     let bivalens = ty(&types, Primitive::Bivalens);
@@ -1032,30 +1036,66 @@ fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
 }
 
 #[test]
-fn b64_to_u64_is_a_compile_time_gap_even_for_a_small_pattern() {
+fn b64_u64_bitcasts_and_wide_consumers_are_capable() {
     let mut types = TypeTable::new();
     let bits = MirType::semantic(types.intern(Type::Bits(radix_types::BitsWidth::B64)));
     let unsigned = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Numerus,
         radix_types::NumericWidth::U64,
     )));
+    let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: Vec::new(),
-        temps: Vec::new(),
-        statements: vec![runtime_call(
-            explicit_conversion(bits, unsigned),
-            vec![MirOperand::Constant(MirConstant::UInt(1))],
-            unsigned,
-        )],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: unsigned,
+                span: sample_span(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: bits,
+                span: sample_span(),
+            },
+        ],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(bits, unsigned),
+                        args: vec![MirOperand::Constant(MirConstant::UInt(1))],
+                        return_ty: unsigned,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: explicit_conversion(unsigned, bits),
+                        args: vec![MirOperand::Temp(MirTempId(0))],
+                        return_ty: bits,
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                vec![MirOperand::Temp(MirTempId(0))],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: unsigned,
         error_ty: None,
         is_async: false,
         is_generator: false,
     });
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps()[0].shape(), "b64 to u64 conversion");
+    assert!(verdict.gaps().is_empty(), "{:?}", verdict.gaps());
 }
 
 #[test]

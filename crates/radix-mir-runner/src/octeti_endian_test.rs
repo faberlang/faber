@@ -1,4 +1,4 @@
-//! Runner pins for octeti window ↦ sized int via Be/Le.
+//! Runner pins for bytes window ↦ sized int via Be/Le.
 
 use super::*;
 use radix_lexer::{Interner, Span};
@@ -33,7 +33,7 @@ fn eval_bytes(bytes: Vec<u8>, hint: &str, width: NumericWidth) -> Result<Value, 
     let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
     let fn0 = program.functions.first().unwrap();
     runner.push_frame(fn0.id, MirBlockId(0));
-    // Source type: the octeti window conversion reads its endian hint from
+    // Source type: the bytes window conversion reads its endian hint from
     // `params`, not from the type id.
     runner.convert_to_numerus_from(
         Value::Octeti(bytes),
@@ -196,7 +196,7 @@ fn encode_scalar(value: Value, width: NumericWidth, hint: &str) -> Vec<u8> {
     bytes
 }
 
-/// `octeti<N> via hint ↦ W`: decode bytes with the octeti scalar reader.
+/// `octeti<N> via hint ↦ W`: decode bytes with the bytes scalar reader.
 fn decode_scalar(bytes: Vec<u8>, width: NumericWidth, hint: &str) -> Value {
     let type_table = TypeTable::new();
     let mut interner = Interner::new();

@@ -337,19 +337,19 @@ fn check_cross_package(member: &str) -> crate::services::CheckDiagnosticsResult 
 }
 
 #[test]
-fn same_package_publica_resolves() {
+fn same_package_public_resolves() {
     let result = check_same_package("aperta");
     assert!(result.success, "same-package @ publica must resolve: {:?}", result.diagnostics);
 }
 
 #[test]
-fn same_package_interna_resolves() {
+fn same_package_internal_resolves() {
     let result = check_same_package("clausa");
     assert!(result.success, "same-package @ interna must resolve: {:?}", result.diagnostics);
 }
 
 #[test]
-fn same_package_privata_errors() {
+fn same_package_private_errors() {
     let result = check_same_package("secretum");
     assert!(!result.success, "same-package @ privata must error: {:?}", result.diagnostics);
     let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_MODULE_PRIVATE);
@@ -369,13 +369,13 @@ fn same_package_unmarked_errors() {
 }
 
 #[test]
-fn cross_package_publica_resolves() {
+fn cross_package_public_resolves() {
     let result = check_cross_package("aperta");
     assert!(result.success, "cross-package @ publica must resolve: {:?}", result.diagnostics);
 }
 
 #[test]
-fn cross_package_interna_errors() {
+fn cross_package_internal_errors() {
     let result = check_cross_package("clausa");
     assert!(!result.success, "cross-package @ interna must error: {:?}", result.diagnostics);
     let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_INTERNA_CROSS_PACKAGE);
@@ -383,7 +383,7 @@ fn cross_package_interna_errors() {
 }
 
 #[test]
-fn cross_package_privata_errors() {
+fn cross_package_private_errors() {
     let result = check_cross_package("secretum");
     assert!(!result.success, "cross-package @ privata must error: {:?}", result.diagnostics);
     let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_MODULE_PRIVATE);

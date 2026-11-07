@@ -1817,7 +1817,7 @@ impl Alpha {
         }
     }
 
-    /// Most intrinsic descriptors contain no local IDs; conversions and filum bodies do.
+    /// Most intrinsic descriptors contain no local IDs; conversions and thread bodies do.
     fn intrinsic(&mut self, intrinsic: &MirIntrinsic, ids: &mut IdGen) -> MirIntrinsic {
         match intrinsic {
             MirIntrinsic::Convert(conversion) => MirIntrinsic::Convert(self.conversion(conversion, ids)),

@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub(crate) fn exempla(path: &str) -> PathBuf {
+pub(crate) fn example_path(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(path)
@@ -68,7 +68,7 @@ pub(crate) fn code_only(code: &str) -> String {
 
 #[test]
 fn format_canonical_output_reparses_without_errors() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);
     let body = radix::module::driver::split_frontmatter(&formatted)
         .expect("split")
@@ -78,8 +78,8 @@ fn format_canonical_output_reparses_without_errors() {
 }
 
 #[test]
-fn format_canonical_path_preserves_salve_munde_comments() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+fn format_canonical_path_preserves_hello_world_comments() {
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let formatted = canonical_cli_pipeline(&path);
     assert!(
         formatted.contains("# incipit — canonical hello-world entry point"),
@@ -287,8 +287,8 @@ fn format_canonical_pipeline_preserves_and_reparses_comment_fixture() {
 }
 
 #[test]
-fn format_test_gate_matches_reemit_pipeline_for_salve() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+fn format_test_gate_matches_reemit_pipeline_for_greeting() {
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let source = fs::read_to_string(&path).expect("read");
     let name = path.display().to_string();
     let session = format_session(&path, None, &source).expect("session");
@@ -840,7 +840,7 @@ fn format_legacy_format_table_fails_as_unknown_table() {
 
 #[test]
 fn format_check_compare_keeps_frontmatter_in_baseline() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let compare = source_for_compare(&path, &raw);
     assert!(
@@ -851,7 +851,7 @@ fn format_check_compare_keeps_frontmatter_in_baseline() {
 
 #[test]
 fn format_write_reprepends_exact_frontmatter_slice() {
-    let path = exempla("reference/keyword/incipit/salve-munde.fab");
+    let path = example_path("reference/keyword/incipit/salve-munde.fab");
     let raw = fs::read_to_string(&path).expect("read");
     let formatted = canonical_cli_pipeline(&path);
     let original_split = radix::module::driver::split_frontmatter(&raw).expect("split source");
@@ -947,7 +947,7 @@ fn formatted_source_for_write_preserves_frontmatter_prefix() {
 #[test]
 fn formatted_source_for_write_keeps_reject_oracle_headers_byte_identical() {
     let mut files = Vec::new();
-    collect_fab_files(&exempla("."), &mut files);
+    collect_fab_files(&example_path("."), &mut files);
     files.sort();
     let mut checked = 0;
     for path in files {
@@ -1113,10 +1113,25 @@ fn formatted_source_for_write_handles_no_frontmatter_with_empty_raw() {
     assert_eq!(result, "");
 }
 
-// ── FD-1: format refuses to drop source constructs ────────────────────────
+// ── FD-1: formatting preserves test-suite constructs ─────────────────────
 
-/// A suite hook (`setup`) that HIR does not carry.
+/// A suite hook and a test case, both retained through Faber re-emission.
 pub(crate) const HOOK_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\ndescribe \"hooks\" {\n    setup {\n        print \"before each\"\n    }\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {}\n";
+
+pub(crate) fn assert_invalid_frontmatter_diagnostic(path: &Path, source: &str) {
+    let diagnostic = match format_session(path, None, source) {
+        Err(diagnostic) => diagnostic,
+        Ok(_) => panic!("invalid frontmatter must be rejected"),
+    };
+    assert_eq!(diagnostic.code, Some("PARSE052"));
+    assert_eq!(diagnostic.issue(), Some("invalid_frontmatter"));
+    assert!(
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| { arg.name == "issue" && arg.value == "invalid_frontmatter" })
+    );
+}
 
 /// A top-level statement beside an explicit `main`: analysis rejects it
 /// (`SEM008:top_level_statement_beside_entry`) before format can drop it.
@@ -1141,63 +1156,74 @@ pub(crate) fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::proc
     child.wait_with_output().expect("wait for faber")
 }
 
-/// Every format mode on a lossy file: non-zero exit, the loss named on stderr,
-/// the file on disk untouched. Text modes (`--stdout`, `--stdin`) print nothing
-/// to stdout; report and write modes print only their summary line (the refusal
-/// is counted, never the source).
-fn assert_format_refuses(label: &str, source: &str, construct: &str) {
-    let dir = tempfile::tempdir().expect("create scratch");
-    let path = dir.path().join("lossy.fab");
-    let path_arg = path.to_str().expect("utf8 path");
-    fs::write(&path, source).expect("write fixture");
-
-    let default_mode = run_faber_capture(&["format", path_arg], None);
-    let write_mode = run_faber_capture(&["format", "--write", path_arg], None);
-    let stdout_mode = run_faber_capture(&["format", "--stdout", path_arg], None);
-    let stdin_mode = run_faber_capture(&["format", "--stdin"], Some(source));
-    let check_mode = run_faber_capture(&["format", "--check", path_arg], None);
-    for (mode, output, prints_summary) in [
-        ("default", &default_mode, true),
-        ("--write", &write_mode, true),
-        ("--stdout", &stdout_mode, false),
-        ("--stdin", &stdin_mode, false),
-        ("--check", &check_mode, true),
+fn assert_suite_hooks_present(source: &str) {
+    for construct in [
+        "describe \"hooks\"",
+        "setup {",
+        "test \"sample\"",
+        "assert true",
     ] {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success(),
-            "{label}: format {mode} must exit non-zero:\n{stderr}"
-        );
-        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
-        assert!(
-            stderr.contains("CODEGEN006")
-                && stderr.contains("ast_construct_dropped")
-                && stderr.contains(construct),
-            "{label}: format {mode} must name the loss `{construct}`:\n{stderr}"
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if prints_summary {
-            assert!(
-                stdout.lines().count() == 1 && stdout.contains("1 refused (nothing written)"),
-                "{label}: format {mode} must print only the refusal count:\n{stdout}"
-            );
-        } else {
-            assert!(
-                output.stdout.is_empty(),
-                "{label}: format {mode} must print nothing to stdout"
-            );
-        }
+        assert!(source.contains(construct), "missing {construct}:\n{source}");
     }
-    assert_eq!(
-        fs::read_to_string(&path).expect("read back"),
-        source,
-        "{label}: the file must stay byte-identical"
-    );
 }
 
 #[test]
-fn format_refuses_hook_loss() {
-    assert_format_refuses("hook", HOOK_SOURCE, "hook:Praepara");
+fn format_preserves_suite_hooks_in_every_mode() {
+    let dir = tempfile::tempdir().expect("create scratch");
+    let path = dir.path().join("hooks.fab");
+    let path_arg = path.to_str().expect("utf8 path");
+
+    fs::write(&path, HOOK_SOURCE).expect("write fixture");
+    let report = run_faber_capture(&["format", path_arg], None);
+    assert_eq!(report.status.code(), Some(1), "report mode measures drift");
+    assert!(String::from_utf8_lossy(&report.stdout).contains("would reformat"));
+    assert!(report.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let check = run_faber_capture(&["format", "--check", path_arg], None);
+    assert_eq!(check.status.code(), Some(1), "check mode measures drift");
+    assert!(String::from_utf8_lossy(&check.stdout).contains("would be reformatted"));
+    assert!(check.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let stdout = run_faber_capture(&["format", "--stdout", path_arg], None);
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    assert_suite_hooks_present(&String::from_utf8_lossy(&stdout.stdout));
+    assert_eq!(
+        fs::read_to_string(&path).expect("unchanged input"),
+        HOOK_SOURCE
+    );
+
+    let stdin = run_faber_capture(&["format", "--stdin"], Some(HOOK_SOURCE));
+    assert!(
+        stdin.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin.stderr)
+    );
+    assert_suite_hooks_present(&String::from_utf8_lossy(&stdin.stdout));
+
+    let write = run_faber_capture(&["format", "--write", path_arg], None);
+    assert!(
+        write.status.success(),
+        "{}",
+        String::from_utf8_lossy(&write.stderr)
+    );
+    let written = fs::read_to_string(&path).expect("read formatted file");
+    assert_suite_hooks_present(&written);
+    assert_ne!(
+        written, HOOK_SOURCE,
+        "write mode applies the canonical layout"
+    );
 }
 
 #[test]
@@ -1491,11 +1517,14 @@ fn format_without_paths_reports_the_current_directory() {
 
 #[test]
 fn format_write_counts_refused_files_and_never_writes_them() {
+    const INVALID_HEADER: &str = "+++ toml\nlocale = [\n\n+++ faber\nmain {}\n";
+
     let dir = tempfile::tempdir().expect("create scratch");
-    let refused = dir.path().join("a-lossy.fab");
+    let refused = dir.path().join("a-invalid-header.fab");
     let drift = dir.path().join("b-drift.fab");
-    fs::write(&refused, HOOK_SOURCE).expect("write lossy");
+    fs::write(&refused, INVALID_HEADER).expect("write invalid header");
     fs::write(&drift, DRIFT_SOURCE).expect("write drift");
+    assert_invalid_frontmatter_diagnostic(&refused, INVALID_HEADER);
     let refused_arg = refused.to_str().expect("utf8 path");
     let drift_arg = drift.to_str().expect("utf8 path");
 
@@ -1504,6 +1533,10 @@ fn format_write_counts_refused_files_and_never_writes_them() {
         report.status.code(),
         Some(65),
         "a refused source is a data error"
+    );
+    assert!(
+        !report.stderr.is_empty(),
+        "refusal diagnostics reach stderr"
     );
     assert_eq!(
         stdout_lines(&report).last().map(String::as_str),
@@ -1518,6 +1551,10 @@ fn format_write_counts_refused_files_and_never_writes_them() {
         Some(65),
         "a refused file fails the run as a data error"
     );
+    assert!(
+        !written.stderr.is_empty(),
+        "refusal diagnostics reach stderr"
+    );
     assert_eq!(
         stdout_lines(&written),
         vec![
@@ -1525,7 +1562,7 @@ fn format_write_counts_refused_files_and_never_writes_them() {
             "formatted 1 of 2 files, 1 refused (nothing written)".to_owned(),
         ]
     );
-    assert_eq!(fs::read_to_string(&refused).expect("read"), HOOK_SOURCE);
+    assert_eq!(fs::read_to_string(&refused).expect("read"), INVALID_HEADER);
     assert_ne!(
         fs::read_to_string(&drift).expect("read"),
         DRIFT_SOURCE,

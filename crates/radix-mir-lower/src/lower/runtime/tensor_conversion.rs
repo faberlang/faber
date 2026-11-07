@@ -432,7 +432,7 @@ impl FunctionBuilder<'_> {
                 .map(|dim| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(dim))))
                 .collect(),
             // Symbolic axes are not the flat list's length. Preserve finalizable placeholders,
-            // and convert their fractus carrier to the required integer shape-list element type.
+            // and convert their float carrier to the required integer shape-list element type.
             ListaToTensorShape::Symbolic { shape, rank } => {
                 let dimensions = match self.types.get_index(shape) {
                     IndexExpr::Tuple(dimensions) => dimensions.clone(),

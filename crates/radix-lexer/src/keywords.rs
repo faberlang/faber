@@ -202,7 +202,7 @@ pub enum KeywordOwner {
     /// Convert-hint clause after a `↦` target type (`u32 via Hex`).
     ConversionHint,
 
-    /// Head of the `reducta via Op ex source …` expression (`reducta`, and
+    /// Head of a reduce expression (`reducta via Op ex source …`; `reducta`, and
     /// `via` as the mandatory operator introducer).
     ReductionHead,
 
@@ -975,8 +975,8 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
-    // === Keywords: Reduction expression (`reducta via Op ex source`) ===
-    // `reducta` heads the expression, `pro` names the optional grouping key
+    // === Keywords: Reduce expression (`reducta via Op ex source`) ===
+    // The `reducta` expression begins here; `pro` names the optional grouping key
     // after the source and `apud` clause, and the remaining rows are op words
     // claimed after `via`. All are tokenless: each lexes as an ordinary
     // identifier and is claimed by Latin key only in its grammar slot. The op

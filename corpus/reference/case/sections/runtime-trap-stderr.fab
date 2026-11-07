@@ -4,8 +4,12 @@ term = "sections"
 kind = "case"
 locale = "en"
 grammar = ["fab_file"]
-exit = 70
 no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "array index out of bounds"
+check_only = false
 
 +++ faber
 main {

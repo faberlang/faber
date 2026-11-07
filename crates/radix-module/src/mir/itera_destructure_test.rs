@@ -229,7 +229,7 @@ functio loopum(lista<lista<numerus>> rows) → vacuum {
 }
 
 #[test]
-fn itera_ex_rest_over_lista_of_listax_validates_and_runs() {
+fn list_iteration_with_rest_over_nested_lists_validates_and_runs() {
     let source = r"
 functio sum_rest(lista<lista<numerus>> rows) → numerus {
     varia numerus total ← 0
@@ -251,7 +251,7 @@ incipit {
 }
 
 #[test]
-fn itera_ex_over_lista_of_tuples_validates_and_runs() {
+fn list_iteration_over_tuples_validates_and_runs() {
     let source = r"
 functio sum_pairs(lista<iuncta<numerus, numerus>> pairs) → numerus {
     varia numerus total ← 0
@@ -274,7 +274,7 @@ incipit {
 }
 
 #[test]
-fn itera_ex_over_lista_of_records_validates_and_runs() {
+fn list_iteration_over_records_validates_and_runs() {
     let source = r"
 genus Point {
     varia numerus x = 0

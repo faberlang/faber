@@ -34,7 +34,7 @@ typus Figura = Circulus ∪ Quadratum
 
 ";
 
-fn figura(body: &str) -> String {
+fn function(body: &str) -> String {
     format!("{FIGURA}{body}")
 }
 
@@ -46,21 +46,21 @@ fn has_warning_issue(source: &str, expected: &str) -> bool {
 
 #[test]
 fn overlap_method_call_is_accepted_without_teaching_warning() {
-    let source = figura("functio f(Figura x) → fractus { redde x.area() }");
+    let source = function("functio f(Figura x) → fractus { redde x.area() }");
     test_support::assert_accepts(&source);
     assert!(!has_warning_issue(&source, "union_nominal_members"));
 }
 
 #[test]
 fn overlap_field_read_is_accepted_without_teaching_warning() {
-    let source = figura("functio f(Figura x) → textus { redde x.nomen }");
+    let source = function("functio f(Figura x) → textus { redde x.nomen }");
     test_support::assert_accepts(&source);
     assert!(!has_warning_issue(&source, "union_nominal_members"));
 }
 
 #[test]
 fn overlap_field_write_is_accepted() {
-    test_support::assert_accepts(&figura(
+    test_support::assert_accepts(&function(
         "functio f(Figura x) → textus {\n    varia Figura y ← copy x\n    y.nomen ← \"z\"\n    redde y.nomen\n}",
     ));
 }
@@ -68,7 +68,7 @@ fn overlap_field_write_is_accepted() {
 #[test]
 fn field_outside_overlap_names_lacking_member() {
     test_support::assert_rejects_with_args(
-        &figura("functio f(Figura x) → fractus { redde x.radius }"),
+        &function("functio f(Figura x) → fractus { redde x.radius }"),
         &[
             DiagnosticArg::new("issue", "union_member_not_common"),
             DiagnosticArg::new("member", "radius"),

@@ -40,7 +40,7 @@ use crate::{
     BuiltinTensorEdgePolicy, CollectionKind, Primitive, TensorFamilyKind, collection_type_specs,
     primitive_type_specs, tensor_family_type_specs,
 };
-use radix_diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_intrinsics::{INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, SermoViewKind};
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
@@ -714,6 +714,18 @@ impl LocalePack {
         let Some(template) = self.diagnostics.get(code) else {
             return Ok(None);
         };
+        // Backend refusal slugs identify CLIF capability gaps, not localized diagnostic
+        // issues. Preserve the backend's specific explanation when the codegen envelope has
+        // no matching issue row instead of replacing it with a generic catalogue message.
+        if code == "CODEGEN001"
+            && diagnostic.phase == DiagnosticPhase::Codegen
+            && issue_arg(&diagnostic.args).is_some_and(|issue| !template.issues.contains_key(issue))
+        {
+            return Ok(Some(RenderedDiagnosticText {
+                message: diagnostic.message.clone(),
+                help: diagnostic.help.clone(),
+            }));
+        }
         // Keep missing issue-specific wording observable rather than silently
         // substituting a less specific base message that can hide the cause.
         let (template, missing_issue) = match issue_arg(&diagnostic.args) {
@@ -2847,6 +2859,11 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
     all_diagnostic_specs()
         .into_iter()
         .map(|spec| spec.code.to_string())
+        .chain(
+            radix_runtime_contract::fault_codes::FAULT_CODES
+                .iter()
+                .map(|fault| fault.code.to_string()),
+        )
         .collect()
 }
 
@@ -2867,6 +2884,17 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
             )
         })
         .collect();
+
+    for fault in radix_runtime_contract::fault_codes::FAULT_CODES {
+        templates.insert(
+            fault.code.to_string(),
+            DiagnosticTemplate {
+                message: fault.code.to_string(),
+                help: None,
+                issues: BTreeMap::new(),
+            },
+        );
+    }
 
     // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
     // its stable code-only parent so the scaffold matches the installed Latin

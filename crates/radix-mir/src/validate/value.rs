@@ -233,7 +233,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Require a direct tensor operand and a bare or sized `numerus` result.
+    /// Require a direct tensor operand and a bare or sized `number` result.
     ///
     /// When `static_tensor_rank` can recover the rank, `axis` must be below it. An inferred
     /// or unspecified shape leaves that bound unchecked. No extent is evaluated, and these
@@ -248,7 +248,7 @@ impl Validator<'_, '_> {
     ) {
         let tensor_ty = self.validate_operand(scope, tensor, span);
         // Permit the sized result used by device lowering as well as the host's bare
-        // `numerus`; this test does not restrict which integer width a target supports.
+        // `number`; this test does not restrict which integer width a target supports.
         if !matches!(
             self.type_kind(result_ty),
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
@@ -1332,7 +1332,7 @@ fn call_argument_mismatch(
 }
 
 /// Spell a semantic type for a diagnostic, in Faber-facing vocabulary
-/// (`lista<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
+/// (`list<...>`, `tensor<elem, [dims]>`, width markers). Depth-capped so
 /// deeply nested types render as `_` rather than unbounded prose; type
 /// parameters render as `T`. Anything without a Faber spelling falls back to
 /// the debug form.
@@ -1361,7 +1361,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
         }
         .to_owned(),
         // Sized numerics spell as their bare width marker (`i32`, `f32`,
-        // `b8`), not the wrapped `numerus<W>` form.
+        // `b8`), not the wrapped `number<W>` form.
         Type::SizedNumeric(prim, width) => match prim {
             Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
             _ => "ignotum".to_owned(),

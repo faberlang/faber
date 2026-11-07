@@ -120,7 +120,7 @@ mod vector_op_test;
 mod wrapping_store_test;
 
 /// Shared list→tensor shape helpers used by validation and the MIR runner.
-pub mod lista_tensor_conversio;
+pub mod list_tensor_conversion;
 /// Literal matrix shape resolution for MIR validation and the runner.
 pub mod matrix_shape;
 /// Literal vector width resolution for MIR layout and the runner.
@@ -336,7 +336,7 @@ pub use wrapping_store::{
 };
 
 /// Field name of the built-in error-message projection: `.nuntius` on a
-/// `textus` or `ignotum` value reads the message text as an identity read of
+/// `text` or `ignotum` value reads the message text as an identity read of
 /// the payload (no copy, no method call). Type checking, MIR lowering and MIR
 /// validation all compare the projected field symbol against this constant,
 /// so the spelling of the built-in field has exactly one home.

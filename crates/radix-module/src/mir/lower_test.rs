@@ -145,7 +145,7 @@ fn decimal_literal_executes_at_the_exact_scaled_carrier() {
 }
 
 #[test]
-fn decimal_potentia_executes_exactly_at_the_scaled_carrier() {
+fn decimal_power_executes_exactly_at_the_scaled_carrier() {
     // Audit GAP #24: a `d64` receiver runs `potentia`'s exponent at plain
     // `numerus`. Lowering the by-squaring loop with a decimal-typed exponent
     // made its bare `Int(2)` divisors 2e-8, so halving grew the exponent
@@ -333,7 +333,7 @@ incipit {
 }
 
 #[test]
-fn top_level_fixum_constant_lowers_like_the_static_including_the_hole() {
+fn top_level_const_constant_lowers_like_the_static_including_the_hole() {
     // st1 R1/R2: `fixum T X = e` and `fixum _ X = e` at top level are the
     // same constant the `generis` spelling names; `_` infers the type.
     let static_dump = dump_source("fixum numerus age = 25\n\nincipit {\n    nota age\n}\n");
@@ -363,7 +363,7 @@ functio readAnswer() → numerus {
 }
 
 #[test]
-fn top_level_conversio_init_rejects_as_top_level_binding() {
+fn top_level_conversion_init_rejects_as_top_level_binding() {
     // Used to prove: an item-scope `↤` conversion-directed initializer
     // lowers through the shared conversion owner exactly once. D5.7 retired
     // top-level `fixum`/`varia` (SEM062); `generis` statics accept only a
@@ -562,7 +562,7 @@ functio product(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2
 }
 
 #[test]
-fn lowers_matrix_applica_to_cell_lane_mul_add() {
+fn lowers_matrix_apply_to_cell_lane_mul_add() {
     let dump = dump_source(
         r"
 functio apply(matrix<f32, [2, 2]> m, vector<f32, magnitudo 2> v) → vector<f32, magnitudo 2> {
@@ -578,7 +578,7 @@ functio apply(matrix<f32, [2, 2]> m, vector<f32, magnitudo 2> v) → vector<f32,
 }
 
 #[test]
-fn lowers_matrix_transpone_to_cell_permutation() {
+fn lowers_matrix_transpose_to_cell_permutation() {
     let dump = dump_source(
         r"
 functio swap(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
@@ -595,7 +595,7 @@ functio swap(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
 }
 
 #[test]
-fn lowers_matrix_transpone_non_square_swaps_shape() {
+fn lowers_matrix_transpose_non_square_swaps_shape() {
     let dump = dump_source(
         r"
 functio swap(matrix<f32, [2, 3]> m) → matrix<f32, [3, 2]> {
@@ -640,7 +640,7 @@ functio length(vector<f32, magnitudo 3> v) → f32 {
 }
 
 #[test]
-fn lowers_matrix_inversa_2x2_to_det_and_option() {
+fn lowers_matrix_invert_2x2_to_det_and_option() {
     let dump = dump_source(
         r"
 functio inv(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> ∪ nihil {
@@ -660,7 +660,7 @@ functio inv(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> ∪ nihil {
 }
 
 #[test]
-fn lowers_matrix_materialize_from_nested_lista() {
+fn lowers_matrix_materialize_from_nested_list() {
     let dump = dump_source(
         r"
 functio identitas() → matrix<f32, [2, 2]> {
@@ -674,7 +674,7 @@ functio identitas() → matrix<f32, [2, 2]> {
 }
 
 #[test]
-fn lowers_explicit_no_value_redde_as_trivial_return() {
+fn lowers_explicit_no_value_return_as_trivial_return() {
     let dump = dump_source("functio saluta() → vacuum { redde }");
 
     assert_eq!(
@@ -717,7 +717,7 @@ functio index() → u32 {
 }
 
 #[test]
-fn lowers_primitive_constants_and_explicit_redde() {
+fn lowers_primitive_constants_and_explicit_return() {
     let dump = dump_source(
         r#"functio constantes() → bivalens {
   varia textus t ← "salve"
@@ -749,7 +749,7 @@ function f0 -> ty#3 {
 }
 
 #[test]
-fn lowers_vacua_to_empty_collection_aggregates() {
+fn lowers_empty_to_empty_collection_aggregates() {
     let dump = dump_source(
         r"functio inanes() → numerus {
   sit lista<numerus> numeri ← vacua
@@ -767,7 +767,7 @@ fn lowers_vacua_to_empty_collection_aggregates() {
 }
 
 #[test]
-fn lowers_tensor_vacua_to_rank_zero_aggregate() {
+fn lowers_tensor_empty_to_rank_zero_aggregate() {
     let dump = dump_source(
         r"functio empty_tensor() → numerus {
   sit tensor<f32, []> grid ← vacua
@@ -779,7 +779,7 @@ fn lowers_tensor_vacua_to_rank_zero_aggregate() {
 }
 
 #[test]
-fn lowers_genus_method_calls_with_explicit_receiver_param() {
+fn lowers_class_method_calls_with_explicit_receiver_param() {
     let dump = dump_source(
         r"genus Capsa {
   varia numerus n = 1
@@ -881,7 +881,7 @@ incipit {
 // literal-family Stage 6. It tested field projection (`.x`) from anonymous
 // object literals, a retired feature now that bare `{ }` is JSON value.
 #[test]
-fn materializes_constant_int_redde_with_type() {
+fn materializes_constant_int_return_with_type() {
     let dump = dump_source("functio unum() → numerus { redde 1 }");
     assert_eq!(
         dump,
@@ -898,7 +898,7 @@ function f0 -> ty#1 {
 }
 
 #[test]
-fn materializes_constant_nil_redde_with_type() {
+fn materializes_constant_nil_return_with_type() {
     let dump = dump_source("functio nullum() → nihil { redde nulla }");
     assert_eq!(
         dump,
@@ -915,7 +915,7 @@ function f0 -> ty#4 {
 }
 
 #[test]
-fn allows_no_value_return_for_nihil_side_effect_function() {
+fn allows_no_value_return_for_none_side_effect_function() {
     let dump = dump_source(
         r#"
 functio log() → nihil {
@@ -943,7 +943,7 @@ fn failable_function_dump_renders_alternate_exit_type() {
 }
 
 #[test]
-fn lowers_iace_to_return_error() {
+fn lowers_throw_to_return_error() {
     let dump = dump_source(
         r#"functio divide(numerus a, numerus b) → numerus ⇥ textus {
   si b ≡ 0 ergo iace "division by zero"
@@ -1002,7 +1002,7 @@ functio caller() → vacuum ⇥ Destinatio { fail() }
 }
 
 #[test]
-fn lowers_mori_to_panic_runtime_call_and_unreachable() {
+fn lowers_panic_to_panic_runtime_call_and_unreachable() {
     let dump = dump_source(r#"functio impossible() → vacuum { mori "impossible state" }"#);
 
     assert!(dump.contains("function f0 -> ty#5 {\n"));
@@ -1131,7 +1131,7 @@ functio pred(numerus n, fractus f, bivalens flag, textus ∪ nihil maybe) → bi
 }
 
 #[test]
-fn lowers_est_type_check_to_runner_dispatched_variant_tag_intrinsic() {
+fn lowers_is_type_check_to_runner_dispatched_variant_tag_intrinsic() {
     // F-023: `est numerus` must NOT lower to `<inner> == false`.
     // Since S5-U3, `est`/`non est` lower to the runner-dispatched
     // MirIntrinsic::TypeCheck carrying the target type instead of the older
@@ -1282,7 +1282,7 @@ function f1 -> ty#1 {
 }
 
 #[test]
-fn lowers_vacuum_direct_calls_without_destinations() {
+fn lowers_void_direct_calls_without_destinations() {
     let dump = dump_source("functio ping() → vacuum { redde } functio usa() → vacuum { ping() redde }");
 
     assert_eq!(
@@ -1339,7 +1339,7 @@ function f0 -> ty#5 {
 }
 
 #[test]
-fn lowers_incipit_exitus_tail_as_int_returning_entry() {
+fn lowers_main_exit_tail_as_int_returning_entry() {
     let dump = dump_source(r"incipit exitus 3 { tacet }");
 
     assert!(
@@ -1361,7 +1361,7 @@ fn lowers_incipit_exitus_tail_as_int_returning_entry() {
 }
 
 #[test]
-fn lowers_non_integer_exitus_tail_keeps_vacuum_entry() {
+fn lowers_non_integer_exit_tail_keeps_void_entry() {
     let dump = dump_source(r#"incipit exitus "x" { tacet }"#);
 
     assert!(
@@ -1375,7 +1375,7 @@ fn lowers_non_integer_exitus_tail_keeps_vacuum_entry() {
 }
 
 #[test]
-fn lowers_tacet_to_noop() {
+fn lowers_pass_to_noop() {
     let dump = dump_source(r"incipit { tacet }");
 
     assert_eq!(
@@ -1493,7 +1493,7 @@ fn ignores_top_level_type_metadata_items() {
 // Section D: Control flow — si, elige, dum, fac/cape, rumpe/perge, itera
 // ===========================================================================
 
-fn lowers_si_to_branch_and_join_blocks() {
+fn lowers_if_to_branch_and_join_blocks() {
     let dump = dump_source("functio signum(numerus n) → numerus { si n ≻ 0 ergo redde n redde 0 }");
 
     assert_eq!(
@@ -1521,7 +1521,7 @@ function f0 -> ty#1 {
 }
 
 #[test]
-fn lowers_expression_valued_si_into_shared_destination() {
+fn lowers_expression_valued_if_into_shared_destination() {
     let dump = dump_source("functio positum(numerus n) → numerus { sit numerus x ← n ≻ 0 ✓ 1 ✗ 0 redde x }");
 
     assert_eq!(
@@ -1552,7 +1552,7 @@ function f0 -> ty#1 {
 }
 
 #[test]
-fn lowers_literal_elige_to_switch_terminator() {
+fn lowers_literal_switch_to_switch_terminator() {
     let dump = dump_source(
         r#"
 functio status(numerus code) → textus {
@@ -1654,7 +1654,7 @@ functio build() → lista<numerus> {
 }
 
 #[test]
-fn lowers_nested_json_valor_literal() {
+fn lowers_nested_json_value_literal() {
     let dump = dump_source(
         r#"
 incipit {
@@ -1693,7 +1693,7 @@ functio lectio() → numerus {
 }
 
 #[test]
-fn edge_empty_lista_ascribed_to_tabula_rejects_semantically() {
+fn edge_empty_list_ascribed_to_map_rejects_semantically() {
     let session = Session::new(la_config().with_target(Target::HirTypeScript));
     let errors = crate::driver::analyze_source(
         &session,
@@ -1746,7 +1746,7 @@ fn mir_rejects_map_construction_without_object_entries() {
 }
 
 #[test]
-fn sanctioned_empty_tabula_constructions_still_lower() {
+fn sanctioned_empty_map_constructions_still_lower() {
     let object_dump = dump_source(
         r#"
 incipit {
@@ -2013,7 +2013,7 @@ functio elige_color() → Color {
 }
 
 #[test]
-fn varia_nominal_struct_with_tagged_union_field_gets_recursive_zero_init() {
+fn mut_nominal_struct_with_tagged_union_field_gets_recursive_zero_init() {
     // M-007 no-initializer `varia` of a nominal struct whose fields include a
     // tagged union without a `nihil` member (mirrors `varia parametrum.Parametrum
     // p2` in gradus/src/optimize.fab:390). The decl-site zero must recurse:
@@ -2048,7 +2048,7 @@ functio f() → numerus {
 }
 
 #[test]
-fn lowers_sized_numeric_varia_zero_init_through_typed_temp() {
+fn lowers_sized_numeric_mut_zero_init_through_typed_temp() {
     // LIB-MIR fire-22 F2 regression: lock the SizedNumeric zero-init arms in
     // type_zero_operand (radix 43c0102ba). `varia` of a sized number/float
     // (e.g. f32, number<u8>) must wrap its zero in a typed temp carrying the
@@ -2079,7 +2079,7 @@ functio f() → numerus {
 }
 
 #[test]
-fn lowers_policy_float_varia_zero_init_through_typed_temp() {
+fn lowers_policy_float_mut_zero_init_through_typed_temp() {
     // N7E-3 (D2): a policy-float cell zero-inits like the bare float of its
     // width: a typed temp carrying the cell type, never the unsupported
     // "type zero-init before MIR lowering completed" diagnostic.
@@ -2102,7 +2102,7 @@ functio f() → numerus {
 }
 
 #[test]
-fn lowers_ordo_elige_statement_continues_after_match() {
+fn lowers_enum_switch_statement_continues_after_match() {
     let dump = dump_source(
         r#"
 ordo Color { rubrum, viridis }
@@ -2130,7 +2130,7 @@ incipit {
 }
 
 #[test]
-fn lowers_all_returning_variant_discerne_without_fallthrough_return() {
+fn lowers_all_returning_variant_match_without_fallthrough_return() {
     let dump = dump_source(
         r#"
 discretio Condicio { Agens, Iners }
@@ -2151,7 +2151,7 @@ functio nomina(Condicio s) → textus {
 }
 
 #[test]
-fn lowers_all_returning_bivalens_discerne_without_fallthrough_return() {
+fn lowers_all_returning_boolean_match_without_fallthrough_return() {
     let dump = dump_source(
         r#"
 functio signum(bivalens b) → numerus {
@@ -2171,7 +2171,7 @@ functio signum(bivalens b) → numerus {
 }
 
 #[test]
-fn lowers_all_returning_type_test_discerne_without_fallthrough_return() {
+fn lowers_all_returning_type_test_match_without_fallthrough_return() {
     let dump = dump_source(
         r#"
 functio mensura(numerus ∪ textus u) → numerus {
@@ -2190,7 +2190,7 @@ functio mensura(numerus ∪ textus u) → numerus {
 }
 
 #[test]
-fn lowers_scalar_verte_as_target_typed_passthrough() {
+fn lowers_scalar_rename_as_target_typed_passthrough() {
     let dump = dump_source(
         r"
 functio absent() → textus ∪ nihil {
@@ -2205,7 +2205,7 @@ functio absent() → textus ∪ nihil {
 }
 
 #[test]
-fn lowers_inter_membership_to_collection_contains() {
+fn lowers_membership_to_collection_contains() {
     let dump = dump_source(
         r#"
 functio validum(textus status) → bivalens {
@@ -2256,7 +2256,7 @@ functio log(textus name, numerus age) → vacuum {
 }
 
 #[test]
-fn lowers_adfirma_to_assert_runtime_intrinsics() {
+fn lowers_assert_to_assert_runtime_intrinsics() {
     let dump = dump_source(
         r#"
 functio check(textus name, numerus count) → vacuum {
@@ -2320,7 +2320,7 @@ functio read() → ignotum {
 }
 
 #[test]
-fn lowers_expression_ad_to_sermo_runtime_intrinsics() {
+fn lowers_expression_call_to_channel_runtime_intrinsics() {
     let dump = dump_source(
         r#"
 incipit {
@@ -2518,7 +2518,7 @@ incipit {
 }
 
 #[test]
-fn lowers_lista_mutatio_methods() {
+fn lowers_list_mutatio_methods() {
     let dump = dump_source(
         r"
 incipit {
@@ -2543,7 +2543,7 @@ incipit {
 }
 
 #[test]
-fn lowers_lista_copy_view_methods() {
+fn lowers_list_copy_view_methods() {
     let dump = dump_source(
         r"
 incipit {
@@ -2566,7 +2566,7 @@ incipit {
 }
 
 #[test]
-fn lowers_tensor_longitudo_to_collection_length() {
+fn lowers_tensor_length_to_collection_length() {
     let dump = dump_source(
         r"
 incipit {
@@ -2648,7 +2648,7 @@ incipit {
     assert!(!dump.contains("method call before runtime/provider MIR lowering"));
 }
 
-fn assert_lista_to_tensor_conversio_lowers_to_tensor_from_flat(source: &str) {
+fn assert_list_to_tensor_conversion_lowers_to_tensor_from_flat(source: &str) {
     let dump = dump_source(source);
     assert!(
         dump.contains("runtime collection tensor_from_flat"),
@@ -2661,8 +2661,8 @@ fn assert_lista_to_tensor_conversio_lowers_to_tensor_from_flat(source: &str) {
 }
 
 #[test]
-fn lowers_shaped_lista_to_tensor_conversio_to_tensor_from_flat() {
-    assert_lista_to_tensor_conversio_lowers_to_tensor_from_flat(
+fn lowers_shaped_list_to_tensor_conversion_to_tensor_from_flat() {
+    assert_list_to_tensor_conversion_lowers_to_tensor_from_flat(
         r"
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -2674,8 +2674,8 @@ incipit {
 }
 
 #[test]
-fn lowers_rectangular_lista_literal_to_tensor_conversio_to_tensor_from_flat() {
-    assert_lista_to_tensor_conversio_lowers_to_tensor_from_flat(
+fn lowers_rectangular_list_literal_to_tensor_conversion_to_tensor_from_flat() {
+    assert_list_to_tensor_conversion_lowers_to_tensor_from_flat(
         r"
 incipit {
     sit tf32[2, 2] grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
@@ -2686,11 +2686,11 @@ incipit {
 }
 
 #[test]
-fn lowers_literal_lista_to_narrow_float_tensor_conversio_to_tensor_from_flat() {
+fn lowers_literal_list_to_narrow_float_tensor_conversion_to_tensor_from_flat() {
     // Typecheck admits the literal's untyped float constants into the `f32`
     // tensor element (padded snapshot route); lowering must take the same
     // route instead of leaving a generic aggregate-to-aggregate convert.
-    assert_lista_to_tensor_conversio_lowers_to_tensor_from_flat(
+    assert_list_to_tensor_conversion_lowers_to_tensor_from_flat(
         r"
 incipit {
     sit tf32[3] row ← [1.0, 2.0, 3.0] ↦ tf32[3]
@@ -2701,7 +2701,7 @@ incipit {
 }
 
 #[test]
-fn lowers_copia_runtime_methods_to_intrinsics() {
+fn lowers_set_runtime_methods_to_intrinsics() {
     let dump = dump_source(
         r"
 incipit {
@@ -2736,7 +2736,7 @@ incipit {
 }
 
 #[test]
-fn lowers_intervallum_coercere_to_interval_clamp() {
+fn lowers_range_clamp_to_interval_clamp() {
     let dump = dump_source(
         r"
 incipit {
@@ -2751,7 +2751,7 @@ incipit {
 }
 
 #[test]
-fn lowers_tabula_runtime_methods_to_intrinsics() {
+fn lowers_map_runtime_methods_to_intrinsics() {
     let dump = dump_source(
         r#"
 incipit {
@@ -2780,7 +2780,7 @@ incipit {
 }
 
 #[test]
-fn edge_empty_tabula_habet_lowers_to_collection_contains() {
+fn edge_empty_map_has_lowers_to_collection_contains() {
     let dump = dump_source(
         r#"
 incipit {
@@ -2801,7 +2801,7 @@ incipit {
 }
 
 #[test]
-fn lowers_textus_runtime_methods_to_intrinsics() {
+fn lowers_text_runtime_methods_to_intrinsics() {
     let dump = dump_source(
         r#"
 incipit {
@@ -2834,7 +2834,7 @@ incipit {
 }
 
 #[test]
-fn lowers_textus_accipe_to_collection_index_intrinsic() {
+fn lowers_text_get_to_collection_index_intrinsic() {
     // LIB-MIR fire-22 F2 regression: lock the Text `accipe` registry row
     // (radix 43c0102ba). Without the row, collection_method_op → lookup
     // for (Text, accipe, 1) → None, and the call fails with the deferred
@@ -2860,7 +2860,7 @@ incipit {
 }
 
 #[test]
-fn edge_empty_textus_longitudo_lowers_to_collection_length() {
+fn edge_empty_text_length_lowers_to_collection_length() {
     let dump = dump_source(
         r#"
 incipit {
@@ -2916,7 +2916,7 @@ incipit {
 }
 
 #[test]
-fn lowers_potentia_to_exponentiation_identity() {
+fn lowers_power_to_exponentiation_identity() {
     // `potentia` is a CodegenOnly numeric registry row (no `MirCollectionOp`
     // surface). Float receivers lower to IEEE 754 `pow` (operator ruling
     // 2026-09-24) composed from existing MIR ops — special-case branches, an
@@ -3011,7 +3011,7 @@ functio privata_helper(f32 value) → f32 {
 }
 
 #[test]
-fn lowers_mappata_callback_to_result_element_type() {
+fn lowers_map_callback_to_result_element_type() {
     let dump = dump_source(
         r#"functio labels(lista<numerus> xs) → lista<textus> {
   redde xs.mappata(numerus x → textus ∴ "§"(x))
@@ -3038,7 +3038,7 @@ fn lowers_captured_collection_callback_environment() {
 }
 
 #[test]
-fn lowers_lista_reducta_with_synthetic_reducer() {
+fn lowers_list_reduce_with_synthetic_reducer() {
     let dump = dump_source(
         r"functio total(lista<numerus> xs) → numerus {
   redde xs.reducta((numerus acc, numerus x) ∴ acc + x, 0)
@@ -3053,7 +3053,7 @@ fn lowers_lista_reducta_with_synthetic_reducer() {
 }
 
 #[test]
-fn reducta_does_not_overwrite_its_initial_value() {
+fn reduce_does_not_overwrite_its_initial_value() {
     // The fold rewrites its accumulator every step; the initial value is a
     // caller binding and must read the same after the call (need:
     // gradus `kv.extend` reduced onto `c.history` and corrupted the cache).
@@ -3079,7 +3079,7 @@ incipit {
 }
 
 #[test]
-fn reducta_arg_extrema_keep_first_index_for_all_nan_sources() {
+fn reduce_arg_extrema_keep_first_index_for_all_nan_sources() {
     let source = r"functio maximum(tensor<f64, [3]> values) → numerus {
   redde reducta via argmaxima ex values
 }
@@ -3104,7 +3104,7 @@ incipit {
 }
 
 #[test]
-fn reducta_two_key_group_sums_into_a_rank_two_bucket_tensor() {
+fn reduce_two_key_group_sums_into_a_rank_two_bucket_tensor() {
     let source = r"functio buckets(tensor<f64, [5]> xs, tensor<numerus, [5]> rows, tensor<numerus, [5]> cols) → tensor<f64, [2, 3]> {
   redde reducta via summa ex xs apud [i] pro [rows[i], cols[i]] sit v { redde v }
 }
@@ -3169,7 +3169,7 @@ incipit {
 }
 
 #[test]
-fn reducta_grouping_preserves_source_and_key_tensors() {
+fn reduce_grouping_preserves_source_and_key_tensors() {
     let source = r"functio count(tensor<bivalens, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
   redde reducta via numeratio ex values apud [i] pro [keys[i]] sit v { redde v }
 }
@@ -3194,7 +3194,7 @@ incipit {
 }
 
 #[test]
-fn reducta_group_out_of_range_uses_existing_tensor_write_failure() {
+fn reduce_group_out_of_range_uses_existing_tensor_write_failure() {
     let source = r"functio count(tensor<bivalens, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
   redde reducta via numeratio ex values apud [i] pro [keys[i]] sit v { redde v }
 }
@@ -3221,7 +3221,7 @@ incipit {
 }
 
 #[test]
-fn reducta_two_key_group_out_of_range_key_never_aliases_a_bucket() {
+fn reduce_two_key_group_out_of_range_key_never_aliases_a_bucket() {
     // Column 3 of row 0 would be flat bucket 3 (row 1, column 0) under a bare
     // flat-index compare; each key is checked against its own coordinate.
     let source = r"functio buckets(tensor<f64, [2]> xs, tensor<numerus, [2]> rows, tensor<numerus, [2]> cols) → tensor<f64, [2, 3]> {
@@ -3252,7 +3252,7 @@ incipit {
 }
 
 #[test]
-fn cumulata_does_not_overwrite_its_initial_value() {
+fn cumulate_does_not_overwrite_its_initial_value() {
     // The scan rewrites its accumulator at each step; its initial value is a
     // caller binding and must read the same after the call.
     let source = r"functio main2() → vacuum {
@@ -3277,7 +3277,7 @@ incipit {
 }
 
 #[test]
-fn lowers_lista_cumulata_with_synthetic_reducer() {
+fn lowers_list_cumulate_with_synthetic_reducer() {
     let dump = dump_source(
         r"functio prefixes(lista<numerus> xs) → lista<numerus> {
   redde xs.cumulata((numerus acc, numerus x) ∴ acc + x, 0)
@@ -3458,7 +3458,7 @@ fn function_builder_expr_visitor_emits_value_mir() {
 }
 
 #[test]
-fn lowers_fac_cape_handler_nuntius_projection() {
+fn lowers_do_catch_handler_nuntius_projection() {
     let dump = dump_source(
         r#"
 incipit {
@@ -3476,7 +3476,7 @@ incipit {
 }
 
 #[test]
-fn fixum_deferred_local_declares_without_zero_init() {
+fn const_deferred_local_declares_without_zero_init() {
     let dump = dump_source(
         r"
 functio scale(bivalens compact, numerus base) → numerus {
@@ -3491,7 +3491,7 @@ functio scale(bivalens compact, numerus base) → numerus {
 }
 
 #[test]
-fn lowers_sponte_struct_field_with_type_zero() {
+fn lowers_optional_struct_field_with_type_zero() {
     let source = r#"
 genus User {
     varia textus name
@@ -3550,7 +3550,7 @@ incipit {
 }
 
 #[test]
-fn lowers_multi_arm_nullable_sponte_struct_field_to_nil_zero() {
+fn lowers_multi_arm_nullable_optional_struct_field_to_nil_zero() {
     let source = r#"
 genus User {
     varia textus name
@@ -3721,7 +3721,7 @@ fn lowers_nested_captured_closure_environment_layout() {
 }
 
 #[test]
-fn rejects_legacy_typed_ad_statement_for_mir() {
+fn rejects_legacy_typed_call_statement_for_mir() {
     let result = crate::driver::compile(
         &crate::Session::new(crate::Config::default().with_latin_locale()),
         "legacy-ad.fab",
@@ -3740,7 +3740,7 @@ fn rejects_legacy_typed_ad_statement_for_mir() {
 }
 
 #[test]
-fn lowers_cede_yield_in_cursor_function() {
+fn lowers_yield_yield_in_cursor_function() {
     let dump = dump_source(
         r"functio stream() fiunt → numerus {
   cede 1
@@ -3755,7 +3755,7 @@ incipit {
 }
 
 #[test]
-fn lowers_function_typed_genus_field_call_as_value_callee() {
+fn lowers_function_typed_class_field_call_as_value_callee() {
     let dump = dump_source(
         r"genus H {
   varia (numerus) → numerus f
@@ -3823,7 +3823,7 @@ incipit {
 }
 
 #[test]
-fn generic_tensor_limes_resolves_builtin_and_custom_policies_in_mir_instances() {
+fn generic_tensor_edge_resolves_builtin_and_custom_policies_in_mir_instances() {
     let source = include_str!(
         "../../../../corpus/reference/type/tensor-edge-policy-generic-forwarding/edge-policy-forwarding.fab"
     );
@@ -3955,7 +3955,7 @@ functio rope_q<T, magnitudo D, magnitudo d, magnitudo P>(tensor<T, [D, d]> input
 
 #[test]
 // Sparse tensor operations (interleaved with generic monomorphization above).
-fn sparsa_nonnihil_lowers_to_distinct_runtime_operation() {
+fn sparse_count_nonzero_lowers_to_distinct_runtime_operation() {
     let dump = dump_source(
         r"incipit {
     sit tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tf32[2, 2]
@@ -3967,7 +3967,7 @@ fn sparsa_nonnihil_lowers_to_distinct_runtime_operation() {
 }
 
 #[test]
-fn sparse_representation_vacua_access_and_densify_lower_distinctly() {
+fn sparse_representation_empty_access_and_densify_lower_distinctly() {
     let dump = dump_source(
         r"incipit {
     varia sf32[2, 3] sparse ← vacua
@@ -3985,7 +3985,7 @@ fn sparse_representation_vacua_access_and_densify_lower_distinctly() {
 }
 
 #[test]
-fn sparsa_shape_lowers_to_tensor_shape_and_validates() {
+fn sparse_shape_lowers_to_tensor_shape_and_validates() {
     let source = r"incipit {
     sit sf32[2, 3] sparse ← vacua
     sit _ shape ← sparse.magnitudines()
@@ -4001,7 +4001,7 @@ fn sparsa_shape_lowers_to_tensor_shape_and_validates() {
 }
 
 #[test]
-fn stage3_mir_closeout_preserves_interval_and_sermo_operations() {
+fn stage3_mir_closeout_preserves_interval_and_channel_operations() {
     let interval = dump_source(
         r"incipit {
     sit intervallum<numerus> left ← 0‥6
@@ -4068,7 +4068,7 @@ incipit {
 }
 
 #[test]
-fn collection_length_keeps_numerus_call_result_when_context_is_nullable() {
+fn collection_length_keeps_integer_call_result_when_context_is_nullable() {
     let source = r"
 functio count(lista<fractus> values) → numerus ∪ nihil {
     redde values.longitudo()
@@ -4837,7 +4837,7 @@ incipit {
 // Section M: Shader stage identity — compute, vertex, fragment
 // ===========================================================================
 
-fn lowers_nucleum_annotation_to_compute_shader_stage() {
+fn lowers_kernel_annotation_to_compute_shader_stage() {
     let unit = analyze("@ nucleum\nfunctio kernel_entry() → vacuum { redde }");
     let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .map(|lowered| lowered.validated.into_parts().0)
@@ -4955,7 +4955,7 @@ fn conflicting_shader_annotations_emit_diagnostic() {
 }
 
 #[test]
-fn conflicting_shader_annotations_with_nucleum_emit_diagnostic() {
+fn conflicting_shader_annotations_with_kernel_emit_diagnostic() {
     // @kernel + @vertex must also produce a diagnostic.
     let unit = analyze("@ nucleum\n@ vertex\nfunctio conflict() → vacuum { redde }");
     let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).unwrap_err();
@@ -4968,7 +4968,7 @@ fn conflicting_shader_annotations_with_nucleum_emit_diagnostic() {
 }
 
 #[test]
-fn lowers_vertex_method_inside_genus_to_shader_stage() {
+fn lowers_vertex_method_inside_class_to_shader_stage() {
     let unit = analyze(
         "genus Renderer {\n  varia numerus dummy = 0\n  @ vertex\n  functio draw() → vacuum { redde }\n}\n\nincipit {\n  sit _ r ← Renderer {}\n}",
     );
@@ -4988,7 +4988,7 @@ fn lowers_vertex_method_inside_genus_to_shader_stage() {
 }
 
 #[test]
-fn lowers_fragment_method_inside_genus_to_shader_stage() {
+fn lowers_fragment_method_inside_class_to_shader_stage() {
     let unit = analyze(
         "genus Renderer {\n  varia numerus dummy = 0\n  @ fragment\n  functio shade() → vacuum { redde }\n}\n\nincipit {\n  sit _ r ← Renderer {}\n}",
     );
@@ -5231,7 +5231,7 @@ fn variant_payload_produces_named_fields_when_metadata_and_arity_match() {
 // N — Shared MIR CLI-program lowering (wasm-host-parity promotion packet P1)
 // ---------------------------------------------------------------------------
 
-fn analyze_exemplum_for_mir(rel: &str) -> AnalyzedModule {
+fn analyze_example_for_mir(rel: &str) -> AnalyzedModule {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(rel);
@@ -5307,7 +5307,7 @@ fn cli_fixture_family_lowers_through_default_path() {
         "reference/annotation/optio/optio-braced.fab",
     ];
     for fixture in fixtures {
-        let analysis = analyze_exemplum_for_mir(fixture);
+        let analysis = analyze_example_for_mir(fixture);
         let lowered = lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
             .unwrap_or_else(|errors| panic!("{fixture} must lower through the default path: {errors:?}"));
         let surfaces = record_aggregate_fields(lowered.validated.program(), &lowered.interner);
@@ -5323,7 +5323,7 @@ fn cli_fixture_family_lowers_through_default_path() {
 /// (global + command-local) are both constructed from the descriptor.
 #[test]
 fn cli_fab_subcommand_records_carry_option_and_operand_binding() {
-    let analysis = analyze_exemplum_for_mir("reference/annotation/cli/cli.fab");
+    let analysis = analyze_example_for_mir("reference/annotation/cli/cli.fab");
     let lowered =
         lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).expect("lower cli/cli.fab");
     let surfaces = record_aggregate_fields(lowered.validated.program(), &lowered.interner);
@@ -5365,7 +5365,7 @@ fn cli_fab_subcommand_records_carry_option_and_operand_binding() {
 /// array aggregate.
 #[test]
 fn cli_option_and_operand_binding_typed_defaults() {
-    let optio = analyze_exemplum_for_mir("reference/keyword/optio/optio.fab");
+    let optio = analyze_example_for_mir("reference/keyword/optio/optio.fab");
     let lowered =
         lower_analyzed_unit(optio.application_view(), MirLoweringOptions::default()).expect("lower optio/optio.fab");
     let surfaces = record_aggregate_fields(lowered.validated.program(), &lowered.interner);
@@ -5391,7 +5391,7 @@ fn cli_option_and_operand_binding_typed_defaults() {
         "undefaulted value option is nihil, got: {count:?}"
     );
 
-    let operandus = analyze_exemplum_for_mir("reference/keyword/operandus/operandus.fab");
+    let operandus = analyze_example_for_mir("reference/keyword/operandus/operandus.fab");
     let lowered = lower_analyzed_unit(operandus.application_view(), MirLoweringOptions::default())
         .expect("lower operandus/operandus.fab");
     let entry = lowered
@@ -5420,7 +5420,7 @@ fn cli_option_and_operand_binding_typed_defaults() {
 /// Shared analysis path: prepare the program-layer import contract and
 /// analyze a corpus fixture. Bare `analyze_source` stays fail-closed
 /// (empty contracts); on-disk async providers need the prepared path.
-fn analyze_exemplum_for_mir_async(rel: &str) -> AnalyzedModule {
+fn analyze_example_for_mir_async(rel: &str) -> AnalyzedModule {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(rel);
@@ -5451,7 +5451,7 @@ fn async_fixture_family_analyzes_and_lowers_through_shared_path() {
         "reference/concept/async-tempus-dormiet/async-tempus-dormiet.fab",
         "reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
     ] {
-        let analysis = analyze_exemplum_for_mir_async(fixture);
+        let analysis = analyze_example_for_mir_async(fixture);
         assert!(
             !analysis
                 .diagnostics
@@ -5474,8 +5474,8 @@ fn async_fixture_family_analyzes_and_lowers_through_shared_path() {
 /// `await tempus.dormiet(ms)` lowers the awaited provider call (the promissum
 /// carrier temp) and discards the payload; the tempus:dormiet route survives.
 #[test]
-fn async_tempus_tacebit_lowers_provider_call_and_discards_payload() {
-    let analysis = analyze_exemplum_for_mir_async("reference/concept/async-tempus-dormiet/async-tempus-dormiet.fab");
+fn async_tempus_await_lowers_provider_call_and_discards_payload() {
+    let analysis = analyze_example_for_mir_async("reference/concept/async-tempus-dormiet/async-tempus-dormiet.fab");
     let lowered =
         lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).expect("lower async tempus");
     let dump = crate::mir::dump_program(lowered.validated.program());
@@ -5493,8 +5493,8 @@ fn async_tempus_tacebit_lowers_provider_call_and_discards_payload() {
 /// `await_const` on a promissum-returning receiver binds the payload carrier
 /// into the awaited local (the shared payload-carrier fact).
 #[test]
-fn async_solum_await_const_binds_payload_carrier() {
-    let analysis = analyze_exemplum_for_mir_async("reference/concept/async-fs-leget/async-solum-leget.fab");
+fn async_only_await_const_binds_payload_carrier() {
+    let analysis = analyze_example_for_mir_async("reference/concept/async-fs-leget/async-solum-leget.fab");
     let lowered = lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
         .expect("lower async solum leget");
     let dump = crate::mir::dump_program(lowered.validated.program());
@@ -5512,7 +5512,7 @@ fn async_solum_await_const_binds_payload_carrier() {
 /// enclosing function's declared return carrier so the return terminator
 /// validates against the declared (payload) return type.
 #[test]
-fn reddet_awaits_promissum_and_returns_payload() {
+fn return_await_awaits_promise_and_returns_payload() {
     let source = r"
 functio fetch() fiet → numerus {
     redde 42
@@ -5703,7 +5703,7 @@ fn count_occurrences(haystack: &str, needle: &str) -> usize {
 }
 
 #[test]
-fn conversio_assign_lowers_through_shared_conversion_owner() {
+fn conversion_assign_lowers_through_shared_conversion_owner() {
     // `count ↤ "42"` must lower through the shared `↦` conversion owner
     // (`lower_conversio`) exactly once, then store into the destination place
     // exactly once — no codegen-only rewrite duplicating evaluation.
@@ -5726,7 +5726,7 @@ fn conversio_assign_lowers_through_shared_conversion_owner() {
 }
 
 #[test]
-fn conversio_assign_typed_init_lowers_single_convert_then_store() {
+fn conversion_assign_typed_init_lowers_single_convert_then_store() {
     // `sit numerus n ↤ "42"`: the destination is the local being declared;
     // convert the source to the written type once, store once.
     let dump = dump_source("incipit {\n  sit numerus n ↤ \"42\"\n}\n");
@@ -5744,7 +5744,7 @@ fn conversio_assign_typed_init_lowers_single_convert_then_store() {
 }
 
 #[test]
-fn conversio_assign_recovery_lowers_through_conversion_recovery_slot() {
+fn conversion_assign_recovery_lowers_through_conversion_recovery_slot() {
     // `⊥` default travels through the same conversion intrinsic as `↦`.
     let dump = dump_source("incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ 0\n}\n");
     assert!(
@@ -5758,7 +5758,7 @@ fn conversio_assign_recovery_lowers_through_conversion_recovery_slot() {
 }
 
 #[test]
-fn conversio_assign_call_recovery_is_deferred_out_of_the_main_flow() {
+fn conversion_assign_call_recovery_is_deferred_out_of_the_main_flow() {
     // CTO-3: a side-effecting `⊥ fb()` recovery CALL is lowered into an
     // orphan block — NOT into the main (bb0) flow — so it cannot run when the
     // conversion succeeds (fallback-not-run-on-success; the runner invokes it
@@ -5778,7 +5778,7 @@ fn conversio_assign_call_recovery_is_deferred_out_of_the_main_flow() {
 }
 
 #[test]
-fn conversio_recovery_with_branching_fallback_validates_as_a_recovery_region() {
+fn conversion_recovery_with_branching_fallback_validates_as_a_recovery_region() {
     // need: a `⊥` fallback with its own branches (`c ✓ fb() ✗ 0`)
     // lowers into a detached multi-block recovery region; validation must
     // accept the whole region, not only its tail block.
@@ -5792,7 +5792,7 @@ fn conversio_recovery_with_branching_fallback_validates_as_a_recovery_region() {
 }
 
 #[test]
-fn conversio_assign_chain_lowers_inner_then_outer_conversion() {
+fn conversion_assign_chain_lowers_inner_then_outer_conversion() {
     // Right-associated chain `a ↤ b ↤ "42"`: the inner conversion feeds the
     // outer conversion; exactly two conversions, one store per link.
     let dump = dump_source("incipit {\n  varia numerus a ← 0\n  varia numerus b ← 0\n  a ↤ b ↤ \"42\"\n}\n");
@@ -5824,7 +5824,7 @@ fn sequential_reduction_sum_identity_term_lowers_to_a_fold() {
 }
 
 #[test]
-fn sequential_reduction_sum_without_apud_lowers_rank1() {
+fn sequential_reduction_sum_without_at_lowers_rank1() {
     let dump = dump_source(
         r"functio total(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a sit s { redde s }
@@ -5834,7 +5834,7 @@ fn sequential_reduction_sum_without_apud_lowers_rank1() {
 }
 
 #[test]
-fn reduction_max_without_apud_matches_apud_form() {
+fn reduction_max_without_at_matches_at_form() {
     let source = r#"+++
 locale = "en"
 +++
@@ -5866,7 +5866,7 @@ main {
 }
 
 #[test]
-fn sequential_reduction_sum_numerus_term_folds_int_zero() {
+fn sequential_reduction_sum_integer_term_folds_int_zero() {
     let dump = dump_source(
         r"functio total(tensor<i32, [4]> a) → i32 {
     redde reducta via summa ex a apud [i] sit s { redde s }
@@ -5900,7 +5900,7 @@ fn sequential_reduction_sum_transformed_term_folds_per_element_body() {
 }
 
 #[test]
-fn filum_reduction_sum_lowers_to_declared_plan_entry() {
+fn thread_reduction_sum_lowers_to_declared_plan_entry() {
     // SFR-5: the `filum` spelling lowers to the declared `FilumReduce` (the
     // kernel-plan entry), never inline base-lane MIR.
     let unit = analyze(
@@ -5917,7 +5917,7 @@ functio k(tensor<f32, [256]> a) → f32 {
 }
 
 #[test]
-fn lista_elementwise_dynamic_pair_lowers_to_array_mir_op() {
+fn list_elementwise_dynamic_pair_lowers_to_array_mir_op() {
     let dump = dump_source(
         r"functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> {
     redde a + b
@@ -5935,7 +5935,7 @@ fn lista_elementwise_dynamic_pair_lowers_to_array_mir_op() {
 // `N` (the audit defect), so a bounded pair takes the runtime op like any other
 // pair and the runner pairs the live lengths.
 #[test]
-fn lista_elementwise_literal_bounds_take_the_runtime_op() {
+fn list_elementwise_literal_bounds_take_the_runtime_op() {
     let dump = dump_source(
         r"functio addita(lista<numerus, magnitudo 3> a, lista<numerus, magnitudo 3> b) → lista<numerus, magnitudo 3> {
     redde a + b
@@ -6006,7 +6006,7 @@ incipit {
 }
 
 #[test]
-fn copia_filtrata_and_mappata_walk_on_the_runner() {
+fn set_filter_and_map_walk_on_the_runner() {
     // GAPS #44 / collections C1: a `copia` receiver walks the collection
     // transform. The set is snapshotted into a `lista<T>` before the loop and
     // the result is rebuilt as a set, which is unordered (D19.2), so each
@@ -6024,7 +6024,7 @@ fn copia_filtrata_and_mappata_walk_on_the_runner() {
 }
 
 #[test]
-fn itera_ab_walks_an_intervallum_value() {
+fn for_range_walks_an_range_value() {
     // GAPS #44 / collections C3: `faber check` admits `itera ab` over a value
     // whose type is `intervallum`, but lowering must materialize the stored
     // interval into a `lista<T>` and walk it in order rather than decline with
@@ -6260,7 +6260,7 @@ fn a_host_function_keeps_the_storage_preserving_copy_into() {
 }
 
 #[test]
-fn bounded_append_inside_fac_cape_lowers_through_a_failable_helper() {
+fn bounded_append_inside_do_catch_lowers_through_a_failable_helper() {
     // Need: a fixed-capacity `appende` is a bare runtime call with no
     // error edge, so a `fac … cape` directly around it never caught the
     // capacity failure. Inside a handler it must lower to a `try_call` of a

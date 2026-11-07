@@ -1,4 +1,4 @@
-//! Tests for octeti hex literal decoding and validation.
+//! Tests for byte hex literal decoding and validation.
 //! Proves: compact and spaced hex forms decode correctly; invalid
 //! characters and odd digit counts are rejected.
 

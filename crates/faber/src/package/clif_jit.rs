@@ -305,6 +305,7 @@ pub fn run_default_engine_or_decline(
     let (diagnostics, locale_pack) =
         match compile_jit(input, locale, diagnostics_locale, device_mode) {
             JitCompile::Accepted { image, .. } => {
+                eprintln!("engine: clif-jit");
                 if note {
                     eprintln!("debug: engine: clif-jit (default)");
                 }
