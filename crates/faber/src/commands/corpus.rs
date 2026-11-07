@@ -25,7 +25,8 @@
 //! single-file header may also carry the corpus reject oracle `diagnostics = ["CODE:issue", ...]`
 //! (operator decision 2026-11-04): the case is then refused with every token present on any
 //! target it runs on — the same key `scripta/grammar-reject-harness` enforces on exempla — and
-//! an explicit pin still overrides it. A `runner` target pin may set `device_mode = "explicit"`
+//! an explicit pin still overrides it. `[case.expect].stderr_contains` can additionally pin the
+//! rendered explanation. A `runner` target pin may set `device_mode = "explicit"`
 //! or `"eligible"`; the runner forwards that choice to `--device-mode` and leaves the CLI default
 //! untouched when omitted. Other header keys belong to the corpus and the compiler and are
 //! ignored. A bare input is judged the same way as a single-file case.
@@ -1810,10 +1811,9 @@ fn resolve_case(
     }
     match expectation.outcome {
         Outcome::KnownFail if !expectation.reject_tokens.is_empty() => {
-            // The synthesized header `diagnostics` oracle: its tokens are the
-            // oracle (judged by `judge_reject_tokens`), so the fragment
-            // requirement written pins must satisfy does not apply. The pin is
-            // built here, not read, so its shape needs no further admission.
+            // The synthesized header `diagnostics` oracle requires every issue token. An optional
+            // case-level stderr fragment further pins the rendered explanation for that issue.
+            // The pin is built here, not read, so its shape needs no further admission.
         }
         Outcome::KnownFail
             if !(matches!(expectation.phase.as_deref(), Some("emit" | "build" | "run"))
@@ -2299,11 +2299,12 @@ fn judge_pass(
 
 /// Judge a case whose header declares a `diagnostics` reject oracle (its tokens ride the
 /// expectation as `reject_tokens`): the child must be refused with every token present — the
-/// same oracle `scripta/grammar-reject-harness` enforces on corpus exempla. A clean exit, or a
-/// refusal missing a token, fails; a matching refusal reports through the `rejects` label
-/// (`rejected`). `None` when the case carries no such oracle, leaving the caller's own judge
-/// in charge. Tokens are searched in stderr and stdout concatenated, the same combined view
-/// the grammar harness checks, because lanes differ in where diagnostics land.
+/// same oracle `scripta/grammar-reject-harness` enforces on corpus exempla. When
+/// `[case.expect].stderr_contains` is supplied, the rendered explanation must also contain that
+/// fragment. A clean exit, missing token, or changed explanation fails; a matching refusal reports
+/// through the `rejects` label (`rejected`). `None` when the case carries no such oracle, leaving
+/// the caller's own judge in charge. Tokens are searched in stderr and stdout concatenated, the
+/// same combined view the grammar harness checks, because lanes differ in where diagnostics land.
 pub(super) fn judge_reject_tokens(
     case: &Case,
     output: &Output,
@@ -2328,17 +2329,27 @@ pub(super) fn judge_reject_tokens(
         .map(String::as_str)
         .filter(|token| !combined.contains(*token))
         .collect();
-    if missing.is_empty() {
-        Some((case.relabel_expected_fail("expected-fail"), None))
-    } else {
-        Some((
+    if !missing.is_empty() {
+        return Some((
             "fail",
             Some(format!(
                 "reject diagnostic token(s) missing: {}",
                 missing.join(", ")
             )),
-        ))
+        ));
     }
+    if let Some(fragment) = case
+        .expect
+        .as_ref()
+        .and_then(|expected| expected.stderr_contains.as_deref())
+        && !String::from_utf8_lossy(&output.stderr).contains(fragment)
+    {
+        return Some((
+            "fail",
+            Some(format!("reject stderr fragment missing: {fragment}")),
+        ));
+    }
+    Some((case.relabel_expected_fail("expected-fail"), None))
 }
 
 /// Judge a known-fail or rejects pin on a lane whose child is this same
