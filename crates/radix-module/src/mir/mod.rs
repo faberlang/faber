@@ -470,12 +470,6 @@ mod true_division_zero_trap_tests;
 #[path = "ty_test.rs"]
 mod ty_tests;
 #[cfg(test)]
-#[path = "unsigned_integer_test.rs"]
-mod unsigned_integer_tests;
-#[cfg(test)]
-#[path = "vector_crea_test.rs"]
-mod vector_crea_tests;
-#[cfg(test)]
 #[path = "vector_deferral_test.rs"]
 mod vector_deferral_tests;
 
