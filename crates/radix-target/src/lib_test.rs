@@ -214,8 +214,8 @@ fn merged_consumer_package_compile_is_metal_text_only() {
 }
 
 /// The package-MIR artifact routes are exactly the runner artifact family:
-/// scena on its own route, the two fmir image spellings sharing the
-/// fmir-text route, and no other target preparing an artifact.
+/// `scena` on its own route, the two `fmir` image spellings sharing the
+/// `fmir-text` route, and no other target preparing an artifact.
 #[test]
 fn package_mir_artifact_routes_are_the_runner_artifact_family() {
     for target in Target::ALL {
