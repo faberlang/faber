@@ -858,6 +858,21 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Valor)
                     )
         );
+        let open_struct = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types
+                            .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+        );
         // `value ↦ list<value>` copies the document's list; the runner's element extraction
         // onto `value` is the identity, so no element is checked. Other element types extract
         // (and may fail) one element at a time, which has no native route yet.
@@ -939,6 +954,7 @@ impl<'a> ClifCapability<'a> {
             || json_as_value
             || value_as_json
             || open_map
+            || open_struct
             || open_list
             || open_bytes
             || struct_as_json

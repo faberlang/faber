@@ -830,6 +830,34 @@ fn references_are_values_or_shared_handles() {
     assert_eq!(gaps[0].shape(), "reference value");
 }
 
+#[test]
+fn valor_to_struct_collection_extraction_is_admitted_for_native_lowering() {
+    let mut types = TypeTable::new();
+    let valor = ty(&types, Primitive::Valor);
+    let genus = MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(42))));
+    let program = single_function(FunctionShape {
+        params: vec![param(0, valor)],
+        locals: vec![local(1, genus)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            explicit_conversion(valor, genus),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            genus,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "valor-to-genus collection extraction: {verdict:?}"
+    );
+}
+
 /// `sermo` is a builtin frame struct; the classifier recognizes a conversation
 /// handle by the `SermoOpen` result type, so the fixture only needs one builtin
 /// struct identity to stand in for it.
