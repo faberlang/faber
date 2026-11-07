@@ -442,10 +442,11 @@ struct TargetExpectation {
     /// phase (the run, for the in-memory lanes; lint for canonical). A passing canonical
     /// pin must explicitly select `run` to build an executable and compare runtime output.
     phase: Option<String>,
-    /// What oracle a `known-fail` pin has: `diagnostic` (the default), `stdout-mismatch`,
-    /// `nonzero-exit`, `exit-mismatch`, or `timeout`. `stdout-mismatch`, `nonzero-exit`, and
+    /// What oracle a `known-fail` pin has: `diagnostic` (the default), stdout/stderr mismatch,
+    /// `nonzero-exit`, `exit-mismatch`, or `timeout`. Output mismatch, exit, and timeout pins
+    /// have their matching run oracles.
     /// `exit-mismatch` judge run output/status; `timeout` requires the run phase and a positive
-    /// `timeout_secs`. The `runner` and `clif-jit` lanes accept stdout mismatch and timeout but
+    /// `timeout_secs`. The `runner` and `clif-jit` lanes accept stdout/stderr mismatch and timeout but
     /// reject exit-only failure kinds. Timeout pins use no diagnostic or output oracle.
     failure_kind: Option<String>,
     /// Exact process exit code sustaining a known `exit-mismatch` run pin. `None` leaves the
@@ -1893,7 +1894,12 @@ fn resolve_case(
                     && expectation.phase.as_deref() != Some("run"))
                 || !matches!(
                     expectation.failure_kind.as_deref().unwrap_or("diagnostic"),
-                    "diagnostic" | "stdout-mismatch" | "nonzero-exit" | "exit-mismatch" | "timeout"
+                    "diagnostic"
+                        | "stdout-mismatch"
+                        | "stderr-mismatch"
+                        | "nonzero-exit"
+                        | "exit-mismatch"
+                        | "timeout"
                 )
                 || (expectation.failure_kind.as_deref() == Some("timeout")
                     && (expectation.phase.as_deref() != Some("run")
@@ -1905,6 +1911,9 @@ fn resolve_case(
                 || (expectation.failure_kind.as_deref() == Some("stdout-mismatch")
                     && (expectation.phase.as_deref() != Some("run")
                         || expect.as_ref().is_none_or(|item| item.stdout.is_none())))
+                || (expectation.failure_kind.as_deref() == Some("stderr-mismatch")
+                    && (expectation.phase.as_deref() != Some("run")
+                        || expect.as_ref().is_none_or(|item| item.stderr.is_none())))
                 || (expectation.failure_kind.as_deref() == Some("nonzero-exit")
                     && (expectation.phase.as_deref() != Some("run")
                         || expect.as_ref().is_none_or(|item| !item.exit_nonzero)))
@@ -1915,14 +1924,20 @@ fn resolve_case(
                             .is_none_or(|item| item.exit == 0 || item.exit_nonzero)))
                 || (!matches!(
                     expectation.failure_kind.as_deref(),
-                    Some("stdout-mismatch" | "nonzero-exit" | "exit-mismatch" | "timeout")
+                    Some(
+                        "stdout-mismatch"
+                            | "stderr-mismatch"
+                            | "nonzero-exit"
+                            | "exit-mismatch"
+                            | "timeout"
+                    )
                 ) && expectation
                     .diagnostic_contains
                     .as_ref()
                     .is_none_or(String::is_empty)) =>
         {
             return Err(format!(
-                "{id}: known-fail requires a supported phase and a stable diagnostic, stdout-mismatch, nonzero-exit, exit-mismatch oracle or timeout oracle; timeout requires a run phase, timeout_secs, and no diagnostic/output oracles"
+                "{id}: known-fail requires a supported phase and a stable diagnostic, stdout/stderr-mismatch, nonzero-exit, exit-mismatch oracle or timeout oracle; timeout requires a run phase, timeout_secs, and no diagnostic/output oracles"
             ));
         }
         Outcome::Pass
@@ -2590,12 +2605,10 @@ pub(super) fn judge_reject_tokens(
 }
 
 /// Judge a known-fail or rejects pin on a lane whose child is this same
-/// faber binary (`runner`, `clif-jit` — the kinds those lanes refuse at load
-/// leave only two shapes here): either the run's own stdout oracle
-/// (`stdout-mismatch`, where a golden that *differs* is the pinned
-/// divergence) or a diagnostic fragment on stderr, where the compile and run
-/// diagnostics land. An unexpected pass or a changed diagnostic fails the
-/// case — the pin is stale and must be updated, not silently retired.
+/// faber binary (`runner`, `clif-jit`): stdout/stderr mismatch pins compare the
+/// corresponding golden while diagnostic pins match a stderr fragment. An
+/// unexpected match or changed diagnostic fails the case — the pin is stale
+/// and must be updated, not silently retired.
 fn judge_known_fail(
     case: &Case,
     expected_stdout: Option<&Golden>,
@@ -2630,6 +2643,32 @@ fn judge_known_fail(
             (
                 "fail",
                 Some("unexpected output match; update target expectation".to_owned()),
+            )
+        }
+    } else if case.target.failure_kind.as_deref() == Some("stderr-mismatch") {
+        let expected = match case.expected() {
+            Ok(expected) => expected,
+            Err(reason) => return ("fail", Some(reason)),
+        };
+        let differs = expected.stderr.as_ref().is_some_and(|fixture| {
+            !fixture
+                .read()
+                .stderr_matches(&without_engine_route_lines(&output.stderr))
+        });
+        if !exit_matches(&expected, &output.status) {
+            (
+                "fail",
+                Some(format!(
+                    "exit mismatch: {}",
+                    render_exit_mismatch(&expected, &output.status)
+                )),
+            )
+        } else if differs {
+            ("expected-fail", None)
+        } else {
+            (
+                "fail",
+                Some("unexpected stderr match; update target expectation".to_owned()),
             )
         }
     } else {
@@ -2712,6 +2751,38 @@ fn judge_known_run_kind(case: &Case, output: &Output) -> Option<(&'static str, O
         }
     }
     match case.target.failure_kind.as_deref() {
+        Some("stderr-mismatch") => {
+            let expected = match case.expected() {
+                Ok(expected) => expected,
+                Err(reason) => return Some(("fail", Some(reason))),
+            };
+            if !exit_matches(&expected, &output.status) {
+                return Some((
+                    "fail",
+                    Some(format!(
+                        "exit mismatch: {}",
+                        render_exit_mismatch(&expected, &output.status)
+                    )),
+                ));
+            }
+            let Some(fixture) = expected.stderr.as_ref() else {
+                return Some((
+                    "fail",
+                    Some(format!("{}: stderr-mismatch has no stderr golden", case.id)),
+                ));
+            };
+            let golden = fixture.read();
+            Some(
+                if golden.stderr_matches(&without_engine_route_lines(&output.stderr)) {
+                    (
+                        "fail",
+                        Some("unexpected stderr match; update target expectation".to_owned()),
+                    )
+                } else {
+                    ("expected-fail", None)
+                },
+            )
+        }
         Some("stdout-mismatch") => {
             let expected = match case.expected() {
                 Ok(expected) => expected,

@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    judge_pass, parse_case, parse_source_case, run_bounded, run_case, runner_lower_args,
-    runner_run_args, runner_run_args_with_output_dir, single_case,
+    judge_known_fail, judge_pass, parse_case, parse_source_case, run_bounded, run_case,
+    runner_lower_args, runner_run_args, runner_run_args_with_output_dir, single_case,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -67,6 +67,46 @@ fn output_with_raw_status(raw_status: i32) -> Output {
         stdout: Vec::new(),
         stderr: Vec::new(),
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
+    let mut pinned = case(&[]);
+    pinned.target.outcome = Outcome::KnownFail;
+    pinned.target.phase = Some("run".to_owned());
+    pinned.target.failure_kind = Some("stderr-mismatch".to_owned());
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: Some(Fixture::text("skipped: forty\n")),
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let no_warning = Output {
+        status: ExitStatus::from_raw(0),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    assert_eq!(
+        judge_known_fail(&pinned, None, &no_warning),
+        ("expected-fail", None)
+    );
+
+    let warning_present = Output {
+        status: ExitStatus::from_raw(0),
+        stdout: Vec::new(),
+        stderr: b"skipped: forty\n".to_vec(),
+    };
+    assert_eq!(
+        judge_known_fail(&pinned, None, &warning_present),
+        (
+            "fail",
+            Some("unexpected stderr match; update target expectation".to_owned())
+        )
+    );
 }
 
 #[cfg(unix)]
