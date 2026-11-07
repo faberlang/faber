@@ -1198,16 +1198,8 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
-    /// Guard literal capacity before mutation; computed capacities decline.
-    pub(super) fn collection_append_list(
-        &mut self,
-        args: &[MirOperand],
-        receiver: &MirOperand,
-        handle: Value,
-    ) -> Lowered<()> {
-        let [_, item] = args else {
-            return Err(Decline::new("append arity"));
-        };
+    /// Guard literal capacity before any append-like operation; computed capacities decline.
+    fn guard_bounded_append(&mut self, receiver: &MirOperand, handle: Value) -> Lowered<()> {
         if let Type::BoundedArray { capacity, .. } = resolve(
             self.state.input.types,
             self.operand_type(receiver)?.semantic_id(),
@@ -1228,6 +1220,20 @@ impl FunctionLower<'_, '_> {
                 .icmp(IntCC::SignedGreaterThanOrEqual, live, limit);
             self.trap_if(full, "bounded collection push at capacity")?;
         }
+        Ok(())
+    }
+
+    /// Guard literal capacity before mutation; computed capacities decline.
+    pub(super) fn collection_append_list(
+        &mut self,
+        args: &[MirOperand],
+        receiver: &MirOperand,
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, item] = args else {
+            return Err(Decline::new("append arity"));
+        };
+        self.guard_bounded_append(receiver, handle)?;
         let element = self.element_type(self.operand_type(receiver)?)?;
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
@@ -1653,6 +1659,7 @@ impl FunctionLower<'_, '_> {
             let [_, item] = args else {
                 return Err(Decline::new("append arity"));
             };
+            self.guard_bounded_append(receiver, handle)?;
             let element = self.element_type(self.operand_type(receiver)?)?;
             let (value, item_rep) = self.element_operand(item, element)?;
             let tag = self.cell_tag_value(item_rep, element)?;
