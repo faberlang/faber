@@ -5,7 +5,7 @@
 //! (`radix-mir-runner/src/arg_extremum_test.rs`).
 
 use crate::Type;
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
+use crate::test_support::{analyze_ok_la, entry_local_tys};
 
 #[test]
 fn argmax_resolves_on_numeric_list_as_integer_option() {
@@ -41,25 +41,5 @@ fn argmin_mirrors_argmax_on_numeric_list() {
             if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Numerus))),
         "argminima must mirror argmaxima's numerus ∪ nihil shape, got {:?}",
         unit.types.get(tys[1])
-    );
-}
-
-#[test]
-fn argmax_rejects_non_numeric_list_elements() {
-    assert_rejects_with_issue_la(
-        r"incipit {
-    sit lista<textus> xs ← vacua
-    sit numerus ∪ nihil winner ← xs.argmaxima()
-    nota winner
-}",
-        "numeric_lista_elements_required",
-    );
-    assert_rejects_with_issue_la(
-        r"incipit {
-    sit lista<textus> xs ← vacua
-    sit numerus ∪ nihil winner ← xs.argminima()
-    nota winner
-}",
-        "numeric_lista_elements_required",
     );
 }

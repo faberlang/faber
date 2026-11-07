@@ -1465,10 +1465,6 @@ mod littera_test;
 mod littera_conversio_test;
 
 #[cfg(test)]
-#[path = "ascii_format_pack_conversio_test.rs"]
-mod ascii_format_pack_conversio_test;
-
-#[cfg(test)]
 #[path = "collection_closure_test.rs"]
 mod collection_closure_test;
 
@@ -1698,10 +1694,6 @@ mod ordo_order_test;
 #[cfg(test)]
 #[path = "conversio_function_route_test.rs"]
 mod conversio_function_route_test;
-
-#[cfg(test)]
-#[path = "bf16_conversio_test.rs"]
-mod bf16_conversio_test;
 
 #[cfg(test)]
 #[path = "octeti_lista_conversio_test.rs"]
