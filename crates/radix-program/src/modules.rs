@@ -149,8 +149,7 @@ pub use radix_codegen_shared::sanitize_rust_module_ident;
 pub fn detect_module_name_collisions(
     files: &[super::PackageFile],
 ) -> Vec<radix_module::diagnostics::Diagnostic> {
-    let mut owners: std::collections::BTreeMap<&[String], &Path> =
-        std::collections::BTreeMap::new();
+    let mut owners: BTreeMap<&[String], &Path> = BTreeMap::new();
     let mut collisions = Vec::new();
     for file in files {
         let Some(prior) = owners.get(file.module_segments.as_slice()) else {
