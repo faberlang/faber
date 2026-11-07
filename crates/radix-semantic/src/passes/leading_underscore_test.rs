@@ -113,6 +113,11 @@ fn union_variant_warns_as_type() {
 }
 
 #[test]
+fn size_binding_warns() {
+    assert_single("magnitudo _N ← 4", "_N", "local");
+}
+
+#[test]
 fn static_warns() {
     assert_single("fixum numerus _LIMES = 4096", "_LIMES", "constant");
 }
