@@ -440,18 +440,17 @@ impl<'a> ClifCapability<'a> {
             ))
             .then(|| Gap::Subset("interval value".to_owned())),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
+            // The object route has no device session for tensor handles; retain the value family
+            // in this policy refusal instead of lumping it in with other device payloads.
             Type::Tensor(element, _) if self.device.is_some() => {
-                // The bridge stores dense cells keyed by the element's backing kind;
-                // an element without one (boxed, record, vector lanes) keeps the refusal.
                 crate::lower::dense_kind_code(self.types, *element)
                     .is_none()
-                    .then(|| Gap::Policy("device value".to_owned()))
+                    .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
-            Type::Tensor(..)
-            | Type::Matrix(..)
-            | Type::Sparsa(..)
-            | Type::Atomic(_)
-            | Type::TensorEdgePolicy(_) => Some(Gap::Policy("device value".to_owned())),
+            Type::Tensor(..) => Some(Gap::Policy("device value (tensor)".to_owned())),
+            Type::Matrix(..) | Type::Sparsa(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
+                Some(Gap::Policy("device value".to_owned()))
+            }
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
