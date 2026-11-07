@@ -50,7 +50,13 @@ fn main() -> ExitCode {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     let corpus = corpus.canonicalize().unwrap_or(corpus);
     let mut files = Vec::new();
-    collect_exempla(&corpus, &mut files);
+    if let Err(error) = collect_exempla(&corpus, &mut files) {
+        eprintln!(
+            "compat_measure: cannot read corpus {}: {error}",
+            corpus.display()
+        );
+        return ExitCode::FAILURE;
+    }
     files.sort();
 
     let session = Session::new(Config::default());
@@ -78,18 +84,17 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn collect_exempla(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_exempla(&path, out);
+fn collect_exempla(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let file_type = std::fs::metadata(&path)?.file_type();
+        if file_type.is_dir() {
+            collect_exempla(&path, out)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("fab") {
             out.push(path);
         }
     }
+    Ok(())
 }
 
 /// HIR lane: one frontend pass, then the Faber source emitter's classifier.
