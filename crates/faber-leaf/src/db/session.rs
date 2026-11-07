@@ -264,7 +264,6 @@ fn run_query(
     commands: &Receiver<SessionCommand>,
     state: &SessionState,
 ) -> QueryAction {
-    let published_columns = columns;
     let mut rows =
         match user_sql::with_user_scope(|| statement.query(params_from_iter(values.iter()))) {
             Ok(rows) => rows,
@@ -279,7 +278,7 @@ fn run_query(
         };
     // Publish before stepping so consumers can establish their column mapping even for no rows.
     // A later automatic SQLite reprepare can change that mapping; next_query_row checks it again.
-    reply(Ok(query_metadata_reply(&published_columns)));
+    reply(Ok(query_metadata_reply(&columns)));
     let mut ordinal = 0_i64;
     loop {
         let Some(Incoming { route, args, reply }) = next_request(commands, state) else {
@@ -293,7 +292,7 @@ fn run_query(
                     reply(Err(error));
                     continue;
                 }
-                match next_query_row(&mut rows, &mut ordinal, &published_columns, path) {
+                match next_query_row(&mut rows, &mut ordinal, &columns, path) {
                     Ok(Some(row)) => reply(Ok(next_reply(false, row))),
                     Ok(None) => {
                         drop(rows);
