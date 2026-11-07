@@ -375,7 +375,7 @@ fn manifest_target_command_probe() {
     let input = std::env::var("FABER_MANIFEST_TARGET_PROBE_INPUT").expect("probe input");
     match operation.to_str().expect("probe operation") {
         "check" => super::cmd_check_package(
-            radix::services::CheckCommand {
+            &radix::services::CheckCommand {
                 device_mode: radix::module::driver::DeviceMode::Explicit,
                 input: vec![input],
                 package: true,

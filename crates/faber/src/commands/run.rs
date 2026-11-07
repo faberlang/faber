@@ -77,7 +77,7 @@ use device_route::{finish_device_run, finish_failed_device_run, try_device_sessi
 /// own the process can exit instead. Requested statistics writes may replace an execution status
 /// with a reporting failure. Denial-code names are validated, but neither those codes nor
 /// `deny_warnings` are installed as an interpreter warning policy here.
-pub(super) fn cmd_run(args: RunArgs) {
+pub(super) fn cmd_run(args: &RunArgs) {
     if matches!(args.target, Some(crate::cli::RunTarget::Runner)) {
         eprintln!(
             "error: `runner` is no longer a `faber run` target; use `--device reference` to select the MIR runner"
@@ -314,6 +314,7 @@ pub(super) fn cmd_run(args: RunArgs) {
         eprintln!("engine: device ({selection:?})");
     }
 
+    let decline_reason = fallback.as_ref().map(EngineRoute::detail);
     interpret_path(
         &input_path,
         &args.args,
@@ -327,7 +328,7 @@ pub(super) fn cmd_run(args: RunArgs) {
         args.stats_file.as_ref(),
         diagnostic_mode,
         "runner",
-        fallback.as_ref().map(|reason| reason.detail()),
+        decline_reason.as_deref(),
     );
 }
 
@@ -700,7 +701,7 @@ fn interpret_path(
     stats_file: Option<&std::path::PathBuf>,
     diagnostic_mode: radix::services::DiagnosticMode,
     host_engine: &str,
-    decline_reason: Option<String>,
+    decline_reason: Option<&str>,
 ) {
     let stats_requested = stats || stats_file.is_some();
     if super::archive::is_zip_archive(path) {
@@ -805,7 +806,11 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, decline_reason.clone(), None);
+                    .with_engine(
+                        host_engine,
+                        decline_reason.map(str::to_owned),
+                        None,
+                    );
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -918,7 +923,11 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, decline_reason.clone(), None);
+                    .with_engine(
+                        host_engine,
+                        decline_reason.map(str::to_owned),
+                        None,
+                    );
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
                     }

@@ -99,7 +99,7 @@ pub(crate) fn cmd_model(command: ModelCommand) {
 /// # Panics
 ///
 /// Propagates parser arithmetic/slicing panics; printing can panic if stdout cannot be written.
-fn cmd_model_inspect(args: ModelInspectArgs) {
+fn cmd_model_inspect(args: &ModelInspectArgs) {
     let path = &args.path;
 
     if !path.is_file() {
