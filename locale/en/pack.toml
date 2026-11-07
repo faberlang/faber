@@ -1177,8 +1177,8 @@ message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
 help = "write the handler before the condition: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "a '{fac}' block accepts at most one modifier"
-help = "keep one modifier; compose permissions and fault delivery through nested blocks"
+message = "a '{fac}' block accepts only one modifier; '{gregatim}' and legacy '{omnia}' occupy the same slot"
+help = "use one modifier only: '{gregatim}' is the canonical batch modifier, and legacy '{omnia}' remains accepted in that same slot"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "a comma no longer separates '{discerne}' subjects"

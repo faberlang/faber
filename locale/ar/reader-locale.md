@@ -205,6 +205,7 @@ are kept and marked medium.
 - row: lege - section: keywords - current: اقرأ - proposed: اقرأ - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `read` and the la row `lege`
 - row: lineam - section: keywords - current: سطرا - proposed: سطرا - confidence: medium - equals-latin-key: no - reason: سطرا is the indefinite accusative a line, matching the line-reading unit
 - row: omnia - section: keywords - current: الكل - proposed: الكل - confidence: high - equals-latin-key: no - reason: الكل is the idiomatic totaliser for all
+- row: gregatim - section: keywords - current: دفعة - proposed: دفعة - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: حرر - proposed: نسّق - confidence: medium - equals-latin-key: no - reason: حرر commands editing or setting free, not formatting a template (en `format`)
 - row: sparge - section: keywords - current: انشر - proposed: انشر - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `spread` and the la row `sparge`
 - row: ut - section: keywords - current: كـ - proposed: كـ - confidence: high - equals-latin-key: no - reason: كـ is the particle as, matching the alias role

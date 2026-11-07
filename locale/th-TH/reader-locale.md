@@ -251,6 +251,7 @@ covers multi-word names only.
 - row: lege - section: keywords - current: อ่าน - proposed: อ่าน - confidence: high - equals-latin-key: no - reason: อ่าน is the imperative read
 - row: lineam - section: keywords - current: บรรทัด - proposed: บรรทัด - confidence: high - equals-latin-key: no - reason: บรรทัด is the Thai noun for a line
 - row: omnia - section: keywords - current: ทั้งหมด - proposed: ทั้งหมด - confidence: high - equals-latin-key: no - reason: ทั้งหมด is the Thai all of a wildcard import
+- row: gregatim - section: keywords - current: เป็นชุด - proposed: เป็นชุด - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: จารึก - proposed: จัดรูปแบบ - confidence: medium - equals-latin-key: no - reason: จารึก is the archaic noun inscription, not the format operation
 - row: sparge - section: keywords - current: กระจาย - proposed: กระจาย - confidence: high - equals-latin-key: no - reason: กระจาย is the imperative spread of a destructuring
 - row: ut - section: keywords - current: ในชื่อ - proposed: ในนาม - confidence: medium - equals-latin-key: no - reason: ในชื่อ means in the name field and does not state the aliasing relation

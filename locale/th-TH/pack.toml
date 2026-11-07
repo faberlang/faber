@@ -101,6 +101,8 @@ axis = "แกน"
 lege = "อ่าน"
 lineam = "บรรทัด"
 omnia = "ทั้งหมด"
+# PROPOSAL (unreviewed): approved provisional spelling for the batch fac modifier; native-reader review pending.
+gregatim = "เป็นชุด"
 machina = "อุปกรณ์"
 idonea = "เข้าเกณฑ์"
 scriptum = "จารึก"
@@ -769,8 +771,8 @@ message = "ในลูป '{fac}' ต้องเขียน '{cape}' ก่�
 help = "เขียนตัวจัดการก่อนเงื่อนไข: {fac} … {cape} … {dum} …"
 
 [diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "บล็อก '{fac}' รับคำปรับได้หนึ่งคำ ไม่ใช้ '{omnia}' ร่วมกับ '{machina}'"
-help = "'{machina}' ส่งมอบข้อผิดพลาดทั้งหมดหนึ่งครั้งเมื่อจบบล็อกอยู่แล้ว ให้ตัด '{omnia}' ออก"
+message = "บล็อก '{fac}' ใช้คำปรับได้เพียงคำเดียว; '{gregatim}' และ '{omnia}' แบบเดิมใช้ช่องเดียวกัน"
+help = "ใช้คำปรับเพียงคำเดียว: '{gregatim}' เป็นคำปรับแบบชุดมาตรฐาน และยังยอมรับ '{omnia}' แบบเดิมในช่องเดียวกัน"
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "เครื่องหมายจุลภาคไม่ใช้คั่นหัวข้อของ '{discerne}' อีกต่อไป"

@@ -17,7 +17,7 @@ use crate::lexer::{LexError, LexErrorKind, LocaleSuggestion, Span, TokenKind, le
 use crate::locale::TypeBindingKind;
 use crate::parser::{ParseError, ParseErrorKind, parse};
 use crate::semantic::{CollectionKind, Primitive, SemanticError, SemanticErrorKind, TensorFamilyKind};
-use crate::syntax::{BindingPattern, ExprKind, StmtKind};
+use crate::syntax::{BindingPattern, ExprKind, FacModifier, StmtKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -80,30 +80,16 @@ fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> 
 pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] =
     &[("en", "conversion"), ("la", "conversion"), ("la", "nihil")];
 
-/// Locale rows intentionally deferred to the six-locale follow-up. This unit
-/// installs the new fac modifier spelling only in the English and Latin packs.
-const PENDING_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
-    ("ar", "gregatim"),
-    ("hi", "gregatim"),
-    ("th-TH", "gregatim"),
-    ("vi", "gregatim"),
-    ("zh-Hans", "gregatim"),
-    ("zh-Hant", "gregatim"),
-];
-
+/// Installed packs own the batch modifier spelling as part of the sealed keyword surface.
 pub(super) fn is_allowed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
     section == "keyword"
         && SEALED_KEYWORD_ROW_OMISSIONS
             .iter()
-            .chain(PENDING_KEYWORD_ROW_OMISSIONS)
             .any(|&(omitted_locale, omitted_key)| omitted_locale == pack_id && omitted_key == key)
 }
 
 fn assert_pack_keys_match(pack_id: &str, section: &str, mut expected: BTreeSet<String>, actual: BTreeSet<String>) {
-    for &(_, omitted_key) in SEALED_KEYWORD_ROW_OMISSIONS
-        .iter()
-        .chain(PENDING_KEYWORD_ROW_OMISSIONS)
-    {
+    for &(_, omitted_key) in SEALED_KEYWORD_ROW_OMISSIONS {
         if is_allowed_keyword_row_omission(pack_id, section, omitted_key) {
             expected.remove(omitted_key);
         }
@@ -229,6 +215,78 @@ fn locale_pack_completeness_all_installed_packs_own_scaffold_surface_keys() {
             pack_key_set(scaffold.types.keys()),
             pack_key_set(installed.types.keys()),
         );
+    }
+}
+
+#[test]
+fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
+    for (locale, spelling) in [
+        ("ar", "دفعة"),
+        ("hi", "बैच"),
+        ("th-TH", "เป็นชุด"),
+        ("vi", "theo_lô"),
+        ("zh-Hans", "批量"),
+        ("zh-Hant", "批量"),
+    ] {
+        let pack = installed_pack(locale);
+        assert_eq!(pack.keyword_latin_key(spelling), Some("gregatim"), "{locale}");
+        let fac = pack.keyword_surface(TokenKind::Fac).expect("localized fac");
+        let tacet = pack
+            .keyword_surface(TokenKind::Tacet)
+            .expect("localized tacet");
+        let source = format!("{fac} {spelling} {{ {tacet} }}");
+        let parsed = parse(lex_with_locale_pack(&source, &pack));
+        assert!(parsed.success(), "{locale} modifier should parse: {:?}", parsed.errors);
+        let program = parsed.program.as_ref().expect("fac program");
+        let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+            panic!("{locale} should parse a fac statement");
+        };
+        assert_eq!(fac_stmt.modifier, FacModifier::Batch, "{locale}");
+
+        let omnia = pack.contextual_keyword_surface("omnia");
+        let legacy = format!("{fac} {omnia} {{ {tacet} }}");
+        let parsed = parse(lex_with_locale_pack(&legacy, &pack));
+        assert!(parsed.success(), "{locale} legacy omnia should parse: {:?}", parsed.errors);
+        let program = parsed.program.as_ref().expect("legacy fac program");
+        let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+            panic!("{locale} legacy spelling should parse a fac statement");
+        };
+        assert_eq!(fac_stmt.modifier, FacModifier::Omnia, "{locale}");
+
+        let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
+        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        let identifier = format!("{sit} {numerus} {spelling} ← 1");
+        let parsed = parse(lex_with_locale_pack(&identifier, &pack));
+        assert!(
+            parsed.success(),
+            "{locale} modifier spelling remains an identifier outside fac: {:?}",
+            parsed.errors
+        );
+        let program = parsed.program.as_ref().expect("identifier program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("{locale} should parse an ordinary variable declaration");
+        };
+        assert!(matches!(var.binding, BindingPattern::Ident(_)), "{locale}");
+
+        for (first, second) in [
+            (spelling, omnia),
+            (omnia, spelling),
+            (spelling, spelling),
+            (omnia, omnia),
+        ] {
+            let source = format!("{fac} {first} {second} {{ {tacet} }}");
+            let parsed = parse(lex_with_locale_pack(&source, &pack));
+            assert!(
+                parsed.errors.iter().any(|error| {
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "issue" && arg.value == "fac_modifier_redundant")
+                }),
+                "{locale} pair/repetition should be PARSE020: {source:?}: {:?}",
+                parsed.errors
+            );
+        }
     }
 }
 

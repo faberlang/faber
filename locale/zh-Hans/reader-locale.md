@@ -222,6 +222,7 @@ included, so the pack's `apud` at line 3595 is deliberately unjudged here.
 - row: lege - section: keywords - current: 读取 - proposed: 读取 - confidence: high - equals-latin-key: no - reason: read input; 读取 is the read verb and matches read
 - row: lineam - section: keywords - current: 行 - proposed: 行 - confidence: high - equals-latin-key: no - reason: line unit; 行 is the line word and matches line
 - row: omnia - section: keywords - current: 全部 - proposed: 全部 - confidence: high - equals-latin-key: no - reason: wildcard import; 全部 is the all word and matches all
+- row: gregatim - section: keywords - current: 批量 - proposed: 批量 - confidence: low - equals-latin-key: no - reason: approved provisional spelling for the batch fac modifier; native-reader review required
 - row: scriptum - section: keywords - current: 格式化 - proposed: 格式化 - confidence: high - equals-latin-key: no - reason: template formatting; 格式化 is the format verb and matches format
 - row: sparge - section: keywords - current: 展开 - proposed: 展开 - confidence: high - equals-latin-key: no - reason: spread; 展开 is the standard spread word and matches spread
 - row: ut - section: keywords - current: 作为 - proposed: 作为 - confidence: high - equals-latin-key: no - reason: import alias; 作为 reads as as/alias and matches as
