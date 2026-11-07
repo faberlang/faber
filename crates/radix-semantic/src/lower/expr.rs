@@ -46,10 +46,7 @@ fn has_overflowing_template_index(template: &str) -> bool {
         if ch != '§' {
             continue;
         }
-        let start = chars
-            .peek()
-            .map(|(index, _)| *index)
-            .unwrap_or(template.len());
+        let start = chars.peek().map_or(template.len(), |(index, _)| *index);
         let mut end = start;
         while let Some((index, digit)) = chars.peek() {
             if !digit.is_ascii_digit() {
