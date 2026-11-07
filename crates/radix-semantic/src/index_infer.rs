@@ -228,13 +228,7 @@ impl IndexInferState {
     pub fn canonicalize(&mut self, types: &mut TypeTable, id: IndexId) -> IndexId {
         let resolved = self.resolve(types, id);
         match types.get_index(resolved).clone() {
-            IndexExpr::Infer(var) => {
-                if let Some(subst) = self.substitutions.get(&var).copied() {
-                    self.canonicalize(types, subst)
-                } else {
-                    resolved
-                }
-            }
+            IndexExpr::Infer(_) => resolved,
             IndexExpr::Tuple(dims) => {
                 let canonical = dims
                     .iter()
