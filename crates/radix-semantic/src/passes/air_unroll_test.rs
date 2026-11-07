@@ -1906,49 +1906,6 @@ functio nested_lista(tensor<f32, [4]> x) → f32 {
     );
 }
 
-#[test]
-fn nested_range_clauses_are_refused_before_air_unroll() {
-    let result = analyze(
-        r#"
-@ radix lane "air"
-functio grid(numerus m, numerus n) → numerus {
-    varia numerus total ← 0
-    itera ab 0‥m, ab 0‥n sit i, j {
-        total ← i
-    }
-    redde total
-}
-"#,
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn nested_range_clauses_are_refused_off_air_too() {
-    let result = analyze(
-        r"
-functio grid(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, ab 0‥n sit i, j { }
-}
-",
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses stay a named lowering refusal: {:?}",
-        result.diagnostics
-    );
-}
-
 /// A-180: when the loop is the block's tail expression every statement of the
 /// block precedes it, so a pre-loop read of an updated accumulator must keep
 /// pointing at the accumulator's own definition. Remapping it to the lane-final

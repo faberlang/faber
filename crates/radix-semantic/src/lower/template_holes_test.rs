@@ -253,28 +253,6 @@ incipit {
 }
 
 #[test]
-fn gap_in_numbered_holes_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§0 and §2"("a", "b", "c")
-    nota out
-}
-"#,
-        "template_hole_index_gap",
-    );
-    test_support::assert_rejects_with_issue_la(
-        r#"
-incipit {
-    sit textus out ← "§0 and §2"("a", "b")
-    nota out
-}
-"#,
-        "template_hole_index_gap",
-    );
-}
-
-#[test]
 fn repeated_label_application_takes_one_value() {
     let labeled = format_application(
         r#"

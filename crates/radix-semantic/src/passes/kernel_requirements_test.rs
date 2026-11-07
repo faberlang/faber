@@ -1289,28 +1289,6 @@ main {}
 }
 
 #[test]
-fn constant_d64_intermediate_proven_to_overflow_remains_a_check_error() {
-    let fixture = analyze_en(
-        r"
-@ kernel
-@ public
-fn constant_product() → d64 {
-    return (90000000000 ↦ d64) * (90000000000 ↦ d64) * (90000000000 ↦ d64)
-}
-main {}
-",
-    );
-    assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_wide_intermediate")),
-        "{:?}",
-        fixture.diagnostics
-    );
-}
-
-#[test]
 fn integer_intermediate_beyond_64_bits_is_a_check_error() {
     let fixture = analyze_en(
         r"

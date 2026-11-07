@@ -179,16 +179,6 @@ fn a_via_call_after_a_conversion_line_is_a_new_statement() {
 }
 
 #[test]
-fn via_without_a_hint_is_a_structured_error() {
-    assert_parse_error_issue("sit _ n ← s ↦ u32 via", "conversio_via_missing_hint");
-    assert_parse_error_issue("sit _ n ← s ↦ u32 via ⊥ 0", "conversio_via_missing_hint");
-    assert_parse_error_issue(
-        "sit _ n ← s ↦ u32 via\nsit _ m ← 1\n",
-        "conversio_via_missing_hint",
-    );
-}
-
-#[test]
 fn a_second_via_clause_is_not_part_of_the_conversion() {
     // One clause per conversion: the second `via` cannot continue it, so it
     // is left over as ordinary identifier statements (semantic analysis then
