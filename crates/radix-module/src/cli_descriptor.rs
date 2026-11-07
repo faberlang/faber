@@ -470,6 +470,12 @@ enum SexpFieldKind {
 /// same order the lowered record construction lists. Surfaces beyond the
 /// slice — `octeti`/`ignotum` values, expression-valued defaults, mounted
 /// commands — refuse with the target's stable issue slugs.
+///
+/// # Errors
+///
+/// Returns an error when a field uses an unsupported type or expression-valued
+/// default, or when the program contains a mounted command unsupported by the
+/// s-expression CLI target.
 #[cfg(feature = "mir-sexp")]
 pub fn build_sexp_cli_plan(
     program: &CliProgram,
