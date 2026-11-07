@@ -1,6 +1,6 @@
 //! Black-box source execution of runtime-shaped recipes against the sequential device oracle.
 //!
-//! Run with `cargo test -p faber --test runtime_rowops_source -- --nocapture` on
+//! Run with `cargo test -p faber --test integration runtime_rowops_source:: -- --nocapture` on
 //! each GPU host. Hardware absence is a named skip, never an execution proof.
 //! Explicit device selection fails closed rather than falling back to the oracle.
 

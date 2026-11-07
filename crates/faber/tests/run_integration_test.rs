@@ -2769,7 +2769,9 @@ fn subprocess_capture_drains_output_while_sending_input() {
     command
         .args([
             "--exact",
-            "subprocess_capture_child_writes_before_reading_stdin",
+            // The integration tests are one binary, so the child test's name
+            // carries its module path.
+            "run_integration_test::subprocess_capture_child_writes_before_reading_stdin",
             "--nocapture",
         ])
         .env("FABER_CAPTURE_TEST_CHILD", "1")
