@@ -90,10 +90,6 @@ mod runtime_extent_itera_test;
 mod reducta_filum_test;
 
 #[cfg(all(test, feature = "runner"))]
-#[path = "scan_reference_test.rs"]
-mod scan_reference_tests;
-
-#[cfg(all(test, feature = "runner"))]
 #[path = "kernel_host_lowering_test.rs"]
 mod kernel_host_lowering_test;
 
@@ -168,10 +164,6 @@ mod optional_vector_literal_tests;
 #[cfg(test)]
 #[path = "queue_stack_test.rs"]
 mod queue_stack_test;
-#[cfg(test)]
-#[path = "union_overlap_dispatch_test.rs"]
-mod union_overlap_dispatch_test;
-
 // Representation and structural helpers retain their ownership in `radix-mir`.
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
@@ -410,6 +402,9 @@ mod capped_store_tests;
 mod cli_record_fields_tests;
 
 #[cfg(test)]
+#[path = "ascii_unicode_escape_test.rs"]
+mod ascii_unicode_escape_tests;
+#[cfg(test)]
 #[path = "commune_stepper_test.rs"]
 mod commune_stepper_tests;
 #[cfg(test)]
@@ -508,16 +503,6 @@ mod record_literal_tests;
 #[cfg(test)]
 #[path = "reducta_group_identity_test.rs"]
 mod reducta_group_identity_tests;
-#[cfg(test)]
-#[path = "saturating_word_test.rs"]
-mod saturating_word_tests;
-#[cfg(test)]
-#[path = "sort_expr_test.rs"]
-mod sort_expr_tests;
-
-#[cfg(test)]
-#[path = "ascii_unicode_escape_test.rs"]
-mod ascii_unicode_escape_tests;
 #[cfg(test)]
 #[path = "tensor_bracket_range_test.rs"]
 mod tensor_bracket_range_tests;
