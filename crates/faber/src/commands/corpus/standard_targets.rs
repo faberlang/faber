@@ -133,6 +133,7 @@ fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
         package_run: Vec::new(),
         product: false,
         release: false,
+        interpreter_requirement: None,
         files: BTreeMap::new(),
         links: BTreeMap::new(),
         stdout_lines: BTreeMap::new(),
@@ -287,21 +288,11 @@ fn python_recipe() -> SuiteTarget {
     let mut recipe = shell(None);
     recipe.emit = Some("python".to_owned());
     recipe.extension = Some("py".to_owned());
-    // Python 3.9 is the minimum declared by the shared python target contract.
-    let check_and_run = format!(
-        "interpreter=$(command -v python3) || {{ printf 'faber python target requires Python {minimum} or newer; found no python3 on PATH\\n' >&2; exit 1; }}; version=$(\"$interpreter\" -c 'import sys; print(\"%d.%d\" % (sys.version_info[0], sys.version_info[1]))') || exit $?; major=${{version%%.*}}; minor=${{version#*.}}; if [ \"$major\" -lt 3 ] || {{ [ \"$major\" -eq 3 ] && [ \"$minor\" -lt {minimum_minor} ]; }}; then printf 'faber python target requires Python {minimum} or newer; found %s\\n' \"$version\" >&2; exit 1; fi; exec \"$interpreter\" \"$@\"",
-        minimum = faber_cli::package::python_version::MINIMUM_PYTHON_VERSION,
-        minimum_minor = faber_cli::package::python_version::MINIMUM_PYTHON_VERSION
-            .split_once('.')
-            .map_or("", |(_, minor)| minor),
-    );
-    recipe.run = vec![
-        "sh".to_owned(),
-        "-c".to_owned(),
-        check_and_run,
-        "faber-python".to_owned(),
-        "{source}".to_owned(),
-    ];
+    recipe.interpreter_requirement =
+        faber_cli::package::target_recipe::interpreter_requirement("python");
+    if let Some(requirement) = recipe.interpreter_requirement {
+        recipe.run = args(&[requirement.program, "{source}"]);
+    }
     recipe
 }
 

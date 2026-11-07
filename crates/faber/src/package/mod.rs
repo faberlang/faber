@@ -87,7 +87,7 @@ mod packed_projection;
 mod product;
 #[cfg(feature = "hir-python")]
 mod python_build;
-/// Supported-version check and interpreter discovery for emitted Python programs.
+/// Supported-version check and interpreter discovery for emitted programs.
 pub mod python_version;
 #[cfg(feature = "hir-rust")]
 mod runtime_dependency;
@@ -97,6 +97,8 @@ mod runtime_sources;
 mod rust_runtime_dependency;
 /// Product-side checks that a selected backend is compiled into this binary.
 pub mod target_gate;
+/// Interpreter requirements exposed by standard target recipes.
+pub mod target_recipe;
 mod temp_dir;
 mod test_route;
 // Source build orchestration and its tests require the optional TypeScript backend.

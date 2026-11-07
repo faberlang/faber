@@ -71,7 +71,15 @@ pub fn run_python(
     args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
-    let interpreter = match super::python_version::check_python_interpreter() {
+    let target = registered_target("python");
+    let requirement = match super::target_recipe::interpreter_requirement(target.as_str()) {
+        Some(requirement) => requirement,
+        None => {
+            eprintln!("error: target recipe has no interpreter requirement");
+            crate::exit_status::exit_software();
+        }
+    };
+    let interpreter = match super::python_version::check_interpreter_requirement(&requirement) {
         Ok(interpreter) => interpreter,
         Err(diag) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&diag),
@@ -80,7 +88,6 @@ pub fn run_python(
         ),
     };
     let input = super::absolutize_path(input);
-    let target = registered_target("python");
     let (config, pack) = config(
         target,
         &input,

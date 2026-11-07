@@ -3,17 +3,17 @@ use std::fs;
 use std::path::PathBuf;
 
 #[test]
-fn python_recipe_checks_the_reported_version_before_execution() {
+fn python_recipe_declares_its_interpreter_requirement_as_data() {
     let recipe = default_recipe_in("python", None, None)
         .expect("python default")
         .expect("python recipe");
-    assert_eq!(recipe.run[0], "sh");
-    assert_eq!(recipe.run[1], "-c");
-    assert!(recipe.run[2].contains("command -v python3"));
-    assert!(recipe.run[2].contains("\"$interpreter\" -c 'import sys; print"));
-    assert!(recipe.run[2].contains("faber python target requires Python 3.9 or newer; found %s"));
-    assert!(recipe.run[2].contains("exec \"$interpreter\" \"$@\""));
-    assert_eq!(recipe.run[3], "faber-python");
+    let requirement = recipe
+        .interpreter_requirement
+        .expect("python interpreter requirement");
+    assert_eq!(requirement.program, "python3");
+    assert_eq!(requirement.minimum_version, "3.9");
+    assert_eq!(requirement.target_label, "faber python target");
+    assert_eq!(recipe.run, ["python3", "{source}"]);
 }
 
 /// An embedded-cache stand-in carrying one runtime subtree (`runtime/<name>`).

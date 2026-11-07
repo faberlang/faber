@@ -234,6 +234,9 @@ struct SuiteTarget {
     /// correctness suite leaves it off and builds the debug profile.
     #[serde(default)]
     release: bool,
+    /// Interpreter contract supplied by the selected target recipe, never from suite TOML.
+    #[serde(skip)]
+    interpreter_requirement: Option<package::python_version::InterpreterRequirement>,
     /// Extra files written into the case workspace before building (a
     /// `go.mod`, a module map), each a template expanded with the lane's paths.
     #[serde(default)]
@@ -676,6 +679,16 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         }
     };
     let discover_ms = ms(discovering);
+    if let Some(requirement) = suite
+        .recipe
+        .as_ref()
+        .and_then(|recipe| recipe.interpreter_requirement.as_ref())
+    {
+        if let Err(diagnostic) = package::python_version::check_interpreter_requirement(requirement)
+        {
+            package::fail_with_diagnostic(&diagnostic);
+        }
+    }
     let faber = std::env::current_exe()
         .unwrap_or_else(|error| fail(&format!("cannot locate faber executable: {error}")));
     // Each executor owns its reporting and failure exits. Return after a successful dispatch
@@ -1145,6 +1158,9 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         }
     };
     let recipe = if let Some(mut recipe) = recipe {
+        // Interpreter requirements belong to target recipes, including when a suite supplies an
+        // execution override for a standard target.
+        recipe.interpreter_requirement = package::target_recipe::interpreter_requirement(target);
         // The gpu lane is not recipe-driven in the external sense; its mode
         // exists to pin that the suite really means the GPU executor.
         if target == "gpu" && recipe.mode.as_deref() != Some("gpu") {
