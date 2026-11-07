@@ -1088,12 +1088,12 @@ fn unstable_availability_projects_through_en_pack() {
 
 #[test]
 fn bare_annotation_markers_stay_bare() {
-    // Authored brace shape is carried: `@ futura` (bare) must not gain the
-    // empty braced record, while `@ futura { }` keeps its braces.
+    // Empty annotation braces canonicalize to the bare marker. Both the bare
+    // and empty-braced source forms re-emit as the same stable text.
     let bare = assert_idempotent("@ futura\nfunctio f() → vacuum { }\n");
     assert!(!bare.contains("@ futura { }"), "bare marker must stay bare:\n{bare}");
     let braced = assert_idempotent("@ futura { }\nfunctio f() → vacuum { }\n");
-    assert!(braced.contains("@ futura { }"), "authored braces must survive:\n{braced}");
+    assert!(!braced.contains("@ futura { }"), "empty braces canonicalize to bare:\n{braced}");
     let kernel = assert_idempotent("@ nucleum\n@ publica\nfunctio k() → vacuum { }\n");
     assert!(kernel.contains("@ nucleum\n"), "bare nucleum marker must stay bare:\n{kernel}");
 }

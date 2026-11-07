@@ -39,7 +39,7 @@ use radix_hir::{
     HirExpressionKind, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey,
     HirOptionalChainKind, HirOwnerRef, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
-use radix_lexer::{Interner, Symbol, TokenKind};
+use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type, TypeId};
 
 use crate::ops::binop_left_associative;
@@ -1693,12 +1693,11 @@ impl super::FaberCodegen<'_> {
                     } else {
                         writer.write(&rendered_target);
                     }
-                    let ordered = sorted_record_entries(entries, self.interner);
-                    if ordered.is_empty() {
+                    if entries.is_empty() {
                         writer.write(" {}");
                     } else {
                         writer.write(" { ");
-                        for (idx, field) in ordered.into_iter().enumerate() {
+                        for (idx, field) in entries.iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }
@@ -2734,28 +2733,6 @@ impl super::FaberCodegen<'_> {
             }
         }
     }
-}
-
-/// Borrow record entries in canonical label-spelling order without changing HIR.
-///
-/// Analysis must supply named record keys; non-name comparisons are equal rather
-/// than rejected here. Stable sorting retains equal-label order and uses the
-/// matching interner rather than numeric symbol order.
-fn sorted_record_entries<'a>(
-    entries: &'a [HirObjectField],
-    interner: &Interner,
-) -> Vec<&'a HirObjectField> {
-    let mut ordered: Vec<&'a HirObjectField> = entries.iter().collect();
-    ordered.sort_by(|left, right| match (&left.key, &right.key) {
-        (
-            HirObjectKey::Ident(left_name) | HirObjectKey::String(left_name),
-            HirObjectKey::Ident(right_name) | HirObjectKey::String(right_name),
-        ) => interner
-            .resolve(*left_name)
-            .cmp(interner.resolve(*right_name)),
-        _ => std::cmp::Ordering::Equal,
-    });
-    ordered
 }
 
 /// The stored value with the checker's implicit conversion and widening

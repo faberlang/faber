@@ -114,12 +114,12 @@ fn field_annotation_with_payload_survives_format() {
 fn hooks_reemit_roundtrip() {
     let source = format!(
         "{EN}describe \"outer\" {{\n\
-            setup omnia {{\n\
+            setup all {{\n\
                 let string prepared ← \"outer setup\"\n\
                 print prepared\n\
             }}\n\
             async_setup {{ print \"outer async setup\" }}\n\
-            teardown omnia {{ print \"outer teardown\" }}\n\
+            teardown all {{ print \"outer teardown\" }}\n\
             async_teardown {{ print \"outer async teardown\" }}\n\
             test \"outer case\" {{ print \"outer case body\" }}\n\
             describe \"inner\" {{\n\
@@ -143,10 +143,10 @@ fn hooks_reemit_roundtrip() {
     ] {
         assert_eq!(emitted.matches(text).count(), 1, "{text} duplicated or lost:\n{emitted}");
     }
-    assert!(emitted.contains("setup omnia {"), "omnia setup scope must survive:\n{emitted}");
+    assert!(emitted.contains("setup all {"), "all setup scope must survive:\n{emitted}");
     assert!(
-        emitted.contains("teardown omnia {"),
-        "omnia teardown scope must survive:\n{emitted}"
+        emitted.contains("teardown all {"),
+        "all teardown scope must survive:\n{emitted}"
     );
     assert!(emitted.contains("async_setup {"), "local async setup must survive:\n{emitted}");
     assert!(

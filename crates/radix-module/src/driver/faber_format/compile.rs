@@ -261,11 +261,11 @@ fn preserve_inline_comments(
     let peeled =
         peel_raw_source(name, source).map_err(|_| "could not peel source for comment preservation".to_owned())?;
     let source_pack = session.config.locale_pack.as_ref();
-    let source_inventory = parse_inline_comment_inventory(peeled.body, source_pack)?;
+    let source_inventory = parse_inline_comment_inventory(peeled.body, source_pack, false)?;
     if source_inventory.comments.is_empty() {
         return Ok(emitted.to_owned());
     }
-    let emitted_inventory = parse_inline_comment_inventory(emitted, Some(emit_pack))?;
+    let emitted_inventory = parse_inline_comment_inventory(emitted, Some(emit_pack), true)?;
     if source_inventory.statement_ends.len() != emitted_inventory.statement_ends.len()
         || source_inventory.block_openers.len() != emitted_inventory.block_openers.len()
         || source_inventory.class_openers.len() != emitted_inventory.class_openers.len()
@@ -315,11 +315,28 @@ fn preserve_inline_comments(
 }
 
 /// Parse one source body and inventory every comment-bearing syntax position.
-fn parse_inline_comment_inventory(source: &str, pack: Option<&LocalePack>) -> Result<InlineCommentInventory, String> {
+///
+/// Source text without inline comments needs no boundaries; skipping its parse
+/// keeps canonical-but-unusual input from failing comment preservation. Emitted
+/// text still needs boundaries whenever the source owns comments, even when the
+/// canonical output has no comments yet.
+fn parse_inline_comment_inventory(
+    source: &str,
+    pack: Option<&LocalePack>,
+    require_boundaries_without_comments: bool,
+) -> Result<InlineCommentInventory, String> {
     let lexed = match pack {
         Some(pack) => lex_with_locale_pack(source, pack),
         None => lex(source),
     };
+    if !require_boundaries_without_comments
+        && !lexed
+            .tokens
+            .iter()
+            .any(|token| matches!(token.kind, TokenKind::InlineLineComment(_)))
+    {
+        return Ok(InlineCommentInventory::default());
+    }
     let braces: Vec<u32> = lexed
         .tokens
         .iter()
