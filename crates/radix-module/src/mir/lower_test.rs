@@ -1849,7 +1849,7 @@ functio muta(tf32[4] input, varia tf32[4] output, u32 id) → f32 {
 }
 
 #[test]
-fn lowers_tensor_activatio_relu_to_tensor_relu_runtime_call() {
+fn lowers_tensor_activation_relu_to_tensor_relu_runtime_call() {
     let dump = dump_source(
         r"
 functio muta(tf32[2] input) → tf32[2] {
@@ -3458,7 +3458,7 @@ fn function_builder_expr_visitor_emits_value_mir() {
 }
 
 #[test]
-fn lowers_do_catch_handler_nuntius_projection() {
+fn lowers_do_catch_handler_error_message_projection() {
     let dump = dump_source(
         r#"
 incipit {

@@ -462,7 +462,7 @@ fn en_bare_none_value_is_named_retired_error() {
 }
 
 #[test]
-fn la_bare_nihil_value_is_named_retired_error() {
+fn la_bare_none_value_is_named_retired_error() {
     assert_bare_none_value_named_error("la", "incipit {\n  sit numerus ∪ nihil n ← nihil\n  scribe n\n}\n", "nulla");
 }
 
@@ -505,7 +505,7 @@ fn en_empty_named_binding_compiles_with_marker_rhs() {
 }
 
 #[test]
-fn la_vacua_marker_still_compiles() {
+fn la_empty_marker_still_compiles() {
     let session = session_for("la");
     let source = with_frontmatter("la", "incipit {\n  varia lista<numerus> xs ← vacua\n  nota xs.longitudo()\n}\n");
     let result = reemit_faber(

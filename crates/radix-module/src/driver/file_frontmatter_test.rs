@@ -70,7 +70,7 @@ related = ["discretio", "casu"]
 }
 
 #[test]
-fn package_and_exempla_keys_coexist() {
+fn package_and_examples_keys_coexist() {
     let parsed = parse_file_frontmatter(
         r#"
 sectio = "smoke"

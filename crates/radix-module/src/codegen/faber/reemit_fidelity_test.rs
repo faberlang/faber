@@ -1677,7 +1677,7 @@ fn same_precedence_left_chain_re_emits_without_parens() {
 /// of the builtin `forma` genus, so the re-analysis must not inject that item
 /// (the meaning gate would refuse the file as `hir_meaning_diverged`).
 #[test]
-fn latin_forma_method_name_is_not_a_forma_genus_use() {
+fn latin_reshape_method_is_not_a_shape_type_use() {
     let source = "incipit {\n    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    sit tf32[2, 2] grid ← flat ↦ tf32[2, 2]\n    sit tensor<f32, [2, 2]> reshaped ← grid.forma([_, 2])\n    nota reshaped.magnitudines()\n}\n";
     let emitted = assert_idempotent(source);
     assert!(emitted.contains("grid.forma([_, 2])"), "{emitted}");
