@@ -1,0 +1,25 @@
++++ toml
+term = "gradient selection"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "gradient_expr", "gradient_selection", "gradient_place", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal"]
+category = "type"
+canonical = false
+summary = "The selected gradient call syntax is recognized, then rejected until gradient semantic support is implemented."
+syntax = "call() ∇ [argument]"
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:gradient_expression_unsupported"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn product(float x, float y) → float {
+    return x * y
+}
+
+main {
+    let float x ← 2.0
+    let float y ← 3.0
+    let _ derivative ← product(x, y) ∇ [x, y]
+}

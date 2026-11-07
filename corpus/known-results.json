@@ -4751,6 +4751,15 @@
       }
     }
   },
+  "reference/reject/gradient/selected-gradient-reject.fab": {
+    "targets": {
+      "runner": {
+        "outcome": "rejects",
+        "phase": "run",
+        "diagnostic_contains": "gradient_expression_unsupported"
+      }
+    }
+  },
   "reference/reject/round-mixed-delimiters/rounding-ceiling-floor.fab": {
     "targets": {
       "mir": {
