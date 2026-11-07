@@ -209,14 +209,14 @@ fn type_to_faber_emits_fn_type_param_modes() {
 
     let text = types.primitive(Primitive::Textus);
     let vacuum = types.primitive(Primitive::Vacuum);
-    let ref_textus = types.reference(SemanticMutability::Immutable, text);
+    let ref_text = types.reference(SemanticMutability::Immutable, text);
 
     // A type-position `de text` param carries the marker on the type, so
     // the underlying `Type::Ref` prints it and no separate prefix is added.
     let sig = FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
-            ty: ref_textus,
+            ty: ref_text,
             mode: SemanticParamMode::Ref,
             optional: false,
             sponte: false,
@@ -2693,8 +2693,8 @@ fn bounded_types_print_via_the_surface() {
         (types.bounded_octeti(four), "list<b8, magnitudo 4>"),
     ];
     let latin_bounded_array = types.bounded_array(number, four);
-    let latin_bounded_textus = types.bounded_textus(four);
-    let latin_bounded_octeti = types.bounded_octeti(four);
+    let latin_bounded_text = types.bounded_textus(four);
+    let latin_bounded_bytes = types.bounded_octeti(four);
     let codegen = FaberCodegen::new(&types, &interner);
     for (type_id, expected) in cases {
         assert_eq!(
@@ -2709,11 +2709,11 @@ fn bounded_types_print_via_the_surface() {
         "lista<numerus, magnitudo 4>"
     );
     assert_eq!(
-        codegen.type_to_faber(latin_bounded_textus, &names, &LatinSurface),
+        codegen.type_to_faber(latin_bounded_text, &names, &LatinSurface),
         "textus<magnitudo 4>"
     );
     assert_eq!(
-        codegen.type_to_faber(latin_bounded_octeti, &names, &LatinSurface),
+        codegen.type_to_faber(latin_bounded_bytes, &names, &LatinSurface),
         "lista<b8, magnitudo 4>"
     );
 }
