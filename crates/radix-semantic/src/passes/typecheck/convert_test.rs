@@ -985,7 +985,7 @@ fn inline_recovery_stays_target_typed() {
     // Inline `⊥` default is typed against the conversion target, not the
     // row's declared channel: a `numerus` recovery is accepted even though
     // the row declares `⇥ bivalens`, and a `bivalens` recovery rejects with
-    // `conversio_recovery_type_mismatch`.
+    // `conversion_recovery_type_mismatch`.
     let mut h = RowHarness::new();
     let text = h.types.primitive(Primitive::Textus);
     let number = h.types.primitive(Primitive::Numerus);
@@ -1040,7 +1040,7 @@ fn inline_recovery_stays_target_typed() {
 
 #[test]
 fn conversion_assign_composes_declared_channel_through_conversion_seam() {
-    // `↤` routes through `check_conversio` (the conversion seam): a
+    // `↤` routes through `check_conversion` (the conversion seam): a
     // `numerus` local receiving a `textus` value is admitted by the direct
     // row whose declared channel matches the use-site channel.
     let mut h = RowHarness::new();

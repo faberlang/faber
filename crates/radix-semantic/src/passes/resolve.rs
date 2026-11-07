@@ -4442,7 +4442,7 @@ pub(crate) fn intervallum_step_index(
 /// True when an `intervallum` bound is an integer type.
 ///
 /// Shared with HIR type lowering for the stepped-interval check. Recognizes
-/// only direct `Numerus` primitives or sized numeric carriers with that base;
+/// only direct `Number` primitives or sized numeric carriers with that base;
 /// aliases, access wrappers, and options are not unwrapped. The caller supplies
 /// a valid ID from `types`. Other interval-bound validation is separate.
 #[must_use]

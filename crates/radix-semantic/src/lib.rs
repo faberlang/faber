@@ -71,6 +71,7 @@ pub mod insere;
 pub mod instans_precision;
 /// List-to-tensor admission, shape classification, and literal inspection.
 pub mod list_tensor_conversion;
+/// Compatibility re-export for downstream callers of the former module path.
 pub use list_tensor_conversion as lista_tensor_conversio;
 /// Two-dimensional matrix shape lowering and validation.
 pub mod matrix_shape;

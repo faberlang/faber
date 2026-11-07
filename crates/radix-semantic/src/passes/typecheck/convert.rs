@@ -1,6 +1,6 @@
 //! Typechecking for explicit runtime conversions, static ascriptions, and dereferences.
 //!
-//! `expr.rs` delegates authored `Conversio`, `Verte`, and `Deref` HIR forms here.
+//! `expr.rs` delegates authored `Conversion`, `Verte`, and `Deref` HIR forms here.
 //! This module owns conversion dispatch, cross-family refusals, recovery/channel
 //! checks, and target-shaped constructor checks. Specialized bit, character,
 //! ordinal, stream, and integer-constant rules live in `bits.rs`,
@@ -193,7 +193,7 @@ const ISSUE_CONVERSION_REGISTRY_BUILTIN_SHADOW: &str = "conversio_registry_built
 
 /// Scalar classification for byte refusals and failure-channel predicates.
 ///
-/// `Octeti` includes the primitive and `lista<b8>`; bounded byte carriers are
+/// `Bytes` includes the primitive and `lista<b8>`; bounded byte carriers are
 /// admitted or reclassified by individual rows, not by this enum alone.
 /// Non-byte scalar pairings generally reach the fallback after earlier checks.
 enum PrimitiveConversionFamily {
@@ -904,7 +904,7 @@ impl TypeChecker<'_> {
             return result_ty;
         }
         // Built-in `ordo` rows. Pairs outside the three rows fall through to
-        // the ordinary rules (and their `unsupported_conversio`).
+        // the ordinary rules (and their `unsupported_conversion`).
         if let Some((result_ty, ordo_route)) =
             self.check_ordo_conversion(source_ty, target_resolved, recovery.as_deref_mut(), span)
         {
@@ -1137,7 +1137,7 @@ impl TypeChecker<'_> {
         // they always need the explicit `↦` — but the crossing itself is
         // exact. This runs before the literal-shaped list/vector/matrix arms,
         // which would otherwise refuse a tensor source as
-        // `lista_to_vector_literal_required`.
+        // `list_to_vector_literal_required`.
         if let Some(result_ty) = self.check_collection_family_bridge_conversion(
             source_ty,
             target_resolved,
@@ -1593,7 +1593,7 @@ impl TypeChecker<'_> {
 
     /// Whether a `valor ↦ T` extraction asks for a sized numeric this
     /// conversion cannot produce. See
-    /// `valor_extraction_type_needs_missing_width_runtime` for what counts.
+    /// `value_extraction_type_needs_missing_width_runtime` for what counts.
     fn value_extraction_contains_unsupported_sized_numeric(&self, target: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
         self.value_extraction_type_needs_missing_width_runtime(target, false, &mut seen)
@@ -1602,7 +1602,7 @@ impl TypeChecker<'_> {
     /// `valor ↦ tabula<K, V>` needs a text key in both directions: a
     /// conversion never parses keys, so a non-text key anywhere inside the
     /// value being extracted is the same error. The walk follows the same
-    /// supported type forms as `valor_extraction_type_needs_missing_width_runtime`
+    /// supported type forms as `value_extraction_type_needs_missing_width_runtime`
     /// so nested `lista<tabula<numerus, V>>` shapes cannot slip through.
     fn value_extraction_contains_non_text_map_key(&self, ty: TypeId) -> bool {
         let mut seen = handroll::FxHashSet::default();
@@ -1664,7 +1664,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Recursive half of `valor_extraction_contains_unsupported_sized_numeric`.
+    /// Recursive half of `value_extraction_contains_unsupported_sized_numeric`.
     /// A sized float in a visited position is unsupported; a sized integer
     /// is unsupported once the position sits inside a container whose
     /// elements materialize at runtime (collections and map slots propagate
@@ -1855,8 +1855,8 @@ impl TypeChecker<'_> {
     /// `octeti ↦ W`. The byte length is exactly the element width, so the row
     /// takes no `⊥` recovery and no failure channel. A source without an
     /// exact endian width (`int`, `u8`/`i8`, `f16`, `bf16`, policy floats) or
-    /// a missing/foreign hint stays with `numeric_to_octeti_unspecified`; a
-    /// capacity that is not the literal width is `octeti_endian_width_mismatch`.
+    /// a missing/foreign hint stays with `numeric_to_bytes_unspecified`; a
+    /// capacity that is not the literal width is `bytes_endian_width_mismatch`.
     /// An 8-bit source is not built: an 8-bit value has no byte order.
     fn check_numeric_to_bounded_bytes_conversion(
         &mut self,
@@ -2061,7 +2061,7 @@ impl TypeChecker<'_> {
     }
 
     /// The conversion family used by the refusing primitive rows: a byte list
-    /// is the `Octeti` family on either side, every other type keeps its
+    /// is the `Bytes` family on either side, every other type keeps its
     /// ordinary family.
     fn bytes_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         if self.is_bytes_list(ty) {
@@ -2262,10 +2262,10 @@ impl TypeChecker<'_> {
         Some(self.error_type)
     }
 
-    /// Mirror of `check_lista_to_textus_conversio`: a string does
+    /// Mirror of `check_list_to_text_conversion`: a string does
     /// not become a list of anything — the element type does not say which
     /// encoding it is. `textus ↦ lista<bN>` is the encoded text row and is
-    /// handled earlier by `check_bits_text_conversio`; a registered user
+    /// handled earlier by `check_bits_text_conversion`; a registered user
     /// conversion row for the pair stays authoritative.
     fn check_text_to_list_conversion(
         &mut self,
@@ -3017,7 +3017,7 @@ impl TypeChecker<'_> {
     /// `lista ↦ vector<T, size N>`: only a list literal can enter a register
     /// vector. A literal source takes the `∷` vector-target element checks;
     /// every other source — element type match or not — is the named
-    /// `lista_to_vector_literal_required` refusal, and the width must be a
+    /// `list_to_vector_literal_required` refusal, and the width must be a
     /// literal before any of it is judged.
     fn check_list_to_vector_conversion(
         &mut self,
@@ -3708,7 +3708,7 @@ impl TypeChecker<'_> {
         }
 
         // Bounded `octeti<N>` → numeric scalar is the endian-decode read row
-        // vetted by `check_rejected_primitive_conversio` above; the fallback
+        // vetted by `check_rejected_primitive_conversion` above; the fallback
         // need not re-judge the family.
         if matches!(self.types.get(source), Type::BoundedOcteti { .. })
             && matches!(
@@ -4016,7 +4016,7 @@ impl TypeChecker<'_> {
     /// `valor`-to-sink function; its own declared failure channel must compose
     /// through the same sink before its ID is placed in `pending_conversion`.
     ///
-    /// That ID is expression-scoped checker scratch, not a field on `Conversio`.
+    /// That ID is expression-scoped checker scratch, not a field on `Conversion`.
     /// The expression walker saves/restores the slot, while MIR's runtime
     /// conversion lowering selects a stream failure row from analyzed metadata.
     /// This helper does not create a persistent adaptation witness in HIR.
@@ -4485,7 +4485,7 @@ impl TypeChecker<'_> {
     /// # Errors
     ///
     /// Retains expression/store diagnostics and appends
-    /// `conversio_recovery_type_mismatch` if final assignment fails. Child HIR
+    /// `conversion_recovery_type_mismatch` if final assignment fails. Child HIR
     /// and inference changes remain even when the default is ill typed.
     pub(super) fn note_conversion_recovery_checked(
         &mut self,
@@ -4640,7 +4640,7 @@ impl TypeChecker<'_> {
             && self.list_slot_carries_optional(effective_target);
         // WHY: a JSON-object literal ascribed to a map, or listed inside an
         // ascribed list whose slot is a map, is typed against that map exactly
-        // as a declaration cell types it, so `json_nested_value_requires_valor`
+        // as a declaration cell types it, so `json_nested_value_requires_value`
         // and per-entry value checks apply to both spellings.
         let json_literal_source = matches!(
             &source.kind,

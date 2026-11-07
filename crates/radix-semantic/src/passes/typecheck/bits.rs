@@ -2,7 +2,7 @@
 //!
 //! These rules distinguish `b8`, `b16`, `b32`, and `b64` bit patterns from numeric values.
 //! `lookup::literal_type` supplies literal magnitudes and expected slots; `ops` and
-//! `scalar_text` supply typed operands and peer context; `convert::check_conversio` supplies
+//! `scalar_text` supply typed operands and peer context; `convert::check_conversion` supplies
 //! typed sources, declared targets, hint symbols, and optional recovery expressions. Unary
 //! complement remains in `ops`; this module neither executes bit operations nor converts data.
 //!
@@ -34,7 +34,7 @@ const BITS_ARITHMETIC_REFUSED: &str = "bits_arithmetic_refused";
 const BITS_OPERAND_MISMATCH: &str = "bits_operand_mismatch";
 /// Diagnostic issue for an oversized magnitude or written negation in a contextual bits slot.
 pub(super) const BITS_LITERAL_OUT_OF_RANGE: &str = "bits_literal_out_of_range";
-/// Diagnostic issue for a shift count outside the shared `Numerus`-family shape check.
+/// Diagnostic issue for a shift count outside the shared `Number`-family shape check.
 const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
 /// Diagnostic issue for incompatible scalar/numeric widths or a 64-bit bits-list/text row.
 const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
@@ -50,7 +50,7 @@ const CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no
 /// Width matching selects bit-pattern reinterpretation rather than numeric value conversion.
 /// This classifies representations only, not list lengths or runtime payload validity.
 /// Unsupported peers, such as text and policy-wrapped numbers, are excluded by
-/// `bits_conversio_peer` with `None` so that other conversion rules can consider them.
+/// `bits_conversion_peer` with `None` so that other conversion rules can consider them.
 enum BitsConversioPeer {
     /// A bits, integer, or binary floating-point representation of the same width.
     /// The conversion keeps the pattern and interprets it as the target representation.
@@ -211,7 +211,7 @@ impl TypeChecker<'_> {
     /// Equal-width bits compare to boolean or combine bitwise to the normalized left bits
     /// type. Arithmetic is refused even at equal widths. Shifts require bits on the left;
     /// a bits count is a pairing mismatch. Other counts use `ops::integer_shape`, whose
-    /// current `Numerus` classification includes decimal carriers as well as integers.
+    /// current `Number` classification includes decimal carriers as well as integers.
     /// A monomorphic count inference variable is constrained to `numerus`, not to the bits width.
     /// `span` is the diagnostic site chosen by the caller (normally the left operand).
     ///
@@ -366,7 +366,7 @@ impl TypeChecker<'_> {
     ///
     /// A recognized row returns `Some` of the resolved target. `Some(recovery)` supplies an
     /// inline default, checked in place as a target-typed store in either direction. Without
-    /// recovery, only decode requests `check_conversio_propagation_channel` in `convert`.
+    /// recovery, only decode requests `check_conversion_propagation_channel` in `convert`.
     /// Its current failure classifier recognizes `b8` lists as octets, but not `b16`/`b32`
     /// lists, so that delegation does not validate channels for the latter decodes.
     /// Diagnostics from recovery/channel checks do not replace the returned target type.
@@ -425,7 +425,7 @@ impl TypeChecker<'_> {
     /// Checks bits/numeric conversion rows for scalars and dynamic list elements.
     ///
     /// Both type handles must belong to this checker and the source must already be typed.
-    /// `convert::check_conversio` tries the direct octet/numeric-list rows first, then calls
+    /// `convert::check_conversion` tries the direct octet/numeric-list rows first, then calls
     /// this helper before bits-list/text decoding and the general identity fast path.
     /// Scalar bits take precedence over list recognition; mixed scalar/list shapes are not
     /// flattened into element conversions.
@@ -433,7 +433,7 @@ impl TypeChecker<'_> {
     /// Scalars or list elements at the same supported binary width reinterpret the pattern
     /// without hints. Scalar width changes and unsized/decimal peers emit a width mismatch.
     /// A width-changing list-to-list row instead requires a recognized endian hint in
-    /// `params`, resolved with the checker's interner. `conversio_has_endian_hint` recognizes
+    /// `params`, resolved with the checker's interner. `conversion_has_endian_hint` recognizes
     /// `be`, `Be`, `le`, or `Le`; this helper tests presence, not hint uniqueness or validity
     /// of every parameter. Parsing owns clause syntax; lowering checks known hint names and
     /// target-family eligibility. Without an interner, no endian hint is recognized, even

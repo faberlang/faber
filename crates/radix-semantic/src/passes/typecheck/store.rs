@@ -531,7 +531,7 @@ impl TypeChecker<'_> {
                 operand,
             ) => self.word_origin(operand),
             // A `summa` over a collection of words sums exactly like the
-            // width (`summa_result_type`); the element word is what the store
+            // width (`sum_result_type`); the element word is what the store
             // reduces or clamps the total back into.
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
                 if args.is_empty() && self.is_sum_method(*name) =>
@@ -1203,7 +1203,7 @@ impl TypeChecker<'_> {
             );
         if literal_shaped {
             // A (negated) literal beyond `u64` fits no bounded
-            // slot; the literal rule reports it (`numerus_literal_out_of_range`).
+            // slot; the literal rule reports it (`number_literal_out_of_range`).
             return None;
         }
         if let Some(value) = exact.to_i128()

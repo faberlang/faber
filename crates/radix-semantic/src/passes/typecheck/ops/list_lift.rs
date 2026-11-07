@@ -271,7 +271,7 @@ impl TypeChecker<'_> {
     /// lists are rejected before capacity pairing; nonnumeric lists delegate, except
     /// that bit-element ordering is explicitly rejected. Numeric element errors or newly
     /// emitted scalar-comparison diagnostics return `Some(error_type)`. Capacity follows
-    /// the left-biased `lista_pair_capacity` rule rather than proving equal live lengths.
+    /// the left-biased `list_pair_capacity` rule rather than proving equal live lengths.
     pub(in crate::passes::typecheck) fn check_list_compare(
         &mut self,
         op: HirBinOp,
@@ -559,7 +559,7 @@ impl TypeChecker<'_> {
     }
 
     /// Return the bound of a recognized bounded list.
-    /// `None` conflates an unbounded list and a non-list; use `lista_element_type` first
+    /// `None` conflates an unbounded list and a non-list; use `list_element_type` first
     /// when that distinction matters. Does not resolve the returned index.
     pub(super) fn list_capacity(&mut self, ty: TypeId) -> Option<radix_types::IndexId> {
         self.list_arithmetic_shape(ty)

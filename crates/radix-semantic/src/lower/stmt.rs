@@ -1262,7 +1262,7 @@ impl Lowerer<'_> {
     /// Lower a lockstep series with ordered source, coordinate, and element lists.
     ///
     /// Pattern/wildcard binders diagnose `itera_lockstep_binder_pattern_unsupported`;
-    /// a `filum` clause diagnoses `itera_filum_requires_single_source`. Both return
+    /// a `filum` clause diagnoses `itera_thread_requires_single_source`. Both return
     /// an error expression before lowering sources or the body. This node carries
     /// only name bindings, not per-binder patterns or lane metadata.
     ///
@@ -1365,7 +1365,7 @@ impl Lowerer<'_> {
     ///
     /// The node has neither coordinates nor lane metadata. Any `apud` clause
     /// diagnoses `itera_apud_requires_ex`, any `filum` clause diagnoses
-    /// `itera_filum_requires_single_source`, and non-name binders also diagnose;
+    /// `itera_thread_requires_single_source`, and non-name binders also diagnose;
     /// each of these paths returns an error expression without lowering the body.
     /// After the body scope is popped, an optional catch wraps the complete loop.
     fn lower_range_product_itera(

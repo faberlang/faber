@@ -1438,7 +1438,7 @@ impl TypeChecker<'_> {
     /// Reject a compile-time-provable out-of-range index on a byte-list literal.
     ///
     /// Requires a direct byte-list literal, a decodable payload in the interner,
-    /// and literal integer endpoints recognized by `static_octeti_index_window`.
+    /// and literal integer endpoints recognized by `static_bytes_index_window`.
     /// Other shapes (including malformed payloads or unrepresentable positions)
     /// are silently left to other checks. A reversed or oversized recognized
     /// window appends a type-mismatch diagnostic without changing the result type.

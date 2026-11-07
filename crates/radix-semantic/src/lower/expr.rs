@@ -1838,7 +1838,7 @@ impl Lowerer<'_> {
                     .map(|fallback| Box::new(lower_expr(self, fallback)));
                 // The cell type is not known until typecheck, so only the
                 // hint's name is validated here; whether the pairing takes a
-                // hint is the checker's rule (`check_conversio`).
+                // hint is the checker's rule (`check_conversion`).
                 let mut params = Vec::new();
                 if let Some(via) = &assign.via {
                     let hint = self.interner.resolve(via.name).to_owned();
@@ -3032,7 +3032,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
     loop {
         match lowerer.types.get(ty) {
             crate::Type::Option(inner) | crate::Type::Ref(_, inner) => ty = *inner,
-            // `Octeti` takes `Be`/`Le` for the `inf` encode row.
+            // `Bytes` takes `Be`/`Le` for the `inf` encode row.
             crate::Type::Primitive(
                 Primitive::Numerus
                 | Primitive::Fractus

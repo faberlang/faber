@@ -236,7 +236,7 @@ pub struct CliCommand {
 /// surface. Short and long spellings have separate uniqueness maps. Global/local collision
 /// checks compare binding names only, not short or long flag spellings across those surfaces.
 /// The analyzer retains invalid values with diagnostics; these fields are not guarded by
-/// constructors. An omitted type defaults to `Textus`, not to a boolean flag.
+/// constructors. An omitted type defaults to `Text`, not to a boolean flag.
 #[derive(Debug, Clone)]
 pub struct CliOption {
     /// Faber binding name that receives the parsed value.
@@ -312,7 +312,7 @@ pub struct CliOperand {
 /// Syntax-level value families recognized for CLI argument records.
 ///
 /// These are not semantic `TypeId`s: recognition matches supported named spellings without
-/// alias resolution. Unsupported names/shapes emit diagnostics and recover with `Textus` or
+/// alias resolution. Unsupported names/shapes emit diagnostics and recover with `Text` or
 /// `ListaTextus`. Outer mode markers are rejected; list element recognition inspects its named
 /// kind, but not the element's own mode or nullability. Nullability is not represented in this
 /// enum. Backend conversion support still requires target admission; recognizing a type here is

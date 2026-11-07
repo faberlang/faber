@@ -2312,7 +2312,7 @@ fn flatten_shape_affine_expression<'a>(
 }
 
 /// Shape arguments may contain source holes and runtime extents. Keep the
-/// literal-only `static_numerus_list_index` for initializer witnesses, where an
+/// literal-only `static_number_list_index` for initializer witnesses, where an
 /// expression-local runtime ID must not outlive its evaluation boundary. Array
 /// slots may be checked integer expressions or fresh inference holes; spreads and
 /// unsupported expressions return `None`. Named lists require a stored witness.

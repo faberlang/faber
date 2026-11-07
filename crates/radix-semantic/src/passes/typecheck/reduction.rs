@@ -22,7 +22,7 @@
 //! type; a non-error type alone does not prove admission. Temporary scopes and term return
 //! state are restored, but diagnostics, HIR rewrites, and arena/side-table additions are not
 //! rolled back. No files are read and no processes are launched. Later semantic passes,
-//! including `filum_independence`, establish additional legality facts before analyzed HIR
+//! including `thread_independence`, establish additional legality facts before analyzed HIR
 //! can reach source emission or HIR-to-MIR lowering.
 
 use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
@@ -545,7 +545,7 @@ impl TypeChecker<'_> {
 ///
 /// Boolean terms serve all/any/count/first; other operators need plain numeric scalars.
 /// All/any return `bivalens`, count returns the coordinate integer, argmax/argmin return one
-/// integer or a rank-sized coordinate tuple, and sum/product use `summa_result_type`.
+/// integer or a rank-sized coordinate tuple, and sum/product use `sum_result_type`.
 /// First selects the source element, not its predicate term. Grouped results use the bucket
 /// shape and the operator's computed element, not the expected bucket's element type.
 ///
@@ -1420,7 +1420,7 @@ impl ReductionBodyState {
             Some(NucleumRole::Fragment) => {}
             // A kernel the thread pass inlines into its caller (public or
             // private) is a term function here; its body is proved
-            // write-free after typecheck (`filum_independence`).
+            // write-free after typecheck (`thread_independence`).
             Some(NucleumRole::Entry) if checker.inlinable_kernels.contains(&def_id) => {}
             Some(NucleumRole::Entry) => context(checker, span, "entry_callee"),
             None => context(checker, span, "host_callable"),
@@ -1470,7 +1470,7 @@ fn resolve_method_role(
 ///
 /// Requires an annotated nominal receiver and a `(class, method)` definition-table entry;
 /// missing metadata returns false. Does not establish body independence itself: the later
-/// `filum_independence` pass owns that proof.
+/// `thread_independence` pass owns that proof.
 fn is_inlinable_method(
     checker: &TypeChecker<'_>,
     receiver: &HirExpression,

@@ -5,7 +5,7 @@
 //! 2^64 as an `f64`, so comparing in float space accepted those two boundary
 //! floats as fitting and the conversion then failed at run time. A fitting
 //! constant is accepted with no handler; a constant that does not fit is
-//! `SEM011:failable_conversio_requires_handler` without one.
+//! `SEM011:failable_conversion_requires_handler` without one.
 
 use crate::test_support::{assert_accepts, assert_rejects_with_issue};
 

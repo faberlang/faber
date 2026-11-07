@@ -1,6 +1,6 @@
 //! Exit-statement legality within one typed-HIR `filum` lane body.
 //!
-//! The parent `filum_independence` proof owns storage and coordinate independence;
+//! The parent `thread_independence` proof owns storage and coordinate independence;
 //! this visitor separately refuses `rumpe` aimed at a lane loop and ordinary
 //! `redde` from the enclosing function. Sequential execution would end the loop
 //! or function for every later iteration, whereas parallel execution would stop

@@ -268,7 +268,7 @@ impl TypeChecker<'_> {
 
     /// Handle queue/stack `+ - * /` pairing or scalar broadcast.
     ///
-    /// Callers must use an operator supported by `lista_operator_spelling`. Two
+    /// Callers must use an operator supported by `list_operator_spelling`. Two
     /// containers must have the same kind and numeric element shape; `*` and `/`
     /// between containers are rejected in favor of their product glyphs. A scalar
     /// peer must match the element's primitive, width, and overflow family. Paired
@@ -460,7 +460,7 @@ impl TypeChecker<'_> {
     ///
     /// Accepts table-local types, peels aliases and one access-marker layer, and treats
     /// bare `numerus`/`fractus` as `i64`/`f64`. Ranged integers contribute their width and
-    /// policy, not their interval. Decimal widths retain the `Numerus` primitive.
+    /// policy, not their interval. Decimal widths retain the `Number` primitive.
     /// `None` means no recognized numeric carrier, including an unresolved inference
     /// variable. Callers must resolve substitutions before asking for its shape.
     pub(super) fn numeric_shape(&self, ty: TypeId) -> Option<NumericShape> {
@@ -837,7 +837,7 @@ impl TypeChecker<'_> {
     /// Two monomorphic holes default to `numerus`; a single hole takes its integer
     /// peer. Existing errors propagate. Non-integers, width mismatches, or family
     /// mismatches append diagnostics and return `error_type`. This classifier also
-    /// includes decimal `Numerus` shapes; operator-specific filtering is elsewhere.
+    /// includes decimal `Number` shapes; operator-specific filtering is elsewhere.
     fn integer_bin(&mut self, lhs: TypeId, rhs: TypeId, span: radix_lexer::Span) -> TypeId {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
@@ -888,7 +888,7 @@ impl TypeChecker<'_> {
         self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
     }
 
-    /// Return `numeric_shape` only for the `Numerus` primitive, including decimals.
+    /// Return `numeric_shape` only for the `Number` primitive, including decimals.
     ///
     /// `None` means a float or an unrecognized carrier. Like `numeric_shape`, this
     /// requires callers to resolve inference first and does not bind unknowns.
@@ -1144,7 +1144,7 @@ impl TypeChecker<'_> {
     ///
     /// Validate the place and invalidate its flow facts before checking the source.
     /// The destination must have no hole detected by `destination_type_has_inference_hole`;
-    /// it is not inferred from the source. Delegate conversion admission to `check_conversio`
+    /// it is not inferred from the source. Delegate conversion admission to `check_conversion`
     /// using that destination. `params` are conversion-policy symbols from this
     /// analysis's interner; an empty slice supplies no policy arguments. `recovery`
     /// is an inline conversion-failure fallback, or `None` when absent, and is passed
@@ -1558,7 +1558,7 @@ impl TypeChecker<'_> {
     ///
     /// `None` means no expectation, not a numeric literal, or no compatible numeric
     /// shape. Accepted hints are stripped of aliases/access markers; written fractional
-    /// digits may take decimal context even though their initial family is `Fractus`.
+    /// digits may take decimal context even though their initial family is `Float`.
     /// This does not check literal range or bind inference.
     pub(super) fn literal_numeric_expected(
         &self,
@@ -3209,7 +3209,7 @@ const ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
 /// facts must retain the original type. Equal shapes need not be identical types.
 #[derive(Clone, Copy)]
 pub(super) struct NumericShape {
-    /// Numeric primitive category; decimals use `Numerus` and floats use `Fractus`.
+    /// Numeric primitive category; decimals use `Number` and floats use `Float`.
     pub(super) prim: Primitive,
     /// Concrete representation width, including signedness or decimal scale.
     pub(super) width: NumericWidth,
@@ -3312,8 +3312,8 @@ fn is_decimal_text_literal(expr: &HirExpression) -> bool {
 
 /// Classify written numeric literals for peer/context propagation.
 ///
-/// Integers and big integers yield `Numerus`; binary floats and digit-preserving
-/// `FloatText` yield `Fractus`. Unary negation inherits its operand's family.
+/// Integers and big integers yield `Number`; binary floats and digit-preserving
+/// `FloatText` yield `Float`. Unary negation inherits its operand's family.
 /// `None` means another expression shape, even a constant-valued expression;
 /// decimal suitability is checked separately by `literal_joins_shape`.
 pub(super) fn numeric_literal_family(expr: &HirExpression) -> Option<Primitive> {

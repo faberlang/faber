@@ -205,7 +205,7 @@ pub(super) fn receiver_supports_intrinsics(receiver_ty: &Type) -> bool {
 /// Translate catalog generic declarations into semantic parameter descriptors.
 ///
 /// Preserves declaration order and sort, uses unconstrained type bounds, and
-/// translates the catalog's `Valor` default into this arena's primitive type.
+/// translates the catalog's `Value` default into this arena's primitive type.
 /// An empty catalog produces an empty vector. Names must be pre-interned by
 /// analysis setup: a missing interner or name silently falls back to `Symbol(0)`
 /// rather than emitting a diagnostic, so callers must establish that precondition.

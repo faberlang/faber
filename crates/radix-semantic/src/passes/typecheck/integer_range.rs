@@ -505,7 +505,7 @@ impl TypeChecker<'_> {
     /// Reject the first constant outside the combined signed/unsigned 64-bit value range.
     ///
     /// Call after the typed-`inf` join, which permits larger exact constants. Reports
-    /// `numerus_literal_out_of_range` at that operand's span and returns `true`; typed
+    /// `number_literal_out_of_range` at that operand's span and returns `true`; typed
     /// widths and non-range operands do not fail this check. No operand HIR is changed.
     fn reject_unfit_constant(&mut self, sides: [(Operand, &HirExpression); 2]) -> bool {
         for (operand, expr) in sides {

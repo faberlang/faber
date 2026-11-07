@@ -23,7 +23,7 @@ use crate::test_support;
 // The `textus → numerus<d64>` text-parse row is failable and keeps the
 // builtin text payload law: a bare `↦` with no inline recovery is admitted
 // only into a `⇥ textus` channel, and a non-text channel retains the
-// `conversio_failure_channel_textus_required` diagnostic. The d64→d64
+// `conversion_failure_channel_text_required` diagnostic. The d64→d64
 // identity row is total and needs no channel. A builtin row (no conversion
 // function, hence no declared `⇥ E`) never admits failable-call propagation
 // through the registry seam.

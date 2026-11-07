@@ -18,7 +18,7 @@
 //!         (conversion temps, mirroring the ordering join). With `d32`
 //!         removed (D11.7) the P7 column is the identical `d64 × d64` pair.
 //!   GT-2  ≅/≇ and ≈/≉ × decimal/float now REJECT with
-//!         `mixed_decimal_fractus_equality`, mirroring the ordering gate
+//!         `mixed_decimal_float_equality`, mirroring the ordering gate
 //!         (the pair was admitted but carrier-blind before).
 //!   GT-3  negative signed→unsigned ↦ fails closed at runtime (conversion
 //!         never wraps — DEFER-116 boundary contract), so print/≡/≅/ordering

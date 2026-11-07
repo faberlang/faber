@@ -1366,7 +1366,7 @@ impl Lowerer<'_> {
 
     /// Lower bare or single-capacity ascii/text, retaining holes or parameters as index terms.
     ///
-    /// The caller selects only `Ascii` or `Textus`. Ascii formatting hints are refused as
+    /// The caller selects only `Ascii` or `Text`. Ascii formatting hints are refused as
     /// capacities; wrong arity and failed index conversion recover with `Type::Error`.
     /// Capacity solving and store checks are later responsibilities.
     fn lower_bounded_primitive(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {

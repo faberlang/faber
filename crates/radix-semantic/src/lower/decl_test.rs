@@ -1,7 +1,7 @@
 //! Purity gate for `@ conversion` function bodies (CTR-04).
 //!
 //! A marked row is a pure re-presentation, so a mutation anywhere in the body
-//! fails closed with `conversio_impure_body`, however deeply the control flow
+//! fails closed with `conversion_impure_body`, however deeply the control flow
 //! nests it. Each test hides one mutation inside one construct and nothing
 //! else, so a gate that only inspects the top-level statement list (and plain
 //! `Block` expressions) lets the program through.

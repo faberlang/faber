@@ -4,7 +4,7 @@
 //! pairs rather than aliases. It is deliberately a fixture subset, not an enumeration of every
 //! numeric element recognized by the compiler. Pairs are directed: source and destination roles
 //! are not interchangeable. Acceptance comes from
-//! `numeric_width::tensor_element_conversio_allowed`; this file is not a second conversion policy.
+//! `numeric_width::tensor_element_conversion_allowed`; this file is not a second conversion policy.
 //! Fixture labels and source/type spellings feed conversion tests, while type IDs are interned
 //! into a caller-owned table as needed. No input HIR or shape-obligation table is required;
 //! this catalog only classifies element pairs, never tensor shape compatibility.
@@ -29,7 +29,7 @@ use super::{NumericWidth, Primitive, TypeId, TypeTable};
 pub struct TensorElementSpec {
     /// Stable fixture key, distinguishing numeric family and non-default width.
     pub label: &'static str,
-    /// Faber element spelling inserted verbatim by `conversio_source`.
+    /// Faber element spelling inserted verbatim by `conversion_source`.
     pub faber: &'static str,
     /// Rust scalar spelling for consumers comparing expected element representations.
     /// This is fixture data, not a request to a Rust type resolver or backend.

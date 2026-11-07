@@ -1,6 +1,6 @@
 //! Call-body analysis and alias-effect scanning for lane independence.
 //!
-//! The parent `filum_independence` pass supplies typed HIR, its matching type arena and interner,
+//! The parent `thread_independence` pass supplies typed HIR, its matching type arena and interner,
 //! and flow-insensitive `Aliases`. This file builds a module-local helper index and analyzes
 //! eligible calls as if the callee body occurred at the call site; it does not rewrite or inline
 //! HIR. Tensor parameter roots and affine parameter coordinates map into the original caller's

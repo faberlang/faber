@@ -24,7 +24,7 @@
 //! diagnostics have no errors, before module-constant folding and target-sensitive HIR rewrites.
 //! When helper inference is enabled, its proof-only HIR clone marks eligible helpers as kernels
 //! without changing their authored roles in retained HIR. Findings are hard `TypeMismatch`
-//! diagnostics, normally with issue `filum_independence_unproven` and a reason; reduction effects
+//! diagnostics, normally with issue `thread_independence_unproven` and a reason; reduction effects
 //! and invalid exits use distinct issues. A refusal prevents later error-gated phases from running.
 //! Inputs stay immutable; only temporary state and a thread-local coordinate-work counter change.
 //! No files are read or written, no processes are launched, and no source program is executed.
@@ -394,10 +394,10 @@ impl Aliases {
             }
             // The `↦` tensor conversion mints the same fresh storage: its
             // lowering is the `TensorFromFlat` collection op shared with
-            // explicit tensor construction (`lower_lista_to_tensor_conversio`).
+            // explicit tensor construction (`lower_list_to_tensor_conversion`).
             // Fresh storage at creation is a property of the lowering, not
             // the spelling, so the fact shape mirrors the factories' above.
-            // Only the flat-list sources prove: the three `lower_conversio`
+            // Only the flat-list sources prove: the three `lower_conversion`
             // arms that lower through a fresh tensor aggregate. A tensor
             // source converts by sharing its buffer, and a routed row or `⊥`
             // recovery can yield an aliased value: unknown decline.
@@ -577,7 +577,7 @@ fn param_root(
 }
 
 /// Whether this conversion yields storage no other root names: one of the
-/// `lower_conversio` arms that constructs a fresh tensor aggregate and fills
+/// `lower_conversion` arms that constructs a fresh tensor aggregate and fills
 /// it through `TensorFromFlat` (the padded bounded-list snapshot, the flat
 /// list, or the rectangular list literal; the same predicates the lowering
 /// arm dispatches on), or a list literal whose untyped constants adopt the

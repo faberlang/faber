@@ -844,7 +844,7 @@ impl TypeChecker<'_> {
     /// An `inf` expectation accepts the digit string; float slots require
     /// successful parsing and exact representability. Decimal expectations emit
     /// `decimal_literal_out_of_range`; other unsupported or absent expectations
-    /// emit `numerus_literal_out_of_range`. Failures return the error type.
+    /// emit `number_literal_out_of_range`. Failures return the error type.
     fn big_integer_literal_type(
         &mut self,
         digits: &str,
