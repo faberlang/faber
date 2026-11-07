@@ -35,6 +35,7 @@ use super::corpus::shared::{self, ChildError, directory_entries, parse_toml, run
 use crate::cli::PerfArgs;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -887,8 +888,9 @@ fn render_table(results: &[ScenarioResult]) -> String {
     for result in results {
         let base = median(&result.baseline_samples);
         let mid = median(&result.samples);
-        table.push_str(&format!(
-            "| {}/{} | {:.6} | {:.6} | {:.6} | {:.3} | {} |\n",
+        writeln!(
+            table,
+            "| {}/{} | {:.6} | {:.6} | {:.6} | {:.3} | {} |",
             result.name,
             result.variant,
             mid,
@@ -896,7 +898,8 @@ fn render_table(results: &[ScenarioResult]) -> String {
             percentile(&result.samples, 0.9),
             mid / base,
             if result.passed { "PASS" } else { "FAIL" }
-        ));
+        )
+        .unwrap();
     }
     table
 }
