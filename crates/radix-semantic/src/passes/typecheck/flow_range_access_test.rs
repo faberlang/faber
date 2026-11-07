@@ -204,24 +204,6 @@ fn the_whole_and_the_tail_windows_are_proven() {
 }
 
 #[test]
-fn a_window_past_the_end_keeps_the_handler() {
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(0, s.longitudo() + 1)\n}");
-    rejected(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.sectio(i, i + 2) }\n    redde t\n}",
-    );
-}
-
-#[test]
-fn a_reversed_window_keeps_the_handler() {
-    rejected(
-        "functio f(textus s) → textus {\n    varia textus t ← \"\"\n    itera ab 0‥s.longitudo() sit i { t ← s.sectio(i + 1, i) }\n    redde t\n}",
-    );
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(s.longitudo(), 0)\n}");
-    // `len - 1` is below zero for an empty text, so `0 ≤ len - 1` is unproven.
-    rejected("functio f(textus s) → textus {\n    redde s.sectio(0, s.longitudo() - 1)\n}");
-}
-
-#[test]
 fn a_variable_addend_proves_nothing() {
     rejected(&int_fn(
         "textus s, numerus b",

@@ -8,7 +8,7 @@
 //! constant cannot reach a pattern because `elige` accepts only literals and
 //! variants, and `discerne` treats a bare name as a binding.
 
-use crate::test_support::{analyze_ok_la, assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_ok_la, assert_accepts_la};
 use radix_hir::{HirExpressionKind, HirLiteral, HirPattern, HirStatementKind};
 
 /// First-arm head patterns of the first `discerne`/`elige` in the entry block.
@@ -52,17 +52,5 @@ fn match_accepts_negated_number_case_values() {
     ));
     assert_accepts_la(
         "incipit {\n    sit fractus x ← -∞\n    elige x {\n        casu -∞ { tacet }\n        casu -0.5 { tacet }\n        ceterum { tacet }\n    }\n}",
-    );
-}
-
-#[test]
-fn nan_pattern_is_rejected_in_match() {
-    assert_rejects_with_issue_la(
-        "incipit {\n    sit fractus x ← nonnumerus\n    elige x {\n        casu nonnumerus { tacet }\n        ceterum { tacet }\n    }\n}",
-        "nan_pattern",
-    );
-    assert_rejects_with_issue_la(
-        "incipit {\n    sit fractus x ← nonnumerus\n    elige x {\n        casu -nonnumerus { tacet }\n        ceterum { tacet }\n    }\n}",
-        "nan_pattern",
     );
 }

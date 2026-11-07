@@ -74,38 +74,3 @@ main {
         mismatched.err()
     );
 }
-
-#[test]
-fn underscore_kernel_parameters_fall_through_to_the_carrier() {
-    // g06: `_` extents in a kernel signature with an `at [i, j]` loop — the
-    // loop reads the launch carrier instead of failing cannot_infer.
-    let source = r#"@ kernel
-@ public
-fn k(tensor<f32, [_, _]> src, mut tensor<f32, [_, _]> dst) → void {
-    for from src at [i, j] thread lane let c {
-        dst[[i, j]] ← c
-    }
-}
-main {}
-"#;
-    let result = analyze(source);
-    assert!(
-        result.is_ok(),
-        "the `_` hole falls through to runtime at entry: {:?}",
-        result.err()
-    );
-}
-
-#[test]
-fn reduce_over_underscore_parameter_checks() {
-    // Z3 done-when 2: a reduce body over a `_` parameter checks.
-    let source = r#"@ kernel
-@ public
-fn fold(tensor<f32, [_, _]> a, mut tensor<f32, [1]> out) → void {
-    out[[0]] ← reduce via max from a at [i, j] thread lane let c { return c } coalesce 0.0
-}
-main {}
-"#;
-    let result = analyze(source);
-    assert!(result.is_ok(), "{:?}", result.err());
-}

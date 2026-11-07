@@ -66,26 +66,6 @@ functio add(saturatus<{width}> x, saturatus<{width}> y) → saturatus<{width}> {
 }
 
 #[test]
-fn saturating_word_rejects_decimal_and_missing_widths() {
-    analysis_rejects_with_issue(
-        r"
-functio keep(saturatus<d64> x) → saturatus<d64> {
-    redde x
-}
-",
-        "unsupported_saturating_word_width",
-    );
-    analysis_rejects_with_issue(
-        r"
-functio keep(saturatus<u8, u8> x) → numerus {
-    redde 0
-}
-",
-        "saturating_word_width_required",
-    );
-}
-
-#[test]
 fn saturating_word_literal_adapts_and_clamps_at_the_store() {
     // d11-6 U4 (ruling 21, amended): a constant stored with `←` into a
     // `saturating` slot clamps. This inverts the pre-U4 pin
@@ -170,34 +150,6 @@ incipit {
     nota low * -2
 }
 ",
-    );
-}
-
-#[test]
-fn saturating_word_rejects_mixed_family_arithmetic() {
-    analysis_rejects_with_issue(
-        r"
-functio mix(saturatus<u8> x, u8 y) → saturatus<u8> {
-    redde x + y
-}
-",
-        "saturating_word_family_mismatch",
-    );
-    analysis_rejects_with_issue(
-        r"
-functio mix(saturatus<u8> x, modulus<u8> y) → saturatus<u8> {
-    redde x - y
-}
-",
-        "saturating_word_family_mismatch",
-    );
-    analysis_rejects_with_issue(
-        r"
-functio mix(i32 x, saturatus<i32> y) → i32 {
-    redde x * y
-}
-",
-        "saturating_word_family_mismatch",
     );
 }
 

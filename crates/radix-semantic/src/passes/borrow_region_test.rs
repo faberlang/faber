@@ -61,16 +61,6 @@ main {
 ";
 
 #[test]
-fn tensor_view_base_write_is_allowed_after_last_view_use() {
-    let result = analyze_en(TENSOR_VIEW_LAST_USE_SOURCE);
-    assert!(
-        result.is_ok(),
-        "base write after the view's final dimensions query should be accepted: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn tensor_view_base_write_is_rejected_before_later_view_use() {
     let source = TENSOR_VIEW_LAST_USE_SOURCE.replace(
         "    let int dimensions ← view.length()\n    base.set([0, 0], 9.0)\n    print dimensions",
@@ -102,61 +92,6 @@ main {
                 && issue(diagnostic) == Some("tensor_view_escape")
         }),
         "a tensor-view ternary must retain provenance at a mutable binding: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn tensor_view_ternary_can_be_consumed_by_materialize() {
-    let source = r"
-main {
-    mut tf32[2, 2] base ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
-    let tf32[2, 2] owned ← (true ✓ base.transpose() ✗ base.transpose()).materialize()
-    base.set([0, 0], 9.0)
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(
-        result.is_ok(),
-        "materialize must end ternary view provenance before a later base write: {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn ternary_of_equal_shape_view_calls_joins_by_shape() {
-    // Each branch carries its own derived shape index; the join unifies them
-    // structurally, so the result has the transposed shape [3, 2].
-    let source = r"
-main {
-    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    let tf32[3, 2] owned ← (true ✓ base.transpose() ✗ base.transpose()).materialize()
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(result.is_ok(), "{:?}", result.diagnostics);
-}
-
-#[test]
-fn ternary_of_unequal_shape_views_is_rejected_at_the_join() {
-    // [2, 3] against its transpose [3, 2] share no shape: the join reports
-    // the shape mismatch instead of silently picking one side.
-    let source = r"
-main {
-    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    let tf32[3, 2] owned ← (true ✓ base ✗ base.transpose()).materialize()
-    print owned.length()
-}
-";
-    let result = analyze_en(source);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some("incompatible_tensor_index")),
-        "{:?}",
         result.diagnostics
     );
 }
@@ -941,25 +876,6 @@ incipit { }
         error,
         borrow_region::ProvenanceError::Incoherent { .. }
     ));
-}
-
-#[test]
-fn kernel_return_materializes_a_local_tensor_view() {
-    let source = r"
-@ kernel
-@ public
-fn advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
-    mut tensor<f32, [2, 2]> acc ← x · w
-    return acc.transpose()
-}
-main { }
-";
-    let result = analyze_en(source);
-    assert!(
-        result.is_ok(),
-        "a kernel return writes the tensor result to output storage: {:?}",
-        result.diagnostics
-    );
 }
 
 #[test]

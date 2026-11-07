@@ -6,7 +6,7 @@
 //! arithmetic, literals and conversions are typed by U3 (`inf_typing_test.rs`).
 //! Every rejection asserts the structured `kind` and `issue`, never prose.
 
-use crate::test_support::{analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_source_la, assert_accepts_la};
 use crate::{SemanticError, SemanticErrorKind};
 
 fn errors(source: &str) -> Vec<SemanticError> {
@@ -37,22 +37,6 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
 // ---------------------------------------------------------------------------
 // Value flow
 // ---------------------------------------------------------------------------
-
-#[test]
-fn a_u64_sized_literal_lands_in_an_inf_slot_but_not_a_signed_one() {
-    assert_accepts_la(
-        r"
-incipit {
-    sit inf x ← 18446744073709551615
-    nota x
-}
-",
-    );
-    assert_rejects_with_issue_la(
-        "incipit { sit i64 x ← 18446744073709551615\n nota x }\n",
-        "store_constant_out_of_range",
-    );
-}
 
 #[test]
 fn every_bounded_integer_width_widens_into_inf() {

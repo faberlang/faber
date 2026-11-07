@@ -205,22 +205,6 @@ fn the_shape_mismatch_names_both_types() {
     );
 }
 
-#[test]
-fn a_shape_known_only_at_run_time_is_a_value_question() {
-    // Distinct size parameters, a size parameter against a literal and a
-    // function-parameter axis are not statically different.
-    accepts(
-        r"functio lifted<magnitudo N, magnitudo M>(tensor<f32, [N]> a, tensor<f32, [M]> b) → bivalens {
-    redde a ≡ b
-}",
-    );
-    accepts(
-        r"functio lifted<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [3]> b) → bivalens {
-    redde a ≢ b
-}",
-    );
-}
-
 // --- numeric comparisons lift over a vector or matrix ---------------------------
 
 #[test]

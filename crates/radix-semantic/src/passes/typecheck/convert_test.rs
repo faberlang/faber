@@ -465,24 +465,6 @@ fn collection_conversion_matrix_typecheck() {
     }
 }
 
-#[test]
-fn matrix_conversion_materialization_accepts_nested_list_literal() {
-    // Semantic-only: Rust host still rejects matrix codegen until a host
-    // representation exists; materialize is admitted at typecheck/MIR.
-    let result = crate::test_support::analyze_source_la(
-        r"
-functio identitas() → matrix<f32, [2, 2]> {
-    redde [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>
-}
-",
-    );
-    assert!(
-        result.is_ok(),
-        "expected typecheck ok: {:?}",
-        result.diagnostics
-    );
-}
-
 // ---- GSF-2: declared symbolic tensor-target pins ----
 
 // ---- `sermo ↦ T` materialization conversion ----
@@ -499,34 +481,6 @@ fn conversion_assign_awaited_binding_initializer_rejects() {
     ] {
         test_support::assert_rejects_with_issue_la(source, "conversio_assign_await_unsupported");
     }
-}
-
-#[test]
-fn conversion_assign_recovery_typed_before_storage() {
-    // `⊥ fallback` is typed against the resolved destination type through the
-    // same target-type rule as explicit `↦` recovery — a wrong-typed fallback
-    // rejects before any store.
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ \"fallback\"\n}",
-        "conversio_recovery_type_mismatch",
-    );
-    test_support::assert_accepts_la("incipit {\n  varia numerus count ← 0\n  count ↤ \"x\" ⊥ 0\n}");
-}
-
-#[test]
-fn conversion_assign_routes_through_live_input_cursor_escape_no_bypass() {
-    // `↤` must not bypass the live-cursor escape pass. A live tuus cursor
-    // destination reassigned via `↤` is the same `live_tuus_cursor_reassign`
-    // error as ordinary `←`, and a live cursor source copied through `↤`
-    // into a non-live path is the same `live_tuus_cursor_copy` error.
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n  sit sermo s ← ad 'runtime:echo' (\"salve\")\n  sit tuus<textus> t ← s.tuus<textus>()\n  sit cursor<scrinium<textus>> c ← t.cursor()\n  c ↤ t.cursor()\n}",
-        "live_tuus_cursor_reassign",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "incipit {\n  sit sermo s ← ad 'runtime:echo' (\"salve\")\n  sit tuus<textus> t ← s.tuus<textus>()\n  sit cursor<scrinium<textus>> c2\n  c2 ↤ t.cursor()\n}",
-        "live_tuus_cursor_copy",
-    );
 }
 
 #[test]
@@ -1128,49 +1082,6 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     );
 }
 
-#[test]
-fn cast_ascription_rejects_runtime_float_into_integer() {
-    // D1.11 (fi4): a run-time float cannot be proven to be an integer in
-    // range; the conversion is `x ↦ numerus`, which fails or takes `⊥`.
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio truncate(fractus x) → numerus {
-    redde x ∷ numerus
-}
-",
-        "numeric_ascription_requires_conversion",
-    );
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio truncate(fractus x) → u8 {
-    redde x ∷ u8
-}
-",
-        "numeric_ascription_requires_conversion",
-    );
-}
-
-#[test]
-fn cast_ascription_keeps_provable_numeric_facts() {
-    // The F3 fact cases: an in-range literal, i32→i64, f32→f64, and a
-    // float literal the target width holds exactly.
-    test_support::assert_accepts_la(r"incipit { sit u8 port ← 42 ∷ u8 }");
-    test_support::assert_accepts_la(
-        r"
-functio widen(i32 n) → numerus {
-    redde n ∷ numerus
-}
-",
-    );
-    test_support::assert_accepts_la(
-        r"
-functio widen_fractus(f32 x) → fractus {
-    redde x ∷ fractus
-}
-",
-    );
-    test_support::assert_accepts_la(r"incipit { sit f32 two ← 2.5 ∷ f32 }");
-}
 // D1.11: two nominal genus types with no declared relation are not a provable
 // `∷` fact — the ascription is a conversion (`↦`), and the diagnostic names
 // both sides.

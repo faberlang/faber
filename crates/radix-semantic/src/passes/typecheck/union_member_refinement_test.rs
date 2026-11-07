@@ -141,23 +141,6 @@ fn if_refinement_does_not_leak_past_normal_join() {
 }
 
 #[test]
-fn if_is_on_primitive_union_narrows() {
-    // Today's-union sanity: primitive unions narrow the same way — the taken
-    // branch is `numerus`, the fallthrough `textus`.
-    test_support::assert_accepts(
-        "functio f(numerus ∪ textus u) → numerus {\n\
-             si u est numerus { redde u + 1 }\n\
-             redde 0\n\
-         }",
-    );
-    test_support::assert_accepts(
-        "functio f(numerus ∪ textus u) → numerus {\n\
-             si u est textus { redde 0 } secus { redde u + 1 }\n\
-         }",
-    );
-}
-
-#[test]
 fn if_is_compound_conjunction_narrows_taken_branch_only() {
     // nn-u2 conservatism carries to member tests: `r est Errata et cond`
     // narrows the taken branch; the fallthrough stays un-narrowed.

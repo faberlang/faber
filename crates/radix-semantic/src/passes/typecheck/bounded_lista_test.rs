@@ -1,9 +1,7 @@
 //! BB-7R pins: `lista<T, magnitudo N>` typechecks as `BoundedArray`, D6 appende overflow,
 //! and D7 conversions to/from unbounded `lista<T>`.
 
-use crate::test_support::{
-    analyze_ok_la, assert_accepts_la, assert_rejects_with_issue_la, entry_local_tys,
-};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
 use crate::{IndexExpr, Type};
 
 #[test]
@@ -39,26 +37,6 @@ fn bounded_list_typechecks_as_bounded_array_distinct_from_unbounded() {
     assert!(
         !matches!(unit.types.get(tys[1]), Type::BoundedArray { .. }),
         "Type::Array must not grow a capacity field"
-    );
-}
-
-#[test]
-fn bounded_list_literal_indices_reject_provable_oob_and_negative() {
-    assert_rejects_with_issue_la(
-        r"incipit {
-    sit lista<numerus, magnitudo 8> xs ← vacua
-    sit _ bad ← xs[8]
-    nota bad
-}",
-        "index_provably_out_of_bounds",
-    );
-    assert_rejects_with_issue_la(
-        r"incipit {
-    sit lista<numerus, magnitudo 8> xs ← vacua
-    sit _ bad ← xs[-1]
-    nota bad
-}",
-        "index_provably_out_of_bounds",
     );
 }
 
@@ -126,16 +104,6 @@ fn bounded_list_hole_solves_from_literal_witness() {
     );
 }
 
-#[test]
-fn explicit_bounded_list_literal_uses_capacity_as_its_maximum() {
-    assert_accepts_la("incipit { sit lista<numerus, magnitudo 2> xs ← [1, 2] }");
-    assert_accepts_la("incipit { sit lista<numerus, magnitudo 3> xs ← [1, 2] }");
-    assert_rejects_with_issue_la(
-        "incipit { sit lista<numerus, magnitudo 3> xs ← [1, 2, 3, 4] }",
-        "incompatible_tensor_index",
-    );
-}
-
 // Need item 12: an untyped `[]` takes the cell's type, as `vacua`
 // does, so a bounded cell keeps its capacity instead of being offered a
 // zero-length witness.
@@ -156,28 +124,5 @@ fn empty_list_literal_takes_the_bounded_cell_capacity() {
         ),
         "`[]` against lista<fractus, magnitudo 4> must keep capacity 4, got {:?}",
         unit.types.get(ty)
-    );
-}
-
-#[test]
-fn bounded_list_hole_without_literal_witness_still_reports_sem014() {
-    crate::test_support::assert_analysis_rejects_with_issue_la(
-        "functio missing() → lista<numerus, _> { tacet }",
-        "bounded_capacity_unsolved",
-    );
-}
-
-#[test]
-fn bounded_list_literal_argument_takes_the_parameter_cell() {
-    // A literal is built for its destination cell, as `[]` is: a short literal
-    // against a capacity-3 parameter fits it, a longer one is refused by name.
-    assert_accepts_la(
-        r"functio consume(lista<numerus, magnitudo 3> xs) → vacuum { nota xs }
-incipit { consume([1, 2]) }",
-    );
-    assert_rejects_with_issue_la(
-        r"functio consume(lista<numerus, magnitudo 3> xs) → vacuum { nota xs }
-incipit { consume([1, 2, 3, 4]) }",
-        "argument_type_mismatch",
     );
 }

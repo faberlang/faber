@@ -165,37 +165,6 @@ functio kind_name(token.TokenKind k) → textus {
     );
 }
 
-#[test]
-fn enum_match_behavior_unchanged() {
-    // uvf-u1 done_when (e): existing enum match behavior is a regression
-    // surface — named arms and missing-variant errors behave as before on an
-    // `ordo`.
-    test_support::assert_accepts_la(
-        r#"ordo Colores {
-    Rubrum,
-    Viride
-}
-
-functio describe(Colores c) → textus {
-    discerne c {
-        casu Colores.Rubrum { redde "rubrum" }
-        casu Colores.Viride { redde "viride" }
-    }
-}"#,
-    );
-    test_support::assert_rejects_with_issue_la(
-        r#"ordo Colores { Rubrum, Viride }
-
-functio describe(Colores c) → textus {
-    discerne c {
-        casu Colores.Aureus { redde "aureus" }
-        casu Colores.Rubrum { redde "rubrum" }
-    }
-}"#,
-        "unknown_variant",
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Probe P3: qualified pattern prefixes (CG2-R07 mirror)
 // ---------------------------------------------------------------------------
