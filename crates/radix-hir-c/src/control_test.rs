@@ -142,6 +142,40 @@ fn a_deferred_binding_is_declared_unwritten() {
 }
 
 #[test]
+fn de_iteration_binds_list_positions_instead_of_elements() {
+    let code = emitted(
+        "main {\n    let list<int, size 3> values ← [10, 20, 30]\n    for ref values let index {\n        print index, values[index]\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_list_i64 *const faber_t0 = l_values;"),
+        "{code}"
+    );
+    assert!(
+        code.contains("for (faber_i0 = 0; faber_i0 < faber_t0->len; faber_i0++)"),
+        "{code}"
+    );
+    assert!(code.contains("int64_t l_index = faber_i0;"), "{code}");
+    assert!(
+        code.contains("faber_list_i64_at(l_values, l_index)"),
+        "{code}"
+    );
+}
+
+#[test]
+fn de_iteration_binds_map_keys_for_subsequent_lookup() {
+    let code = emitted(
+        "main {\n    let map<string, string> values ← { \"nomen\": \"Marcus\", \"urbs\": \"Roma\" }\n    for ref values let key {\n        print key, values[key]\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_map_text_text *const faber_t"),
+        "{code}"
+    );
+    assert!(code.contains("->keys->items[faber_i"), "{code}");
+    assert!(code.contains("map changed size during iteration"), "{code}");
+    assert!(code.contains("faber_map_text_text_get"), "{code}");
+}
+
+#[test]
 fn a_thread_lane_binder_is_declared_metadata() {
     // `thread f` names a loop lane for later parallel lowering and is ignored
     // on the way to MIR, so the emitted loop is the plain single-source loop.
