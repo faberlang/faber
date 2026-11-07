@@ -195,6 +195,24 @@ pub unsafe extern "C" fn __faber_clif_v1_main(
     unsafe { run_program(capture_arguments(argument_count, argument_values), incipit) }
 }
 
+/// Build an arena-owned list of text cells from the arguments captured for this run.
+fn entry_argument_list(arena: *const Arena, values: &[String]) -> *mut List {
+    let items: Vec<_> = values
+        .iter()
+        .map(|value| (TAG_TEXT, text_new(arena, value.as_bytes()) as i64))
+        .collect();
+    list_new_from(arena, &items)
+}
+
+/// Return the program's captured arguments as a fresh list of text cells.
+///
+/// The list excludes the host executable name; each call returns a new list whose contents and
+/// text handles are owned by the current run arena.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_entry_args(arena: *const Arena) -> *mut List {
+    entry_argument_list(arena, arguments())
+}
+
 /// Install the program's output tokens: true, false, none, tuple.
 ///
 /// # Safety

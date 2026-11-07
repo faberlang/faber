@@ -596,8 +596,13 @@ impl FunctionLower<'_, '_> {
                 let Some(destination) = destination else {
                     return Err(Decline::new("entry args without destination"));
                 };
+                let symbol = if self.state.input.device.is_some() {
+                    &abi::device::ENTRY_ARGS
+                } else {
+                    &abi::ENTRY_ARGS
+                };
                 let list = self
-                    .call_runtime(&abi::device::ENTRY_ARGS, &[])?
+                    .call_runtime(symbol, &[])?
                     .expect("entry args returns a list");
                 self.define_result(destination, Some(list), Rep::List)
             }

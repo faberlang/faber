@@ -408,7 +408,7 @@ fn provider_call_decline_names_the_package_route() {
 }
 
 #[test]
-fn provider_call_decline_names_the_kernel_route() {
+fn process_argv_provider_is_admitted_without_a_device_route() {
     let mut interner = Interner::new();
     let module = interner.intern("processus");
     let name = interner.intern("argv");
@@ -434,10 +434,9 @@ fn provider_call_decline_names_the_kernel_route() {
     });
 
     let verdict = classify_with_interner(&program, &types, &interner);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(
-        verdict.gaps()[0].shape(),
-        "provider call kernel:processus:processus::argv"
+    assert!(
+        verdict.is_capable(),
+        "the runtime serves the captured process arguments: {verdict:?}"
     );
 }
 

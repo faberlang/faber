@@ -1283,14 +1283,13 @@ impl MirVisitor for ClifCapability<'_> {
         // A provider call is a host delegation this target has no implementation route for;
         // the decline names the exact provider identity when the owning interner is supplied,
         // so a remaining refusal is identifiable without the MIR dump.
-        // The `processus::argv` kernel provider is the exception on a device route: the bridge
-        // serves it from the captured program arguments, as the interpreter does.
-        let device_argv = self.device.is_some()
-            && matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
-                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
-                    && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
+        // The `processus::argv` kernel provider is served by either the runtime or the device
+        // bridge from the captured program arguments, as the interpreter does.
+        let process_argv = matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
+            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Processus)
+                && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
         if let MirIntrinsic::Provider(provider) = &call.intrinsic
-            && !device_argv
+            && !process_argv
         {
             let shape = match self.interner {
                 Some(interner) => {
@@ -1302,7 +1301,7 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        if device_argv {
+        if process_argv {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
