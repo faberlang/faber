@@ -2837,7 +2837,7 @@ fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool 
 /// environment (a stdin fixture that cannot be opened, a child that cannot start or
 /// overran its bound), not a verdict about the program. Such a row must fail
 /// the run: ignoring it would let a broken fixture pass as green.
-fn case_error(case: &Case, reason: String, started: Instant) -> Value {
+fn case_error(case: &Case, reason: &str, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "runner",
         "status": "fail", "reason": reason,

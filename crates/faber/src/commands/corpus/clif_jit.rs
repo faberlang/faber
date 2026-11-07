@@ -321,7 +321,7 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
 /// environment — a golden that cannot be read, a child that cannot start or
 /// overran its bound — not a verdict about the program. Such a row fails the
 /// run: ignoring it would let a broken fixture pass as green.
-fn case_error(case: &Case, reason: String, started: Instant) -> Value {
+fn case_error(case: &Case, reason: &str, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",
         "status": "fail", "reason": reason,
