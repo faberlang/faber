@@ -651,12 +651,16 @@ impl Builder {
             HirExpressionKind::Itera {
                 iter: source, body, ..
             } => self.build_source_loop(expression, std::slice::from_ref(&**source), body),
-            HirExpressionKind::IteraLockstep { sources, body, .. } => {
-                self.build_source_loop(expression, sources, body)
+            HirExpressionKind::IteraLockstep {
+                sources: iterables,
+                body,
+                ..
             }
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
-                self.build_source_loop(expression, ranges, body)
-            }
+            | HirExpressionKind::IteraRange {
+                ranges: iterables,
+                body,
+                ..
+            } => self.build_source_loop(expression, iterables, body),
             HirExpressionKind::Discerne {
                 scrutinees, arms, ..
             } => self.build_discerne(expression, scrutinees, arms),
