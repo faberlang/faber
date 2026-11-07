@@ -2,7 +2,7 @@
 //!
 //! `Ordo ↦ numerus` (declared discriminant; infallible), `numerus ↦ Ordo`
 //! (failable: no matching member) and `Ordo ↦ textus` (member name;
-//! infallible). Typecheck records the row on the `Conversio` node so every
+//! infallible). Typecheck records the row on the `Conversion` node so every
 //! backend lowers the same decision.
 
 use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};

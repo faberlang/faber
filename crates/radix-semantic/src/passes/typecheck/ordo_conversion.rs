@@ -36,10 +36,10 @@ use radix_hir::{HirConversioRoute, HirOrdoRouteMember, HirOrdoRow, HirOrdoValue,
 
 /// A numeric `ordo` row met a string-valued member: a member spelled as
 /// `= "text"` has no discriminant, so only the `textus` row applies.
-pub(super) const ISSUE_ORDO_CONVERSIO_STRING_MEMBER: &str = "ordo_conversio_string_member";
+pub(super) const ISSUE_ORDO_CONVERSION_STRING_MEMBER: &str = "ordo_conversio_string_member";
 /// A `⊥` recovery on a row that cannot fail (`Ordo ↦ numerus`,
 /// `Ordo ↦ textus`).
-pub(super) const ISSUE_ORDO_CONVERSIO_RECOVERY_UNSUPPORTED: &str =
+pub(super) const ISSUE_ORDO_CONVERSION_RECOVERY_UNSUPPORTED: &str =
     "ordo_conversio_recovery_unsupported";
 
 /// Authored member metadata retained before conversion checking.
@@ -115,7 +115,7 @@ impl TypeChecker<'_> {
 
     /// Whether `ty` is a bare `numerus` (no sized width): the source of the
     /// failable `numerus ↦ Ordo` row.
-    fn is_plain_numerus(&self, ty: TypeId) -> bool {
+    fn is_plain_number(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
             Type::Primitive(Primitive::Numerus)
@@ -124,7 +124,7 @@ impl TypeChecker<'_> {
 
     /// Whether `ty` is a bare `textus`: the target of the infallible
     /// `Ordo ↦ textus` row.
-    fn is_plain_textus(&self, ty: TypeId) -> bool {
+    fn is_plain_text(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
             Type::Primitive(Primitive::Textus)
@@ -134,8 +134,8 @@ impl TypeChecker<'_> {
     /// Whether the pair selects the potentially failable reverse numeric row.
     /// Requires a plain `numerus` source and an indexed target enum, not proof that its
     /// members permit numeric conversion or that recovery/propagation is valid.
-    pub(super) fn is_ordo_from_numerus(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
-        self.is_plain_numerus(source_ty) && self.ordo_def(target_ty).is_some()
+    pub(super) fn is_ordo_from_number(&self, source_ty: TypeId, target_ty: TypeId) -> bool {
+        self.is_plain_number(source_ty) && self.ordo_def(target_ty).is_some()
     }
 
     /// Select and check one built-in `ordo` conversion row.
@@ -152,7 +152,7 @@ impl TypeChecker<'_> {
     /// checking runs before member-route construction and can emit diagnostics while
     /// `(target_resolved, Some(route))` is still returned. There is no rollback, and a
     /// route is not evidence that the analysis has no errors. No runtime value is probed.
-    pub(super) fn check_ordo_conversio(
+    pub(super) fn check_ordo_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -160,14 +160,14 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<(TypeId, Option<HirConversioRoute>)> {
         let (row, ordo) = if let Some(ordo) = self.ordo_def(source_ty) {
-            if self.is_plain_numerus(target_resolved) {
+            if self.is_plain_number(target_resolved) {
                 (HirOrdoRow::ToNumerus, ordo)
-            } else if self.is_plain_textus(target_resolved) {
+            } else if self.is_plain_text(target_resolved) {
                 (HirOrdoRow::ToTextus, ordo)
             } else {
                 return None;
             }
-        } else if self.is_ordo_from_numerus(source_ty, target_resolved) {
+        } else if self.is_ordo_from_number(source_ty, target_resolved) {
             (HirOrdoRow::FromNumerus, self.ordo_def(target_resolved)?)
         } else {
             return None;
@@ -175,20 +175,20 @@ impl TypeChecker<'_> {
 
         match (row, recovery) {
             (HirOrdoRow::FromNumerus, Some(recovery)) => {
-                self.note_conversio_recovery_checked(recovery, target_resolved);
+                self.note_conversion_recovery_checked(recovery, target_resolved);
             }
             (HirOrdoRow::FromNumerus, None) => {
-                self.check_conversio_propagation_channel(source_ty, target_resolved, span);
+                self.check_conversion_propagation_channel(source_ty, target_resolved, span);
             }
             (_, Some(_)) => {
-                self.invalid_conversion(ISSUE_ORDO_CONVERSIO_RECOVERY_UNSUPPORTED, span);
+                self.invalid_conversion(ISSUE_ORDO_CONVERSION_RECOVERY_UNSUPPORTED, span);
                 return Some((self.error_type, None));
             }
             (_, None) => {}
         }
 
         let Some(members) = self.ordo_route_members(ordo, row) else {
-            self.invalid_conversion(ISSUE_ORDO_CONVERSIO_STRING_MEMBER, span);
+            self.invalid_conversion(ISSUE_ORDO_CONVERSION_STRING_MEMBER, span);
             return Some((self.error_type, None));
         };
         Some((

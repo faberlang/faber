@@ -348,9 +348,9 @@ fn initializer_expansion_work_is_memoized_and_capped() {
     let source = format!(
         "incipit {{\n varia tensor<i32, [3]> lanes ← vacua\n varia tensor<i32, [64]> scratch ← vacua\n itera ex lanes apud [k] filum lane sit value {{\n {chain}\n scratch[[a23]] ← value\n }}\n }}"
     );
-    super::filum_independence::work::take();
+    super::thread_independence::work::take();
     let result = analyze_source_la(&source);
-    let nodes = super::filum_independence::work::take();
+    let nodes = super::thread_independence::work::take();
     assert!(result.success(), "{:?}", result.diagnostics);
     assert!(
         nodes < 10_000,

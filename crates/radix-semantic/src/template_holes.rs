@@ -163,7 +163,7 @@ impl TemplateHoleAnalysis {
 /// §1 §{x}           [1, 0]         §1 §
 /// §{x} § §{x}       [0, 1, 0]      §0 §1 §0
 /// §{bad label}      [0]            §{bad label}
-/// ```
+/// ````
 #[must_use]
 pub fn analyze_template(template: &str) -> TemplateHoleAnalysis {
     let mut holes = Vec::new();

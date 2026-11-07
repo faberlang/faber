@@ -1159,7 +1159,7 @@ functio f(numerus x) → numerus ⇥ textus {
     );
     expect_air_issue(&iace, "iace");
 
-    let conversio = air_errors(
+    let conversion = air_errors(
         r#"
 @ radix lane "air"
 functio g() → numerus {
@@ -1168,7 +1168,7 @@ functio g() → numerus {
 }
 "#,
     );
-    expect_air_issue(&conversio, "runtime_conversion");
+    expect_air_issue(&conversion, "runtime_conversion");
 
     let optional = air_errors(
         r#"

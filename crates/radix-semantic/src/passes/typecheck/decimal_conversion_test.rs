@@ -23,7 +23,7 @@ use crate::test_support;
 // The `textus → numerus<d64>` text-parse row is failable and keeps the
 // builtin text payload law: a bare `↦` with no inline recovery is admitted
 // only into a `⇥ textus` channel, and a non-text channel retains the
-// `conversio_failure_channel_textus_required` diagnostic. The d64→d64
+// `conversion_failure_channel_text_required` diagnostic. The d64→d64
 // identity row is total and needs no channel. A builtin row (no conversion
 // function, hence no declared `⇥ E`) never admits failable-call propagation
 // through the registry seam.
@@ -53,10 +53,10 @@ fn decimal_builtin_row_carries_no_declared_channel() {
     let mut types = TypeTable::new();
     let mut resolver = Resolver::new();
     let interner = Interner::new();
-    let textus = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::Textus);
     let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
     resolver
-        .register_builtin_conversion(ConversionPair::new(textus, d64), Span::new(1, 2))
+        .register_builtin_conversion(ConversionPair::new(text, d64), Span::new(1, 2))
         .expect("builtin row enrollment");
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
@@ -66,7 +66,7 @@ fn decimal_builtin_row_carries_no_declared_channel() {
         type_params: Vec::new(),
         params: Vec::new(),
         ret: vacuum,
-        err: Some(textus),
+        err: Some(text),
         is_async: false,
         is_generator: false,
     };

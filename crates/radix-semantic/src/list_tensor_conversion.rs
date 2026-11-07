@@ -531,8 +531,8 @@ pub fn lista_numerus_type(types: &TypeTable) -> Option<TypeId> {
 /// Typechecking calls this on admitted conversions so immutable downstream
 /// consumers can use [`lista_numerus_type`] without extending the arena.
 pub fn ensure_lista_numerus_type(types: &mut TypeTable) -> TypeId {
-    let numerus = types.primitive(Primitive::Numerus);
-    types.ensure_array(numerus)
+    let number = types.primitive(Primitive::Numerus);
+    types.ensure_array(number)
 }
 
 /// Peel aliases only; callers must supply valid IDs and acyclic alias chains.

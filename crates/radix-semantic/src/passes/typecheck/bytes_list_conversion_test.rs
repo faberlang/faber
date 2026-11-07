@@ -5,11 +5,11 @@ use crate::test_support;
 #[test]
 fn bytes_bits_lists_require_endian_when_width_changes_both_directions() {
     for (_width, ty) in [(16, "b16"), (32, "b32"), (64, "b64")] {
-        let octeti_decode = format!("incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> }}");
-        test_support::assert_rejects_with_issue_la(&octeti_decode, "bits_via_clause_required");
-        let octeti_encode =
+        let bytes_decode = format!("incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> }}");
+        test_support::assert_rejects_with_issue_la(&bytes_decode, "bits_via_clause_required");
+        let bytes_encode =
             format!("functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> }}");
-        test_support::assert_rejects_with_issue_la(&octeti_encode, "bits_via_clause_required");
+        test_support::assert_rejects_with_issue_la(&bytes_encode, "bits_via_clause_required");
         for hint in ["Le", "Be"] {
             test_support::assert_accepts_la(&format!(
                 "incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> via {hint} }}"

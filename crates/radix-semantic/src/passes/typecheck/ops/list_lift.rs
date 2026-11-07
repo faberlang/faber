@@ -32,30 +32,30 @@ use super::tensor_lift::{ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED, approx_glyph};
 use super::{
     BOOLEAN_OPERAND_REQUIRED, BOOLEAN_OPERANDS_REQUIRED, GLYPH_ELEMENT_TYPE_MISMATCH,
     GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, HirBinOp, HirExpression, IndexExpr,
-    NUMERIC_LISTA_OPERATOR_LAW, NUMERIC_OPERAND_REQUIRED, Type, TypeChecker, TypeId,
-    lista_operator_spelling,
+    NUMERIC_LIST_OPERATOR_LAW, NUMERIC_OPERAND_REQUIRED, Type, TypeChecker, TypeId,
+    list_operator_spelling,
 };
 use crate::passes::typecheck::integer_range::const_int_value;
 
 /// `list * list` is not elementwise; the glyph says which product is meant.
-const ISSUE_LISTA_MULTIPLY_REQUIRES_GLYPH: &str = "lista_multiply_requires_glyph";
+const ISSUE_LIST_MULTIPLY_REQUIRES_GLYPH: &str = "lista_multiply_requires_glyph";
 /// `list / list` is not elementwise; the glyphs name the two divisions.
-const ISSUE_LISTA_DIVIDE_REQUIRES_GLYPH: &str = "lista_divide_requires_glyph";
+const ISSUE_LIST_DIVIDE_REQUIRES_GLYPH: &str = "lista_divide_requires_glyph";
 /// `list % list` has no pairing; `%` takes a scalar on one side.
-const ISSUE_LISTA_SCALAR_REQUIRED: &str = "lista_scalar_required";
+const ISSUE_LIST_SCALAR_REQUIRED: &str = "lista_scalar_required";
 /// Two lists with different literal capacities are different types: a fixed
 /// capacity is part of the list type.
-const ISSUE_LISTA_CAPACITY_MISMATCH: &str = "lista_capacity_mismatch";
+const ISSUE_LIST_CAPACITY_MISMATCH: &str = "lista_capacity_mismatch";
 /// Bits are not numbers: a `lista<bN>` has whole-value equality only.
-const ISSUE_LISTA_BITS_WHOLE_EQUALITY_ONLY: &str = "lista_bits_whole_equality_only";
+const ISSUE_LIST_BITS_WHOLE_EQUALITY_ONLY: &str = "lista_bits_whole_equality_only";
 /// `≈ ≉` compare numbers; a list, set, map or other aggregate that is not a
 /// numeric tensor is refused by name.
 const ISSUE_APPROX_REQUIRES_NUMERIC_OPERANDS: &str = "approx_requires_numeric_operands";
 /// Decimal elements have no `÷` yet.
-const ISSUE_LISTA_DECIMAL_ELEMENT: &str = "lista_decimal_element_unsupported";
+const ISSUE_LIST_DECIMAL_ELEMENT: &str = "lista_decimal_element_unsupported";
 
 /// Result of pairing list capacities: diagnosed mismatch, unbounded left, or retained bound.
-enum ListaPairCapacity {
+enum ListPairCapacity {
     Mismatch,
     Unbounded,
     Bounded(radix_types::IndexId),
@@ -64,7 +64,7 @@ enum ListaPairCapacity {
 #[derive(Clone, Copy)]
 /// An ordinary or bounded list operand; a ranged list is not classified here.
 /// Both IDs refer to the checker's arenas, and capacity is not the live element count.
-struct ListaArithmeticShape {
+struct ListArithmeticShape {
     /// The element type the scalar rule operates on.
     element: TypeId,
     /// The literal-or-symbolic bound, or `None` for an unbounded list.
@@ -78,8 +78,8 @@ impl TypeChecker<'_> {
     /// tries a tensor/register element and finally returns the original `ty`. The binary
     /// operand checker uses this before checking a literal, not to convert a checked value.
     pub(in crate::passes::typecheck) fn arith_peer_type(&mut self, ty: TypeId) -> TypeId {
-        match self.lista_arithmetic_shape(ty) {
-            Some(shape) if self.is_numeric_lista_element(shape.element) => {
+        match self.list_arithmetic_shape(ty) {
+            Some(shape) if self.is_numeric_list_element(shape.element) => {
                 self.resolve_inferred_type(shape.element)
             }
             _ => self.scalar_peer_type(ty),
@@ -171,7 +171,7 @@ impl TypeChecker<'_> {
     /// `arith_peer_type`; this helper uses their constant values but does not recheck HIR.
     /// Capacity refusal precedes element selection for list pairs. Invalid handled forms
     /// append diagnostics and return `Some(error_type)`, not a scalar fallback.
-    pub(in crate::passes::typecheck) fn check_lista_arithmetic_bin(
+    pub(in crate::passes::typecheck) fn check_list_arithmetic_bin(
         &mut self,
         op: HirBinOp,
         lhs: &HirExpression,
@@ -179,36 +179,36 @@ impl TypeChecker<'_> {
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<TypeId> {
-        let lhs_lista = self.lista_arithmetic_shape(lhs_ty);
-        let rhs_lista = self.lista_arithmetic_shape(rhs_ty);
-        if lhs_lista.is_none() && rhs_lista.is_none() {
+        let lhs_list = self.list_arithmetic_shape(lhs_ty);
+        let rhs_list = self.list_arithmetic_shape(rhs_ty);
+        if lhs_list.is_none() && rhs_list.is_none() {
             return None;
         }
         let span = lhs.span;
-        let operator = lista_operator_spelling(op);
+        let operator = list_operator_spelling(op);
         let law_error = |checker: &mut Self| {
             checker.invalid_operand_types_with_args(
-                NUMERIC_LISTA_OPERATOR_LAW,
+                NUMERIC_LIST_OPERATOR_LAW,
                 span,
                 &[("operator", operator.to_owned())],
             );
             checker.error_type
         };
 
-        let (result_element, result_capacity) = match (lhs_lista, rhs_lista) {
+        let (result_element, result_capacity) = match (lhs_list, rhs_list) {
             (Some(left), Some(right)) => {
                 match op {
                     HirBinOp::Mul => {
-                        self.invalid_operand_types(ISSUE_LISTA_MULTIPLY_REQUIRES_GLYPH, span);
+                        self.invalid_operand_types(ISSUE_LIST_MULTIPLY_REQUIRES_GLYPH, span);
                         return Some(self.error_type);
                     }
                     HirBinOp::Div => {
-                        self.invalid_operand_types(ISSUE_LISTA_DIVIDE_REQUIRES_GLYPH, span);
+                        self.invalid_operand_types(ISSUE_LIST_DIVIDE_REQUIRES_GLYPH, span);
                         return Some(self.error_type);
                     }
                     HirBinOp::Mod => {
                         self.invalid_operand_types_with_args(
-                            ISSUE_LISTA_SCALAR_REQUIRED,
+                            ISSUE_LIST_SCALAR_REQUIRED,
                             span,
                             &[("operator", operator.to_owned())],
                         );
@@ -216,13 +216,13 @@ impl TypeChecker<'_> {
                     }
                     _ => {}
                 }
-                let capacity = match self.lista_pair_capacity(left, right, span, op) {
-                    ListaPairCapacity::Mismatch => return Some(self.error_type),
-                    ListaPairCapacity::Unbounded => None,
-                    ListaPairCapacity::Bounded(capacity) => Some(capacity),
+                let capacity = match self.list_pair_capacity(left, right, span, op) {
+                    ListPairCapacity::Mismatch => return Some(self.error_type),
+                    ListPairCapacity::Unbounded => None,
+                    ListPairCapacity::Bounded(capacity) => Some(capacity),
                 };
                 let Some(element) =
-                    self.lista_pair_element(op, lhs, rhs, left.element, right.element, span)
+                    self.list_pair_element(op, lhs, rhs, left.element, right.element, span)
                 else {
                     return Some(law_error(self));
                 };
@@ -232,14 +232,13 @@ impl TypeChecker<'_> {
                 (element, capacity)
             }
             (Some(list), None) | (None, Some(list)) => {
-                let list_first = lhs_lista.is_some();
+                let list_first = lhs_list.is_some();
                 let scalar_ty = if list_first { rhs_ty } else { lhs_ty };
-                if !self.is_numeric_lista_element(list.element)
-                    || !self.is_numeric_scalar(scalar_ty)
+                if !self.is_numeric_list_element(list.element) || !self.is_numeric_scalar(scalar_ty)
                 {
                     return Some(law_error(self));
                 }
-                let element = self.lista_scalar_element(
+                let element = self.list_scalar_element(
                     op,
                     (lhs, lhs_ty),
                     (rhs, rhs_ty),
@@ -250,7 +249,7 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 }
                 if op == HirBinOp::TrueDiv
-                    && self.lista_decimal_true_div(list.element, scalar_ty, span)
+                    && self.list_decimal_true_div(list.element, scalar_ty, span)
                 {
                     return Some(self.error_type);
                 }
@@ -258,7 +257,7 @@ impl TypeChecker<'_> {
             }
             (None, None) => return None,
         };
-        Some(self.lista_result(result_element, result_capacity))
+        Some(self.list_result(result_element, result_capacity))
     }
 
     /// Lift ordering or promoted-exact equality over numeric lists to a boolean list.
@@ -271,16 +270,16 @@ impl TypeChecker<'_> {
     /// lists are rejected before capacity pairing; nonnumeric lists delegate, except
     /// that bit-element ordering is explicitly rejected. Numeric element errors or newly
     /// emitted scalar-comparison diagnostics return `Some(error_type)`. Capacity follows
-    /// the left-biased `lista_pair_capacity` rule rather than proving equal live lengths.
-    pub(in crate::passes::typecheck) fn check_lista_compare(
+    /// the left-biased `list_pair_capacity` rule rather than proving equal live lengths.
+    pub(in crate::passes::typecheck) fn check_list_compare(
         &mut self,
         op: HirBinOp,
         lhs_ty: TypeId,
         rhs_ty: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        let left = self.lista_arithmetic_shape(lhs_ty);
-        let right = self.lista_arithmetic_shape(rhs_ty);
+        let left = self.list_arithmetic_shape(lhs_ty);
+        let right = self.list_arithmetic_shape(rhs_ty);
         if left.is_none() && right.is_none() {
             return None;
         }
@@ -295,7 +294,7 @@ impl TypeChecker<'_> {
                 .flatten()
                 .any(|shape| self.bits_width_of(shape.element).is_some())
         {
-            self.invalid_operand_types(ISSUE_LISTA_BITS_WHOLE_EQUALITY_ONLY, span);
+            self.invalid_operand_types(ISSUE_LIST_BITS_WHOLE_EQUALITY_ONLY, span);
             return Some(self.error_type);
         }
         let numeric = |checker: &Self, element: TypeId| {
@@ -325,10 +324,10 @@ impl TypeChecker<'_> {
         }
         let (l_elem, r_elem, capacity) = match (left, right) {
             (Some(left), Some(right)) => {
-                let capacity = match self.lista_pair_capacity(left, right, span, op) {
-                    ListaPairCapacity::Mismatch => return Some(self.error_type),
-                    ListaPairCapacity::Unbounded => None,
-                    ListaPairCapacity::Bounded(capacity) => Some(capacity),
+                let capacity = match self.list_pair_capacity(left, right, span, op) {
+                    ListPairCapacity::Mismatch => return Some(self.error_type),
+                    ListPairCapacity::Unbounded => None,
+                    ListPairCapacity::Bounded(capacity) => Some(capacity),
                 };
                 (left.element, right.element, capacity)
             }
@@ -349,7 +348,7 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         let bivalens = self.bool_type();
-        Some(self.lista_result(bivalens, capacity))
+        Some(self.list_result(bivalens, capacity))
     }
 
     /// Check `⊙`/`⊘` for two recognized lists and retain their common numeric shape.
@@ -360,7 +359,7 @@ impl TypeChecker<'_> {
     /// equal type IDs. The result keeps the left element and paired left capacity.
     /// Capacity, numeric-element, and shape refusals return `Some(error_type)` with a
     /// diagnostic.
-    pub(in crate::passes::typecheck) fn check_lista_hadamard(
+    pub(in crate::passes::typecheck) fn check_list_hadamard(
         &mut self,
         op: HirBinOp,
         lhs_ty: TypeId,
@@ -368,16 +367,16 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let (left, right) = (
-            self.lista_arithmetic_shape(lhs_ty)?,
-            self.lista_arithmetic_shape(rhs_ty)?,
+            self.list_arithmetic_shape(lhs_ty)?,
+            self.list_arithmetic_shape(rhs_ty)?,
         );
-        let capacity = match self.lista_pair_capacity(left, right, span, op) {
-            ListaPairCapacity::Mismatch => return Some(self.error_type),
-            ListaPairCapacity::Unbounded => None,
-            ListaPairCapacity::Bounded(capacity) => Some(capacity),
+        let capacity = match self.list_pair_capacity(left, right, span, op) {
+            ListPairCapacity::Mismatch => return Some(self.error_type),
+            ListPairCapacity::Unbounded => None,
+            ListPairCapacity::Bounded(capacity) => Some(capacity),
         };
-        if !self.is_numeric_lista_element(left.element)
-            || !self.is_numeric_lista_element(right.element)
+        if !self.is_numeric_list_element(left.element)
+            || !self.is_numeric_list_element(right.element)
         {
             self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
             return Some(self.error_type);
@@ -386,62 +385,62 @@ impl TypeChecker<'_> {
             self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
             return Some(self.error_type);
         }
-        Some(self.lista_result(left.element, capacity))
+        Some(self.list_result(left.element, capacity))
     }
 
     /// Unary `-` over a numeric list retains element type and capacity.
     /// `None` means no recognized list; nonnumeric elements report at the operand and
     /// return `Some(error_type)`. No range widening or runtime negation happens here.
-    pub(in crate::passes::typecheck) fn check_lista_neg(
+    pub(in crate::passes::typecheck) fn check_list_neg(
         &mut self,
         operand: &HirExpression,
         operand_ty: TypeId,
     ) -> Option<TypeId> {
-        let shape = self.lista_arithmetic_shape(operand_ty)?;
-        if !self.is_numeric_lista_element(shape.element) {
+        let shape = self.list_arithmetic_shape(operand_ty)?;
+        if !self.is_numeric_list_element(shape.element) {
             self.invalid_operand_types(NUMERIC_OPERAND_REQUIRED, operand.span);
             return Some(self.error_type);
         }
-        Some(self.lista_result(shape.element, shape.capacity))
+        Some(self.list_result(shape.element, shape.capacity))
     }
 
     /// `non` over a `lista<bivalens>` negates each element. `None` means the
     /// operand is not a list.
-    pub(in crate::passes::typecheck) fn check_lista_not(
+    pub(in crate::passes::typecheck) fn check_list_not(
         &mut self,
         operand: &HirExpression,
         operand_ty: TypeId,
     ) -> Option<TypeId> {
-        let shape = self.lista_arithmetic_shape(operand_ty)?;
-        if !self.lista_bool_element(shape.element, operand.span, BOOLEAN_OPERAND_REQUIRED) {
+        let shape = self.list_arithmetic_shape(operand_ty)?;
+        if !self.list_bool_element(shape.element, operand.span, BOOLEAN_OPERAND_REQUIRED) {
             return Some(self.error_type);
         }
         let bivalens = self.bool_type();
-        Some(self.lista_result(bivalens, shape.capacity))
+        Some(self.list_result(bivalens, shape.capacity))
     }
 
     /// `et` / `aut` over `lista<bivalens>` pair per element, a list against a
     /// scalar bool in either order broadcasts; both sides are always
     /// evaluated. `None` means neither operand is a list.
-    pub(in crate::passes::typecheck) fn check_lista_logic(
+    pub(in crate::passes::typecheck) fn check_list_logic(
         &mut self,
         op: HirBinOp,
         lhs: &HirExpression,
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<TypeId> {
-        let left = self.lista_arithmetic_shape(lhs_ty);
-        let right = self.lista_arithmetic_shape(rhs_ty);
+        let left = self.list_arithmetic_shape(lhs_ty);
+        let right = self.list_arithmetic_shape(rhs_ty);
         if left.is_none() && right.is_none() {
             return None;
         }
         let span = lhs.span;
         let (capacity, scalar_ty) = match (left, right) {
             (Some(left), Some(right)) => {
-                let capacity = match self.lista_pair_capacity(left, right, span, op) {
-                    ListaPairCapacity::Mismatch => return Some(self.error_type),
-                    ListaPairCapacity::Unbounded => None,
-                    ListaPairCapacity::Bounded(capacity) => Some(capacity),
+                let capacity = match self.list_pair_capacity(left, right, span, op) {
+                    ListPairCapacity::Mismatch => return Some(self.error_type),
+                    ListPairCapacity::Unbounded => None,
+                    ListPairCapacity::Bounded(capacity) => Some(capacity),
                 };
                 (capacity, None)
             }
@@ -451,23 +450,23 @@ impl TypeChecker<'_> {
         };
         let mut admitted = true;
         for shape in [left, right].into_iter().flatten() {
-            admitted &= self.lista_bool_element(shape.element, span, BOOLEAN_OPERANDS_REQUIRED);
+            admitted &= self.list_bool_element(shape.element, span, BOOLEAN_OPERANDS_REQUIRED);
         }
         if let Some(scalar_ty) = scalar_ty {
-            admitted &= self.lista_bool_element(scalar_ty, span, BOOLEAN_OPERANDS_REQUIRED);
+            admitted &= self.list_bool_element(scalar_ty, span, BOOLEAN_OPERANDS_REQUIRED);
         }
         if !admitted {
             return Some(self.error_type);
         }
         let bivalens = self.bool_type();
-        Some(self.lista_result(bivalens, capacity))
+        Some(self.list_result(bivalens, capacity))
     }
 
     /// Check a boolean element or bind a monomorphic inference slot to boolean.
     /// An existing error returns `false` without another diagnostic. Other concrete
     /// non-booleans report `issue` and return `false`; the inference arm returns `true`
     /// after requesting unification, leaving any resulting diagnostics in the checker.
-    fn lista_bool_element(
+    fn list_bool_element(
         &mut self,
         ty: TypeId,
         span: radix_lexer::Span,
@@ -537,45 +536,45 @@ impl TypeChecker<'_> {
     /// The element and capacity of a `lista` operand (`Type::Array` or
     /// `Type::BoundedArray`), looking through inferred types and aliases.
     /// `None` for any other type, so non-list operands keep their own rules.
-    fn lista_arithmetic_shape(&mut self, ty: TypeId) -> Option<ListaArithmeticShape> {
+    fn list_arithmetic_shape(&mut self, ty: TypeId) -> Option<ListArithmeticShape> {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
-            Type::Array(element) => Some(ListaArithmeticShape {
+            Type::Array(element) => Some(ListArithmeticShape {
                 element,
                 capacity: None,
             }),
-            Type::BoundedArray { element, capacity } => Some(ListaArithmeticShape {
+            Type::BoundedArray { element, capacity } => Some(ListArithmeticShape {
                 element,
                 capacity: Some(capacity),
             }),
-            Type::Alias(_, target) => self.lista_arithmetic_shape(target),
+            Type::Alias(_, target) => self.list_arithmetic_shape(target),
             _ => None,
         }
     }
 
     /// The element type of a `lista` operand, `None` for any other type.
-    pub(super) fn lista_element_type(&mut self, ty: TypeId) -> Option<TypeId> {
-        self.lista_arithmetic_shape(ty).map(|shape| shape.element)
+    pub(super) fn list_element_type(&mut self, ty: TypeId) -> Option<TypeId> {
+        self.list_arithmetic_shape(ty).map(|shape| shape.element)
     }
 
     /// Return the bound of a recognized bounded list.
-    /// `None` conflates an unbounded list and a non-list; use `lista_element_type` first
+    /// `None` conflates an unbounded list and a non-list; use `list_element_type` first
     /// when that distinction matters. Does not resolve the returned index.
-    pub(super) fn lista_capacity(&mut self, ty: TypeId) -> Option<radix_types::IndexId> {
-        self.lista_arithmetic_shape(ty)
+    pub(super) fn list_capacity(&mut self, ty: TypeId) -> Option<radix_types::IndexId> {
+        self.list_arithmetic_shape(ty)
             .and_then(|shape| shape.capacity)
     }
 
     /// Whether `ty` is a numeric scalar type (the element rule a lifted list
     /// operator applies).
-    fn is_numeric_lista_element(&self, ty: TypeId) -> bool {
+    fn is_numeric_list_element(&self, ty: TypeId) -> bool {
         self.numeric_shape(ty).is_some()
     }
 
     /// Intern an ordinary result list, bounded exactly when `capacity` is `Some`.
     /// `None` means unbounded, not unknown; no length or capacity check occurs here and
     /// a ranged-list result is never constructed.
-    fn lista_result(&mut self, element: TypeId, capacity: Option<radix_types::IndexId>) -> TypeId {
+    fn list_result(&mut self, element: TypeId, capacity: Option<radix_types::IndexId>) -> TypeId {
         match capacity {
             Some(capacity) => self.types.bounded_array(element, capacity),
             None => self.types.array(element),
@@ -585,13 +584,13 @@ impl TypeChecker<'_> {
     /// Validate known literal capacity agreement and return the left capacity.
     /// A bounded right operand never supplies a missing left bound. Non-literal bounds
     /// are neither unified nor compared for conflict, and live lengths are not inspected.
-    fn lista_pair_capacity(
+    fn list_pair_capacity(
         &mut self,
-        left: ListaArithmeticShape,
-        right: ListaArithmeticShape,
+        left: ListArithmeticShape,
+        right: ListArithmeticShape,
         span: radix_lexer::Span,
         op: HirBinOp,
-    ) -> ListaPairCapacity {
+    ) -> ListPairCapacity {
         // Capacity is a type-level bound, not a length. Only two resolved literals can
         // trigger this diagnostic; symbolic agreement and runtime lengths are not proved.
         if let (Some(left_capacity), Some(right_capacity)) = (left.capacity, right.capacity) {
@@ -603,20 +602,20 @@ impl TypeChecker<'_> {
             ) && !self.types.index_equals(left_capacity, right_capacity)
             {
                 self.invalid_operand_types_with_args(
-                    ISSUE_LISTA_CAPACITY_MISMATCH,
+                    ISSUE_LIST_CAPACITY_MISMATCH,
                     span,
                     &[
-                        ("operator", lista_operator_spelling(op).to_owned()),
+                        ("operator", list_operator_spelling(op).to_owned()),
                         ("lhs", left_n.to_string()),
                         ("rhs", right_n.to_string()),
                     ],
                 );
-                return ListaPairCapacity::Mismatch;
+                return ListPairCapacity::Mismatch;
             }
         }
         match left.capacity {
-            Some(capacity) => ListaPairCapacity::Bounded(capacity),
-            None => ListaPairCapacity::Unbounded,
+            Some(capacity) => ListPairCapacity::Bounded(capacity),
+            None => ListPairCapacity::Unbounded,
         }
     }
 
@@ -625,7 +624,7 @@ impl TypeChecker<'_> {
     /// `None` asks the arithmetic caller to report its list-law diagnostic. Other operators
     /// keep the left element unchanged; `÷` uses scalar true division and returns
     /// `Some(error_type)` after a decimal refusal. This is not the tensor range rule.
-    fn lista_pair_element(
+    fn list_pair_element(
         &mut self,
         op: HirBinOp,
         lhs: &HirExpression,
@@ -634,8 +633,8 @@ impl TypeChecker<'_> {
         right: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if !self.is_numeric_lista_element(left)
-            || !self.is_numeric_lista_element(right)
+        if !self.is_numeric_list_element(left)
+            || !self.is_numeric_list_element(right)
             || !self.numeric_shapes_match(left, right)
         {
             return None;
@@ -643,7 +642,7 @@ impl TypeChecker<'_> {
         if op != HirBinOp::TrueDiv {
             return Some(left);
         }
-        if self.lista_decimal_true_div(left, right, span) {
+        if self.list_decimal_true_div(left, right, span) {
             return Some(self.error_type);
         }
         Some(self.true_division_type(lhs, rhs, left, right, span))
@@ -653,7 +652,7 @@ impl TypeChecker<'_> {
     /// the list element and the scalar (a constant joins by value, an untyped
     /// literal has already adopted the element type); `÷` takes the scalar
     /// true-division width.
-    fn lista_scalar_element(
+    fn list_scalar_element(
         &mut self,
         op: HirBinOp,
         (lhs, lhs_ty): (&HirExpression, TypeId),
@@ -676,7 +675,7 @@ impl TypeChecker<'_> {
 
     /// `÷` over a decimal element is rejected: the runner's true division
     /// converts carriers to floats and would drop the scale.
-    fn lista_decimal_true_div(
+    fn list_decimal_true_div(
         &mut self,
         left: TypeId,
         right: TypeId,
@@ -688,7 +687,7 @@ impl TypeChecker<'_> {
                 .is_some_and(|shape| shape.width.is_decimal())
         };
         if decimal(self, left) || decimal(self, right) {
-            self.invalid_operand_types(ISSUE_LISTA_DECIMAL_ELEMENT, span);
+            self.invalid_operand_types(ISSUE_LIST_DECIMAL_ELEMENT, span);
             return true;
         }
         false

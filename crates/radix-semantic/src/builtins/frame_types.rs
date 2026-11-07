@@ -55,9 +55,9 @@ type FieldTypeFn = fn(&mut TypeTable, &Resolver) -> TypeId;
 const SCRINIUM_FIELDS: &[(&str, FieldTypeFn)] = &[
     ("id", |types, _| types.primitive(Primitive::Textus)),
     ("parent_id", |types, _| {
-        let textus = types.primitive(Primitive::Textus);
+        let text = types.primitive(Primitive::Textus);
         let nihil = types.primitive(Primitive::Nihil);
-        types.intern(Type::Union(vec![textus, nihil]))
+        types.intern(Type::Union(vec![text, nihil]))
     }),
     ("call", |types, _| types.primitive(Primitive::Ascii)),
     ("status", |types, resolver| {
@@ -66,14 +66,14 @@ const SCRINIUM_FIELDS: &[(&str, FieldTypeFn)] = &[
     ("data", |types, _| types.primitive(Primitive::Valor)),
     ("created_ms", |types, _| types.primitive(Primitive::Numerus)),
     ("from", |types, _| {
-        let textus = types.primitive(Primitive::Textus);
+        let text = types.primitive(Primitive::Textus);
         let nihil = types.primitive(Primitive::Nihil);
-        types.intern(Type::Union(vec![textus, nihil]))
+        types.intern(Type::Union(vec![text, nihil]))
     }),
     ("trace", |types, _| {
-        let valor = types.primitive(Primitive::Valor);
+        let value = types.primitive(Primitive::Valor);
         let nihil = types.primitive(Primitive::Nihil);
-        types.intern(Type::Union(vec![valor, nihil]))
+        types.intern(Type::Union(vec![value, nihil]))
     }),
 ];
 
@@ -371,8 +371,8 @@ pub fn sermo_typed_type_id(
     reply: TypeId,
 ) -> TypeId {
     let base = sermo_type_id(types, def_id);
-    let valor = types.primitive(Primitive::Valor);
-    if opener == valor && reply == valor {
+    let value = types.primitive(Primitive::Valor);
+    if opener == value && reply == value {
         return base;
     }
     types.intern(Type::Applied(

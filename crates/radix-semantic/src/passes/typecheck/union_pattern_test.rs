@@ -229,21 +229,21 @@ functio kind_name(token.TokenKind k) → textus {
 
     let token = unit.interner.intern("token");
     let token_kind = unit.interner.intern("TokenKind");
-    let numerus = unit.interner.intern("Numerus");
-    let imported_numerus = unit
+    let number = unit.interner.intern("Numerus");
+    let imported_number = unit
         .resolver
-        .namespace_file_type_variant(token, token_kind, numerus)
+        .namespace_file_type_variant(token, token_kind, number)
         .expect("token.TokenKind.Numerus must be a known imported variant")
         .0;
-    let local_numerus = unit
+    let local_number = unit
         .resolver
         .variant_child(
             unit.resolver.lookup(token_kind).expect("local union def"),
-            numerus,
+            number,
         )
         .expect("local TokenKind.Numerus def");
     assert_ne!(
-        imported_numerus, local_numerus,
+        imported_number, local_number,
         "local and imported variants must be distinct DefIds"
     );
 
@@ -262,7 +262,7 @@ functio kind_name(token.TokenKind k) → textus {
         .collect();
     assert_eq!(
         variant_defs,
-        std::collections::HashSet::from([imported_numerus]),
+        std::collections::HashSet::from([imported_number]),
         "the qualified pattern must bind the imported identity, never the local shadow: {variant_defs:?}"
     );
 }

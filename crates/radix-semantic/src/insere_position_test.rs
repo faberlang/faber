@@ -47,7 +47,7 @@ fn rejects_with(source: &str, config: PassConfig, expected: &str) {
 #[derive(Default)]
 struct Survivors {
     texts: Vec<String>,
-    octeti: bool,
+    bytes: bool,
     unfolded: bool,
 }
 
@@ -62,7 +62,7 @@ impl HirVisitor for Scan<'_> {
             HirExpressionKind::Literal(HirLiteral::String(sym)) => {
                 self.out.texts.push(self.interner.resolve(*sym).to_owned());
             }
-            HirExpressionKind::Literal(HirLiteral::Octeti(_)) => self.out.octeti = true,
+            HirExpressionKind::Literal(HirLiteral::Octeti(_)) => self.out.bytes = true,
             HirExpressionKind::Insere(_) => self.out.unfolded = true,
             _ => {}
         }
@@ -107,7 +107,7 @@ fn block_level_bytes_embed_folds_to_raw_bytes() {
         "functio f() → lista<b8> {\n    fixum lista<b8> b = insere \"b.bin\"\n    redde b\n}\n",
         config,
     );
-    assert!(found.octeti && !found.unfolded);
+    assert!(found.bytes && !found.unfolded);
 }
 
 #[test]

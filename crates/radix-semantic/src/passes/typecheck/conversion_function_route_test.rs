@@ -1,7 +1,7 @@
 //! D9.3: a registered `@ conversio` (source, destination) pair also serves an
 //! explicit `a ↦ B`. Only direct pairs, never chained; failability follows the
 //! function's signature (`⇥ E` makes `↦ B` failable, usable with `⊥` or
-//! propagation). Typecheck records the function on the `Conversio` node.
+//! propagation). Typecheck records the function on the `Conversion` node.
 
 use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_issue_la, issue};
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -111,7 +111,7 @@ fn failable_pair_propagates_through_the_declared_channel() {
 #[test]
 fn failable_pair_without_default_or_channel_is_rejected() {
     // D17.8: one rule for every failable `↦`, so the issue is
-    // `failable_conversio_requires_handler`; `incipit` (main) is exempt, so
+    // `failable_conversion_requires_handler`; `incipit` (main) is exempt, so
     // the site lives in a helper.
     assert_rejects_with_issue_la(
         &format!(
