@@ -342,7 +342,7 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
 /// resolution fails. `args.library` has already been applied by dispatch: this handler resolves
 /// the ambient home rather than reapplying the flag. Successful completion returns normally;
 /// failures terminate the process. Output uses ordinary print macros, not a returned I/O result.
-pub(super) fn cmd_check_library(args: CheckLibraryArgs) {
+pub(super) fn cmd_check_library(args: &CheckLibraryArgs) {
     let checkout = match resolve_dev_library(&args.name) {
         Ok(checkout) => checkout,
         Err(err) => {

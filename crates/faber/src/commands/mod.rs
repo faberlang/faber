@@ -465,7 +465,7 @@ fn dispatch(command: Command) {
         Command::Corpus(args) => cmd_corpus(&args),
         Command::Perf(args) => cmd_perf(&args),
         Command::Targets => cmd_targets(),
-        Command::CheckLibrary(args) => cmd_check_library(args),
+        Command::CheckLibrary(args) => cmd_check_library(&args),
         Command::Doctor(_) => cmd_doctor(),
         Command::Doc(args) => cmd_doc(&doc::DocCommand {
             input: args.input,
@@ -473,7 +473,7 @@ fn dispatch(command: Command) {
         }),
         Command::Cost(args) => {
             reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
-            cmd_cost(args);
+            cmd_cost(&args);
         }
         Command::Check(args) => cmd_check(args),
         Command::Verify(args) => {
@@ -483,7 +483,7 @@ fn dispatch(command: Command) {
                 );
                 exit_status::exit_usage();
             }
-            cmd_verify_file(VerifyCommand {
+            cmd_verify_file(&VerifyCommand {
                 input: args.input,
                 package: args.package,
             });
@@ -672,7 +672,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             exit_status::exit_usage();
         }
         cmd_check_file(
-            CheckCommand {
+            &CheckCommand {
                 device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
@@ -714,7 +714,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         );
     } else {
         cmd_check_file(
-            CheckCommand {
+            &CheckCommand {
                 device_mode: args.device_mode.to_compiler(),
                 input: args.input,
                 package: args.package,
@@ -944,7 +944,7 @@ fn reject_reader_locale_without_package(
 
 /// Print the service's inspection text to stdout and error strings to stderr in order.
 /// Partial text is retained even on failure; `success == false` then exits with `DATA_ERROR`.
-fn print_inspection(result: radix::services::SourceInspection) {
+fn print_inspection(result: &radix::services::SourceInspection) {
     if !result.text.is_empty() {
         print!("{}", result.text);
     }
@@ -986,7 +986,7 @@ fn refuse_test_only_source(name: &str, source: &str) {
 /// Input and service failures follow `read_source` and `print_inspection` respectively.
 fn cmd_inspect_lex(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::lex_inspection_for_source_with_config(
+    print_inspection(&radix::services::lex_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -997,7 +997,7 @@ fn cmd_inspect_lex(input: &[String]) {
 /// Reader selection and failure handling match token inspection.
 fn cmd_inspect_parse(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::parse_inspection_for_source_with_config(
+    print_inspection(&radix::services::parse_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1037,11 +1037,11 @@ fn is_fhir_package_input(input: &[String], force_package: bool) -> bool {
 /// default and does not perform full semantic typechecking.
 fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
     if let Some(path) = load {
-        cmd_inspect_hir_load_fhir(path);
+        cmd_inspect_hir_load_fhir(&path);
         return;
     }
     let (name, source) = read_source(input);
-    print_inspection(radix::services::hir_inspection_for_source_with_config(
+    print_inspection(&radix::services::hir_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1049,7 +1049,7 @@ fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
 }
 
 #[cfg(feature = "hir-fhir")]
-fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
+fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -1086,7 +1086,7 @@ fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-fn cmd_inspect_hir_load_fhir(path: std::path::PathBuf) {
+fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
     eprintln!(
         "Error: cannot load '{}' because this faber build excludes FHIR artifacts; rebuild with feature `hir-fhir`",
         path.display()
@@ -1123,7 +1123,7 @@ fn mir_dump_config(input: &[String]) -> radix::module::Config {
 /// Reader selection and process failure policy match the other source inspection adapters.
 fn cmd_inspect_cli_ir(input: &[String]) {
     let (name, source) = read_source(input);
-    print_inspection(radix::services::cli_ir_inspection_for_source_with_config(
+    print_inspection(&radix::services::cli_ir_inspection_for_source_with_config(
         &name,
         &source,
         &single_file_locale_config(input),
@@ -1170,7 +1170,7 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
 /// success. Diagnostics go to stderr, advice to stdout, and `ok` goes to stderr only when both the
 /// service success flag and post-policy diagnostics allow it. Errors exit with `DATA_ERROR`;
 /// advisory-output write errors use `CANT_CREATE`.
-fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
+fn cmd_check_file(command: &CheckCommand, air: bool, json: bool) {
     if command.package {
         // This adapter cannot load a package graph. Refuse an explicit package request instead of
         // checking just its first file and presenting that as package-wide success.
@@ -1251,7 +1251,7 @@ fn cmd_check_file(command: CheckCommand, air: bool, json: bool) {
 /// Verify a single source through the service's aspect checks, not by running its entry.
 /// Prints expanded diagnostics to stderr and optional HIR aspect coverage to stdout, including on
 /// failure; an unsuccessful service result exits with `DATA_ERROR`.
-fn cmd_verify_file(command: VerifyCommand) {
+fn cmd_verify_file(command: &VerifyCommand) {
     let (name, source) = read_source(&command.input);
     configure_embedded_library_fallback_if_needed(true);
     let result = radix::services::verify_source_with_config(

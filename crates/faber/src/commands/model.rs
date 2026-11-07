@@ -85,7 +85,7 @@ struct SafetensorsHeader {
 /// Propagates header arithmetic/slicing panics and stdout write panics from inspection.
 pub(crate) fn cmd_model(command: ModelCommand) {
     match command {
-        ModelCommand::Inspect(args) => cmd_model_inspect(args),
+        ModelCommand::Inspect(args) => cmd_model_inspect(&args),
     }
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn cmd_model(command: ModelCommand) {
 /// # Panics
 ///
 /// Propagates parser arithmetic/slicing panics; printing can panic if stdout cannot be written.
-fn cmd_model_inspect(args: ModelInspectArgs) {
+fn cmd_model_inspect(args: &ModelInspectArgs) {
     let path = &args.path;
 
     if !path.is_file() {
