@@ -201,7 +201,7 @@ pub fn build_package_c_from_graph(
     if allocates {
         for (id, plan) in &plans {
             let (code, _) = emit_unit(&package.nodes[id], plan, true, options.host_worker_count)?;
-            emitted.insert(id.clone(), (code, true));
+            emitted.insert(id.clone(), code);
         }
     }
 
