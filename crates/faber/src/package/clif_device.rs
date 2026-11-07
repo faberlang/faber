@@ -385,7 +385,7 @@ fn run_clif_jit_on_device_with(
                         validated,
                         exit_code,
                         &args,
-                        route,
+                        &route,
                     ));
                 }
             }
@@ -412,7 +412,7 @@ fn run_clif_jit_on_device_with(
                 exit_code,
                 &args,
                 shape,
-                route.clone(),
+                &route,
                 emit,
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
@@ -563,7 +563,7 @@ fn run_bound_clif_jit_on_device(
     exit_code: Option<i32>,
     args: &[String],
     shape: CpuDeviceShape,
-    route: Route<'_>,
+    route: &Route<'_>,
     emit: EmitHost,
 ) -> Result<Infallible, BoundFailure> {
     let interner = validated
@@ -789,7 +789,7 @@ fn run_bound_cli_host(
     validated: &radix_mir::ValidatedMir<'_>,
     exit_code: Option<i32>,
     args: &[String],
-    route: Route<'_>,
+    route: &Route<'_>,
 ) -> DeviceJitOutcome {
     let Some(interner) = validated.validation().interner.as_interner() else {
         return DeviceJitOutcome::Failed(vec![radix::program::mir::mir_diag(
@@ -1850,14 +1850,14 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
-            emit_jit_device_stats(reporter, receipt);
+            emit_jit_device_stats(reporter, &receipt);
         }
     });
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
-fn emit_jit_device_stats(reporter: JitStatsReporter, receipt: super::device::DispatcherReceipt) {
+fn emit_jit_device_stats(reporter: JitStatsReporter, receipt: &super::device::DispatcherReceipt) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
         DeviceGpuTiming::Unavailable
