@@ -786,7 +786,7 @@ fn tensor_element_width_lattice_codegen_matrix() {
                 continue;
             }
             let case = format!("{}_to_{}", from.label, to.label);
-            let source = crate::semantic::tensor_element_lattice::conversio_source(from, to);
+            let source = crate::semantic::tensor_element_lattice::conversion_source(from, to);
             let result = compile(&session, "test.fab", &source, ModuleCompileRequest::default());
             assert!(result.success(), "{case}: {:?}", result.diagnostics);
             let code = super::rust_output(result).code;
