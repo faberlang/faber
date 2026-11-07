@@ -191,6 +191,42 @@ fn boundary_abi_accepts_exact_scalar_call() {
     validate_boundary_abi(&program, &calls, &context).expect("the exact scalar call is valid");
 }
 
+/// A compiler-injected lane is a launch builtin, not a user argument at the host boundary.
+#[test]
+fn boundary_abi_ignores_the_implicit_lane_parameter() {
+    let mut types = TypeTable::default();
+    let f32_ty = f32(&mut types);
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let mut kernel_function = kernel(1, vec![param(10, f32_ty)], f32_ty);
+    kernel_function.params.push(MirParam {
+        local: MirLocalId(11),
+        name: None,
+        ty: u32_ty,
+        mode: MirParamMode::Lane,
+        span: Span::default(),
+    });
+    let program = MirProgram {
+        functions: vec![
+            kernel_function,
+            host_with_calls(
+                2,
+                vec![param(20, f32_ty)],
+                vec![local(30, f32_ty)],
+                vec![call_stmt(
+                    1,
+                    Some(30),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(20)))],
+                )],
+                f32_ty,
+            ),
+        ],
+    };
+    let context = MirValidationContext::new(&types);
+    let calls = derive_boundary_calls(&program, &[MirFunctionId(1)]);
+    validate_boundary_abi(&program, &calls, &context)
+        .expect("the launch supplies the implicit lane value");
+}
+
 /// Wrong type: an f16 value crosses a boundary that declares f32. General MIR
 /// allows the widening; the typed boundary requires the exact carried element
 /// type fact.

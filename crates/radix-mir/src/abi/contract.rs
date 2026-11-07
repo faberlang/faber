@@ -1525,7 +1525,9 @@ fn batched_attention_contract(
     } else {
         expected.iter().try_fold(1u64, |product, dim| {
             let Dim::Literal(dim) = dim else {
-                unreachable!("runtime shape was handled above")
+                return Err(MirAbiError::new(
+                    "batched attention output shape is not literal",
+                ));
             };
             product
                 .checked_mul(*dim)
