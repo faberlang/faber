@@ -1415,7 +1415,7 @@ pub struct HirLocalSize {
 /// The optional type distinguishes explicit annotations from inference. The
 /// initializer remains an expression so typecheck can establish the final local
 /// type from annotation, initializer, or both.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HirLocal {
     /// Definition identity of the local binding.
     pub def_id: DefId,
@@ -1444,12 +1444,76 @@ pub struct HirLocal {
     /// after the await, the value is checked against the slot under its
     /// policy (trap, `wrapping` reduce, `saturating` clamp). `None` when the
     /// result is assignable to the slot.
-    #[serde(deserialize_with = "required_option")]
     pub await_store: Option<HirStoreSite>,
 
-    /// Presentation flags for source `size` declarations.
-    #[serde(flatten)]
+    /// Presentation flags for source `size` declarations. Serialization emits
+    /// these as sibling fields so positional codecs can keep a known field
+    /// count while map codecs retain the historical flattened shape.
     pub size: HirLocalSize,
+}
+
+impl<'de> Deserialize<'de> for HirLocal {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        // These are independent HIR/wire flags rather than one state machine.
+        #[allow(clippy::struct_excessive_bools)]
+        #[derive(Deserialize)]
+        struct Wire {
+            def_id: DefId,
+            name: Symbol,
+            ty: Option<TypeId>,
+            init: Option<HirExpression>,
+            mutable: bool,
+            is_await: bool,
+            runtime_provided: bool,
+            #[serde(deserialize_with = "required_option")]
+            await_store: Option<HirStoreSite>,
+            #[serde(default)]
+            size_decl: bool,
+            #[serde(default)]
+            size_static: bool,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(Self {
+            def_id: wire.def_id,
+            name: wire.name,
+            ty: wire.ty,
+            init: wire.init,
+            mutable: wire.mutable,
+            is_await: wire.is_await,
+            runtime_provided: wire.runtime_provided,
+            await_store: wire.await_store,
+            size: HirLocalSize {
+                size_decl: wire.size_decl,
+                size_static: wire.size_static,
+            },
+        })
+    }
+}
+
+impl Serialize for HirLocal {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        let mut state = serializer.serialize_struct("HirLocal", 10)?;
+        state.serialize_field("def_id", &self.def_id)?;
+        state.serialize_field("name", &self.name)?;
+        state.serialize_field("ty", &self.ty)?;
+        state.serialize_field("init", &self.init)?;
+        state.serialize_field("mutable", &self.mutable)?;
+        state.serialize_field("is_await", &self.is_await)?;
+        state.serialize_field("runtime_provided", &self.runtime_provided)?;
+        state.serialize_field("await_store", &self.await_store)?;
+        state.serialize_field("size_decl", &self.size.size_decl)?;
+        state.serialize_field("size_static", &self.size.size_static)?;
+        state.end()
+    }
 }
 
 impl std::ops::Deref for HirLocal {
