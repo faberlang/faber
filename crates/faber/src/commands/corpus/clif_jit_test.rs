@@ -20,6 +20,7 @@ fn base_case() -> Case {
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {

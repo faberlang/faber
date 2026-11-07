@@ -2,7 +2,7 @@ use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
     judge_pass, parse_case, parse_source_case, run_bounded, run_case, runner_lower_args,
-    runner_run_args, single_case,
+    runner_run_args, runner_run_args_with_output_dir, single_case,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,6 +21,7 @@ fn case(args: &[&str]) -> Case {
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {
@@ -100,6 +101,33 @@ fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
     assert_eq!(
         judge_pass(&case, None, None, &output_with_raw_status(0)),
         ("pass", None)
+    );
+}
+
+#[test]
+fn runner_passes_output_paths_from_fresh_file_oracle_directory_as_case_args() {
+    let mut case = case(&["{file:output.pnm}"]);
+    case.file_oracles = vec![super::FileOracle {
+        path: PathBuf::from("output.pnm"),
+        sha256: handroll::sha256_hex(b"pnm"),
+    }];
+    let output = tempfile::tempdir().expect("fresh output directory");
+
+    let args = runner_run_args_with_output_dir(&case, Some(output.path()));
+    assert_eq!(
+        args.last().map(String::as_str),
+        Some(
+            output
+                .path()
+                .join("output.pnm")
+                .to_str()
+                .expect("UTF-8 test path")
+        )
+    );
+    assert!(
+        args.last()
+            .expect("output argument")
+            .starts_with(output.path().to_str().expect("UTF-8 test path"))
     );
 }
 

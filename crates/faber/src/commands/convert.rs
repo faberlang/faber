@@ -88,6 +88,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             eprintln!("error: failed to read <stdin>: {err}");
             exit_status::exit_no_input();
         }
+        super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
         match convert_single_doc(
             path,
@@ -141,6 +142,9 @@ pub fn cmd_convert(command: &ConvertCommand) {
                 continue;
             }
         };
+        // Re-select per-file manifest policy only after the file has passed discovery and read
+        // admission; otherwise the embedded table would be extracted for an unreadable input.
+        faber_cli::library::reconfigure_library_home_for_input(path, true);
 
         let converted = match convert_single_doc(
             path,

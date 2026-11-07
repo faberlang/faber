@@ -18,6 +18,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
+        file_oracles: Vec::new(),
         stdin: None,
         expect: None,
         target: TargetExpectation {

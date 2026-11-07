@@ -1146,6 +1146,57 @@ fn grouped_grid_reduce_requires_the_output_shape_to_match_its_buckets() {
     assert_eq!(error.code, GEOMETRY_SHAPE_NOT_COVERED);
 }
 
+/// The planned local-prefix launch must fit its flattened 32-bit lane domain.
+#[test]
+fn grouped_scan_lane_limit_refuses_only_an_unaddressable_first_stage() {
+    use crate::kernel_plan::GridReducePartialLayout;
+    use MirKernelResourceAccess::{Read, Write};
+
+    let scan_unit = |group_count| {
+        unit(
+            CollectionKernelPlan::Scan {
+                source_resource: 0,
+                rank: 1,
+                workgroup: 256,
+                blocks_cap: 1024,
+                group_count,
+                partial_layout: GridReducePartialLayout {
+                    value_bytes: 4,
+                    coordinates: 0,
+                    seen: false,
+                },
+                element_bytes: 4,
+                reverse: false,
+            },
+            vec![resource(0, Read, None), resource(1, Write, None)],
+        )
+    };
+
+    let fixture = scan_unit(16_384);
+    let fixture_layout = scan_layout_for_call(&fixture, &[vec![262_144], vec![262_144]])
+        .expect("the acceptance fixture reduces rows to fit the lane range");
+    assert_eq!(fixture_layout.blocks, 1023);
+    assert!(
+        fixture_layout.blocks * fixture_layout.groups * u64::from(fixture_layout.workgroup)
+            <= u64::from(u32::MAX)
+    );
+
+    // One 256-lane block over 2^24 buckets requires exactly 2^32 lanes.
+    let too_many_buckets = scan_unit(1 << 24);
+    let error = scan_layout_for_call(&too_many_buckets, &[vec![256], vec![256]])
+        .expect_err("an unaddressable grouped first stage is refused");
+    assert_eq!(error.code, GEOMETRY_SCAN_LANE_COUNT_LIMIT);
+    assert_eq!(
+        error.args,
+        vec![
+            ("elements", "256".to_owned()),
+            ("buckets", "16777216".to_owned()),
+            ("lanes", "4294967296".to_owned()),
+            ("limit", "4294967295".to_owned()),
+        ]
+    );
+}
+
 #[test]
 fn grouped_partial_rows_keep_stage_one_below_two_to_the_thirty_two_lanes() {
     use crate::kernel_plan::{
