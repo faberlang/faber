@@ -16,7 +16,7 @@
 //! Results are owned `MirKernelSignature` values whose type handles still refer to those arenas.
 //! Buffer counts are elements, not bytes. `RUNTIME_SHAPED_ELEMENT_COUNT` is a launch-time marker,
 //! never an allocation size. Source-local identity, reduced projections, and counts must agree
-//! between producer and consumer resources; source-aware builders preserve direct SumAxis facts.
+//! between producer and consumer resources; source-aware builders preserve direct `SumAxis` facts.
 //! Recipe builders retain their derived primary output even when the supplied output list is
 //! empty; the elementwise builder requires a primary output. Optional source locals mean no
 //! recoverable local identity, not an unresolved name to guess downstream.
@@ -724,9 +724,9 @@ pub fn contract_shape_signature(
 /// shape/axis facts directly rather than requiring a `CollectionOpContract`; some admitted row
 /// recipes also have a specialized ABI row-reduction contract, but it is not used here.
 ///
-/// The primary input is binding zero. Extra recipe inputs precede the output: RMSNorm's optional
-/// local epsilon and mandatory gamma, RoPE's explicit angle table, or gather's ID vector. Literal
-/// epsilon/axis values remain plan facts. Most outputs retain the input element count; SumAxis
+/// The primary input is binding zero. Extra recipe inputs precede the output: `RMSNorm`'s optional
+/// local epsilon and mandatory gamma, `RoPE`'s explicit angle table, or gather's ID vector. Literal
+/// epsilon/axis values remain plan facts. Most outputs retain the input element count; `SumAxis`
 /// removes the reduced axis and attaches its producer-defined projection. Gather uses the call's
 /// declared return dimensions and its first dimension for the ID count.
 ///
@@ -916,7 +916,7 @@ pub fn transformer_shape_signature(
     Ok(signature)
 }
 
-/// Append RMSNorm's local epsilon, if any, then its mandatory gamma resource.
+/// Append `RMSNorm`'s local epsilon, if any, then its mandatory gamma resource.
 ///
 /// A literal epsilon has no resource; a local epsilon occupies binding one and shifts gamma to
 /// two. Otherwise gamma uses binding one. The output is moved after gamma. Gamma may have runtime
@@ -1069,7 +1069,7 @@ fn transformer_operand_local(function: &MirFunction, op: MirCollectionOp) -> Opt
         .find_map(crate::read_analysis::operand_local)
 }
 
-/// Read the base local of RMSNorm's fourth argument, its affine gamma peer.
+/// Read the base local of `RMSNorm`'s fourth argument, its affine gamma peer.
 ///
 /// `None` covers an absent call, missing argument, or non-local operand. The helper does not
 /// verify gamma's rank/type; binding resolves its type and recipe admission owns compatibility.
@@ -1080,7 +1080,7 @@ fn rms_norm_gamma_local(function: &MirFunction) -> Option<MirLocalId> {
         .and_then(crate::read_analysis::operand_local)
 }
 
-/// Recognize RMSNorm's third argument only when it is an unprojected local place.
+/// Recognize `RMSNorm`'s third argument only when it is an unprojected local place.
 ///
 /// A literal, temporary, value, projected place, missing argument, or absent call yields `None`.
 /// This does not itself prove the local is a declared parameter or has an admitted scalar type.
@@ -1095,9 +1095,9 @@ fn rms_norm_epsilon_local(function: &MirFunction) -> Option<MirLocalId> {
     }
 }
 
-/// Read the base local of the requested RoPE call's fourth argument, after `[x, pos, dim]`.
+/// Read the base local of the requested `RoPE` call's fourth argument, after `[x, pos, dim]`.
 ///
-/// The caller must select the intended RoPE op. `None` means no matching call, missing table
+/// The caller must select the intended `RoPE` op. `None` means no matching call, missing table
 /// argument, or non-local operand; this helper checks neither projections nor table type/shape.
 pub(super) fn rope_table_local(function: &MirFunction, op: MirCollectionOp) -> Option<MirLocalId> {
     let (call, _) = first_collection_call(function, |found| found == op)?;
@@ -1145,7 +1145,7 @@ pub fn subchain_signature_for_emission(
 ///
 /// Has the input/output ordering and primary-output conventions of
 /// [`subchain_signature_for_emission`]. `Some(source)` must be the original function with the
-/// same local IDs and type arena as the slice. A directly recognized SumAxis destination used
+/// same local IDs and type arena as the slice. A directly recognized `SumAxis` destination used
 /// as a data-flow parameter receives the producer's reduced count and addressing projection,
 /// not the full keep-dims local type's product. No general alias or forwarding analysis is done
 /// by this producer scan. `None`, or an unrecognized producer, keeps type-derived sizing.
@@ -1491,7 +1491,7 @@ pub fn transformer_subchain_signature_for_emission(
 ///
 /// Shares the output ordering and dispatch rules of
 /// [`transformer_subchain_signature_for_emission`]. `Some(source)` must retain the slice's
-/// local IDs and type arena. Directly recognized SumAxis producers supply reduced counts and
+/// local IDs and type arena. Directly recognized `SumAxis` producers supply reduced counts and
 /// projections to data-flow inputs; `None` or unrecognized producers keep type-derived sizing.
 /// These facts distinguish reductions of equal-sized axes that element counts alone cannot.
 ///
@@ -1637,7 +1637,7 @@ fn apply_transformer_union_dispatch(signature: &mut MirKernelSignature) {
 /// but are not renumbered here. `outputs[0]` is ignored because the recipe owns the primary;
 /// an empty list still keeps it. No binding-uniqueness validation occurs in this helper.
 ///
-/// A matching original `source` supplies direct SumAxis producer counts/projections for
+/// A matching original `source` supplies direct `SumAxis` producer counts/projections for
 /// parameter inputs. Without a recognized producer, type-derived sizing is retained. Any
 /// `PlanMappingError` can follow partial mutation of `signature`; callers propagate the error
 /// and discard this construction-local value rather than using the partial resource list.
@@ -1708,7 +1708,7 @@ fn finish_subchain_emission_signature(
     Ok(())
 }
 
-/// Count a recognized direct SumAxis destination after removing its reduced axis.
+/// Count a recognized direct `SumAxis` destination after removing its reduced axis.
 ///
 /// `Ok(None)` means no destination with resolvable literal shape and constant axis was found;
 /// the caller keeps its type-derived count. A found shape uses the checked literal product,
@@ -1731,7 +1731,7 @@ fn sum_axis_destination_count(
     Ok(Some(literal_dim_product(&reduced_dims)?))
 }
 
-/// Recover a direct SumAxis producer's axis extent and inner stride for reduced reads.
+/// Recover a direct `SumAxis` producer's axis extent and inner stride for reduced reads.
 ///
 /// Counts alone cannot distinguish axis-zero and axis-one reductions of a square tensor.
 /// `None` means no resolvable producer shape or no valid checked projection; callers must not
@@ -1745,7 +1745,7 @@ fn sum_axis_destination_projection(
     crate::kernel_plan::axis_reduction_projection(&dims, axis)
 }
 
-/// Find literal operand dimensions and a constant axis for a direct SumAxis local destination.
+/// Find literal operand dimensions and a constant axis for a direct `SumAxis` local destination.
 ///
 /// Selection is in block/statement vector order. Destination matching compares the base local
 /// only, without checking projections; temporary results and forwarding assignments are not
