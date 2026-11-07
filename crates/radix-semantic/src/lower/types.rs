@@ -1934,6 +1934,14 @@ impl Lowerer<'_> {
                 }
             },
             FiguraExpr::Lift(expr) => self.lower_figura_lift(expr),
+            FiguraExpr::Range(range) => {
+                let (min, max, inclusive) = crate::figura::resolve_shape_length_range(range)?;
+                Ok(self.types.intern_index(IndexExpr::LengthRange {
+                    min,
+                    max,
+                    inclusive,
+                }))
+            }
             FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) => {
                 self.lower_figura_affine_expr(figura)
             }

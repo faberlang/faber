@@ -2345,7 +2345,7 @@ fn index_contains_extent(
         return false;
     }
     match types.get_index(index) {
-        IndexExpr::Runtime(_) => true,
+        IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
         IndexExpr::Param(_) => param_is_runtime,
         IndexExpr::Affine { base, .. } => index_contains_extent(types, *base, param_is_runtime, seen),
         IndexExpr::Divide { numerator, .. } => index_contains_extent(types, *numerator, param_is_runtime, seen),
@@ -3010,7 +3010,7 @@ impl<'a> FunctionBuilder<'a> {
                 .size_param_source(*symbol)
                 .is_some_and(|source| self.body_index_contains_runtime_extent(source, seen, witnessed_size_params)),
             IndexExpr::Param(_) | IndexExpr::Literal(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
-            IndexExpr::Runtime(_) => true,
+            IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
             IndexExpr::Affine { base, .. } => {
                 self.body_index_contains_runtime_extent(*base, seen, witnessed_size_params)
             }

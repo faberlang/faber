@@ -2357,8 +2357,9 @@ fn resolve_figura_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     match figura {
-        radix_syntax::FiguraExpr::Infer | radix_syntax::FiguraExpr::Literal(_) => {}
-        radix_syntax::FiguraExpr::Add(value, _)
+        FiguraExpr::Infer | FiguraExpr::Literal(_) => {}
+        FiguraExpr::Range(_) => {}
+        FiguraExpr::Add(value, _)
         | radix_syntax::FiguraExpr::Subtract(value, _)
         | radix_syntax::FiguraExpr::Divide(value, _) => {
             resolve_figura_expr(resolver, interner, value, errors);
@@ -2442,6 +2443,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
         GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_)) => {
             radix_lexer::Span::default()
         }
+        GenericArgExpr::Size(FiguraExpr::Range(range)) => range.span,
         GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
         GenericArgExpr::Range(range) => range.span,
         GenericArgExpr::Size(FiguraExpr::Lift(extent)) => lift_extent_span(extent),
@@ -2463,6 +2465,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
 fn generic_figura_span(figura: &FiguraExpr) -> radix_lexer::Span {
     match figura {
         FiguraExpr::Infer | FiguraExpr::Literal(_) => radix_lexer::Span::default(),
+        FiguraExpr::Range(range) => range.span,
         FiguraExpr::Var(ident) => ident.span,
         FiguraExpr::Lift(extent) => lift_extent_span(extent),
         FiguraExpr::Add(value, _)
@@ -2615,7 +2618,8 @@ fn capacity_index_issue(
             radix_syntax::LiftExtent::Name(ident) => (ident, false),
             _ => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),
         },
-        GenericArgExpr::Size(FiguraExpr::Tuple(_)) | GenericArgExpr::Range(_) => {
+        GenericArgExpr::Size(FiguraExpr::Tuple(_) | FiguraExpr::Range(_))
+        | GenericArgExpr::Range(_) => {
             return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL);
         }
         GenericArgExpr::Type(TypeExpr {
@@ -4180,6 +4184,9 @@ fn type_lower_error_from_message(message: &str) -> TypeLowerError {
         crate::FIGURA_NOT_INDEX_PARAM_MSG => ISSUE_FIGURA_NOT_INDEX_PARAM,
         crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => ISSUE_FIGURA_TYPE_PARAM_IN_INDEX,
         crate::FIGURA_UNKNOWN_INDEX_MSG => ISSUE_FIGURA_UNKNOWN_INDEX,
+        "ranged_list_bound_not_constant" => "ranged_list_bound_not_constant",
+        "ranged_list_range_empty" => "ranged_list_range_empty",
+        "ranged_list_bound_negative" => "ranged_list_bound_negative",
         crate::MATRIX_SHAPE_TWO_DIM_MSG => ISSUE_MATRIX_SHAPE_TWO_DIM,
         crate::ATOMIC_ELEMENT_MSG => ISSUE_ATOMIC_ELEMENT,
         crate::VECTOR_WIDTH_SINGLE_DIM_MSG => ISSUE_VECTOR_WIDTH_SINGLE_DIM,

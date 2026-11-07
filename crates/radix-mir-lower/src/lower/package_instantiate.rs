@@ -2091,6 +2091,7 @@ fn tensor_type_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(Ty
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. } => 1,
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,
@@ -2116,6 +2117,7 @@ fn runtime_extents_are_caller_formal_axes(types: &TypeTable, index: IndexId, see
         )
         | IndexExpr::Literal(_)
         | IndexExpr::Param(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => true,
         IndexExpr::Runtime(_) => false,

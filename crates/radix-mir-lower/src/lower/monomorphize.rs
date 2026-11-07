@@ -2874,7 +2874,7 @@ pub(super) fn resolve_parent_shape_binding(
     parent_shape_bindings: &MirShapeBindings,
 ) -> Option<IndexId> {
     match types.get_index(shape) {
-        IndexExpr::Literal(_) | IndexExpr::Runtime(_) => Some(shape),
+        IndexExpr::Literal(_) | IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => Some(shape),
         IndexExpr::Param(name) => parent_shape_bindings.get(name).copied().and_then(|bound| {
             (bound != shape)
                 .then(|| resolve_parent_shape_binding(types, bound, parent_shape_bindings))
@@ -3587,6 +3587,7 @@ fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId,
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. } => 1,
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,

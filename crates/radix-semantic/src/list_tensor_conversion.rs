@@ -157,6 +157,7 @@ fn symbolic_shape_rank(shape: IndexId, types: &TypeTable) -> Option<usize> {
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
             if valid_declared_dimension(shape, types) =>
@@ -178,7 +179,10 @@ fn symbolic_shape_rank(shape: IndexId, types: &TypeTable) -> Option<usize> {
 /// this predicate establishes declared rank, not validity of every future value.
 fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
     match types.get_index(index) {
-        IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => true,
+        IndexExpr::Literal(_)
+        | IndexExpr::Param(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. } => true,
         IndexExpr::Affine { base, .. } => {
             radix_types::evaluate_index_dimension(index, types).is_ok()
                 && valid_declared_dimension(*base, types)

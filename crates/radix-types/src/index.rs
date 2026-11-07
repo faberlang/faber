@@ -126,6 +126,14 @@ pub enum IndexExpr {
     Param(LexSymbol),
     /// Runtime-origin extent whose identity points at a scalar or carrier axis.
     Runtime(RuntimeExtentId),
+    /// Length constrained to the inclusive interval `[min, max]`; `None` has no upper bound.
+    /// `inclusive` retains whether the authored high endpoint used `…` or `‥` for emission.
+    /// This is a shape fact, not a statically evaluable dimension.
+    LengthRange {
+        min: u64,
+        max: Option<u64>,
+        inclusive: bool,
+    },
     /// Add a signed constant to another natural-number term.
     ///
     /// The term remains symbolic while its base is unknown. Evaluation reports
@@ -206,7 +214,10 @@ pub fn evaluate_index_dimension(
             }
             Ok(Some(numerator / *divisor))
         }
-        IndexExpr::Param(_) | IndexExpr::Runtime(_) | IndexExpr::Infer(_) => Ok(None),
+        IndexExpr::Param(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Infer(_) => Ok(None),
         IndexExpr::Tuple(_) | IndexExpr::Unspecified => Err(IndexArithmeticError::NotScalar),
     }
 }
@@ -361,6 +372,7 @@ pub fn i64s_from_literal_index(index_id: IndexId, types: &crate::TypeTable) -> O
             .collect(),
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => None,
     }
@@ -437,6 +449,7 @@ fn dims_from_shape(shape_id: IndexId, types: &crate::TypeTable) -> Vec<IndexId> 
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Infer(_) => vec![shape_id],

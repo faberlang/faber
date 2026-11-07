@@ -1545,6 +1545,18 @@ fn spell_index_at_precedence(
     match types.get_index(id) {
         IndexExpr::Literal(n) => (n.to_string(), 3),
         IndexExpr::Runtime(source) => (format!("<runtime:{source:?}>"), 3),
+        IndexExpr::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => {
+            let glyph = if *inclusive { "…" } else { "‥" };
+            let high = max.map_or_else(
+                || "∞".to_owned(),
+                |value| (if *inclusive { value } else { value + 1 }).to_string(),
+            );
+            (format!("{min} {glyph} {high}"), 3)
+        }
         IndexExpr::Affine { base, offset } => {
             let (base, _) = spell_index_at_precedence(types, *base, depth + 1, 1);
             let text = match (*offset).cmp(&0) {

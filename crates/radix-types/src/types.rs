@@ -3173,6 +3173,7 @@ fn index_refs_in_bounds(expr: &IndexExpr, indices_len: usize) -> bool {
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => true,
     }

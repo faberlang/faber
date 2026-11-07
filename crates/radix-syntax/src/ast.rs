@@ -2661,6 +2661,8 @@ pub enum FiguraExpr {
     Lift(Box<LiftExtent>),
     /// Rank-n shape `[d0, d1, …]`; empty tuple is rank-0 `[]`.
     Tuple(Vec<FiguraExpr>),
+    /// Inclusive/exclusive literal length range used as one tensor shape slot.
+    Range(RangeArgExpr),
 }
 
 /// Primary payload of a spelled size lift extent (`size <primary>`).

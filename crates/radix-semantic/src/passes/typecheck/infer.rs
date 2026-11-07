@@ -1020,6 +1020,14 @@ impl TypeChecker<'_> {
         if let Ok(result) = unifier.unify(actual, expected) {
             return Some(result);
         }
+        if self.index_contains_length_range(actual) || self.index_contains_length_range(expected) {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                span,
+            );
+            return Some(actual);
+        }
         let actual_static = radix_types::evaluate_index_dimension(actual, self.types)
             .ok()
             .flatten();
@@ -1039,6 +1047,22 @@ impl TypeChecker<'_> {
         }
         self.record_shape_relation(actual, expected, span, boundary);
         Some(actual)
+    }
+
+    fn index_contains_length_range(&self, index: crate::IndexId) -> bool {
+        match self.types.get_index(index) {
+            IndexExpr::LengthRange { .. } => true,
+            IndexExpr::Tuple(dimensions) => dimensions
+                .iter()
+                .any(|dimension| self.index_contains_length_range(*dimension)),
+            IndexExpr::Affine { base, .. } => self.index_contains_length_range(*base),
+            IndexExpr::Divide { numerator, .. } => self.index_contains_length_range(*numerator),
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::Infer(_)
+            | IndexExpr::Unspecified => false,
+        }
     }
 
     /// Rebuild a function type with invariant parameter, return, and alternate-exit types.

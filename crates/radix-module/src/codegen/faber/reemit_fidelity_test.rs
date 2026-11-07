@@ -1826,3 +1826,43 @@ fn list_counts_re_emit_after_the_size_marker() {
     assert!(emitted.contains("lista<numerus, magnitudo 2 ‥ 5> b"), "{emitted}");
     assert!(emitted.contains("lista<numerus, magnitudo 1 … ∞> c"), "{emitted}");
 }
+
+#[test]
+fn tensor_length_range_slot_round_trips() {
+    let source = "functio f<magnitudo R>(tensor<f32, [R, 1 … ∞]> value) → vacuum {}\n";
+    let emitted = assert_idempotent(source);
+    assert!(emitted.contains("1 … ∞"), "range slot was not preserved: {emitted}");
+}
+
+#[test]
+fn tensor_length_range_slot_round_trips_in_english_and_latin() {
+    let latin = assert_idempotent("functio f(tensor<f32, [3, 1 … ∞]> value) → vacuum {}\n");
+    assert!(latin.contains("1 … ∞"), "inclusive range was not preserved: {latin}");
+    let half_open = assert_idempotent("functio f(tensor<f32, [3, 1 ‥ 5]> value) → vacuum {}\n");
+    assert!(half_open.contains("1 ‥ 5"), "half-open range was not preserved: {half_open}");
+
+    let pack_path = crate::locale::workspace_locale_pack_path("en");
+    let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed English pack loads");
+    let session = Session::new(Config::default().with_latin_locale().with_locale_pack(pack));
+    let result = reemit_faber(
+        &session,
+        session
+            .config
+            .locale_pack
+            .as_ref()
+            .expect("emission locale pack"),
+        "range-en.fab",
+        "fn bounded(tensor<float, [3, 1 ‥ 5]> value) → void {}\n",
+    );
+    assert!(
+        result.success(),
+        "English re-emission failed: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let english = result.output.expect("English emission").code;
+    assert!(english.contains("1 ‥ 5"), "English range was not preserved: {english}");
+}

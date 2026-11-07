@@ -115,6 +115,7 @@ pub(super) fn tensor_shape_rank(types: &TypeTable, shape: crate::IndexId) -> Opt
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. } => Some(1),
         IndexExpr::Tuple(dims) => Some(dims.len() as u64),

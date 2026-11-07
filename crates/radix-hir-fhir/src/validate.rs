@@ -3437,6 +3437,7 @@ pub(crate) fn validate_referential_integrity(
                     | radix_types::RuntimeExtentId::FunctionParameterAxis { .. } => {}
                 },
                 radix_types::IndexExpr::Literal(_)
+                | radix_types::IndexExpr::LengthRange { .. }
                 | radix_types::IndexExpr::Infer(_)
                 | radix_types::IndexExpr::Unspecified => {}
             }

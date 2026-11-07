@@ -1174,7 +1174,8 @@ impl Lowerer<'_> {
             radix_syntax::FiguraExpr::Add(_, _)
             | radix_syntax::FiguraExpr::Subtract(_, _)
             | radix_syntax::FiguraExpr::Divide(_, _)
-            | radix_syntax::FiguraExpr::Tuple(_) => {
+            | radix_syntax::FiguraExpr::Tuple(_)
+            | radix_syntax::FiguraExpr::Range(_) => {
                 self.error_with_args_at(
                     vec![DiagnosticArg::new(
                         "issue",
@@ -2754,6 +2755,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
                 }
                 (
                     crate::IndexExpr::Runtime(_)
+                    | crate::IndexExpr::LengthRange { .. }
                     | crate::IndexExpr::Affine { .. }
                     | crate::IndexExpr::Divide { .. }
                     | crate::IndexExpr::Infer(_)

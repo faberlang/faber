@@ -1041,6 +1041,7 @@ impl FunctionBuilder<'_> {
                 .all(|dim| matches!(self.types.get_index(*dim), radix_types::IndexExpr::Literal(_))),
             radix_types::IndexExpr::Param(_)
             | radix_types::IndexExpr::Runtime(_)
+            | radix_types::IndexExpr::LengthRange { .. }
             | radix_types::IndexExpr::Affine { .. }
             | radix_types::IndexExpr::Divide { .. }
             | radix_types::IndexExpr::Infer(_)

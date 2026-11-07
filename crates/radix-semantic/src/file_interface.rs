@@ -574,6 +574,15 @@ pub enum InterfaceIndexSnapshot {
     Literal(u64),
     /// Declared size parameter spelling.
     Param(String),
+    /// Bounded tensor dimension, preserving the written range operator.
+    LengthRange {
+        /// Inclusive lower length.
+        min: u64,
+        /// Inclusive upper length, or `None` for infinity.
+        max: Option<u64>,
+        /// Whether the authored upper endpoint was inclusive.
+        inclusive: bool,
+    },
     /// Scalar base plus a signed offset; known negative or overflowing results are rejected.
     Affine {
         /// Scalar dimension to which the offset applies.
@@ -2279,6 +2288,15 @@ fn snapshot_interface_index(
         IndexExpr::Param(name) => Ok(InterfaceIndexSnapshot::Param(
             interner.resolve(*name).to_owned(),
         )),
+        IndexExpr::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => Ok(InterfaceIndexSnapshot::LengthRange {
+            min: *min,
+            max: *max,
+            inclusive: *inclusive,
+        }),
         IndexExpr::Affine { base, offset } => {
             radix_types::evaluate_index_dimension(index_id, types)
                 .map_err(FileInterfaceError::InvalidIndexArithmetic)?;
@@ -2365,6 +2383,15 @@ fn import_interface_index(
         InterfaceIndexSnapshot::Param(name) => {
             Ok(types.intern_index(IndexExpr::Param(interner.intern(name))))
         }
+        InterfaceIndexSnapshot::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => Ok(types.intern_index(IndexExpr::LengthRange {
+            min: *min,
+            max: *max,
+            inclusive: *inclusive,
+        })),
         InterfaceIndexSnapshot::Affine { base, offset } => {
             let base = import_interface_index(base, types, interner)?;
             radix_types::add_index_constant(types, base, *offset)

@@ -456,7 +456,10 @@ fn normalize(
 // runtime-origin terms; equality of two missing shapes is not a shape proof.
 fn shape_is_resolved(shape: IndexId, types: &TypeTable) -> bool {
     match types.get_index(shape) {
-        IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => true,
+        IndexExpr::Literal(_)
+        | IndexExpr::Param(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. } => true,
         IndexExpr::Affine { base, .. } => shape_is_resolved(*base, types),
         IndexExpr::Divide { numerator, .. } => shape_is_resolved(*numerator, types),
         IndexExpr::Tuple(axes) => axes.iter().all(|axis| shape_is_resolved(*axis, types)),

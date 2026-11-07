@@ -2633,3 +2633,25 @@ fn policy_spellings_keep_english_words_and_latin_identities_distinct() {
     }
     assert_eq!(BuiltinTensorEdgePolicy::from_latin("clamp"), None);
 }
+
+#[test]
+fn bounded_length_index_is_unknown_but_structurally_distinct() {
+    let mut types = TypeTable::new();
+    let bounded = types.intern_index(IndexExpr::LengthRange {
+        min: 1,
+        max: None,
+        inclusive: true,
+    });
+    assert_eq!(evaluate_index_dimension(bounded, &types), Ok(None));
+
+    let wildcard_var_a = types.fresh_index_infer_var();
+    let wildcard_a = types.intern_index(IndexExpr::Infer(wildcard_var_a));
+    let wildcard_var_b = types.fresh_index_infer_var();
+    let wildcard_b = types.intern_index(IndexExpr::Infer(wildcard_var_b));
+    let bounded_shape = types.intern_index(IndexExpr::Tuple(vec![wildcard_a, bounded]));
+    let unknown_shape = types.intern_index(IndexExpr::Tuple(vec![wildcard_b, wildcard_a]));
+    assert_ne!(
+        types.get_index(bounded_shape),
+        types.get_index(unknown_shape)
+    );
+}

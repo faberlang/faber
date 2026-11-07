@@ -4322,6 +4322,7 @@ impl Validator<'_, '_> {
                 IndexExpr::Literal(_)
                 | IndexExpr::Param(_)
                 | IndexExpr::Runtime(_)
+                | IndexExpr::LengthRange { .. }
                 | IndexExpr::Affine { .. }
                 | IndexExpr::Divide { .. } => Some(1),
                 IndexExpr::Tuple(dims) => Some(dims.len()),

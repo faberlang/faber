@@ -237,6 +237,7 @@ fn scan_tensor_rank(shape: radix_types::IndexId, types: &TypeTable) -> Option<us
         radix_types::IndexExpr::Literal(_)
         | radix_types::IndexExpr::Param(_)
         | radix_types::IndexExpr::Runtime(_)
+        | radix_types::IndexExpr::LengthRange { .. }
         | radix_types::IndexExpr::Affine { .. }
         | radix_types::IndexExpr::Divide { .. } => 1,
         radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => return None,
@@ -276,6 +277,7 @@ fn scan_tensor_element_count(
         radix_types::IndexExpr::Literal(_)
         | radix_types::IndexExpr::Param(_)
         | radix_types::IndexExpr::Runtime(_)
+        | radix_types::IndexExpr::LengthRange { .. }
         | radix_types::IndexExpr::Affine { .. }
         | radix_types::IndexExpr::Divide { .. } => vec![shape],
         radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => {
@@ -1170,6 +1172,7 @@ fn append_scan_capture_extents(
         radix_types::IndexExpr::Literal(_)
         | radix_types::IndexExpr::Param(_)
         | radix_types::IndexExpr::Runtime(_)
+        | radix_types::IndexExpr::LengthRange { .. }
         | radix_types::IndexExpr::Affine { .. }
         | radix_types::IndexExpr::Divide { .. } => 1,
         radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => {

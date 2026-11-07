@@ -1777,6 +1777,10 @@ mod tensor_lattice_matrix_test;
 mod k10_tensor_shape_law_test;
 
 #[cfg(test)]
+#[path = "shape_length_range_test.rs"]
+mod shape_length_range_test;
+
+#[cfg(test)]
 #[path = "tensor_lift_test.rs"]
 mod tensor_lift_test;
 

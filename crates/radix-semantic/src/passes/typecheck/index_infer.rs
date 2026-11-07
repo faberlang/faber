@@ -399,6 +399,15 @@ impl TypeChecker<'_> {
             if let Ok(index) = unified {
                 unified_dims.push(index);
             } else {
+                if matches!(self.types.get_index(actual), IndexExpr::LengthRange { .. })
+                    || matches!(
+                        self.types.get_index(expected),
+                        IndexExpr::LengthRange { .. }
+                    )
+                {
+                    self.incompatible_tensor_index(span);
+                    return Some(Err(()));
+                }
                 // The unifier can have already bound this dimension's
                 // original inference hole while checking an earlier
                 // argument. Resolve that binding before retaining a
@@ -471,6 +480,7 @@ impl TypeChecker<'_> {
             IndexExpr::Literal(_)
             | IndexExpr::Param(_)
             | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. }
             | IndexExpr::Affine { .. }
             | IndexExpr::Divide { .. } => Some(vec![shape]),
             // A root inference hole has unknown rank. Let ordinary inference
