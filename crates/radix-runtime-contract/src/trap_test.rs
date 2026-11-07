@@ -192,6 +192,36 @@ fn any_other_abort_is_program_logic() {
 }
 
 #[test]
+fn the_shared_division_trap_text_is_pinned() {
+    use super::text::{MODULUS_DIVISION_FAILED, NUMERUS_DIVISION_FAILED};
+
+    assert_eq!(NUMERUS_DIVISION_FAILED, "numerus division failed");
+    assert_eq!(MODULUS_DIVISION_FAILED, "modulus division failed");
+}
+
+#[test]
+fn bounded_list_conversion_trap_texts_are_pinned() {
+    use super::text::{
+        BYTES_TO_BOUNDED_FAILED, INVALID_REGEX_LITERAL_PREFIX, LIST_TO_BOUNDED_FAILED,
+        TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
+    };
+
+    assert_eq!(
+        BYTES_TO_BOUNDED_FAILED,
+        "list<b8> to bounded list<b8> conversion failed"
+    );
+    assert_eq!(
+        LIST_TO_BOUNDED_FAILED,
+        "lista to bounded lista conversion failed"
+    );
+    assert_eq!(
+        TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
+        "textus to bounded textus conversion failed"
+    );
+    assert_eq!(INVALID_REGEX_LITERAL_PREFIX, "invalid regex literal: ");
+}
+
+#[test]
 fn the_window_texts_name_the_bounds_and_the_length() {
     use super::text::{list_window_outside, text_window_outside};
     assert_eq!(list_window_outside(0, 9, 3), "list range 0‥9 outside 0‥3");

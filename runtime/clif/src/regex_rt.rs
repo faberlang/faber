@@ -13,6 +13,7 @@ use super::{
 use crate::arena::ArenaPointer;
 use crate::regex_program::{self, MatchValue, RegexProgram};
 use radix_runtime_contract::trap::TrapKind;
+use radix_runtime_contract::trap::text as trap_text;
 use std::sync::Mutex;
 
 /// The rejection payload of the latest failed compile.
@@ -107,7 +108,7 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_literal(
         Ok(compiled) => leak_owned(arena, compiled),
         Err(payload) => {
             exit_trap(
-                &format!("constant regex is invalid: {payload}"),
+                &format!("{}{payload}", trap_text::INVALID_REGEX_LITERAL_PREFIX),
                 TrapKind::Conversion,
             );
         }

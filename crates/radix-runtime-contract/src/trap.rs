@@ -98,6 +98,9 @@ pub mod text {
     /// An exact intermediate or a checked operation left its range.
     pub const NUMERUS_OVERFLOW: &str = "numerus overflow";
 
+    /// A zero divisor in integer arithmetic, including division and remainder.
+    pub const NUMERUS_DIVISION_FAILED: &str = "numerus division failed";
+
     /// An index or window bound into a collection that is negative. It is its
     /// own failure, not the collection's out-of-bounds one, on every route.
     pub const NEGATIVE_INDEX: &str = "expected non-negative numerus index";
@@ -128,9 +131,22 @@ pub mod text {
     /// A byte list that is not ASCII converted to ascii text.
     pub const BYTES_TO_ASCII_FAILED: &str = "list<b8> to ascii conversion failed";
 
+    /// A zero divisor in modular-word arithmetic.
+    pub const MODULUS_DIVISION_FAILED: &str = "modulus division failed";
+
+    /// Conversion of textus to bounded textus exceeded the target capacity.
+    pub const TEXTUS_TO_BOUNDED_TEXTUS_FAILED: &str = "textus to bounded textus conversion failed";
+
     /// A byte list longer than the capacity of the bounded byte list it is
     /// converted to.
     pub const BYTES_TO_BOUNDED_FAILED: &str = "list<b8> to bounded list<b8> conversion failed";
+
+    /// Prefix for the detailed failure text of an invalid constant regex literal.
+    pub const INVALID_REGEX_LITERAL_PREFIX: &str = "invalid regex literal: ";
+
+    /// A general list longer than the capacity of the bounded list it is
+    /// converted to.
+    pub const LIST_TO_BOUNDED_FAILED: &str = "lista to bounded lista conversion failed";
 
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";

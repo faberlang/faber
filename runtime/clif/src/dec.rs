@@ -12,6 +12,7 @@
 use super::{exact_trap, exit_trap, flush, text_new};
 use crate::arena::ArenaPointer;
 use radix_runtime_contract::trap::TrapKind;
+use radix_runtime_contract::trap::text as trap_text;
 use std::cmp::Ordering;
 
 /// Fraction digits of a stored `d64`.
@@ -29,7 +30,7 @@ fn overflow<T>() -> T {
 }
 
 fn division<T>() -> T {
-    exact_trap("numerus division failed")
+    exact_trap(trap_text::NUMERUS_DIVISION_FAILED)
 }
 
 fn pow10(digits: u32) -> Option<i128> {
