@@ -12,9 +12,12 @@
 //! passes when it compiles and exits cleanly. A present-but-empty `text` section is an oracle
 //! too (operator decision 2026-11-04): it expects the stream to be exactly empty at run — empty
 //! after the section whitespace rule, so whitespace-only output passes and any visible character
-//! fails — while a missing section stays unchecked. There are no `.expected` sidecars, no
-//! `--expected` flag, and no file-path keys in `case.toml`; `stdout_contains`, `stderr_contains`,
-//! `exit`, `exit_nonzero` and `check_only` stay.
+//! fails — while a missing section stays unchecked. There are no `.expected` sidecars and no
+//! `--expected` flag; `[expect].files` pins SHA-256 digests for named output files. A runner case
+//! passes such a path through an argument of the form `{file:relative/path}`; the runner resolves
+//! it inside a fresh per-run directory and hashes the output after execution. This currently
+//! applies to the in-memory `runner` target. The other `[expect]` keys include `stdout_contains`,
+//! `stderr_contains`, `exit`, `exit_nonzero` and `check_only`.
 //!
 //! A suite holds two kinds of case. A directory with a `case.toml` is a case (`input`, pins and
 //! oracle options in the manifest). Any other `.fab` file under the cases directory is a
@@ -70,6 +73,9 @@ mod canonical;
 #[cfg(feature = "mir-clif")]
 mod clif_jit;
 mod external;
+#[cfg(test)]
+#[path = "corpus/file_oracle_test.rs"]
+mod file_oracle_test;
 mod fixture;
 #[cfg(feature = "mir-llvm")]
 mod gpu;
@@ -380,9 +386,22 @@ struct RawExpected {
     stdout_contains: Option<String>,
     /// Fragment that must appear somewhere in stderr.
     stderr_contains: Option<String>,
+    /// SHA-256 oracles for named output files, relative to the runner's fresh output directory.
+    /// Each path must be passed as an argument using `{file:<path>}`.
+    files: Option<Vec<FileOracle>>,
     /// Permit an exit-only pass without an output assertion. Normal run judging still compares
     /// any supplied goldens/fragments; see `Expected::check_only` for the library fallback.
     check_only: Option<bool>,
+}
+
+/// SHA-256 expectation for one output file produced by a runner case.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileOracle {
+    /// Output path relative to the fresh per-run directory.
+    path: PathBuf,
+    /// Expected SHA-256 digest as 64 hexadecimal characters.
+    sha256: String,
 }
 
 /// The merged output oracle a judge compares one run against: the case-wide
@@ -556,6 +575,8 @@ struct Case {
     /// any, else the manifest's. The in-memory lanes pass them after `--`;
     /// the external lane appends them to its run command.
     args: Vec<String>,
+    /// File oracles written in `[expect].files`, checked after the runner process exits.
+    file_oracles: Vec<FileOracle>,
     /// Stdin fixture piped to the run (the input's stdin section); `None` gives the child an
     /// empty, closed stdin.
     stdin: Option<Fixture>,
@@ -1795,26 +1816,52 @@ fn resolve_case(
         ));
     }
     let target_expect = expectation.expect.clone();
+    let has_base_expect = base_expect.is_some();
+    let has_target_expect = target_expect.is_some();
+    let base_values = base_expect.unwrap_or_default();
+    let target_values = target_expect.unwrap_or_default();
+    let mut file_oracles = target_values
+        .files
+        .clone()
+        .or_else(|| base_values.files.clone())
+        .unwrap_or_default();
+    validate_file_oracles(&id, &mut file_oracles)?;
+    if !file_oracles.is_empty() && target != "runner" {
+        return Err(format!(
+            "{id}: file oracles are supported only by the runner target"
+        ));
+    }
+    let case_args = expectation.args.clone().unwrap_or(args);
+    validate_file_arguments(&id, &case_args, &file_oracles)?;
     let expect = if rooted
-        || base_expect.is_some()
-        || target_expect.is_some()
+        || has_base_expect
+        || has_target_expect
         || matches!(expectation.outcome, Outcome::Pass)
         || sections.stdout.is_some()
         || sections.stderr.is_some()
+        || !file_oracles.is_empty()
     {
         // Each target field inherits its base counterpart when omitted; only absence from both
         // layers selects a default. An oracle object also distinguishes a rooted or passing case
         // with default exit 0 from a non-rooted failure pin with no output assertions at all.
-        let base = base_expect.unwrap_or_default();
-        let target = target_expect.unwrap_or_default();
         Some(Expected {
-            exit: target.exit.or(base.exit).unwrap_or(0),
-            exit_nonzero: target.exit_nonzero.or(base.exit_nonzero).unwrap_or(false),
+            exit: target_values.exit.or(base_values.exit).unwrap_or(0),
+            exit_nonzero: target_values
+                .exit_nonzero
+                .or(base_values.exit_nonzero)
+                .unwrap_or(false),
             stdout: sections.stdout,
             stderr: sections.stderr,
-            stdout_contains: target.stdout_contains.or(base.stdout_contains),
-            stderr_contains: target.stderr_contains.or(base.stderr_contains),
-            check_only: target.check_only.or(base.check_only).unwrap_or(false),
+            stdout_contains: target_values
+                .stdout_contains
+                .or(base_values.stdout_contains),
+            stderr_contains: target_values
+                .stderr_contains
+                .or(base_values.stderr_contains),
+            check_only: target_values
+                .check_only
+                .or(base_values.check_only)
+                .unwrap_or(false),
         })
     } else {
         None
@@ -1913,6 +1960,7 @@ fn resolve_case(
                         && item.stderr.is_none()
                         && item.stdout_contains.is_none()
                         && item.stderr_contains.is_none()
+                        && file_oracles.is_empty()
                         && !item.check_only
                 }) =>
         {
@@ -1964,7 +2012,8 @@ fn resolve_case(
         domain,
         dir,
         input,
-        args: expectation.args.clone().unwrap_or(args),
+        args: case_args,
+        file_oracles,
         stdin: sections.stdin,
         expect,
         target: expectation,
@@ -2021,6 +2070,81 @@ fn check_executor_support(
     }
 }
 
+/// Validate SHA-256 file expectations and their relative output paths.
+fn validate_file_oracles(id: &str, oracles: &mut [FileOracle]) -> Result<(), String> {
+    let mut seen = Vec::new();
+    for oracle in oracles {
+        let path = &oracle.path;
+        if path.as_os_str().is_empty()
+            || path.file_name().is_none()
+            || path.is_absolute()
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(format!(
+                "{id}: file oracle path must be a named relative file path: {}",
+                path.display()
+            ));
+        }
+        if seen.iter().any(|path| path == &oracle.path) {
+            return Err(format!(
+                "{id}: duplicate file oracle path {}",
+                oracle.path.display()
+            ));
+        }
+        seen.push(oracle.path.clone());
+        if oracle.sha256.len() != 64 || !oracle.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(format!(
+                "{id}: file oracle SHA-256 for {} must be 64 hexadecimal characters",
+                oracle.path.display()
+            ));
+        }
+        oracle.sha256.make_ascii_lowercase();
+    }
+    Ok(())
+}
+
+/// Ensure every file oracle is named by a complete `{file:path}` argument, and reject dangling
+/// or malformed file-argument placeholders before execution.
+fn validate_file_arguments(
+    id: &str,
+    args: &[String],
+    oracles: &[FileOracle],
+) -> Result<(), String> {
+    for arg in args {
+        if arg.contains("{file:") {
+            let Some(path) = arg
+                .strip_prefix("{file:")
+                .and_then(|value| value.strip_suffix('}'))
+            else {
+                return Err(format!("{id}: malformed file argument placeholder {arg:?}"));
+            };
+            if !oracles.iter().any(|oracle| oracle.path == Path::new(path)) {
+                return Err(format!(
+                    "{id}: file argument {arg:?} has no matching [expect].files oracle"
+                ));
+            }
+        }
+    }
+    for oracle in oracles {
+        let placeholder = format!("{{file:{}}}", oracle.path.display());
+        if !args.iter().any(|arg| arg == &placeholder) {
+            return Err(format!(
+                "{id}: file oracle {} needs matching argument {placeholder:?}",
+                oracle.path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The argument token that asks the runner to pass this output file's absolute path.
+fn file_argument(oracle: &FileOracle) -> String {
+    format!("{{file:{}}}", oracle.path.display())
+}
+
 /// Join `path` to `root` after rejecting absolute paths and components other than normal names
 /// or `.`. `root` itself is trusted and need not be inside the suite. This is a lexical check:
 /// it neither accesses the filesystem nor rejects symlinks that resolve outside the root. Named
@@ -2045,6 +2169,10 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 /// The runner forwards a case's optional `[targets.runner].device_mode` to compiler invocations;
 /// absent that setting, the CLI's explicit-mode default is left intact.
 pub(super) fn runner_run_args(case: &Case) -> Vec<String> {
+    runner_run_args_with_output_dir(case, None)
+}
+
+fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
@@ -2054,7 +2182,16 @@ pub(super) fn runner_run_args(case: &Case) -> Vec<String> {
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {
         args.push("--".to_owned());
-        args.extend(case.args.iter().cloned());
+        args.extend(case.args.iter().map(|arg| {
+            let Some(directory) = output_dir else {
+                return arg.clone();
+            };
+            case.file_oracles
+                .iter()
+                .find(|oracle| file_argument(oracle) == *arg)
+                .map(|oracle| directory.join(&oracle.path).display().to_string())
+                .unwrap_or_else(|| arg.clone())
+        }));
     }
     args
 }
@@ -2111,6 +2248,35 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
         .map(Fixture::read);
+    let file_output = if case.file_oracles.is_empty() {
+        None
+    } else {
+        let directory = match tempfile::tempdir() {
+            Ok(directory) => directory,
+            Err(error) => {
+                return case_error(
+                    case,
+                    format!("cannot create file-oracle output directory: {error}"),
+                    started,
+                );
+            }
+        };
+        for oracle in &case.file_oracles {
+            if let Some(parent) = directory.path().join(&oracle.path).parent()
+                && let Err(error) = fs::create_dir_all(parent)
+            {
+                return case_error(
+                    case,
+                    format!(
+                        "cannot prepare file-oracle path {}: {error}",
+                        oracle.path.display()
+                    ),
+                    started,
+                );
+            }
+        }
+        Some(directory)
+    };
     let stdin = match stdin_stream(case.stdin.as_ref()) {
         Ok(stream) => stream,
         Err(error) => {
@@ -2118,7 +2284,8 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         }
     };
     let read_ms = ms(reading);
-    let run_args = runner_run_args(case);
+    let run_args =
+        runner_run_args_with_output_dir(case, file_output.as_ref().map(tempfile::TempDir::path));
     let mut argv = vec![faber.display().to_string()];
     argv.extend(run_args.iter().cloned());
     let mut command = Command::new(faber);
@@ -2152,7 +2319,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     } else {
         None
     };
-    let (status, reason) = match (&library, outcome) {
+    let (mut status, mut reason) = match (&library, outcome) {
         (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
         (Some((_, lowered)), Judged::KnownFail) => {
             let (status, reason) = judge_known_fail(case, expected_stdout.as_ref(), lowered);
@@ -2169,6 +2336,13 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             (case.relabel_expected_fail(status), reason)
         }
     };
+    if status == "pass"
+        && let Some(directory) = file_output.as_ref()
+        && let Some(file_reason) = compare_file_oracles(&case.file_oracles, directory.path())
+    {
+        status = "fail";
+        reason = Some(file_reason);
+    }
     let compare_ms = ms(comparing);
     let mut row = json!({
         "schema": 1,
@@ -2231,6 +2405,41 @@ pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String
             Some("library-shaped case checks but does not lower to valid MIR".to_owned()),
         )
     }
+}
+
+/// Compare every file oracle against a completed runner invocation. The returned reason names the
+/// case-relative output path and expected/observed digest (or `<missing>`).
+fn compare_file_oracles(oracles: &[FileOracle], output_dir: &Path) -> Option<String> {
+    for oracle in oracles {
+        let path = output_dir.join(&oracle.path);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Some(format!(
+                    "file SHA-256 mismatch for {}: expected {}, got <missing>",
+                    oracle.path.display(),
+                    oracle.sha256
+                ));
+            }
+            Err(error) => {
+                return Some(format!(
+                    "cannot read file oracle {}: expected SHA-256 {}, got error: {error}",
+                    oracle.path.display(),
+                    oracle.sha256
+                ));
+            }
+        };
+        let actual = handroll::sha256_hex(bytes);
+        if actual != oracle.sha256 {
+            return Some(format!(
+                "file SHA-256 mismatch for {}: expected {}, got {}",
+                oracle.path.display(),
+                oracle.sha256,
+                actual
+            ));
+        }
+    }
+    None
 }
 
 /// Compare a run's captured output against `expected`'s golden and fragment
