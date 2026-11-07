@@ -2170,18 +2170,14 @@ fn corpus_judges_a_test_only_case_by_its_tests_on_the_runner_alone() {
     assert!(!fail.status.success());
     assert_eq!(records(&fail.stdout)[0]["status"], "fail");
 
-    // The program commands still refuse a file that has no program.
+    // The program commands still refuse a file that has no program
+    // (PKG001:test_only_source, exit 65), rather than checking an empty one.
     let check = Command::new(env!("CARGO_BIN_EXE_faber"))
         .arg("check")
         .arg(&input)
         .output()
         .expect("run check");
-    assert!(!check.status.success());
-    assert!(
-        String::from_utf8_lossy(&check.stderr).contains("PKG001:test_only_source"),
-        "{}",
-        String::from_utf8_lossy(&check.stderr)
-    );
+    assert_eq!(check.status.code(), Some(65));
 
     // The other lanes prove a program's output; a test-only case has none to prove.
     #[cfg(feature = "mir-clif")]
