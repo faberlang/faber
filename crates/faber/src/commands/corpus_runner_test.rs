@@ -750,6 +750,45 @@ fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
 }
 
 #[test]
+fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles() {
+    let case_source = |target_pin: &str| {
+        format!(
+            "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n{target_pin}\n+++ faber\nmain {{ print 1 }}\n"
+        )
+    };
+    let valid = case_source("phase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1");
+    let accepted = load_source(&valid, "runner").expect("valid timeout pin");
+    assert_eq!(accepted.timeout, Duration::from_secs(1));
+
+    for (pin, fragment) in [
+        (
+            "phase = \"run\"\nfailure_kind = \"timeout\"",
+            "timeout requires a run phase, timeout_secs",
+        ),
+        (
+            "phase = \"emit\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1",
+            "timeout requires a run phase",
+        ),
+        (
+            "phase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1\ndiagnostic_contains = \"slow\"",
+            "no diagnostic/output oracles",
+        ),
+    ] {
+        let source = case_source(pin);
+        let error = load_source(&source, "runner")
+            .err()
+            .expect("invalid timeout pin");
+        assert!(error.contains(fragment), "{fragment}: {error}");
+    }
+
+    let stdout_oracle = "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\nphase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1\n[case.targets.runner.expect]\nstdout_contains = \"value\"\n+++ faber\nmain { print 1 }\n";
+    let error = load_source(stdout_oracle, "runner")
+        .err()
+        .expect("stdout oracle is not used");
+    assert!(error.contains("no diagnostic/output oracles"), "{error}");
+}
+
+#[test]
 fn a_single_file_pin_still_goes_through_the_shared_validation() {
     let source =
         "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";

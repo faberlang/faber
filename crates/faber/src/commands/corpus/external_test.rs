@@ -95,6 +95,74 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
 }
 
 #[test]
+fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
+    use super::{Paths, RecipeCommandError, record_run_error, result, run_command_with_error};
+    use std::time::Instant;
+
+    let temp = tempfile::tempdir().expect("temporary command directory");
+    let root = temp.path();
+    let source = root.join("source");
+    let artifact = root.join("artifact");
+    let paths = Paths {
+        suite: root,
+        workspace: root,
+        runtime: None,
+        case_dir: root,
+        source: &source,
+        artifact: &artifact,
+    };
+    let mut pinned = case(Outcome::KnownFail, Some("run"));
+    pinned.target.failure_kind = Some("timeout".to_owned());
+    pinned.target.diagnostic_contains = None;
+    pinned.target.timeout_secs = Some(1);
+    pinned.target.known_fail_why = Some("map updates are slow in the runtime".to_owned());
+    pinned.timeout = Duration::from_secs(1);
+
+    let run = run_command_with_error(
+        &[
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "while :; do :; done".to_owned(),
+        ],
+        &paths,
+        root,
+        None,
+        pinned.timeout,
+    );
+    let error = run.expect_err("the loop exceeds the pinned run bound");
+    assert!(error.timed_out);
+    let mut row = result(&pinned, "test", "fail", "run", None, None, Instant::now());
+    record_run_error(&pinned, error, &mut row);
+    assert_eq!(row["status"], "expected-fail");
+    assert_eq!(row["reason"], "map updates are slow in the runtime");
+
+    let (_, output) = run_command_with_error(
+        &["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+        &paths,
+        root,
+        None,
+        pinned.timeout,
+    )
+    .expect("the program completes within the pin's run bound");
+    let (status, reason) = super::judge_phase(&pinned, "run", &output);
+    assert_eq!(status, "fail");
+    assert_eq!(
+        reason.as_deref(),
+        Some("unexpected pass; update target expectation")
+    );
+
+    let no_timeout = RecipeCommandError {
+        reason: "timeout: test did not finish within 1s".to_owned(),
+        timed_out: true,
+    };
+    let mut unpinned = case(Outcome::Pass, Some("run"));
+    unpinned.target.diagnostic_contains = None;
+    let mut failure = result(&unpinned, "test", "fail", "run", None, None, Instant::now());
+    record_run_error(&unpinned, no_timeout, &mut failure);
+    assert_eq!(failure["status"], "fail");
+}
+
+#[test]
 fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
     let mut pinned = case(Outcome::KnownFail, Some("run"));
     pinned.target.failure_kind = Some("exit-mismatch".to_owned());
