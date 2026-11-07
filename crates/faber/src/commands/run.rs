@@ -1199,10 +1199,10 @@ fn package_prep_reason(
 ///
 /// True for a directory, a `faber.toml` filename (even if absent), or an existing file beneath a
 /// manifest. Also true for an existing `.fab` with a detected non-kernel, non-`norma:` import.
-/// The import probe uses the default reader and suppresses read/parse failures; detection under
-/// other reader locales is not verified here. `norma:` imports are linked by
-/// `script::run_with_session` even when this is false. This does not certify a valid program or
-/// classify archives; `interpret_path` handles archives first.
+/// The import probe lexes the top-level source once with the file's frontmatter locale, or the
+/// supplied CLI locale, and suppresses read/lex failures. It does not resolve imports or certify
+/// a valid program. `norma:` imports are linked by `script::run_with_session` even when this is
+/// false. This does not classify archives; `interpret_path` handles archives first.
 pub(super) fn is_package_interpret_input(path: &Path) -> bool {
     is_package_interpret_input_with_locale(path, None)
 }
