@@ -240,6 +240,62 @@ mod tests {
     }
 }
 
+/// Return an idle slot without treating a pending transfer as reusable.
+fn idle_data_channel<C>(channels: &[(Option<CompletionId>, C)]) -> Option<usize> {
+    channels.iter().position(|(pending, _)| pending.is_none())
+}
+
+/// Abort and remove one channel whose protocol stream can no longer be trusted.
+fn discard_data_channel<C>(
+    channels: &mut Vec<(Option<CompletionId>, C)>,
+    index: usize,
+    abort: impl FnOnce(&mut C),
+) {
+    let (_, mut channel) = channels.remove(index);
+    abort(&mut channel);
+}
+
+/// Observe a completion and reclaim the channel only after its exact receipt is seen.
+/// Failed observations abort and remove the desynchronized slot.
+fn observe_data_transfer<C>(
+    channels: &mut Vec<(Option<CompletionId>, C)>,
+    completion: CompletionId,
+    receive: impl FnOnce(&mut C) -> Result<CompletionId, String>,
+    abort: impl FnOnce(&mut C),
+) -> Result<(), String> {
+    let index = channels
+        .iter()
+        .position(|(pending, _)| pending.as_ref() == Some(&completion))
+        .ok_or_else(|| "halo completion has no data channel".to_owned())?;
+    let result = match receive(&mut channels[index].1) {
+        Ok(received) if received == completion => {
+            channels[index].0 = None;
+            Ok(())
+        }
+        Ok(_) => Err("halo transfer did not complete".to_owned()),
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        discard_data_channel(channels, index, abort);
+    }
+    result
+}
+
+/// Abort and remove every bound channel while preserving idle reusable channels.
+fn abandon_bound_channels<C>(
+    channels: &mut Vec<(Option<CompletionId>, C)>,
+    mut abort: impl FnMut(&mut C),
+) {
+    channels.retain_mut(|(pending, channel)| {
+        if pending.is_some() {
+            abort(channel);
+            false
+        } else {
+            true
+        }
+    });
+}
+
 /// One admitted worker control channel plus reusable channels for pending halo snapshots.
 ///
 /// Callers must preserve request/receipt ordering and use completion IDs from their runtime.
@@ -646,25 +702,29 @@ impl WorkerClient {
     /// Returns connection, transport, worker, or acceptance-correlation errors.
     pub fn begin_transfer(&mut self, transfer: wire::PeerRange) -> Result<(), String> {
         let completion = transfer.completion;
-        let index = if let Some(index) = self
-            .data_channels
-            .iter()
-            .position(|(pending, _)| pending.is_none())
-        {
+        let index = if let Some(index) = idle_data_channel(&self.data_channels) {
             index
         } else {
             let channel = Self::connect(self.config.clone(), &self.coordinator)?;
             self.data_channels.push((None, Box::new(channel)));
             self.data_channels.len() - 1
         };
-        let (pending, channel) = &mut self.data_channels[index];
-        let request = channel.send(Message::BeginTransfer(transfer))?;
-        if !matches!(channel.receive()?, Message::Accepted { request: received } if received == request)
-        {
-            return Err("halo snapshot was not accepted".to_owned());
+        let result = {
+            let (pending, channel) = &mut self.data_channels[index];
+            (|| {
+                let request = channel.send(Message::BeginTransfer(transfer))?;
+                if !matches!(channel.receive()?, Message::Accepted { request: received } if received == request)
+                {
+                    return Err("halo snapshot was not accepted".to_owned());
+                }
+                *pending = Some(completion);
+                Ok(())
+            })()
+        };
+        if result.is_err() {
+            discard_data_channel(&mut self.data_channels, index, |channel| channel.abort());
         }
-        *pending = Some(completion);
-        Ok(())
+        result
     }
 
     /// Observe the named pending snapshots and release their channels for reuse.
@@ -676,18 +736,24 @@ impl WorkerClient {
     /// Returns an error for an unknown completion, transport/worker failure, or mismatched receipt.
     pub fn finish_transfers(&mut self, completions: &[CompletionId]) -> Result<(), String> {
         for completion in completions {
-            let (pending, channel) = self
-                .data_channels
-                .iter_mut()
-                .find(|(pending, _)| pending.as_ref() == Some(completion))
-                .ok_or_else(|| "halo completion has no data channel".to_owned())?;
-            if !matches!(channel.receive()?, Message::Completed { completion: received } if received == *completion)
-            {
-                return Err("halo transfer did not complete".to_owned());
-            }
-            *pending = None;
+            observe_data_transfer(
+                &mut self.data_channels,
+                *completion,
+                |channel| match channel.receive()? {
+                    Message::Completed { completion } => Ok(completion),
+                    _ => Err("halo transfer did not complete".to_owned()),
+                },
+                |channel| channel.abort(),
+            )?;
         }
         Ok(())
+    }
+
+    /// Abort and drop every pending auxiliary channel, preserving idle channels.
+    ///
+    /// This is used when a halo group is abandoned before every completion can be observed.
+    pub fn abandon_transfers(&mut self) {
+        abandon_bound_channels(&mut self.data_channels, |channel| channel.abort());
     }
 }
 
@@ -718,5 +784,75 @@ impl WorkerClient {
         for (_, channel) in &mut self.data_channels {
             channel.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod transfer_pool_tests {
+    use super::{abandon_bound_channels, idle_data_channel, observe_data_transfer};
+    use radix_device_cluster::CompletionId;
+
+    struct StubChannel {
+        aborted: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    #[test]
+    fn missing_transfer_receipt_aborts_and_removes_channel_before_reuse() {
+        let aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let idle_aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut channels = vec![
+            (
+                Some(CompletionId(7)),
+                StubChannel {
+                    aborted: aborted.clone(),
+                },
+            ),
+            (
+                None,
+                StubChannel {
+                    aborted: idle_aborted.clone(),
+                },
+            ),
+        ];
+
+        let result = observe_data_transfer(
+            &mut channels,
+            CompletionId(7),
+            |_| Err("receive failed".to_owned()),
+            |channel| channel.aborted.set(true),
+        );
+
+        assert_eq!(result.unwrap_err(), "receive failed");
+        assert!(aborted.get());
+        assert_eq!(channels.len(), 1);
+        assert_eq!(idle_data_channel(&channels), Some(0));
+        assert!(!idle_aborted.get());
+    }
+
+    #[test]
+    fn abandoning_transfers_removes_only_bound_channels() {
+        let pending_aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let idle_aborted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut channels = vec![
+            (
+                Some(CompletionId(9)),
+                StubChannel {
+                    aborted: pending_aborted.clone(),
+                },
+            ),
+            (
+                None,
+                StubChannel {
+                    aborted: idle_aborted.clone(),
+                },
+            ),
+        ];
+
+        abandon_bound_channels(&mut channels, |channel| channel.aborted.set(true));
+
+        assert!(pending_aborted.get());
+        assert!(!idle_aborted.get());
+        assert_eq!(channels.len(), 1);
+        assert!(channels[0].0.is_none());
     }
 }

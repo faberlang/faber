@@ -164,6 +164,11 @@ impl Endpoint {
     pub(super) fn finish_transfers(&mut self, ids: &[wire::CompletionId]) -> Result<(), String> {
         route!(self, finish_transfers(ids))
     }
+
+    /// Abandon all unobserved transfer completions, aborting pending remote channels.
+    pub(super) fn abandon_transfers(&mut self) {
+        route!(self, abandon_transfers());
+    }
 }
 
 impl Endpoint {
