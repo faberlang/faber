@@ -442,6 +442,83 @@ fn provider_call_decline_names_the_kernel_route() {
 }
 
 #[test]
+fn host_tensor_route_admits_construction_element_access_and_sum() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let float = MirType::semantic(float);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, tensor),
+            local(1, index_list),
+            local(2, float),
+            local(3, ty(&types, Primitive::Numerus)),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                float,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ],
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Sum),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                float,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "host tensor bridge shapes: {verdict:?}"
+    );
+}
+
+#[test]
 fn aggregate_construction_names_gap() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);

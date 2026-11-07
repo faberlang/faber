@@ -358,6 +358,19 @@ impl FunctionLower<'_, '_> {
                 let count = self.call_runtime(&abi::device::TENSOR_LENGTH, &[handle])?;
                 self.finish_collection(destination, (count, Rep::Int))
             }
+            (MirCollectionOp::Sum, Rep::Tensor) => {
+                let element = self.tensor_element_type(receiver)?;
+                let element_ty = MirType::semantic(element);
+                let rep = rep_of(self.state.input.types, element_ty)?;
+                let kind = dense_kind_code(self.state.input.types, element)
+                    .ok_or_else(|| Decline::new("tensor sum element"))?;
+                let kind = self.builder.ins().iconst(types::I64, kind);
+                let bits = self
+                    .call_runtime(&abi::device::TENSOR_SUM, &[handle, kind])?
+                    .expect("tensor sum returns scalar bits");
+                let value = self.element_value(bits, rep);
+                self.finish_collection(destination, (Some(value), rep))
+            }
             (
                 MirCollectionOp::Absolute
                 | MirCollectionOp::Signum

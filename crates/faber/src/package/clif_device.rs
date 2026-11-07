@@ -366,16 +366,18 @@ fn run_clif_jit_on_device_with(
                 ) {
                     return Ok(DeviceJitOutcome::KernelFree);
                 }
-                if !package_prep {
+                if !package_prep && !has_host_tensors(validated) {
                     return Ok(DeviceJitOutcome::KernelFree);
                 }
-                return Ok(run_bound_cli_host(
-                    &input_path,
-                    validated,
-                    exit_code,
-                    &args,
-                    route,
-                ));
+                if !has_host_tensors(validated) {
+                    return Ok(run_bound_cli_host(
+                        &input_path,
+                        validated,
+                        exit_code,
+                        &args,
+                        route,
+                    ));
+                }
             }
             let admitted = match &route {
                 Route::Explicit { .. } => crate::package::mir::admit_device_session(
@@ -701,6 +703,56 @@ fn constant_status_refusal(
     })
 }
 
+/// Whether kernel-free MIR constructs a tensor that needs the host bridge.
+fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+    let types = validated.validation().types.as_table();
+    validated.program().functions.iter().any(|function| {
+        let tensor_parameter = function.params.iter().any(|parameter| {
+            matches!(
+                types.get(parameter.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        let tensor_local = function.locals.iter().any(|local| {
+            matches!(
+                types.get(local.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        let tensor_temp = function.temps.iter().any(|temp| {
+            matches!(
+                types.get(temp.ty.semantic_id()),
+                radix_types::Type::Tensor(..)
+            )
+        });
+        tensor_parameter
+            || tensor_local
+            || tensor_temp
+            || function.blocks.iter().any(|block| {
+                block
+                    .statements
+                    .iter()
+                    .any(|statement| match &statement.kind {
+                        radix_mir::MirStatementKind::Construct { aggregate, .. } => {
+                            aggregate.kind == radix_mir::MirAggregateKind::Tensor
+                        }
+                        radix_mir::MirStatementKind::RuntimeCall { call, .. } => matches!(
+                            call.intrinsic,
+                            radix_mir::MirIntrinsic::Collection(
+                                radix_mir::MirCollectionOp::TensorCreate
+                                    | radix_mir::MirCollectionOp::TensorFlatten
+                                    | radix_mir::MirCollectionOp::TensorFromFlat
+                                    | radix_mir::MirCollectionOp::TensorGet
+                                    | radix_mir::MirCollectionOp::TensorSet
+                                    | radix_mir::MirCollectionOp::TensorShape
+                            )
+                        ),
+                        _ => false,
+                    })
+            })
+    })
+}
+
 /// Whether the unit has no explicit entry function.
 fn has_no_entry(
     validated: &radix_mir::ValidatedMir<'_>,
@@ -850,6 +902,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
+        (device::TENSOR_SUM.name, tensor_sum as *const u8),
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (
@@ -1370,6 +1423,65 @@ unsafe extern "C" fn tensor_set(
                 Some(error) => fail_run(arena, state, &error),
                 None => trap(arena, ERR_PONDE_INVALID_INDEX),
             }
+        }
+    })
+}
+
+/// Sum a dense tensor's logical cells using the scalar carrier expected by its element type.
+///
+/// # Safety
+///
+/// `handle` names a live tensor in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind = kind_from_code(arena, kind);
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let Some(values) = borrow.logical_values() else {
+            match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        match kind {
+            DenseKind::F32 | DenseKind::F64 => {
+                let total = radix_mir_runner::exact_float_sum(values)
+                    .unwrap_or_else(|error| trap(arena, &error.message));
+                i64::from_ne_bytes(total.to_bits().to_ne_bytes())
+            }
+            DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+                let mut total = 0_i128;
+                for value in values {
+                    let Value::Int(value) = value else {
+                        trap(arena, "tensor sum element type mismatch");
+                    };
+                    total = total.checked_add(i128::from(value)).unwrap_or_else(|| {
+                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                    });
+                }
+                i64::try_from(total).unwrap_or_else(|_| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                })
+            }
+            DenseKind::U64 => {
+                let mut total = 0_u128;
+                for value in values {
+                    let Value::UInt(value) = value else {
+                        trap(arena, "tensor sum element type mismatch");
+                    };
+                    total = total.checked_add(u128::from(value)).unwrap_or_else(|| {
+                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                    });
+                }
+                let total = u64::try_from(total).unwrap_or_else(|_| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                });
+                i64::from_ne_bytes(total.to_ne_bytes())
+            }
+            DenseKind::Bool => trap(arena, "tensor sum requires numeric elements"),
         }
     })
 }

@@ -145,6 +145,19 @@ pub use shuffle::configure_shuffle_seed;
 pub use stats::{FunctionStats, IntrinsicStats, RunnerStats};
 pub use value::{FieldOrder, MapKey, Text, Value};
 
+/// Sum floating-point and integer scalar values with the runner's exact binary64 accumulator.
+///
+/// Integer terms are first converted to binary64, as they are for collection `.sum()` when the
+/// result is floating-point. Invalid element carriers and accumulator failures return a structured
+/// runner error with a default source span, suitable for host adapters without MIR locations.
+///
+/// # Errors
+///
+/// Returns an error if any element is nonnumeric or the exact accumulator cannot produce a result.
+pub fn exact_float_sum(values: impl IntoIterator<Item = Value>) -> Result<f64, RunnerError> {
+    float_sum::sum_float_values(values, Span::default())
+}
+
 use fast_plan::{FastBlock, FastOp, FastOpKind, FastOperand, PlanSlot};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;

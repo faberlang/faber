@@ -1571,6 +1571,13 @@ pub mod device {
         params: &[I64, Ptr, I32, I64],
         ret: None,
     };
+    /// Sum a dense tensor's logical elements and return scalar carrier bits. The element-kind
+    /// code preserves the result carrier for empty tensors; floating results are binary64 bits.
+    pub const TENSOR_SUM: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_sum",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
     /// The empty tensor: () -> handle. The aggregate construction form carries
     /// no elements by construction (the interpreter admits only vacua), so this
     /// is the whole construction surface.

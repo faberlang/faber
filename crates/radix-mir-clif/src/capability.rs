@@ -1562,6 +1562,20 @@ pub fn classify_with_types(program: &MirProgram, types: &TypeTable) -> Lowerabil
     ClifCapability::new(types, &FxHashMap::default(), None, None).classify_program(program)
 }
 
+/// Classify a fixture program with caller-supplied types and an embedder device route.
+///
+/// This is the device-bridge companion to [`classify_with_types`], for fixtures that pin
+/// tensor construction, collection operations and other bridge-backed shapes. The route's
+/// dispatch targets are empty unless the fixture explicitly models dispatched functions.
+#[must_use]
+pub fn classify_with_types_and_device(
+    program: &MirProgram,
+    types: &TypeTable,
+    device: &DeviceRoute,
+) -> Lowerability {
+    ClifCapability::new(types, &FxHashMap::default(), None, Some(device)).classify_program(program)
+}
+
 /// Classify every function with caller-supplied types and the interner owning the program's
 /// symbols, so provider-call gaps name their route identity.
 ///
