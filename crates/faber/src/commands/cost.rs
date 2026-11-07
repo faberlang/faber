@@ -179,7 +179,7 @@ pub(crate) struct CostSpanJson {
 /// Writes pretty JSON or human text to stdout. Configuration/lowering diagnostics determine the
 /// failure status; JSON serialization failure exits with `SOFTWARE`. Extra inputs are not visited.
 #[cfg(feature = "runner")]
-pub(super) fn cmd_cost(args: CostArgs) {
+pub(super) fn cmd_cost(args: &CostArgs) {
     if args.input.is_empty() || args.input[0] == "-" {
         eprintln!("error: package cost requires a path input");
         faber_cli::exit_status::exit_usage();

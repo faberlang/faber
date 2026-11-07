@@ -1300,7 +1300,7 @@ pub type CheckTargetRefusalStep =
 /// fails. A normal return means this command's selected checks passed, including its permissive
 /// policy; it is not by itself a certificate of fully typed HIR or executable target output.
 pub fn cmd_check_package(
-    command: radix::services::CheckCommand,
+    command: &radix::services::CheckCommand,
     complexity_budget: Option<u32>,
     kernel_complexity_budget: Option<u32>,
     lower: bool,

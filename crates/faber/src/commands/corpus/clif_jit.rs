@@ -211,7 +211,11 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let stdin = match stdin_stream(case.stdin.as_ref()) {
         Ok(stream) => stream,
         Err(error) => {
-            return case_error(case, format!("cannot read stdin fixture: {error}"), started);
+            return case_error(
+                case,
+                &format!("cannot read stdin fixture: {error}"),
+                started,
+            );
         }
     };
     let read_ms = ms(reading);
@@ -231,7 +235,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
                 "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
             });
         }
-        Err(error) => return case_error(case, error.describe("clif-jit"), started),
+        Err(error) => return case_error(case, &error.describe("clif-jit"), started),
     };
     let run_ms = ms(running);
     let comparing = Instant::now();
@@ -321,7 +325,7 @@ fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str
 /// environment — a golden that cannot be read, a child that cannot start or
 /// overran its bound — not a verdict about the program. Such a row fails the
 /// run: ignoring it would let a broken fixture pass as green.
-fn case_error(case: &Case, reason: String, started: Instant) -> Value {
+fn case_error(case: &Case, reason: &str, started: Instant) -> Value {
     json!({
         "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",
         "status": "fail", "reason": reason,
