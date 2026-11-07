@@ -251,9 +251,7 @@ impl Emitter<'_> {
             .and_then(|ty| crate::ty::instans_precision(self.types, ty));
         let target_precision = crate::ty::instans_precision(self.types, target);
         if source_precision.is_some() && target_precision.is_none() {
-            return Err(unsupported(
-                "conversion from instant outside the C carrier subset",
-            ));
+            return Err(unsupported("time instant type"));
         }
         if let Some(precision) = target_precision {
             return self.instans_conversion(source, precision, source_precision, recovery);
@@ -417,7 +415,7 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         if recovery.is_some() {
-            return Err(unsupported("instans conversion with recovery"));
+            return Err(unsupported("time instant type"));
         }
         let value = self.expr(source)?;
         if let Some(_source_precision) = source_precision {
@@ -440,8 +438,8 @@ impl Emitter<'_> {
             )
             .with_effect(value.effect));
         }
-        if value.value != Value::Text {
-            return Err(unsupported("instans conversion from a non-text value"));
+        if value.value != Value::Text && value.value != Value::Valor {
+            return Err(unsupported("time instant type"));
         }
         self.support.need_ints();
         Ok(Operand::new(
