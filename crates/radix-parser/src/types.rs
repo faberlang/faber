@@ -284,7 +284,7 @@ impl Parser {
             let (name, path, name_str, authored_word) = self.parse_type_head()?;
             if let Some(width) = radix_types::numeric_width::lista_sugar_width_marker(&name_str) {
                 form = TypeFormLevel::SHORT;
-                self.parse_lista_width_sugar(&name, width)?
+                self.parse_list_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::tensor_sugar_width_marker(&name_str)
             {
@@ -693,7 +693,7 @@ impl Parser {
     ///
     /// Reject both `<...>` and bracket suffixes rather than silently ignoring an authored
     /// capacity. Interned synthetic names and the element span use the original head's span.
-    fn parse_lista_width_sugar(
+    fn parse_list_width_sugar(
         &mut self,
         name: &Ident,
         width: &str,

@@ -185,7 +185,7 @@ pub struct Parser {
     /// Whether postfix `↦` participates in the current expression precedence tier.
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
-    conversio_postfix_enabled: bool,
+    conversion_postfix_enabled: bool,
     /// Expression-context depth at which loop-head `and` is a source separator.
     /// Parenthesized expressions enter a deeper context and keep logical `and`.
     itera_source_and_barred_at: Option<u32>,
@@ -460,7 +460,7 @@ impl Parser {
             nesting_depth: 0,
             folded_operators: 0,
             expression_contexts: 0,
-            conversio_postfix_enabled: true,
+            conversion_postfix_enabled: true,
             itera_source_and_barred_at: None,
             sort_body_barred_at: None,
             nondum_function_pending: false,
