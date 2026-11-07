@@ -96,6 +96,50 @@ fn a_handle_never_resolves_to_the_tensor_that_reuses_its_slot() {
 }
 
 #[test]
+fn a_slot_at_the_generation_limit_is_retired_instead_of_reused() {
+    let mut registry = TensorRegistry::new();
+    let first = tensor();
+    let handle = registry.handle(&first);
+    let index = unpack(handle).expect("registry handle").0;
+    registry.entries[index].generation = MAX_HANDLE_GENERATION;
+    let old = pack(index, MAX_HANDLE_GENERATION);
+
+    registry.collect([]);
+
+    assert!(
+        !registry.free.contains(&index),
+        "the exhausted slot is retired"
+    );
+    assert!(registry.get(old).is_none(), "the old handle stays dead");
+    let second = tensor();
+    let new = registry.handle(&second);
+    assert_ne!(unpack(new).expect("new handle").0, index);
+    assert!(Rc::ptr_eq(&registry.get(new).expect("registered"), &second));
+}
+
+#[test]
+fn a_slot_below_the_generation_limit_is_reused_with_a_decodable_handle() {
+    let mut registry = TensorRegistry::new();
+    let first = tensor();
+    let old = registry.handle(&first);
+    let index = unpack(old).expect("registry handle").0;
+    registry.entries[index].generation = MAX_HANDLE_GENERATION - 1;
+
+    registry.collect([]);
+
+    assert!(registry.free.contains(&index));
+    let second = tensor();
+    let new = registry.handle(&second);
+    assert_eq!(
+        unpack(new),
+        Some((index, MAX_HANDLE_GENERATION)),
+        "the last packable generation is still issued"
+    );
+    assert!(registry.get(old).is_none());
+    assert!(Rc::ptr_eq(&registry.get(new).expect("registered"), &second));
+}
+
+#[test]
 fn roots_that_name_no_tensor_are_ignored() {
     let mut registry = TensorRegistry::new();
     let held = tensor();
